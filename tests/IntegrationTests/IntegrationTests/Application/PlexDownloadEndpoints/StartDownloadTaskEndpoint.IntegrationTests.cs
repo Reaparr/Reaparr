@@ -257,7 +257,12 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
     public async Task ShouldThrowTimeout_WhenDatabaseConditionIsNeverMet()
     {
         await Should.ThrowAsync<TimeoutException>(() =>
-            WaitForDatabaseConditionAsync(_ => Task.FromResult(false), CancellationToken.None, maxRetries: 2, delayMs: 1)
+            WaitForDatabaseConditionAsync(
+                _ => Task.FromResult(false),
+                CancellationToken.None,
+                maxRetries: 2,
+                delayMs: 1
+            )
         );
     }
 

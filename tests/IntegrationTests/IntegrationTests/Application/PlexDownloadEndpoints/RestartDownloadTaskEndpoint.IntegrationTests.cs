@@ -99,6 +99,5 @@ public class RestartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         );
         downloadTaskDb.ShouldNotBeNull();
         downloadTaskDb.DownloadStatus.ShouldBe(DownloadStatus.Completed);
-
     }
 }

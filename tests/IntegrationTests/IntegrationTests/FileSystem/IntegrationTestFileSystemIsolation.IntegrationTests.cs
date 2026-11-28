@@ -39,12 +39,14 @@ public class IntegrationTestFileSystemIsolationIntegrationTests : BaseIntegratio
 
         // Act
         var exception = await Should.ThrowAsync<InvalidOperationException>(() =>
-            CreateContainer(404, config => config.FileSystemOptions = (_, db) =>
-            {
-                failedSandbox = IntegrationTestFileSystemSandbox.GetSandboxFolder(db.DatabaseName);
-                Directory.Exists(failedSandbox).ShouldBeTrue();
-                throw failure;
-            })
+            CreateContainer(404, config =>
+                config.FileSystemOptions = (_, db) =>
+                {
+                    failedSandbox = IntegrationTestFileSystemSandbox.GetSandboxFolder(db.DatabaseName);
+                    Directory.Exists(failedSandbox).ShouldBeTrue();
+                    throw failure;
+                }
+            )
         );
 
         // Assert
@@ -135,16 +137,21 @@ public class IntegrationTestFileSystemIsolationIntegrationTests : BaseIntegratio
 
         // Act
         using (var container = await CreateContainer(909, config =>
-        {
-            config.OverrideAppRuntimeInfo = runtime => runtime.IsIntegrationTestMode = false;
-            config.DatabaseOptions = database => database.PlexServerCount = 2;
-        }))
+            {
+                config.OverrideAppRuntimeInfo = runtime => runtime.IsIntegrationTestMode = false;
+                config.DatabaseOptions = database => database.PlexServerCount = 2;
+            }))
         {
             databaseName = container.DatabaseName;
             (await container.DbContext.PlexServers.CountAsync(CancellationToken)).ShouldBe(2);
             using var database = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
-            var expectedIds = await container.DbContext.PlexServers.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken);
-            (await database.PlexServers.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken)).ShouldBe(expectedIds);
+            var expectedIds = await container
+                .DbContext.PlexServers.OrderBy(x => x.Id)
+                .Select(x => x.Id)
+                .ToListAsync(CancellationToken);
+            (await database.PlexServers.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken)).ShouldBe(
+                expectedIds
+            );
         }
 
         // Assert
@@ -167,13 +174,16 @@ public class IntegrationTestFileSystemIsolationIntegrationTests : BaseIntegratio
         using var container = await CreateContainer(910, config =>
         {
             config.DownloadSpeedLimitInKib = speedLimit;
-            config.OverrideServices = builder => builder
-                .Register(context => MockDatabase.GetMemoryReaparrDbContext(
-                    context.Resolve<ILogger>(),
-                    context.Resolve<IPathProvider>(),
-                    context.Resolve<IAppRuntimeInfo>()
-                ))
-                .InstancePerLifetimeScope();
+            config.OverrideServices = builder =>
+                builder
+                    .Register(context =>
+                        MockDatabase.GetMemoryReaparrDbContext(
+                            context.Resolve<ILogger>(),
+                            context.Resolve<IPathProvider>(),
+                            context.Resolve<IAppRuntimeInfo>()
+                        )
+                    )
+                    .InstancePerLifetimeScope();
         });
 
         // Assert
