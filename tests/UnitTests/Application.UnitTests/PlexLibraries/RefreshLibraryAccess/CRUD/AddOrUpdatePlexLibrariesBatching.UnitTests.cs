@@ -192,6 +192,71 @@ public class AddOrUpdatePlexLibrariesBatchingUnitTests : BaseUnitTest<AddOrUpdat
         remaining.ShouldBe(all.Select(x => x.Id));
     }
 
+    [Test]
+    public async Task ShouldBackfillOnlyMissingAccountLibraryHistory_WhenPriorTransitionsRepeat()
+    {
+        // Arrange
+        await SetupDatabase(5003, o =>
+        {
+            o.PlexServerCount = 1;
+            o.PlexAccountCount = 2;
+            o.PlexMovieLibraryCount = 2;
+        });
+        using var db = IDbContext;
+        var accounts = await db.PlexAccounts.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken);
+        var libraries = await db.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var originalRun = Guid.Parse("00000000-0000-0000-0000-000000005503");
+        var prior = new[]
+        {
+            (accounts[0], libraries[0], PlexAccessState.Granted),
+            (accounts[0], libraries[0], PlexAccessState.Revoked),
+            (accounts[0], libraries[0], PlexAccessState.Granted),
+            (accounts[1], libraries[1], PlexAccessState.Granted),
+        };
+        db.PlexLibraryAccessHistoryEvents.AddRange(
+            prior.Select(
+                (e, i) =>
+                    new PlexLibraryAccessHistoryEvent
+                    {
+                        Id = i + 1,
+                        PlexAccountId = e.Item1,
+                        PlexLibraryId = e.Item2.Id,
+                        PlexServerId = e.Item2.PlexServerId,
+                        State = e.Item3,
+                        RefreshRunId = originalRun,
+                        CreatedAt = DateTime.UnixEpoch.AddHours(i),
+                    }
+            )
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        var reads = new LibraryReadCounter();
+        var name = db.DatabaseName;
+        SetupDependencies(builder =>
+            builder.Register(_ => CreateMeasuredContext(name, reads)).As<IReaparrDbContext>().SingleInstance()
+        );
+        var request = new AddOrUpdatePlexLibrariesCommand
+        {
+            PlexAccountId = accounts[0],
+            PlexLibraries = libraries.ToApiLibraries(DateTime.UtcNow),
+        };
+
+        // Act
+        var result = await Sut.ExecuteAsync(request, CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        reads.DistinctHistoryReads.ShouldBe(1);
+        var history = await db.PlexLibraryAccessHistoryEvents.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        history
+            .Where(x => x.RefreshRunId == originalRun)
+            .Select(x => (x.PlexAccountId, x.PlexLibraryId, x.State))
+            .ShouldBe(prior.Select(x => (x.Item1, (int?)x.Item2.Id, x.Item3)));
+        var added = history.Single(x => x.RefreshRunId != originalRun);
+        (added.PlexAccountId, added.PlexServerId, added.PlexLibraryId, added.State).ShouldBe(
+            (accounts[0], libraries[1].PlexServerId, libraries[1].Id, PlexAccessState.Granted)
+        );
+    }
+
     private async Task<Scenario> CreateScenario(int serverCount, int librariesPerServer)
     {
         await SetupDatabase(5001, config =>
@@ -307,6 +372,7 @@ public class AddOrUpdatePlexLibrariesBatchingUnitTests : BaseUnitTest<AddOrUpdat
     {
         public int LibraryReads { get; private set; }
         public int OwnershipReads { get; private set; }
+        public int DistinctHistoryReads { get; private set; }
 
         public override InterceptionResult<DbDataReader> ReaderExecuting(
             DbCommand command,
@@ -337,6 +403,11 @@ public class AddOrUpdatePlexLibrariesBatchingUnitTests : BaseUnitTest<AddOrUpdat
                 LibraryReads++;
             if (command.CommandText.Contains("FROM \"PlexAccountServers\"", StringComparison.Ordinal))
                 OwnershipReads++;
+            if (
+                command.CommandText.StartsWith("SELECT DISTINCT", StringComparison.OrdinalIgnoreCase)
+                && command.CommandText.Contains("FROM \"PlexLibraryAccessHistoryEvents\"", StringComparison.Ordinal)
+            )
+                DistinctHistoryReads++;
         }
     }
 }
