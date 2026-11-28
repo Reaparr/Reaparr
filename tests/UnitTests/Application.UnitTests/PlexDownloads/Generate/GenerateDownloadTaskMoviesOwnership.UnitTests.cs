@@ -61,8 +61,17 @@ public class GenerateDownloadTaskMoviesOwnershipUnitTests : BaseCommandUnitTest<
         afterFiles.Length.ShouldBe(beforeFiles.Length + expectedCreatedCount);
         result
             .Value.RootTaskIds.Order()
-            .ShouldBe(afterParents.Where(x => !scenario.ExistingTaskIds.Contains(x.Id)).Select(x => x.Id).Order());
-
+            .ShouldBe(
+                afterParents
+                    .Where(x =>
+                        x.PlexServerId == scenario.SourceServerId
+                        && scenario.SelectedRatingKeys.Contains(x.PlexApiRatingKey)
+                        && x.RadarrIntegrationId == scenario.RequestIntegration?.Id
+                        && x.SonarrIntegrationId == null
+                    )
+                    .Select(x => x.Id)
+                    .Order()
+            );
         afterParents
             .Where(x => scenario.ExistingTaskIds.Contains(x.Id))
             .ToArray()

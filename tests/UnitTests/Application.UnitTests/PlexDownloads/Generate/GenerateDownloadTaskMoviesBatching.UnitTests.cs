@@ -79,7 +79,7 @@ public class GenerateDownloadTaskMoviesBatchingUnitTests : BaseCommandUnitTest<G
             .ThenBy(x => x.PlexApiMediaId)
             .ThenBy(x => x.PlexApiPartId)
             .ToArray();
-        result.Value.RootTaskIds.Order().ShouldBe(newParents.Select(x => x.Id).Order());
+        result.Value.RootTaskIds.Order().ShouldBe(after.Parents.Select(x => x.Id).Order());
         after
             .Parents.Where(x => parentIds.Contains(x.Id))
             .OrderBy(x => x.Id)
