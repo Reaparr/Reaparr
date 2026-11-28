@@ -94,7 +94,10 @@ const mediaStore = useMediaStore();
 
 // Watch for changes in mediaItem or active state (handles RecycleScroller element recycling)
 // Only load thumbnail when the view is active to skip work on off-screen items
-watch([() => props.mediaItem.id, () => props.active], ([, isActive]) => {
+watch([
+	() => props.active, () => props.mediaItem.id, () => props.mediaItem.plexServerId,
+	() => props.mediaItem.plexApiRatingKey, () => props.mediaItem.plexApiMetaDataKey, () => props.mediaItem.hasThumb,
+], ([isActive]) => {
 	if (isActive) {
 		loadThumbnail(props.mediaItem);
 	}

@@ -226,7 +226,10 @@ const comparisonBadgeClickable = computed(() => {
 	].includes(getPlexMediaComparisonState(props.mediaItem));
 });
 
-watch([() => props.mediaItem.id, () => props.active], ([, isActive]) => {
+watch([
+	() => props.active, () => props.mediaItem.id, () => props.mediaItem.plexServerId,
+	() => props.mediaItem.plexApiRatingKey, () => props.mediaItem.plexApiMetaDataKey, () => props.mediaItem.hasThumb,
+], ([isActive]) => {
 	if (isActive)
 		loadThumbnail(props.mediaItem);
 }, { immediate: true });
