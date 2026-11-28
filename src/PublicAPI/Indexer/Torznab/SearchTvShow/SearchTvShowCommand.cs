@@ -25,7 +25,6 @@ public class SearchTvShowCommandValidator : AbstractValidator<SearchTvShowComman
             x => x.Request.Season > 0 || x.Request.Episode > 0,
             () =>
             {
-                RuleFor(x => x.Request.Season).NotNull();
                 RuleFor(x => x.Request)
                     .Must(x => x.HasAnyExternalId)
                     .WithMessage(
