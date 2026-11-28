@@ -20,6 +20,34 @@ namespace Reaparr.AppHost;
 /// </summary>
 public static partial class Startup
 {
+    internal static void AddCommandValidators(this IServiceCollection services, params Assembly[] assemblies)
+    {
+        foreach (var assembly in assemblies)
+        foreach (var validator in assembly.DefinedTypes)
+        {
+            if (
+                validator.IsAbstract
+                || validator.ContainsGenericParameters
+                || !typeof(IValidator).IsAssignableFrom(validator)
+            )
+                continue;
+
+            foreach (var contract in validator.ImplementedInterfaces)
+            {
+                if (!contract.IsGenericType || contract.GetGenericTypeDefinition() != typeof(IValidator<>))
+                    continue;
+
+                var request = contract.GenericTypeArguments[0];
+                if (
+                    request
+                        .GetInterfaces()
+                        .Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(ICommand<>))
+                )
+                    services.TryAddEnumerable(ServiceDescriptor.Transient(contract, validator));
+            }
+        }
+    }
+
     /// <summary>
     /// Registers application services, shared HTTP serialization, and the native OpenAPI document-generation pipeline.
     /// </summary>
@@ -64,25 +92,25 @@ public static partial class Startup
         services.ConfigureAuthenticationServices(env, appRuntimeInfo);
 
         // Set up FastEndpoints
+        Assembly[] commandAssemblies =
+        [
+            typeof(AppHostModule).Assembly,
+            typeof(ApplicationModule).Assembly,
+            typeof(DataModule).Assembly,
+            typeof(PlexApiModule).Assembly,
+            typeof(PublicApiModule).Assembly,
+        ];
         services.AddFastEndpoints(options =>
         {
-            // Manually define the assemblies to scan for FastEndpoints
             options.DisableAutoDiscovery = true;
-            options.Assemblies =
-            [
-                // Reference the assemblies that contain the FastEndpoints or ICommand implementations
-                Assembly.GetAssembly(typeof(AppHostModule))!,
-                Assembly.GetAssembly(typeof(ApplicationModule))!,
-                Assembly.GetAssembly(typeof(DataModule))!,
-                Assembly.GetAssembly(typeof(PlexApiModule))!,
-                Assembly.GetAssembly(typeof(PublicApiModule))!,
-            ];
+            options.Assemblies = commandAssemblies;
         });
 
         // Response caching for downstream caches (browsers, proxies, CDNs) add this after FastEndpoints
         // Doc: https://fast-endpoints.com/docs/response-caching
         services.AddResponseCaching();
 
+        services.AddCommandValidators(commandAssemblies);
         services.AddCommandMiddleware(c => c.Register(typeof(ValidationPipeline<,>)));
 
         if (!appRuntimeInfo.IsIntegrationTestMode)
