@@ -61,6 +61,13 @@ describe('Desktop update availability refresh', () => {
 			cy.getPageData();
 			cy.then(() => expect(checkCalls).to.equal(1));
 			cy.get('.app-bar .update-button').filter(':visible').should('not.have.class', 'update-button--pulse');
+			cy.intercept('POST', UpdatePaths.downloadUpdateEndpoint()).as('downloadAttempt');
+			cy.intercept('POST', UpdatePaths.applyUpdateEndpoint()).as('applyAttempt');
+			cy.get('.app-bar .update-button').filter(':visible').click();
+			cy.getCy('updatedialog-cy').contains('button', 'Download').should('be.disabled');
+			cy.getCy('updatedialog-cy').find('[data-cy="dialog-close-button"]').click();
+			cy.get('@downloadAttempt.all').should('be.empty');
+			cy.get('@applyAttempt.all').should('be.empty');
 
 			cy.clock().as('updateClock');
 			cy.hubPublish('notifications', MessageTypes.RefreshNotification, RefreshDataType.UpdateAvailable);
