@@ -1,5 +1,12 @@
 Reaparr Changelog
 
+# [0.41.0-dev.8](https://github.com/Reaparr/Reaparr/compare/v0.41.0-dev.7...v0.41.0-dev.8) (2026-11-28)
+
+
+### Bug Fixes
+
+* **Web-UI:** Restore PrimeVue dark mode selector ([eba44b0](https://github.com/Reaparr/Reaparr/commit/eba44b06718451ec1f852ebf707c6e0d50243c05))
+
 # [0.41.0-dev.7](https://github.com/Reaparr/Reaparr/compare/v0.41.0-dev.6...v0.41.0-dev.7) (2026-11-28)
 
 
