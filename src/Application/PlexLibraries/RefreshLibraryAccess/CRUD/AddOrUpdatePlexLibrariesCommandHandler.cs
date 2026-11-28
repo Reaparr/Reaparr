@@ -358,6 +358,7 @@ public class AddOrUpdatePlexLibrariesCommandHandler
                     && updatedLibraryIds.Contains(x.PlexLibraryId.Value)
                 )
                 .Select(x => new { x.PlexServerId, x.PlexLibraryId })
+                .Distinct()
                 .ToListAsync(cancellationToken);
 
             existingHistoryKeys = existingHistory
