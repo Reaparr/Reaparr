@@ -43,6 +43,61 @@ public class InspectPlexServerJobUnitTests : BaseUnitTest<InspectPlexServerJob>
     }
 
     [Test]
+    public async Task ShouldFinishAfterRefreshingAccessWithoutQueueing_WhenAllLibrariesAreDisabled()
+    {
+        // Arrange
+        await SetupDatabase(90006, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+            config.PlexAccountCount = 1;
+        });
+        using var db = IDbContext;
+        var id = await db.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
+        (
+            await db
+                .PlexLibraries.Where(x => x.PlexServerId == id)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsEnabled, false), CancellationToken)
+        ).ShouldBeGreaterThan(0);
+        var context = SetupJobContext(new List<int> { id });
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<CheckAllConnectionsStatusByPlexServerCommand>(cmd => cmd.PlexServerId == id),
+                    CancellationToken.None
+                )
+            )
+            .ReturnsAsync(Result.Ok(new List<PlexServerStatus>()));
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(It.Is<RefreshLibraryAccessCommand>(cmd => cmd.PlexServerId == id), CancellationToken.None)
+            )
+            .ReturnsAsync(Result.Ok(new PlexLibraryAccessRefreshResponse { Reports = [], OfflineServers = [] }))
+            .Verifiable(Times.Once());
+        Mock.Mock<INotificationHubService>()
+            .Setup(x =>
+                x.SendRefreshNotificationAsync(
+                    It.Is<List<RefreshDataType>>(types =>
+                        types.SequenceEqual(new[] { RefreshDataType.PlexAccount, RefreshDataType.PlexLibrary })
+                    )
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        SetupBeginJob();
+
+        // Act
+        await Sut.Execute(context);
+
+        // Assert
+        context.Result.ShouldBeNull();
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<QueueLibrarySyncJobCommand>(), It.IsAny<CancellationToken>()), Times.Never);
+        Mock.Mock<INotificationHubService>().Verify();
+    }
+
+    [Test]
     public async Task ShouldInspectServersInParallel_WhenMultipleServersAreQueued()
     {
         // Arrange

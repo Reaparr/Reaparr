@@ -165,6 +165,9 @@ public class InspectPlexServerJob : IJob
             .Select(x => x.Id)
             .ToListAsync(cancellationToken);
 
+        if (libraryIds.Count == 0)
+            return Result.Ok();
+
         // Sync library media
         return await _commandExecutor.Send(new QueueLibrarySyncJobCommand(libraryIds), cancellationToken);
     }
