@@ -1,8 +1,88 @@
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Reaparr.Data;
+
 namespace Reaparr.Application.UnitTests;
 
 public class GenerateDownloadTaskMusicArtistsCommandUnitTests
     : BaseCommandUnitTest<GenerateDownloadTaskMusicArtistsCommand>
 {
+    [Test]
+    [Arguments(1)]
+    [Arguments(8)]
+    public async Task ShouldCheckExistingArtistsOnceAndForwardAllAlbums_WhenGeneratingAGroup(int count)
+    {
+        // Arrange
+        await SetupDatabase(62624, config =>
+        {
+            config.PlexMusicLibraryCount = 1;
+            config.MusicArtistCount = count;
+            config.MusicAlbumCount = 1;
+            config.MusicTrackCount = 1;
+        });
+        using var db = IDbContext;
+        var artists = await db
+            .PlexMusicArtists.Include(x => x.Albums)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        var existing = artists[0].MapToDownloadTask(null);
+        db.DownloadTaskMusicArtists.Add(existing);
+        await db.SaveChangesAsync(CancellationToken);
+        var reads = new List<string>();
+        var options = new DbContextOptionsBuilder<ReaparrDbContext>();
+        options.ConfigureSqlite(db.DatabaseName, SqliteOpenMode.Memory);
+        options
+            .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking)
+            .LogTo(reads.Add, [RelationalEventId.CommandExecuted]);
+        var databaseName = db.DatabaseName;
+        SetupDependencies(builder =>
+            builder
+                .Register(c => new ReaparrDbContext(
+                    options.Options,
+                    c.Resolve<ILogger>(),
+                    c.Resolve<IPathProvider>(),
+                    c.Resolve<IAppRuntimeInfo>(),
+                    databaseName
+                ))
+                .As<IReaparrDbContext>()
+                .SingleInstance()
+        );
+        GenerateDownloadTaskMusicAlbumsCommand? forwarded = null;
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<GenerateDownloadTaskMusicAlbumsCommand>(), CancellationToken))
+            .Callback<ICommand<Result<DownloadTaskCreationReport>>, CancellationToken>(
+                (cmd, _) => forwarded = (GenerateDownloadTaskMusicAlbumsCommand)cmd
+            )
+            .ReturnsAsync(Result.Ok(new DownloadTaskCreationReport()));
+        var selection = new DownloadMediaDTO
+        {
+            Type = PlexMediaType.MusicArtist,
+            PlexLibraryId = artists[0].PlexLibraryId,
+            PlexServerId = artists[0].PlexServerId,
+            MediaIds = artists.Select(x => x.Id).ToList(),
+            SelectionKind = null,
+            Qualities = [],
+        };
+
+        // Act
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
+            new GenerateDownloadTaskMusicArtistsCommand([selection])
+        );
+
+        // Assert
+        reads.Count(sql => sql.Contains("FROM \"DownloadTaskMusicArtists\"", StringComparison.Ordinal)).ShouldBe(1);
+        result.Value.MusicArtists.ShouldBe(count - 1);
+        var roots = await db.DownloadTaskMusicArtists.OrderBy(x => x.PlexApiRatingKey).ToListAsync(CancellationToken);
+        roots.Select(x => x.PlexApiRatingKey).ShouldBe(artists.Select(x => x.PlexApiRatingKey).Order());
+        roots.Single(x => x.PlexApiRatingKey == existing.PlexApiRatingKey).Id.ShouldBe(existing.Id);
+        result.Value.RootTaskIds.Order().ShouldBe(roots.Select(x => x.Id).Order());
+        forwarded
+            .ShouldNotBeNull()
+            .Request.DownloadMedias.SelectMany(x => x.MediaIds)
+            .Order()
+            .ShouldBe(artists.SelectMany(x => x.Albums).Select(x => x.Id).Order());
+    }
+
     [Test]
     public async Task ShouldCreateArtistAndForwardAlbumsWithDescendantChoices_WhenArtistIsSelected()
     {
