@@ -95,6 +95,57 @@ describe('UpdateStore refresh notification consumer', () => {
 		expect(updateStore.releaseNotes).toEqual(releaseNotes);
 	});
 
+	test('Should retain the refresh result when the startup check completes last', async () => {
+		const path = UpdatePaths.checkForUpdateEndpoint();
+		const initial = Promise.withResolvers<undefined>();
+		const later = Promise.withResolvers<undefined>();
+		const completions: string[] = [];
+		const notes = [{ version: '1.0.2', releaseDate: '2026-10-18T00:00:00Z', notes: 'New release', isDevRelease: false }];
+		mock.onGet(path).replyOnce(async () => {
+			await initial.promise;
+			completions.push('initial');
+			return [200, generateResultDTO({ currentVersion: '1.0.0', newestVersion: '1.0.0', isUpdateAvailable: false, releaseNotes: [] })];
+		}).onGet(path).replyOnce(async () => {
+			await later.promise;
+			completions.push('refresh');
+			return [200, generateResultDTO({ currentVersion: '1.0.0', newestVersion: '1.0.2', isUpdateAvailable: true, releaseNotes: notes })];
+		});
+		await subscribeSpyTo(useSignalrStore().setup()).onComplete();
+		const store = useUpdateStore();
+		const startup = subscribeSpyTo(store.setup());
+		await flushPromises();
+		emitHubMessage('notifications', MessageTypes.RefreshNotification, RefreshDataType.UpdateAvailable);
+		await vi.advanceTimersByTimeAsync(250);
+		await flushPromises();
+		expect(mock.history.get.filter((req) => req.url === path)).toHaveLength(2);
+		later.resolve(undefined);
+		await flushPromises();
+		expect(store.newestVersion).toBe('1.0.2');
+		initial.resolve(undefined);
+		await startup.onComplete();
+		expect(completions).toEqual(['refresh', 'initial']);
+		expect(store.hasUpdateAvailable).toBe(true);
+		expect(store.newestVersion).toBe('1.0.2');
+		expect(store.releaseNotes).toEqual(notes);
+	});
+
+	test('Should return a pending check to its caller without restoring state after reset', async () => {
+		const store = useUpdateStore();
+		const update = { currentVersion: '1.0.0', newestVersion: '1.0.2', isUpdateAvailable: true, releaseNotes: [] };
+		const { promise: gate, resolve: release } = Promise.withResolvers<undefined>();
+		mock.onGet(UpdatePaths.checkForUpdateEndpoint()).reply(async () => {
+			await gate;
+			return [200, generateResultDTO(update)];
+		});
+		const pending = subscribeSpyTo(store.checkForUpdate());
+		store.$reset();
+		release(undefined);
+		await pending.onComplete();
+		expect(pending.getLastValue()?.value).toEqual(update);
+		expect(store.hasUpdateAvailable).toBe(false);
+		expect(store.newestVersion).toBe('?');
+	});
+
 	test('Should retain the last successful update after a failed check and accept a later successful no-update', async () => {
 		// Arrange
 		const path = UpdatePaths.checkForUpdateEndpoint();
