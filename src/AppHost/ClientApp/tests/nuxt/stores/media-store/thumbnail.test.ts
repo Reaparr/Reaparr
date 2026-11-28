@@ -26,6 +26,38 @@ describe('Media thumbnail Blob cache', () => {
 		expect(second.getFirstValue()).toBe(first.getFirstValue());
 		expect(mock.history.get.filter((request) => request.url === '/api/PlexMedia/thumbnail')).toHaveLength(1);
 	});
+	test('starts on subscription and aborts only the abandoned thumbnail transfer', async () => {
+		const mock = getAxiosMock();
+		const query = { plexServerId: 3, plexKey: '42', metaDataKey: 7, width: 300, height: 450 };
+		const store = useMediaStore();
+		const gate = Promise.withResolvers<undefined>();
+		const started = Promise.withResolvers<NonNullable<(typeof mock.history.get)[number]['signal']>>();
+		const created = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:current');
+		mock.onGet('/api/PlexMedia/thumbnail').replyOnce(async (config) => {
+			started.resolve(config.signal!);
+			await gate.promise;
+			return [200, new Blob(['abandoned'])];
+		}).onGet('/api/PlexMedia/thumbnail').reply(200, new Blob(['current']));
+		const request = store.getMediaThumbnailUrl(query);
+		expect(mock.history.get).toHaveLength(0);
+		const next = vi.fn();
+		const abandoned = request.subscribe(next);
+		const signal = await started.promise;
+		expect(signal.aborted).toBe(false);
+		const current = subscribeSpyTo(request);
+		abandoned.unsubscribe();
+		expect(signal.aborted).toBe(true);
+		gate.resolve(undefined);
+		await current.onComplete();
+		expect(current.getFirstValue()).toBe('blob:current');
+		expect(next).not.toHaveBeenCalled();
+		expect(created).toHaveBeenCalledTimes(1);
+		const cached = subscribeSpyTo(request);
+		await cached.onComplete();
+		expect(cached.getFirstValue()).toBe('blob:current');
+		expect(mock.history.get).toHaveLength(2);
+	});
+
 	test('Releases displaced and current posters on reset without caching a late response', async () => {
 		const store = useMediaStore();
 		const query = { plexServerId: 1, plexKey: '2', metaDataKey: 3, width: 200, height: 300 };

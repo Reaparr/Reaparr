@@ -1,14 +1,15 @@
 import { acceptHMRUpdate, defineStore } from 'pinia';
 import { reactive, computed, toRefs } from 'vue';
-import { defer, from, type Observable, of, Subject } from 'rxjs';
+import { defer, type Observable, of, Subject } from 'rxjs';
 import { map, take, catchError, finalize, shareReplay, takeUntil, tap } from 'rxjs/operators';
 import type { PlexMediaComparisonDetailsDTO, PlexMediaType, PlexMediaDTO, BaseResultDTO, PhotoAssetBrowseDTO } from '@dto';
 import { PhotoAssetKind, PhotoImageRepresentation } from '@dto';
 import { StoreNames, type ISetupResult } from '@interfaces';
 import { plexMediaApi, plexPhotoApi } from '@api';
+import { axiosObservable } from '@api/base';
 import { cloneDeep, clamp } from 'lodash-es';
 import Log from 'consola';
-import Axios, { type AxiosRequestConfig } from 'axios';
+import type { AxiosRequestConfig } from 'axios';
 import { get, useDevicePixelRatio, useWindowSize } from '@vueuse/core';
 
 const PHOTO_IMAGE_CACHE_MAX_ENTRIES = 24;
@@ -92,22 +93,18 @@ export const useMediaStore = defineStore(StoreNames.MediaStore, () => {
 				.pipe(map((response) => response.value!));
 		},
 		getMediaThumbnailUrl(query: IThumbnailQuery, requestOptions?: Pick<AxiosRequestConfig, 'handleErrorsLocally'>): Observable<string> {
-			// Fast-path: return cached object URL if present
-			const existing = state.mediaUrls.find((entry) => sameRendition(entry, query));
-			if (existing)
-				return of(existing.url);
-
 			const generation = thumbnailGeneration;
-			return from(
-				Axios.request<Blob | BaseResultDTO>({
+			return defer(() => {
+				if (generation !== thumbnailGeneration) return of('');
+				const existing = state.mediaUrls.find((entry) => sameRendition(entry, query));
+				if (existing) return of(existing.url);
+				return axiosObservable<Blob | BaseResultDTO>({
 					url: `/api/PlexMedia/thumbnail`,
 					method: 'GET',
 					params: query,
 					responseType: 'blob',
 					...requestOptions,
-				}),
-			)
-				.pipe(
+				}).pipe(
 					map((res) => {
 						if (generation !== thumbnailGeneration) return '';
 						if (res.status === 200) {
@@ -123,6 +120,7 @@ export const useMediaStore = defineStore(StoreNames.MediaStore, () => {
 						return of('');
 					}),
 				);
+			});
 		},
 
 		getPhotoImageUrl(asset: PhotoAssetBrowseDTO): Observable<string> {
