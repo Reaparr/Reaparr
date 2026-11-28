@@ -8,6 +8,79 @@ namespace Reaparr.IntegrationTests;
 public class CreateDownloadTasksEndpointIntegrationTests : BaseIntegrationTests
 {
     [Test]
+    public async Task ShouldRejectMixedIntegrationRequestBeforeCreatingMovie_WhenMusicIsIncluded()
+    {
+        // Arrange
+        var seed = new Seed(231166);
+        using var container = await CreateContainer(seed, config =>
+        {
+            config.DatabaseOptions = x =>
+            {
+                x.PlexServerCount = 1;
+                x.PlexAccountCount = 1;
+                x.PlexMovieLibraryCount = 1;
+                x.MovieCount = 1;
+                x.PlexMusicLibraryCount = 1;
+                x.MusicArtistCount = 1;
+                x.RadarrIntegrationCount = 1;
+            };
+            config.HttpClientOptions = (handler, _) => handler.SetupIdentityRequest(seed);
+        });
+        var factory = container.Resolve<IReaparrDbContextFactory>();
+        using var db = await factory.CreateAsync();
+        var movie = await db.PlexMovies.SingleAsync(CancellationToken);
+        var artist = await db.PlexMusicArtists.SingleAsync(CancellationToken);
+        var integrationId = await db.RadarrIntegrations.Select(x => x.Id).SingleAsync(CancellationToken);
+        var movieSelection = new DownloadMediaDTO
+        {
+            Type = PlexMediaType.Movie,
+            PlexLibraryId = movie.PlexLibraryId,
+            PlexServerId = movie.PlexServerId,
+            MediaIds = [movie.Id],
+            Qualities = [],
+            SelectionKind = null,
+        };
+        var request = new CreateDownloadTasksRequest(
+            [
+                movieSelection,
+                movieSelection with
+                {
+                    Type = PlexMediaType.MusicArtist,
+                    PlexLibraryId = artist.PlexLibraryId,
+                    PlexServerId = artist.PlexServerId,
+                    MediaIds = [artist.Id],
+                },
+            ],
+            integration: new IntegrationIdentity(IntegrationType.Radarr, integrationId)
+        );
+        using var client = container.GetApiClient();
+        await client.SignIn();
+
+        // Act
+        var create = await client.POSTAsync<
+            CreateDownloadTasksEndpoint,
+            CreateDownloadTasksEndpointRequest,
+            BaseResultDTO
+        >(new CreateDownloadTasksEndpointRequest { Request = request });
+
+        // Assert
+        create.Response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        create.Result.IsSuccess.ShouldBeFalse();
+        create
+            .Result.Errors.SelectMany(x => x.Reasons)
+            .Select(x => x.Message)
+            .ShouldContain(
+                "Integration downloads support only movie and TV selections.",
+                await create.Response.Content.ReadAsStringAsync(CancellationToken)
+            );
+        using var final = await factory.CreateAsync();
+        (await final.DownloadTaskMovie.CountAsync(CancellationToken)).ShouldBe(0);
+        (await final.DownloadTaskMovieFile.CountAsync(CancellationToken)).ShouldBe(0);
+        (await final.DownloadTaskMovieFileLogs.CountAsync(CancellationToken)).ShouldBe(0);
+        (await final.DownloadTaskMusicArtists.CountAsync(CancellationToken)).ShouldBe(0);
+    }
+
+    [Test]
     public async Task ShouldCompleteOriginalDownloadsForAllFiveFamilies_WhenCreatedThroughHttp()
     {
         // Arrange
