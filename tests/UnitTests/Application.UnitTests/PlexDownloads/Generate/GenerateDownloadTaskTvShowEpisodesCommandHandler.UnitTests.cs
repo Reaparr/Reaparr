@@ -97,7 +97,15 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
 
         // Act
         var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
-            new GenerateDownloadTaskTvShowEpisodesCommand([request])
+            new GenerateDownloadTaskTvShowEpisodesCommand([
+                request,
+                request with
+                {
+                    MediaIds = [episode.Id],
+                    Qualities = [],
+                    KeepCompletedInDownloadFolder = true,
+                },
+            ])
         );
 
         // Assert
@@ -110,6 +118,7 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
             await dbContext.DownloadTaskTvShow.Select(x => x.Id).ToArrayAsync(CancellationToken)
         );
         var files = target.Children.OrderBy(x => x.PlexApiPartId).ToArray();
+        files.Select(x => x.DirectoryMeta.KeepCompletedInDownloadFolder).ShouldBe([true, true]);
         files
             .Select(x => (x.PlexApiMediaId, x.PlexApiPartId, x.FileLocationUrl, x.DataTotal))
             .ShouldBe([
@@ -134,6 +143,7 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
         target.Calculate();
         target.DownloadStatus.ShouldBe(DownloadStatus.Completed);
         var control = tasks.Single(x => x.PlexApiRatingKey == singlePartEpisode.PlexApiRatingKey).Children.Single();
+        control.DirectoryMeta.KeepCompletedInDownloadFolder.ShouldBeFalse();
         (control.PlexApiPartId, control.FileName, control.DataTotal).ShouldBe(
             (singlePart.PlexApiPartId, singlePart.GetFileName, singlePart.Size)
         );

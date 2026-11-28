@@ -44,67 +44,62 @@ public static class DownloadMediaExtensions
         return result;
     }
 
-    public static List<DownloadMediaDTO> MergeAndGroupList(this List<DownloadMediaDTO> downloadMediaList)
+    public static List<DownloadMediaDTO> MergeAndGroupList(this List<DownloadMediaDTO> downloadMediaList) =>
+        GroupSelections(downloadMediaList, musicOnly: false);
+
+    /// <summary>
+    /// Merges music selections while keeping placement choices scoped to each media identity.
+    /// </summary>
+    public static List<DownloadMediaDTO> MergeMusicSelections(this List<DownloadMediaDTO> downloadMediaList) =>
+        GroupSelections(
+            downloadMediaList.Where(x =>
+                x.Type is PlexMediaType.MusicArtist or PlexMediaType.MusicAlbum or PlexMediaType.MusicTrack
+            ),
+            musicOnly: true
+        );
+
+    private static List<DownloadMediaDTO> GroupSelections(IEnumerable<DownloadMediaDTO> selections, bool musicOnly)
     {
-        return downloadMediaList
-            .GroupBy(x => new
+        var result = new List<DownloadMediaDTO>();
+        foreach (
+            var group in selections.GroupBy(x => new
             {
                 x.PlexServerId,
                 x.PlexLibraryId,
                 x.Type,
                 x.SelectionKind,
             })
-            .Select(group => new DownloadMediaDTO
-            {
-                PlexServerId = group.Key.PlexServerId,
-                PlexLibraryId = group.Key.PlexLibraryId,
-                MediaIds = group.SelectMany(x => x.MediaIds).Distinct().ToList(),
-                Type = group.Key.Type,
-                SelectionKind = group.Key.SelectionKind,
-                Qualities = group.SelectMany(x => x.Qualities).ToList(),
-                KeepCompletedInDownloadFolder = group.Any(x => x.KeepCompletedInDownloadFolder),
-            })
-            .ToList();
-    }
-
-    /// <summary>
-    /// Merges music selections while keeping placement choices scoped to each media identity.
-    /// </summary>
-    public static List<DownloadMediaDTO> MergeMusicSelections(this List<DownloadMediaDTO> downloadMediaList)
-    {
-        var result = new List<DownloadMediaDTO>();
-        foreach (
-            var group in downloadMediaList
-                .Where(x => x.Type is PlexMediaType.MusicArtist or PlexMediaType.MusicAlbum or PlexMediaType.MusicTrack)
-                .GroupBy(x => new
-                {
-                    x.PlexServerId,
-                    x.PlexLibraryId,
-                    x.Type,
-                    x.SelectionKind,
-                })
         )
         {
+            var ids = group.SelectMany(x => x.MediaIds).Distinct();
+            var merged = group.First() with { Qualities = group.SelectMany(x => x.Qualities).ToList() };
+            if (
+                !musicOnly
+                && group.Key.Type is not (PlexMediaType.TvShow or PlexMediaType.Season or PlexMediaType.Episode)
+            )
+            {
+                result.Add(
+                    merged with
+                    {
+                        MediaIds = ids.ToList(),
+                        KeepCompletedInDownloadFolder = group.Any(x => x.KeepCompletedInDownloadFolder),
+                    }
+                );
+                continue;
+            }
+
             var keptMediaIds = group
                 .Where(x => x.KeepCompletedInDownloadFolder)
                 .SelectMany(x => x.MediaIds)
                 .ToHashSet();
-            var qualities = group.SelectMany(x => x.Qualities).ToList();
-            foreach (var placement in group.SelectMany(x => x.MediaIds).Distinct().GroupBy(keptMediaIds.Contains))
-            {
+            foreach (var placement in ids.GroupBy(keptMediaIds.Contains))
                 result.Add(
-                    new DownloadMediaDTO
+                    merged with
                     {
-                        PlexServerId = group.Key.PlexServerId,
-                        PlexLibraryId = group.Key.PlexLibraryId,
-                        Type = group.Key.Type,
-                        SelectionKind = group.Key.SelectionKind,
                         MediaIds = placement.ToList(),
-                        Qualities = qualities,
                         KeepCompletedInDownloadFolder = placement.Key,
                     }
                 );
-            }
         }
 
         return result;
