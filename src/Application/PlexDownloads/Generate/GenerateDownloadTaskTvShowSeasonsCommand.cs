@@ -157,6 +157,11 @@ public class GenerateDownloadTaskTvShowSeasonsCommandHandler
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         // Create episodes downloadTasks
+        if (!episodesIds.Any(x => x.MediaIds.Count > 0))
+            return Result.Ok(
+                new DownloadTaskCreationReport { Seasons = seasonsToInsert.Count, RootTaskIds = rootTaskIds.ToArray() }
+            );
+
         var episodesResult = await _command.Send(
             new GenerateDownloadTaskTvShowEpisodesCommand(
                 new CreateDownloadTasksRequest(
