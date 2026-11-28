@@ -1,4 +1,8 @@
-﻿namespace Reaparr.Application.UnitTests;
+﻿using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Reaparr.Data;
+
+namespace Reaparr.Application.UnitTests;
 
 public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
     : BaseCommandUnitTest<GenerateDownloadTaskTvShowEpisodesCommand>
@@ -840,6 +844,71 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
         // Verify no movie download tasks were created
         var movieDownloadTasks = await IDbContext.DownloadTaskMovie.ToListAsync(CancellationToken);
         movieDownloadTasks.Count.ShouldBe(0);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldValidateOnlyLibraryIdsBeforeWriting_WhenLibraryOrItsServerIsUnavailable(bool disableServer)
+    {
+        // Arrange
+        await SetupDatabase(89010, config =>
+        {
+            config.TvShowCount = 1;
+            config.TvShowSeasonCount = 1;
+            config.TvShowEpisodeCount = 1;
+        });
+        using var db = IDbContext;
+        var episode = await db.PlexTvShowEpisodes.SingleAsync(CancellationToken);
+        if (disableServer)
+            await db
+                .PlexServers.Where(x => x.Id == episode.PlexServerId)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsEnabled, false), CancellationToken);
+        var requestedId = disableServer ? episode.PlexLibraryId : int.MaxValue;
+        var readCommands = new List<string>();
+        var name = db.DatabaseName;
+        var options = new DbContextOptionsBuilder<ReaparrDbContext>();
+        options.ConfigureSqlite(name, SqliteOpenMode.Memory);
+        options
+            .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking)
+            .LogTo(readCommands.Add, [RelationalEventId.CommandExecuted]);
+        SetupDependencies(builder =>
+            builder
+                .Register(c => new ReaparrDbContext(
+                    options.Options,
+                    c.Resolve<ILogger>(),
+                    c.Resolve<IPathProvider>(),
+                    c.Resolve<IAppRuntimeInfo>(),
+                    name
+                ))
+                .As<IReaparrDbContext>()
+                .SingleInstance()
+        );
+        var selection = new DownloadMediaDTO
+        {
+            Type = PlexMediaType.Episode,
+            SelectionKind = null,
+            MediaIds = [episode.Id],
+            PlexServerId = episode.PlexServerId,
+            PlexLibraryId = requestedId,
+            Qualities = [],
+        };
+
+        // Act
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
+            new GenerateDownloadTaskTvShowEpisodesCommand([selection])
+        );
+
+        // Assert
+        result.Errors.Single().Message.ShouldContain(requestedId.ToString());
+        var sql = readCommands.Single(x => x.Contains("FROM \"PlexLibraries\"", StringComparison.Ordinal));
+        var start = sql.IndexOf("SELECT ", StringComparison.Ordinal) + "SELECT ".Length;
+        var projection = sql[start..sql.IndexOf("FROM \"PlexLibraries\"", start, StringComparison.Ordinal)].Trim();
+        projection.ShouldEndWith(".\"Id\"");
+        projection.ShouldNotContain(",");
+        sql.ShouldNotContain("FolderPaths");
+        (await db.DownloadTaskTvShow.CountAsync(CancellationToken)).ShouldBe(0);
+        (await db.DownloadTaskTvShowEpisodeFile.CountAsync(CancellationToken)).ShouldBe(0);
     }
 
     [Test]

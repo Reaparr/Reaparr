@@ -68,15 +68,12 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
         // Get all unique library IDs to optimize database queries
         var libraryIds = groupedList.Select(x => x.PlexLibraryId).Distinct().ToList();
 
-        // Preload all required libraries into a dictionary
-        var plexLibraries = await _dbContext
-            .PlexLibraries.Include(x => x.PlexServer)
-            .Include(x => x.DefaultDestination)
-            .Where(x => libraryIds.Contains(x.Id))
-            .ToDictionaryAsync(x => x.Id, ct);
-
-        // Validate that all required libraries exist
-        var missingLibraryIds = libraryIds.Except(plexLibraries.Keys).ToList();
+        // The required server navigation must stay visible under its enabled-server query filter.
+        var visibleLibraryIds = await _dbContext
+            .PlexLibraries.Where(x => libraryIds.Contains(x.Id) && x.PlexServer!.IsEnabled)
+            .Select(x => x.Id)
+            .ToListAsync(ct);
+        var missingLibraryIds = libraryIds.Except(visibleLibraryIds).ToList();
         if (missingLibraryIds.Any())
         {
             _log.Here()
