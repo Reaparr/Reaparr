@@ -37,6 +37,7 @@
 				:col-content="8"
 				:edit-model="folderPath.displayName"
 				:allow-label-edit="!onlyDefaults && activeFolderPathGroup?.isFolderNameEditable && !folderPath.isDefault"
+				:label-edit-disabled="folderPathStore.isFolderPathSaving(folderPath.id)"
 				:title="toTranslation(folderPath.folderType).title"
 				:label="toTranslation(folderPath.folderType).label"
 				:text="toTranslation(folderPath.folderType).text"
@@ -57,6 +58,7 @@
 								class="folder-path-browse-button"
 								:cy="`${getFolderPathCyPrefix(folderPath)}-edit-button`"
 								icon="mdi-folder-open-outline"
+								:disabled="folderPathStore.isFolderPathSaving(folderPath.id)"
 								:aria-label="$t('components.folder-paths-overview.edit-path', { displayName: folderPath.displayName })"
 								@click="dialogStore.openDirectoryBrowserDialog(folderPath)" />
 						</q-input>
@@ -185,7 +187,7 @@ function completeDirectoryWrite(result: ResultDTO<FolderPathDTO>, session: numbe
 	set(directoryBrowserError, formatErrorResponse(result));
 }
 function confirmDirectoryBrowser(path: FolderPathDTO): void {
-	if (get(directoryBrowserSaving)) {
+	if (get(directoryBrowserSaving) || folderPathStore.isFolderPathSaving(path.id)) {
 		return;
 	}
 

@@ -462,7 +462,7 @@ describe('Change Folder Paths', () => {
 		});
 	}
 
-	it('keeps the persisted name after failure and applies a successful rename retry', () => {
+	it('keeps the persisted name after failure and protects the accepted retry from a competing directory edit', () => {
 		cy.getPageData();
 		createCustomMusicDestination();
 		const row = 'custom-music-folder-row';
@@ -483,9 +483,26 @@ describe('Change Folder Paths', () => {
 		cy.getCy('alert-dialog').should('not.exist');
 		cy.contains('[role="alert"]', message).should('be.visible');
 		cy.getCy(row).parents('.folder-path-row').should('not.contain.text', 'Retry Music Name');
+		const gate = Promise.withResolvers<undefined>();
+		cy.intercept({ method: 'PUT', url: FolderPathPaths.updateFolderPathEndpoint(), times: 1 }, (request) => {
+			request.on('before:response', () => gate.promise);
+		});
 		cy.getCy(row).parents('.folder-path-row').find('.editable-text-item').click();
 		cy.get('.q-popup-edit input').clear().type('Retry Music Name{enter}');
+		cy.getCy('custom-music-folder-edit-button').should('be.disabled');
+		cy.getCy('default-music-folder-edit-button').should('not.be.disabled');
+		cy.then(() => gate.resolve(undefined));
 		cy.wait('@saveFolderPath');
+		cy.getCy(row).parents('.folder-path-row').should('contain.text', 'Retry Music Name');
+		cy.getCy('custom-music-folder-edit-button').should('not.be.disabled').click();
+		cy.getCy('directory-browser-row-return').click();
+		chooseRootDirectory('Photos');
+		cy.wait('@saveFolderPath').its('request.body').should('deep.include', { displayName: 'Retry Music Name', directory: '/Photos' });
+		cy.getCy('directory-browser-confirm-button').should('not.exist');
+		cy.reload();
+		cy.wait('@getFolderPaths');
+		cy.getCy('folder-path-tab-music-folder').click();
+		cy.getCy('custom-music-folder-input').should('have.value', '/Photos');
 		cy.getCy(row).parents('.folder-path-row').should('contain.text', 'Retry Music Name');
 	});
 

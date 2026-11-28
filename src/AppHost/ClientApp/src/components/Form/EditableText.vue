@@ -2,6 +2,7 @@
 	<q-list class="editable-text">
 		<q-item
 			clickable
+			:disable="disabled"
 			class="editable-text-item items-center">
 			<template v-if="!editMode">
 				<q-item-section>
@@ -22,6 +23,7 @@
 				v-slot="scope"
 				:model-value="model"
 				square
+				:disable="disabled"
 				auto-save
 				@before-show="editMode = true"
 				@before-hide="editMode = false"

@@ -3,7 +3,7 @@ import { defineStore, acceptHMRUpdate } from 'pinia';
 import { reactive, computed, toRefs } from 'vue';
 import { tap, map } from 'rxjs/operators';
 import type { Observable } from 'rxjs';
-import { throwError } from 'rxjs';
+import { defer, finalize, shareReplay, throwError } from 'rxjs';
 import { type FolderPathDTO, FolderType, PlexMediaType, SortDirection } from '@dto';
 import { StoreNames, type ISetupResult, type IFolderPathGroup, type ResultDTO } from '@interfaces';
 import { folderPathApi } from '@api';
@@ -13,11 +13,13 @@ import { getSortOrder } from '@composables';
 
 interface IFolderPathStoreState {
 	folderPaths: FolderPathDTO[];
+	savingFolderIds: Set<number>;
 }
 
 export const useFolderPathStore = defineStore(StoreNames.FolderPathStore, () => {
 	const defaultState: IFolderPathStoreState = {
 		folderPaths: [],
+		savingFolderIds: new Set(),
 	};
 
 	const state = reactive<IFolderPathStoreState>(cloneDeep(defaultState));
@@ -61,30 +63,14 @@ export const useFolderPathStore = defineStore(StoreNames.FolderPathStore, () => 
 		},
 		setFolderPathDirectory(folderPathId: number, directory: string): Observable<ResultDTO<FolderPathDTO>> {
 			telemetry.folderDirectoryChanged(folderPathId);
-			let folderPath = getters.getFolderPath(folderPathId);
-			if (folderPath) {
-				folderPath = { ...folderPath, directory };
-				return actions.updateFolderPath(folderPath);
-			}
-			return throwError(() => 'Could not find folderPath with id: ' + folderPathId);
+			return updateField(folderPathId, { directory });
 		},
 		setFolderPathDisplayName(folderPathId: number, displayName: string): Observable<ResultDTO<FolderPathDTO>> {
 			telemetry.folderNameChanged(folderPathId);
-			let folderPath = getters.getFolderPath(folderPathId);
-			if (folderPath) {
-				folderPath = { ...folderPath, displayName };
-				return actions.updateFolderPath(folderPath);
-			}
-			return throwError(() => 'Could not find folderPath with id: ' + folderPathId);
+			return updateField(folderPathId, { displayName });
 		},
 		updateFolderPath(folderPath: FolderPathDTO): Observable<ResultDTO<FolderPathDTO>> {
-			return folderPathApi.updateFolderPathEndpoint(folderPath).pipe(
-				tap((x) => {
-					if (x.isSuccess && x.value) {
-						updateFolderPathInState(x.value);
-					}
-				}),
-			);
+			return saveFolderPath(folderPath.id, () => folderPath);
 		},
 		deleteFolderPath(folderPathId: number) {
 			telemetry.folderDeleteRequested(folderPathId);
@@ -106,8 +92,33 @@ export const useFolderPathStore = defineStore(StoreNames.FolderPathStore, () => 
 		},
 	};
 
+	function updateField(id: number, change: Pick<FolderPathDTO, 'directory'> | Pick<FolderPathDTO, 'displayName'>) {
+		return saveFolderPath(id, () => {
+			const current = getters.getFolderPath(id);
+			return current && { ...current, ...change };
+		});
+	}
+
+	function saveFolderPath(id: number, getPayload: () => FolderPathDTO | undefined): Observable<ResultDTO<FolderPathDTO>> {
+		// An accepted PUT outlives the component that submitted it.
+		return defer(() => {
+			const pending = state.savingFolderIds;
+			if (pending.has(id)) return throwError(() => new Error('This folder already has an update in progress.'));
+			const payload = getPayload();
+			if (!payload) return throwError(() => 'Could not find folderPath with id: ' + id);
+			pending.add(id);
+			return folderPathApi.updateFolderPathEndpoint(payload).pipe(
+				tap((result) => {
+					if (pending === state.savingFolderIds && result.isSuccess && result.value) updateFolderPathInState(result.value);
+				}),
+				finalize(() => pending.delete(id)),
+			);
+		}).pipe(shareReplay({ bufferSize: 1, refCount: false }));
+	}
+
 	// Getters
 	const getters = {
+		isFolderPathSaving: (id: number): boolean => state.savingFolderIds.has(id),
 		getFolderPaths: (): FolderPathDTO[] => state.folderPaths,
 		getFolderPath: (id: number): FolderPathDTO | undefined =>
 			state.folderPaths.find((x) => x.id === id),
