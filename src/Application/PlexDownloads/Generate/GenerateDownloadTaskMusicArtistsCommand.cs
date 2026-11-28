@@ -94,18 +94,20 @@ public class GenerateDownloadTaskMusicArtistsCommandHandler
                     )
                     .LogError();
 
+            var ratingKeys = artists.Select(x => x.PlexApiRatingKey).ToArray();
+            var existingTasks = await _dbContext
+                .DownloadTaskMusicArtists.WhereIntegrationOwnershipMatches(null)
+                .Where(x =>
+                    x.PlexServerId == selection.PlexServerId
+                    && x.PlexLibraryId == selection.PlexLibraryId
+                    && ratingKeys.Contains(x.PlexApiRatingKey)
+                )
+                .ToListAsync(cancellationToken);
+            var tasksByKey = existingTasks.ToLookup(x => x.PlexApiRatingKey);
+
             foreach (var artist in artists)
             {
-                var existing = await _dbContext
-                    .DownloadTaskMusicArtists.AsTracking()
-                    .WhereIntegrationOwnershipMatches(null)
-                    .FirstOrDefaultAsync(
-                        x =>
-                            x.PlexServerId == artist.PlexServerId
-                            && x.PlexLibraryId == artist.PlexLibraryId
-                            && x.PlexApiRatingKey == artist.PlexApiRatingKey,
-                        cancellationToken
-                    );
+                var existing = tasksByKey[artist.PlexApiRatingKey].FirstOrDefault();
                 if (existing is null)
                 {
                     var artistTask = artist.MapToDownloadTask(null);
