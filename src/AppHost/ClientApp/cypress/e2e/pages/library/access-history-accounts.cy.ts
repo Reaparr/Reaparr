@@ -137,15 +137,15 @@ describe('Library access timeline local filters', () => {
 			seed: 113,
 			plexAccountCount: 0,
 			plexServerCount: 2,
-			plexMovieLibraryCount: 2,
+			plexMovieLibraryCount: 3,
 			plexTvShowLibraryCount: 0,
 			movieCount: 0,
 		}).then(({ plexServers, plexLibraries }) => {
 			const serverA = plexServers[0]!;
 			const serverB = plexServers[1]!;
-			const [recentLibrary, olderLibrary] = plexLibraries.filter((library) => library.plexServerId === serverA.id);
+			const [recentLibrary, olderLibrary, activeLibrary] = plexLibraries.filter((library) => library.plexServerId === serverA.id);
 			const otherLibrary = plexLibraries.find((library) => library.plexServerId === serverB.id)!;
-			if (!recentLibrary || !olderLibrary) throw new Error('Expected two libraries on the first server');
+			if (!recentLibrary || !olderLibrary || !activeLibrary) throw new Error('Expected three libraries on the first server');
 			const histories = [
 				{ accountId: 101, library: recentLibrary, grantedAt: relativeTimestamp(5, 10), revokedAt: relativeTimestamp(3, 16) },
 				{ accountId: 102, library: olderLibrary, grantedAt: relativeTimestamp(20, 10), revokedAt: relativeTimestamp(10, 16) },
@@ -166,6 +166,8 @@ describe('Library access timeline local filters', () => {
 					state,
 				}))),
 			};
+			timeline.events.push({ ...timeline.events[0]!, id: 7, plexLibraryId: activeLibrary.id, plexLibraryName: activeLibrary.title, createdAt: relativeTimestamp(40, 9), refreshRunId: 'old-open-grant' });
+			const activeRow = `account-101-server-${serverA.id}-library-${activeLibrary.id}`;
 			const rowIds = histories.map((history) => `account-${history.accountId}-server-${history.library.plexServerId}-library-${history.library.id}`);
 			const assertRows = (expected: string[]) => {
 				cy.get('[data-cy="library-access-timeline-gantt"] [data-row-id]').should(($rows) => {
@@ -182,15 +184,21 @@ describe('Library access timeline local filters', () => {
 			cy.visit(route('/library/access-history'));
 			cy.getPageData();
 			cy.wait('@localAccessTimeline').its('request.query').should('deep.equal', {});
-			assertRows([rowIds[0]!, rowIds[2]!]);
+			assertRows([rowIds[0]!, rowIds[2]!, activeRow]);
 
 			cy.get('[data-cy="library-access-timeline-server-filter"]').click();
 			cy.contains('[role="option"]', serverA.name).click();
 			cy.tick(250);
+			assertRows([rowIds[0]!, activeRow]);
+			cy.get('[data-cy="library-access-timeline-library-filter"]').click();
+			cy.contains('[role="option"]', activeLibrary.title).click();
+			assertRows([activeRow]);
+			cy.get('[data-cy="library-access-timeline-library-filter"]').click();
+			cy.contains('[role="option"]', recentLibrary.title).click();
 			assertRows([rowIds[0]!]);
 			cy.get('[data-cy="library-access-timeline-zoom-filter"]').contains('button', 'All').click();
 			cy.tick(250);
-			assertRows([rowIds[0]!, rowIds[1]!]);
+			assertRows([rowIds[0]!]);
 			cy.get('[data-cy="library-access-timeline-gantt"]').should('have.attr', 'data-zoom-preset', 'All');
 			cy.get('[data-cy="library-access-timeline-library-filter"]').click();
 			cy.contains('[role="option"]', olderLibrary.title).click();
@@ -210,7 +218,7 @@ describe('Library access timeline local filters', () => {
 			cy.reload();
 			cy.getPageData();
 			cy.wait('@localAccessTimeline').its('request.query').should('deep.equal', {});
-			assertRows([rowIds[0]!, rowIds[2]!]);
+			assertRows([rowIds[0]!, rowIds[2]!, activeRow]);
 			cy.get('@localAccessTimeline.all').should('have.length', 2);
 		});
 	});

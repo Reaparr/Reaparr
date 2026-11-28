@@ -21,6 +21,7 @@ export type LibraryAccessTimelineZoomPreset = '1d' | '7d' | '30d' | '90d' | 'All
 export interface LibraryAccessTimelineInterval {
 	id: string;
 	rowId: string;
+	libraryId: number | null;
 	accountName: string;
 	serverGroupId: string;
 	serverName: string;
@@ -141,41 +142,6 @@ export const useLibraryAccessTimelineStore = defineStore(StoreNames.LibraryAcces
 		return `${hours}h`;
 	}
 
-	function getFilteredEvents(options?: {
-		ignoreLibraryFilter?: boolean;
-		ignoreDateFilter?: boolean;
-	}): PlexLibraryAccessTimelineEventDTO[] {
-		const ignoreDateFilter = options?.ignoreDateFilter ?? false;
-		const fromMs = !ignoreDateFilter && state.filters.fromUtc ? new Date(state.filters.fromUtc).getTime() : null;
-		const toMs = !ignoreDateFilter && state.filters.toUtc ? new Date(state.filters.toUtc).getTime() : null;
-		const ignoreLibraryFilter = options?.ignoreLibraryFilter ?? false;
-
-		return state.timeline.events.filter((event) => {
-			if (state.filters.plexServerId && event.plexServerId !== state.filters.plexServerId) {
-				return false;
-			}
-
-			if (!ignoreLibraryFilter && state.filters.plexLibraryId && event.plexLibraryId !== state.filters.plexLibraryId) {
-				return false;
-			}
-
-			const eventMs = new Date(event.createdAt).getTime();
-			if (!Number.isFinite(eventMs)) {
-				return false;
-			}
-
-			if ((fromMs !== null) && eventMs < fromMs) {
-				return false;
-			}
-
-			if ((toMs !== null) && eventMs > toMs) {
-				return false;
-			}
-
-			return true;
-		});
-	}
-
 	function intervalOverlapsDateWindow(interval: LibraryAccessTimelineInterval, fromMs: number | null, toMs: number | null): boolean {
 		if (fromMs === null && toMs === null) {
 			return true;
@@ -198,83 +164,81 @@ export const useLibraryAccessTimelineStore = defineStore(StoreNames.LibraryAcces
 		return true;
 	}
 
-	const getters = {
-		timelineIntervals: computed((): LibraryAccessTimelineInterval[] => {
-			const now = new Date();
-			const fromMs = state.filters.fromUtc ? new Date(state.filters.fromUtc).getTime() : null;
-			const toMs = state.filters.toUtc ? new Date(state.filters.toUtc).getTime() : null;
-			const filteredEvents = getFilteredEvents({ ignoreDateFilter: true });
-			const groupedEvents = groupBy(
-				orderBy(filteredEvents, (event) => event.createdAt, getSortOrder(SortDirection.Asc)),
-				(event) => buildRowId(event.plexAccountId, event.plexServerId, event.plexLibraryId),
-			);
+	const intervalsInWindow = computed((): LibraryAccessTimelineInterval[] => {
+		const now = new Date();
+		const fromMs = state.filters.fromUtc ? new Date(state.filters.fromUtc).getTime() : null;
+		const toMs = state.filters.toUtc ? new Date(state.filters.toUtc).getTime() : null;
+		const filteredEvents = state.timeline.events.filter((event) =>
+			(!state.filters.plexServerId || event.plexServerId === state.filters.plexServerId) && Number.isFinite(new Date(event.createdAt).getTime()));
+		const groupedEvents = groupBy(
+			orderBy(filteredEvents, (event) => event.createdAt, getSortOrder(SortDirection.Asc)),
+			(event) => buildRowId(event.plexAccountId, event.plexServerId, event.plexLibraryId),
+		);
 
-			return Object.entries(groupedEvents).flatMap(([rowId, events]) => {
-				const intervals: LibraryAccessTimelineInterval[] = [];
-				let openGrant: PlexLibraryAccessTimelineEventDTO | null = null;
+		return Object.entries(groupedEvents).flatMap(([rowId, events]) => {
+			const intervals: LibraryAccessTimelineInterval[] = [];
+			let openGrant: PlexLibraryAccessTimelineEventDTO | null = null;
 
-				for (const event of events) {
-					if (event.state === PlexAccessState.Granted) {
-						openGrant = event;
-						continue;
-					}
-
-					if ((event.state === PlexAccessState.Revoked) && openGrant) {
-						const start = new Date(openGrant.createdAt);
-						const end = new Date(event.createdAt);
-						if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
-							openGrant = null;
-							continue;
-						}
-						intervals.push({
-							id: `${rowId}-${openGrant.refreshRunId}-${event.refreshRunId}`,
-							rowId,
-							serverGroupId: getServerGroupId(openGrant),
-							accountName: getAccountName(openGrant),
-							serverName: getServerName(openGrant),
-							libraryName: getLibraryName(openGrant),
-							grantedAt: openGrant.createdAt,
-							revokedAt: event.createdAt,
-							start,
-							end,
-							durationLabel: formatDuration(start, end),
-						});
-						openGrant = null;
-					}
+			for (const event of events) {
+				if (event.state === PlexAccessState.Granted) {
+					openGrant = event;
+					continue;
 				}
 
-				if (openGrant) {
+				if ((event.state === PlexAccessState.Revoked) && openGrant) {
 					const start = new Date(openGrant.createdAt);
-					if (Number.isNaN(start.getTime())) {
-						return intervals;
-					}
+					const end = new Date(event.createdAt);
 					intervals.push({
-						id: `${rowId}-${openGrant.refreshRunId}-active`,
+						id: `${rowId}-${openGrant.refreshRunId}-${event.refreshRunId}`,
 						rowId,
+						libraryId: openGrant.plexLibraryId ?? null,
 						serverGroupId: getServerGroupId(openGrant),
 						accountName: getAccountName(openGrant),
 						serverName: getServerName(openGrant),
 						libraryName: getLibraryName(openGrant),
 						grantedAt: openGrant.createdAt,
-						revokedAt: null,
+						revokedAt: event.createdAt,
 						start,
-						end: now,
-						durationLabel: formatDuration(start, now),
+						end,
+						durationLabel: formatDuration(start, end),
 					});
+					openGrant = null;
 				}
+			}
 
-				return intervals.filter((interval) => intervalOverlapsDateWindow(interval, fromMs, toMs));
-			});
-		}),
+			if (openGrant) {
+				const start = new Date(openGrant.createdAt);
+				intervals.push({
+					id: `${rowId}-${openGrant.refreshRunId}-active`,
+					rowId,
+					libraryId: openGrant.plexLibraryId ?? null,
+					serverGroupId: getServerGroupId(openGrant),
+					accountName: getAccountName(openGrant),
+					serverName: getServerName(openGrant),
+					libraryName: getLibraryName(openGrant),
+					grantedAt: openGrant.createdAt,
+					revokedAt: null,
+					start,
+					end: now,
+					durationLabel: formatDuration(start, now),
+				});
+			}
+
+			return intervals.filter((interval) => intervalOverlapsDateWindow(interval, fromMs, toMs));
+		});
+	});
+
+	const getters = {
+		timelineIntervals: computed(() => state.filters.plexLibraryId === null
+			? intervalsInWindow.value
+			: intervalsInWindow.value.filter((interval) => interval.libraryId === state.filters.plexLibraryId)),
 		currentStateRows: computed((): PlexLibraryAccessCurrentStateLibraryDTO[] => compact(state.timeline.currentState.flatMap((server) => server.libraries))),
 		filteredLibraryIdsForSelectedServer: computed((): number[] => {
 			if (!state.filters.plexServerId) {
 				return [];
 			}
 
-			const eventLibraryIds = getFilteredEvents({ ignoreLibraryFilter: true })
-				.map((event) => event.plexLibraryId)
-				.filter((id): id is number => typeof id === 'number');
+			const eventLibraryIds = intervalsInWindow.value.map((interval) => interval.libraryId).filter((id): id is number => id !== null);
 
 			return Array.from(new Set(eventLibraryIds)).sort((left, right) => left - right);
 		}),
