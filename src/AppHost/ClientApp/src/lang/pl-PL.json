@@ -160,6 +160,7 @@
         },
         "app-bar": {
             "notifications": "Powiadomienia",
+            "notifications-count": "Powiadomienia: {count}",
             "no-accounts": "Brak dostępnych kont",
             "copy-version": "Kopiuj wersję Reaparr - { version }",
             "update-available": "",

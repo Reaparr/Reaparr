@@ -160,6 +160,7 @@
         },
         "app-bar": {
             "notifications": "Benachrichtigungen",
+            "notifications-count": "Benachrichtigungen: {count}",
             "no-accounts": "Keine Konten verfügbar",
             "copy-version": "Reaparr-Version kopieren - { version }",
             "update-available": "",

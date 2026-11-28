@@ -36,7 +36,8 @@ describe('Notification action recovery', () => {
 			}).as('notifications');
 			cy.visit(route('/settings/ui'), { onBeforeLoad: installReconnectFixture });
 			cy.wait('@notifications');
-			cy.getCy('notifications-button').filter(':visible').click();
+			cy.getCy('notifications-button').filter(':visible').focus().should('have.focus');
+			cy.press(Cypress.Keyboard.Keys.SPACE);
 			cy.getCy('notification-1').should('be.visible');
 		});
 	});
@@ -76,6 +77,7 @@ describe('Notification action recovery', () => {
 
 	it('Should retain a failed hide for retry and remove only the successful row', () => {
 		let calls = 0;
+		cy.getCy('notifications-button').filter(':visible').should('have.attr', 'aria-label', 'Notifications: 2');
 		cy.intercept('PATCH', NotificationPaths.setNotificationVisibilityEndpoint(), (request) => {
 			calls++;
 			expect(request.body).to.deep.equal({ id: 1, hidden: true });
@@ -90,10 +92,12 @@ describe('Notification action recovery', () => {
 		cy.getCy('close-alert-dialog').click();
 		cy.getCy('notification-1').should('be.visible');
 		cy.getCy('notification-2').should('be.visible');
+		cy.getCy('notifications-button').filter(':visible').should('have.attr', 'aria-label', 'Notifications: 2');
 		cy.getCy('notification-1').click();
 		cy.wait('@hide').its('response.statusCode').should('eq', 200);
 		cy.getCy('notification-1').should('not.exist');
 		cy.getCy('notification-2').should('be.visible');
+		cy.getCy('notifications-button').filter(':visible').should('have.attr', 'aria-label', 'Notifications: 1');
 		cy.then(() => expect(calls).to.equal(2));
 	});
 
@@ -116,6 +120,7 @@ describe('Notification action recovery', () => {
 		cy.getCy('clear-notifications').click();
 		cy.wait('@clear').its('response.statusCode').should('eq', 200);
 		cy.get('.notification-drawer').should('not.be.visible');
+		cy.getCy('notifications-button').filter(':visible').should('have.attr', 'aria-label', 'Notifications');
 		cy.getCy('notifications-button').filter(':visible').click();
 		cy.get('.notification-drawer').should('be.visible');
 		cy.getCy('notification-1').should('not.exist');

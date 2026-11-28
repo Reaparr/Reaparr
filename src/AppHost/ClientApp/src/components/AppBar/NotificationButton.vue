@@ -4,13 +4,13 @@
 		round
 		flat
 		icon="mdi-bell"
-		:aria-label="$t('components.app-bar.notifications')"
+		:aria-label="visibleCount ? $t('components.app-bar.notifications-count', { count: visibleCount }) : $t('components.app-bar.notifications')"
 		data-cy="notifications-button"
 		@click="toggleNotificationDrawer">
 		<QGlowBadge
-			v-if="notificationsStore.getVisibleNotifications.length > 0"
+			v-if="visibleCount"
 			color="positive"
-			:value="notificationsStore.getVisibleNotifications.length" />
+			:value="visibleCount" />
 	</q-btn>
 </template>
 
@@ -18,6 +18,7 @@
 import { useNotificationsStore } from '@store';
 
 const notificationsStore = useNotificationsStore();
+const visibleCount = computed(() => notificationsStore.getVisibleNotifications.length);
 
 function toggleNotificationDrawer() {
 	emit('toggle');
