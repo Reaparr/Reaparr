@@ -1,7 +1,6 @@
 using System.Net;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.WebUtilities;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Serilog.Sinks.TestCorrelator;
 using MediaTypeHeaderValue = System.Net.Http.Headers.MediaTypeHeaderValue;
@@ -45,7 +44,7 @@ public class GetPhotoAssetImageEndpointUnitTests
                 AssetId = asset.Id,
                 Representation = PhotoImageRepresentation.Original,
             },
-            services => services.AddMemoryCache().AddSingleton(clientFactory.Object)
+            services => services.AddSingleton(clientFactory.Object)
         );
 
         result.IsValid.ShouldBeTrue();
@@ -112,7 +111,7 @@ public class GetPhotoAssetImageEndpointUnitTests
                 Width = 320,
                 Height = 240,
             },
-            services => services.AddMemoryCache().AddSingleton(clientFactory.Object)
+            services => services.AddSingleton(clientFactory.Object)
         );
 
         result.IsValid.ShouldBeTrue();
@@ -183,7 +182,7 @@ public class GetPhotoAssetImageEndpointUnitTests
                 Width = 320,
                 Height = 240,
             },
-            services => services.AddMemoryCache().AddSingleton(clientFactory.Object)
+            services => services.AddSingleton(clientFactory.Object)
         );
 
         // Assert
@@ -243,7 +242,7 @@ public class GetPhotoAssetImageEndpointUnitTests
                 AssetId = asset.Id,
                 Representation = PhotoImageRepresentation.Original,
             },
-            services => services.AddMemoryCache().AddSingleton(clientFactory.Object)
+            services => services.AddSingleton(clientFactory.Object)
         );
 
         // Assert
@@ -285,7 +284,7 @@ public class GetPhotoAssetImageEndpointUnitTests
                 AssetId = asset.Id,
                 Representation = PhotoImageRepresentation.Original,
             },
-            services => services.AddMemoryCache().AddSingleton(clientFactory.Object)
+            services => services.AddSingleton(clientFactory.Object)
         );
 
         // Assert
@@ -340,7 +339,7 @@ public class GetPhotoAssetImageEndpointUnitTests
                 Width = 320,
                 Height = 240,
             },
-            services => services.AddMemoryCache().AddSingleton(clientFactory.Object)
+            services => services.AddSingleton(clientFactory.Object)
         );
 
         // Assert
@@ -395,7 +394,7 @@ public class GetPhotoAssetImageEndpointUnitTests
                 AssetId = clip.Id,
                 Representation = PhotoImageRepresentation.Original,
             },
-            services => services.AddMemoryCache().AddSingleton(clientFactory.Object)
+            services => services.AddSingleton(clientFactory.Object)
         );
         var foreignScope = await TestEndpointHandleAsync(
             new GetPhotoAssetImageRequest
@@ -404,7 +403,7 @@ public class GetPhotoAssetImageEndpointUnitTests
                 AssetId = foreignAsset.Id,
                 Representation = PhotoImageRepresentation.Original,
             },
-            services => services.AddMemoryCache().AddSingleton(clientFactory.Object)
+            services => services.AddSingleton(clientFactory.Object)
         );
 
         // Assert
@@ -454,9 +453,7 @@ public class GetPhotoAssetImageEndpointUnitTests
         };
 
         // Act
-        var result = await TestEndpointHandleAsync(request, services =>
-            services.AddMemoryCache().AddSingleton(clientFactory.Object)
-        );
+        var result = await TestEndpointHandleAsync(request, services => services.AddSingleton(clientFactory.Object));
 
         // Assert
         result.IsValid.ShouldBeTrue();
@@ -513,7 +510,7 @@ public class GetPhotoAssetImageEndpointUnitTests
                 AssetId = asset.Id,
                 Representation = PhotoImageRepresentation.Original,
             },
-            services => services.AddMemoryCache().AddSingleton(clientFactory.Object)
+            services => services.AddSingleton(clientFactory.Object)
         );
 
         // Assert
@@ -563,7 +560,7 @@ public class GetPhotoAssetImageEndpointUnitTests
                 AssetId = asset.Id,
                 Representation = PhotoImageRepresentation.Original,
             },
-            services => services.AddMemoryCache().AddSingleton(clientFactory.Object)
+            services => services.AddSingleton(clientFactory.Object)
         );
 
         // Assert
@@ -627,7 +624,7 @@ public class GetPhotoAssetImageEndpointUnitTests
                 AssetId = asset.Id,
                 Representation = PhotoImageRepresentation.Original,
             },
-            services => services.AddMemoryCache().AddSingleton(clientFactory.Object)
+            services => services.AddSingleton(clientFactory.Object)
         );
 
         // Assert
@@ -657,7 +654,7 @@ public class GetPhotoAssetImageEndpointUnitTests
 
         // Act
         var result = await TestEndpointHandleAsync(request, services =>
-            services.AddMemoryCache().AddSingleton(Mock.Mock<IHttpClientFactory>().Object)
+            services.AddSingleton(Mock.Mock<IHttpClientFactory>().Object)
         );
 
         // Assert
@@ -687,9 +684,7 @@ public class GetPhotoAssetImageEndpointUnitTests
         };
 
         // Act
-        var result = await TestEndpointHandleAsync(request, services =>
-            services.AddMemoryCache().AddSingleton(clientFactory.Object)
-        );
+        var result = await TestEndpointHandleAsync(request, services => services.AddSingleton(clientFactory.Object));
 
         // Assert
         result.IsValid.ShouldBeFalse();
@@ -726,9 +721,7 @@ public class GetPhotoAssetImageEndpointUnitTests
             AssetId = asset.Id,
             Representation = PhotoImageRepresentation.Original,
         };
-        var initial = await TestEndpointHandleAsync(request, services =>
-            services.AddMemoryCache().AddSingleton(clientFactory.Object)
-        );
+        var initial = await TestEndpointHandleAsync(request, services => services.AddSingleton(clientFactory.Object));
         initial.StatusCode.ShouldBe(StatusCodes.Status200OK);
         var etag = initial.Endpoint.HttpContext.Response.Headers.ETag.ToString();
         var endpoint = initial.Endpoint;
@@ -776,9 +769,7 @@ public class GetPhotoAssetImageEndpointUnitTests
             AssetId = asset.Id,
             Representation = PhotoImageRepresentation.Original,
         };
-        var initial = await TestEndpointHandleAsync(request, services =>
-            services.AddMemoryCache().AddSingleton(clientFactory.Object)
-        );
+        var initial = await TestEndpointHandleAsync(request, services => services.AddSingleton(clientFactory.Object));
         initial.StatusCode.ShouldBe(StatusCodes.Status200OK);
         var versionedETag = initial.Endpoint.HttpContext.Response.Headers.ETag.ToString();
         versionedETag.ShouldStartWith("\"v2-");
@@ -834,9 +825,7 @@ public class GetPhotoAssetImageEndpointUnitTests
             AssetId = asset.Id,
             Representation = PhotoImageRepresentation.Original,
         };
-        var initial = await TestEndpointHandleAsync(request, services =>
-            services.AddMemoryCache().AddSingleton(clientFactory.Object)
-        );
+        var initial = await TestEndpointHandleAsync(request, services => services.AddSingleton(clientFactory.Object));
         initial.StatusCode.ShouldBe(StatusCodes.Status200OK);
         var originalETag = initial.Endpoint.HttpContext.Response.Headers.ETag.ToString();
         if (changeRepresentation)
@@ -891,9 +880,7 @@ public class GetPhotoAssetImageEndpointUnitTests
             Width = 320,
             Height = 240,
         };
-        var initial = await TestEndpointHandleAsync(request, services =>
-            services.AddMemoryCache().AddSingleton(clientFactory.Object)
-        );
+        var initial = await TestEndpointHandleAsync(request, services => services.AddSingleton(clientFactory.Object));
         initial.StatusCode.ShouldBe(StatusCodes.Status200OK);
         var etag = initial.Endpoint.HttpContext.Response.Headers.ETag.ToString();
         var endpoint = initial.Endpoint;
@@ -941,9 +928,7 @@ public class GetPhotoAssetImageEndpointUnitTests
             Width = 320,
             Height = 240,
         };
-        var initial = await TestEndpointHandleAsync(request, services =>
-            services.AddMemoryCache().AddSingleton(clientFactory.Object)
-        );
+        var initial = await TestEndpointHandleAsync(request, services => services.AddSingleton(clientFactory.Object));
         initial.StatusCode.ShouldBe(StatusCodes.Status200OK);
         var firstETag = initial.Endpoint.HttpContext.Response.Headers.ETag.ToString();
         firstETag.ShouldContain("320x240");
@@ -994,9 +979,7 @@ public class GetPhotoAssetImageEndpointUnitTests
             AssetId = asset.Id,
             Representation = PhotoImageRepresentation.Original,
         };
-        var initial = await TestEndpointHandleAsync(request, services =>
-            services.AddMemoryCache().AddSingleton(clientFactory.Object)
-        );
+        var initial = await TestEndpointHandleAsync(request, services => services.AddSingleton(clientFactory.Object));
         initial.StatusCode.ShouldBe(StatusCodes.Status200OK);
         var etag = initial.Endpoint.HttpContext.Response.Headers.ETag.ToString();
         if (disableLibrary)
@@ -1024,66 +1007,66 @@ public class GetPhotoAssetImageEndpointUnitTests
     }
 
     [Test]
-    public async Task ShouldReuseSuccessfulConnectionUntilCacheEntryIsEvicted()
+    public async Task ShouldUseCurrentPreferredConnection_OnNextDistinctImageRequest()
     {
         // Arrange
         await SetupDatabase(84010, config =>
         {
             config.PlexAccountCount = 1;
+            config.PlexServerCount = 1;
+            config.PlexServerConnectionPerServerCount = 2;
             config.PlexPhotoLibraryCount = 1;
             config.PhotoAlbumCount = 1;
-            config.PhotoCount = 1;
+            config.PhotoCount = 2;
         });
         var dbContext = IDbContext;
-        var asset = await dbContext.PlexPhotoMediaData.SingleAsync(CancellationToken);
-        var originalConnection = (
+        var assets = await dbContext.PlexPhotoMediaData.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var asset = assets[0];
+        var initialConnection = (
             await dbContext.ChoosePlexServerConnection(asset.PlexServerId, CancellationToken)
         ).Value;
-        const string replacementUrl = "https://replacement.plex.example:32400";
-        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var alternateConnection = await dbContext
+            .PlexServerConnections.Where(x => x.PlexServerId == asset.PlexServerId && x.Id != initialConnection.Id)
+            .FirstOrDefaultAsync(CancellationToken);
+        alternateConnection.ShouldNotBeNull();
         var handler = new StubHttpMessageHandler(
             new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1]) },
-            new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([2]) },
-            new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([3]) }
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([2]) }
         );
         foreach (var response in handler.Responses)
             response.Content.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
-        var clientFactory = CreateClientFactory(handler, expectedCalls: 3);
+        var clientFactory = CreateClientFactory(handler, expectedCalls: 2);
         var request = new GetPhotoAssetImageRequest
         {
             PlexLibraryId = asset.PlexLibraryId,
             AssetId = asset.Id,
             Representation = PhotoImageRepresentation.Original,
         };
-        var initial = await TestEndpointHandleAsync(request, services =>
-            services.AddSingleton<IMemoryCache>(cache).AddSingleton(clientFactory.Object)
-        );
+        var initial = await TestEndpointHandleAsync(request, services => services.AddSingleton(clientFactory.Object));
         initial.StatusCode.ShouldBe(StatusCodes.Status200OK);
         await dbContext
-            .PlexServerConnections.Where(x => x.PlexServerId == asset.PlexServerId)
-            .ExecuteUpdateAsync(x => x.SetProperty(y => y.Url, replacementUrl), CancellationToken);
+            .PlexServers.Where(x => x.Id == asset.PlexServerId)
+            .ExecuteUpdateAsync(
+                s => s.SetProperty(x => x.PreferredConnectionId, alternateConnection.Id),
+                CancellationToken
+            );
+        await dbContext
+            .PlexServerStatuses.Where(x => x.PlexServerConnectionId == alternateConnection.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsSuccessful, true), CancellationToken);
         var endpoint = initial.Endpoint;
-        endpoint.HttpContext.Response.Clear();
+        endpoint.HttpContext.Response.Body = new MemoryStream();
 
         // Act
-        await endpoint.HandleAsync(request, CancellationToken);
-        var cachedStatus = endpoint.HttpContext.Response.StatusCode;
-        var cachedPayload = ((MemoryStream)endpoint.HttpContext.Response.Body).ToArray();
-        cache.Remove($"plex_connection_{asset.PlexServerId}");
-        endpoint.HttpContext.Response.Clear();
-        await endpoint.HandleAsync(request, CancellationToken);
+        await endpoint.HandleAsync(request with { AssetId = assets[1].Id }, CancellationToken);
 
         // Assert
-        cachedStatus.ShouldBe(StatusCodes.Status200OK);
-        cachedPayload.ShouldBe([2]);
         endpoint.HttpContext.Response.StatusCode.ShouldBe(StatusCodes.Status200OK);
-        ((MemoryStream)endpoint.HttpContext.Response.Body).ToArray().ShouldBe([3]);
+        ((MemoryStream)endpoint.HttpContext.Response.Body).ToArray().ShouldBe([2]);
         handler
             .RequestUris.Select(x => x.GetLeftPart(UriPartial.Authority))
             .ShouldBe([
-                new Uri(originalConnection.Url).GetLeftPart(UriPartial.Authority),
-                new Uri(originalConnection.Url).GetLeftPart(UriPartial.Authority),
-                replacementUrl,
+                new Uri(initialConnection.Url).GetLeftPart(UriPartial.Authority),
+                new Uri(alternateConnection.Url).GetLeftPart(UriPartial.Authority),
             ]);
         clientFactory.Verify();
     }
@@ -1116,7 +1099,7 @@ public class GetPhotoAssetImageEndpointUnitTests
             Representation = PhotoImageRepresentation.Original,
         };
         var unavailable = await TestEndpointHandleAsync(request, services =>
-            services.AddMemoryCache().AddSingleton(clientFactory.Object)
+            services.AddSingleton(clientFactory.Object)
         );
         unavailable.StatusCode.ShouldBe(StatusCodes.Status504GatewayTimeout);
         unavailable.Endpoint.HttpContext.Response.Headers.CacheControl.ToString().ShouldBe("no-store");
@@ -1167,7 +1150,7 @@ public class GetPhotoAssetImageEndpointUnitTests
                 AssetId = asset.Id,
                 Representation = PhotoImageRepresentation.Original,
             },
-            services => services.AddMemoryCache().AddSingleton(clientFactory.Object).AddSingleton(Serilog.Log.Logger)
+            services => services.AddSingleton(clientFactory.Object).AddSingleton(Serilog.Log.Logger)
         );
 
         // Assert
@@ -1212,7 +1195,7 @@ public class GetPhotoAssetImageEndpointUnitTests
         var lifetime = new Mock<IHttpRequestLifetimeFeature>(MockBehavior.Strict);
         lifetime.Setup(x => x.Abort()).Verifiable(Times.Once());
         var endpoint = SetupEndpointUnitTest<GetPhotoAssetImageEndpoint>(services =>
-            services.AddMemoryCache().AddSingleton(clientFactory.Object).AddSingleton(Serilog.Log.Logger)
+            services.AddSingleton(clientFactory.Object).AddSingleton(Serilog.Log.Logger)
         );
         endpoint.HttpContext.Features.Set<IHttpResponseFeature>(new StreamingResponseFeature(body));
         endpoint.HttpContext.Response.Body = body;

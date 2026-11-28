@@ -3,7 +3,6 @@ using System.Net;
 using System.Net.Mime;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Net.Http.Headers;
 
 namespace Reaparr.Application;
@@ -50,26 +49,18 @@ public sealed class GetPhotoAssetImageEndpoint : Endpoint<GetPhotoAssetImageRequ
     private readonly ILogger _log;
     private readonly IReaparrDbContext _dbContext;
     private readonly IHttpClientFactory _httpClientFactory;
-    private readonly IMemoryCache _cache;
 
     private const int RESPONSE_CACHE_DURATION_SECONDS = 259200;
     private const string IMAGE_ENTITY_TAG_VERSION = "v2";
-    private static readonly TimeSpan _connectionCacheDuration = TimeSpan.FromMinutes(5);
     private static readonly string _responseCacheControl = FormattableString.Invariant(
         $"private,max-age={RESPONSE_CACHE_DURATION_SECONDS}"
     );
 
-    public GetPhotoAssetImageEndpoint(
-        ILogger log,
-        IReaparrDbContext dbContext,
-        IHttpClientFactory httpClientFactory,
-        IMemoryCache cache
-    )
+    public GetPhotoAssetImageEndpoint(ILogger log, IReaparrDbContext dbContext, IHttpClientFactory httpClientFactory)
     {
         _log = log.ForContext<GetPhotoAssetImageEndpoint>();
         _dbContext = dbContext;
         _httpClientFactory = httpClientFactory;
-        _cache = cache;
     }
 
     public override void Configure()
@@ -125,11 +116,7 @@ public sealed class GetPhotoAssetImageEndpoint : Endpoint<GetPhotoAssetImageRequ
             return;
         }
 
-        var tokenTask = _dbContext.GetPlexServerTokenAsync(asset.PlexServerId, ct);
-        var connectionTask = GetCachedConnectionAsync(asset.PlexServerId, ct);
-        await Task.WhenAll(tokenTask, connectionTask);
-
-        var tokenResult = await tokenTask;
+        var tokenResult = await _dbContext.GetPlexServerTokenAsync(asset.PlexServerId, ct);
         if (tokenResult.IsCancelledOrFailed)
         {
             await Send.FluentResult(
@@ -139,7 +126,7 @@ public sealed class GetPhotoAssetImageEndpoint : Endpoint<GetPhotoAssetImageRequ
             return;
         }
 
-        var connectionResult = await connectionTask;
+        var connectionResult = await _dbContext.ChoosePlexServerConnection(asset.PlexServerId, ct);
         if (connectionResult.IsCancelledOrFailed)
         {
             await Send.FluentResult(connectionResult.ToResult(), ct);
@@ -221,21 +208,6 @@ public sealed class GetPhotoAssetImageEndpoint : Endpoint<GetPhotoAssetImageRequ
         {
             await HandleTransportFailureAsync(exception, "The Plex image response could not be read.", ct);
         }
-    }
-
-    private async Task<Result<PlexServerConnection>> GetCachedConnectionAsync(int plexServerId, CancellationToken ct)
-    {
-        var cacheKey = $"plex_connection_{plexServerId}";
-        if (
-            _cache.TryGetValue<Result<PlexServerConnection>>(cacheKey, out var cachedResult) && cachedResult is not null
-        )
-            return cachedResult;
-
-        var connectionResult = await _dbContext.ChoosePlexServerConnection(plexServerId, ct);
-        if (connectionResult.IsSuccess)
-            _cache.Set(cacheKey, connectionResult, _connectionCacheDuration);
-
-        return connectionResult;
     }
 
     private static EntityTagHeaderValue CreateImageEntityTag(PlexPhotoMediaData asset, GetPhotoAssetImageRequest req)

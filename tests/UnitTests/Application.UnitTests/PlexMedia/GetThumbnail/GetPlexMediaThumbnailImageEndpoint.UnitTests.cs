@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Headers;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Reaparr.Application.UnitTests;
@@ -57,8 +56,7 @@ public class GetPlexMediaThumbnailImageEndpointUnitTests
             Mock.Create<ILogger>(),
             Mock.Create<IAppRuntimeInfo>(),
             Mock.Create<IReaparrDbContext>(),
-            new Mock<IHttpClientFactory>().Object,
-            new MemoryCache(new MemoryCacheOptions())
+            new Mock<IHttpClientFactory>().Object
         );
 
         // Act
@@ -87,8 +85,7 @@ public class GetPlexMediaThumbnailImageEndpointUnitTests
             Mock.Create<ILogger>(),
             Mock.Create<IAppRuntimeInfo>(),
             Mock.Create<IReaparrDbContext>(),
-            new Mock<IHttpClientFactory>().Object,
-            new MemoryCache(new MemoryCacheOptions())
+            new Mock<IHttpClientFactory>().Object
         );
 
         // Act
@@ -114,8 +111,7 @@ public class GetPlexMediaThumbnailImageEndpointUnitTests
             Mock.Create<ILogger>(),
             Mock.Create<IAppRuntimeInfo>(),
             Mock.Create<IReaparrDbContext>(),
-            new Mock<IHttpClientFactory>().Object,
-            new MemoryCache(new MemoryCacheOptions())
+            new Mock<IHttpClientFactory>().Object
         );
 
         // Act
@@ -154,7 +150,6 @@ public class GetPlexMediaThumbnailImageEndpointUnitTests
         handler.Responses[0].Content.Headers.ContentType = MediaTypeHeaderValue.Parse(upstreamContentType);
         handler.Responses[0].Content.Headers.ContentLength = upstreamContentLength;
         using var client = new HttpClient(handler);
-        using var cache = new MemoryCache(new MemoryCacheOptions());
         var clientFactory = new Mock<IHttpClientFactory>();
         clientFactory
             .Setup(x => x.CreateClient(HttpClientModule.PlexThumbnailClientName))
@@ -173,7 +168,6 @@ public class GetPlexMediaThumbnailImageEndpointUnitTests
         var result = await TestEndpointHandleAsync(request, services =>
         {
             services.AddSingleton(Mock.Container.Resolve<IAppRuntimeInfo>());
-            services.AddSingleton<IMemoryCache>(cache);
             services.AddSingleton(clientFactory.Object);
         });
 
@@ -203,7 +197,6 @@ public class GetPlexMediaThumbnailImageEndpointUnitTests
             new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) }
         );
         using var client = new HttpClient(handler);
-        using var cache = new MemoryCache(new MemoryCacheOptions());
         var clientFactory = new Mock<IHttpClientFactory>();
         clientFactory
             .Setup(x => x.CreateClient(HttpClientModule.PlexThumbnailClientName))
@@ -222,7 +215,6 @@ public class GetPlexMediaThumbnailImageEndpointUnitTests
         var result = await TestEndpointHandleAsync(request, services =>
         {
             services.AddSingleton(Mock.Container.Resolve<IAppRuntimeInfo>());
-            services.AddSingleton<IMemoryCache>(cache);
             services.AddSingleton(clientFactory.Object);
         });
 
@@ -259,7 +251,6 @@ public class GetPlexMediaThumbnailImageEndpointUnitTests
         handler.Responses[0].Content.Headers.ContentType = MediaTypeHeaderValue.Parse(upstreamContentType);
         handler.Responses[0].Content.Headers.ContentLength = attackerPayload.Length;
         using var client = new HttpClient(handler);
-        using var cache = new MemoryCache(new MemoryCacheOptions());
         var clientFactory = new Mock<IHttpClientFactory>();
         clientFactory
             .Setup(x => x.CreateClient(HttpClientModule.PlexThumbnailClientName))
@@ -278,7 +269,6 @@ public class GetPlexMediaThumbnailImageEndpointUnitTests
         var result = await TestEndpointHandleAsync(request, services =>
         {
             services.AddSingleton(Mock.Container.Resolve<IAppRuntimeInfo>());
-            services.AddSingleton<IMemoryCache>(cache);
             services.AddSingleton(clientFactory.Object);
         });
 
@@ -322,7 +312,6 @@ public class GetPlexMediaThumbnailImageEndpointUnitTests
         handler.Responses[1].Content.Headers.ContentType = MediaTypeHeaderValue.Parse("image/svg+xml");
         handler.Responses[1].Content.Headers.ContentLength = attackerPayload.Length;
         using var client = new HttpClient(handler);
-        using var cache = new MemoryCache(new MemoryCacheOptions());
         var clientFactory = new Mock<IHttpClientFactory>();
         clientFactory
             .Setup(x => x.CreateClient(HttpClientModule.PlexThumbnailClientName))
@@ -341,7 +330,6 @@ public class GetPlexMediaThumbnailImageEndpointUnitTests
         var result = await TestEndpointHandleAsync(request, services =>
         {
             services.AddSingleton(Mock.Container.Resolve<IAppRuntimeInfo>());
-            services.AddSingleton<IMemoryCache>(cache);
             services.AddSingleton(clientFactory.Object);
         });
 
@@ -386,7 +374,6 @@ public class GetPlexMediaThumbnailImageEndpointUnitTests
         handler.Responses[0].Content.Headers.ContentType = new("image/jpeg");
         handler.Responses[1].Content.Headers.ContentType = new("image/jpeg");
         using var client = new HttpClient(handler);
-        using var cache = new MemoryCache(new MemoryCacheOptions());
         var clientFactory = new Mock<IHttpClientFactory>();
         clientFactory
             .Setup(x => x.CreateClient(HttpClientModule.PlexThumbnailClientName))
@@ -406,7 +393,6 @@ public class GetPlexMediaThumbnailImageEndpointUnitTests
         var initial = await TestEndpointHandleAsync(request, services =>
         {
             services.AddSingleton(Mock.Container.Resolve<IAppRuntimeInfo>());
-            services.AddSingleton<IMemoryCache>(cache);
             services.AddSingleton(clientFactory.Object);
         });
         initial.StatusCode.ShouldBe(StatusCodes.Status200OK);
@@ -427,6 +413,82 @@ public class GetPlexMediaThumbnailImageEndpointUnitTests
     }
 
     [Test]
+    public async Task ShouldUseUpdatedPreferredConnection_OnNextDistinctImageRequest()
+    {
+        // Arrange
+        await SetupDatabase(1007, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexServerConnectionPerServerCount = 2;
+        });
+        var dbContext = IDbContext;
+        var server = await dbContext
+            .PlexServers.AsTracking()
+            .Include(x => x.PlexServerConnections)
+            .SingleAsync(CancellationToken);
+        var firstConnection = server.PlexServerConnections.OrderBy(x => x.Id).First();
+        var secondConnection = server.PlexServerConnections.OrderBy(x => x.Id).Last();
+        await dbContext
+            .PlexServerStatuses.Where(x => x.PlexServerId == server.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsSuccessful, true), CancellationToken);
+        server.PreferredConnectionId = firstConnection.Id;
+        await dbContext.SaveChangesAsync(CancellationToken);
+        var urls = new[]
+        {
+            new Uri(firstConnection.Url).GetLeftPart(UriPartial.Authority),
+            new Uri(secondConnection.Url).GetLeftPart(UriPartial.Authority),
+        };
+        urls[0].ShouldNotBe(urls[1]);
+        var payloads = new byte[][] { [10], [20] };
+        var handler = new StubHttpMessageHandler(
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payloads[0]) },
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payloads[1]) }
+        );
+        foreach (var response in handler.Responses)
+            response.Content.Headers.ContentType = new("image/jpeg");
+        using var client = new HttpClient(handler);
+        var clientFactory = new Mock<IHttpClientFactory>();
+        clientFactory
+            .Setup(x => x.CreateClient(HttpClientModule.PlexThumbnailClientName))
+            .Returns(client)
+            .Verifiable(Times.Exactly(2));
+        var firstRequest = new GetPlexMediaThumbnailImageEndpointRequest
+        {
+            PlexServerId = server.Id,
+            PlexKey = 111,
+            MetaDataKey = 222,
+            Width = 300,
+            Height = 450,
+        };
+
+        // Act
+        var firstResult = await TestEndpointHandleAsync(firstRequest, services =>
+        {
+            services.AddSingleton(Mock.Container.Resolve<IAppRuntimeInfo>());
+            services.AddSingleton(clientFactory.Object);
+        });
+        firstResult.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        ((MemoryStream)firstResult.Endpoint.HttpContext.Response.Body).ToArray().ShouldBe(payloads[0]);
+        server.PreferredConnectionId = secondConnection.Id;
+        await dbContext.SaveChangesAsync(CancellationToken);
+        var secondRequest = firstRequest with { PlexKey = 333, MetaDataKey = 444 };
+
+        var secondResult = await TestEndpointHandleAsync(secondRequest, services =>
+        {
+            services.AddSingleton(Mock.Container.Resolve<IAppRuntimeInfo>());
+            services.AddSingleton(clientFactory.Object);
+        });
+
+        // Assert
+        secondResult.IsValid.ShouldBeTrue();
+        secondResult.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        ((MemoryStream)secondResult.Endpoint.HttpContext.Response.Body).ToArray().ShouldBe(payloads[1]);
+        handler.RequestUris.Select(x => x.GetLeftPart(UriPartial.Authority)).ShouldBe(urls);
+        handler.RequestUris.Select(x => x.AbsolutePath).ShouldBe(["/photo/:/transcode", "/photo/:/transcode"]);
+        clientFactory.Verify();
+    }
+
+    [Test]
     public async Task ShouldReturnNotFound_WhenPlexThumbnailIsMissing()
     {
         // Arrange
@@ -440,7 +502,6 @@ public class GetPlexMediaThumbnailImageEndpointUnitTests
             new HttpResponseMessage(HttpStatusCode.NotFound)
         );
         using var client = new HttpClient(handler);
-        using var cache = new MemoryCache(new MemoryCacheOptions());
         var clientFactory = new Mock<IHttpClientFactory>();
         clientFactory
             .Setup(x => x.CreateClient(HttpClientModule.PlexThumbnailClientName))
@@ -460,11 +521,8 @@ public class GetPlexMediaThumbnailImageEndpointUnitTests
         var result = await TestEndpointHandleAsync(request, services =>
         {
             services.AddSingleton(Mock.Container.Resolve<IAppRuntimeInfo>());
-            services.AddSingleton<IMemoryCache>(cache);
             services.AddSingleton(clientFactory.Object);
         });
-
-        // Assert
         result.IsValid.ShouldBeTrue();
         result.StatusCode.ShouldBe(StatusCodes.Status404NotFound);
         handler

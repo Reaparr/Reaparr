@@ -3,7 +3,6 @@ using System.Net.Mime;
 using System.Net.Sockets;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Net.Http.Headers;
 
 namespace Reaparr.Application;
@@ -39,8 +38,8 @@ public class GetPlexMediaThumbnailImageEndpointRequestValidator : Validator<GetP
 }
 
 /// <summary>
-/// High-performance thumbnail proxy endpoint with streaming response and in-memory caching
-/// for database lookups. Browser-only response caching is enabled for 3 days.
+/// High-performance thumbnail proxy endpoint with streaming response.
+/// Browser-only response caching is enabled for 3 days.
 /// </summary>
 public sealed class GetPlexMediaThumbnailImageEndpoint : Endpoint<GetPlexMediaThumbnailImageEndpointRequest, byte[]>
 {
@@ -48,23 +47,18 @@ public sealed class GetPlexMediaThumbnailImageEndpoint : Endpoint<GetPlexMediaTh
     private readonly IAppRuntimeInfo _appRuntimeInfo;
     private readonly IReaparrDbContext _dbContext;
     private readonly IHttpClientFactory _httpClientFactory;
-    private readonly IMemoryCache _cache;
-
-    private static readonly TimeSpan _connectionCacheDuration = TimeSpan.FromMinutes(5);
 
     public GetPlexMediaThumbnailImageEndpoint(
         ILogger log,
         IAppRuntimeInfo appRuntimeInfo,
         IReaparrDbContext dbContext,
-        IHttpClientFactory httpClientFactory,
-        IMemoryCache cache
+        IHttpClientFactory httpClientFactory
     )
     {
         _log = log.ForContext<GetPlexMediaThumbnailImageEndpoint>();
         _appRuntimeInfo = appRuntimeInfo;
         _dbContext = dbContext;
         _httpClientFactory = httpClientFactory;
-        _cache = cache;
     }
 
     public override void Configure()
@@ -129,13 +123,8 @@ public sealed class GetPlexMediaThumbnailImageEndpoint : Endpoint<GetPlexMediaTh
 
         var plexServerId = req.PlexServerId;
 
-        // Fetch token and connection in parallel for better performance
-        var tokenTask = _dbContext.GetPlexServerTokenAsync(plexServerId, ct);
-        var connectionTask = GetCachedConnectionAsync(plexServerId, ct);
+        var tokenResult = await _dbContext.GetPlexServerTokenAsync(plexServerId, ct);
 
-        await Task.WhenAll(tokenTask, connectionTask);
-
-        var tokenResult = await tokenTask;
         if (tokenResult.IsFailed)
         {
             _log.Here()
@@ -148,7 +137,7 @@ public sealed class GetPlexMediaThumbnailImageEndpoint : Endpoint<GetPlexMediaTh
             return;
         }
 
-        var connectionResult = await connectionTask;
+        var connectionResult = await _dbContext.ChoosePlexServerConnection(plexServerId, ct);
         if (connectionResult.IsFailed)
         {
             _log.Here()
@@ -362,28 +351,6 @@ public sealed class GetPlexMediaThumbnailImageEndpoint : Endpoint<GetPlexMediaTh
         response.Dispose();
 
         return await client.GetAsync(directUrl, HttpCompletionOption.ResponseHeadersRead, ct);
-    }
-
-    private async Task<Result<PlexServerConnection>> GetCachedConnectionAsync(int plexServerId, CancellationToken ct)
-    {
-        var cacheKey = $"plex_connection_{plexServerId}";
-
-        // Check cache first
-        if (
-            _cache.TryGetValue<Result<PlexServerConnection>>(cacheKey, out var cachedResult) && cachedResult is not null
-        )
-            return cachedResult;
-
-        // Fetch from a database
-        var connectionResult = await _dbContext.ChoosePlexServerConnection(plexServerId, ct);
-
-        // Only cache successful results
-        if (connectionResult.IsSuccess)
-        {
-            _cache.Set(cacheKey, connectionResult, _connectionCacheDuration);
-        }
-
-        return connectionResult;
     }
 
     /// <summary>
