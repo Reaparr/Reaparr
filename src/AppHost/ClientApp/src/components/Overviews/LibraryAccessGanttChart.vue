@@ -11,7 +11,7 @@ import dayjs from 'dayjs';
 import 'jsgantt-improved/dist/jsgantt.css';
 import JSGantt from 'jsgantt-improved';
 import type { GanttChartFormat, GanttTask, GanttTaskInput } from 'jsgantt-improved';
-import type { LibraryAccessTimelineInterval, LibraryAccessTimelineZoomPreset } from '@store';
+import { formatAccessDuration, type LibraryAccessTimelineInterval, type LibraryAccessTimelineZoomPreset } from '@store';
 
 const props = withDefaults(defineProps<{
 	intervals: LibraryAccessTimelineInterval[];
@@ -128,10 +128,13 @@ function renderGanttChart() {
 	});
 
 	const currentTime = new Date();
+	const currentIntervals = get(sortedIntervals).map((interval) => interval.revokedAt === null
+		? { ...interval, end: currentTime, durationLabel: formatAccessDuration(interval.start, currentTime) }
+		: interval);
 	const sevenDayRange = props.zoomPreset === '7d' ? buildLocalSevenDayRange(currentTime) : null;
 	const visibleIntervals = sevenDayRange
-		? clampIntervalsToRange(get(sortedIntervals), sevenDayRange.start, currentTime)
-		: clampActiveIntervalsToNow(get(sortedIntervals), currentTime);
+		? clampIntervalsToRange(currentIntervals, sevenDayRange.start, currentTime)
+		: currentIntervals;
 
 	const tasks = buildChartTasks(visibleIntervals);
 	for (const task of tasks) {
@@ -173,8 +176,7 @@ function clampIntervalsToRange(
 	return intervals
 		.map((interval) => {
 			const intervalStartMs = interval.start.getTime();
-			const effectiveEnd = getEffectiveIntervalEnd(interval, end);
-			const intervalEndMs = effectiveEnd.getTime();
+			const intervalEndMs = interval.end.getTime();
 			if (intervalEndMs < startMs || intervalStartMs > endMs) {
 				return null;
 			}
@@ -192,22 +194,6 @@ function clampIntervalsToRange(
 			};
 		})
 		.filter((interval): interval is LibraryAccessTimelineInterval => interval !== null);
-}
-function clampActiveIntervalsToNow(
-	intervals: LibraryAccessTimelineInterval[],
-	now: Date,
-): LibraryAccessTimelineInterval[] {
-	return intervals.map((interval) => ({
-		...interval,
-		end: getEffectiveIntervalEnd(interval, now),
-	}));
-}
-function getEffectiveIntervalEnd(interval: LibraryAccessTimelineInterval, now: Date): Date {
-	if (interval.revokedAt !== null || interval.end.getTime() <= now.getTime()) {
-		return interval.end;
-	}
-
-	return now;
 }
 function applyVisibleRangePadding(
 	chart: ReturnType<typeof createGanttChart>,

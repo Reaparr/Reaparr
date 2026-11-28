@@ -101,6 +101,30 @@ function assertHistories(scenario: HistoryScenario, server: PlexServerDTO, libra
 }
 
 describe('Library access history accounts', () => {
+	it('advances an open grant across the hour boundary without refetching or changing a revoked interval', () => {
+		cy.basePageSetup({ plexAccountCount: 0, plexServerCount: 1, plexMovieLibraryCount: 1, plexTvShowLibraryCount: 0, movieCount: 0 }).then(({ plexServers, plexLibraries }) => {
+			const now = Date.now();
+			const scenario = createScenario(plexServers[0]!, plexLibraries[0]!);
+			const [active, closed] = scenario.accounts;
+			const timeline = scenario.timeline;
+			timeline.events = timeline.events.filter((event) => event.plexAccountId !== active.id || event.state === PlexAccessState.Granted);
+			timeline.events.forEach((event) => {
+				const ageMinutes = event.plexAccountId === active.id ? 59 : event.state === PlexAccessState.Granted ? 180 : 60;
+				event.createdAt = new Date(now - ageMinutes * 60000).toISOString();
+			});
+			cy.intercept('GET', PlexLibraryPaths.getPlexLibraryAccessTimelineEndpoint(), { body: generateResultDTO(timeline), ...headers }).as('clockHistory');
+			cy.clock(now, ['Date', 'setInterval', 'clearInterval']);
+			cy.visit(route('/library/access-history'));
+			cy.getPageData();
+			cy.wait('@clockHistory');
+			cy.getCy('library-access-timeline-gantt').should('contain.text', '0h active').and('contain.text', '2h');
+			cy.tick(60000);
+			cy.getCy('library-access-timeline-gantt').should('contain.text', '1h active').and('contain.text', '2h');
+			cy.getCy('library-access-timeline-gantt').find(`[data-row-id^="account-${closed.id}-"]`).should('have.length', 1);
+			cy.get('@clockHistory.all').should('have.length', 1);
+		});
+	});
+
 	it('loads retained account histories without current Plex accounts and keeps same-library intervals paired', () => {
 		cy.basePageSetup({
 			plexAccountCount: 0,
