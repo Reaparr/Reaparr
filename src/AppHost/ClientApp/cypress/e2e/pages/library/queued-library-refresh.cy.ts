@@ -316,6 +316,27 @@ describe('Queued library refresh visibility', () => {
 			});
 	});
 
+	it('enables the displayed library from the mutation while its sync is processing', () => {
+		cy.basePageSetup({ plexServerCount: 1, plexMovieLibraryCount: 1, movieCount: 2 }).then(({ plexLibraries }) => {
+			const library = plexLibraries.find((item) => item.type === PlexMediaType.Movie)!;
+			const disabled = { ...library, isEnabled: false };
+			const byId = PlexLibraryPaths.getPlexLibraryByIdEndpoint(library.id);
+			cy.intercept('GET', PlexLibraryPaths.getAllPlexLibrariesEndpoint(), { body: generateResultDTO([disabled]) });
+			cy.intercept('GET', byId, { body: generateResultDTO(disabled) });
+			cy.intercept('GET', PlexLibraryPaths.getLibrarySyncStatusEndpoint(), { body: generateResultDTO([]) });
+			cy.visit(route(`/movies/${library.id}`));
+			cy.contains(`The library "${library.title}" is disabled`).should('be.visible');
+			cy.intercept('GET', byId, { statusCode: 503 }).as('redundantRead');
+			cy.intercept('PUT', PlexLibraryPaths.setLibraryEnabledEndpoint(library.id), { body: generateResultDTO({ ...library, isEnabled: true }) }).as('enableLibrary');
+			cy.intercept('GET', PlexLibraryPaths.getLibrarySyncStatusEndpoint(), { body: generateResultDTO([generateLibrarySyncJobQueue({ plexLibraryId: library.id, plexServerId: library.plexServerId, status: LibrarySyncJobStatus.Processing })]) }).as('freshStatus');
+			cy.contains('button', 'Enable library').click();
+			cy.wait('@enableLibrary');
+			cy.wait('@freshStatus');
+			cy.contains(`The library "${library.title}" is disabled`).should('not.exist');
+			cy.get('@redundantRead.all').should('be.empty');
+		});
+	});
+
 	it('keeps disabled-library restrictions primary while an offline queued refresh is shown', () => {
 		cy.basePageSetup({
 			plexAccountCount: 1,
