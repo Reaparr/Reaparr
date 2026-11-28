@@ -26,5 +26,11 @@ public record DownloadProgressDTO
 
     public required int TimeRemaining { get; set; }
 
+    public required int? MediaId { get; set; }
+
+    public required int? PlexLibraryId { get; set; }
+
+    public required int? ChildId { get; set; }
+    
     public required List<DownloadProgressDTO> Children { get; set; }
 }

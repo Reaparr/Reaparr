@@ -5,6 +5,55 @@ namespace Reaparr.Application.UnitTests;
 public class DownloadTaskUpdateDispatcherEpisodeUnitTests : BaseUnitTest<DownloadTaskUpdateDispatcher>
 {
     [Test]
+    public async Task ShouldLinkEpisodeFileToItsEpisodeInTheOriginalShow()
+    {
+        // Arrange
+        await SetupDatabase(84341, config =>
+        {
+            config.TvShowCount = 1;
+            config.TvShowSeasonCount = 1;
+            config.TvShowEpisodeCount = 1;
+            config.TvShowDownloadTasksCount = 1;
+            config.TvShowSeasonDownloadTasksCount = 1;
+            config.TvShowEpisodeDownloadTasksCount = 1;
+        });
+        var dbContext = IDbContext;
+        var task = await dbContext.DownloadTaskTvShow.SingleAsync(CancellationToken);
+        var seasonTask = await dbContext.DownloadTaskTvShowSeason.SingleAsync(CancellationToken);
+        var episodeTask = await dbContext.DownloadTaskTvShowEpisode.SingleAsync(CancellationToken);
+        var fileTask = await dbContext.DownloadTaskTvShowEpisodeFile.SingleAsync(CancellationToken);
+        await dbContext.PlexTvShows.ExecuteUpdateAsync(
+            x => x.SetProperty(y => y.PlexApiRatingKey, task.PlexApiRatingKey),
+            CancellationToken
+        );
+        await dbContext.PlexTvShowSeason.ExecuteUpdateAsync(
+            x => x.SetProperty(y => y.PlexApiRatingKey, seasonTask.PlexApiRatingKey),
+            CancellationToken
+        );
+        await dbContext.PlexTvShowEpisodes.ExecuteUpdateAsync(
+            x => x.SetProperty(y => y.PlexApiRatingKey, episodeTask.PlexApiRatingKey),
+            CancellationToken
+        );
+        var show = await dbContext.PlexTvShows.SingleAsync(CancellationToken);
+        var season = await dbContext.PlexTvShowSeason.SingleAsync(CancellationToken);
+        var episode = await dbContext.PlexTvShowEpisodes.SingleAsync(CancellationToken);
+
+        // Act
+        var snapshot = await Sut.GetSnapshotAsync(CancellationToken);
+
+        // Assert
+        var rows = snapshot.Downloads.Single().Downloads.Flatten(x => x.Children).ToDictionary(x => x.Id);
+        var ids = new[] { task.Id, seasonTask.Id, episodeTask.Id, fileTask.Id };
+        ids.Select(id => (rows[id].MediaId, rows[id].PlexLibraryId, rows[id].ChildId))
+            .ShouldBe([
+                (show.Id, show.PlexLibraryId, null),
+                (show.Id, show.PlexLibraryId, season.Id),
+                (show.Id, show.PlexLibraryId, episode.Id),
+                (show.Id, show.PlexLibraryId, episode.Id),
+            ]);
+    }
+
+    [Test]
     public async Task ShouldSendHundredPercentPatch_WhenEpisodeFileIsCompletedWithStaleStoredPercentage()
     {
         // Arrange - regression for completed TV episode files where the DB row still holds a stale
