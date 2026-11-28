@@ -63,9 +63,8 @@ public class GetPlexLibraryAccessTimelineEndpoint : EndpointWithoutRequest<PlexL
             })
         )
         {
-            var accessibleLibrary = ToAccessibleLibraryOrDefault(
-                eventGroup.OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).ToList()
-            );
+            var latestEvent = eventGroup.MaxBy(x => (x.CreatedAt, x.Id))!;
+            var accessibleLibrary = ToAccessibleLibraryOrDefault(latestEvent);
             if (accessibleLibrary is not null)
                 accessibleLibraries.Add(accessibleLibrary);
         }
@@ -83,10 +82,9 @@ public class GetPlexLibraryAccessTimelineEndpoint : EndpointWithoutRequest<PlexL
     }
 
     private static PlexLibraryAccessCurrentStateLibraryDTO? ToAccessibleLibraryOrDefault(
-        List<PlexLibraryAccessTimelineEventDTO> events
+        PlexLibraryAccessTimelineEventDTO latestEvent
     )
     {
-        var latestEvent = events.Last();
         if (latestEvent.State != PlexAccessState.Granted)
             return null;
 
