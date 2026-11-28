@@ -2,7 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vi
 import { createPinia, setActivePinia, type Pinia } from 'pinia';
 import { mountSuspended } from '@nuxt/test-utils/runtime';
 import { flushPromises } from '@vue/test-utils';
-import { Subject, of } from 'rxjs';
+import { firstValueFrom, filter, Subject, of, take } from 'rxjs';
 import { createI18n } from 'vue-i18n';
 import { baseSetup, baseVars, getAxiosMock } from '@services-test-base';
 import { AuthenticationPaths } from '@api-urls';
@@ -146,6 +146,9 @@ describe('Login page request lifecycle', () => {
 		mock.onGet(AuthenticationPaths.authenticationStatusEndpoint()).reply(200, generateResultDTO({
 			claims: [], isLoggedIn: true, userName: 'CurrentUser',
 		}));
+		// A previous session completed setup before this authentication attempt.
+		vi.spyOn(useAuthenticationStore(), 'setup').mockReturnValueOnce(of({ name: StoreNames.PageSetup, isSuccess: false }));
+		await firstValueFrom(useGlobalStore().setup());
 		const initialization = holdApplicationInitialization();
 		const values: boolean[] = [];
 		const readiness = useGlobalStore().getPageSetupReady.subscribe((value) => values.push(value));
@@ -156,6 +159,9 @@ describe('Login page request lifecycle', () => {
 			await wrapper.get('[data-cy="login-submit-button"]').trigger('click');
 			await vi.waitFor(() => expect(initialization.setup).toHaveBeenCalledTimes(1));
 			expect(values.at(-1)).toBe(false);
+			const initializeLibrary = vi.fn();
+			const lateOverview = useGlobalStore().getPageSetupReady.pipe(filter(Boolean), take(1)).subscribe(initializeLibrary);
+			expect(initializeLibrary).not.toHaveBeenCalled();
 			wrapper.unmount();
 			mounted = undefined;
 			initialization.dependency.next(initialization.result);
@@ -164,6 +170,8 @@ describe('Login page request lifecycle', () => {
 
 			// Assert the persistent layout can leave its loading state.
 			expect(values.at(-1)).toBe(true);
+			expect(initializeLibrary).toHaveBeenCalledTimes(1);
+			lateOverview.unsubscribe();
 			expect(useAuthenticationStore().isLoggedIn).toBe(true);
 		} finally {
 			initialization.dependency.complete();

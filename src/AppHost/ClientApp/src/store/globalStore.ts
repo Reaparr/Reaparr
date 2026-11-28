@@ -45,7 +45,7 @@ export const useGlobalStore = defineStore(StoreNames.GlobalStore, () => {
 		version: '?',
 		platform: '?',
 		config: {} as IAppConfig,
-		pageReadyObservable: new ReplaySubject<boolean>(),
+		pageReadyObservable: new ReplaySubject<boolean>(1),
 	};
 
 	const state = reactive<IAppConfigStoreState>(cloneDeep(defaultState));
