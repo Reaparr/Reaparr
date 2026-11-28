@@ -30,6 +30,7 @@ export const useUpdateStore = defineStore(StoreNames.UpdateStore, () => {
 
 	const state = reactive<IUpdateStoreState>(cloneDeep(defaultState));
 	const signalrStore = useSignalrStore();
+	let checkGeneration = 0;
 
 	const actions = {
 		setup(): Observable<ISetupResult> {
@@ -45,8 +46,9 @@ export const useUpdateStore = defineStore(StoreNames.UpdateStore, () => {
 			return actions.checkForUpdate().pipe(switchMap(() => of({ name: StoreNames.UpdateStore, isSuccess: true })));
 		},
 		checkForUpdate() {
+			const generation = ++checkGeneration;
 			return updateApi.checkForUpdateEndpoint().pipe(tap(({ isSuccess, value }) => {
-				if (isSuccess && value) {
+				if (generation === checkGeneration && isSuccess && value) {
 					state.hasUpdateAvailable = value.isUpdateAvailable;
 					state.newestVersion = value.newestVersion;
 					state.releaseNotes = value.releaseNotes;
@@ -89,6 +91,7 @@ export const useUpdateStore = defineStore(StoreNames.UpdateStore, () => {
 			);
 		},
 		$reset() {
+			checkGeneration++;
 			Object.assign(state, cloneDeep(defaultState));
 		},
 	};
