@@ -58,6 +58,15 @@ internal sealed class DesktopPublishBuildCommandHandler : ICommandHandler<Deskto
         if (telemetryValidationError is not null)
             return Result.Fail<int>(telemetryValidationError);
 
+        var publishDirectory = _paths.PublishDirectory(runtime.RuntimeIdentifier);
+        var frontendPath = new BuildDirectoryPath(_fileSystem, GetFrontendPublicDirectory(settings));
+        var wwwrootPath = new BuildDirectoryPath(_fileSystem, _fileSystem.Path.Combine(publishDirectory, "wwwroot"));
+        var separator = _fileSystem.Path.DirectorySeparatorChar;
+        if (string.Equals(frontendPath.Value, wwwrootPath.Value, StringComparison.OrdinalIgnoreCase)
+            || frontendPath.IsParentOf(wwwrootPath, separator)
+            || wwwrootPath.IsParentOf(frontendPath, separator))
+            return Result.Fail<int>($"Frontend input '{frontendPath.Value}' must not overlap published wwwroot '{wwwrootPath.Value}', including paths differing only by case.").LogError();
+
         if (!settings.DryRun)
             await _commandRunner.RequireCommandAsync("dotnet");
 
@@ -73,7 +82,6 @@ internal sealed class DesktopPublishBuildCommandHandler : ICommandHandler<Deskto
                 await _commandRunner.RunCommandAsync("dotnet", restoreArguments);
         }
 
-        var publishDirectory = _paths.PublishDirectory(runtime.RuntimeIdentifier);
         string[] publishArguments =
         [
             "publish",
@@ -100,11 +108,11 @@ internal sealed class DesktopPublishBuildCommandHandler : ICommandHandler<Deskto
 
         _fileSystem.Directory.CreateDirectory(publishDirectory);
         await _commandRunner.RunCommandAsync("dotnet", publishArguments);
-        var frontendDirectory = GetFrontendPublicDirectory(settings);
-        if (!_fileSystem.Directory.Exists(frontendDirectory))
-            return Result.Fail<int>($"Generated frontend output directory was not found at '{frontendDirectory}'.");
+        if (!_fileSystem.Directory.Exists(frontendPath.Value))
+            return Result.Fail<int>($"Generated frontend output directory was not found at '{frontendPath.Value}'.");
 
-        CopyFrontendOutput(frontendDirectory, publishDirectory);
+        _fileSystemTasks.ClearArtifactDirectory(new BuildDirectoryPath(_fileSystem, _paths.RootDirectory), wwwrootPath);
+        _fileSystemTasks.CopyDirectory(frontendPath, wwwrootPath);
 
         _log.Here()
             .Information(
@@ -156,14 +164,6 @@ internal sealed class DesktopPublishBuildCommandHandler : ICommandHandler<Deskto
                     [EnvKeys.NuxtPublicRpKey] = settings.TelemetryProjectToken ?? string.Empty,
                 }
             );
-    }
-
-    private void CopyFrontendOutput(string sourceDirectory, string publishDirectory)
-    {
-        var frontendPath = new BuildDirectoryPath(_fileSystem, sourceDirectory);
-        var wwwrootPath = new BuildDirectoryPath(_fileSystem, _fileSystem.Path.Combine(publishDirectory, "wwwroot"));
-        _fileSystemTasks.ClearArtifactDirectory(new BuildDirectoryPath(_fileSystem, _paths.RootDirectory), wwwrootPath);
-        _fileSystemTasks.CopyDirectory(frontendPath, wwwrootPath);
     }
 
     private string GetFrontendPublicDirectory(DesktopCommandSettings settings) =>

@@ -56,6 +56,46 @@ internal class DesktopPublishWorkflowUnitTests : BaseUnitTest<DesktopPublishBuil
     }
 
     [Test]
+    [Arguments(".artifacts/linux-x64/publish/wwwroot/./")]
+    [Arguments(".artifacts/linux-x64/publish/wwwroot/bundle")]
+    [Arguments(".artifacts/linux-x64/publish")]
+    [Arguments(".ARTIFACTS/linux-x64/publish/wwwroot")]
+    public async Task ShouldPreserveBothTreesWithoutPublishing_WhenFrontendInputOverlapsWwwroot(string source)
+    {
+        // Arrange
+        var inputMarker = Path.Combine("/repo", source, "input.bin");
+        const string outputMarker = "/repo/.artifacts/linux-x64/publish/wwwroot/retained.bin";
+        SetupFileSystem(system =>
+        {
+            system.AddFile(inputMarker, new MockFileData([1, 2]));
+            system.AddFile(outputMarker, new MockFileData([3, 4]));
+        });
+        var runner = new Mock<IDesktopCommandRunner>(MockBehavior.Strict);
+        SetupDependencies(builder =>
+        {
+            builder.Register(_ => "/repo").As<string>().SingleInstance();
+            builder.RegisterInstance(runner.Object);
+        });
+        var settings = new DesktopCommandSettings
+        {
+            RuntimeIdentifier = "linux-x64",
+            Version = "1.2.3",
+            InformationalVersion = "1.2.3-dev.1",
+            FrontendPublicDirectory = source,
+        };
+
+        // Act
+        var result = await Sut.ExecuteAsync(new DesktopPublishBuildCommand(settings), CancellationToken);
+
+        // Assert
+        result.Errors.Single().Message.ShouldContain("must not overlap published wwwroot");
+        var fs = Mock.Container.Resolve<IFileSystem>();
+        (await fs.File.ReadAllBytesAsync(inputMarker, CancellationToken)).ShouldBe([1, 2]);
+        (await fs.File.ReadAllBytesAsync(outputMarker, CancellationToken)).ShouldBe([3, 4]);
+        runner.VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldReuseExplicitPrebuiltFrontendOutput()
     {
         // Arrange
