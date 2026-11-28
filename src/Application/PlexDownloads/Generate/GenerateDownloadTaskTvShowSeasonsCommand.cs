@@ -109,10 +109,39 @@ public class GenerateDownloadTaskTvShowSeasonsCommandHandler
                     seasonsToInsert.Add(seasonDownloadTask);
                 }
 
+                var episodeRatingKeys = season.Episodes.Select(x => (long)x.PlexApiRatingKey).ToHashSet();
+                var episodeIds = season.Episodes.Select(x => x.Id).ToHashSet();
+                var directEpisodeSelections = request
+                    .DownloadMedias.Where(x =>
+                        x.Type == PlexMediaType.Episode
+                        && x.PlexServerId == season.PlexServerId
+                        && x.PlexLibraryId == season.PlexLibraryId
+                    )
+                    .Select(x => x with { MediaIds = x.MediaIds.Where(episodeIds.Contains).ToList() })
+                    .Where(x => x.MediaIds.Count > 0)
+                    .ToList();
+                var queuedEpisodeRatingKeys = await _dbContext
+                    .DownloadTaskTvShowEpisodeFile.WhereIntegrationOwnershipMatches(request.Integration)
+                    .Where(x =>
+                        x.PlexServerId == season.PlexServerId
+                        && x.PlexLibraryId == season.PlexLibraryId
+                        && episodeRatingKeys.Contains(x.PlexApiRatingKey)
+                        && x.DownloadStatus == DownloadStatus.Queued
+                    )
+                    .Select(x => x.PlexApiRatingKey)
+                    .Distinct()
+                    .ToListAsync(cancellationToken);
+                episodesIds.AddRange(directEpisodeSelections);
                 episodesIds.Add(
                     new DownloadMediaDTO
                     {
-                        MediaIds = season.Episodes.Select(x => x.Id).ToList(),
+                        MediaIds = season
+                            .Episodes.Where(x =>
+                                directEpisodeSelections.All(selection => !selection.MediaIds.Contains(x.Id))
+                                && !queuedEpisodeRatingKeys.Contains(x.PlexApiRatingKey)
+                            )
+                            .Select(x => x.Id)
+                            .ToList(),
                         PlexLibraryId = season.PlexLibraryId,
                         PlexServerId = season.PlexServerId,
                         Type = PlexMediaType.Episode,

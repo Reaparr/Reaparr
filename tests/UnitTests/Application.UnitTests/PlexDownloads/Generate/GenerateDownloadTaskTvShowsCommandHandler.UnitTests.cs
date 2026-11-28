@@ -89,6 +89,77 @@ public class GenerateDownloadTaskTvShowsCommandHandlerUnitTests
     }
 
     [Test]
+    public async Task ShouldForwardDirectEpisodeSelectionIntoSeasonExpansion()
+    {
+        // Arrange
+        await SetupDatabase(5958, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexTvShowLibraryCount = 1;
+            config.TvShowCount = 1;
+            config.TvShowSeasonCount = 1;
+            config.TvShowEpisodeCount = 2;
+        });
+        var dbContext = IDbContext;
+        var show = await dbContext.PlexTvShows.Include(x => x.Seasons).SingleAsync(CancellationToken);
+        var seasonIds = show.Seasons.Select(x => x.Id).ToList();
+        var directSelection = new DownloadMediaDTO
+        {
+            Type = PlexMediaType.Episode,
+            SelectionKind = null,
+            MediaIds = [12345],
+            PlexServerId = show.PlexServerId,
+            PlexLibraryId = show.PlexLibraryId,
+            Qualities = [],
+        };
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<GenerateDownloadTaskTvShowSeasonsCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok(new DownloadTaskCreationReport()))
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.ExecuteAsync(
+            new GenerateDownloadTaskTvShowsCommand(
+                new CreateDownloadTasksRequest([
+                    new DownloadMediaDTO
+                    {
+                        Type = PlexMediaType.TvShow,
+                        SelectionKind = null,
+                        MediaIds = [show.Id],
+                        PlexServerId = show.PlexServerId,
+                        PlexLibraryId = show.PlexLibraryId,
+                        Qualities = [],
+                    },
+                    directSelection,
+                ])
+            ),
+            CancellationToken
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        Mock.Mock<ICommandExecutor>()
+            .Verify(
+                x =>
+                    x.Send(
+                        It.Is<GenerateDownloadTaskTvShowSeasonsCommand>(generated =>
+                            generated.Request.DownloadMedias.Any(dto =>
+                                dto.Type == PlexMediaType.Season && dto.MediaIds.SequenceEqual(seasonIds)
+                            )
+                            && generated.Request.DownloadMedias.Any(dto =>
+                                dto.Type == PlexMediaType.Episode
+                                && dto.MediaIds.SequenceEqual(directSelection.MediaIds)
+                                && dto.Qualities.SequenceEqual(directSelection.Qualities)
+                            )
+                        ),
+                        It.IsAny<CancellationToken>()
+                    ),
+                Times.Once()
+            );
+    }
+
+    [Test]
     public async Task ShouldForwardCustomDestinationFolderPath_WhenCreatingSeasonsCommand()
     {
         // Arrange
