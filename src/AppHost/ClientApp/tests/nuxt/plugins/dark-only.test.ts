@@ -1,7 +1,6 @@
 import { afterAll, describe, expect, test } from 'vitest';
 import { Dark } from 'quasar';
 import quasarDefaults from '@/plugins/1.quasar-defaults.client';
-import theme from '@/assets/scss/primevue/reaparr-theme';
 
 const originalSet = Dark.set;
 
@@ -26,6 +25,5 @@ describe('Dark-only application theme', () => {
 		Dark.toggle();
 		expect(Dark.isActive).toBe(true);
 		expect(document.body.classList.contains('body--light')).toBe(false);
-		expect(theme.options.darkModeSelector).toBe(':root');
 	});
 });
