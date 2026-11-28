@@ -425,9 +425,13 @@ export interface DownloadProgressDTO {
   downloadSpeed: number;
   /** @format uuid */
   id: string;
+  /** @format int32 */
+  mediaId?: null | number;
   mediaType: PlexMediaType;
   /** @format double */
   percentage: number;
+  /** @format int32 */
+  plexLibraryId?: null | number;
   status: DownloadStatus;
   /** @format int32 */
   timeRemaining: number;

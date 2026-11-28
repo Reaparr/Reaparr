@@ -2,9 +2,9 @@ import { cloneDeep } from 'lodash-es';
 import prettyBytes from 'pretty-bytes';
 import { HubConnectionState } from '@microsoft/signalr';
 import { route } from '@fixtures';
-import { DownloadPaths } from '@api-urls';
-import { DownloadStatus, MessageTypes, RefreshDataType, type DownloadProgressDTO } from '@dto';
-import { generateFailedResultDTO, generateResultDTO, toDownloadPatchMessagePackTuple } from '@mock';
+import { DownloadPaths, PlexMediaPaths } from '@api-urls';
+import { DownloadStatus, MessageTypes, PlexMediaType, RefreshDataType, type DownloadProgressDTO } from '@dto';
+import { generateFailedResultDTO, generatePlexMedia, generateResultDTO, toDownloadPatchMessagePackTuple } from '@mock';
 
 const getVisibleCy = (selector: string) => cy.getCy(selector).filter(':visible').first();
 
@@ -33,6 +33,88 @@ describe('Downloads page', () => {
 				hub.publish(messageType, payload);
 			}),
 		);
+	});
+
+	it('Should link a sourced download title to its exact library detail route', () => {
+		cy.basePageSetup({
+			seed: 47021,
+			plexAccountCount: 1,
+			plexServerCount: 1,
+			plexMovieLibraryCount: 1,
+			movieDownloadTask: 1,
+			isLoggedIn: true,
+		}).then((data) => {
+			const task = data.serverDownloadProgress[0]!.downloads[0]!;
+			const libraryId = data.plexLibraries.find((library) => library.type === PlexMediaType.Movie)!.id;
+			const movie = generatePlexMedia({ config: data.config, partialData: { id: 84, type: PlexMediaType.Movie, plexLibraryId: libraryId, plexServerId: data.plexServers[0]!.id, title: 'Exact download source' } });
+			task.status = DownloadStatus.Downloading;
+			Object.assign(task, { plexLibraryId: libraryId, mediaId: movie.id });
+			cy.intercept('GET', PlexMediaPaths.getMediaDetailByIdEndpoint(movie.id, { type: movie.type }), { body: generateResultDTO(movie) }).as('sourceMovie');
+			cy.intercept({ method: 'GET', pathname: '/api/Download' }, {
+				statusCode: 200,
+				body: generateResultDTO({ downloads: data.serverDownloadProgress, patchSequenceByServer: {} }),
+			});
+			cy.visit(route('/downloads'));
+			const path = `/movies/${libraryId}/details/${movie.id}`;
+			cy.getCy(`column-title-${task.id}`).should('have.attr', 'href').and('include', path);
+			cy.getCy(`column-title-${task.id}`).click();
+			cy.wait('@sourceMovie');
+			cy.location('pathname').should('include', path);
+			cy.location('search').should('eq', '');
+			cy.contains(movie.title).should('be.visible');
+			cy.go('back');
+			cy.location('pathname').should('match', /\/downloads\/?$/);
+			cy.getCy(`column-title-${task.id}`).click();
+			cy.wait('@sourceMovie');
+			cy.get('button[aria-label="Back"]').filter(':visible').first().click();
+			cy.location('pathname').should('match', /\/downloads\/?$/);
+		});
+	});
+
+	it('Should render an unavailable source as plain text without notifying or navigating', () => {
+		cy.basePageSetup({
+			seed: 47022,
+			plexAccountCount: 1,
+			plexServerCount: 1,
+			movieDownloadTask: 1,
+			isLoggedIn: true,
+		}).then((data) => {
+			const task = data.serverDownloadProgress[0]!.downloads[0]!;
+			cy.visit(route('/downloads'));
+			cy.getCy(`column-title-${task.id}`).should('match', 'span').and('have.text', task.title).click();
+			cy.location('pathname').should('match', /\/downloads\/?$/);
+			cy.get('.q-notification').should('not.exist');
+		});
+	});
+	it('Should open the containing show from a mobile episode download title', () => {
+		cy.viewport(390, 844);
+		cy.basePageSetup({
+			seed: 47023,
+			plexAccountCount: 1,
+			plexServerCount: 1,
+			plexTvShowLibraryCount: 1,
+			tvShowDownloadTask: 1,
+			seasonDownloadTask: 1,
+			episodeDownloadTask: 1,
+			isLoggedIn: true,
+		}).then((data) => {
+			const showTask = data.serverDownloadProgress[0]!.downloads.find((row) => row.mediaType === PlexMediaType.TvShow)!;
+			const task = showTask.children[0]!.children[0]!;
+			const libraryId = data.plexLibraries.find((library) => library.type === PlexMediaType.TvShow)!.id;
+			const show = generatePlexMedia({ config: data.config, partialData: { id: 84, type: PlexMediaType.TvShow, plexLibraryId: libraryId, plexServerId: data.plexServers[0]!.id, title: 'Original source show' } });
+			Object.assign(task, { plexLibraryId: libraryId, mediaId: show.id });
+			cy.intercept('GET', PlexMediaPaths.getMediaDetailByIdEndpoint(show.id, { type: show.type }), { body: generateResultDTO(show) }).as('sourceShow');
+			cy.intercept({ method: 'GET', pathname: '/api/Download' }, {
+				statusCode: 200,
+				body: generateResultDTO({ downloads: data.serverDownloadProgress, patchSequenceByServer: {} }),
+			});
+			cy.visit(route('/downloads'));
+			cy.getCy(`column-title-${task.id}`).click();
+			cy.wait('@sourceShow');
+			cy.location('pathname').should('include', `/tvshows/${libraryId}/details/${show.id}`);
+			cy.location('search').should('eq', '');
+			cy.contains(show.title).should('be.visible');
+		});
 	});
 
 	it('Should refresh downloads once and display the new status after a refresh notification', () => {

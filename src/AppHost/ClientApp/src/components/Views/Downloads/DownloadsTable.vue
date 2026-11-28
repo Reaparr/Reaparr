@@ -68,9 +68,8 @@
 							:media-type="data.mediaType"
 							class="q-mr-sm"
 							:size="26" />
-						<QText
-							:cy="`column-title-${data.id}`"
-							:value="data.title" />
+						<DownloadSourceTitle
+							:task="data" />
 					</template>
 					<template #cell-status="{ data }: { data: IDownloadTableNode }">
 						<QText
@@ -132,10 +131,9 @@
 								:media-type="entry.node.data.mediaType"
 								:size="26" />
 							<div class="download-card__identity">
-								<QText
-									:cy="`column-title-${entry.node.data.id}`"
-									class="download-card__title"
-									:value="entry.node.data.title" />
+								<DownloadSourceTitle
+									:task="entry.node.data"
+									class="download-card__title" />
 								<QText
 									:cy="`column-status-${entry.node.data.id}`"
 									class="download-card__status"
@@ -406,6 +404,8 @@ function mapToTreeNode(node: DownloadProgressDTO, loadingActions: Map<string, Do
 		&& cached.timeRemaining === node.timeRemaining
 		&& cached.title === node.title
 		&& cached.mediaType === node.mediaType
+		&& cached.treeNode.data.mediaId === node.mediaId
+		&& cached.treeNode.data.plexLibraryId === node.plexLibraryId
 		&& cached.loadingAction === loadingAction) {
 		return cached.treeNode;
 	}

@@ -177,7 +177,7 @@ function backToArtists(): void {
 	const overview = Number.isSafeInteger(id) && id > 0 ? `/music/${id}` : '/music';
 	const previous = router.options.history.state.back;
 	const previousPath = typeof previous === 'string' ? router.resolve(previous).path : null;
-	if (previousPath === overview || previousPath === '/music' || previousPath === '/') {
+	if (previousPath === '/downloads' || previousPath === overview || previousPath === '/music' || previousPath === '/') {
 		router.back();
 		return;
 	}

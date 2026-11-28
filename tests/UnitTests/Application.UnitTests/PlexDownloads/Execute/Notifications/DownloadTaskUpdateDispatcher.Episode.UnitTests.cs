@@ -5,7 +5,7 @@ namespace Reaparr.Application.UnitTests;
 public class DownloadTaskUpdateDispatcherEpisodeUnitTests : BaseUnitTest<DownloadTaskUpdateDispatcher>
 {
     [Test]
-    public async Task ShouldLinkEpisodeFileToItsEpisodeInTheOriginalShow()
+    public async Task ShouldLinkEpisodeFileToItsOriginalShow()
     {
         // Arrange
         await SetupDatabase(84341, config =>
@@ -26,17 +26,7 @@ public class DownloadTaskUpdateDispatcherEpisodeUnitTests : BaseUnitTest<Downloa
             x => x.SetProperty(y => y.PlexApiRatingKey, task.PlexApiRatingKey),
             CancellationToken
         );
-        await dbContext.PlexTvShowSeason.ExecuteUpdateAsync(
-            x => x.SetProperty(y => y.PlexApiRatingKey, seasonTask.PlexApiRatingKey),
-            CancellationToken
-        );
-        await dbContext.PlexTvShowEpisodes.ExecuteUpdateAsync(
-            x => x.SetProperty(y => y.PlexApiRatingKey, episodeTask.PlexApiRatingKey),
-            CancellationToken
-        );
         var show = await dbContext.PlexTvShows.SingleAsync(CancellationToken);
-        var season = await dbContext.PlexTvShowSeason.SingleAsync(CancellationToken);
-        var episode = await dbContext.PlexTvShowEpisodes.SingleAsync(CancellationToken);
 
         // Act
         var snapshot = await Sut.GetSnapshotAsync(CancellationToken);
@@ -44,13 +34,8 @@ public class DownloadTaskUpdateDispatcherEpisodeUnitTests : BaseUnitTest<Downloa
         // Assert
         var rows = snapshot.Downloads.Single().Downloads.Flatten(x => x.Children).ToDictionary(x => x.Id);
         var ids = new[] { task.Id, seasonTask.Id, episodeTask.Id, fileTask.Id };
-        ids.Select(id => (rows[id].MediaId, rows[id].PlexLibraryId, rows[id].ChildId))
-            .ShouldBe([
-                (show.Id, show.PlexLibraryId, null),
-                (show.Id, show.PlexLibraryId, season.Id),
-                (show.Id, show.PlexLibraryId, episode.Id),
-                (show.Id, show.PlexLibraryId, episode.Id),
-            ]);
+        ids.Select(id => (rows[id].MediaId, rows[id].PlexLibraryId))
+            .ShouldBe(Enumerable.Repeat(((int?)show.Id, (int?)show.PlexLibraryId), ids.Length));
     }
 
     [Test]

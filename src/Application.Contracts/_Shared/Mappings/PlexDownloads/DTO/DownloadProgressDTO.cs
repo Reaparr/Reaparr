@@ -30,7 +30,5 @@ public record DownloadProgressDTO
 
     public required int? PlexLibraryId { get; set; }
 
-    public required int? ChildId { get; set; }
-
     public required List<DownloadProgressDTO> Children { get; set; }
 }
