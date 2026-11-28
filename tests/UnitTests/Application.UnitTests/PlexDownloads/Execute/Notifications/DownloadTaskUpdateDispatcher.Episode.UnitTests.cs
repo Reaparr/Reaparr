@@ -275,8 +275,10 @@ public class DownloadTaskUpdateDispatcherEpisodeUnitTests : BaseUnitTest<Downloa
             while (true)
             {
                 using var dbContext = IDbContext;
-                var files = await dbContext.DownloadTaskTvShowEpisodeFile
-                    .Where(x => x.Id == completedEpisodeFile.Id || x.Id == siblingEpisodeFile.Id)
+                var files = await dbContext
+                    .DownloadTaskTvShowEpisodeFile.Where(x =>
+                        x.Id == completedEpisodeFile.Id || x.Id == siblingEpisodeFile.Id
+                    )
                     .ToListAsync(timeout.Token);
                 var completed = files.Single(x => x.Id == completedEpisodeFile.Id);
                 var sibling = files.Single(x => x.Id == siblingEpisodeFile.Id);

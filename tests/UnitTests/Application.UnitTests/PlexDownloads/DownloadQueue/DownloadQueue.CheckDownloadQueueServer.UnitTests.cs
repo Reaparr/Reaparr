@@ -341,7 +341,9 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
     [Arguments(DownloadStatus.DownloadFinished)]
     [Arguments(DownloadStatus.Moving)]
     [Arguments(DownloadStatus.Completed)]
-    public async Task ShouldStartNextDownloadTask_WhenPriorJobIsStillRegisteredAfterDownloadFinished(DownloadStatus status)
+    public async Task ShouldStartNextDownloadTask_WhenPriorJobIsStillRegisteredAfterDownloadFinished(
+        DownloadStatus status
+    )
     {
         // Arrange: Quartz still reports the prior download while the move pipeline advances it.
         await SetupDatabase(88234, config =>
@@ -364,10 +366,7 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
         var firstFileTaskId = firstMovieDownloadTask.Children.First().Id;
         await dbContext
             .DownloadTaskMovieFile.Where(x => x.Id == firstFileTaskId)
-            .ExecuteUpdateAsync(
-                p => p.SetProperty(x => x.DownloadStatus, status),
-                CancellationToken
-            );
+            .ExecuteUpdateAsync(p => p.SetProperty(x => x.DownloadStatus, status), CancellationToken);
 
         Mock.Mock<IDownloadTaskScheduler>()
             .Setup(x => x.GetCurrentlyDownloadingKeysByServer(It.IsAny<int>()))

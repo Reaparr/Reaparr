@@ -1,7 +1,7 @@
-using System.Threading.Channels;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Reactive.Concurrency;
+using System.Threading.Channels;
 using Downloader;
 using DomainDownloadStatus = Reaparr.Domain.DownloadStatus;
 

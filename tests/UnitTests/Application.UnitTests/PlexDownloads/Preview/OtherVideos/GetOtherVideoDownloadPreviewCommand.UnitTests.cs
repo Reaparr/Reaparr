@@ -86,7 +86,12 @@ public class GetOtherVideoDownloadPreviewCommandUnitTests : BaseCommandUnitTest<
             .DownloadTaskOtherVideos.AsTracking()
             .Include(x => x.Children)
             .SingleAsync(CancellationToken);
-        created.Value.ShouldBe(new DownloadTaskCreationReport { OtherVideos = 1 } with { RootTaskIds = created.Value.RootTaskIds });
+        created.Value.ShouldBe(
+            new DownloadTaskCreationReport { OtherVideos = 1 } with
+            {
+                RootTaskIds = created.Value.RootTaskIds,
+            }
+        );
         created.Value.RootTaskIds.ShouldBe([task.Id]);
         var data = video.MediaDataList.Single();
         task.PlexApiRatingKey.ShouldBe(video.PlexApiRatingKey);
