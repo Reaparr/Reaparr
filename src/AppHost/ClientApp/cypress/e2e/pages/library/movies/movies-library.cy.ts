@@ -8,12 +8,18 @@ describe('Display media collection on the Library detail page', () => {
 			const library = plexLibraries.find((item) => item.type === PlexMediaType.Movie)!;
 			const movie = mediaData.find((item) => item.libraryId === library.id)!.media[0]!;
 			cy.intercept({ method: 'GET', pathname: '/api/PlexMedia' }, (req) => {
-				const key = req.query.q ? 102 : 101;
+				const key = req.query.q === 'pending' ? 103 : req.query.q ? 102 : 101;
 				req.reply({ body: generateResultDTO(generatePlexMediaStatisticsDTO([{ ...movie, hasThumb: true, plexApiRatingKey: 42, plexApiMetaDataKey: key, sortIndex: 1 }])) });
 			});
-			cy.intercept({ method: 'GET', pathname: '/api/PlexMedia/thumbnail' }, (req) => {
+			const pending = Promise.withResolvers<undefined>();
+			const release = Promise.withResolvers<undefined>();
+			cy.intercept({ method: 'GET', pathname: '/api/PlexMedia/thumbnail' }, async (req) => {
 				const width = Number(req.query.metaDataKey);
 				req.alias = `poster${width}`;
+				if (width === 103) {
+					pending.resolve(undefined);
+					await release.promise;
+				}
 				req.reply({ headers: { 'content-type': 'image/svg+xml' }, body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="100"/>` });
 			});
 			cy.visit(route(`/movies/${library.id}`));
@@ -22,6 +28,18 @@ describe('Display media collection on the Library detail page', () => {
 			cy.get('input[aria-label="Search media"]').filter(':visible').first().type('changed');
 			cy.wait('@poster102');
 			cy.get('#poster-table img').should('have.prop', 'naturalWidth', 102);
+			cy.window().then((win) => {
+				const opened = cy.spy(win.XMLHttpRequest.prototype, 'open');
+				const aborted = cy.stub();
+				cy.get('input[aria-label="Search media"]').filter(':visible').first().clear().type('pending');
+				cy.then(() => pending.promise).then(() => {
+					const request = opened.getCalls().find((call) => String(call.args[1]).includes('metaDataKey=103'))!.thisValue;
+					request.addEventListener('abort', aborted, { once: true });
+				});
+				cy.get('input[aria-label="Search media"]').filter(':visible').first().clear().type('changed');
+				cy.wrap(aborted).should('have.been.calledOnce').then(() => release.resolve(undefined));
+				cy.get('#poster-table img').should('have.prop', 'naturalWidth', 102);
+			});
 		});
 	});
 
