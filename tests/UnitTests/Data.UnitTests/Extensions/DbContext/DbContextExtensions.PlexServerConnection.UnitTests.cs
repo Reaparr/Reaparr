@@ -1,3 +1,8 @@
+using Autofac;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Reaparr.Environment;
+
 namespace Reaparr.Data.UnitTests;
 
 public class DbContextExtensionsPlexServerConnectionUnitTests : BaseUnitTest
@@ -493,10 +498,24 @@ public class DbContextExtensionsPlexServerConnectionUnitTests : BaseUnitTest
             },
         ]);
 
+        var reads = new List<string>();
+        var options = new DbContextOptionsBuilder<ReaparrDbContext>();
+        options.ConfigureSqlite(dbContext.DatabaseName, SqliteOpenMode.Memory);
+        options.LogTo(reads.Add, [RelationalEventId.CommandExecuted]);
+        await using var reader = new ReaparrDbContext(
+            options.Options,
+            Mock.Container.Resolve<ILogger>(),
+            Mock.Container.Resolve<IPathProvider>(),
+            Mock.Container.Resolve<IAppRuntimeInfo>(),
+            dbContext.DatabaseName
+        );
+
         // Act
-        var result = await dbContext.GetPlexServerTokenAsync(serverId, CancellationToken);
+        var result = await reader.GetPlexServerTokenAsync(serverId, CancellationToken);
 
         // Assert
+        var sql = reads.ShouldHaveSingleItem();
+        sql.ShouldMatch("(?m)^\\s*SELECT [^,\\r\\n]+\\.\"AuthToken\"\\s*$");
         if (expectedToken is null)
         {
             result.IsFailed.ShouldBeTrue();
