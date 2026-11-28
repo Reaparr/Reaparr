@@ -63,6 +63,7 @@ public class GenerateDownloadTaskMoviesCommandHandler
                 plexMoviesList.SelectMany(x => x.MediaIds).ToList().Count
             );
 
+        var rootTasks = new List<DownloadTaskMovie>();
         var allDownloadTasks = new List<DownloadTaskMovie>();
         foreach (var downloadMediaDto in plexMoviesList)
         {
@@ -103,17 +104,18 @@ public class GenerateDownloadTaskMoviesCommandHandler
                     .LogError();
 
             var movieRatingKeys = plexMovies.Select(x => x.PlexApiRatingKey).ToArray();
-            var existingMovieRatingKeys = await _dbContext
+            var existingMovieTasks = await _dbContext
                 .DownloadTaskMovie.WhereIntegrationOwnershipMatches(request.Integration)
                 .Where(x => x.PlexServerId == plexServer.Id && movieRatingKeys.Contains(x.PlexApiRatingKey))
-                .Select(x => x.PlexApiRatingKey)
-                .Distinct()
-                .ToHashSetAsync(cancellationToken);
-
+                .ToListAsync(cancellationToken);
             foreach (var plexMovie in plexMovies)
             {
-                if (existingMovieRatingKeys.Contains(plexMovie.PlexApiRatingKey))
+                var existingMovieTask = existingMovieTasks.FirstOrDefault(x =>
+                    x.PlexApiRatingKey == plexMovie.PlexApiRatingKey
+                );
+                if (existingMovieTask is not null)
                 {
+                    rootTasks.Add(existingMovieTask);
                     _log.Here()
                         .Debug(
                             "Skipping duplicate movie download task for {MovieTitle} ({MovieKey})",
@@ -124,6 +126,7 @@ public class GenerateDownloadTaskMoviesCommandHandler
                 }
 
                 var movieDownloadTask = plexMovie.MapToDownloadTask(request.Integration);
+                rootTasks.Add(movieDownloadTask);
 
                 var movieData = SelectMovieQuality(plexMovie, downloadMediaDto);
                 if (movieData is null)
@@ -134,9 +137,10 @@ public class GenerateDownloadTaskMoviesCommandHandler
                             plexMovie.Title,
                             plexMovie.Id
                         );
+                    movieDownloadTask.Calculate();
+                    downloadTasks.Add(movieDownloadTask);
                     continue;
                 }
-
                 // Get all parts for the selected media (multi-part movies have multiple parts with the same PlexMediaId)
                 var allPartsForSelectedMedia = plexMovie
                     .MediaDataList.Where(x => x.PlexApiMediaId == movieData.PlexApiMediaId)
@@ -157,15 +161,15 @@ public class GenerateDownloadTaskMoviesCommandHandler
                 downloadTasks.Add(movieDownloadTask);
             }
 
-            if (downloadTasks.Count == 0)
-                continue;
-
-            downloadTasks.SetRelationshipIds(plexServer.Id, plexLibrary.Id);
+            if (downloadTasks.Count > 0)
+                downloadTasks.SetRelationshipIds(plexServer.Id, plexLibrary.Id);
             allDownloadTasks.AddRange(downloadTasks);
         }
 
         if (allDownloadTasks.Count == 0)
-            return Result.Ok(new DownloadTaskCreationReport { Movies = 0 });
+            return Result.Ok(
+                new DownloadTaskCreationReport { Movies = 0, RootTaskIds = rootTasks.Select(x => x.Id).ToArray() }
+            );
 
         _dbContext.DownloadTaskMovie.AddRange(allDownloadTasks);
         await _dbContext.SaveChangesAsync(cancellationToken);
@@ -192,8 +196,8 @@ public class GenerateDownloadTaskMoviesCommandHandler
         return Result.Ok(
             new DownloadTaskCreationReport
             {
-                Movies = allDownloadTasks.Count,
-                RootTaskIds = allDownloadTasks.Select(x => x.Id).ToArray(),
+                Movies = allDownloadTasks.Count(x => x.Children.Count > 0),
+                RootTaskIds = rootTasks.Select(x => x.Id).ToArray(),
             }
         );
     }

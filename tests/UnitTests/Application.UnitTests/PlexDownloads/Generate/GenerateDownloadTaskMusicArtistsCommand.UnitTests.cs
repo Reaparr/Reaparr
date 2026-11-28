@@ -244,6 +244,49 @@ public class GenerateDownloadTaskMusicArtistsCommandUnitTests
     }
 
     [Test]
+    public async Task ShouldReportRootTaskId_WhenExistingArtistHasNoAlbums()
+    {
+        await SetupDatabase(62603, config =>
+        {
+            config.PlexMusicLibraryCount = 1;
+            config.MusicArtistCount = 1;
+            config.MusicAlbumCount = 0;
+        });
+        var dbContext = IDbContext;
+        var artist = await dbContext.PlexMusicArtists.SingleAsync(CancellationToken);
+        var existingTask = artist.MapToDownloadTask(null);
+        dbContext.DownloadTaskMusicArtists.Add(existingTask);
+        await dbContext.SaveChangesAsync(CancellationToken);
+        var result = await Mock.Create<GenerateDownloadTaskMusicArtistsCommandHandler>()
+            .ExecuteAsync(
+                new GenerateDownloadTaskMusicArtistsCommand(
+                    new CreateDownloadTasksRequest([
+                        new DownloadMediaDTO
+                        {
+                            Type = PlexMediaType.MusicArtist,
+                            SelectionKind = null,
+                            PlexServerId = artist.PlexServerId,
+                            PlexLibraryId = artist.PlexLibraryId,
+                            MediaIds = [artist.Id],
+                            Qualities = [],
+                        },
+                    ])
+                ),
+                CancellationToken
+            );
+        result.IsSuccess.ShouldBeTrue();
+        result.Value.MusicArtists.ShouldBe(0);
+        result.Value.Total.ShouldBe(0);
+        result.Value.RootTaskIds.ShouldBe([existingTask.Id]);
+        (await IDbContext.DownloadTaskMusicArtists.CountAsync(CancellationToken)).ShouldBe(1);
+        Mock.Mock<ICommandExecutor>()
+            .Verify(
+                x => x.Send(It.IsAny<GenerateDownloadTaskMusicAlbumsCommand>(), It.IsAny<CancellationToken>()),
+                Times.Never()
+            );
+    }
+
+    [Test]
     public async Task ShouldRejectArtistFromAnotherLibraryWithoutDispatching_WhenOwnershipMismatches()
     {
         // Arrange
