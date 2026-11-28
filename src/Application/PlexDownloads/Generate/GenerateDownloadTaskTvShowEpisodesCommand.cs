@@ -54,11 +54,15 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
         var downloadRootPath = (await _dbContext.GetDownloadFolder(request.Integration)).DirectoryPath;
         var groupedList = command.Request.DownloadMedias.MergeAndGroupList();
         var downloadMediaList = groupedList.FindAll(x => x.Type == PlexMediaType.Episode);
-        var episodeIds = downloadMediaList.SelectMany(x => x.MediaIds).Distinct().ToList();
-
         if (!downloadMediaList.Any())
             return ResultExtensions.IsEmpty(nameof(downloadMediaList)).LogWarning();
 
+        var selectionByEpisodeId = new Dictionary<int, DownloadMediaDTO>();
+        foreach (var selection in downloadMediaList)
+        foreach (var episodeId in selection.MediaIds)
+            selectionByEpisodeId.TryAdd(episodeId, selection);
+
+        var episodeIds = selectionByEpisodeId.Keys;
         _log.Here().Debug("Processing {PlexEpisodeIdsCount} episodes download tasks", episodeIds.Count);
 
         // Get all unique library IDs to optimize database queries
@@ -149,20 +153,11 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
                     );
             }
 
-            // Find the download media DTO that contains this episode
-            var downloadMediaDto = downloadMediaList.FirstOrDefault(x => x.MediaIds.Contains(tvShowEpisode.Id));
-            if (downloadMediaDto is null)
-            {
-                _log.Here()
-                    .Warning("No download media DTO found for episode {EpisodeKey}", tvShowEpisode.PlexApiRatingKey);
-                continue;
-            }
-
             // Process episode media data
             var processResult = ProcessEpisodeMediaData(
                 tvShowEpisode,
                 episodeDownloadTask,
-                downloadMediaDto,
+                selectionByEpisodeId[tvShowEpisode.Id],
                 request,
                 downloadRootPath
             );
