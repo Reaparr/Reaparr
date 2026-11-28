@@ -147,12 +147,7 @@ public class CreateDownloadTasksCommandHandler
 
         if (report.Total > 0)
         {
-            // Notify the DownloadQueue to check for new tasks in the PlexSevers with new DownloadTasks
-            var uniquePlexServers = request
-                .DownloadMedias.MergeAndGroupList()
-                .Select(x => x.PlexServerId)
-                .Distinct()
-                .ToList();
+            var uniquePlexServers = downloadMedias.Select(x => x.PlexServerId).Distinct().ToList();
 
             await _eventPublisher.PublishAsync(new CheckDownloadQueueEvent(uniquePlexServers), cancellationToken);
 

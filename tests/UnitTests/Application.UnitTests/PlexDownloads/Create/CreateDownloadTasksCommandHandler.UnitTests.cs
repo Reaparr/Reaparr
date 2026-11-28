@@ -206,6 +206,59 @@ public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<Cr
     }
 
     [Test]
+    public async Task ShouldWakeEachRequestedServerOnce_WhenSelectionsRepeatAcrossMediaTypes()
+    {
+        // Arrange
+        var movie = new DownloadMediaDTO
+        {
+            Type = PlexMediaType.Movie,
+            SelectionKind = null,
+            PlexServerId = 7,
+            PlexLibraryId = 11,
+            MediaIds = [10],
+            Qualities = [],
+        };
+        var command = new CreateDownloadTasksCommand([
+            movie,
+            movie with
+            {
+                PlexServerId = 2,
+                PlexLibraryId = 20,
+            },
+            movie with
+            {
+                Type = PlexMediaType.Episode,
+                PlexLibraryId = 12,
+            },
+        ]);
+        Mock.SetupCommand(It.IsAny<GenerateDownloadTaskMoviesCommand>)
+            .ReturnsAsync(Result.Ok(new DownloadTaskCreationReport { Movies = 2 }));
+        Mock.SetupCommand(It.IsAny<GenerateDownloadTaskTvShowEpisodesCommand>)
+            .ReturnsAsync(Result.Ok(new DownloadTaskCreationReport { Episodes = 1 }));
+        var publisher = Mock.Mock<IEventPublisher>();
+        publisher
+            .Setup(x =>
+                x.PublishAsync(
+                    It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { 7, 2 })),
+                    CancellationToken
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        Mock.Mock<INotificationHubService>()
+            .Setup(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()))
+            .Returns(Task.CompletedTask);
+
+        // Act
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(command);
+
+        // Assert
+        result.Value.Total.ShouldBe(3);
+        publisher.Verify();
+        publisher.VerifyNoOtherCalls();
+    }
+
+    [Test]
     [Arguments(PlexMediaType.Movie)]
     [Arguments(PlexMediaType.TvShow)]
     [Arguments(PlexMediaType.Season)]
