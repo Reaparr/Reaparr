@@ -1,3 +1,8 @@
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
+using Reaparr.Data;
+
 namespace Reaparr.Application.UnitTests;
 
 public class CreateFolderPathEndpointUnitTests
@@ -9,6 +14,17 @@ public class CreateFolderPathEndpointUnitTests
         // Arrange
         await SetupDatabase(44208);
         var db = IDbContext;
+        var commands = new List<string>();
+        var options = new DbContextOptionsBuilder<ReaparrDbContext>();
+        options.ConfigureSqlite(db.DatabaseName, SqliteOpenMode.Memory);
+        options.LogTo(commands.Add, [RelationalEventId.CommandExecuted]);
+        await using var writer = new ReaparrDbContext(
+            options.Options,
+            Mock.Container.Resolve<ILogger>(),
+            Mock.Container.Resolve<IPathProvider>(),
+            Mock.Container.Resolve<IAppRuntimeInfo>(),
+            db.DatabaseName
+        );
         Mock.Mock<ITelemetry>()
             .Setup(x =>
                 x.FolderPathChanged(
@@ -38,7 +54,9 @@ public class CreateFolderPathEndpointUnitTests
         };
 
         // Act
-        var outcome = await TestEndpointHandleAsync(request);
+        var outcome = await TestEndpointHandleAsync(request, extraServices: services =>
+            services.AddSingleton<IReaparrDbContext>(writer)
+        );
 
         // Assert
         outcome.IsValid.ShouldBeTrue();
@@ -49,6 +67,28 @@ public class CreateFolderPathEndpointUnitTests
         (created.FolderType, created.MediaType, created.DirectoryPath).ShouldBe(
             (FolderType.MovieFolder, PlexMediaType.Movie, "/tmp/created-folder")
         );
+        var value = response.Value.ShouldNotBeNull();
+        (
+            value.Id,
+            value.DisplayName,
+            value.Directory,
+            value.FolderType,
+            value.MediaType,
+            value.IsDefault,
+            value.IsValid
+        ).ShouldBe(
+            (
+                created.Id,
+                created.DisplayName,
+                created.DirectoryPath,
+                created.FolderType,
+                created.MediaType,
+                false,
+                created.IsValid
+            )
+        );
+        var folderCommand = commands.Where(sql => sql.Contains("\"FolderPaths\"")).ShouldHaveSingleItem();
+        folderCommand.ShouldContain("INSERT INTO");
         Mock.Mock<ITelemetry>().Verify();
     }
 }
