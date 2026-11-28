@@ -1,9 +1,53 @@
 using Reaparr.FileSystem;
+using Reaparr.FileSystem.Contracts;
 
 namespace Reaparr.IntegrationTests;
 
 public class DiskProviderIntegrationTests : BaseIntegrationTests
 {
+    [Test]
+    public async Task ShouldRecognizeReadableEmptyAndPopulatedDirectories()
+    {
+        using var container = await CreateContainer(new Seed(44831));
+        var directory = Directory.CreateDirectory(Path.Combine(container.TestFileSystemRootPath, "read-probe"));
+        directory.CanRead().ShouldBeTrue();
+        await File.WriteAllTextAsync(Path.Combine(directory.FullName, "item"), "data", CancellationToken);
+        directory.CanRead().ShouldBeTrue();
+        new DriveInfo(directory.Root.FullName).CanRead().ShouldBeTrue();
+        new DirectoryInfo(Path.Combine(directory.FullName, "missing")).CanRead().ShouldBeFalse();
+    }
+
+    [Test]
+    public async Task ShouldReportUnreadableDirectory_WhenEnumerationIsDenied()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Skip.Test("Requires Unix directory permissions");
+            return;
+        }
+
+        using var container = await CreateContainer(new Seed(44832));
+        var directory = Directory.CreateDirectory(Path.Combine(container.TestFileSystemRootPath, "denied"));
+        var previous = File.GetUnixFileMode(directory.FullName);
+        try
+        {
+            File.SetUnixFileMode(directory.FullName, UnixFileMode.None);
+            try
+            {
+                Directory.GetFileSystemEntries(directory.FullName);
+                Skip.Test("This process can bypass directory permissions");
+            }
+            catch (UnauthorizedAccessException)
+            {
+                directory.CanRead().ShouldBeFalse();
+            }
+        }
+        finally
+        {
+            File.SetUnixFileMode(directory.FullName, previous);
+        }
+    }
+
     [Test]
     public async Task ShouldLeaveExcludedDirectoriesUntouched_WhenListingVisibleDirectories()
     {

@@ -7,22 +7,7 @@ public static class DriveInfoExtensions
     /// </summary>
     /// <param name="driveInfo"></param>
     /// <returns> Returns true if we can read the directory, false otherwise</returns>
-    public static bool CanRead(this DriveInfo driveInfo)
-    {
-        try
-        {
-            driveInfo.RootDirectory.GetDirectories();
-            return true;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return false;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-    }
+    public static bool CanRead(this DriveInfo driveInfo) => driveInfo.RootDirectory.CanRead();
 
     /// <summary>
     /// Nasty hack to check if we can write to a drive mount

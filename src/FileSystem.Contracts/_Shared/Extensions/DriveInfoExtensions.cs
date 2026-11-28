@@ -11,12 +11,9 @@ public static class DirectoryInfoExtensions
     {
         try
         {
-            directoryInfo.GetDirectories();
+            using var entries = Directory.EnumerateFileSystemEntries(directoryInfo.FullName).GetEnumerator();
+            _ = entries.MoveNext(); // An empty directory is readable too.
             return true;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return false;
         }
         catch (Exception)
         {
