@@ -82,11 +82,7 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
         using var dbContext = await _dbContextFactory.CreateAsync();
         var downloads = await dbContext.GetDownloadSnapshotByServerAsync(cancellationToken: cancellationToken);
 
-        return new DownloadSnapshotDTO
-        {
-            Downloads = downloads,
-            PatchSequenceByServer = watermark,
-        };
+        return new DownloadSnapshotDTO { Downloads = downloads, PatchSequenceByServer = watermark };
     }
 
     /// <inheritdoc />
