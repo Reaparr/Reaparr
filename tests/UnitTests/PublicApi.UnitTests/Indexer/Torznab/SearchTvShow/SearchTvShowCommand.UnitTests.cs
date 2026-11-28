@@ -382,18 +382,20 @@ public class SearchTvShowCommandUnitTests : BaseCommandUnitTest<SearchTvShowComm
     }
 
     [Test]
-    public void ShouldFailValidation_WhenEpisodeProvidedWithoutSeason()
+    [Arguments(12345, true)]
+    [Arguments(0, false)]
+    public void ShouldRequireExternalId_WhenEpisodeProvidedWithoutSeason(int tvdbId, bool expectedValid)
     {
         // Arrange
         var validator = new SearchTvShowCommandValidator();
-        var cmd = CreateCommand(episode: 1, tvdbId: 12345);
+        var cmd = CreateCommand(episode: 1, tvdbId: tvdbId);
 
         // Act
         var result = validator.Validate(cmd);
 
         // Assert
-        result.IsValid.ShouldBeFalse();
-        result.Errors.Any(error => error.PropertyName.EndsWith(nameof(TorznabRequest.Season))).ShouldBeTrue();
+        result.IsValid.ShouldBe(expectedValid);
+        result.Errors.Count.ShouldBe(expectedValid ? 0 : 1);
     }
 
     [Test]
