@@ -3,7 +3,6 @@ using System.Data.Common;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Hosting.Server;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Options;
@@ -52,7 +51,7 @@ public class HeaderAuthenticationPipelineIntegrationTests : BaseIntegrationTests
                 var options = new DbContextOptionsBuilder<AuthDbContext>();
                 options.DefaultConfiguration(pathProvider, runtime, typeof(AuthDbContext));
                 options.AddInterceptors(ctx.Resolve<IdentityQueryProbe>());
-                return new AuthDbContext(options.Options, ctx.Resolve<Serilog.ILogger>(), pathProvider, runtime);
+                return new AuthDbContext(options.Options, ctx.Resolve<ILogger>(), pathProvider, runtime);
             });
         });
         var probe = container.Resolve<IdentityQueryProbe>();
@@ -60,11 +59,11 @@ public class HeaderAuthenticationPipelineIntegrationTests : BaseIntegrationTests
         client.DefaultRequestHeaders.Add("X-Auth-User", DefaultUserAppCredentials.DefaultUsername);
 
         // Act: keep the settings request inside EF until the status request has finished.
-        var settingsRequest = AssertAuthenticatedRequestAsync(settingsPath);
+        var settingsRequest = AssertAuthenticatedRequestAsync(container, client, settingsPath, statusPath, CancellationToken);
         try
         {
             await probe.SettingsLookupStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken);
-            await AssertAuthenticatedRequestAsync(statusPath);
+            await AssertAuthenticatedRequestAsync(container, client, statusPath, statusPath, CancellationToken);
         }
         finally
         {
@@ -87,9 +86,15 @@ public class HeaderAuthenticationPipelineIntegrationTests : BaseIntegrationTests
         statusRoleContexts.ShouldContain(statusContext);
         settingsRoleContexts.Overlaps(statusRoleContexts).ShouldBeFalse();
 
-        async Task AssertAuthenticatedRequestAsync(string path)
+        static async Task AssertAuthenticatedRequestAsync(
+            BaseContainer container,
+            HttpClient client,
+            string path,
+            string statusPath,
+            CancellationToken cancellationToken
+        )
         {
-            using var response = await client.GetAsync(path, CancellationToken);
+            using var response = await client.GetAsync(path, cancellationToken);
             response.StatusCode.ShouldBe(HttpStatusCode.OK);
             var ticket = UnprotectCookie(container, GetAuthenticationCookies(response).Single());
             ticket.Principal.Identity.ShouldNotBeNull().IsAuthenticated.ShouldBeTrue();
@@ -100,7 +105,7 @@ public class HeaderAuthenticationPipelineIntegrationTests : BaseIntegrationTests
             if (path == statusPath)
             {
                 var status = (
-                    await response.Content.ReadFromJsonAsync<ResultDTO<UserClaimsDTO>>(CancellationToken)
+                    await response.Content.ReadFromJsonAsync<ResultDTO<UserClaimsDTO>>(cancellationToken)
                 ).ShouldNotBeNull();
                 status.IsSuccess.ShouldBeTrue();
                 status.Errors.Count.ShouldBe(0);
