@@ -124,6 +124,71 @@ public class GetTvShowMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetTvSho
     }
 
     [Test]
+    public async Task ShouldKeepFilteredPageCountsSeparateFromAllowedLibraryTotals()
+    {
+        // Arrange two allowed libraries and one disabled control with the same nonzero counters.
+        await SetupDatabase(73303, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexTvShowLibraryCount = 3;
+            config.TvShowCount = 1;
+        });
+        var db = IDbContext;
+        var ids = await db
+            .PlexLibraries.Where(x => x.Type == PlexMediaType.TvShow)
+            .OrderBy(x => x.Id)
+            .Select(x => x.Id)
+            .ToListAsync(CancellationToken);
+        ids.Count.ShouldBe(3);
+        await db
+            .PlexLibraries.Where(x => ids.Contains(x.Id))
+            .ExecuteUpdateAsync(
+                s =>
+                    s.SetProperty(x => x.IsEnabled, x => x.Id != ids[2])
+                        .SetProperty(x => x.SeasonCount, 21)
+                        .SetProperty(x => x.EpisodeCount, 43),
+                CancellationToken
+            );
+        await db
+            .PlexTvShows.Where(x => ids.Contains(x.PlexLibraryId))
+            .ExecuteUpdateAsync(
+                s =>
+                    s.SetProperty(x => x.Year, 2004)
+                        .SetProperty(x => x.ChildCount, 2)
+                        .SetProperty(x => x.GrandChildCount, 7),
+                CancellationToken
+            );
+
+        // Act
+        var result = await TestHandlerExecuteAsync<PagedMediaQueryResult>(
+            new GetTvShowMediaByTypeCommand(
+                new MediaQueryFilter
+                {
+                    MediaType = PlexMediaType.TvShow,
+                    PlexLibraryId = 0,
+                    FilterOfflineMedia = false,
+                    FilterOwnedMedia = false,
+                    Parameters = new FlexQueryParameters
+                    {
+                        Filter = "Year:eq:2004",
+                        Sort = "Title:asc",
+                        Page = 1,
+                        PageSize = 1,
+                    },
+                }
+            )
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Value.TotalTvShowCount.ShouldBe(2);
+        result.Value.TotalSeasonCount.ShouldBe(42);
+        result.Value.TotalEpisodeCount.ShouldBe(86);
+        result.Value.SeasonCount.ShouldBe(2);
+        result.Value.EpisodeCount.ShouldBe(7);
+    }
+
+    [Test]
     public async Task ShouldAssignSortIndexesSequentiallyForTvShows_WhenResultsReturned()
     {
         // Arrange

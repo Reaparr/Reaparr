@@ -97,19 +97,12 @@ internal static class MediaOverviewExtensions
         CancellationToken cancellationToken
     )
     {
-        var libraries = await context
+        var totals = await context
             .PlexLibraries.Where(x => allowedLibraryIds.Contains(x.Id))
-            .Select(x => new
-            {
-                x.MovieCount,
-                x.TvShowCount,
-                x.SeasonCount,
-                x.EpisodeCount,
-            })
-            .ToListAsync(cancellationToken);
+            .GetMediaTotalsAsync(cancellationToken);
         var hasUserFilters = options.Filter is not null || filter.ComparisonState.HasValue;
-        var totalSeasonCount = libraries.Sum(x => x.SeasonCount);
-        var totalEpisodeCount = libraries.Sum(x => x.EpisodeCount);
+        var totalSeasonCount = checked((int)totals.Seasons);
+        var totalEpisodeCount = checked((int)totals.Episodes);
         var result = new PagedMediaQueryResult
         {
             QueryHash = filter.QueryHash,
@@ -127,9 +120,8 @@ internal static class MediaOverviewExtensions
                 filter.MediaType == PlexMediaType.TvShow
                     ? (!hasUserFilters ? totalEpisodeCount : items.Sum(x => x.GrandChildCount))
                     : 0,
-            TotalMovieCount = filter.MediaType == PlexMediaType.Movie ? totalCount : libraries.Sum(x => x.MovieCount),
-            TotalTvShowCount =
-                filter.MediaType == PlexMediaType.TvShow ? totalCount : libraries.Sum(x => x.TvShowCount),
+            TotalMovieCount = filter.MediaType == PlexMediaType.Movie ? totalCount : checked((int)totals.Movies),
+            TotalTvShowCount = filter.MediaType == PlexMediaType.TvShow ? totalCount : checked((int)totals.Shows),
             TotalSeasonCount = totalSeasonCount,
             TotalEpisodeCount = totalEpisodeCount,
             MediaSize = mediaSize,

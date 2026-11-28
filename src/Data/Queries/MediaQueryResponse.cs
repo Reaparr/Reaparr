@@ -15,22 +15,15 @@ internal static class MediaQueryResponse
         for (var index = 0; index < response.Items.Count; index++)
             response.Items[index].SortIndex = offset + index + 1;
 
-        var libraries = await dbContext
+        var totals = await dbContext
             .PlexLibraries.Where(library => libraryIds.Contains(library.Id))
-            .Select(library => new
-            {
-                library.MovieCount,
-                library.TvShowCount,
-                library.SeasonCount,
-                library.EpisodeCount,
-            })
-            .ToListAsync(ct);
+            .GetMediaTotalsAsync(ct);
         response.TotalMovieCount =
-            filter.MediaType == PlexMediaType.Movie ? response.TotalCount : libraries.Sum(x => x.MovieCount);
+            filter.MediaType == PlexMediaType.Movie ? response.TotalCount : checked((int)totals.Movies);
         response.TotalTvShowCount =
-            filter.MediaType == PlexMediaType.TvShow ? response.TotalCount : libraries.Sum(x => x.TvShowCount);
-        response.TotalSeasonCount = libraries.Sum(x => x.SeasonCount);
-        response.TotalEpisodeCount = libraries.Sum(x => x.EpisodeCount);
+            filter.MediaType == PlexMediaType.TvShow ? response.TotalCount : checked((int)totals.Shows);
+        response.TotalSeasonCount = checked((int)totals.Seasons);
+        response.TotalEpisodeCount = checked((int)totals.Episodes);
         response.MovieCount = filter.MediaType == PlexMediaType.Movie ? response.TotalCount : 0;
         response.TvShowCount = filter.MediaType == PlexMediaType.TvShow ? response.TotalCount : 0;
         response.MediaCount = response.TotalCount;
