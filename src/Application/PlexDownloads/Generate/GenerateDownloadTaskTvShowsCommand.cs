@@ -84,7 +84,6 @@ public class GenerateDownloadTaskTvShowsCommandHandler
                 var downloadTaskTvShow = await _dbContext
                     .DownloadTaskTvShow.AsTracking()
                     .WhereIntegrationOwnershipMatches(request.Integration)
-                    .Include(x => x.Children)
                     .SingleOrDefaultAsync(
                         x => x.PlexServerId == tvShow.PlexServerId && x.PlexApiRatingKey == tvShow.PlexApiRatingKey,
                         cancellationToken
@@ -92,22 +91,21 @@ public class GenerateDownloadTaskTvShowsCommandHandler
 
                 if (downloadTaskTvShow is null)
                 {
-                    downloadTaskTvShow = tvShow.MapToDownloadTask(request.Integration);
-
-                    tvShowsToInsert.Add(downloadTaskTvShow);
-                    seasonsIds.Add(
-                        new DownloadMediaDTO
-                        {
-                            MediaIds = tvShow.Seasons.Select(x => x.Id).ToList(),
-                            PlexLibraryId = tvShow.PlexLibraryId,
-                            PlexServerId = tvShow.PlexServerId,
-                            Type = PlexMediaType.Season,
-                            SelectionKind = null,
-                            Qualities = [],
-                            KeepCompletedInDownloadFolder = downloadMediaDto.KeepCompletedInDownloadFolder,
-                        }
-                    );
+                    tvShowsToInsert.Add(tvShow.MapToDownloadTask(request.Integration));
                 }
+
+                seasonsIds.Add(
+                    new DownloadMediaDTO
+                    {
+                        MediaIds = tvShow.Seasons.Select(x => x.Id).ToList(),
+                        PlexLibraryId = tvShow.PlexLibraryId,
+                        PlexServerId = tvShow.PlexServerId,
+                        Type = PlexMediaType.Season,
+                        SelectionKind = null,
+                        Qualities = [],
+                        KeepCompletedInDownloadFolder = downloadMediaDto.KeepCompletedInDownloadFolder,
+                    }
+                );
             }
 
             // Insert the tvShowDownloadTask into the database
