@@ -5,7 +5,6 @@ import { defineComponent, h } from 'vue';
 import { flushPromises } from '@vue/test-utils';
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime';
 import { createI18n } from 'vue-i18n';
-import type * as VueI18n from 'vue-i18n';
 import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-test-base';
 import { generateFailedResultDTO, generateResultDTO } from '@mock';
 import { FolderPathPaths } from '@api/api-paths';
@@ -18,15 +17,6 @@ import messages from '@/lang/en-US.json';
 
 const notify = vi.hoisted(() => vi.fn());
 mockNuxtImport('showErrorNotification', () => notify);
-
-// mountSuspended recomputes store grouping outside setup; translation is not under test.
-vi.mock('vue-i18n', async (importOriginal) => {
-	const actual = await importOriginal<typeof VueI18n>();
-	return {
-		...actual,
-		useI18n: () => ({ t: (key: string) => key }),
-	};
-});
 
 const DirectoryBrowser = defineComponent({
 	name: 'DirectoryBrowser',

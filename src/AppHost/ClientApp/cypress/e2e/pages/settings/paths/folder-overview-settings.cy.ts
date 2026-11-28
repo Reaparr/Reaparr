@@ -344,6 +344,9 @@ describe('Change Folder Paths', () => {
 		for (const family of newFamilies) {
 			const type = kebabCase(family.folderType);
 			cy.getCy(`folder-path-tab-${type}`).click();
+			cy.get('.folder-path-row [data-cy$="-row"]').should(($rows) => {
+				expect($rows.toArray().map((row) => row.dataset.cy)).to.deep.equal([`default-${type}-row`, `custom-${type}-row`]);
+			});
 			cy.getCy(`default-${type}-input`).should('have.value', `/${family.directory}`);
 			cy.getCy(`custom-${type}-input`).should('have.value', `/${family.directory}`);
 		}

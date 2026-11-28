@@ -120,11 +120,10 @@
 <script lang="ts" setup>
 import { get, set } from '@vueuse/core';
 import { finalize } from 'rxjs';
-import { SortDirection, type FolderPathDTO, FolderType } from '@dto';
+import { type FolderPathDTO, FolderType } from '@dto';
 import type { IFolderPathGroup, IHelp, ResultDTO } from '@interfaces';
 import { DialogType, ValidationLevel } from '@enums';
-import { kebabCase, orderBy } from 'lodash-es';
-import { getSortOrder } from '@composables';
+import { kebabCase } from 'lodash-es';
 import { showErrorNotification, useI18n } from '#imports';
 import { useDialogStore, useFolderPathStore } from '@store';
 import { useSubscription } from '@vueuse/rxjs';
@@ -147,21 +146,11 @@ const { t } = useI18n();
 const dialogStore = useDialogStore();
 const folderPathStore = useFolderPathStore();
 
-const folderPathTabs = computed<IFolderPathGroup[]>(() => folderPathStore.getFolderPathsGroups(false));
+const folderPathTabs = computed<IFolderPathGroup[]>(() => folderPathStore.getFolderPathsGroups(false, t));
 const activeFolderPathGroup = computed<IFolderPathGroup | undefined>(() =>
 	get(folderPathTabs).find((group) => group.folderType === get(activeFolderType)),
 );
-const visibleFolderPaths = computed(() => {
-	if (props.onlyDefaults) {
-		return folderPathStore.getDefaultFolderPaths;
-	}
-
-	return orderBy(
-		folderPathStore.folderPaths.filter((folderPath) => folderPath.folderType === get(activeFolderType)),
-		['isDefault'],
-		[getSortOrder(SortDirection.Desc)],
-	);
-});
+const visibleFolderPaths = computed(() => props.onlyDefaults ? folderPathStore.getDefaultFolderPaths : get(activeFolderPathGroup)?.paths ?? []);
 
 function onDirectoryBrowserOpened(): void {
 	directoryWriteSession += 1;
