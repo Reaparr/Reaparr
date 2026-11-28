@@ -57,19 +57,16 @@ public class QueueInspectPlexServerJobCommandHandler : ICommandHandler<QueueInsp
             _log.Here().Warning("No Plex servers found for ids {PlexServerIds}", notFoundServerIds);
 
         var enabledServerIds = plexServers.Where(x => x.IsEnabled).Select(x => x.Id).ToList();
+        if (enabledServerIds.Count == 0)
+            return Result.Fail("No enabled Plex servers were found for the requested ids").LogWarning();
+
         var queuedServerIds = new List<int>();
         foreach (var serverId in enabledServerIds)
         {
             if (await _scheduler.IsJobScheduledOrExecuting(InspectPlexServerJob.GetJobKey(serverId), cancellationToken))
             {
-                var plexServerName = await _dbContext.GetPlexServerNameById(serverId);
                 _log.Here()
-                    .Error(
-                        "Job {InspectPlexServerJobName} is already running for server: {PlexServerName} with id: {PlexServerId}",
-                        nameof(InspectPlexServerJob),
-                        plexServerName,
-                        serverId
-                    );
+                    .Debug("Inspection already scheduled or executing for PlexServerId {PlexServerId}", serverId);
                 continue;
             }
 
@@ -77,14 +74,7 @@ public class QueueInspectPlexServerJobCommandHandler : ICommandHandler<QueueInsp
         }
 
         if (queuedServerIds.Count == 0)
-        {
-            _log.Here()
-                .Warning(
-                    "No enabled Plex servers available to queue for InspectPlexServerJob from requested ids {PlexServerIds}",
-                    plexServerIds
-                );
-            return Result.Fail("No enabled Plex servers were found for the requested ids").LogWarning();
-        }
+            return Result.Ok();
 
         var schedulingResults = await Task.WhenAll(
             queuedServerIds.Select(serverId =>
