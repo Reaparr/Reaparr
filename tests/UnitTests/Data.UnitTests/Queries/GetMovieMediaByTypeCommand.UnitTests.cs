@@ -528,22 +528,7 @@ public class GetMovieMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetMovieM
             .PlexMovies.Where(movie => !hideOffline || movie.PlexServerId != offlineServerId)
             .Select(movie => movie.Id)
             .ToListAsync(CancellationToken);
-        var reads = new List<string>();
-        var options = new DbContextOptionsBuilder<ReaparrDbContext>();
-        options.ConfigureSqlite(dbContext.DatabaseName, SqliteOpenMode.Memory);
-        options.LogTo(reads.Add, [RelationalEventId.CommandExecuted]);
-        SetupDependencies(builder =>
-            builder
-                .Register(ctx => new ReaparrDbContext(
-                    options.Options,
-                    ctx.Resolve<ILogger>(),
-                    ctx.Resolve<IPathProvider>(),
-                    ctx.Resolve<IAppRuntimeInfo>(),
-                    dbContext.DatabaseName
-                ))
-                .As<IReaparrDbContext>()
-                .SingleInstance()
-        );
+        var reads = CaptureQueryCommands(dbContext.DatabaseName);
 
         var command = new GetMovieMediaByTypeCommand(
             new MediaQueryFilter
@@ -584,6 +569,85 @@ public class GetMovieMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetMovieM
             statusReads.ShouldHaveSingleItem().ShouldContain("\"PlexLibraries\"");
         else
             statusReads.ShouldBeEmpty();
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    private List<string> CaptureQueryCommands(string databaseName)
+    {
+        var reads = new List<string>();
+        var options = new DbContextOptionsBuilder<ReaparrDbContext>();
+        options.ConfigureSqlite(databaseName, SqliteOpenMode.Memory);
+        options.LogTo(reads.Add, [RelationalEventId.CommandExecuted]);
+        SetupDependencies(builder =>
+            builder
+                .Register(ctx => new ReaparrDbContext(
+                    options.Options,
+                    ctx.Resolve<ILogger>(),
+                    ctx.Resolve<IPathProvider>(),
+                    ctx.Resolve<IAppRuntimeInfo>(),
+                    databaseName
+                ))
+                .As<IReaparrDbContext>()
+                .SingleInstance()
+        );
+        return reads;
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldAggregateMatchingMovieCountAndBytesTogether_WhenPageIsBounded(bool hasMatches)
+    {
+        await SetupDatabase(73306, cfg =>
+        {
+            cfg.PlexServerCount = 1;
+            cfg.PlexMovieLibraryCount = 1;
+            cfg.MovieCount = 3;
+        });
+        var db = IDbContext;
+        var ids = await db.PlexMovies.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken);
+        ids.Count.ShouldBe(3);
+        await db.PlexMovies.ExecuteUpdateAsync(
+            s =>
+                s.SetProperty(x => x.Year, x => x.Id == ids[2] ? 1990 : 2000)
+                    .SetProperty(x => x.MediaSize, x => x.Id == ids[0] ? 3_000_000_000L : 11L)
+                    .SetProperty(x => x.Duration, x => x.Id),
+            CancellationToken
+        );
+        var reads = CaptureQueryCommands(db.DatabaseName);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<ApplyComparisonStateCommand>(), CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(hasMatches ? Times.Once() : Times.Never());
+
+        var result = await TestHandlerExecuteAsync<PagedMediaQueryResult>(
+            new GetMovieMediaByTypeCommand(
+                new MediaQueryFilter
+                {
+                    MediaType = PlexMediaType.Movie,
+                    PlexLibraryId = 0,
+                    FilterOwnedMedia = false,
+                    FilterOfflineMedia = true,
+                    Parameters = new FlexQueryParameters
+                    {
+                        PageSize = 1,
+                        Sort = "Duration:asc",
+                        Filter = hasMatches ? "Year:eq:2000" : "Year:eq:1950",
+                    },
+                }
+            )
+        );
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Value.Items.Select(x => x.Id).ShouldBe(hasMatches ? new[] { ids[0] } : Array.Empty<int>());
+        result.Value.TotalCount.ShouldBe(hasMatches ? 2 : 0);
+        result.Value.MediaSize.ShouldBe(hasMatches ? 3_000_000_011L : 0L);
+        result.Value.TotalMediaSize.ShouldBe(result.Value.MediaSize);
+        var aggregate = reads
+            .Where(sql => sql.Contains("\"PlexMovie\"") && (sql.Contains("COUNT(*)") || sql.Contains("SUM(")))
+            .ShouldHaveSingleItem();
+        aggregate.ShouldContain("COUNT(*)");
+        aggregate.ShouldContain("SUM(");
         Mock.Mock<ICommandExecutor>().Verify();
     }
 

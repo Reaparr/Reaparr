@@ -129,8 +129,12 @@ public sealed class GetMovieMediaByTypeCommandHandler
             }
             else
             {
-                response.TotalCount = await sortedMovieQuery.CountAsync(cancellationToken);
-                response.MediaSize = await sortedMovieQuery.SumAsync(x => x.MediaSize, cancellationToken);
+                var aggregate = await movieQuery
+                    .GroupBy(_ => 1)
+                    .Select(group => new { Count = group.Count(), Size = group.Sum(movie => movie.MediaSize) })
+                    .FirstOrDefaultAsync(cancellationToken);
+                response.TotalCount = aggregate?.Count ?? 0;
+                response.MediaSize = aggregate?.Size ?? 0;
                 response.TotalMediaSize = response.MediaSize;
 
                 var materialized = await sortedMovieQuery
