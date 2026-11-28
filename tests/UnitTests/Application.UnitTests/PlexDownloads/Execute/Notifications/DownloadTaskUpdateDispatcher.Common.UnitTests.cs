@@ -594,12 +594,20 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
         snapshotContext.SetupGet(x => x.DownloadTaskOtherVideos).Returns(snapshotDataContext.DownloadTaskOtherVideos);
         snapshotContext.SetupGet(x => x.DownloadTaskMovieFile).Returns(snapshotDataContext.DownloadTaskMovieFile);
         snapshotContext.SetupGet(x => x.DownloadTaskTvShowSeason).Returns(snapshotDataContext.DownloadTaskTvShowSeason);
-        snapshotContext.SetupGet(x => x.DownloadTaskTvShowEpisode).Returns(snapshotDataContext.DownloadTaskTvShowEpisode);
-        snapshotContext.SetupGet(x => x.DownloadTaskTvShowEpisodeFile).Returns(snapshotDataContext.DownloadTaskTvShowEpisodeFile);
+        snapshotContext
+            .SetupGet(x => x.DownloadTaskTvShowEpisode)
+            .Returns(snapshotDataContext.DownloadTaskTvShowEpisode);
+        snapshotContext
+            .SetupGet(x => x.DownloadTaskTvShowEpisodeFile)
+            .Returns(snapshotDataContext.DownloadTaskTvShowEpisodeFile);
         snapshotContext.SetupGet(x => x.DownloadTaskMusicAlbums).Returns(snapshotDataContext.DownloadTaskMusicAlbums);
         snapshotContext.SetupGet(x => x.DownloadTaskMusicTracks).Returns(snapshotDataContext.DownloadTaskMusicTracks);
-        snapshotContext.SetupGet(x => x.DownloadTaskMusicTrackFiles).Returns(snapshotDataContext.DownloadTaskMusicTrackFiles);
-        snapshotContext.SetupGet(x => x.DownloadTaskOtherVideoFiles).Returns(snapshotDataContext.DownloadTaskOtherVideoFiles);
+        snapshotContext
+            .SetupGet(x => x.DownloadTaskMusicTrackFiles)
+            .Returns(snapshotDataContext.DownloadTaskMusicTrackFiles);
+        snapshotContext
+            .SetupGet(x => x.DownloadTaskOtherVideoFiles)
+            .Returns(snapshotDataContext.DownloadTaskOtherVideoFiles);
         snapshotContext.SetupGet(x => x.PlexMovies).Returns(snapshotDataContext.PlexMovies);
         snapshotContext.SetupGet(x => x.PlexTvShows).Returns(snapshotDataContext.PlexTvShows);
         snapshotContext.SetupGet(x => x.PlexTvShowSeason).Returns(snapshotDataContext.PlexTvShowSeason);
