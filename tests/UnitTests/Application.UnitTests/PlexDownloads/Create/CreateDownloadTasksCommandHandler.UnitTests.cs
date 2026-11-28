@@ -476,6 +476,116 @@ public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<Cr
         Mock.Mock<INotificationHubService>().Verify();
     }
 
+    [Test]
+    public async Task ShouldQueueOnlyMissingEpisodes_WhenRequestingTheWholeShowAfterOneEpisode()
+    {
+        // Arrange
+        await SetupDatabase(62505, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexTvShowLibraryCount = 1;
+            config.TvShowCount = 1;
+            config.TvShowSeasonCount = 1;
+            config.TvShowEpisodeCount = 2;
+        });
+        using var db = IDbContext;
+        var show = await db
+            .PlexTvShows.Include(x => x.Seasons)
+                .ThenInclude(x => x.Episodes)
+            .SingleAsync(CancellationToken);
+        var episodes = show.Seasons.Single().Episodes.OrderBy(x => x.Id).ToList();
+        var episodeSelection = new DownloadMediaDTO
+        {
+            Type = PlexMediaType.Episode,
+            SelectionKind = null,
+            PlexServerId = show.PlexServerId,
+            PlexLibraryId = show.PlexLibraryId,
+            MediaIds = [episodes[0].Id],
+            Qualities = [],
+        };
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(It.IsAny<ICommand<Result<DownloadTaskCreationReport>>>(), CancellationToken))
+            .Returns(
+                async (ICommand<Result<DownloadTaskCreationReport>> command, CancellationToken ct) =>
+                {
+                    using var context = IDbContext;
+                    return await (
+                        command switch
+                        {
+                            GenerateDownloadTaskTvShowEpisodesCommand e =>
+                                new GenerateDownloadTaskTvShowEpisodesCommandHandler(
+                                    Serilog.Log.Logger,
+                                    context
+                                ).ExecuteAsync(e, ct),
+                            GenerateDownloadTaskTvShowSeasonsCommand s =>
+                                new GenerateDownloadTaskTvShowSeasonsCommandHandler(
+                                    Serilog.Log.Logger,
+                                    context,
+                                    executor.Object
+                                ).ExecuteAsync(s, ct),
+                            GenerateDownloadTaskTvShowsCommand s => new GenerateDownloadTaskTvShowsCommandHandler(
+                                Serilog.Log.Logger,
+                                context,
+                                executor.Object
+                            ).ExecuteAsync(s, ct),
+                            _ => throw new InvalidOperationException($"Unexpected generator {command.GetType().Name}"),
+                        }
+                    );
+                }
+            );
+        Mock.Mock<IEventPublisher>()
+            .Setup(x =>
+                x.PublishAsync(
+                    It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { show.PlexServerId })),
+                    CancellationToken
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Exactly(2));
+        Mock.Mock<INotificationHubService>()
+            .Setup(x =>
+                x.SendRefreshNotificationAsync(
+                    It.Is<List<RefreshDataType>>(types => types.SequenceEqual(new[] { RefreshDataType.DownloadTasks }))
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Exactly(2));
+        var initial = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
+            new CreateDownloadTasksCommand(new CreateDownloadTasksRequest([episodeSelection]))
+        );
+        initial.Value.Episodes.ShouldBe(1);
+        var firstFile = await db.DownloadTaskTvShowEpisodeFile.SingleAsync(CancellationToken);
+        var wholeShow = new CreateDownloadTasksCommand(
+            new CreateDownloadTasksRequest([
+                episodeSelection with
+                {
+                    Type = PlexMediaType.TvShow,
+                    MediaIds = [show.Id],
+                },
+            ])
+        );
+
+        // Act
+        var filled = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(wholeShow);
+        var repeated = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(wholeShow);
+
+        // Assert
+        (filled.Value.TvShows, filled.Value.Seasons, filled.Value.Episodes, filled.Value.Total).ShouldBe((0, 0, 1, 1));
+        repeated.Value.Total.ShouldBe(0);
+        var root = await db.DownloadTaskTvShow.IncludeAll().SingleAsync(CancellationToken);
+        var children = root.Children.Single().Children.OrderBy(x => x.PlexApiRatingKey).ToList();
+        children.Select(x => x.PlexApiRatingKey).ShouldBe(episodes.Select(x => x.PlexApiRatingKey).Order());
+        var files = children.Select(x => x.Children.Single().Id).Order().ToList();
+        files.ShouldContain(firstFile.Id);
+        var loggedFiles = await db
+            .DownloadTaskTvShowEpisodeFileLogs.Select(x => x.DownloadTaskFileId)
+            .ToListAsync(CancellationToken);
+        loggedFiles.Order().ShouldBe(files);
+        Mock.Mock<IEventPublisher>().Verify();
+        Mock.Mock<INotificationHubService>().Verify();
+    }
+
     private static DownloadMediaDTO CreatePhotoAssetSelection(
         PlexPhotoMediaData media,
         List<PlexMediaQualityDTO>? qualities = null
