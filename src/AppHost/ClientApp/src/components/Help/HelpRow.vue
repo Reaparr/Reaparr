@@ -40,6 +40,7 @@
 			<EditableText
 				v-else
 				v-model="editModel"
+				:disabled="labelEditDisabled"
 				align="right"
 				class="full-width" />
 		</QCol>
@@ -69,6 +70,7 @@ const props = withDefaults(defineProps<Partial<IHelp> & {
 	value?: IHelp;
 	hideLabel?: boolean;
 	allowLabelEdit?: boolean;
+	labelEditDisabled?: boolean;
 	disableResponsive?: boolean;
 	colContent?: ColLevels;
 	colLabel?: ColLevels;

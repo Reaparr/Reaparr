@@ -164,7 +164,7 @@ describe('FolderPathsOverview persistence ownership', () => {
 		return wrapper;
 	}
 
-	test.each(['failure', 'success'])('Should keep a newer directory save owned when an older %s completes', async (olderKind) => {
+	test.each(['failure', 'success'])('Should block a competing write across dialog reopen and unlock after %s', async (olderKind) => {
 		// Arrange
 		const olderResult = olderKind === 'failure'
 			? failedResult(409, 'The older directory write failed.')
@@ -181,7 +181,7 @@ describe('FolderPathsOverview persistence ownership', () => {
 		const dialogStore = useDialogStore();
 		const closeDialog = vi.spyOn(dialogStore, 'closeDialog');
 
-		// Act first attempt, duplicate attempt, close/reopen, and current attempt
+		// Close and reopen while the accepted write is still in flight.
 		browser.vm.$emit('opened', customDownloadPath);
 		browser.vm.$emit('confirm', { ...customDownloadPath, directory: '/older' });
 		browser.vm.$emit('confirm', { ...customDownloadPath, directory: '/duplicate' });
@@ -191,12 +191,15 @@ describe('FolderPathsOverview persistence ownership', () => {
 		browser.vm.$emit('opened', customDownloadPath);
 		browser.vm.$emit('confirm', updatedPath);
 		await flushPromises();
-		expect(mock.history.put).toHaveLength(2);
+		expect(mock.history.put).toHaveLength(1);
 		oldReply.resolve([200, olderResult]);
 		await flushPromises();
 		expect(browser.props('errorMessage')).toBe('');
-		expect(browser.props('saving')).toBe(true);
+		expect(browser.props('saving')).toBe(false);
 		expect(closeDialog).not.toHaveBeenCalledWith(DialogType.DirectoryBrowserDialog);
+		browser.vm.$emit('confirm', updatedPath);
+		await flushPromises();
+		expect(mock.history.put).toHaveLength(2);
 		currentReply.resolve([200, generateResultDTO(updatedPath)]);
 		await flushPromises();
 
@@ -342,8 +345,8 @@ describe('FolderPathsOverview persistence ownership', () => {
 		// Act
 		if (flow === 'directory') {
 			const browser = wrapper.getComponent(DirectoryBrowser);
-			browser.vm.$emit('opened', customDownloadPath);
-			browser.vm.$emit('confirm', { ...customDownloadPath, directory: '/current' });
+			browser.vm.$emit('opened', defaultDownloadPath);
+			browser.vm.$emit('confirm', { ...defaultDownloadPath, directory: '/current' });
 		} else {
 			wrapper.getComponent(DeleteIconButton).vm.$emit('click');
 			wrapper.getComponent(ConfirmationDialog).vm.$emit('confirm');

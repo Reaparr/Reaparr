@@ -1,5 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
+import { firstValueFrom } from 'rxjs';
 
 import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-test-base';
 import { FolderPathPaths } from '@api/api-paths';
@@ -162,6 +163,36 @@ describe('FolderPathStore mutations', () => {
 				folder_path_id: existing.id,
 			}],
 		]);
+	});
+
+	test('Should keep the accepted rename and send its new name with the next directory edit', async () => {
+		const initial = createInitialFolderPaths();
+		const store = await setupStore(initial);
+		const folder = initial[1]!;
+		const renamed = { ...folder, displayName: 'Renamed movies' };
+		const moved = { ...renamed, directory: '/new-movies' };
+		const other = { ...initial[0]!, directory: '/other' };
+		const gate = Promise.withResolvers<undefined>();
+		mock.onPut(FolderPathPaths.updateFolderPathEndpoint())
+			.replyOnce(async () => {
+				await gate.promise;
+				return [200, generateResultDTO(renamed)];
+			})
+			.onPut(FolderPathPaths.updateFolderPathEndpoint()).replyOnce(200, generateResultDTO(other))
+			.onPut(FolderPathPaths.updateFolderPathEndpoint()).replyOnce(200, generateResultDTO(moved));
+
+		const followUp = store.setFolderPathDirectory(folder.id, moved.directory);
+		const first = store.setFolderPathDisplayName(folder.id, renamed.displayName);
+		const subscriber = first.subscribe();
+		subscriber.unsubscribe();
+		await expect(firstValueFrom(followUp)).rejects.toThrow();
+		await firstValueFrom(store.setFolderPathDirectory(other.id, other.directory));
+		gate.resolve(undefined);
+		await firstValueFrom(first);
+		await firstValueFrom(followUp);
+
+		expect(mock.history.put.map((request) => JSON.parse(request.data))).toEqual([renamed, other, moved]);
+		expect(store.getFolderPaths()).toEqual([other, moved]);
 	});
 
 	test('Should preserve a failed delete and remove only the retried folder path', async () => {
