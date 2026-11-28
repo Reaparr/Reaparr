@@ -63,6 +63,8 @@ export const useMediaStore = defineStore(StoreNames.MediaStore, () => {
 		mediaUrls: [],
 	};
 	const state = reactive<IMediaUrlStoreState>(cloneDeep(defaultState));
+	const thumbnailUrls = new Set<string>();
+	let thumbnailGeneration = 0;
 
 	const photoImageCache = new Map<string, IPhotoImageCacheEntry>();
 	const photoImageUrls = new Map<string, IPhotoImageCacheEntry>();
@@ -95,6 +97,7 @@ export const useMediaStore = defineStore(StoreNames.MediaStore, () => {
 			if (existing)
 				return of(existing.url);
 
+			const generation = thumbnailGeneration;
 			return from(
 				Axios.request<Blob | BaseResultDTO>({
 					url: `/api/PlexMedia/thumbnail`,
@@ -106,6 +109,7 @@ export const useMediaStore = defineStore(StoreNames.MediaStore, () => {
 			)
 				.pipe(
 					map((res) => {
+						if (generation !== thumbnailGeneration) return '';
 						if (res.status === 200) {
 							return actions.updateMediaUrl(query, res.data as Blob);
 						}
@@ -142,12 +146,16 @@ export const useMediaStore = defineStore(StoreNames.MediaStore, () => {
 				...query,
 				url: URL.createObjectURL(image),
 			});
+			thumbnailUrls.add(mediaObject.url);
 
 			void (index === -1 ? state.mediaUrls.push(mediaObject) : state.mediaUrls.splice(index, 1, mediaObject));
 
 			return mediaObject.url;
 		},
 		$reset() {
+			thumbnailGeneration++;
+			for (const url of thumbnailUrls) URL.revokeObjectURL(url);
+			thumbnailUrls.clear();
 			cancelPhotoImageRequests(null);
 			for (const entry of photoImageUrls.values()) revokePhotoImage(entry);
 			photoImageUrls.clear();
