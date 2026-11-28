@@ -35,6 +35,7 @@ public class CommandExecutorUnitTests
         state.MiddlewareMarker!.Disposed.ShouldBeTrue();
         state.HandlerScope.ShouldBe(state.MiddlewareScope);
         state.HandlerContext.ShouldNotBeSameAs(state.MiddlewareContext);
+        state.ValidatorMarker.ShouldNotBeNull().Disposed.ShouldBeTrue();
         Should.Throw<ObjectDisposedException>(() => state.HandlerContext!.ClearChangeTracker());
         Should.Throw<ObjectDisposedException>(() => state.MiddlewareContext!.ClearChangeTracker());
     }
@@ -306,6 +307,7 @@ public class CommandExecutorUnitTests
         var services = new ServiceCollection();
         services.AddHttpContextAccessor();
         services.AddMessaging([new List<Type> { typeof(LifetimeHandler), typeof(LifetimeEventHandler) }]);
+        services.AddCommandValidators(typeof(LifetimeCommand).Assembly);
         services.AddCommandMiddleware(c =>
         {
             c.Register(typeof(ValidationPipeline<,>));
@@ -322,7 +324,6 @@ public class CommandExecutorUnitTests
         builder.RegisterType<ExecutionState>().SingleInstance();
         builder.RegisterType<ScopeIdentity>().InstancePerLifetimeScope();
         builder.RegisterType<DisposalMarker>().InstancePerDependency();
-        builder.RegisterType<LifetimeValidator>().As<IValidator<LifetimeCommand>>();
         var container = builder.Build();
         container.Resolve<IServiceProvider>().UseMessaging();
         return container;
@@ -349,6 +350,7 @@ public class CommandExecutorUnitTests
         public List<DisposalMarker> Markers { get; } = [];
         public DisposalMarker? HandlerMarker;
         public DisposalMarker? MiddlewareMarker;
+        public DisposalMarker? ValidatorMarker;
     }
 
     public sealed class ScopeIdentity
@@ -367,8 +369,9 @@ public class CommandExecutorUnitTests
 
     public sealed class LifetimeValidator : AbstractValidator<LifetimeCommand>
     {
-        public LifetimeValidator(ExecutionState state)
+        public LifetimeValidator(ExecutionState state, DisposalMarker marker)
         {
+            state.ValidatorMarker = marker;
             RuleFor(x => x.Outcome)
                 .Must(value =>
                 {
