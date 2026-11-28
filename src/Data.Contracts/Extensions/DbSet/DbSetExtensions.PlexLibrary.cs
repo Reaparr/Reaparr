@@ -7,6 +7,20 @@ public static class DbSetExtensionsPlexLibrary
     public static IQueryable<PlexLibrary> IgnoreIsEnabledFilter(this IQueryable<PlexLibrary> query) =>
         query.IgnoreQueryFilters(["IsEnabled"]);
 
+    public static Task<(long Movies, long Shows, long Seasons, long Episodes)> GetMediaTotalsAsync(
+        this IQueryable<PlexLibrary> libraries,
+        CancellationToken cancellationToken
+    ) =>
+        libraries
+            .GroupBy(_ => 1)
+            .Select(group => new ValueTuple<long, long, long, long>(
+                group.Sum(library => (long)library.MovieCount),
+                group.Sum(library => (long)library.TvShowCount),
+                group.Sum(library => (long)library.SeasonCount),
+                group.Sum(library => (long)library.EpisodeCount)
+            ))
+            .FirstOrDefaultAsync(cancellationToken);
+
     /// <summary>
     /// Projects <see cref="PlexLibrary"/> rows with the shared ownership decision.
     /// </summary>
