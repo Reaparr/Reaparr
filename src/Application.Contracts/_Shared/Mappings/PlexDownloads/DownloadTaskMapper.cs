@@ -94,6 +94,9 @@ public static class DownloadTaskGenericToDTOMapper
                     TimeRemaining = downloadTask.TimeRemaining,
                     DownloadSpeed = downloadTask.Speed,
                     Children = downloadTask.Children.ToDownloadProgressDto(),
+                    MediaId = null,
+                    PlexLibraryId = null,
+                    ChildId = null,
                 }
             );
 

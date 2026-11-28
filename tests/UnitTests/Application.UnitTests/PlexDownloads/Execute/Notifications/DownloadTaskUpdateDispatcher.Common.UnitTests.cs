@@ -592,6 +592,24 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
             .SetupGet(x => x.DownloadTaskPhotoImageFiles)
             .Returns(snapshotDataContext.DownloadTaskPhotoImageFiles);
         snapshotContext.SetupGet(x => x.DownloadTaskOtherVideos).Returns(snapshotDataContext.DownloadTaskOtherVideos);
+        snapshotContext.SetupGet(x => x.DownloadTaskMovieFile).Returns(snapshotDataContext.DownloadTaskMovieFile);
+        snapshotContext.SetupGet(x => x.DownloadTaskTvShowSeason).Returns(snapshotDataContext.DownloadTaskTvShowSeason);
+        snapshotContext.SetupGet(x => x.DownloadTaskTvShowEpisode).Returns(snapshotDataContext.DownloadTaskTvShowEpisode);
+        snapshotContext.SetupGet(x => x.DownloadTaskTvShowEpisodeFile).Returns(snapshotDataContext.DownloadTaskTvShowEpisodeFile);
+        snapshotContext.SetupGet(x => x.DownloadTaskMusicAlbums).Returns(snapshotDataContext.DownloadTaskMusicAlbums);
+        snapshotContext.SetupGet(x => x.DownloadTaskMusicTracks).Returns(snapshotDataContext.DownloadTaskMusicTracks);
+        snapshotContext.SetupGet(x => x.DownloadTaskMusicTrackFiles).Returns(snapshotDataContext.DownloadTaskMusicTrackFiles);
+        snapshotContext.SetupGet(x => x.DownloadTaskOtherVideoFiles).Returns(snapshotDataContext.DownloadTaskOtherVideoFiles);
+        snapshotContext.SetupGet(x => x.PlexMovies).Returns(snapshotDataContext.PlexMovies);
+        snapshotContext.SetupGet(x => x.PlexTvShows).Returns(snapshotDataContext.PlexTvShows);
+        snapshotContext.SetupGet(x => x.PlexTvShowSeason).Returns(snapshotDataContext.PlexTvShowSeason);
+        snapshotContext.SetupGet(x => x.PlexTvShowEpisodes).Returns(snapshotDataContext.PlexTvShowEpisodes);
+        snapshotContext.SetupGet(x => x.PlexMusicArtists).Returns(snapshotDataContext.PlexMusicArtists);
+        snapshotContext.SetupGet(x => x.PlexMusicAlbums).Returns(snapshotDataContext.PlexMusicAlbums);
+        snapshotContext.SetupGet(x => x.PlexMusicTracks).Returns(snapshotDataContext.PlexMusicTracks);
+        snapshotContext.SetupGet(x => x.PlexOtherVideos).Returns(snapshotDataContext.PlexOtherVideos);
+        snapshotContext.SetupGet(x => x.PlexLibraries).Returns(snapshotDataContext.PlexLibraries);
+        snapshotContext.SetupGet(x => x.PlexServers).Returns(snapshotDataContext.PlexServers);
         snapshotContext
             .Setup(x => x.Dispose())
             .Callback(() =>
@@ -763,7 +781,7 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
         await SetupDatabase(84337, config => config.PlexServerCount = 1);
         var queryFailure = new InvalidOperationException("query failed");
         var failingContext = new Mock<IReaparrDbContext>(MockBehavior.Strict);
-        failingContext.SetupGet(x => x.DownloadTaskMovie).Throws(queryFailure);
+        failingContext.SetupGet(x => x.PlexTvShowSeason).Throws(queryFailure).Verifiable(Times.Once());
         failingContext.Setup(x => x.Dispose()).Verifiable(Times.Once());
         var succeedingContext = IDbContext;
         var factory = new Mock<IReaparrDbContextFactory>(MockBehavior.Strict);

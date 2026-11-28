@@ -80,11 +80,11 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
         // reading so the client replays any patches that race with this snapshot.
         var watermark = _sequenceByServer.ToDictionary(x => x.Key, x => x.Value);
         using var dbContext = await _dbContextFactory.CreateAsync();
-        var downloadTasks = await dbContext.GetAllDownloadTasksByServerAsync(cancellationToken: cancellationToken);
+        var downloads = await dbContext.GetDownloadSnapshotByServerAsync(cancellationToken: cancellationToken);
 
         return new DownloadSnapshotDTO
         {
-            Downloads = downloadTasks.ToServerDownloadProgressDTOList(),
+            Downloads = downloads,
             PatchSequenceByServer = watermark,
         };
     }
