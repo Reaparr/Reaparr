@@ -1,5 +1,3 @@
-using System.Linq.Expressions;
-
 namespace Reaparr.Data.Contracts;
 
 public static partial class DbContextExtensions
@@ -17,16 +15,10 @@ public static partial class DbContextExtensions
         CancellationToken cancellationToken = default
     )
     {
-        // A child catalog match must belong to the show or artist represented by the queue root.
-        var seasons = UniqueSources(dbContext.PlexTvShowSeason, season => season.TvShowId);
-        var episodes = UniqueSources(dbContext.PlexTvShowEpisodes, episode => episode.TvShowId);
-        var albums = UniqueSources(dbContext.PlexMusicAlbums, album => album.PlexArtistId);
-        var tracks = UniqueSources(dbContext.PlexMusicTracks, track => track.PlexAlbum!.PlexArtistId);
-
         var queue = MediaRows(dbContext.DownloadTaskMovie, PlexMediaType.Movie, UniqueSources(dbContext.PlexMovies))
             .Concat(MediaRows(dbContext.DownloadTaskTvShow, PlexMediaType.TvShow, UniqueSources(dbContext.PlexTvShows)))
-            .Concat(MediaRows(dbContext.DownloadTaskTvShowSeason, PlexMediaType.Season, seasons, hasParent: true))
-            .Concat(MediaRows(dbContext.DownloadTaskTvShowEpisode, PlexMediaType.Episode, episodes, hasParent: true))
+            .Concat(MediaRows(dbContext.DownloadTaskTvShowSeason, PlexMediaType.Season, catalog: null, hasParent: true))
+            .Concat(MediaRows(dbContext.DownloadTaskTvShowEpisode, PlexMediaType.Episode, catalog: null, hasParent: true))
             .Concat(
                 MediaRows(
                     dbContext.DownloadTaskMusicArtists,
@@ -34,8 +26,8 @@ public static partial class DbContextExtensions
                     UniqueSources(dbContext.PlexMusicArtists)
                 )
             )
-            .Concat(MediaRows(dbContext.DownloadTaskMusicAlbums, PlexMediaType.MusicAlbum, albums, hasParent: true))
-            .Concat(MediaRows(dbContext.DownloadTaskMusicTracks, PlexMediaType.MusicTrack, tracks, hasParent: true))
+            .Concat(MediaRows(dbContext.DownloadTaskMusicAlbums, PlexMediaType.MusicAlbum, catalog: null, hasParent: true))
+            .Concat(MediaRows(dbContext.DownloadTaskMusicTracks, PlexMediaType.MusicTrack, catalog: null, hasParent: true))
             .Concat(
                 MediaRows(
                     dbContext.DownloadTaskOtherVideos,
@@ -86,7 +78,6 @@ public static partial class DbContextExtensions
         {
             Task = task,
             MediaId = (int?)null,
-            RootId = (int?)null,
         });
         if (catalog is not null)
         {
@@ -111,7 +102,6 @@ public static partial class DbContextExtensions
                 {
                     Task = task,
                     MediaId = (int?)item!.Id,
-                    item.RootId,
                 };
         }
 
@@ -125,7 +115,6 @@ public static partial class DbContextExtensions
                 IsFile = false,
                 TransferBytes = 0,
                 TransferSpeed = 0,
-                CatalogRootId = match.RootId,
                 Id = task.Id,
                 Title = task.Title,
                 MediaType = type,
@@ -150,7 +139,6 @@ public static partial class DbContextExtensions
             IsFile = true,
             TransferBytes = task.FileDataTransferred,
             TransferSpeed = task.FileTransferSpeed,
-            CatalogRootId = null,
             Id = task.Id,
             Title = task.Title,
             MediaType = type,
@@ -180,18 +168,9 @@ public static partial class DbContextExtensions
 
         DownloadProgressDTO BuildNode(SnapshotRow row, DownloadProgressDTO? parent)
         {
-            // The detail URL uses the root ID. A child ID is only a reveal target within that root;
-            // files inherit it from the media task that owns them.
-            var mediaId = parent is null ? row.MediaId : null;
-            int? childId = null;
-            if (parent?.MediaId is int rootId && parent.PlexLibraryId == row.PlexLibraryId && row.ServerId == roots.Key)
-            {
-                mediaId = rootId;
-                childId =
-                    row.IsFile ? parent.ChildId
-                    : row.CatalogRootId == rootId ? row.MediaId
-                    : null;
-            }
+            var mediaId = parent is null
+                ? row.MediaId
+                : parent.PlexLibraryId == row.PlexLibraryId && row.ServerId == roots.Key ? parent.MediaId : null;
             var dto = new DownloadProgressDTO
             {
                 Id = row.Id,
@@ -205,7 +184,6 @@ public static partial class DbContextExtensions
                 Percentage = 0,
                 MediaId = mediaId,
                 PlexLibraryId = mediaId.HasValue ? row.PlexLibraryId : null,
-                ChildId = childId,
                 Children = [],
             };
 
@@ -256,13 +234,9 @@ public static partial class DbContextExtensions
         }
     }
 
-    private static IQueryable<CatalogItem> UniqueSources<T>(
-        IQueryable<T> catalog,
-        Expression<Func<T, int?>>? rootId = null
-    )
+    private static IQueryable<CatalogItem> UniqueSources<T>(IQueryable<T> catalog)
         where T : BasePlexMedia
     {
-        rootId ??= _ => null;
         return from item in catalog
             group item by new
             {
@@ -277,7 +251,6 @@ public static partial class DbContextExtensions
                 PlexLibraryId = matches.Key.PlexLibraryId,
                 PlexApiRatingKey = matches.Key.PlexApiRatingKey,
                 Id = matches.Max(x => x.Id),
-                RootId = matches.AsQueryable().Max(rootId),
             };
     }
 
@@ -287,7 +260,6 @@ public static partial class DbContextExtensions
         public required int PlexServerId { get; init; }
         public required int PlexLibraryId { get; init; }
         public required int PlexApiRatingKey { get; init; }
-        public required int? RootId { get; init; }
     }
 
     private sealed class SnapshotRow
@@ -305,7 +277,6 @@ public static partial class DbContextExtensions
         public int TimeRemaining { get; init; }
         public int? MediaId { get; init; }
         public int PlexLibraryId { get; init; }
-        public int? CatalogRootId { get; init; }
         public bool IsFile { get; init; }
         public long TransferBytes { get; set; }
         public long TransferSpeed { get; set; }
