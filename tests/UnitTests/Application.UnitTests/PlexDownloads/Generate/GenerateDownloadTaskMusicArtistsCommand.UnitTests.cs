@@ -70,15 +70,12 @@ public class GenerateDownloadTaskMusicArtistsCommandUnitTests
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
-        result.Value.ShouldBe(
-            new DownloadTaskCreationReport
-            {
-                MusicArtists = 1,
-                MusicAlbums = 1,
-                MusicTracks = 1,
-            }
-        );
+        result.Value.MusicArtists.ShouldBe(1);
+        result.Value.MusicAlbums.ShouldBe(1);
+        result.Value.MusicTracks.ShouldBe(1);
+        result.Value.Total.ShouldBe(3);
         var task = await IDbContext.DownloadTaskMusicArtists.SingleAsync(CancellationToken);
+        result.Value.RootTaskIds.ShouldBe([task.Id]);
         (task.PlexApiRatingKey, task.PlexServerId, task.PlexLibraryId).ShouldBe(
             (artist.PlexApiRatingKey, artist.PlexServerId, artist.PlexLibraryId)
         );
@@ -195,14 +192,9 @@ public class GenerateDownloadTaskMusicArtistsCommandUnitTests
         // Assert
         first.IsSuccess.ShouldBeTrue();
         first.Errors.Count.ShouldBe(0);
-        first.Value.ShouldBe(
-            new DownloadTaskCreationReport
-            {
-                MusicArtists = 1,
-                MusicAlbums = 1,
-                MusicTracks = 2,
-            }
-        );
+        first.Value.MusicArtists.ShouldBe(1);
+        first.Value.MusicAlbums.ShouldBe(1);
+        first.Value.MusicTracks.ShouldBe(2);
         repeated.IsSuccess.ShouldBeTrue();
         repeated.Errors.Count.ShouldBe(0);
         repeated.Value.ShouldBe(new DownloadTaskCreationReport());
@@ -249,6 +241,49 @@ public class GenerateDownloadTaskMusicArtistsCommandUnitTests
         files.Count.ShouldBe(2);
         (await dbContext.DownloadTaskTrackFileLogs.CountAsync(CancellationToken)).ShouldBe(2);
         executor.Verify();
+    }
+
+    [Test]
+    public async Task ShouldReportRootTaskId_WhenExistingArtistHasNoAlbums()
+    {
+        await SetupDatabase(62603, config =>
+        {
+            config.PlexMusicLibraryCount = 1;
+            config.MusicArtistCount = 1;
+            config.MusicAlbumCount = 0;
+        });
+        var dbContext = IDbContext;
+        var artist = await dbContext.PlexMusicArtists.SingleAsync(CancellationToken);
+        var existingTask = artist.MapToDownloadTask(null);
+        dbContext.DownloadTaskMusicArtists.Add(existingTask);
+        await dbContext.SaveChangesAsync(CancellationToken);
+        var result = await Mock.Create<GenerateDownloadTaskMusicArtistsCommandHandler>()
+            .ExecuteAsync(
+                new GenerateDownloadTaskMusicArtistsCommand(
+                    new CreateDownloadTasksRequest([
+                        new DownloadMediaDTO
+                        {
+                            Type = PlexMediaType.MusicArtist,
+                            SelectionKind = null,
+                            PlexServerId = artist.PlexServerId,
+                            PlexLibraryId = artist.PlexLibraryId,
+                            MediaIds = [artist.Id],
+                            Qualities = [],
+                        },
+                    ])
+                ),
+                CancellationToken
+            );
+        result.IsSuccess.ShouldBeTrue();
+        result.Value.MusicArtists.ShouldBe(0);
+        result.Value.Total.ShouldBe(0);
+        result.Value.RootTaskIds.ShouldBe([existingTask.Id]);
+        (await IDbContext.DownloadTaskMusicArtists.CountAsync(CancellationToken)).ShouldBe(1);
+        Mock.Mock<ICommandExecutor>()
+            .Verify(
+                x => x.Send(It.IsAny<GenerateDownloadTaskMusicAlbumsCommand>(), It.IsAny<CancellationToken>()),
+                Times.Never()
+            );
     }
 
     [Test]

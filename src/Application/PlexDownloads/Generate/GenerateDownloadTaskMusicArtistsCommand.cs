@@ -61,6 +61,7 @@ public class GenerateDownloadTaskMusicArtistsCommandHandler
         _log.Here()
             .Debug("Creating {ArtistCount} Music artist download tasks", artistSelections.Sum(x => x.MediaIds.Count));
         var createdArtists = 0;
+        var rootTasks = new List<DownloadTaskMusicArtist>();
         var albumSelections = new List<DownloadMediaDTO>();
         foreach (var selection in artistSelections)
         {
@@ -98,17 +99,23 @@ public class GenerateDownloadTaskMusicArtistsCommandHandler
                 var existing = await _dbContext
                     .DownloadTaskMusicArtists.AsTracking()
                     .WhereIntegrationOwnershipMatches(null)
-                    .AnyAsync(
+                    .FirstOrDefaultAsync(
                         x =>
                             x.PlexServerId == artist.PlexServerId
                             && x.PlexLibraryId == artist.PlexLibraryId
                             && x.PlexApiRatingKey == artist.PlexApiRatingKey,
                         cancellationToken
                     );
-                if (!existing)
+                if (existing is null)
                 {
-                    _dbContext.DownloadTaskMusicArtists.Add(artist.MapToDownloadTask(null));
+                    var artistTask = artist.MapToDownloadTask(null);
+                    _dbContext.DownloadTaskMusicArtists.Add(artistTask);
+                    rootTasks.Add(artistTask);
                     createdArtists++;
+                }
+                else
+                {
+                    rootTasks.Add(existing);
                 }
 
                 foreach (var album in artist.Albums)
@@ -150,7 +157,13 @@ public class GenerateDownloadTaskMusicArtistsCommandHandler
         if (createdArtists > 0)
             await _dbContext.SaveChangesAsync(cancellationToken);
         if (albumSelections.Count == 0)
-            return Result.Ok(new DownloadTaskCreationReport { MusicArtists = createdArtists });
+            return Result.Ok(
+                new DownloadTaskCreationReport
+                {
+                    MusicArtists = createdArtists,
+                    RootTaskIds = rootTasks.Select(x => x.Id).ToArray(),
+                }
+            );
 
         var albumsResult = await _commandExecutor.Send(
             new GenerateDownloadTaskMusicAlbumsCommand(
@@ -166,6 +179,12 @@ public class GenerateDownloadTaskMusicArtistsCommandHandler
         if (albumsResult.IsFailed)
             return albumsResult.LogIfFailed();
 
-        return Result.Ok(new DownloadTaskCreationReport { MusicArtists = createdArtists } + albumsResult.Value);
+        return Result.Ok(
+            new DownloadTaskCreationReport
+            {
+                MusicArtists = createdArtists,
+                RootTaskIds = rootTasks.Select(x => x.Id).ToArray(),
+            } + albumsResult.Value
+        );
     }
 }

@@ -20,6 +20,38 @@ public class GenerateDownloadTaskMoviesCommandHandlerUnitTests : BaseCommandUnit
     }
 
     [Test]
+    public async Task ShouldReportRootTaskId_WhenMovieHasNoMediaFiles()
+    {
+        await SetupDatabase(18023, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 1;
+        });
+        var movie = await IDbContext.PlexMovies.Include(x => x.MediaDataList).SingleAsync(CancellationToken);
+        await IDbContext.PlexMovieData.ExecuteDeleteAsync(CancellationToken);
+        IDbContext.PlexMovieData.Count().ShouldBe(0);
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
+            new GenerateDownloadTaskMoviesCommand([
+                new DownloadMediaDTO
+                {
+                    Type = PlexMediaType.Movie,
+                    SelectionKind = null,
+                    MediaIds = [movie.Id],
+                    PlexServerId = movie.PlexServerId,
+                    PlexLibraryId = movie.PlexLibraryId,
+                    Qualities = [],
+                },
+            ])
+        );
+        result.IsSuccess.ShouldBeTrue();
+        result.Value.Movies.ShouldBe(0);
+        result.Value.Total.ShouldBe(0);
+        var task = await IDbContext.DownloadTaskMovie.SingleAsync(CancellationToken);
+        result.Value.RootTaskIds.ShouldBe([task.Id]);
+    }
+
+    [Test]
     public async Task ShouldHaveInsertedValidDownloadTaskMoviesInDatabase_WhenGivenValidPlexMovies()
     {
         // Arrange
