@@ -3,7 +3,8 @@ import { createPinia, setActivePinia } from 'pinia';
 
 import { of } from 'rxjs';
 import { baseSetup, subscribeSpyTo } from '@services-test-base';
-import { generateFailedResultDTO } from '@mock';
+import { generateFailedResultDTO, generatePlexLibrary, generateResultDTO, Seed } from '@mock';
+import { PlexMediaType } from '@dto';
 import { plexLibraryApi } from '@api';
 import { useLibraryStore } from '@store';
 import { FrontendTelemetryAction, FrontendTelemetryEvent } from '@composables/telemetry/events';
@@ -21,6 +22,21 @@ describe('LibraryStore telemetry intents', () => {
 		setActivePinia(createPinia());
 		capture.mockClear();
 		vi.restoreAllMocks();
+	});
+
+	test('Uses the post-write library even when a by-ID fetch would fail', async () => {
+		const store = useLibraryStore();
+		const updated = generatePlexLibrary({ seed: new Seed(5811), plexServerId: 2, type: PlexMediaType.Movie, partialData: { id: 11, isEnabled: false } });
+		store.libraries = [{ ...updated, isEnabled: true }];
+		vi.spyOn(plexLibraryApi, 'setLibraryEnabledEndpoint').mockReturnValue(of(generateResultDTO(updated)));
+		const reread = vi.spyOn(plexLibraryApi, 'getPlexLibraryByIdEndpoint').mockReturnValue(of(generateFailedResultDTO({ statusCode: 503 })));
+		const sync = vi.spyOn(plexLibraryApi, 'getLibrarySyncStatusEndpoint').mockReturnValue(of(generateResultDTO([])));
+		const result = subscribeSpyTo(store.setLibraryEnabled(11, false));
+		await result.onComplete();
+		expect(result.getFirstValue()).toEqual(updated);
+		expect(store.libraries).toEqual([updated]);
+		expect(reread).not.toHaveBeenCalled();
+		expect(sync).toHaveBeenCalledOnce();
 	});
 
 	test('Should capture enabled and destination choices without library or folder labels', async () => {

@@ -199,19 +199,19 @@ export const useLibraryStore = defineStore(StoreNames.LibraryStore, () => {
 					}
 					if (response.isSuccess && response.value) {
 						const mediaOverviewStore = useMediaOverviewStore();
-						actions.updateLibrary(response.value);
+						const library = response.value;
+						actions.updateLibrary(library);
 
 						// When disabling a library, clear the media overview so the
 						// disabled-library alert shows immediately without requiring
 						// a page refresh.
 						if (!isEnabled) {
-							mediaOverviewStore.clearLibraryMediaData(response.value.id);
+							mediaOverviewStore.clearLibraryMediaData(library.id);
 						}
 
-						return actions.refreshLibrary(response.value.id).pipe(
-							switchMap((library) => actions.refreshLibrarySyncStatus().pipe(map(() => library))),
-							switchMap((library) => {
-								if (isEnabled && library && mediaOverviewStore.libraryId === library.id && !getters.getIsLibrarySyncing(library.id)) {
+						return actions.refreshLibrarySyncStatus().pipe(
+							switchMap(() => {
+								if (isEnabled && mediaOverviewStore.libraryId === library.id && !getters.getIsLibrarySyncing(library.id)) {
 									return mediaOverviewStore.initializeLibrary(library.id).pipe(map(() => library));
 								}
 
