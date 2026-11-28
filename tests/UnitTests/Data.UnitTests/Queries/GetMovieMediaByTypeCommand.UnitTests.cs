@@ -504,30 +504,53 @@ public class GetMovieMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetMovieM
     }
 
     [Test]
-    public async Task ShouldExcludeOfflineServerLibraries_WhenFilterOfflineMediaIsTrueForAllLibraries()
+    [Arguments(1, true)]
+    [Arguments(4, true)]
+    [Arguments(4, false)]
+    public async Task ShouldReadOnlineStatusInLibraryScope_WhenBrowsingAcrossServers(int serverCount, bool hideOffline)
     {
         // Arrange
         await SetupDatabase(70006, cfg =>
         {
-            cfg.PlexServerCount = 2;
+            cfg.PlexServerCount = serverCount;
             cfg.PlexMovieLibraryCount = 1;
             cfg.MovieCount = 3;
         });
 
         var dbContext = IDbContext;
         var serverIds = await dbContext.PlexServers.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken);
-        var offlineServerId = serverIds.Last();
+        var offlineServerId = serverCount == 1 ? 0 : serverIds.Last();
 
         await dbContext
             .PlexServerStatuses.Where(x => x.PlexServerId == offlineServerId)
             .ExecuteDeleteAsync(CancellationToken);
+        var expectedIds = await dbContext
+            .PlexMovies.Where(movie => !hideOffline || movie.PlexServerId != offlineServerId)
+            .Select(movie => movie.Id)
+            .ToListAsync(CancellationToken);
+        var reads = new List<string>();
+        var options = new DbContextOptionsBuilder<ReaparrDbContext>();
+        options.ConfigureSqlite(dbContext.DatabaseName, SqliteOpenMode.Memory);
+        options.LogTo(reads.Add, [RelationalEventId.CommandExecuted]);
+        SetupDependencies(builder =>
+            builder
+                .Register(ctx => new ReaparrDbContext(
+                    options.Options,
+                    ctx.Resolve<ILogger>(),
+                    ctx.Resolve<IPathProvider>(),
+                    ctx.Resolve<IAppRuntimeInfo>(),
+                    dbContext.DatabaseName
+                ))
+                .As<IReaparrDbContext>()
+                .SingleInstance()
+        );
 
         var command = new GetMovieMediaByTypeCommand(
             new MediaQueryFilter
             {
                 MediaType = PlexMediaType.Movie,
                 PlexLibraryId = 0,
-                FilterOfflineMedia = true,
+                FilterOfflineMedia = hideOffline,
                 FilterOwnedMedia = false,
                 Parameters = new FlexQueryParameters
                 {
@@ -538,14 +561,30 @@ public class GetMovieMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetMovieM
                 },
             }
         );
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<ApplyComparisonStateCommand>(c =>
+                        c.MediaType == PlexMediaType.Movie && c.PlexLibraryId == null
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
 
         // Act
         var result = await TestHandlerExecuteAsync<PagedMediaQueryResult>(command);
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        result.Value.Items.ShouldNotBeEmpty();
-        result.Value.Items.ShouldAllBe(x => x.PlexServerId != offlineServerId);
+        AssertReturnedExactMovies(result.Value, expectedIds);
+        var statusReads = reads.Where(sql => sql.Contains("\"PlexServerStatuses\"")).ToList();
+        if (hideOffline)
+            statusReads.ShouldHaveSingleItem().ShouldContain("\"PlexLibraries\"");
+        else
+            statusReads.ShouldBeEmpty();
+        Mock.Mock<ICommandExecutor>().Verify();
     }
 
     [Test]
