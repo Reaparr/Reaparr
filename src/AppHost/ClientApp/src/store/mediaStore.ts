@@ -18,11 +18,21 @@ interface IMediaUrlStoreState {
 	mediaUrls: IObjectUrl[];
 }
 
-interface IObjectUrl {
+interface IThumbnailQuery {
 	plexServerId: number;
 	plexKey: string;
 	metaDataKey: number;
+	width: number;
+	height: number;
+}
+
+interface IObjectUrl extends IThumbnailQuery {
 	url: string;
+}
+
+function sameRendition(entry: IObjectUrl, query: IThumbnailQuery): boolean {
+	return entry.plexServerId === query.plexServerId && entry.plexKey === query.plexKey
+		&& entry.metaDataKey === query.metaDataKey && entry.width === query.width && entry.height === query.height;
 }
 
 interface IPhotoImageCacheEntry {
@@ -79,15 +89,9 @@ export const useMediaStore = defineStore(StoreNames.MediaStore, () => {
 				})
 				.pipe(map((response) => response.value!));
 		},
-		getMediaThumbnailUrl(query: {
-			plexServerId: number;
-			plexKey: string;
-			metaDataKey: number;
-			height: number;
-			width: number;
-		}, requestOptions?: Pick<AxiosRequestConfig, 'handleErrorsLocally'>): Observable<string> {
+		getMediaThumbnailUrl(query: IThumbnailQuery, requestOptions?: Pick<AxiosRequestConfig, 'handleErrorsLocally'>): Observable<string> {
 			// Fast-path: return cached object URL if present
-			const existing = state.mediaUrls.find((x) => x.plexServerId === query.plexServerId && x.plexKey === query.plexKey && x.metaDataKey === query.metaDataKey);
+			const existing = state.mediaUrls.find((entry) => sameRendition(entry, query));
 			if (existing)
 				return of(existing.url);
 
@@ -103,12 +107,7 @@ export const useMediaStore = defineStore(StoreNames.MediaStore, () => {
 				.pipe(
 					map((res) => {
 						if (res.status === 200) {
-							return actions.updateMediaUrl({
-								plexServerId: query.plexServerId,
-								plexKey: query.plexKey,
-								metaDataKey: query.metaDataKey,
-								image: res.data as Blob,
-							});
+							return actions.updateMediaUrl(query, res.data as Blob);
 						}
 						Log.warn('Failed to get media thumbnail image', res);
 						return '';
@@ -137,22 +136,10 @@ export const useMediaStore = defineStore(StoreNames.MediaStore, () => {
 			invalidatePhotoImages(libraryIds);
 		},
 
-		updateMediaUrl({
-			plexServerId,
-			plexKey,
-			metaDataKey,
-			image,
-		}: {
-			plexServerId: number;
-			plexKey: string;
-			metaDataKey: number;
-			image: Blob;
-		}): string {
-			const index = state.mediaUrls.findIndex((x) => x.plexServerId === plexServerId && x.plexKey === plexKey && x.metaDataKey === metaDataKey);
+		updateMediaUrl(query: IThumbnailQuery, image: Blob): string {
+			const index = state.mediaUrls.findIndex((entry) => sameRendition(entry, query));
 			const mediaObject = Object.freeze({
-				plexServerId,
-				plexKey,
-				metaDataKey,
+				...query,
 				url: URL.createObjectURL(image),
 			});
 

@@ -182,6 +182,22 @@ describe('Photos browsing', () => {
 		);
 	});
 
+	it('loads a viewer-sized clip poster after displaying its card thumbnail', () => {
+		setupPage();
+		setupPhotoApi([{ ...asset, title: 'Clip rendition', assetKind: PhotoAssetKind.VideoClip, hasThumbnail: true }]);
+		cy.intercept({ method: 'GET', pathname: '/api/PlexMedia/thumbnail' }, (request) => {
+			const width = Number(request.query.width);
+			const height = Number(request.query.height);
+			request.alias = width === 1280 ? 'slideRendition' : 'cardRendition';
+			request.reply({ statusCode: 200, headers: { 'content-type': 'image/svg+xml' }, body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"/>` });
+		});
+		cy.visit(route(`/photos/${libraryId}/details/${albumId}`));
+		cy.wait('@cardRendition').its('request.query.width').should('be.oneOf', ['200', '300']);
+		cy.getCy(`photo-asset-${libraryId}-${assetId}`).click();
+		cy.wait('@slideRendition').its('request.query.height').should('eq', '720');
+		cy.getCy('photo-viewer-image').should('have.prop', 'naturalWidth', 1280);
+	});
+
 	it('returns to the originating aggregate state and searches globally from an album', () => {
 		setupPage();
 		setupPhotoApi();
