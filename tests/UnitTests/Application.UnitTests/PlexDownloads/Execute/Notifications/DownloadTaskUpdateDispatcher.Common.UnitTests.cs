@@ -789,7 +789,7 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
         await SetupDatabase(84337, config => config.PlexServerCount = 1);
         var queryFailure = new InvalidOperationException("query failed");
         var failingContext = new Mock<IReaparrDbContext>(MockBehavior.Strict);
-        failingContext.SetupGet(x => x.PlexTvShowSeason).Throws(queryFailure).Verifiable(Times.Once());
+        failingContext.SetupGet(x => x.DownloadTaskMovie).Throws(queryFailure).Verifiable(Times.Once());
         failingContext.Setup(x => x.Dispose()).Verifiable(Times.Once());
         var succeedingContext = IDbContext;
         var factory = new Mock<IReaparrDbContextFactory>(MockBehavior.Strict);
