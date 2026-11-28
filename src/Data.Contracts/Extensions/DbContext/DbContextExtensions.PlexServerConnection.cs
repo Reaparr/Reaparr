@@ -163,31 +163,16 @@ public static partial class DbContextExtensions
         // Attempt to find a non-main account token first
         if (plexAccountId == 0)
         {
-            var nonMainServerToken = await dbContext
-                .PlexAccountServers.Include(x => x.PlexAccount)
-                .FirstOrDefaultAsync(
-                    x =>
-                        x.PlexServerId == plexServerId
-                        && !x.PlexAccount!.IsMain
-                        && x.PlexAccount.IsValidated
-                        && x.PlexAccount.IsEnabled,
-                    cancellationToken
-                );
+            var token = await dbContext
+                .PlexAccountServers.Where(x =>
+                    x.PlexServerId == plexServerId && x.PlexAccount!.IsValidated && x.PlexAccount.IsEnabled
+                )
+                .OrderBy(x => x.PlexAccount!.IsMain)
+                .Select(x => x.AuthToken)
+                .FirstOrDefaultAsync(cancellationToken);
 
-            // Check if we have access with a validated non-main account
-            if (nonMainServerToken != null)
-                return Result.Ok(nonMainServerToken.AuthToken);
-
-            // Fallback to a validated main-account access
-            var mainServerToken = await dbContext
-                .PlexAccountServers.Include(x => x.PlexAccount)
-                .FirstOrDefaultAsync(
-                    x => x.PlexServerId == plexServerId && x.PlexAccount!.IsValidated && x.PlexAccount.IsEnabled,
-                    cancellationToken
-                );
-
-            if (mainServerToken != null)
-                return Result.Ok(mainServerToken.AuthToken);
+            if (token is not null)
+                return Result.Ok(token);
 
             return Result
                 .Fail("Could not find any authenticationToken for PlexServer with id: {PlexServerId}", plexServerId)
