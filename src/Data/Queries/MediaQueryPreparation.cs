@@ -54,18 +54,17 @@ internal static class MediaQueryPreparation
         }
 
         var hasAccounts = await dbContext.PlexAccounts.AnyAsync(ct);
-        var servers = await dbContext
-            .PlexServers.Where(server => !hasAccounts || server.PlexAccountServers.Any())
-            .Select(server => new
-            {
-                server.Id,
-                LibraryIds = server
-                    .PlexLibraries.Where(library => !hasAccounts || library.PlexAccountLibraries.Any())
-                    .Select(library => library.Id)
-                    .ToList(),
-            })
+        var servers = dbContext.PlexServers.Where(server => !hasAccounts || server.PlexAccountServers.Any());
+        if (filter.FilterOfflineMedia)
+            servers = servers.Where(server =>
+                dbContext.PlexServerStatuses.Any(status => status.PlexServerId == server.Id && status.IsSuccessful)
+            );
+
+        var libraryIds = await servers
+            .SelectMany(server => server.PlexLibraries)
+            .Where(library => !hasAccounts || library.PlexAccountLibraries.Any())
+            .Select(library => library.Id)
             .ToListAsync(ct);
-        var libraryIds = servers.SelectMany(server => server.LibraryIds).ToList();
 
         if (filter.FilterOwnedMedia)
         {
@@ -74,13 +73,6 @@ internal static class MediaQueryPreparation
                 .Select(library => library.Id)
                 .ToListAsync(ct);
             libraryIds.RemoveAll(ownedLibraryIds.Contains);
-        }
-
-        if (filter.FilterOfflineMedia)
-        {
-            foreach (var server in servers)
-                if (!await dbContext.IsServerOnline(server.Id))
-                    libraryIds.RemoveAll(server.LibraryIds.Contains);
         }
 
         return libraryIds;
