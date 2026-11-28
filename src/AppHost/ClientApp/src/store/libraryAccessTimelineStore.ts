@@ -48,6 +48,11 @@ interface ILibraryAccessTimelineStoreState {
 	zoomPreset: LibraryAccessTimelineZoomPreset;
 }
 
+export function formatAccessDuration(start: Date, end: Date): string {
+	const hours = Math.floor(Math.max(0, end.getTime() - start.getTime()) / 3600000);
+	return hours >= 24 ? `${Math.floor(hours / 24)}d` : `${hours}h`;
+}
+
 export const useLibraryAccessTimelineStore = defineStore(StoreNames.LibraryAccessTimelineStore, () => {
 	const defaultState: ILibraryAccessTimelineStoreState = {
 		filters: {
@@ -131,17 +136,6 @@ export const useLibraryAccessTimelineStore = defineStore(StoreNames.LibraryAcces
 		return settingsStore.shouldMaskLibraryNames ? '**MASKED**' : event.plexLibraryName ?? '';
 	}
 
-	function formatDuration(start: Date, end: Date): string {
-		const durationMs = Math.max(0, end.getTime() - start.getTime());
-		const days = Math.floor(durationMs / 86400000);
-		if (days > 0) {
-			return `${days}d`;
-		}
-
-		const hours = Math.floor(durationMs / 3600000);
-		return `${hours}h`;
-	}
-
 	function intervalOverlapsDateWindow(interval: LibraryAccessTimelineInterval, fromMs: number | null, toMs: number | null): boolean {
 		if (fromMs === null && toMs === null) {
 			return true;
@@ -200,7 +194,7 @@ export const useLibraryAccessTimelineStore = defineStore(StoreNames.LibraryAcces
 						revokedAt: event.createdAt,
 						start,
 						end,
-						durationLabel: formatDuration(start, end),
+						durationLabel: formatAccessDuration(start, end),
 					});
 					openGrant = null;
 				}
@@ -220,7 +214,7 @@ export const useLibraryAccessTimelineStore = defineStore(StoreNames.LibraryAcces
 					revokedAt: null,
 					start,
 					end: now,
-					durationLabel: formatDuration(start, now),
+					durationLabel: formatAccessDuration(start, now),
 				});
 			}
 
