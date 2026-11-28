@@ -26,6 +26,38 @@ describe('Media thumbnail Blob cache', () => {
 		expect(second.getFirstValue()).toBe(first.getFirstValue());
 		expect(mock.history.get.filter((request) => request.url === '/api/PlexMedia/thumbnail')).toHaveLength(1);
 	});
+	test('Releases displaced and current posters on reset without caching a late response', async () => {
+		const store = useMediaStore();
+		const query = { plexServerId: 1, plexKey: '2', metaDataKey: 3, width: 200, height: 300 };
+		const mock = getAxiosMock();
+		const image = new Blob(['poster'], { type: 'image/jpeg' });
+		const gate = Promise.withResolvers<undefined>();
+		const created = vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:first').mockReturnValueOnce('blob:replacement').mockReturnValueOnce('blob:new-session');
+		const revoked = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+		mock.onGet('/api/PlexMedia/thumbnail').replyOnce(200, image)
+			.onGet('/api/PlexMedia/thumbnail').replyOnce(200, image)
+			.onGet('/api/PlexMedia/thumbnail').replyOnce(async () => {
+				await gate.promise;
+				return [200, image];
+			}).onGet('/api/PlexMedia/thumbnail').reply(200, image);
+		const first = subscribeSpyTo(store.getMediaThumbnailUrl(query));
+		const replacement = subscribeSpyTo(store.getMediaThumbnailUrl(query));
+		const pending = subscribeSpyTo(store.getMediaThumbnailUrl({ ...query, metaDataKey: 4 }));
+		await Promise.all([first.onComplete(), replacement.onComplete()]);
+		expect([first.getFirstValue(), replacement.getFirstValue()]).toEqual(['blob:first', 'blob:replacement']);
+		expect(revoked).not.toHaveBeenCalled();
+		store.$reset();
+		store.$reset();
+		gate.resolve(undefined);
+		await pending.onComplete();
+		expect(pending.getFirstValue()).toBe('');
+		expect(revoked.mock.calls.flat()).toEqual(['blob:first', 'blob:replacement']);
+		expect(created).toHaveBeenCalledTimes(2);
+		const fresh = subscribeSpyTo(store.getMediaThumbnailUrl(query));
+		await fresh.onComplete();
+		expect(fresh.getFirstValue()).toBe('blob:new-session');
+	});
+
 	test('Keeps each requested thumbnail size reusable for the same media', async () => {
 		const store = useMediaStore();
 		const mock = getAxiosMock();
