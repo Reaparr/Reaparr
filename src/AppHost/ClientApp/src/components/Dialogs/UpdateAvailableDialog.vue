@@ -114,7 +114,7 @@
 						unelevated
 						icon="mdi-update"
 						:label="desktopUpdateButtonLabel"
-						:disable="updateStore.isDownloading || updateStore.isApplyingUpdate"
+						:disabled="!updateStore.hasUpdateAvailable || updateStore.isDownloading || updateStore.isApplyingUpdate"
 						@click="runDesktopUpdate()" />
 				</QCol>
 			</QRow>
