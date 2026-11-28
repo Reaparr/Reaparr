@@ -7,7 +7,6 @@ import { defer, finalize, shareReplay, throwError } from 'rxjs';
 import { type FolderPathDTO, FolderType, PlexMediaType, SortDirection } from '@dto';
 import { StoreNames, type ISetupResult, type IFolderPathGroup, type ResultDTO } from '@interfaces';
 import { folderPathApi } from '@api';
-import { useI18n } from 'vue-i18n';
 import { cloneDeep, orderBy } from 'lodash-es';
 import { getSortOrder } from '@composables';
 
@@ -147,8 +146,7 @@ export const useFolderPathStore = defineStore(StoreNames.FolderPathStore, () => 
 				.filter((x) => x.isDefault && [FolderType.DownloadFolder, FolderType.MovieFolder, FolderType.TvShowFolder].includes(x.folderType))
 				.every((x: FolderPathDTO) => x.isValid),
 		),
-		getFolderPathsGroups: (onlyDefaults: boolean): IFolderPathGroup[] => {
-			const { t } = useI18n();
+		getFolderPathsGroups: (onlyDefaults: boolean, t: (key: string) => string): IFolderPathGroup[] => {
 			const defaultFolderPathGroup: IFolderPathGroup = {
 				header: t('components.folder-paths-overview.main.header'),
 				paths: get(getters.getDefaultFolderPaths),
