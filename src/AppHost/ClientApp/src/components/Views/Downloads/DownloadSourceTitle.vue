@@ -5,13 +5,15 @@
 		:data-cy="`column-title-${task.id}`"
 		class="download-source-title"
 		@click.stop>
-			<span>{{ task.title }}</span>
-			<QIcon
-				name="mdi-link-variant"
-				aria-hidden="true"
-				class="download-source-title__icon" />
+		<span>{{ task.title }}</span>
+		<QIcon
+			name="mdi-link-variant"
+			aria-hidden="true"
+			class="download-source-title__icon" />
 	</NuxtLink>
-	<span v-else :data-cy="`column-title-${task.id}`">{{ task.title }}</span>
+	<span
+		v-else
+		:data-cy="`column-title-${task.id}`">{{ task.title }}</span>
 </template>
 
 <script setup lang="ts">
