@@ -94,10 +94,19 @@ public class GenerateDownloadTaskTvShowsCommandHandler
                     tvShowsToInsert.Add(tvShow.MapToDownloadTask(request.Integration));
                 }
 
+                var seasonIds = tvShow.Seasons.Select(x => x.Id).ToList();
+                var directEpisodeSelections = request
+                    .DownloadMedias.Where(x =>
+                        x.Type == PlexMediaType.Episode
+                        && x.PlexServerId == tvShow.PlexServerId
+                        && x.PlexLibraryId == tvShow.PlexLibraryId
+                    )
+                    .ToList();
+                seasonsIds.AddRange(directEpisodeSelections);
                 seasonsIds.Add(
                     new DownloadMediaDTO
                     {
-                        MediaIds = tvShow.Seasons.Select(x => x.Id).ToList(),
+                        MediaIds = seasonIds,
                         PlexLibraryId = tvShow.PlexLibraryId,
                         PlexServerId = tvShow.PlexServerId,
                         Type = PlexMediaType.Season,
@@ -107,7 +116,6 @@ public class GenerateDownloadTaskTvShowsCommandHandler
                     }
                 );
             }
-
             // Insert the tvShowDownloadTask into the database
             _dbContext.DownloadTaskTvShow.AddRange(tvShowsToInsert);
             await _dbContext.SaveChangesAsync(cancellationToken);
