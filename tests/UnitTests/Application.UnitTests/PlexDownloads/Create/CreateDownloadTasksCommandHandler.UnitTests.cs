@@ -25,6 +25,53 @@ public class DownloadTaskCreationReportUnitTests
 public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<CreateDownloadTasksCommand>
 {
     [Test]
+    [Arguments(PlexMediaType.MusicArtist)]
+    [Arguments(PlexMediaType.MusicAlbum)]
+    [Arguments(PlexMediaType.MusicTrack)]
+    [Arguments(PlexMediaType.PhotoAlbum)]
+    [Arguments(PlexMediaType.PhotoImage)]
+    [Arguments(PlexMediaType.OtherVideos)]
+    public async Task ShouldRejectIntegratedBatchBeforeDispatch_WhenAnotherFamilyIsUnsupported(
+        PlexMediaType unsupported
+    )
+    {
+        var movie = new DownloadMediaDTO
+        {
+            Type = PlexMediaType.Movie,
+            PlexServerId = 1,
+            PlexLibraryId = 2,
+            MediaIds = [3],
+            Qualities = [],
+            SelectionKind = null,
+        };
+        var second = movie with
+        {
+            Type = unsupported,
+            SelectionKind = unsupported switch
+            {
+                PlexMediaType.PhotoAlbum => PhotoItemKind.Album,
+                PlexMediaType.PhotoImage => PhotoItemKind.Asset,
+                _ => null,
+            },
+        };
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
+            new CreateDownloadTasksCommand(
+                new CreateDownloadTasksRequest(
+                    [movie, second],
+                    integration: new IntegrationIdentity(
+                        IntegrationType.Sonarr,
+                        Guid.Parse("00000000-0000-0000-0000-000000000001")
+                    )
+                )
+            )
+        );
+        result.ToResult().Has400BadRequestError().ShouldBeTrue();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldCreateDirectPhotoFolderAndFile_AndReportPhotoFolderAndImageCounts()
     {
         // Arrange

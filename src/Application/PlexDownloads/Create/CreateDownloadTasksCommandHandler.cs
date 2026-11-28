@@ -14,6 +14,17 @@ public class CreateDownloadTasksCommandValidator : AbstractValidator<CreateDownl
                 RuleForEach(x => x.Request.DownloadMedias)
                     .Must(x =>
                         x is null
+                        || x.Type
+                            is PlexMediaType.Movie
+                                or PlexMediaType.TvShow
+                                or PlexMediaType.Season
+                                or PlexMediaType.Episode
+                    )
+                    .When(x => x.Request.Integration is not null)
+                    .WithMessage("Integration downloads support only movie and TV selections.");
+                RuleForEach(x => x.Request.DownloadMedias)
+                    .Must(x =>
+                        x is null
                         || x.Type is not (PlexMediaType.PhotoAlbum or PlexMediaType.PhotoImage)
                         || x.Qualities is { Count: 0 }
                     )
