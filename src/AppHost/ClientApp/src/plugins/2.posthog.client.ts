@@ -94,10 +94,14 @@ export function redactUrlCredentials(value: string): string {
 		url.username = '';
 		url.password = '';
 		redactParameters(url.searchParams);
-		if (url.hash.includes('=')) {
-			const fragment = new URLSearchParams(url.hash.slice(1));
-			redactParameters(fragment);
-			url.hash = fragment.toString();
+		const fragment = url.hash.slice(1);
+		const queryStart = fragment.indexOf('?');
+		const fragmentPath = queryStart >= 0 ? fragment.slice(0, queryStart + 1) : '';
+		const fragmentQuery = queryStart >= 0 ? fragment.slice(queryStart + 1) : fragment;
+		if (fragmentQuery.includes('=')) {
+			const parameters = new URLSearchParams(fragmentQuery);
+			redactParameters(parameters);
+			url.hash = `${fragmentPath}${parameters.toString()}`;
 		}
 		return url.href;
 	} catch {

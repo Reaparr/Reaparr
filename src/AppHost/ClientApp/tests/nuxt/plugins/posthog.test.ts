@@ -94,6 +94,10 @@ describe('PostHog browser plugin', () => {
 		// Arrange / Act
 		const url = redactUrlCredentials('https://user:password@example.test/path?q=movie&token=secret#details');
 		expect(url).toBe('https://example.test/path?q=movie&token=%5Bredacted%5D#details');
+		expect(redactUrlCredentials('https://example.test/#/login?token=secret&tab=details'))
+			.toBe('https://example.test/#/login?token=%5Bredacted%5D&tab=details');
+		expect(redactUrlCredentials('https://example.test/#access_token=secret&tab=details'))
+			.toBe('https://example.test/#access_token=%5Bredacted%5D&tab=details');
 		expect(maskReplayAttribute('href', 'https://user:password@example.test/path?q=movie#fragment')).toBe('https://example.test/path?q=movie#fragment');
 		const maskedNetwork = maskReplayNetworkRequest({
 			name: 'https://user:password@example.test/api?q=movie#fragment', entryType: 'resource', startTime: 0, duration: 12,

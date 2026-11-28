@@ -549,6 +549,15 @@ describe('Telemetry diagnostics', () => {
 			rageProbe.style.cssText = 'position:fixed;top:120px;left:20px;z-index:10000';
 			document.body.append(probe, rageProbe);
 		});
+		let clicksBeforeProbe = 0;
+		cy.then(() => {
+			clicksBeforeProbe = nativeCaptures.filter((event) => event.event === '$autocapture' && event.properties.$event_type === 'click').length;
+		});
+		cy.getCy('native-interaction-probe').should('be.visible').click();
+		cy.wrap(null, { timeout: 15000 }).should(() => {
+			const clicks = nativeCaptures.filter((event) => event.event === '$autocapture' && event.properties.$event_type === 'click');
+			expect(clicks.length, 'native sentinel probe click captured').to.be.greaterThan(clicksBeforeProbe);
+		});
 		cy.getCy('native-rage-probe').should('be.visible').click().click().click();
 		cy.wrap(null, { timeout: 15000 }).should(() => {
 			expect(nativeCaptures.some((event) => event.event === '$rageclick'), 'rage interaction completed before dead-click probe').to.equal(true);
