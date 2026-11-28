@@ -68,10 +68,17 @@ internal sealed class DesktopPublishBuildCommandHandler : ICommandHandler<Deskto
             return Result.Fail<int>($"Frontend input '{frontendPath.Value}' must not overlap published wwwroot '{wwwrootPath.Value}', including paths differing only by case.").LogError();
 
         if (!settings.DryRun)
+        {
+            if (!string.IsNullOrWhiteSpace(settings.FrontendPublicDirectory)
+                && _fileSystem.Path.GetRelativePath(_paths.FrontendPublicDirectory, frontendPath.Value) != "."
+                && !_fileSystem.Directory.Exists(frontendPath.Value))
+                return Result.Fail<int>($"Prebuilt frontend input directory was not found at '{frontendPath.Value}'.").LogError();
+
             await _commandRunner.RequireCommandAsync("dotnet");
+        }
 
         if (!settings.SkipFrontend)
-            await PrepareFrontendAsync(settings);
+            await PrepareFrontendAsync(settings, frontendPath.Value);
 
         if (!settings.SkipRestore)
         {
@@ -124,9 +131,8 @@ internal sealed class DesktopPublishBuildCommandHandler : ICommandHandler<Deskto
         return Result.Ok(0);
     }
 
-    private async Task PrepareFrontendAsync(DesktopCommandSettings settings)
+    private async Task PrepareFrontendAsync(DesktopCommandSettings settings, string sourceDirectory)
     {
-        var sourceDirectory = GetFrontendPublicDirectory(settings);
         if (_fileSystem.Directory.Exists(sourceDirectory) && !string.IsNullOrWhiteSpace(settings.FrontendPublicDirectory))
         {
             _log.Here()

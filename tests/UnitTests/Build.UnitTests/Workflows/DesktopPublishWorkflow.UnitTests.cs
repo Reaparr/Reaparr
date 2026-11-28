@@ -96,6 +96,45 @@ internal class DesktopPublishWorkflowUnitTests : BaseUnitTest<DesktopPublishBuil
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldRejectMissingCustomInputBeforeAnyCommand_WhenPublishing(bool skipFrontend)
+    {
+        // Arrange
+        SetupFileSystem(system =>
+            system.AddFile(
+                "/repo/.artifacts/linux-x64/publish/wwwroot/index.html",
+                new MockFileData("previous frontend")
+            )
+        );
+        var runner = new Mock<IDesktopCommandRunner>(MockBehavior.Strict);
+        SetupDependencies(builder =>
+        {
+            builder.Register(_ => "/repo").As<string>().SingleInstance();
+            builder.RegisterInstance(runner.Object);
+        });
+        var settings = new DesktopCommandSettings
+        {
+            RuntimeIdentifier = "linux-x64",
+            Version = "1.2.3",
+            InformationalVersion = "1.2.3",
+            FrontendPublicDirectory = "absent-assets",
+            SkipFrontend = skipFrontend,
+        };
+
+        // Act
+        var result = await Sut.ExecuteAsync(new DesktopPublishBuildCommand(settings), CancellationToken);
+
+        // Assert
+        result.Errors.Single().Message.ShouldContain("absent-assets");
+        runner.VerifyNoOtherCalls();
+        var fs = Mock.Container.Resolve<IFileSystem>();
+        (
+            await fs.File.ReadAllTextAsync("/repo/.artifacts/linux-x64/publish/wwwroot/index.html", CancellationToken)
+        ).ShouldBe("previous frontend");
+    }
+
+    [Test]
     public async Task ShouldReuseExplicitPrebuiltFrontendOutput()
     {
         // Arrange
