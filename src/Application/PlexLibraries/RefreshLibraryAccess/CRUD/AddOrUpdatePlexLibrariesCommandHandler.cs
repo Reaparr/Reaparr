@@ -199,6 +199,11 @@ public class AddOrUpdatePlexLibrariesCommandHandler
 
             if (lostLibraryIds.Any())
             {
+                var revokedNames = await _dbContext
+                    .PlexLibraries.IgnoreIsEnabledFilter()
+                    .Where(x => lostLibraryIds.Contains(x.Id))
+                    .Select(x => new { x.Id, x.Title })
+                    .ToDictionaryAsync(x => x.Id, x => x.Title, cancellationToken);
                 await _dbContext
                     .PlexAccountLibraries.Where(x =>
                         x.PlexAccountId == plexAccountId
@@ -225,8 +230,10 @@ public class AddOrUpdatePlexLibrariesCommandHandler
                 }
                 foreach (var lostLibraryId in lostLibraryIds)
                 {
-                    var libraryName = await _dbContext.GetPlexLibraryNameById(lostLibraryId);
-                    rapport.AddRevoked(lostLibraryId, libraryName);
+                    rapport.AddRevoked(
+                        lostLibraryId,
+                        revokedNames.GetValueOrDefault(lostLibraryId) ?? "Library Name Not Found"
+                    );
                 }
             }
         }

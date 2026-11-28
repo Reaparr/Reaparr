@@ -133,6 +133,65 @@ public class AddOrUpdatePlexLibrariesBatchingUnitTests : BaseUnitTest<AddOrUpdat
             .Verify(x => x.Send(It.IsAny<QueueLibrarySyncJobCommand>(), It.IsAny<CancellationToken>()), Times.Never());
     }
 
+    [Test]
+    [Arguments(1)]
+    [Arguments(5)]
+    public async Task ShouldReadRevokedTitlesOncePerServerIncludingDisabledLibraries(int revokedCount)
+    {
+        // Arrange
+        await SetupDatabase(5002, o =>
+        {
+            o.PlexServerCount = 1;
+            o.PlexMovieLibraryCount = revokedCount + 1;
+            o.PlexAccountCount = 2;
+        });
+        using var db = IDbContext;
+        var accounts = await db.PlexAccounts.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken);
+        var all = await db.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var revoked = all.Skip(1).ToList();
+        var disabledId = revoked[0].Id;
+        await db
+            .PlexLibraries.Where(x => x.Id == disabledId)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsEnabled, false), CancellationToken);
+        var request = new AddOrUpdatePlexLibrariesCommand
+        {
+            PlexAccountId = accounts[0],
+            PlexLibraries = all.Take(1).ToList().ToApiLibraries(DateTime.UtcNow),
+        };
+        var reads = new LibraryReadCounter();
+        var name = db.DatabaseName;
+        SetupDependencies(builder =>
+            builder.Register(_ => CreateMeasuredContext(name, reads)).As<IReaparrDbContext>().SingleInstance()
+        );
+        Mock.SetupCommand(It.IsAny<InvalidateLibraryComparisonJobsCommand>).ReturnsAsync(Result.Ok());
+        Mock.SetupCommand(It.IsAny<ScheduleAffectedLibraryComparisonJobsCommand>).ReturnsAsync(Result.Ok());
+
+        // Act
+        var result = await Sut.ExecuteAsync(request, CancellationToken);
+
+        // Assert
+        reads.LibraryReads.ShouldBe(2); // Existing-library lookup and one revoked-title lookup.
+        var expected = revoked.Select(x => (x.Id, x.Title)).ToList();
+        result
+            .Value.Single()
+            .GetRevoked.Select(x => (x.PlexLibraryId, x.PlexLibraryName))
+            .OrderBy(x => x.PlexLibraryId)
+            .ShouldBe(expected);
+        var events = await db
+            .PlexLibraryAccessHistoryEvents.Where(x => x.State == PlexAccessState.Revoked)
+            .OrderBy(x => x.PlexLibraryId)
+            .ToListAsync(CancellationToken);
+        events
+            .Select(x => (x.PlexAccountId, x.PlexLibraryId, x.PlexLibraryNameSnapshot))
+            .ShouldBe(revoked.Select(x => (accounts[0], (int?)x.Id, (string?)x.Title)));
+        var remaining = await db
+            .PlexAccountLibraries.Where(x => x.PlexAccountId == accounts[1])
+            .OrderBy(x => x.PlexLibraryId)
+            .Select(x => x.PlexLibraryId)
+            .ToListAsync(CancellationToken);
+        remaining.ShouldBe(all.Select(x => x.Id));
+    }
+
     private async Task<Scenario> CreateScenario(int serverCount, int librariesPerServer)
     {
         await SetupDatabase(5001, config =>
