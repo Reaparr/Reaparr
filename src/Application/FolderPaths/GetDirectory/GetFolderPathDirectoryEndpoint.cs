@@ -26,21 +26,18 @@ public class GetFolderPathDirectoryEndpoint : Endpoint<GetFolderPathDirectoryReq
 {
     private readonly ILogger _log;
     private readonly IDirectory _directory;
-    private readonly IPath _path;
     private readonly IDiskProvider _diskProvider;
     private readonly ITelemetry _telemetry;
 
     public GetFolderPathDirectoryEndpoint(
         ILogger log,
         IDirectory directory,
-        IPath path,
         IDiskProvider diskProvider,
         ITelemetry telemetry
     )
     {
         _log = log.ForContext<GetFolderPathDirectoryEndpoint>();
         _directory = directory;
-        _path = path;
         _diskProvider = diskProvider;
         _telemetry = telemetry;
     }
@@ -65,31 +62,18 @@ public class GetFolderPathDirectoryEndpoint : Endpoint<GetFolderPathDirectoryReq
         _log.Here().DebugApiCall(HttpContext, req);
         var path = req.Path;
 
-        var result = LookupContents(path, false, true);
+        var result = LookupContents(path);
         _telemetry.FolderDirectoryListed(path, result);
 
         await Send.FluentResult(result, x => x.ToDTO(), ct);
     }
 
-    private Result<FileSystemResult> LookupContents(
-        string query,
-        bool includeFiles,
-        bool allowFoldersWithoutTrailingSlashes
-    )
+    private Result<FileSystemResult> LookupContents(string query)
     {
         _log.Here().Debug("Looking up path: {Query}", query);
 
         if (!string.IsNullOrWhiteSpace(query) && _directory.Exists(query))
-        {
-            if (allowFoldersWithoutTrailingSlashes)
-                return GetFileSystemResults(query, includeFiles);
-
-            var lastSeparatorIndex = query.LastIndexOf(_path.DirectorySeparatorChar);
-            var path = query.Substring(0, lastSeparatorIndex + 1);
-
-            if (lastSeparatorIndex != -1)
-                return GetFileSystemResults(path, includeFiles);
-        }
+            return GetFileSystemResults(query);
 
         // If a path is invalid return root file system
         var defaultResult = new FileSystemResult
@@ -154,30 +138,13 @@ public class GetFolderPathDirectoryEndpoint : Endpoint<GetFolderPathDirectoryReq
         return Result.Ok(defaultResult);
     }
 
-    private Result<FileSystemResult> GetFileSystemResults(string path, bool includeFiles)
+    private Result<FileSystemResult> GetFileSystemResults(string path)
     {
         try
         {
             var directoriesResult = _diskProvider.GetDirectories(path);
             if (directoriesResult.IsFailed)
                 return directoriesResult.ToResult();
-
-            if (includeFiles)
-            {
-                var filesResult = _diskProvider.GetFiles(path);
-                if (filesResult.IsFailed)
-                    return filesResult.ToResult();
-
-                return Result.Ok(
-                    new FileSystemResult
-                    {
-                        Parent = _diskProvider.GetParent(path),
-                        Directories = directoriesResult.Value,
-                        Files = filesResult.Value,
-                        Current = new DirectoryInfo(path).ToModel(),
-                    }
-                );
-            }
 
             return Result.Ok(
                 new FileSystemResult

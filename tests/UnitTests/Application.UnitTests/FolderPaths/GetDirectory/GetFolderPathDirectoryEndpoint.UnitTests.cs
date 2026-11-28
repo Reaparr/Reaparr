@@ -250,7 +250,6 @@ public class GetFolderPathDirectoryEndpointUnitTests
     {
         var fileSystem = Mock.Container.Resolve<IFileSystem>();
         services.AddSingleton(fileSystem.Directory);
-        services.AddSingleton(fileSystem.Path);
         services.AddSingleton(Mock.Mock<IDiskProvider>().Object);
     }
 }
