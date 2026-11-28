@@ -12,10 +12,8 @@ public class HeaderAuthenticationMiddleware
 {
     private readonly RequestDelegate _next;
     private readonly IAppRuntimeInfo _appRuntimeInfo;
-    private readonly IIdentitySignInService _signInService;
     private readonly Serilog.ILogger _log;
     private readonly IHeaderAuthenticationSettings _headerAuthentication;
-    private readonly IUserService _userService;
 
     /// <summary>
     /// Constructor for HeaderAuthenticationMiddleware
@@ -24,24 +22,22 @@ public class HeaderAuthenticationMiddleware
         RequestDelegate next,
         Serilog.ILogger log,
         IAppRuntimeInfo appRuntimeInfo,
-        IIdentitySignInService signInService,
-        IAuthenticationSettings authenticationSettings,
-        IUserService userService
+        IAuthenticationSettings authenticationSettings
     )
     {
         _log = log.ForContext<HeaderAuthenticationMiddleware>();
         _next = next;
         _appRuntimeInfo = appRuntimeInfo;
-        _signInService = signInService;
         _headerAuthentication = authenticationSettings.HeaderAuthentication;
-        _userService = userService;
     }
 
     /// <summary>
     /// Header-based authentication middleware invocation
     /// </summary>
     /// <param name="context"></param>
-    public async Task InvokeAsync(HttpContext context)
+    /// <param name="userService">The request-scoped user lookup service.</param>
+    /// <param name="signInService">The request-scoped identity sign-in service.</param>
+    public async Task InvokeAsync(HttpContext context, IUserService userService, IIdentitySignInService signInService)
     {
         var headerValue = ExtractHeaderValue(context);
 
@@ -119,7 +115,7 @@ public class HeaderAuthenticationMiddleware
         }
 
         // Map header value to user
-        var user = await MapHeaderToUser(headerValue);
+        var user = await MapHeaderToUser(headerValue, userService);
         if (user == null)
         {
             if (_headerAuthentication.EnableLogging)
@@ -136,7 +132,7 @@ public class HeaderAuthenticationMiddleware
         }
 
         var claims = new[] { new Claim("HeaderAuth", "true") };
-        await _signInService.SignInAsync(user, claims);
+        await signInService.SignInAsync(user, claims);
 
         if (_headerAuthentication.EnableLogging)
             _log.Here()
@@ -273,12 +269,12 @@ public class HeaderAuthenticationMiddleware
         return string.IsNullOrWhiteSpace(headerValue) ? null : headerValue.Trim();
     }
 
-    private async Task<AppUser?> MapHeaderToUser(string headerValue)
+    private async Task<AppUser?> MapHeaderToUser(string headerValue, IUserService userService)
     {
         return _headerAuthentication.MappingType switch
         {
-            HeaderMappingType.Username => await _userService.FindByNameAsync(headerValue),
-            HeaderMappingType.Email => await _userService.FindByEmailAsync(headerValue),
+            HeaderMappingType.Username => await userService.FindByNameAsync(headerValue),
+            HeaderMappingType.Email => await userService.FindByEmailAsync(headerValue),
             _ => null,
         };
     }

@@ -35,7 +35,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -61,7 +61,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -87,7 +87,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -128,7 +128,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -170,7 +170,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -233,7 +233,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -288,7 +288,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -334,7 +334,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -362,7 +362,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -410,7 +410,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -458,7 +458,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -503,7 +503,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -551,7 +551,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -599,7 +599,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -644,7 +644,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -697,7 +697,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -746,7 +746,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -797,7 +797,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -848,7 +848,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -906,7 +906,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -949,7 +949,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -977,7 +977,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -1035,7 +1035,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -1111,7 +1111,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -1165,7 +1165,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -1213,7 +1213,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -1262,7 +1262,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -1317,7 +1317,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -1375,7 +1375,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -1423,7 +1423,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -1476,7 +1476,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -1517,7 +1517,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -1558,7 +1558,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -1615,7 +1615,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -1669,7 +1669,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
                     context.Connection.RemoteIpAddress = IPAddress.Parse("192.168.1.1");
 
                     // Act
-                    await sut.InvokeAsync(context);
+                    await InvokeWithIdentityServicesAsync(sut, context);
                 },
                 CancellationToken
             );
@@ -1718,7 +1718,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
         SetupAuthenticationSettings(authSettings.HeaderAuthentication);
 
         // Act & Assert
-        await Should.ThrowAsync<InvalidOperationException>(async () => await Sut.InvokeAsync(context));
+        await Should.ThrowAsync<InvalidOperationException>(() => InvokeWithIdentityServicesAsync(Sut, context));
     }
 
     #endregion
@@ -1773,7 +1773,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -1826,7 +1826,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -1894,7 +1894,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -1942,7 +1942,7 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
 
         // Act
         var sut = Mock.Create<HeaderAuthenticationMiddleware>(new TypedParameter(typeof(RequestDelegate), next.Object));
-        await sut.InvokeAsync(context);
+        await InvokeWithIdentityServicesAsync(sut, context);
 
         // Assert
         nextCalled.ShouldBeTrue();
@@ -1952,6 +1952,9 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
     #endregion
 
     #region Helper Methods
+
+    private Task InvokeWithIdentityServicesAsync(HeaderAuthenticationMiddleware middleware, HttpContext context) =>
+        middleware.InvokeAsync(context, Mock.Mock<IUserService>().Object, Mock.Mock<IIdentitySignInService>().Object);
 
     private static DefaultHttpContext CreateHttpContext() =>
         new()
