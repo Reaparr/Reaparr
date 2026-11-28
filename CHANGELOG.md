@@ -1,5 +1,85 @@
 Reaparr Changelog
 
+# [0.41.0-dev.7](https://github.com/Reaparr/Reaparr/compare/v0.41.0-dev.6...v0.41.0-dev.7) (2026-11-28)
+
+
+### Bug Fixes
+
+* **WebAPI:** Advance downloads when the move queue check fails ([6194359](https://github.com/Reaparr/Reaparr/commit/61943596af0cf8a9216a26828bc924ec925c75d7))
+* **WebAPI:** Allow forced refresh of TV libraries with duplicate rating keys ([97647ef](https://github.com/Reaparr/Reaparr/commit/97647ef20fad28f062de373dc7d29bc9b98d3c74))
+* **WebAPI:** Allow queue progression after a download enters the move phase ([1756f69](https://github.com/Reaparr/Reaparr/commit/1756f6945d77b0610ab72df39c8ddee282fe0388))
+* **WebAPI:** Avoid InspectCode stalls on large title collections ([#726](https://github.com/Reaparr/Reaparr/issues/726)) ([4fe3e9f](https://github.com/Reaparr/Reaparr/commit/4fe3e9fd9d242d037913ad73f33adaf125ddf25b))
+* **WebAPI:** Avoid InspectCode stalls on large title collections ([3ab599c](https://github.com/Reaparr/Reaparr/commit/3ab599cce998206b692dd30a02b6697ae2418db2))
+* **WebAPI:** Block disabling sources with unfinished downloads ([a69075b](https://github.com/Reaparr/Reaparr/commit/a69075b6e272bb7e28478fd29e25d52ab8f15949))
+* **Web-UI:** Bound media prefetch to the last result page ([1c57ada](https://github.com/Reaparr/Reaparr/commit/1c57adaf50696ff9cd1d6e4dfb844b9ba4a431ec))
+* **WebAPI:** Cancel library syncs after access loss ([8fd0753](https://github.com/Reaparr/Reaparr/commit/8fd0753f62ee6bc7b0943c4256cb28cf429a65de))
+* **Web-UI:** Cap the animated background rendering resolution ([09973c3](https://github.com/Reaparr/Reaparr/commit/09973c39b8884a0618190542e8a631701a3219c1))
+* **Web-UI:** Capture replay images without changing Blob caching ([7c733d4](https://github.com/Reaparr/Reaparr/commit/7c733d4b4057edeab65c40562cec146c677d94a7))
+* **WebAPI:** Clean up failed integration fixture creation ([f3358ed](https://github.com/Reaparr/Reaparr/commit/f3358ed282a87208e6a383499cba65128ad2b576))
+* **WebAPI:** Complete revocation bookkeeping when sync cancellation fails ([5fbeaac](https://github.com/Reaparr/Reaparr/commit/5fbeaac9c36033c85c5162d9273d465725a325cf))
+* **Web-UI:** Correct generated API types and directory browser tests ([771de77](https://github.com/Reaparr/Reaparr/commit/771de7703bc3631e9b1ecfef5986d589c713ea7e))
+* **Web-UI:** Correct notification drawer layout and dismissal ([0c958e8](https://github.com/Reaparr/Reaparr/commit/0c958e8b9cbb1d97922fdbbacf27d15ed8148311))
+* **Web-UI:** Cover the viewport with the sign-in background ([f37ebcf](https://github.com/Reaparr/Reaparr/commit/f37ebcfa970ebf6d2a786954314997fb65252c44))
+* **WebAPI:** Disable terminal execution for Docker build script ([2f35e96](https://github.com/Reaparr/Reaparr/commit/2f35e963d5b605a99dc7022ad3746133c5c36059))
+* **WebAPI:** Dispose application host on returning lifecycle paths ([6c92be6](https://github.com/Reaparr/Reaparr/commit/6c92be6b941ffa04089abdc323d792727ce6004f))
+* **WebAPI:** Dispose fixture-owned unit test database contexts ([7962118](https://github.com/Reaparr/Reaparr/commit/796211884fc0994be4b436346fa6ab5ffa6c962a))
+* **Web-UI:** Dispose scroll commands when the media table unmounts ([9d5e6fb](https://github.com/Reaparr/Reaparr/commit/9d5e6fbbb55c5d5c2b282c53ec036e910dab866e))
+* **Web-UI:** Enforce dark-only application themes ([b7d9d95](https://github.com/Reaparr/Reaparr/commit/b7d9d9518605b0896e22fc5d65565718311bd4d9))
+* **WebAPI:** Ensure fresh instance of BulkConfig for concurrent inserts ([8574cb3](https://github.com/Reaparr/Reaparr/commit/8574cb31b94bcf6ef0a285ec5eaf9077055a2ceb))
+* **WebAPI:** Gate and parallelize InspectCode ([86ea7de](https://github.com/Reaparr/Reaparr/commit/86ea7de382220bfb9190f20e1a0b2fa0e31ccce9))
+* **WebAPI:** Gate and parallelize InspectCode ([f1cbe85](https://github.com/Reaparr/Reaparr/commit/f1cbe850fc604f4c19909293641a063a61206903))
+* **Web-UI:** Gate network notices on debug mode ([a4cae65](https://github.com/Reaparr/Reaparr/commit/a4cae6572cf3067884c0138b22c395ea885fbc7e))
+* **Web-UI:** Guard background resize after renderer disposal ([f34c99e](https://github.com/Reaparr/Reaparr/commit/f34c99e78ef6620141584e982f20c3b6fc454a00))
+* **WebAPI:** Isolate library faker configuration between tests ([be391f7](https://github.com/Reaparr/Reaparr/commit/be391f762d9747dc2b69f7da91e964b1a4e34f7d))
+* **WebAPI:** Keep download journey logs in lifecycle order ([ad65c8f](https://github.com/Reaparr/Reaparr/commit/ad65c8fbebd70759ab378291b2a3a041096c4d0a))
+* **Web-UI:** Keep queued cancel action aligned right ([f738a4b](https://github.com/Reaparr/Reaparr/commit/f738a4b643bd28c8291df643fc56bcdd11481939))
+* **WebAPI:** Persist buffered progress before download finishes ([951c22a](https://github.com/Reaparr/Reaparr/commit/951c22a2e4c75363de2f7feb22107425fcc473b4))
+* **Web-UI:** Place inaccessible banner above media ([2b7482d](https://github.com/Reaparr/Reaparr/commit/2b7482d658e980fe4e32c1e28c9b9a4247ff3ad5))
+* **Web-UI:** Preserve connection check activity without server IDs ([f9d53d9](https://github.com/Reaparr/Reaparr/commit/f9d53d98e16dd61236fa5166f089149798d68b24))
+* **WebAPI:** Preserve persisted root membership in empty media selections ([afa13cf](https://github.com/Reaparr/Reaparr/commit/afa13cf1c5c70b0fcb723c6a50246cd71a179edc))
+* **WebAPI:** Preserve stored comparisons and detect TV quality upgrades ([e10fd84](https://github.com/Reaparr/Reaparr/commit/e10fd842ab7549f98d97165ccd9ffaf60e591eb6))
+* **WebAPI:** Preserve the desktop SDK root during Velopack setup ([3f9a885](https://github.com/Reaparr/Reaparr/commit/3f9a885640a11915d0bf7b0baf7bb4e2d0fa049b))
+* **Web-UI:** Preserve unrelated library queue snapshot updates ([03e03aa](https://github.com/Reaparr/Reaparr/commit/03e03aa0fd49a73573a17343a955d1b7fb7c8de5))
+* **Web-UI:** Prevent stale library sync snapshots from overwriting state ([cb72ef6](https://github.com/Reaparr/Reaparr/commit/cb72ef6f83ef78fd36a601a1ffff06c0ece2d9e8))
+* **WebAPI:** Read watchdog attempt from the runner environment ([da83413](https://github.com/Reaparr/Reaparr/commit/da834131f0277e4bdb18d47b33d9a3542289cc4d))
+* **Web-UI:** Redact hash-route credentials and exercise masking probe ([c5d2f50](https://github.com/Reaparr/Reaparr/commit/c5d2f50b3425b8846668ed0eb5aef67a7bc8ba70))
+* **Web-UI:** Remove library sync rows after cancellation ([45c82a2](https://github.com/Reaparr/Reaparr/commit/45c82a2b8cd7ee5570d1aab6ff0dfeb17592178c))
+* **Web-UI:** Resolve frontend lint errors ([109bdfe](https://github.com/Reaparr/Reaparr/commit/109bdfe198d7552c13d05218f7384e8bd0441001))
+* **WebAPI:** Resolve the runnable image manifest before Unraid update ([a07ea2a](https://github.com/Reaparr/Reaparr/commit/a07ea2aaa20be0c645dbabda9e2025785a647cfc))
+* **WebAPI:** Resolve warnings and require clean InspectCode ([fdb62fd](https://github.com/Reaparr/Reaparr/commit/fdb62fdb1f9aed160677cad72dc07392cc3e09bb))
+* **Web-UI:** Restore overview state when returning from details ([18bf700](https://github.com/Reaparr/Reaparr/commit/18bf70036911ba5b4fc0e63a6922cca216459c6c))
+* **Web-UI:** Restore scroll once in the active overview view ([8060a01](https://github.com/Reaparr/Reaparr/commit/8060a0120e77b8defa39a3302d56e697572f17a4))
+* **WebAPI:** Retry storage failures and expose download recovery actions ([dcef1df](https://github.com/Reaparr/Reaparr/commit/dcef1dfe99d060abf500388388286964a85a6fdc))
+* **WebAPI:** Retry transient library sync scheduling failures ([df8180f](https://github.com/Reaparr/Reaparr/commit/df8180fa8cb3605246b6281921267eb022f0c39c))
+* **WebAPI:** Round progress percentages in decimal ([65f21b5](https://github.com/Reaparr/Reaparr/commit/65f21b5041de9286671e3f75e577ca1794d80940))
+* **Web-UI:** Route PostHog browser events through first-party aliases ([a90ac5b](https://github.com/Reaparr/Reaparr/commit/a90ac5b7dda1c365739ce934c6f6d2771b5720af))
+* **WebAPI:** Scope pipeline watchdog to the current run attempt ([33f818c](https://github.com/Reaparr/Reaparr/commit/33f818cd64452a749664bcab5429426a1f12e702))
+* **Web-UI:** Separate download schedule speed zones ([6dc139c](https://github.com/Reaparr/Reaparr/commit/6dc139ceae49161754df4a926f8f23988001109b))
+* **Web-UI:** Show download recovery controls and prune empty branches ([2bf5bde](https://github.com/Reaparr/Reaparr/commit/2bf5bde6c0410fd1efe819e519918022c4686f0f))
+* **Web-UI:** Show rejected source availability changes ([acafa1e](https://github.com/Reaparr/Reaparr/commit/acafa1e1601c000deb326c6803ecf835deda66df))
+* **WebAPI:** Update DownloadTaskUpdates to ensure an update happens ever 1 second ([b18e000](https://github.com/Reaparr/Reaparr/commit/b18e000d4b4c4906f95947b57193cf39503113ab))
+* **Web-UI:** Use compact cancel icon with tooltip ([8e3f667](https://github.com/Reaparr/Reaparr/commit/8e3f6674e86f12a10efee505175fdb6b01d54076))
+* **WebAPI:** Use the seeded database in memory fixture factories ([f3097e7](https://github.com/Reaparr/Reaparr/commit/f3097e7d769519b4b5af4efd7e2dbd361c82a3c8))
+* **Web-UI:** Use unquoted numeric keys in activity test fixtures ([cf0e67f](https://github.com/Reaparr/Reaparr/commit/cf0e67fefd683c45230ed5c553d4f0547da90146))
+* **WebAPI:** Verify Unraid rollout image and readiness ([1714d66](https://github.com/Reaparr/Reaparr/commit/1714d6602852fcab85560e8b3b893571b815cc1d))
+* **WebAPI:** Wait for hosted shutdown before deleting test fixtures ([efc3199](https://github.com/Reaparr/Reaparr/commit/efc3199d0149739e4f53cae9084aede1b721a024))
+* **WebAPI:** Wait for the download queue during host shutdown ([d825a45](https://github.com/Reaparr/Reaparr/commit/d825a45b4c1edf193306381205e52627ecd9e8b1))
+
+
+### Performance Improvements
+
+* **WebAPI:** Allocate HTTP handler mocks on demand ([e73263e](https://github.com/Reaparr/Reaparr/commit/e73263ec8a2791cdec911e2bc207aaafa6d90157))
+* **WebAPI:** Evaluate test seed configuration once ([5cfd495](https://github.com/Reaparr/Reaparr/commit/5cfd495a770b368fc45da62a7702810a53bc8bb6))
+* **WebAPI:** Limit download queue reads to eligible branches ([0988786](https://github.com/Reaparr/Reaparr/commit/0988786134522c72bda661f61d5cda3c56e93363))
+* **WebAPI:** Reduce download progress publication latency ([166703b](https://github.com/Reaparr/Reaparr/commit/166703be0bb38945da0005ca69f63591d9e8e93d))
+* **WebAPI:** Reduce test fixture startup and logging overhead ([98e9b4e](https://github.com/Reaparr/Reaparr/commit/98e9b4e8ef45bf50174e0f17c44bd394b999f088))
+* **WebAPI:** Run InspectCode with four workers ([5aec0aa](https://github.com/Reaparr/Reaparr/commit/5aec0aa04057117e61ec284548dd6ef8075a17c2))
+
+
+### Reverts
+
+* Revert "build(WebAPI): Upgrade Quartz schema with new execution history and job status tables" ([79663db](https://github.com/Reaparr/Reaparr/commit/79663db0e9b2f15ee236252698cc05f5ef8a4e98))
+
 # [0.41.0-dev.6](https://github.com/Reaparr/Reaparr/compare/v0.41.0-dev.5...v0.41.0-dev.6) (2026-11-22)
 
 
