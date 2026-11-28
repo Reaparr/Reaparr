@@ -3,6 +3,28 @@ import { PlexMediaType } from '@dto';
 import { generatePlexMediaStatisticsDTO, generateResultDTO } from '@mock';
 
 describe('Display media collection on the Library detail page', () => {
+	it('displays the new poster rendition when the same movie is returned with a new artwork key', () => {
+		cy.basePageSetup({ plexAccountCount: 1, plexServerCount: 1, plexMovieLibraryCount: 1, movieCount: 1, isLoggedIn: true }).then(({ mediaData, plexLibraries }) => {
+			const library = plexLibraries.find((item) => item.type === PlexMediaType.Movie)!;
+			const movie = mediaData.find((item) => item.libraryId === library.id)!.media[0]!;
+			cy.intercept({ method: 'GET', pathname: '/api/PlexMedia' }, (req) => {
+				const key = req.query.q ? 102 : 101;
+				req.reply({ body: generateResultDTO(generatePlexMediaStatisticsDTO([{ ...movie, hasThumb: true, plexApiRatingKey: 42, plexApiMetaDataKey: key, sortIndex: 1 }])) });
+			});
+			cy.intercept({ method: 'GET', pathname: '/api/PlexMedia/thumbnail' }, (req) => {
+				const width = Number(req.query.metaDataKey);
+				req.alias = `poster${width}`;
+				req.reply({ headers: { 'content-type': 'image/svg+xml' }, body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="100"/>` });
+			});
+			cy.visit(route(`/movies/${library.id}`));
+			cy.wait('@poster101');
+			cy.get('#poster-table img').should('have.prop', 'naturalWidth', 101);
+			cy.get('input[aria-label="Search media"]').filter(':visible').first().type('changed');
+			cy.wait('@poster102');
+			cy.get('#poster-table img').should('have.prop', 'naturalWidth', 102);
+		});
+	});
+
 	it('Should preserve query totals and keep search cleared after reloading', () => {
 		// Arrange
 		cy.basePageSetup({

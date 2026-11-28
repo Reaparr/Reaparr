@@ -1,13 +1,15 @@
 import { beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
+import { of } from 'rxjs';
 import { defineComponent, h, nextTick, onMounted, ref } from 'vue';
 import { mountSuspended } from '@nuxt/test-utils/runtime';
 import { createI18n } from 'vue-i18n';
 import { baseSetup } from '@services-test-base';
 import { generatePlexMedia } from '@mock';
 import { PlexMediaType } from '@dto';
-import { useMediaOverviewStore } from '@store';
+import { useMediaOverviewStore, useMediaStore } from '@store';
 import MediaPoster from '@/components/MediaOverview/PosterTable/MediaPoster.vue';
+import MediaPosterImage from '@/components/MediaOverview/PosterTable/MediaPosterImage.vue';
 import MediaPosterCard from '@/components/MediaOverview/PosterTable/MediaPosterCard.vue';
 import PosterTable from '@/components/MediaOverview/PosterTable/PosterTable.vue';
 import messages from '@/lang/en-US.json';
@@ -98,6 +100,29 @@ describe('Shared poster presentation', () => {
 	function plugins() {
 		return [pinia, createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })];
 	}
+
+	test.each([MediaPoster, MediaPosterImage])('updates the rendered art for an unchanged item ID and skips inactive requests', async (component) => {
+		const mediaItem = generatePlexMedia({ config: { seed: 902 }, partialData: { id: 41, type: PlexMediaType.Movie, plexLibraryId: 4, hasThumb: true, plexServerId: 2, plexApiRatingKey: 420, plexApiMetaDataKey: 100 } });
+		const load = vi.spyOn(useMediaStore(), 'getMediaThumbnailUrl').mockImplementation(({ metaDataKey }) => of(`blob:poster-${metaDataKey}`));
+		const options = { props: { mediaItem, active: true }, global: { plugins: plugins(), stubs: { QImg: { props: ['src'], template: '<img :src="src">' }, QGlowContainer: glowContainerStub, MediaPosterImageContent: true as const } } };
+		const wrapper = component === MediaPoster ? await mountSuspended(MediaPoster, options) : await mountSuspended(MediaPosterImage, options);
+		try {
+			expect(wrapper.get('img').attributes('src')).toBe('blob:poster-100');
+			await wrapper.setProps({ mediaItem: { ...mediaItem, title: 'Renamed only' } });
+			expect(load).toHaveBeenCalledTimes(1);
+			await wrapper.setProps({ mediaItem: { ...mediaItem, plexApiMetaDataKey: 200 } });
+			expect(wrapper.get('img').attributes('src')).toBe('blob:poster-200');
+			await wrapper.setProps({ mediaItem: { ...mediaItem, hasThumb: false } });
+			expect(wrapper.find('img').exists()).toBe(false);
+			await wrapper.setProps({ active: false, mediaItem: { ...mediaItem, plexApiMetaDataKey: 300 } });
+			expect(load).toHaveBeenCalledTimes(2);
+			await wrapper.setProps({ active: true });
+			expect(wrapper.get('img').attributes('src')).toBe('blob:poster-300');
+		} finally {
+			wrapper.unmount();
+			load.mockRestore();
+		}
+	});
 
 	test('preserves generic poster controller download and details actions through the shared card', async () => {
 		const mediaItem = generatePlexMedia({
