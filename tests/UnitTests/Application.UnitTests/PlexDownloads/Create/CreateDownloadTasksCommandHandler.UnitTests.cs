@@ -503,37 +503,7 @@ public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<Cr
             MediaIds = [episodes[0].Id],
             Qualities = [],
         };
-        var executor = Mock.Mock<ICommandExecutor>();
-        executor
-            .Setup(x => x.Send(It.IsAny<ICommand<Result<DownloadTaskCreationReport>>>(), CancellationToken))
-            .Returns(
-                async (ICommand<Result<DownloadTaskCreationReport>> command, CancellationToken ct) =>
-                {
-                    using var context = IDbContext;
-                    return await (
-                        command switch
-                        {
-                            GenerateDownloadTaskTvShowEpisodesCommand e =>
-                                new GenerateDownloadTaskTvShowEpisodesCommandHandler(
-                                    Serilog.Log.Logger,
-                                    context
-                                ).ExecuteAsync(e, ct),
-                            GenerateDownloadTaskTvShowSeasonsCommand s =>
-                                new GenerateDownloadTaskTvShowSeasonsCommandHandler(
-                                    Serilog.Log.Logger,
-                                    context,
-                                    executor.Object
-                                ).ExecuteAsync(s, ct),
-                            GenerateDownloadTaskTvShowsCommand s => new GenerateDownloadTaskTvShowsCommandHandler(
-                                Serilog.Log.Logger,
-                                context,
-                                executor.Object
-                            ).ExecuteAsync(s, ct),
-                            _ => throw new InvalidOperationException($"Unexpected generator {command.GetType().Name}"),
-                        }
-                    );
-                }
-            );
+        UseTvGenerators();
         Mock.Mock<IEventPublisher>()
             .Setup(x =>
                 x.PublishAsync(
@@ -584,6 +554,106 @@ public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<Cr
         loggedFiles.Order().ShouldBe(files);
         Mock.Mock<IEventPublisher>().Verify();
         Mock.Mock<INotificationHubService>().Verify();
+    }
+
+    [Test]
+    [Arguments(PlexMediaType.TvShow)]
+    [Arguments(PlexMediaType.Season)]
+    public async Task ShouldInheritEachParentsPlacement_WhenExpandingDifferentTvSelections(PlexMediaType type)
+    {
+        // Arrange
+        await SetupDatabase(62506, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexTvShowLibraryCount = 1;
+            config.TvShowCount = 2;
+            config.TvShowSeasonCount = 1;
+            config.TvShowEpisodeCount = 1;
+        });
+        using var db = IDbContext;
+        var shows = await db
+            .PlexTvShows.Include(x => x.Seasons)
+                .ThenInclude(x => x.Episodes)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        var ids = shows.Select(s => type == PlexMediaType.TvShow ? s.Id : s.Seasons.Single().Id).ToList();
+        var both = new DownloadMediaDTO
+        {
+            Type = type,
+            MediaIds = ids,
+            SelectionKind = null,
+            Qualities = [],
+            PlexLibraryId = shows[0].PlexLibraryId,
+            PlexServerId = shows[0].PlexServerId,
+        };
+        UseTvGenerators();
+        Mock.Mock<IEventPublisher>()
+            .Setup(x => x.PublishAsync(It.IsAny<CheckDownloadQueueEvent>(), CancellationToken))
+            .Returns(Task.CompletedTask);
+        Mock.Mock<INotificationHubService>()
+            .Setup(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()))
+            .Returns(Task.CompletedTask);
+
+        // Act
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
+            new CreateDownloadTasksCommand(
+                new CreateDownloadTasksRequest([
+                    both,
+                    both with
+                    {
+                        MediaIds = [ids[0]],
+                        KeepCompletedInDownloadFolder = true,
+                    },
+                ])
+            )
+        );
+
+        // Assert
+        result.Value.Episodes.ShouldBe(2);
+        var files = await db.DownloadTaskTvShowEpisodeFile.ToListAsync(CancellationToken);
+        files
+            .Select(x => (x.PlexApiRatingKey, x.DirectoryMeta.KeepCompletedInDownloadFolder))
+            .OrderBy(x => x.PlexApiRatingKey)
+            .ShouldBe(
+                shows
+                    .Select((s, i) => (s.Seasons.Single().Episodes.Single().PlexApiRatingKey, i == 0))
+                    .OrderBy(x => x.PlexApiRatingKey)
+            );
+    }
+
+    private void UseTvGenerators()
+    {
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(It.IsAny<ICommand<Result<DownloadTaskCreationReport>>>(), CancellationToken))
+            .Returns(
+                async (ICommand<Result<DownloadTaskCreationReport>> command, CancellationToken ct) =>
+                {
+                    using var context = IDbContext;
+                    return await (
+                        command switch
+                        {
+                            GenerateDownloadTaskTvShowEpisodesCommand e =>
+                                new GenerateDownloadTaskTvShowEpisodesCommandHandler(
+                                    Serilog.Log.Logger,
+                                    context
+                                ).ExecuteAsync(e, ct),
+                            GenerateDownloadTaskTvShowSeasonsCommand s =>
+                                new GenerateDownloadTaskTvShowSeasonsCommandHandler(
+                                    Serilog.Log.Logger,
+                                    context,
+                                    executor.Object
+                                ).ExecuteAsync(s, ct),
+                            GenerateDownloadTaskTvShowsCommand s => new GenerateDownloadTaskTvShowsCommandHandler(
+                                Serilog.Log.Logger,
+                                context,
+                                executor.Object
+                            ).ExecuteAsync(s, ct),
+                            _ => throw new InvalidOperationException($"Unexpected generator {command.GetType().Name}"),
+                        }
+                    );
+                }
+            );
     }
 
     private static DownloadMediaDTO CreatePhotoAssetSelection(
