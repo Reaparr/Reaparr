@@ -201,6 +201,27 @@ Deferred proposals, requests for details, and unanswered questions do not belong
 - **Affected code:** `src/Application/_Shared/Config/Autofac/ApplicationModule.cs`; `tools/Build/Workflows/DesktopPackageWorkflow.cs`; pinned Velopack library and native updater; supported-platform signing configuration.
 - **Reason:** Not provided.
 
+## I154 — 2026-11-28 — Reject nested Windows export before touching files
+
+- **Problem:** Windows `run --skip-package` can clear files under a nested custom export target before the copy guard rejects it.
+- **Proposed fix:** Reject strict nesting before publish or export, preserving default and disjoint targets.
+- **Affected code:** `tools/Build/Workflows/DesktopBuildWorkflow.cs`; `FileSystemTasks.CopyDirectory`; desktop run regression tests.
+- **Reason:** Not provided.
+
+## I156 — 2026-11-28 — Deduplicate live notification creation against history
+
+- **Problem:** A live notification arriving after history already contains its ID can appear twice and remain visible after dismissal.
+- **Proposed fix:** Ignore a live creation for an existing ID and preserve its current hidden state.
+- **Affected code:** `src/AppHost/ClientApp/src/store/notificationsStore.ts`, `setNotification`; notification drawer and badge consumers.
+- **Reason:** Not provided.
+
+## I157 — 2026-11-28 — Preserve rename error feedback for different folders
+
+- **Problem:** Starting another folder rename can suppress the first row's save-error notification.
+- **Proposed fix:** Scope rename response ownership to the folder ID rather than the entire overview.
+- **Affected code:** `src/AppHost/ClientApp/src/components/Overviews/FolderPathsOverview.vue`, `saveDisplayName`; folder settings tests.
+- **Reason:** Not provided.
+
 ## Record format
 
 For each denial, record:
