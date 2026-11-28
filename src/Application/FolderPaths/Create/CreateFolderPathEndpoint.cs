@@ -62,10 +62,6 @@ public class CreateFolderPathEndpoint : Endpoint<CreateFolderPathEndpointRequest
 
         _telemetry.FolderPathChanged(folderPath, TelemetryAction.Create);
 
-        var folderPathDb = await _dbContext.FolderPaths.GetAsync(folderPath.Id, ct);
-        if (folderPathDb is null)
-            await Send.FluentResult(ResultExtensions.EntityNotFound(nameof(FolderPath), folderPath.Id), ct);
-        else
-            await Send.FluentResult(Result.Ok(folderPathDb), x => x.ToDTO(), ct);
+        await Send.FluentResult(Result.Ok(folderPath), x => x.ToDTO(), ct);
     }
 }
