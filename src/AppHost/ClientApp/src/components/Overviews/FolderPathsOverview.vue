@@ -414,6 +414,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
+  transform: translateY(-8px);
 }
 
 .folder-path-input {

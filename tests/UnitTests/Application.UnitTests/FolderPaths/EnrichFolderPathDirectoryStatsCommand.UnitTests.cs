@@ -82,31 +82,37 @@ public class EnrichFolderPathDirectoryStatsCommandUnitTests : BaseCommandUnitTes
     }
 
     [Test]
-    public async Task ShouldReturnFailureWithoutEnrichingLaterPaths_WhenDriveCapacityLookupThrows()
+    public async Task ShouldKeepFolderPathsAndEnrichRemainingPaths_WhenDriveCapacityLookupThrows()
     {
         // Arrange
         SetAppBuildInfo(build => build.CurrentOS = OperatingSystemPlatform.Linux);
         var folderPaths = new List<FolderPath>
         {
-            new(FolderType.MovieFolder, "Movies", "/mnt/media/movies"),
+            new(FolderType.MovieFolder, "Movies", "/Games"),
             new(FolderType.TvShowFolder, "Shows", "/mnt/media/shows"),
         };
-        var driveInfo = new Mock<IDriveInfo>(MockBehavior.Strict);
-        driveInfo
+        var failedDriveInfo = new Mock<IDriveInfo>(MockBehavior.Strict);
+        failedDriveInfo
             .SetupGet(x => x.AvailableFreeSpace)
             .Throws(new IOException("Drive unavailable"))
             .Verifiable(Times.Once());
-        driveInfo.SetupGet(x => x.TotalSize).Verifiable(Times.Never());
+        failedDriveInfo.SetupGet(x => x.TotalSize).Verifiable(Times.Never());
+        var validDriveInfo = new Mock<IDriveInfo>(MockBehavior.Strict);
+        validDriveInfo.SetupGet(x => x.AvailableFreeSpace).Returns(50).Verifiable(Times.Once());
+        validDriveInfo.SetupGet(x => x.TotalSize).Returns(200).Verifiable(Times.Once());
         var driveInfoFactory = new Mock<IDriveInfoFactory>(MockBehavior.Strict);
         driveInfoFactory
             .Setup(x => x.New(folderPaths[0].DirectoryPath))
-            .Returns(driveInfo.Object)
+            .Returns(failedDriveInfo.Object)
             .Verifiable(Times.Once());
-        driveInfoFactory.Setup(x => x.New(folderPaths[1].DirectoryPath)).Verifiable(Times.Never());
+        driveInfoFactory
+            .Setup(x => x.New(folderPaths[1].DirectoryPath))
+            .Returns(validDriveInfo.Object)
+            .Verifiable(Times.Once());
         var fileSystem = new Mock<IFileSystem>(MockBehavior.Strict);
-        fileSystem.SetupGet(x => x.DriveInfo).Returns(driveInfoFactory.Object).Verifiable(Times.Once());
+        fileSystem.SetupGet(x => x.DriveInfo).Returns(driveInfoFactory.Object).Verifiable(Times.Exactly(2));
         var directory = new Mock<IDirectory>(MockBehavior.Strict);
-        directory.SetupGet(x => x.FileSystem).Returns(fileSystem.Object).Verifiable(Times.Once());
+        directory.SetupGet(x => x.FileSystem).Returns(fileSystem.Object).Verifiable(Times.Exactly(2));
         directory.Setup(x => x.GetDirectoryRoot(It.IsAny<string>())).Verifiable(Times.Never());
         SetupDependencies(builder => builder.RegisterInstance(directory.Object).As<IDirectory>());
 
@@ -116,12 +122,14 @@ public class EnrichFolderPathDirectoryStatsCommandUnitTests : BaseCommandUnitTes
         );
 
         // Assert
-        result.IsFailed.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(1);
-        (folderPaths[0].AvailableFreeSpace, folderPaths[0].TotalSize).ShouldBe((0L, 0L));
-        (folderPaths[1].AvailableFreeSpace, folderPaths[1].TotalSize).ShouldBe((0L, 0L));
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.Value.ShouldBeSameAs(folderPaths);
+        result.Value.Select(x => (x.AvailableFreeSpace, x.TotalSize)).ShouldBe([(0L, 0L), (50L, 200L)]);
+        result.Value.Select(x => x.DirectoryPath).ShouldBe(["/Games", "/mnt/media/shows"]);
         driveInfoFactory.Verify();
-        driveInfo.Verify();
+        failedDriveInfo.Verify();
+        validDriveInfo.Verify();
         directory.Verify();
     }
 
