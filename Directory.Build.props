@@ -31,6 +31,7 @@
         <ReaparrRuntimeIdentifier Condition="'$(ReaparrRuntimeIdentifier)' == '' and '$(RuntimeIdentifier)' != ''"
             >$(RuntimeIdentifier)</ReaparrRuntimeIdentifier>
         <ReaparrRuntimeIdentifier Condition="'$(ReaparrRuntimeIdentifier)' == ''">unknown</ReaparrRuntimeIdentifier>
+        <ReaparrBuildDate Condition="'$(ReaparrBuildDate)' == ''">$([System.DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))</ReaparrBuildDate>
         <!-- Keep GitHub Actions artifact builds from running CSharpier while local builds remain formatted. -->
         <CSharpier_Bypass Condition="'$(GITHUB_ACTIONS)' == 'true'">true</CSharpier_Bypass>
     </PropertyGroup>
@@ -48,6 +49,10 @@
         <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
             <_Parameter1>ReaparrRuntimeIdentifier</_Parameter1>
             <_Parameter2>$(ReaparrRuntimeIdentifier)</_Parameter2>
+        </AssemblyAttribute>
+        <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+            <_Parameter1>ReaparrBuildDate</_Parameter1>
+            <_Parameter2>$(ReaparrBuildDate)</_Parameter2>
         </AssemblyAttribute>
     </ItemGroup>
 </Project>

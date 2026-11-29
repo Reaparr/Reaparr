@@ -82,6 +82,7 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
             ProjectToken = _appBuildInfo.TelemetryProjectToken,
             DistinctId = _telemetryId,
             ReleaseVersion = _appBuildInfo.InformationalVersion,
+            BuildDate = _appBuildInfo.BuildDate,
             ReleaseChannel = _appBuildInfo.IsDevRelease
                 ? TelemetryProtocol.DevelopmentEnvironment
                 : TelemetryProtocol.StableEnvironment,
@@ -294,6 +295,7 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
                 : TelemetryProtocol.StableEnvironment;
             properties[TelemetryProtocol.RuntimeEnvironment] = _appRuntimeInfo.DotnetEnvironment;
             properties[TelemetryProperty.ReleaseVersion] = _appBuildInfo.InformationalVersion;
+            properties[TelemetryProperty.BuildDate] = _appBuildInfo.BuildDate;
             properties[TelemetryProperty.RuntimeMode] = _appBuildInfo.RuntimeMode;
             properties[TelemetryProperty.Platform] = _appBuildInfo.CurrentOS.ToString();
             properties[TelemetryProperty.RuntimeIdentifier] = _appBuildInfo.RuntimeIdentifier;

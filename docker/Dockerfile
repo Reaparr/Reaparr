@@ -2,6 +2,7 @@
 
 ARG VERSION=0.0.0
 ARG INFORMATIONAL_VERSION=0.0.0
+ARG BUILD_DATE=
 ARG TELEMETRY_HOST=""
 ARG TELEMETRY_PROJECT_TOKEN=""
 ARG PORT=7000
@@ -41,6 +42,7 @@ FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0 AS back-end
 ARG VERSION
 ARG INFORMATIONAL_VERSION
 ARG TELEMETRY_HOST
+ARG BUILD_DATE
 ARG TELEMETRY_PROJECT_TOKEN
 ARG TARGETPLATFORM
 
@@ -72,6 +74,7 @@ RUN case "${TARGETPLATFORM}" in \
     /p:InformationalVersion="${INFORMATIONAL_VERSION}" \
     /p:ReaparrTelemetryHost="${TELEMETRY_HOST}" \
     /p:ReaparrTelemetryProjectToken="${TELEMETRY_PROJECT_TOKEN}" \
+    /p:ReaparrBuildDate="${BUILD_DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" \
     /p:ReaparrRuntimeMode=docker \
     /p:ReaparrRuntimeIdentifier="${REAPARR_RUNTIME_IDENTIFIER}" \
     -p:UseAppHost=false \

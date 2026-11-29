@@ -9,9 +9,12 @@ public sealed class AppBuildInfo : IAppBuildInfo
 
     /// <inheritdoc/>
     public string Version { get; }
-
+    
     /// <inheritdoc/>
     public string InformationalVersion { get; }
+    
+    /// <inheritdoc/>
+    public DateTimeOffset BuildDate { get; }
 
     /// <inheritdoc/>
     public string RuntimeMode => GetAssemblyMetadataValue("ReaparrRuntimeMode");
@@ -75,10 +78,16 @@ public sealed class AppBuildInfo : IAppBuildInfo
 
         _attributes = assembly.GetCustomAttributes<AssemblyMetadataAttribute>().ToList();
         Version = assembly.GetName().Version?.ToString() ?? "0.0.0";
+
         InformationalVersion = assembly
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
             ?.InformationalVersion
             ?? "0.0.0";
+        BuildDate = DateTimeOffset.Parse(
+            GetAssemblyMetadataValue("ReaparrBuildDate"),
+            System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeUniversal
+        );
     }
 
     private string GetAssemblyMetadataValue(string key, string fallback = "unknown") =>

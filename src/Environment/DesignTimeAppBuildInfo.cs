@@ -16,6 +16,8 @@ public sealed class DesignTimeAppBuildInfo : IAppBuildInfo
 
     public string InformationalVersion => "0.0.0-design-time";
 
+    public DateTimeOffset BuildDate => DateTimeOffset.UnixEpoch;
+
     public bool IsDesktopMode => true;
 
     public bool IsDockerMode => false;

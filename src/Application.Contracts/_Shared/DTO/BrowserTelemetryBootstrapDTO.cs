@@ -17,6 +17,9 @@ public sealed record BrowserTelemetryBootstrapDTO
     /// <summary>Application informational release version.</summary>
     public required string ReleaseVersion { get; init; }
 
+    /// <summary>UTC assembly build timestamp.</summary>
+    public required DateTimeOffset BuildDate { get; init; }
+
     /// <summary>Application release channel.</summary>
     public required string ReleaseChannel { get; init; }
 

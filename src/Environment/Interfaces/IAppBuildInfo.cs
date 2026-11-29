@@ -37,6 +37,9 @@ public interface IAppBuildInfo
     /// </summary>
     string InformationalVersion { get; }
 
+    /// <summary>Gets the UTC timestamp at which this application assembly was built.</summary>
+    DateTimeOffset BuildDate { get; }
+
     /// <summary>
     /// Returns true if the application runtime mode is desktop.
     /// </summary>

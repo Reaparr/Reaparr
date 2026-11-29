@@ -110,11 +110,8 @@ internal sealed class DesktopCommandSettings : CommandSettings
         }
 
         if (string.IsNullOrWhiteSpace(InformationalVersion))
-        {
-            return ValidationResult.Error(
-                "An informational version is required. Pass --informational-version <VERSION>."
-            );
-        }
+            return ValidationResult.Error("An informational version is required. Pass --informational-version <VERSION>.");
+
         var telemetryValidationError = GetTelemetryValidationError(TelemetryHost, TelemetryProjectToken);
         if (telemetryValidationError is not null)
             return ValidationResult.Error(telemetryValidationError);
