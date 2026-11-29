@@ -18,7 +18,9 @@ public static partial class DbContextExtensions
         var queue = MediaRows(dbContext.DownloadTaskMovie, PlexMediaType.Movie, UniqueSources(dbContext.PlexMovies))
             .Concat(MediaRows(dbContext.DownloadTaskTvShow, PlexMediaType.TvShow, UniqueSources(dbContext.PlexTvShows)))
             .Concat(MediaRows(dbContext.DownloadTaskTvShowSeason, PlexMediaType.Season, catalog: null, hasParent: true))
-            .Concat(MediaRows(dbContext.DownloadTaskTvShowEpisode, PlexMediaType.Episode, catalog: null, hasParent: true))
+            .Concat(
+                MediaRows(dbContext.DownloadTaskTvShowEpisode, PlexMediaType.Episode, catalog: null, hasParent: true)
+            )
             .Concat(
                 MediaRows(
                     dbContext.DownloadTaskMusicArtists,
@@ -26,8 +28,12 @@ public static partial class DbContextExtensions
                     UniqueSources(dbContext.PlexMusicArtists)
                 )
             )
-            .Concat(MediaRows(dbContext.DownloadTaskMusicAlbums, PlexMediaType.MusicAlbum, catalog: null, hasParent: true))
-            .Concat(MediaRows(dbContext.DownloadTaskMusicTracks, PlexMediaType.MusicTrack, catalog: null, hasParent: true))
+            .Concat(
+                MediaRows(dbContext.DownloadTaskMusicAlbums, PlexMediaType.MusicAlbum, catalog: null, hasParent: true)
+            )
+            .Concat(
+                MediaRows(dbContext.DownloadTaskMusicTracks, PlexMediaType.MusicTrack, catalog: null, hasParent: true)
+            )
             .Concat(
                 MediaRows(
                     dbContext.DownloadTaskOtherVideos,
@@ -74,11 +80,7 @@ public static partial class DbContextExtensions
     )
         where T : DownloadTaskParentBase
     {
-        var media = tasks.Select(task => new
-        {
-            Task = task,
-            MediaId = (int?)null,
-        });
+        var media = tasks.Select(task => new { Task = task, MediaId = (int?)null });
         if (catalog is not null)
         {
             // A left join keeps queue rows whose catalog identity is missing or ambiguous.
@@ -98,11 +100,7 @@ public static partial class DbContextExtensions
                     }
                     into matches
                 from item in matches.DefaultIfEmpty()
-                select new
-                {
-                    Task = task,
-                    MediaId = (int?)item!.Id,
-                };
+                select new { Task = task, MediaId = (int?)item!.Id };
         }
 
         return from match in media
@@ -168,9 +166,10 @@ public static partial class DbContextExtensions
 
         DownloadProgressDTO BuildNode(SnapshotRow row, DownloadProgressDTO? parent)
         {
-            var mediaId = parent is null
-                ? row.MediaId
-                : parent.PlexLibraryId == row.PlexLibraryId && row.ServerId == roots.Key ? parent.MediaId : null;
+            var mediaId =
+                parent is null ? row.MediaId
+                : parent.PlexLibraryId == row.PlexLibraryId && row.ServerId == roots.Key ? parent.MediaId
+                : null;
             var dto = new DownloadProgressDTO
             {
                 Id = row.Id,

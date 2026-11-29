@@ -59,7 +59,13 @@ public class HeaderAuthenticationPipelineIntegrationTests : BaseIntegrationTests
         client.DefaultRequestHeaders.Add("X-Auth-User", DefaultUserAppCredentials.DefaultUsername);
 
         // Act: keep the settings request inside EF until the status request has finished.
-        var settingsRequest = AssertAuthenticatedRequestAsync(container, client, settingsPath, statusPath, CancellationToken);
+        var settingsRequest = AssertAuthenticatedRequestAsync(
+            container,
+            client,
+            settingsPath,
+            statusPath,
+            CancellationToken
+        );
         try
         {
             await probe.SettingsLookupStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken);
