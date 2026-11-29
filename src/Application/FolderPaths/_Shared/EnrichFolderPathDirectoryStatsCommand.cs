@@ -38,23 +38,25 @@ public class EnrichFolderPathDirectoryStatsCommandHandler
         CancellationToken cancellationToken
     )
     {
-        var result = Result.Try(() =>
+        foreach (var folderPath in command.FolderPaths)
         {
-            foreach (var folderPath in command.FolderPaths)
+            var drivePath = _appBuildInfo.IsWindows
+                ? _directory.GetDirectoryRoot(folderPath.DirectoryPath)
+                : folderPath.DirectoryPath;
+
+            var capacityResult = Result.Try(() =>
             {
-                var drivePath = _appBuildInfo.IsWindows
-                    ? _directory.GetDirectoryRoot(folderPath.DirectoryPath)
-                    : folderPath.DirectoryPath;
-
                 var drive = _directory.FileSystem.DriveInfo.New(drivePath);
+                return (AvailableFreeSpace: drive.AvailableFreeSpace, TotalSize: drive.TotalSize);
+            });
 
-                folderPath.AvailableFreeSpace = drive.AvailableFreeSpace;
-                folderPath.TotalSize = drive.TotalSize;
+            if (capacityResult.IsSuccess)
+            {
+                folderPath.AvailableFreeSpace = capacityResult.Value.AvailableFreeSpace;
+                folderPath.TotalSize = capacityResult.Value.TotalSize;
             }
+        }
 
-            return command.FolderPaths;
-        });
-
-        return Task.FromResult(result.LogIfFailed());
+        return Task.FromResult(Result.Ok(command.FolderPaths));
     }
 }
