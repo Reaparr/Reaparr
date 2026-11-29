@@ -33,17 +33,22 @@ const backgroundOverlay = computed(() => {
 });
 
 watch(
-	() => settingsStore.generalSettings.disableAnimatedBackground,
-	(value) => toggleAnimatedBackground(!value),
+  [
+    () => settingsStore.generalSettings.disableAnimatedBackground,
+    () => $q.screen.lt.md,
+  ],
+  ([disabled, isMobile]) => toggleAnimatedBackground(!disabled && !isMobile),
 );
 
 function toggleAnimatedBackground(state: boolean) {
-	return state ? setupBackgroundEffect() : destroyBackgroundEffect();
+  return state ? setupBackgroundEffect() : destroyBackgroundEffect();
 }
 
-onMounted(() =>
-	toggleAnimatedBackground(!settingsStore.generalSettings.disableAnimatedBackground),
-);
+onMounted(() => {
+  toggleAnimatedBackground(
+    !settingsStore.generalSettings.disableAnimatedBackground && !$q.screen.lt.md,
+  );
+});
 </script>
 
 <style lang="scss">
