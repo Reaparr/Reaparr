@@ -203,7 +203,7 @@ describe('PostHog browser plugin', () => {
 		expect(posthogMock.client.identify).not.toHaveBeenCalled();
 		expect(posthogMock.client.capture).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(posthogMock.client.identify).toHaveBeenCalledExactlyOnceWith(bootstrap.distinctId, {
-      version: bootstrap.version,
+      $app_version: bootstrap.releaseVersion,
       build_date: bootstrap.buildDate,
     }));
 		const authenticationStore = useAuthenticationStore();
@@ -230,9 +230,9 @@ describe('PostHog browser plugin', () => {
         expect(posthogMock.client.register).toHaveBeenCalledWith(expect.objectContaining({
           release_channel: 'dev', runtime_environment: 'Production', runtime_mode: 'docker', runtime_identifier: 'linux-x64',
         }));
-        expect(posthogMock.client.register.mock.calls.some(([properties]) => 'version' in properties && 'build_date' in properties)).toBe(true);
+        expect(posthogMock.client.register).toHaveBeenCalledWith(expect.objectContaining({ $app_version: bootstrap.releaseVersion, build_date: bootstrap.buildDate }));
         expect(posthogMock.client.identify).toHaveBeenCalledWith(bootstrap.distinctId, {
-          version: bootstrap.version,
+          $app_version: bootstrap.releaseVersion,
           build_date: bootstrap.buildDate,
         });
 		expect(posthogMock.client.startExceptionAutocapture).toHaveBeenCalledOnce();
@@ -278,7 +278,7 @@ describe('PostHog browser plugin', () => {
 		runPlugin({ currentRoute: ref({ path: '/login' }), afterEach: vi.fn() } as unknown as Router, new Map());
 		expect(posthogMock.client.reset).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(posthogMock.client.identify).toHaveBeenCalledExactlyOnceWith(bootstrap.distinctId, {
-      version: bootstrap.version,
+      $app_version: bootstrap.releaseVersion,
       build_date: bootstrap.buildDate,
     }));
 
@@ -297,7 +297,7 @@ describe('PostHog browser plugin', () => {
 		// Act
 		runPlugin({ currentRoute: ref({ path: '/login' }), afterEach: vi.fn() } as unknown as Router, new Map());
     await vi.waitFor(() => expect(posthogMock.client.identify).toHaveBeenCalledExactlyOnceWith(bootstrap.distinctId, {
-      version: bootstrap.version,
+      $app_version: bootstrap.releaseVersion,
       build_date: bootstrap.buildDate,
     }));
 		vi.clearAllMocks();
@@ -305,7 +305,7 @@ describe('PostHog browser plugin', () => {
 		posthogMock.client.get_distinct_id.mockReturnValue(bootstrap.distinctId);
 		runPlugin({ currentRoute: ref({ path: '/login' }), afterEach: vi.fn() } as unknown as Router, new Map());
     await vi.waitFor(() => expect(posthogMock.client.identify).toHaveBeenCalledExactlyOnceWith(bootstrap.distinctId, {
-      version: bootstrap.version,
+      $app_version: bootstrap.releaseVersion,
       build_date: bootstrap.buildDate,
     }));
 

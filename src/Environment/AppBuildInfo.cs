@@ -9,10 +9,10 @@ public sealed class AppBuildInfo : IAppBuildInfo
 
     /// <inheritdoc/>
     public string Version { get; }
-    
+
     /// <inheritdoc/>
     public string InformationalVersion { get; }
-    
+
     /// <inheritdoc/>
     public DateTimeOffset BuildDate { get; }
 

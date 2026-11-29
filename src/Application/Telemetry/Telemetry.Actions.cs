@@ -134,8 +134,6 @@ public sealed partial class Telemetry
             : result.IsSuccess && targetVersion is null ? nameof(TelemetryOutcome.NoUpdate)
             : Outcome(result);
         var properties = new Dictionary<string, object> { [TelemetryProperty.Outcome] = outcome };
-        if (targetVersion is not null)
-            properties[TelemetryProperty.ReleaseVersion] = targetVersion;
         if (pendingRestart.HasValue)
             properties[TelemetryProperty.Actions.PendingRestart] = pendingRestart.Value;
 
@@ -151,7 +149,6 @@ public sealed partial class Telemetry
             {
                 [TelemetryProperty.Outcome] = nameof(TelemetryOutcome.Accepted),
                 [TelemetryProperty.Actions.PackageId] = packageId,
-                [TelemetryProperty.ReleaseVersion] = version,
             }
         );
     }
@@ -165,7 +162,6 @@ public sealed partial class Telemetry
             {
                 [TelemetryProperty.Outcome] = Outcome(result),
                 [TelemetryProperty.Actions.PackageId] = packageId,
-                [TelemetryProperty.ReleaseVersion] = version,
             }
         );
     }
@@ -177,7 +173,7 @@ public sealed partial class Telemetry
             parentContext,
             [
                 new KeyValuePair<string, object?>(TelemetryProperty.Actions.PackageId, packageId),
-                new KeyValuePair<string, object?>(TelemetryProperty.ReleaseVersion, version),
+                new KeyValuePair<string, object?>(TelemetryProperty.ReleaseVersion, _appBuildInfo.InformationalVersion),
             ],
             ActivityKind.Consumer
         );

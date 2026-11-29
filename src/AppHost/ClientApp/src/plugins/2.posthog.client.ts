@@ -266,7 +266,7 @@ export default defineNuxtPlugin({
 			client.unregister('environment');
 			client.unregister('release');
       client.register({
-				release_version: bootstrap.releaseVersion,
+				$app_version: bootstrap.releaseVersion,
         build_date: bootstrap.buildDate,
         runtime_mode: bootstrap.runtimeMode,
         runtime_identifier: bootstrap.runtimeIdentifier,
@@ -277,7 +277,7 @@ export default defineNuxtPlugin({
       });
       client.opt_in_capturing({ captureEventName: false });
       client.identify(bootstrap.distinctId, {
-        version: bootstrap.releaseVersion,
+        $app_version: bootstrap.releaseVersion,
         build_date: bootstrap.buildDate,
       });
       client.set_config(collectorConfig);
