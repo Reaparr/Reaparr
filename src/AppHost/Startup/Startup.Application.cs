@@ -1,5 +1,6 @@
 using System.Reflection;
 using Microsoft.AspNetCore.Http.Extensions;
+using Reaparr.Settings.Contracts;
 
 namespace Reaparr.AppHost;
 
@@ -129,10 +130,13 @@ public static partial class Startup
     /// </summary>
     internal static void MapTelemetryProxy(this IApplicationBuilder app)
     {
-        app.Map(TelemetryProtocol.ProxyPath, static branch =>
+        var options = app.ApplicationServices.GetRequiredService<INetworkSettings>().BuildForwardedHeadersOptions();
+        app.Map(TelemetryProtocol.ProxyPath, branch =>
+        {
+            branch.UseForwardedHeaders(options);
             branch.Run(static context =>
                 context.RequestServices.GetRequiredService<TelemetryProxy>().InvokeAsync(context)
-            )
-        );
+            );
+        });
     }
 }

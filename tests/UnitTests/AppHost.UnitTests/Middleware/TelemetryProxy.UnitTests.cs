@@ -2,6 +2,7 @@ using System.Net;
 using System.Reactive.Disposables;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -9,6 +10,7 @@ using Microsoft.Net.Http.Headers;
 using OpenTelemetry.Instrumentation.AspNetCore;
 using OpenTelemetry.Instrumentation.Http;
 using Reaparr.Application.Contracts;
+using Reaparr.Settings.Contracts;
 using Yarp.ReverseProxy.Forwarder;
 using MediaTypeHeaderValue = System.Net.Http.Headers.MediaTypeHeaderValue;
 
@@ -417,6 +419,61 @@ public class TelemetryProxyUnitTests : BaseUnitTest
             handler.Request.Headers.Contains(HeaderNames.Referer).ShouldBeFalse();
             ordinaryPathReached.ShouldBeTrue();
             telemetry.Verify();
+        }
+    }
+
+    [Test]
+    public async Task ShouldForwardClientIp_WhenTrustedHeaderMiddlewarePrecedesMappedProxy()
+    {
+        var handler = new RecordingHandler(
+            (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent))
+        );
+        await using var forwarderProvider = CreateForwarderServiceProvider();
+        using var invoker = new HttpMessageInvoker(handler, disposeHandler: false);
+        var proxy = new TelemetryProxy(
+            forwarderProvider.GetRequiredService<IHttpForwarder>(),
+            invoker,
+            new MockAppBuildInfo
+            {
+                TelemetryHost = "https://telemetry.example.test",
+                TelemetryProjectToken = "phc_public",
+            },
+            new MockAppRuntimeInfo()
+        );
+        var serviceCollection = new ServiceCollection().AddSingleton(proxy).AddLogging();
+        serviceCollection.AddSingleton<INetworkSettings>(
+            new NetworkSettingsModule
+            {
+                ReverseProxyUrl = string.Empty,
+                BasePath = string.Empty,
+                TrustProxyHeaders = true,
+                AllowedProxyIps = ["192.0.2.15"],
+                ForwardedHostHeader = string.Empty,
+                ForwardedPathHeader = string.Empty,
+            }
+        );
+        await using var services = serviceCollection.BuildServiceProvider();
+        await using (services)
+        {
+            var application = new ApplicationBuilder(services);
+            application.UseForwardedHeaders(
+                new ForwardedHeadersOptions
+                {
+                    ForwardedHeaders = ForwardedHeaders.XForwardedFor,
+                    ForwardLimit = 1,
+                    KnownProxies = { IPAddress.Parse("192.0.2.15") },
+                }
+            );
+            application.MapTelemetryProxy();
+            var pipeline = application.Build();
+            var context = CreateContext(HttpMethods.Post, "/e/submit/", [1]);
+            context.RequestServices = services;
+            context.Connection.RemoteIpAddress = IPAddress.Parse("192.0.2.15");
+            context.Request.Headers["X-Forwarded-For"] = "198.51.100.42";
+
+            await pipeline(context);
+
+            handler.Request!.Headers.GetValues("X-Forwarded-For").Single().ShouldBe("198.51.100.42");
         }
     }
 
