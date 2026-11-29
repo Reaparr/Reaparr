@@ -122,14 +122,15 @@ export interface BaseResultDTO {
 
 export interface BrowserTelemetryBootstrapDTO {
   apiHost: string;
+  buildDate: string;
   distinctId: string;
   platform: string;
   projectToken: string;
   releaseChannel: string;
-  releaseVersion: string;
   runtimeEnvironment: string;
   runtimeIdentifier: string;
   runtimeMode: string;
+  version: string;
 }
 
 export interface CheckAllConnectionStatusUpdateDTO {

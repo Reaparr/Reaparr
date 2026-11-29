@@ -4,7 +4,6 @@ import { createPinia, setActivePinia } from 'pinia';
 import type { Pinia } from 'pinia';
 import { mountSuspended } from '@nuxt/test-utils/runtime';
 import type { VueWrapper } from '@vue/test-utils';
-import { nextTick } from 'vue';
 import { mockNuxtImport } from '@nuxt/test-utils/runtime';
 import { baseSetup, baseVars, getAxiosMock } from '@services-test-base';
 import Background from '@components/General/Background.vue';
