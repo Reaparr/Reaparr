@@ -304,6 +304,7 @@
         "folder-paths-overview": {
             "edit-path": "Edytuj ścieżkę folderu: {displayName}",
             "add-path": "Dodaj {header}",
+            "capacity": "{available} wolne z {total} ({percentage}%)",
             "main": {
                 "header": "Ścieżki folderów"
             },

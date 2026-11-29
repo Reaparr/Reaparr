@@ -82,31 +82,35 @@ const ActionIcon = (name: string) => defineComponent({
 });
 
 const defaultDownloadPath: FolderPathDTO = {
-	id: 1,
-	displayName: 'Download folder',
-	directory: '/downloads',
-	mediaType: PlexMediaType.None,
-	folderType: FolderType.DownloadFolder,
-	isValid: true,
-	isDefault: true,
+    id: 1,
+    displayName: 'Download folder',
+    directory: '/downloads',
+    mediaType: PlexMediaType.None,
+    folderType: FolderType.DownloadFolder,
+    isValid: true,
+    isDefault: true,
+    availableFreeSpace: 50,
+    totalSize: 200,
 };
 const AddIconButton = ActionIcon('AddIconButton');
 const DeleteIconButton = ActionIcon('DeleteIconButton');
 
 const customDownloadPath: FolderPathDTO = {
-	id: 42,
-	displayName: 'Custom download',
-	directory: '/custom-downloads',
-	mediaType: PlexMediaType.None,
-	folderType: FolderType.DownloadFolder,
-	isValid: true,
-	isDefault: false,
+    id: 42,
+    displayName: 'Custom download',
+    directory: '/custom-downloads',
+    mediaType: PlexMediaType.None,
+    folderType: FolderType.DownloadFolder,
+    isValid: true,
+    isDefault: false,
+    availableFreeSpace: 50,
+    totalSize: 200
 };
 function failedResult(statusCode: number, message: string): ResultDTO<FolderPathDTO> {
-	return generateFailedResultDTO({
-		statusCode,
-		errors: [{ message, reasons: [], metadata: {} }],
-	});
+    return generateFailedResultDTO({
+        statusCode,
+        errors: [{ message, reasons: [], metadata: {} }],
+    });
 }
 
 const mounted: Array<{ unmount: () => void }> = [];
@@ -153,6 +157,16 @@ describe('FolderPathsOverview persistence ownership', () => {
 		mounted.push(wrapper);
 		return wrapper;
 	}
+	test('Should show storage capacity beneath each folder input', async () => {
+		const wrapper = await render([defaultDownloadPath, customDownloadPath]);
+		const capacities = wrapper.findAll('.q-field__bottom [data-cy$="-capacity"]');
+
+		expect(capacities).toHaveLength(2);
+		expect(capacities.map((capacity) => capacity.text())).toEqual([
+			'50 B free of 200 B (25.00%)',
+			'50 B free of 200 B (25.00%)',
+		]);
+	});
 
 	test.each(['failure', 'success'])('Should block a competing write across dialog reopen and unlock after %s', async (olderKind) => {
 		// Arrange

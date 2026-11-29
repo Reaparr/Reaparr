@@ -308,6 +308,7 @@
         "folder-paths-overview": {
             "edit-path": "Edit folder path: {displayName}",
             "add-path": "Add {header}",
+            "capacity": "{available} free of {total} ({percentage}%)",
             "main": {
                 "header": "Folder Paths"
             },
