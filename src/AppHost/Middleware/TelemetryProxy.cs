@@ -126,8 +126,7 @@ public sealed class TelemetryProxy : HttpTransformer
                 proxyRequest.Content?.Headers.TryAddWithoutValidation(header.Key, (IEnumerable<string?>)header.Value);
         }
 
-        if (httpContext.Connection.RemoteIpAddress is { } remoteAddress)
-            proxyRequest.Headers.TryAddWithoutValidation("X-Forwarded-For", remoteAddress.ToString());
+        // Do not forward visitor addresses: PostHog geolocates the installation's outbound connection.
 
         var upstreamPath = httpContext.Request.Path.Value switch
         {
