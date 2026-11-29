@@ -16,6 +16,7 @@ public static partial class TelemetryProperty
     public const string Health = "health";
     public const string Status = "status";
     public const string Origin = "origin";
+    public const string BuildDate = "build_date";
     public const string ReleaseVersion = "release_version";
     public const string RuntimeMode = "runtime_mode";
     public const string Platform = "platform";
@@ -54,7 +55,6 @@ public static partial class TelemetryProperty
     public const string MatchedCount = "matched_count";
     public const string DeletedCount = "deleted_count";
     public const string DeleteFiles = "delete_files";
-    public const string Version = "version";
     public const string HttpMethod = "http_method";
     public const string HttpRoute = "http_route";
     public const string HttpStatusCode = "http_status_code";

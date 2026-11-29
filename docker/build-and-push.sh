@@ -5,6 +5,7 @@ readonly registry="${REAPARR_REGISTRY:?Set REAPARR_REGISTRY to the private regis
 readonly image="${registry}/reaparr/reaparr:dev-unraid"
 readonly version="${VERSION:-9.9.9}"
 readonly informational_version="${INFORMATIONAL_VERSION:-${version}-dev}"
+readonly build_date="${BUILD_DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 report_graphql_errors() {
@@ -183,6 +184,7 @@ docker buildx build \
     --build-arg TARGETPLATFORM=linux/amd64 \
     --build-arg "VERSION=${version}" \
     --build-arg "INFORMATIONAL_VERSION=${informational_version}" \
+    --build-arg "BUILD_DATE=${build_date}" \
     --push \
     .
 

@@ -175,6 +175,7 @@ public class TelemetryUnitTests : BaseUnitTest
             build.TelemetryHost = HOST;
             build.TelemetryProjectToken = "phc_test";
             build.InformationalVersion = "0.40.0-dev.1";
+            build.BuildDate = new DateTimeOffset(2026, 11, 29, 12, 34, 56, TimeSpan.Zero);
         });
         var user = new Mock<IUserService>(MockBehavior.Strict);
         user.Setup(x => x.GetTelemetryId()).ReturnsAsync(IDENTITY).Verifiable(Times.Once());
@@ -244,6 +245,7 @@ public class TelemetryUnitTests : BaseUnitTest
         properties.ShouldNotContainKey("environment");
         properties.ShouldNotContainKey("$internal_or_test_user");
         properties[TelemetryProperty.ReleaseVersion].ShouldBe("0.40.0-dev.1");
+        properties[TelemetryProperty.BuildDate].ShouldBe(new DateTimeOffset(2026, 11, 29, 12, 34, 56, TimeSpan.Zero));
         properties[TelemetryProperty.RuntimeMode].ShouldBe("docker");
         properties[TelemetryProperty.Platform].ShouldBe("Linux");
         properties[TelemetryProperty.RuntimeIdentifier].ShouldBe("linux-x64");
@@ -304,6 +306,7 @@ public class TelemetryUnitTests : BaseUnitTest
             build.TelemetryHost = HOST;
             build.TelemetryProjectToken = "phc_test";
             build.InformationalVersion = "0.40.0-dev.1";
+            build.BuildDate = new DateTimeOffset(2026, 11, 29, 12, 34, 56, TimeSpan.Zero);
             build.RuntimeMode = "desktop";
             build.RuntimeIdentifier = "linux-x64";
             build.CurrentOS = OperatingSystemPlatform.Linux;
@@ -319,6 +322,9 @@ public class TelemetryUnitTests : BaseUnitTest
                     TelemetryProtocol.ProfileEvent,
                     It.Is<Dictionary<string, object>>(properties =>
                         (string)properties[TelemetryProfileProperty.Name] == expectedName
+                        && (string)properties[TelemetryProperty.ReleaseVersion] == "0.40.0-dev.1"
+                        && (DateTimeOffset)properties[TelemetryProperty.BuildDate]
+                            == new DateTimeOffset(2026, 11, 29, 12, 34, 56, TimeSpan.Zero)
                     ),
                     null,
                     null,
@@ -345,7 +351,8 @@ public class TelemetryUnitTests : BaseUnitTest
         bootstrap.ApiHost.ShouldBe(HOST);
         bootstrap.ProjectToken.ShouldBe("phc_test");
         bootstrap.DistinctId.ShouldBe(identity);
-        bootstrap.ReleaseVersion.ShouldBe("0.40.0-dev.1");
+        bootstrap.Version.ShouldBe("0.40.0-dev.1");
+        bootstrap.BuildDate.ShouldBe(new DateTimeOffset(2026, 11, 29, 12, 34, 56, TimeSpan.Zero));
         bootstrap.ReleaseChannel.ShouldBe(TelemetryProtocol.DevelopmentEnvironment);
         bootstrap.RuntimeEnvironment.ShouldBe(Mock.Container.Resolve<IAppRuntimeInfo>().DotnetEnvironment);
         bootstrap.RuntimeMode.ShouldBe("desktop");
@@ -2533,11 +2540,12 @@ public class TelemetryUnitTests : BaseUnitTest
         // Assert
         var properties = events.Single(x => x.Name == nameof(TelemetryEvent.UpdateDownloadFinished)).Properties;
         properties[TelemetryProperty.Outcome].ShouldBe(expectedOutcome);
-        properties.ContainsKey(TelemetryProperty.Version).ShouldBe(hasVersion);
+        properties[TelemetryProperty.ReleaseVersion].ShouldBe(Mock.Container.Resolve<IAppBuildInfo>().InformationalVersion);
+        properties.ContainsKey(TelemetryProperty.TargetVersion).ShouldBe(hasVersion);
         properties.ContainsKey(TelemetryProperty.Actions.PendingRestart).ShouldBe(hasVersion);
         if (hasVersion)
         {
-            properties[TelemetryProperty.Version].ShouldBe("9.9.9");
+            properties[TelemetryProperty.TargetVersion].ShouldBe(targetVersion);
             properties[TelemetryProperty.Actions.PendingRestart].ShouldBe(pendingRestart);
         }
         user.Verify();

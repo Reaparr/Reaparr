@@ -44,6 +44,7 @@ internal sealed class DesktopPublishBuildCommandHandler : ICommandHandler<Deskto
     {
         var settings = command.Settings;
         var runtime = DesktopRuntimeCatalog.Get(settings.RuntimeIdentifier);
+        var buildDate = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture);
 
         if (string.IsNullOrWhiteSpace(settings.Version))
             return Result.Fail<int>("A build version is required. Pass --version <VERSION>.");
@@ -99,6 +100,7 @@ internal sealed class DesktopPublishBuildCommandHandler : ICommandHandler<Deskto
             $"-p:InformationalVersion={settings.InformationalVersion}",
             $"-p:ReaparrTelemetryHost={(settings.TelemetryHost?.EndsWith("/", StringComparison.Ordinal) == true ? settings.TelemetryHost[..^1] : settings.TelemetryHost ?? string.Empty)}",
             $"-p:ReaparrTelemetryProjectToken={settings.TelemetryProjectToken ?? string.Empty}",
+            $"-p:ReaparrBuildDate={buildDate}",
             $"-p:PublishDir={publishDirectory}{_fileSystem.Path.DirectorySeparatorChar}",
         ];
         if (settings.DryRun)
