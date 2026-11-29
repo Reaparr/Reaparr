@@ -14,6 +14,8 @@ public static class FolderPathMapper
             Directory = folderPath.DirectoryPath,
             IsValid = folderPath.IsValid,
             IsDefault = folderPath.Id <= 10,
+            AvailableFreeSpace = folderPath.AvailableFreeSpace,
+            TotalSize = folderPath.TotalSize,
         };
 
     public static List<FolderPathDTO> ToDTO(this List<FolderPath> folderPaths) => folderPaths.ConvertAll(ToDTO);

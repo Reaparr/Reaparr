@@ -54,6 +54,8 @@ public class UpdateFolderPathEndpointRequestUnitTests
                 MediaType = mediaType,
                 IsDefault = false,
                 IsValid = true,
+                AvailableFreeSpace = null,
+                TotalSize = null,
             },
         };
 
@@ -110,6 +112,8 @@ public class UpdateFolderPathEndpointRequestUnitTests
                 MediaType = mediaType,
                 IsDefault = false,
                 IsValid = true,
+                AvailableFreeSpace = null,
+                TotalSize = null,
             },
         };
 

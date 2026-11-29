@@ -38,6 +38,8 @@ public class CreateFolderPathEndpointRequestUnitTests
                 MediaType = PlexMediaType.None,
                 IsDefault = false,
                 IsValid = true,
+                AvailableFreeSpace = null,
+                TotalSize = null,
             },
         };
 
@@ -65,6 +67,8 @@ public class CreateFolderPathEndpointRequestUnitTests
                 MediaType = PlexMediaType.Movie,
                 IsDefault = false,
                 IsValid = true,
+                AvailableFreeSpace = null,
+                TotalSize = null,
             },
         };
 

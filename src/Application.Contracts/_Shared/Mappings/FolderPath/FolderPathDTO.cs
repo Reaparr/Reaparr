@@ -15,4 +15,8 @@ public record FolderPathDTO
     public required bool IsValid { get; set; }
 
     public required bool IsDefault { get; set; }
+
+    public long? AvailableFreeSpace { get; init; }
+
+    public long? TotalSize { get; init; }
 }

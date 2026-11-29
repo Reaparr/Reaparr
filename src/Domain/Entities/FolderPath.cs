@@ -68,6 +68,14 @@ public class FolderPath : BaseEntity
     /// </summary>
     public bool HasSameRole(FolderPath other) => FolderType == other.FolderType && MediaType == other.MediaType;
 
+    /// <summary>Gets the available free space on this path's filesystem, in bytes. This value is calculated for API responses and is not persisted.</summary>
+    [NotMapped]
+    public long AvailableFreeSpace { get; set; }
+
+    /// <summary>Gets the total capacity of this path's filesystem, in bytes. This value is calculated for API responses and is not persisted.</summary>
+    [NotMapped]
+    public long TotalSize { get; set; }
+
     #endregion
 
     #region Equality
