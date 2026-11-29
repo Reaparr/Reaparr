@@ -33,12 +33,19 @@ public class CreateFolderPathEndpoint : Endpoint<CreateFolderPathEndpointRequest
 {
     private readonly ILogger _log;
     private readonly IReaparrDbContext _dbContext;
+    private readonly ICommandExecutor _commandExecutor;
     private readonly ITelemetry _telemetry;
 
-    public CreateFolderPathEndpoint(ILogger log, IReaparrDbContext dbContext, ITelemetry telemetry)
+    public CreateFolderPathEndpoint(
+        ILogger log,
+        IReaparrDbContext dbContext,
+        ICommandExecutor commandExecutor,
+        ITelemetry telemetry
+    )
     {
         _log = log.ForContext<CreateFolderPathEndpoint>();
         _dbContext = dbContext;
+        _commandExecutor = commandExecutor;
         _telemetry = telemetry;
     }
 
@@ -62,6 +69,18 @@ public class CreateFolderPathEndpoint : Endpoint<CreateFolderPathEndpointRequest
 
         _telemetry.FolderPathChanged(folderPath, TelemetryAction.Create);
 
-        await Send.FluentResult(Result.Ok(folderPath), x => x.ToDTO(), ct);
+        var folderPathResults = await _commandExecutor.Send(
+            new EnrichFolderPathDirectoryStatsCommand { FolderPaths = [folderPath] },
+            ct
+        );
+
+        if (folderPathResults.IsCancelledOrFailed)
+        {
+            await Send.FluentResult(folderPathResults.LogIfFailed(), ct);
+            return;
+        }
+
+        var enrichedFolderPath = folderPathResults.Value.Single();
+        await Send.FluentResult(Result.Ok(enrichedFolderPath), x => x.ToDTO(), ct);
     }
 }

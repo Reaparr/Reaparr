@@ -33,12 +33,19 @@ public class UpdateFolderPathEndpoint : Endpoint<UpdateFolderPathEndpointRequest
 {
     private readonly ILogger _log;
     private readonly IReaparrDbContext _dbContext;
+    private readonly ICommandExecutor _commandExecutor;
     private readonly ITelemetry _telemetry;
 
-    public UpdateFolderPathEndpoint(ILogger log, IReaparrDbContext dbContext, ITelemetry telemetry)
+    public UpdateFolderPathEndpoint(
+        ILogger log,
+        IReaparrDbContext dbContext,
+        ICommandExecutor commandExecutor,
+        ITelemetry telemetry
+    )
     {
         _log = log.ForContext<UpdateFolderPathEndpoint>();
         _dbContext = dbContext;
+        _commandExecutor = commandExecutor;
         _telemetry = telemetry;
     }
 
@@ -87,7 +94,20 @@ public class UpdateFolderPathEndpoint : Endpoint<UpdateFolderPathEndpointRequest
         {
             _telemetry.FolderPathChanged(folderPathDb, TelemetryAction.Update);
         }
-        await Send.FluentResult(Result.Ok(folderPathDb), path => path.ToDTO(), ct);
+
+        var folderPathResults = await _commandExecutor.Send(
+            new EnrichFolderPathDirectoryStatsCommand { FolderPaths = [folderPathDb] },
+            ct
+        );
+
+        if (folderPathResults.IsCancelledOrFailed)
+        {
+            await Send.FluentResult(folderPathResults.LogIfFailed(), ct);
+            return;
+        }
+
+        var enrichedFolderPath = folderPathResults.Value.Single();
+        await Send.FluentResult(Result.Ok(enrichedFolderPath), x => x.ToDTO(), ct);
     }
 
     private async Task<bool> CanChangeRoleAsync(FolderPath folderPath)

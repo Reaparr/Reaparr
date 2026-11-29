@@ -18,6 +18,27 @@ public class UpdateFolderPathEndpointUnitTests
         }
         var before = await db.FolderPaths.SingleAsync(x => x.Id == folderId, CancellationToken);
         var request = Request(folderId, before.FolderType, before.MediaType);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<EnrichFolderPathDirectoryStatsCommand>(command =>
+                        command.FolderPaths.Count == 1
+                        && command.FolderPaths[0].Id == folderId
+                        && command.FolderPaths[0].DisplayName == "Changed name"
+                        && command.FolderPaths[0].DirectoryPath == "/tmp/folder-role-new"
+                    ),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ReturnsAsync(
+                (EnrichFolderPathDirectoryStatsCommand command, CancellationToken _) =>
+                {
+                    command.FolderPaths[0].AvailableFreeSpace = 123;
+                    command.FolderPaths[0].TotalSize = 456;
+                    return Result.Ok(command.FolderPaths);
+                }
+            )
+            .Verifiable(Times.Once());
         Mock.Mock<ITelemetry>()
             .Setup(x =>
                 x.FolderPathChanged(
@@ -47,6 +68,7 @@ public class UpdateFolderPathEndpointUnitTests
         (value.Id, value.DisplayName, value.Directory, value.FolderType, value.MediaType).ShouldBe(
             (folderId, "Changed name", "/tmp/folder-role-new", before.FolderType, before.MediaType)
         );
+        (value.AvailableFreeSpace, value.TotalSize).ShouldBe((123L, 456L));
         (after.Id, after.DisplayName, after.DirectoryPath, after.FolderType, after.MediaType).ShouldBe(
             (folderId, "Changed name", "/tmp/folder-role-new", before.FolderType, before.MediaType)
         );
@@ -54,6 +76,7 @@ public class UpdateFolderPathEndpointUnitTests
         if (folderId == 2)
             resolvedDefault.DirectoryPath.ShouldBe("/tmp/folder-role-new");
         Mock.Mock<ITelemetry>().Verify();
+        Mock.Mock<ICommandExecutor>().Verify();
     }
 
     [Test]
@@ -78,6 +101,11 @@ public class UpdateFolderPathEndpointUnitTests
         (after.Id, after.DisplayName, after.DirectoryPath, after.FolderType, after.MediaType).ShouldBe(
             (before.Id, before.DisplayName, before.DirectoryPath, before.FolderType, before.MediaType)
         );
+        Mock.Mock<ICommandExecutor>()
+            .Verify(
+                x => x.Send(It.IsAny<EnrichFolderPathDirectoryStatsCommand>(), It.IsAny<CancellationToken>()),
+                Times.Never
+            );
     }
 
     [Test]

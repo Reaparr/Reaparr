@@ -39,6 +39,28 @@ public class CreateFolderPathEndpointUnitTests
                 )
             )
             .Verifiable(Times.Once());
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<EnrichFolderPathDirectoryStatsCommand>(command =>
+                        command.FolderPaths.Count == 1
+                        && command.FolderPaths[0].FolderType == FolderType.MovieFolder
+                        && command.FolderPaths[0].MediaType == PlexMediaType.Movie
+                        && command.FolderPaths[0].DisplayName == "Created folder"
+                        && command.FolderPaths[0].DirectoryPath == "/tmp/created-folder"
+                    ),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ReturnsAsync(
+                (EnrichFolderPathDirectoryStatsCommand command, CancellationToken _) =>
+                {
+                    command.FolderPaths[0].AvailableFreeSpace = 321;
+                    command.FolderPaths[0].TotalSize = 654;
+                    return Result.Ok(command.FolderPaths);
+                }
+            )
+            .Verifiable(Times.Once());
         var request = new CreateFolderPathEndpointRequest
         {
             FolderPathDto = new FolderPathDTO
@@ -87,8 +109,60 @@ public class CreateFolderPathEndpointUnitTests
                 created.IsValid
             )
         );
+        (value.AvailableFreeSpace, value.TotalSize).ShouldBe((321L, 654L));
         var folderCommand = commands.Where(sql => sql.Contains("\"FolderPaths\"")).ShouldHaveSingleItem();
         folderCommand.ShouldContain("INSERT INTO");
         Mock.Mock<ITelemetry>().Verify();
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldReturnCapacityFailure_WhenCreatedFolderCannotBeEnriched()
+    {
+        // Arrange
+        await SetupDatabase(44213);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<EnrichFolderPathDirectoryStatsCommand>(command =>
+                        command.FolderPaths.Count == 1
+                        && command.FolderPaths[0].FolderType == FolderType.MovieFolder
+                        && command.FolderPaths[0].MediaType == PlexMediaType.Movie
+                        && command.FolderPaths[0].DisplayName == "Created folder"
+                        && command.FolderPaths[0].DirectoryPath == "/tmp/created-folder"
+                    ),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ReturnsAsync(Result.Fail<List<FolderPath>>("Capacity lookup failed"))
+            .Verifiable(Times.Once());
+        var request = new CreateFolderPathEndpointRequest
+        {
+            FolderPathDto = new FolderPathDTO
+            {
+                Id = 0,
+                FolderType = FolderType.MovieFolder,
+                MediaType = PlexMediaType.Movie,
+                DisplayName = "Created folder",
+                Directory = "/tmp/created-folder",
+                IsValid = true,
+                IsDefault = false,
+            },
+        };
+
+        // Act
+        var outcome = await TestEndpointHandleAsync(request);
+        var persistedFolder = await IDbContext.FolderPaths.SingleAsync(
+            x => x.DisplayName == "Created folder",
+            CancellationToken
+        );
+
+        // Assert
+        outcome.IsValid.ShouldBeTrue();
+        outcome.StatusCode.ShouldBe(StatusCodes.Status500InternalServerError);
+        persistedFolder.DirectoryPath.ShouldBe("/tmp/created-folder");
+        Mock.Mock<ITelemetry>()
+            .Verify(x => x.FolderPathChanged(It.IsAny<FolderPath>(), TelemetryAction.Create), Times.Once());
+        Mock.Mock<ICommandExecutor>().Verify();
     }
 }
