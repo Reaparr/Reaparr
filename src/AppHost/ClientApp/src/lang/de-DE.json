@@ -304,6 +304,7 @@
         "folder-paths-overview": {
             "edit-path": "Ordnerpfad bearbeiten: {displayName}",
             "add-path": "{header} hinzufügen",
+            "capacity": "{available} frei von {total} ({percentage}%)",
             "main": {
                 "header": "Ordnerpfade"
             },

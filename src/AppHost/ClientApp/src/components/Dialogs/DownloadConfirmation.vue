@@ -209,6 +209,8 @@ const customDirectory = ref<FolderPathDTO>({
 	folderType: FolderType.Unknown,
 	isValid: true,
 	isDefault: false,
+	availableFreeSpace: null,
+	totalSize: null,
 });
 const selectedFolderPath = ref<FolderPathDTO>(get(customDirectory));
 

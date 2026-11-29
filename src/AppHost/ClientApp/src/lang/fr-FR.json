@@ -304,6 +304,7 @@
         "folder-paths-overview": {
             "edit-path": "Modifier le chemin du dossier : {displayName}",
             "add-path": "Ajouter {header}",
+            "capacity": "{available} libres sur {total} ({percentage}%)",
             "main": {
                 "header": "Chemins de dossiers"
             },

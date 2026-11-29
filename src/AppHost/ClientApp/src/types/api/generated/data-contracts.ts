@@ -28,7 +28,6 @@ export interface AppUpdateDownloadProgressDTO {
   /** @format int32 */
   percentage: number;
 }
-
 export interface AppUserLoginEndpointRequest {
   /**
    * @minLength 1
@@ -654,6 +653,10 @@ export interface FolderPathDTO {
   isDefault: boolean;
   isValid: boolean;
   mediaType: PlexMediaType;
+  /** @format int64 */
+  availableFreeSpace?: number | null;
+  /** @format int64 */
+  totalSize?: number | null;
 }
 
 export enum FolderType {
@@ -667,9 +670,7 @@ export enum FolderType {
   GamesVideosFolder = "GamesVideosFolder",
   Unknown = "Unknown",
 }
-
 export interface GeneralSettingsDTO {
-  /** @format int32 */
   activeAccountId: number;
   disableAnimatedBackground: boolean;
   firstTimeSetup: boolean;

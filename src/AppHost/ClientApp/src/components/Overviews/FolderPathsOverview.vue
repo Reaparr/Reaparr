@@ -51,6 +51,7 @@
 						class="folder-path-directory">
 						<q-input
 							:model-value="folderPath.directory"
+							bottom-slots
 							class="folder-path-input"
 							:data-cy="`${getFolderPathCyPrefix(folderPath)}-input`"
 							readonly>
@@ -61,6 +62,17 @@
 								:disabled="folderPathStore.isFolderPathSaving(folderPath.id)"
 								:aria-label="$t('components.folder-paths-overview.edit-path', { displayName: folderPath.displayName })"
 								@click="dialogStore.openDirectoryBrowserDialog(folderPath)" />
+							<template #hint>
+								<span
+									v-if="folderPath.availableFreeSpace != null && folderPath.totalSize != null && folderPath.totalSize > 0"
+									:data-cy="`${getFolderPathCyPrefix(folderPath)}-capacity`">
+									{{ $t('components.folder-paths-overview.capacity', {
+										available: formatBytes(folderPath.availableFreeSpace),
+										total: formatBytes(folderPath.totalSize),
+										percentage: ((folderPath.availableFreeSpace / folderPath.totalSize) * 100).toFixed(2),
+									}) }}
+								</span>
+							</template>
 						</q-input>
 					</QCol>
 					<QCol
@@ -118,6 +130,7 @@
 </template>
 
 <script lang="ts" setup>
+import prettyBytes from 'pretty-bytes';
 import { get, set } from '@vueuse/core';
 import { finalize } from 'rxjs';
 import { type FolderPathDTO, FolderType } from '@dto';
@@ -125,7 +138,7 @@ import type { IFolderPathGroup, IHelp, ResultDTO } from '@interfaces';
 import { DialogType, ValidationLevel } from '@enums';
 import { kebabCase } from 'lodash-es';
 import { showErrorNotification, useI18n } from '#imports';
-import { useDialogStore, useFolderPathStore } from '@store';
+import { useDialogStore, useFolderPathStore, useLocalizationStore } from '@store';
 import { useSubscription } from '@vueuse/rxjs';
 
 let directoryWriteSession = 0;
@@ -145,6 +158,13 @@ const deleteFolderPathError = ref('');
 const { t } = useI18n();
 const dialogStore = useDialogStore();
 const folderPathStore = useFolderPathStore();
+const localizationStore = useLocalizationStore();
+
+function formatBytes(bytes: number): string {
+	return bytes === 0
+		? '0 B'
+		: prettyBytes(bytes, { locale: localizationStore.getLanguageLocale.bcp47Code || 'en-US' });
+}
 
 const folderPathTabs = computed<IFolderPathGroup[]>(() => folderPathStore.getFolderPathsGroups(false, t));
 const activeFolderPathGroup = computed<IFolderPathGroup | undefined>(() =>
@@ -238,6 +258,8 @@ function addFolderPath(folderGroup: IFolderPathGroup): void {
 		mediaType: folderGroup.mediaType,
 		isValid: false,
 		isDefault: false,
+		availableFreeSpace: null,
+		totalSize: null,
 	});
 }
 function deleteFolderPath(folderPath: FolderPathDTO): void {
