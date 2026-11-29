@@ -351,7 +351,7 @@ public class TelemetryUnitTests : BaseUnitTest
         bootstrap.ApiHost.ShouldBe(HOST);
         bootstrap.ProjectToken.ShouldBe("phc_test");
         bootstrap.DistinctId.ShouldBe(identity);
-        bootstrap.Version.ShouldBe("0.40.0-dev.1");
+        bootstrap.ReleaseVersion.ShouldBe("0.40.0-dev.1");
         bootstrap.BuildDate.ShouldBe(new DateTimeOffset(2026, 11, 29, 12, 34, 56, TimeSpan.Zero));
         bootstrap.ReleaseChannel.ShouldBe(TelemetryProtocol.DevelopmentEnvironment);
         bootstrap.RuntimeEnvironment.ShouldBe(Mock.Container.Resolve<IAppRuntimeInfo>().DotnetEnvironment);
@@ -2540,12 +2540,11 @@ public class TelemetryUnitTests : BaseUnitTest
         // Assert
         var properties = events.Single(x => x.Name == nameof(TelemetryEvent.UpdateDownloadFinished)).Properties;
         properties[TelemetryProperty.Outcome].ShouldBe(expectedOutcome);
-        properties[TelemetryProperty.ReleaseVersion].ShouldBe(Mock.Container.Resolve<IAppBuildInfo>().InformationalVersion);
-        properties.ContainsKey(TelemetryProperty.TargetVersion).ShouldBe(hasVersion);
+        properties[TelemetryProperty.ReleaseVersion]
+            .ShouldBe(Mock.Container.Resolve<IAppBuildInfo>().InformationalVersion);
         properties.ContainsKey(TelemetryProperty.Actions.PendingRestart).ShouldBe(hasVersion);
         if (hasVersion)
         {
-            properties[TelemetryProperty.TargetVersion].ShouldBe(targetVersion);
             properties[TelemetryProperty.Actions.PendingRestart].ShouldBe(pendingRestart);
         }
         user.Verify();

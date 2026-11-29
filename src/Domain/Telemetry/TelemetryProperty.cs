@@ -17,7 +17,7 @@ public static partial class TelemetryProperty
     public const string Status = "status";
     public const string Origin = "origin";
     public const string BuildDate = "build_date";
-    public const string ReleaseVersion = "release_version";
+    public const string ReleaseVersion = "$app_version";
     public const string RuntimeMode = "runtime_mode";
     public const string Platform = "platform";
     public const string RuntimeIdentifier = "runtime_identifier";

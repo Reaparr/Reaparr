@@ -127,10 +127,10 @@ export interface BrowserTelemetryBootstrapDTO {
   platform: string;
   projectToken: string;
   releaseChannel: string;
+  releaseVersion: string;
   runtimeEnvironment: string;
   runtimeIdentifier: string;
   runtimeMode: string;
-  version: string;
 }
 
 export interface CheckAllConnectionStatusUpdateDTO {

@@ -13,10 +13,10 @@ public class MockAppBuildInfo : IAppBuildInfo
 
     /// <inheritdoc/>
     public string TelemetryProjectToken { get; set; } = string.Empty;
-    
+
     /// <inheritdoc/>
     public string Version { get; set; } = "0.0.0";
-    
+
     /// <inheritdoc/>
     public string InformationalVersion { get; set; } = "0.0.0";
 
