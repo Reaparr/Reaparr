@@ -92,7 +92,6 @@ public class TelemetryProxyUnitTests : BaseUnitTest
         handler.Request.Headers.GetValues("PostHog-Session-Id").Single().ShouldBe("native-session");
         handler.Request.Headers.UserAgent.ToString().ShouldBe("Reaparr Native PostHog");
         handler.Request.Headers.Authorization!.ToString().ShouldBe("Bearer phc_public");
-        handler.Request.Headers.GetValues("X-Forwarded-For").Single().ShouldBe("192.0.2.15");
         handler.Request.Content!.Headers.ContentType!.MediaType.ShouldBe("application/json");
         handler.Request.Content.Headers.ContentEncoding.Single().ShouldBe("gzip");
         handler.Request.Content.Headers.ContentLength.ShouldBe(requestBytes.LongLength);
@@ -100,7 +99,7 @@ public class TelemetryProxyUnitTests : BaseUnitTest
         handler.Request.Headers.Contains("X-Trusted-Proxy").ShouldBeFalse();
         handler.Request.Headers.Contains(HeaderNames.Baggage).ShouldBeFalse();
         handler.Request.Headers.Contains("traceparent").ShouldBeFalse();
-        handler.Request.Headers.Contains("X-Forwarded-For").ShouldBeTrue();
+        handler.Request.Headers.Contains("X-Forwarded-For").ShouldBeFalse();
         handler.Request.Headers.Contains(HeaderNames.Accept).ShouldBeFalse();
         handler.Request.Headers.Contains(HeaderNames.AcceptEncoding).ShouldBeFalse();
         context.Response.StatusCode.ShouldBe(StatusCodes.Status207MultiStatus);
@@ -423,7 +422,7 @@ public class TelemetryProxyUnitTests : BaseUnitTest
     }
 
     [Test]
-    public async Task ShouldForwardClientIp_WhenTrustedHeaderMiddlewarePrecedesMappedProxy()
+    public async Task ShouldOmitClientIp_EvenWhenTrustedHeaderMiddlewarePrecedesMappedProxy()
     {
         var handler = new RecordingHandler(
             (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent))
@@ -473,7 +472,7 @@ public class TelemetryProxyUnitTests : BaseUnitTest
 
             await pipeline(context);
 
-            handler.Request!.Headers.GetValues("X-Forwarded-For").Single().ShouldBe("198.51.100.42");
+            handler.Request!.Headers.Contains("X-Forwarded-For").ShouldBeFalse();
         }
     }
 
