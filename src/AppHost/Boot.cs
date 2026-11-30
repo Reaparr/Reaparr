@@ -19,9 +19,12 @@ public class Boot : IHostedService
     private readonly IDownloadQueue _downloadQueue;
     private readonly IMoveDownloadFileQueue _moveDownloadFileQueue;
     private readonly ITelemetry _telemetry;
+    private readonly INotificationIntegration _notifications;
     private readonly Lock _stopGate = new();
     private Task? _postStartupTask;
     private Task? _stopTask;
+    private bool _fatalStartupError;
+    private bool _shutdownStarted;
 
     #endregion
 
@@ -39,7 +42,8 @@ public class Boot : IHostedService
         IBackgroundJobsSetup backgroundJobsSetup,
         IDownloadQueue downloadQueue,
         IMoveDownloadFileQueue moveDownloadFileQueue,
-        ITelemetry telemetry
+        ITelemetry telemetry,
+        INotificationIntegration notifications
     )
     {
         _log = log.ForContext<Boot>();
@@ -51,11 +55,12 @@ public class Boot : IHostedService
         _downloadQueue = downloadQueue;
         _moveDownloadFileQueue = moveDownloadFileQueue;
         _telemetry = telemetry;
+        _notifications = notifications;
         appLifetime.ApplicationStarted.Register(() =>
         {
             lock (_stopGate)
             {
-                if (_stopTask is null)
+                if (!_fatalStartupError && !_shutdownStarted)
                     _postStartupTask = OnStartedAsync();
             }
         });
@@ -88,6 +93,9 @@ public class Boot : IHostedService
 
         await _telemetry.InitializeAsync();
 
+        var notificationSetup = await _notifications.SetupAsync(cancellationToken);
+        notificationSetup.LogIfFailed();
+        
         var downloadQueueSetup = _downloadQueue.Setup(_appLifetime.ApplicationStopping);
         downloadQueueSetup.LogIfFailed();
         if (downloadQueueSetup.IsFailed)
@@ -146,34 +154,44 @@ public class Boot : IHostedService
     private async Task StopCoreAsync(CancellationToken cancellationToken)
     {
         _log.Here().Information("Shutting down the container");
+        try
+        {
+            // StopAsync may be called directly, without the host's ApplicationStopping callback.
+            OnStopping();
 
-        // Post-start commands observe ApplicationStopping but can still be unwinding.
-        if (_postStartupTask is not null)
-            await _postStartupTask.WaitAsync(cancellationToken);
+            // Post-start commands observe ApplicationStopping but can still be unwinding.
+            if (_postStartupTask is not null)
+                await _postStartupTask.WaitAsync(cancellationToken);
 
-        await _downloadQueue.WaitForShutdownAsync(cancellationToken);
+            await _downloadQueue.WaitForShutdownAsync(cancellationToken);
 
-        await _scheduler.Standby(cancellationToken);
-        var activeMoveJobs = (await _scheduler.GetLocalExecutingFireInstances(cancellationToken))
-            .Where(x => x.JobKey?.Group == nameof(JobTypes.MoveDownloadFileJob))
-            .ToList();
-        foreach (var firing in activeMoveJobs)
-            await _scheduler.InterruptFireInstance(firing.FireInstanceId, cancellationToken);
+            await _scheduler.Standby(cancellationToken);
+            var activeMoveJobs = (await _scheduler.GetLocalExecutingFireInstances(cancellationToken))
+                .Where(x => x.JobKey?.Group == nameof(JobTypes.MoveDownloadFileJob))
+                .ToList();
+            foreach (var firing in activeMoveJobs)
+                await _scheduler.InterruptFireInstance(firing.FireInstanceId, cancellationToken);
 
-        var moveJobsResult = await _scheduler.WaitForJobsToFinish(
-            activeMoveJobs.Select(x => x.JobKey!).Distinct(),
-            TimeSpan.FromSeconds(30),
-            cancellationToken
-        );
-        if (moveJobsResult.IsFailed)
-            moveJobsResult.LogError();
+            var moveJobsResult = await _scheduler.WaitForJobsToFinish(
+                activeMoveJobs.Select(x => x.JobKey!).Distinct(),
+                TimeSpan.FromSeconds(30),
+                cancellationToken
+            );
+            if (moveJobsResult.IsFailed)
+                moveJobsResult.LogError();
 
-        var autoPauseResult = await _commandExecutor.Send(new AutoPauseActiveDownloadsCommand(), cancellationToken);
-        if (autoPauseResult.IsFailed)
-            autoPauseResult.LogError();
+            var autoPauseResult = await _commandExecutor.Send(new AutoPauseActiveDownloadsCommand(), cancellationToken);
+            if (autoPauseResult.IsFailed)
+                autoPauseResult.LogError();
 
-        var stopResult = await _backgroundJobsSetup.StopAsync(cancellationToken);
-        stopResult.LogIfFailed();
+            var stopResult = await _backgroundJobsSetup.StopAsync(cancellationToken);
+            stopResult.LogIfFailed();
+        }
+        finally
+        {
+            var notificationStop = await _notifications.StopAsync(CancellationToken.None);
+            notificationStop.LogIfFailed();
+        }
     }
 
     #endregion
@@ -183,12 +201,15 @@ public class Boot : IHostedService
     private void TerminateApplication()
     {
         _log.Here().Fatal("An error occurred during the boot process, terminating application");
+        lock (_stopGate)
+            _fatalStartupError = true;
         _appLifetime.StopApplication();
     }
 
     private async Task OnStartedAsync()
     {
         _log.Here().Debug("Boot.OnStarted has been called");
+        _notifications.TrackInstanceReady();
 
         var result = await Result.Try(
             async Task () =>
@@ -229,6 +250,15 @@ public class Boot : IHostedService
 
     private void OnStopping()
     {
+        lock (_stopGate)
+        {
+            if (_shutdownStarted)
+                return;
+
+            _shutdownStarted = true;
+            _notifications.TrackInstanceShutdownStarted(_fatalStartupError);
+        }
+
         _log.Here().Debug("Boot.OnStopping has been called");
 
         // Perform on-stopping activities here

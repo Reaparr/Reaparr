@@ -220,6 +220,7 @@ public static partial class Startup
         }
 
         services.RegisterDefaultHttpClient();
+        services.RegisterNotificationHttpClient();
 
         services.RegisterPlexThumbnailHttpClient();
         services.RegisterGitHubHttpClient(appRuntimeInfo);
