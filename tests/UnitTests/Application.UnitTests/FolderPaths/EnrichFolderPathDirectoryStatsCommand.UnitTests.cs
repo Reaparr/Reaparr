@@ -1,3 +1,5 @@
+using Serilog.Sinks.TestCorrelator;
+
 namespace Reaparr.Application.UnitTests;
 
 public class EnrichFolderPathDirectoryStatsCommandUnitTests : BaseCommandUnitTest<EnrichFolderPathDirectoryStatsCommand>
@@ -113,6 +115,7 @@ public class EnrichFolderPathDirectoryStatsCommandUnitTests : BaseCommandUnitTes
         directory.SetupGet(x => x.FileSystem).Returns(fileSystem.Object).Verifiable(Times.Exactly(2));
         directory.Setup(x => x.GetDirectoryRoot(It.IsAny<string>())).Verifiable(Times.Never());
         SetupDependencies(builder => builder.RegisterInstance(directory.Object).As<IDirectory>());
+        using var logContext = TestCorrelator.CreateContext();
 
         // Act
         var result = await TestHandlerExecuteAsync<List<FolderPath>>(
@@ -125,6 +128,11 @@ public class EnrichFolderPathDirectoryStatsCommandUnitTests : BaseCommandUnitTes
         result.Value.ShouldBeSameAs(folderPaths);
         result.Value.Select(x => (x.AvailableFreeSpace, x.TotalSize)).ShouldBe([(0L, 0L), (50L, 200L)]);
         result.Value.Select(x => x.DirectoryPath).ShouldBe(["/Games", "/mnt/media/shows"]);
+        var diagnostic = TestCorrelator
+            .GetLogEventsFromCurrentContext()
+            .Single(x => x.MessageTemplate.Text == "Unable to read capacity for folder {DirectoryPath}");
+        diagnostic.Properties["DirectoryPath"].ShouldBeOfType<Serilog.Events.ScalarValue>().Value.ShouldBe("/Games");
+        diagnostic.Exception.ShouldBeOfType<IOException>().Message.ShouldBe("Drive unavailable");
         driveInfoFactory.Verify();
         failedDriveInfo.Verify();
         validDriveInfo.Verify();
