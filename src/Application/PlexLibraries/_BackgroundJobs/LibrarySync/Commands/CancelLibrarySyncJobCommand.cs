@@ -152,6 +152,7 @@ public class CancelLibrarySyncJobCommandHandler : ICommandHandler<CancelLibraryS
             wasInterrupted,
             LibrarySyncJobStatus.Cancelled
         );
+
         _log.Here()
             .Information(
                 "Cancelled library sync job for server {ServerId}, library {PlexLibraryId}",

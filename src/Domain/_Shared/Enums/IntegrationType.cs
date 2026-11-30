@@ -8,4 +8,10 @@ public enum IntegrationType
 
     [JsonStringEnumMemberName(nameof(Radarr))]
     Radarr = 1,
+
+    [JsonStringEnumMemberName(nameof(Apprise))]
+    Apprise = 2,
+
+    [JsonStringEnumMemberName(nameof(Webhook))]
+    Webhook = 3,
 }

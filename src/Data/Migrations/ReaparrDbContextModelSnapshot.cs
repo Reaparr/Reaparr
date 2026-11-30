@@ -15,7 +15,7 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261124204207_UpgradeQuartzPersistentStoreSchema";
+    public override string LastMigrationId => "20261129214250_CreateNotificationIntegrationTables";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -825,6 +825,46 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("IDX_QRTZ_T_NFT_ST");
 
                 b.ToTable("QRTZ_TRIGGERS");
+            });
+
+        modelBuilder.Entity("Reaparr.Domain.AppriseIntegration", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT")
+                    .HasColumnOrder(0);
+
+                b.Property<string>("ConfigId")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.PrimitiveCollection<string>("DisabledEvents")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("DisplayName")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("Enabled")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("HeaderName")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("HeaderValue")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Tag")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Url")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.ToTable("IntegrationsApprise");
             });
 
         modelBuilder.Entity("Reaparr.Domain.DownloadTaskBase", b =>
@@ -4840,6 +4880,39 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("StreamLanguages");
+            });
+
+        modelBuilder.Entity("Reaparr.Domain.WebhookIntegration", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT")
+                    .HasColumnOrder(0);
+
+                b.PrimitiveCollection<string>("DisabledEvents")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("DisplayName")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("Enabled")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("HeaderName")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("HeaderValue")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Url")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.ToTable("IntegrationsWebhook");
             });
 
         modelBuilder.Entity("Reaparr.Domain.DownloadTaskFileBase", b =>

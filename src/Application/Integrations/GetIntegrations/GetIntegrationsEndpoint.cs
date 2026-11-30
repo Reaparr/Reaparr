@@ -6,18 +6,12 @@ public record IntegrationSummary
     public required IntegrationType Type { get; init; }
     public required string Name { get; init; }
     public required string BaseUrl { get; init; }
-    public required string Category { get; init; }
-    public required int DownloadFolderId { get; init; }
-    public int? ExternalDownloadClientId { get; init; }
-    public int? ExternalIndexerId { get; init; }
-    public required IntegrationProvisioningState ProvisioningState { get; init; }
-    public TestConnectionStatus LastConnectionTestStatus { get; init; }
-    public int? LastConnectionTestHttpStatusCode { get; init; }
-    public string? LastConnectionTestErrorMessage { get; init; }
-    public DateTime? LastConnectionTestedAt { get; init; }
+    public required bool Enabled { get; init; }
+    public required bool Configured { get; init; }
+    public string? Category { get; init; }
 }
 
-public class GetIntegrationsEndpoint : EndpointWithoutRequest<List<IntegrationSummary>>
+public class GetIntegrationsEndpoint : EndpointWithoutRequest<ResultDTO<List<IntegrationSummary>>>
 {
     private readonly ILogger _log;
     private readonly IReaparrDbContext _dbContext;
@@ -47,15 +41,9 @@ public class GetIntegrationsEndpoint : EndpointWithoutRequest<List<IntegrationSu
                 Type = IntegrationType.Sonarr,
                 Name = x.DisplayName,
                 BaseUrl = x.BaseUrl,
+                Enabled = true,
+                Configured = x.ProvisioningState == IntegrationProvisioningState.Configured,
                 Category = x.Category,
-                DownloadFolderId = x.DownloadFolderId,
-                ExternalDownloadClientId = x.ExternalDownloadClientId,
-                ExternalIndexerId = x.ExternalIndexerId,
-                ProvisioningState = x.ProvisioningState,
-                LastConnectionTestStatus = x.LastConnectionTestStatus,
-                LastConnectionTestHttpStatusCode = x.LastConnectionTestHttpStatusCode,
-                LastConnectionTestErrorMessage = x.LastConnectionTestErrorMessage,
-                LastConnectionTestedAt = x.LastConnectionTestedAt,
             })
             .ToListAsync(ct);
         var radarr = await _dbContext
@@ -65,20 +53,41 @@ public class GetIntegrationsEndpoint : EndpointWithoutRequest<List<IntegrationSu
                 Type = IntegrationType.Radarr,
                 Name = x.DisplayName,
                 BaseUrl = x.BaseUrl,
+                Enabled = true,
+                Configured = x.ProvisioningState == IntegrationProvisioningState.Configured,
                 Category = x.Category,
-                DownloadFolderId = x.DownloadFolderId,
-                ExternalDownloadClientId = x.ExternalDownloadClientId,
-                ExternalIndexerId = x.ExternalIndexerId,
-                ProvisioningState = x.ProvisioningState,
-                LastConnectionTestStatus = x.LastConnectionTestStatus,
-                LastConnectionTestHttpStatusCode = x.LastConnectionTestHttpStatusCode,
-                LastConnectionTestErrorMessage = x.LastConnectionTestErrorMessage,
-                LastConnectionTestedAt = x.LastConnectionTestedAt,
             })
             .ToListAsync(ct);
-
+        var apprise = await _dbContext
+            .AppriseNotificationIntegrations.Select(x => new IntegrationSummary
+            {
+                Id = x.Id,
+                Type = IntegrationType.Apprise,
+                Name = x.DisplayName,
+                BaseUrl = x.Url,
+                Enabled = x.Enabled,
+                Configured = !string.IsNullOrWhiteSpace(x.Url) && !string.IsNullOrWhiteSpace(x.ConfigId),
+            })
+            .ToListAsync(ct);
+        var webhooks = await _dbContext
+            .WebhookNotificationIntegrations.Select(x => new IntegrationSummary
+            {
+                Id = x.Id,
+                Type = IntegrationType.Webhook,
+                Name = x.DisplayName,
+                BaseUrl = x.Url,
+                Enabled = x.Enabled,
+                Configured = !string.IsNullOrWhiteSpace(x.Url),
+            })
+            .ToListAsync(ct);
         HttpContext.Response.Headers.CacheControl = "no-store";
-        var integrations = sonarr.Concat(radarr).OrderBy(x => x.Type).ThenBy(x => x.Name).ToList();
+        var integrations = sonarr
+            .Concat(radarr)
+            .Concat(apprise)
+            .Concat(webhooks)
+            .OrderBy(x => x.Type)
+            .ThenBy(x => x.Name)
+            .ToList();
         await Send.FluentResult(Result.Ok(integrations), ct);
     }
 }

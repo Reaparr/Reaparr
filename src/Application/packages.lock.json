@@ -69,6 +69,12 @@
         "resolved": "4.9.0-preview-20261123-1315",
         "contentHash": "wB7f+ltJjF9v1Sg/ritA0SgvDAa3rycMv0uvJSUqEFTFlJMnJUYO2AGtt1zNUw1n6O2FMln1GlsA1Np75lxdIg=="
       },
+      "RestSharp": {
+        "type": "Direct",
+        "requested": "[114.1.0, )",
+        "resolved": "114.1.0",
+        "contentHash": "QXpO6o0lKmbzBPhLZ1nBiZj9Vdb/3qRTyo0s0Vllm9HRLzpD2X+I9tkhGE4WWno6WyUkRsVP1jnyvDyQ5SakGg=="
+      },
       "Roslynator.Analyzers": {
         "type": "Direct",
         "requested": "[5.0.1, )",

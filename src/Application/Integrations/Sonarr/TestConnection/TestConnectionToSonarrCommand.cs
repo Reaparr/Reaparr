@@ -28,14 +28,17 @@ public class TestConnectionToSonarrCommandHandler
 {
     private readonly IReaparrDbContextFactory _dbContextFactory;
     private readonly ISonarrHttpClientFactory _sonarrHttpClientFactory;
+    private readonly INotificationIntegration _notificationIntegration;
 
     public TestConnectionToSonarrCommandHandler(
         IReaparrDbContextFactory dbContextFactory,
-        ISonarrHttpClientFactory sonarrHttpClientFactory
+        ISonarrHttpClientFactory sonarrHttpClientFactory,
+        INotificationIntegration notificationIntegration
     )
     {
         _dbContextFactory = dbContextFactory;
         _sonarrHttpClientFactory = sonarrHttpClientFactory;
+        _notificationIntegration = notificationIntegration;
     }
 
     public async Task<Result<TestConnectionResult>> ExecuteAsync(
@@ -54,22 +57,59 @@ public class TestConnectionToSonarrCommandHandler
             return ResultExtensions.EntityNotFound(nameof(SonarrIntegration), command.IntegrationId.Value);
 
         var useStoredCredentials = string.IsNullOrWhiteSpace(command.Url) && string.IsNullOrWhiteSpace(command.ApiKey);
+        var testedUrl = integration.BaseUrl;
+        var testedApiKey = integration.SonarrApiKey;
+        var previousStatus = integration.LastConnectionTestStatus;
+        var previousHttpStatusCode = integration.LastConnectionTestHttpStatusCode;
+        var previousErrorMessage = integration.LastConnectionTestErrorMessage;
+        var previousTestedAt = integration.LastConnectionTestedAt;
         var result = useStoredCredentials
-            ? await TestAsync(integration.BaseUrl, integration.SonarrApiKey, ct)
+            ? await TestAsync(testedUrl, testedApiKey, ct)
             : await TestAsync(command.Url, command.ApiKey, ct);
         if (result.IsFailed)
             return result.LogIfFailed();
 
-        if (!useStoredCredentials)
+        if (!useStoredCredentials || ct.IsCancellationRequested)
             return result;
 
-        integration.LastConnectionTestStatus = result.Value.Status;
-        integration.LastConnectionTestHttpStatusCode = result.Value.HttpStatusCode;
-        integration.LastConnectionTestErrorMessage = result.Value.ErrorMessage;
-        integration.LastConnectionTestedAt = result.Value.TestedAt;
-        await dbContext.SaveChangesAsync(ct);
+        var updated = await dbContext
+            .SonarrIntegrations.Where(x =>
+                x.Id == integration.Id
+                && x.BaseUrl == testedUrl
+                && x.SonarrApiKey == testedApiKey
+                && x.LastConnectionTestStatus == previousStatus
+                && x.LastConnectionTestHttpStatusCode == previousHttpStatusCode
+                && x.LastConnectionTestErrorMessage == previousErrorMessage
+                && x.LastConnectionTestedAt == previousTestedAt
+            )
+            .ExecuteUpdateAsync(
+                setters =>
+                    setters
+                        .SetProperty(x => x.LastConnectionTestStatus, result.Value.Status)
+                        .SetProperty(x => x.LastConnectionTestHttpStatusCode, result.Value.HttpStatusCode)
+                        .SetProperty(x => x.LastConnectionTestErrorMessage, result.Value.ErrorMessage)
+                        .SetProperty(x => x.LastConnectionTestedAt, result.Value.TestedAt),
+                ct
+            );
+        if (updated == 0)
+            return result;
+
+        var current = result.Value;
+        if (previousHttpStatusCode.HasValue && IsUnreachable(current.Status, current.HttpStatusCode))
+            await _notificationIntegration.TrackSonarrUnreachableAsync(integration.Id);
+        else if (IsUnreachable(previousStatus, previousHttpStatusCode) && current.HttpStatusCode.HasValue)
+            await _notificationIntegration.TrackSonarrReachableAsync(integration.Id);
+
+        if (previousStatus == TestConnectionStatus.Success && current.HttpStatusCode is 401 or 403)
+            await _notificationIntegration.TrackSonarrCredentialsRejectedAsync(integration.Id);
+        else if (previousHttpStatusCode is 401 or 403 && current.Status == TestConnectionStatus.Success)
+            await _notificationIntegration.TrackSonarrCredentialsRestoredAsync(integration.Id);
+
         return result;
     }
+
+    private static bool IsUnreachable(TestConnectionStatus status, int? httpStatusCode) =>
+        status == TestConnectionStatus.ConnectionFailed && httpStatusCode is null;
 
     private async Task<Result<TestConnectionResult>> TestAsync(string? url, string? apiKey, CancellationToken ct)
     {
