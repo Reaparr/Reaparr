@@ -1,5 +1,3 @@
-using System.IO.Abstractions;
-
 namespace Reaparr.Application.UnitTests;
 
 public class EnrichFolderPathDirectoryStatsCommandUnitTests : BaseCommandUnitTest<EnrichFolderPathDirectoryStatsCommand>
