@@ -798,7 +798,7 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
             )
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Completed, CancellationToken.None))
+            .Setup(x => x.OnFileMovedAsync(key, target.DestinationFilePath, 4))
             .ThrowsAsync(new InvalidOperationException("completion dispatch failed"))
             .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()

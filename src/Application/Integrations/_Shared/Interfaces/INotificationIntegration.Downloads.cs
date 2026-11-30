@@ -43,15 +43,9 @@ public partial interface INotificationIntegration
         long? dataReceived,
         DownloadStatus status
     );
-    Task<bool> TrackDownloadStartedAsync(Guid taskId, DownloadTaskType taskType, string filePath, long? dataTotal);
+    Task<bool> TrackDownloadStartedAsync(Guid taskId, DownloadTaskType taskType);
     Task<bool> TrackDownloadPausedAsync(Guid taskId, DownloadTaskType taskType, DownloadStatus status);
-    Task<bool> TrackDownloadResumedAsync(
-        Guid taskId,
-        DownloadTaskType taskType,
-        DownloadStatus status,
-        string filePath,
-        long? dataReceived
-    );
+    Task<bool> TrackDownloadResumedAsync(Guid taskId, DownloadTaskType taskType, DownloadStatus status);
     Task<bool> TrackDownloadCompletedAsync(
         Guid taskId,
         DownloadTaskType taskType,
@@ -60,14 +54,5 @@ public partial interface INotificationIntegration
         string? filePath,
         long? finalBytes
     );
-    Task<bool> TrackDownloadFailedAsync(
-        Guid taskId,
-        DownloadTaskType taskType,
-        DownloadStatus status,
-        long? dataTotal,
-        long? dataReceived,
-        string? fileName,
-        string? filePath,
-        DownloadNotificationReason reason
-    );
+    Task<bool> TrackDownloadFailedAsync(Guid taskId, DownloadTaskType taskType, DownloadStatus status);
 }

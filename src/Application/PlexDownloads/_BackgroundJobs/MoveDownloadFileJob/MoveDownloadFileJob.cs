@@ -14,7 +14,6 @@ public class MoveDownloadFileJob : IJob
     private readonly IDownloadTaskUpdateDispatcher _downloadTaskUpdateDispatcher;
     private readonly IMoveDownloadFileQueue _moveDownloadFileQueue;
     private readonly ITelemetry _telemetry;
-    private readonly INotificationIntegration _notifications;
 
     public MoveDownloadFileJob(
         ILogger log,
@@ -22,8 +21,7 @@ public class MoveDownloadFileJob : IJob
         IReaparrDbContext dbContext,
         IDownloadTaskUpdateDispatcher downloadTaskUpdateDispatcher,
         IMoveDownloadFileQueue moveDownloadFileQueue,
-        ITelemetry telemetry,
-        INotificationIntegration notifications
+        ITelemetry telemetry
     )
     {
         _log = log.ForContext<MoveDownloadFileJob>();
@@ -32,7 +30,6 @@ public class MoveDownloadFileJob : IJob
         _downloadTaskUpdateDispatcher = downloadTaskUpdateDispatcher;
         _moveDownloadFileQueue = moveDownloadFileQueue;
         _telemetry = telemetry;
-        _notifications = notifications;
     }
 
     public static JobKey GetJobKey(Guid id) => new($"{nameof(MoveDownloadFileJob)}_{id}", nameof(MoveDownloadFileJob));
@@ -181,28 +178,8 @@ public class MoveDownloadFileJob : IJob
 
             if (downloadTask.DownloadStatus is DownloadStatus.MoveFinished)
             {
-                await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-                    downloadTaskKey,
-                    DownloadStatus.Completed,
-                    CancellationToken.None
-                );
-
-                // The status dispatcher logs write failures; a returned Task alone does not confirm completion.
-                if (await _dbContext.GetDownloadStatusAsync(downloadTaskKey) == DownloadStatus.Completed)
-                {
-                    var output = moveResult.Value;
-                    await _notifications.TrackDownloadCompletedAsync(
-                        downloadTaskKey.Id,
-                        downloadTaskKey.Type,
-                        downloadTask.DownloadClientType == PlexDownloadClientType.Direct
-                        && downloadTask.DataReceived > 0
-                            ? downloadTask.DataReceived
-                            : null,
-                        Path.GetFileName(output.FilePath),
-                        output.FilePath,
-                        output.FinalBytes
-                    );
-                }
+                var output = moveResult.Value;
+                await _downloadTaskUpdateDispatcher.OnFileMovedAsync(downloadTaskKey, output.FilePath, output.FinalBytes);
 
                 // Clean up the Download task folders
                 var cleanupResult = await _commandExecutor.Send(

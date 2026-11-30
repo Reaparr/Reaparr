@@ -399,7 +399,8 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
             Mock.Container.Resolve<IDownloadHubService>(),
             Mock.Container.Resolve<ICommandExecutor>(),
             Mock.Container.Resolve<IDownloadTaskScheduler>(),
-            Mock.Container.Resolve<ITelemetry>()
+            Mock.Container.Resolve<ITelemetry>(),
+            Mock.Container.Resolve<INotificationIntegration>()
         );
         sut.OnProgressUpdated(
             key,
@@ -542,7 +543,8 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
             downloadHubService.Object,
             Mock.Mock<ICommandExecutor>().Object,
             Mock.Mock<IDownloadTaskScheduler>().Object,
-            Mock.Mock<ITelemetry>().Object
+            Mock.Mock<ITelemetry>().Object,
+            Mock.Container.Resolve<INotificationIntegration>()
         );
 
         sut.OnProgressUpdated(movieFile.ToKey(), initialProgress);
@@ -694,7 +696,8 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
             Mock.Container.Resolve<IDownloadHubService>(),
             Mock.Container.Resolve<ICommandExecutor>(),
             Mock.Container.Resolve<IDownloadTaskScheduler>(),
-            Mock.Container.Resolve<ITelemetry>()
+            Mock.Container.Resolve<ITelemetry>(),
+            Mock.Container.Resolve<INotificationIntegration>()
         );
         var gates = (SemaphoreSlim[])
             typeof(DownloadTaskUpdateDispatcher)

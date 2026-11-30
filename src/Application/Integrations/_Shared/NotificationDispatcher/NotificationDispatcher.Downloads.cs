@@ -97,41 +97,14 @@ public sealed partial class NotificationDispatcher
             category
         );
 
-    public Task<bool> TrackDownloadStartedAsync(
-        Guid taskId,
-        DownloadTaskType taskType,
-        string filePath,
-        long? dataTotal
-    ) =>
-        PublishDownloadAsync(
-            NotificationEvent.DownloadStarted,
-            taskId,
-            taskType,
-            DownloadStatus.Downloading,
-            Path.GetFileName(filePath),
-            filePath,
-            dataTotal: dataTotal
-        );
+    public Task<bool> TrackDownloadStartedAsync(Guid taskId, DownloadTaskType taskType) =>
+        PublishDownloadAsync(NotificationEvent.DownloadStarted, taskId, taskType, DownloadStatus.Downloading);
 
     public Task<bool> TrackDownloadPausedAsync(Guid taskId, DownloadTaskType taskType, DownloadStatus status) =>
         PublishDownloadAsync(NotificationEvent.DownloadPaused, taskId, taskType, status);
 
-    public Task<bool> TrackDownloadResumedAsync(
-        Guid taskId,
-        DownloadTaskType taskType,
-        DownloadStatus status,
-        string filePath,
-        long? dataReceived
-    ) =>
-        PublishDownloadAsync(
-            NotificationEvent.DownloadResumed,
-            taskId,
-            taskType,
-            status,
-            Path.GetFileName(filePath),
-            filePath,
-            dataReceived: dataReceived
-        );
+    public Task<bool> TrackDownloadResumedAsync(Guid taskId, DownloadTaskType taskType, DownloadStatus status) =>
+        PublishDownloadAsync(NotificationEvent.DownloadResumed, taskId, taskType, status);
 
     public Task<bool> TrackDownloadCompletedAsync(
         Guid taskId,
@@ -152,27 +125,8 @@ public sealed partial class NotificationDispatcher
             finalBytes: finalBytes
         );
 
-    public Task<bool> TrackDownloadFailedAsync(
-        Guid taskId,
-        DownloadTaskType taskType,
-        DownloadStatus status,
-        long? dataTotal,
-        long? dataReceived,
-        string? fileName,
-        string? filePath,
-        DownloadNotificationReason reason
-    ) =>
-        PublishDownloadAsync(
-            NotificationEvent.DownloadFailed,
-            taskId,
-            taskType,
-            status,
-            fileName,
-            filePath,
-            dataTotal,
-            dataReceived,
-            reason: reason
-        );
+    public Task<bool> TrackDownloadFailedAsync(Guid taskId, DownloadTaskType taskType, DownloadStatus status) =>
+        PublishDownloadAsync(NotificationEvent.DownloadFailed, taskId, taskType, status);
 
     private async Task<bool> PublishDownloadAsync(
         NotificationEvent eventType,
@@ -183,8 +137,7 @@ public sealed partial class NotificationDispatcher
         string? filePath = null,
         long? dataTotal = null,
         long? dataReceived = null,
-        long? finalBytes = null,
-        DownloadNotificationReason? reason = null
+        long? finalBytes = null
     )
     {
         var result = await Result.Try(async Task<object?> () =>
@@ -227,12 +180,22 @@ public sealed partial class NotificationDispatcher
             };
             if (task is null || task.PlexServer is null || task.PlexLibrary is null)
                 return null;
-            if (eventType == NotificationEvent.DownloadPaused)
+            if (eventType != NotificationEvent.DownloadCompleted && task.DownloadStatus != status)
+                return null;
+            DownloadNotificationReason? reason = null;
+            if (eventType == NotificationEvent.DownloadFailed)
             {
+                reason = status switch
+                {
+                    DownloadStatus.AuthError => DownloadNotificationReason.Authentication,
+                    DownloadStatus.SourceUnavailable => DownloadNotificationReason.SourceUnavailable,
+                    DownloadStatus.IntegrityError => DownloadNotificationReason.Integrity,
+                    _ => null,
+                };
                 fileName = task.FileName;
-                filePath = status == DownloadStatus.AutoMovePaused ? task.DestinationFilePath : task.DownloadFilePath;
-                dataReceived = task.DataReceived > 0 ? task.DataReceived : null;
             }
+            if (eventType == NotificationEvent.DownloadCompleted && task.DownloadClientType == PlexDownloadClientType.Direct && task.DataReceived > 0)
+                dataReceived ??= task.DataReceived;
             return BuildDownloadData(
                 task.Id,
                 task.PlexServerId,
