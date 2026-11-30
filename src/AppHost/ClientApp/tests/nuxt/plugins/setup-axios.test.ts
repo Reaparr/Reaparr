@@ -208,22 +208,22 @@ describe('setupAxios()', () => {
 		expect(notificationMocks.showErrorNotification).not.toHaveBeenCalled();
 	});
 
-	test.each([
-		{ name: 'network failure with debug mode disabled', debugModeEnabled: false, arrange: () => mock.onGet('/api/Offline').networkError() },
-		{ name: 'network failure with debug mode enabled', debugModeEnabled: true, arrange: () => mock.onGet('/api/Offline').networkError() },
-		{ name: 'timeout with debug mode disabled', debugModeEnabled: false, arrange: () => mock.onGet('/api/Offline').timeout() },
-		{ name: 'timeout with debug mode enabled', debugModeEnabled: true, arrange: () => mock.onGet('/api/Offline').timeout() },
-	])('Should keep connectivity failures silent: $name', async ({ debugModeEnabled, arrange }) => {
-		// Arrange
-		useSettingsStore().debugSettings.debugModeEnabled = debugModeEnabled;
-		const alertStore = useAlertStore();
-		arrange();
+  test.each([
+    { name: 'network failure with debug mode disabled', debugModeEnabled: false, arrange: () => mock.onGet('/api/Offline').networkError() },
+    { name: 'network failure with debug mode enabled', debugModeEnabled: true, arrange: () => mock.onGet('/api/Offline').networkError() },
+    { name: 'timeout with debug mode disabled', debugModeEnabled: false, arrange: () => mock.onGet('/api/Offline').timeout() },
+    { name: 'timeout with debug mode enabled', debugModeEnabled: true, arrange: () => mock.onGet('/api/Offline').timeout() },
+  ])('Should keep connectivity failures silent: $name', async ({ debugModeEnabled, arrange }) => {
+    // Arrange
+    useSettingsStore().debugSettings.debugModeEnabled = debugModeEnabled;
+    const alertStore = useAlertStore();
+    arrange();
 
-		// Act
-		await Axios.get('/api/Offline').catch((error) => error);
+    // Act
+    await Axios.get('/api/Offline').catch((error) => error);
 
-		// Assert
-		expect(notificationMocks.showErrorNotification).not.toHaveBeenCalled();
+    // Assert
+    expect(notificationMocks.showErrorNotification).not.toHaveBeenCalled();
 		expect(alertStore.alerts).toEqual([]);
 	});
 	test('Should classify and suppress network-error popups', async () => {

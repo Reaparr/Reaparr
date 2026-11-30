@@ -22,8 +22,8 @@ const posthogMock = vi.hoisted(() => {
 	const client = {
 		__loaded: true,
 		get_distinct_id: vi.fn<() => string>(),
-		identify: vi.fn<(id: string, properties?: Record<string, unknown>) => void>(),
-		capture: vi.fn(),
+    identify: vi.fn<(id: string, properties?: Record<string, unknown>) => void>(),
+    capture: vi.fn(),
 		captureException: vi.fn(),
 		opt_in_capturing: vi.fn(),
 		opt_out_capturing: vi.fn(),
