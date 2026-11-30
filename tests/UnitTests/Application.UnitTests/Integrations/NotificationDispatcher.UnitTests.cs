@@ -1,0 +1,336 @@
+using System.Net;
+using System.Text.Json;
+using System.Threading.Channels;
+using Microsoft.Extensions.DependencyInjection;
+using Reaparr.Domain;
+using Reaparr.Environment;
+
+namespace Reaparr.Application.UnitTests;
+
+public class NotificationDispatcherUnitTests : BaseUnitTest
+{
+    [Test]
+    public async Task ShouldRouteUpdateOnlyToSubscribedReceiver()
+    {
+        // Arrange
+        await SetupDatabase(68720);
+        var db = IDbContext;
+        db.WebhookNotificationIntegrations.AddRange(
+            new WebhookIntegration
+            {
+                Id = Guid.NewGuid(), DisplayName = "Subscribed", Enabled = true,
+                Url = "https://receiver.test/subscribed", HeaderName = "X-Integration-Secret",
+                HeaderValue = "subscribed", DisabledEvents = [],
+            },
+            new WebhookIntegration
+            {
+                Id = Guid.NewGuid(), DisplayName = "Excluded", Enabled = true,
+                Url = "https://receiver.test/excluded", HeaderName = "X-Integration-Secret",
+                HeaderValue = "excluded", DisabledEvents = [NotificationEvent.ReaparrUpdateAvailable],
+            }
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        using var receiver = new Receiver();
+        using var dispatcher = CreateDispatcher(new DispatchClock(), receiver);
+        await dispatcher.SetupAsync(CancellationToken);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+
+        // Act
+        dispatcher.TrackReaparrUpdateAvailable("1.2.4", []).ShouldBeTrue();
+        dispatcher.TrackInstanceReady().ShouldBeTrue();
+        var first = await receiver.Requests.Reader.ReadAsync(deadline.Token);
+        var second = await receiver.Requests.Reader.ReadAsync(deadline.Token);
+
+        // Assert: the barrier event can reach the excluded lane, but an update cannot precede it there.
+        var receipts = new[] { first, second }.ToDictionary(x => x.Path, x => x.Body);
+        using var update = JsonDocument.Parse(receipts["/subscribed"]);
+        using var barrier = JsonDocument.Parse(receipts["/excluded"]);
+        update.RootElement.GetProperty("eventType").GetString().ShouldBe("reaparr_update.available");
+        barrier.RootElement.GetProperty("eventType").GetString().ShouldBe("instance.ready");
+    }
+
+    [Test]
+    public async Task ShouldSendTheSameEnvelopeToIndependentWebhookAndAppriseDestinations()
+    {
+        // Arrange
+        await SetupDatabase(68701, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        db.WebhookNotificationIntegrations.Add(
+            new WebhookIntegration
+            {
+                Id = Guid.NewGuid(),
+                DisplayName = "Webhook",
+                Enabled = true,
+                Url = "https://receiver.test/automation",
+                HeaderName = "X-Integration-Secret",
+                HeaderValue = "Webhook",
+                DisabledEvents = [],
+            }
+        );
+        db.AppriseNotificationIntegrations.Add(
+            new AppriseIntegration
+            {
+                Id = Guid.NewGuid(),
+                DisplayName = "Apprise",
+                Enabled = true,
+                Url = "https://receiver.test/automation",
+                HeaderName = "X-Integration-Secret",
+                HeaderValue = "Apprise",
+                DisabledEvents = [],
+                ConfigId = "saved",
+                Tag = "movies",
+            }
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        using var receiver = new Receiver();
+        using var dispatcher = CreateDispatcher(new DispatchClock(), receiver);
+        var task = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var taskId = task.Id;
+
+        // Act
+        await dispatcher.SetupAsync(CancellationToken);
+        var admitted = await dispatcher.TrackDownloadCompletedAsync(
+            taskId,
+            task.ToKey().Type,
+            4300L,
+            "écran.mkv",
+            "/movies/écran.mkv",
+            4500L
+        );
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        var first = await receiver.Requests.Reader.ReadAsync(deadline.Token);
+        var second = await receiver.Requests.Reader.ReadAsync(deadline.Token);
+        await dispatcher.StopAsync(CancellationToken);
+
+        // Assert
+        admitted.ShouldBeTrue();
+        var requests = new[] { first, second }.ToDictionary(x => x.Path);
+        var direct = requests["/automation"];
+        var apprise = requests["/automation/notify/saved"];
+        direct.Secret.ShouldBe("Webhook");
+        apprise.Secret.ShouldBe("Apprise");
+        apprise.ContentLength.ShouldBe(System.Text.Encoding.UTF8.GetByteCount(apprise.Body));
+        using var wrapper = JsonDocument.Parse(apprise.Body);
+        wrapper.RootElement.GetProperty("body").GetString().ShouldBe(direct.Body);
+        wrapper.RootElement.GetProperty("type").GetString().ShouldBe("success");
+        wrapper.RootElement.GetProperty("format").GetString().ShouldBe("text");
+        wrapper.RootElement.GetProperty("tag").GetString().ShouldBe("movies");
+        using var json = JsonDocument.Parse(direct.Body);
+        json.RootElement.GetProperty("eventType").GetString().ShouldBe("download.completed");
+        json.RootElement.GetProperty("eventId").GetGuid().ShouldNotBe(Guid.Empty);
+        json.RootElement.GetProperty("schemaVersion").GetInt32().ShouldBe(1);
+        json.RootElement.GetProperty("occurredAt").GetDateTime().ShouldBe(DateTime.UnixEpoch);
+        var instance = json.RootElement.GetProperty("instance");
+        var build = Mock.Container.Resolve<IAppBuildInfo>();
+        var runtime = Mock.Container.Resolve<IAppRuntimeInfo>();
+        instance.GetProperty("instanceRunId").GetGuid().ShouldBe(Guid.Parse(runtime.AppRunId));
+        instance.GetProperty("version").GetString().ShouldBe(build.Version);
+        instance.GetProperty("informationalVersion").GetString().ShouldBe(build.InformationalVersion);
+        instance.GetProperty("runtimeMode").GetString().ShouldBe(build.RuntimeMode);
+        instance.GetProperty("runtimeIdentifier").GetString().ShouldBe(build.RuntimeIdentifier);
+        instance.GetProperty("environment").GetString().ShouldBe(runtime.DotnetEnvironment);
+        var data = json.RootElement.GetProperty("data");
+        data.GetProperty("downloadTaskId").GetGuid().ShouldBe(taskId);
+        data.GetProperty("plexServerId").GetInt32().ShouldBe(task.PlexServerId);
+        data.GetProperty("plexLibraryId").GetInt32().ShouldBe(task.PlexLibraryId);
+        data.GetProperty("filePath").GetString().ShouldBe("/movies/écran.mkv");
+        data.GetProperty("dataReceived").GetInt64().ShouldBe(4300);
+        data.GetProperty("finalBytes").GetInt64().ShouldBe(4500);
+        data.TryGetProperty("torrentCategory", out _).ShouldBeFalse();
+    }
+
+    [Test]
+    public async Task ShouldRejectEventsWhenIngressIsFullOrClosed()
+    {
+        // Arrange
+        using var receiver = new Receiver();
+        using var dispatcher = CreateDispatcher(TimeProvider.System, receiver);
+
+        // Act
+        var admitted = Enumerable.Range(0, 257).Select(_ => dispatcher.TrackInstanceReady()).ToArray();
+        await dispatcher.StopAsync(CancellationToken);
+        var afterShutdown = dispatcher.TrackInstanceReady();
+
+        // Assert
+        admitted.ShouldBe(Enumerable.Repeat(true, 256).Append(false));
+        afterShutdown.ShouldBeFalse();
+    }
+
+    [Test]
+    public async Task ShouldPaceOneDestinationWithoutDelayingAnother_WhenItsPendingQueueOverflows()
+    {
+        // Arrange
+        await SetupDatabase(68702);
+        var slow = Guid.NewGuid();
+        var healthy = Guid.NewGuid();
+        var db = IDbContext;
+        db.WebhookNotificationIntegrations.AddRange(
+            new WebhookIntegration
+            {
+                Id = slow,
+                DisplayName = "slow",
+                Enabled = true,
+                Url = "https://receiver.test/slow",
+                HeaderName = null,
+                HeaderValue = null,
+                DisabledEvents = [NotificationEvent.StorageDestinationMissing],
+            },
+            new WebhookIntegration
+            {
+                Id = healthy,
+                DisplayName = "healthy",
+                Enabled = true,
+                Url = "https://receiver.test/healthy",
+                HeaderName = null,
+                HeaderValue = null,
+                DisabledEvents = [NotificationEvent.StorageDestinationFound],
+            }
+        );
+        var folders = Enumerable
+            .Range(0, 36)
+            .Select(sequence => new FolderPath(FolderType.MovieFolder, $"Folder {sequence}", $"/movies/{sequence}"))
+            .ToArray();
+        db.FolderPaths.AddRange(folders);
+        await db.SaveChangesAsync(CancellationToken);
+        var clock = new DispatchClock();
+        using var receiver = new PacedReceiver(clock, folders[0].Id, folders[34].Id);
+        using var dispatcher = CreateDispatcher(clock, receiver);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(8));
+
+        // Act
+        await dispatcher.SetupAsync(CancellationToken);
+        (await dispatcher.TrackStorageDestinationFoundAsync(folders[0].Id, null, null, null)).ShouldBeTrue();
+        var first = await receiver.Requests.Reader.ReadAsync(deadline.Token);
+        for (var sequence = 1; sequence <= 33; sequence++)
+            (await dispatcher.TrackStorageDestinationFoundAsync(folders[sequence].Id, null, null, null)).ShouldBeTrue();
+        (await dispatcher.TrackStorageDestinationMissingAsync(folders[34].Id)).ShouldBeTrue();
+        var independent = await receiver.Requests.Reader.ReadAsync(deadline.Token);
+        receiver.ReleaseSlow.TrySetResult();
+        List<(string Path, int Sequence, long StartedAt)> remaining = [];
+        for (var i = 0; i < 32; i++)
+        {
+            await clock.AdvanceToNextDelayAsync(deadline.Token);
+            remaining.Add(await receiver.Requests.Reader.ReadAsync(deadline.Token));
+        }
+        await clock.AdvanceToNextDelayAsync(deadline.Token);
+        receiver.ReleaseHealthy.TrySetResult();
+        (await dispatcher.TrackStorageDestinationMissingAsync(folders[35].Id)).ShouldBeTrue();
+
+        // Assert
+        first.ShouldBe(("/slow", folders[0].Id, 0L));
+        independent.ShouldBe(("/healthy", folders[34].Id, 0L));
+        remaining.ShouldBe(
+            Enumerable.Range(1, 32).Select(i => ("/slow", folders[i].Id, (long)i * TimeSpan.TicksPerSecond))
+        );
+        (await receiver.Requests.Reader.ReadAsync(deadline.Token)).ShouldBe(
+            ("/healthy", folders[35].Id, 33L * TimeSpan.TicksPerSecond)
+        );
+    }
+
+    private NotificationDispatcher CreateDispatcher(TimeProvider clock, HttpMessageHandler receiver)
+    {
+        var factory = new Mock<IHttpClientFactory>(MockBehavior.Strict);
+        factory
+            .Setup(x => x.CreateClient(HttpClientModule.NotificationClientName))
+            .Returns(() => new HttpClient(receiver, disposeHandler: false));
+        return new NotificationDispatcher(
+            Mock.Container.Resolve<IReaparrDbContextFactory>(),
+            clock,
+            factory.Object,
+            Mock.Container.Resolve<IAppBuildInfo>(),
+            Mock.Container.Resolve<IAppRuntimeInfo>()
+        );
+    }
+
+    private sealed class PacedReceiver : HttpMessageHandler
+    {
+        private readonly TimeProvider _clock;
+        private readonly int _slowId;
+        private readonly int _healthyId;
+
+        public PacedReceiver(TimeProvider clock, int slowId, int healthyId)
+        {
+            _clock = clock;
+            _slowId = slowId;
+            _healthyId = healthyId;
+        }
+
+        public TaskCompletionSource ReleaseSlow { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseHealthy { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Channel<(string Path, int Sequence, long StartedAt)> Requests { get; } =
+            Channel.CreateUnbounded<(string, int, long)>();
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
+        {
+            using var document = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            var sequence = document.RootElement.GetProperty("data").GetProperty("folderPathId").GetInt32();
+            var path = request.RequestUri!.AbsolutePath;
+            await Requests.Writer.WriteAsync((path, sequence, _clock.GetTimestamp()), cancellationToken);
+            if (sequence == _slowId)
+                await ReleaseSlow.Task.WaitAsync(cancellationToken);
+            if (sequence == _healthyId)
+                await ReleaseHealthy.Task.WaitAsync(cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        }
+    }
+
+    private sealed class DispatchClock : TimeProvider
+    {
+        private readonly Channel<(TimeSpan Delay, TimerCallback Callback, object? State)> _delays =
+            Channel.CreateUnbounded<(TimeSpan, TimerCallback, object?)>();
+        private long _timestamp;
+
+        public DispatchClock() { }
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => Interlocked.Read(ref _timestamp);
+
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            _delays.Writer.TryWrite((dueTime, callback, state));
+            return base.CreateTimer(callback, state, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
+
+        public async Task AdvanceToNextDelayAsync(CancellationToken ct)
+        {
+            var (delay, callback, state) = await _delays.Reader.ReadAsync(ct);
+            Interlocked.Add(ref _timestamp, delay.Ticks);
+            callback(state);
+        }
+    }
+
+    private sealed class Receiver : HttpMessageHandler
+    {
+        public Receiver() { }
+
+        public Channel<(string Path, string Secret, string Body, long? ContentLength)> Requests { get; } =
+            Channel.CreateUnbounded<(string, string, string, long?)>();
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
+        {
+            var contentLength = request.Content!.Headers.ContentLength;
+            await Requests.Writer.WriteAsync(
+                (
+                    request.RequestUri!.AbsolutePath,
+                    request.Headers.GetValues("X-Integration-Secret").Single(),
+                    await request.Content!.ReadAsStringAsync(cancellationToken),
+                    contentLength
+                ),
+                cancellationToken
+            );
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        }
+    }
+}
