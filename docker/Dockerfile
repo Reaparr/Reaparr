@@ -42,7 +42,6 @@ FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0 AS back-end
 ARG VERSION
 ARG INFORMATIONAL_VERSION
 ARG TELEMETRY_HOST
-ARG BUILD_DATE
 ARG TELEMETRY_PROJECT_TOKEN
 ARG TARGETPLATFORM
 
@@ -58,6 +57,7 @@ COPY --parents src/*/*.csproj src/*/packages.lock.json /src/
 
 ## Restore Projects
 RUN dotnet restore "src/AppHost/AppHost.csproj" --locked-mode
+ARG BUILD_DATE
 
 COPY . .
 WORKDIR "/src/src/AppHost"
