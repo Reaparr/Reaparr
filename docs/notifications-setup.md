@@ -6,6 +6,10 @@ New integrations start with all notification types selected. Editing an existing
 
 Notification types cover background execution, outcomes, and externally observed changes. They do not echo manual server/library enable, disable, removal, destination edits, download queue/stop actions, or sync queue/cancellation actions. Download pause/resume events describe automatic control only. Discovery, actual execution start, completion/failure, access, connectivity, credential, inventory, storage, update and lifecycle observations remain available. Retired event selections are omitted when existing integrations are read and removed from saved settings on their next save.
 
+Download notifications describe saved file statuses, not downloader callbacks. `Queued` → `Downloading` reports `download.started`, including work that was requeued. `AutoPaused` → `Downloading` reports `download.resumed`. `Downloading` → `AutoPaused` and `Moving` → `AutoMovePaused` report `download.paused`, including startup recovery. Manual pause statuses and unchanged writes are silent.
+
+`download.failed` reports authentication, source-unavailable, or integrity failures that the download queue will not retry. A `MoveError` status does not distinguish an intermediate retry from exhaustion, so it does not send an external failure notification.
+
 List all integrations at `GET /api/Integration`. Use `/api/Integration/Webhooks` or `/api/Integration/Apprise` to create one, and the transport route with `/{integrationId}` to read, update, or delete it. Send a test using `/{integrationId}/Test`. Available event choices are at `GET /api/Integration/NotificationEvents`.
 
 Notification URLs and header values are stored in plaintext. Restrict access to the database, its backups, and authenticated integration settings.

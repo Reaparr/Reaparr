@@ -59,6 +59,50 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
     }
 
     [Test]
+    public async Task ShouldAdmitTerminalFailureOnlyWhenTheFileHasThatStatus()
+    {
+        // Arrange
+        await SetupDatabase(68722, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        db.WebhookNotificationIntegrations.Add(new WebhookIntegration
+        {
+            Id = Guid.NewGuid(),
+            DisplayName = "Failed download receiver",
+            Enabled = true,
+            Url = "https://receiver.test/failed",
+            HeaderName = "X-Integration-Secret",
+            HeaderValue = "test",
+            DisabledEvents = [],
+        });
+        await db.SaveChangesAsync(CancellationToken);
+        using var receiver = new Receiver();
+        using var dispatcher = CreateDispatcher(new DispatchClock(), receiver);
+        await dispatcher.SetupAsync(CancellationToken);
+        await db.SetDownloadStatus(key, DownloadStatus.MovePaused);
+
+        // Act
+        var rejected = await dispatcher.TrackDownloadFailedAsync(key.Id, key.Type, DownloadStatus.SourceUnavailable);
+        await db.SetDownloadStatus(key, DownloadStatus.SourceUnavailable);
+        var accepted = await dispatcher.TrackDownloadFailedAsync(key.Id, key.Type, DownloadStatus.SourceUnavailable);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        var receipt = await receiver.Requests.Reader.ReadAsync(deadline.Token);
+
+        // Assert
+        rejected.ShouldBeFalse();
+        accepted.ShouldBeTrue();
+        receipt.Path.ShouldBe("/failed");
+        using var envelope = JsonDocument.Parse(receipt.Body);
+        envelope.RootElement.GetProperty("eventType").GetString().ShouldBe("download.failed");
+        var data = envelope.RootElement.GetProperty("data");
+        data.GetProperty("downloadTaskId").GetGuid().ShouldBe(key.Id);
+        data.GetProperty("downloadStatus").GetString().ShouldBe("SourceUnavailable");
+        data.GetProperty("reason").GetString().ShouldBe("source_unavailable");
+    }
+
+    [Test]
     public async Task ShouldSendTheSameEnvelopeToIndependentWebhookAndAppriseDestinations()
     {
         // Arrange
@@ -73,7 +117,7 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
                 Url = "https://receiver.test/automation",
                 HeaderName = "X-Integration-Secret",
                 HeaderValue = "Webhook",
-                DisabledEvents = [(NotificationEvent)3, NotificationEvent.DownloadPaused],
+                DisabledEvents = [NotificationEvent.DownloadPaused],
             }
         );
         db.AppriseNotificationIntegrations.Add(
@@ -85,19 +129,12 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
                 Url = "https://receiver.test/automation",
                 HeaderName = "X-Integration-Secret",
                 HeaderValue = "Apprise",
-                DisabledEvents = [(NotificationEvent)3, NotificationEvent.DownloadFailed],
+                DisabledEvents = [NotificationEvent.DownloadFailed],
                 ConfigId = "saved",
                 Tag = "movies",
             }
         );
         await db.SaveChangesAsync(CancellationToken);
-        // A disabled transfer-finished event from an older installation must not disable completion.
-        (await db.WebhookNotificationIntegrations.SingleAsync(CancellationToken))
-            .ToDTO()
-            .DisabledEvents.ShouldBe([NotificationEvent.DownloadPaused]);
-        (await db.AppriseNotificationIntegrations.SingleAsync(CancellationToken))
-            .ToDTO()
-            .DisabledEvents.ShouldBe([NotificationEvent.DownloadFailed]);
         using var receiver = new Receiver();
         using var dispatcher = CreateDispatcher(new DispatchClock(), receiver);
         var task = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);

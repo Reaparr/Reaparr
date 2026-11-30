@@ -28,6 +28,8 @@ public interface IDownloadTaskUpdateDispatcher
         CancellationToken cancellationToken = default
     );
 
+    Task OnFileMovedAsync(DownloadTaskKey key, string filePath, long finalBytes);
+
     /// <summary>
     /// Persists a terminal progress update immediately, bypassing the buffered progress queue.
     /// </summary>
