@@ -2,7 +2,7 @@
 
 namespace Reaparr.Application;
 
-public sealed record DownloadJobPayload(DownloadTaskKey DownloadTaskKey, bool AutomaticResume = false, bool ManualResume = false);
+public sealed record DownloadJobPayload(DownloadTaskKey DownloadTaskKey);
 
 [DisallowConcurrentExecution]
 public class DownloadJob : IJob
@@ -14,7 +14,6 @@ public class DownloadJob : IJob
     private readonly IEventPublisher _eventPublisher;
     private readonly IIndex<PlexDownloadClientType, IPlexDownloadClient> _plexDownloadClientFactory;
     private readonly ITelemetry _telemetry;
-    private readonly INotificationIntegration _notificationIntegration;
 
     public DownloadJob(
         ILogger log,
@@ -23,8 +22,7 @@ public class DownloadJob : IJob
         IDownloadTaskUpdateDispatcher downloadTaskUpdateDispatcher,
         IEventPublisher eventPublisher,
         IIndex<PlexDownloadClientType, IPlexDownloadClient> plexDownloadClientFactory,
-        ITelemetry telemetry,
-        INotificationIntegration notificationIntegration
+        ITelemetry telemetry
     )
     {
         _log = log.ForContext<DownloadJob>();
@@ -34,7 +32,6 @@ public class DownloadJob : IJob
         _eventPublisher = eventPublisher;
         _plexDownloadClientFactory = plexDownloadClientFactory;
         _telemetry = telemetry;
-        _notificationIntegration = notificationIntegration;
     }
 
     public static JobKey GetJobKey(Guid id) => new($"{nameof(DownloadJob)}_{id}", nameof(DownloadJob));
@@ -84,13 +81,7 @@ public class DownloadJob : IJob
 
             var result = await SetDownloadAndDestination(downloadTask, cancellationToken);
             if (result.IsCancelledOrFailed)
-            {
-                if (!result.IsCancelled && !cancellationToken.IsCancellationRequested
-                    && await _downloadTaskUpdateDispatcher.TryChangeStatusAsync(
-                        downloadTaskKey, downloadTask.DownloadStatus, DownloadStatus.StorageError, result.ToResult(), cancellationToken))
-                    await PublishFailureAsync(downloadTaskKey, DownloadStatus.StorageError, cancellationToken);
                 return result.LogIfFailed().ToResult();
-            }
 
             downloadTask = result.Value;
 
@@ -110,9 +101,12 @@ public class DownloadJob : IJob
 
             if (clientTypeResult.IsFailed)
             {
-                if (await _downloadTaskUpdateDispatcher.TryChangeStatusAsync(
-                    downloadTaskKey, downloadTask.DownloadStatus, DownloadStatus.DownloadClientError, clientTypeResult.ToResult(), cancellationToken))
-                    await PublishFailureAsync(downloadTaskKey, DownloadStatus.DownloadClientError, cancellationToken);
+                await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
+                    downloadTask.ToKey(),
+                    DownloadStatus.DownloadClientError,
+                    clientTypeResult.ToResult(),
+                    cancellationToken
+                );
                 await _eventPublisher.PublishAsync(
                     new SendNotificationResult(clientTypeResult.ToResult()),
                     cancellationToken
@@ -142,11 +136,7 @@ public class DownloadJob : IJob
             }
 
             await using var plexDownloadClient = _plexDownloadClientFactory[clientType];
-            var startResult = payloadResult.Value.AutomaticResume
-                ? await plexDownloadClient.ResumeAutomaticallyAsync(downloadTaskKey, cancellationToken)
-                : payloadResult.Value.ManualResume
-                    ? await plexDownloadClient.ResumeManuallyAsync(downloadTaskKey, cancellationToken)
-                    : await plexDownloadClient.Start(downloadTaskKey, cancellationToken);
+            var startResult = await plexDownloadClient.Start(downloadTask.ToKey(), cancellationToken);
 
             if (startResult.IsCancelled)
             {
@@ -178,12 +168,15 @@ public class DownloadJob : IJob
                     downloadTask.ToKey(),
                     CancellationToken.None
                 );
-                if (!cancellationToken.IsCancellationRequested && persistedStatus != failedStatus
-                    && await _downloadTaskUpdateDispatcher.TryChangeStatusAsync(
-                        downloadTaskKey, persistedStatus, failedStatus, startResult, CancellationToken.None))
-                    await PublishFailureAsync(downloadTaskKey, failedStatus, cancellationToken);
-                else if (persistedStatus == failedStatus && persistedStatus != currentStatus)
-                    await PublishFailureAsync(downloadTaskKey, failedStatus, cancellationToken);
+                if (persistedStatus != failedStatus)
+                {
+                    await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
+                        downloadTask.ToKey(),
+                        failedStatus,
+                        startResult,
+                        CancellationToken.None
+                    );
+                }
 
                 await _eventPublisher.PublishAsync(new SendNotificationResult(startResult), cancellationToken);
             }
@@ -206,39 +199,6 @@ public class DownloadJob : IJob
                 nameof(DownloadJob),
                 nameof(DownloadTaskGeneric),
                 downloadTaskKey
-            );
-    }
-
-    private async Task PublishFailureAsync(DownloadTaskKey key, DownloadStatus expectedStatus, CancellationToken cancellationToken)
-    {
-        if (cancellationToken.IsCancellationRequested)
-            return;
-
-        var file = await _dbContext.GetDownloadTaskFileAsync(key, CancellationToken.None);
-        if (file is null || file.DownloadStatus != expectedStatus)
-            return;
-
-        DownloadNotificationReason? reason = file.DownloadStatus switch
-        {
-            DownloadStatus.AuthError => DownloadNotificationReason.Authentication,
-            DownloadStatus.SourceUnavailable => DownloadNotificationReason.SourceUnavailable,
-            DownloadStatus.ServerUnreachable => DownloadNotificationReason.ServerUnreachable,
-            DownloadStatus.StorageError => DownloadNotificationReason.Storage,
-            DownloadStatus.IntegrityError => DownloadNotificationReason.Integrity,
-            DownloadStatus.DownloadClientError => DownloadNotificationReason.DownloadClient,
-            DownloadStatus.Error => DownloadNotificationReason.Unknown,
-            _ => null,
-        };
-        if (reason is { } confirmed)
-            await _notificationIntegration.TrackDownloadFailedAsync(
-                key.Id,
-                key.Type,
-                file.DownloadStatus,
-                file.DataTotal > 0 ? file.DataTotal : null,
-                file.DataReceived > 0 ? file.DataReceived : null,
-                file.FileName,
-                string.IsNullOrEmpty(file.DownloadFilePath) ? null : file.DownloadFilePath,
-                confirmed
             );
     }
 
