@@ -100,15 +100,25 @@ describe('Downloads page', () => {
 		}).then((data) => {
 			const showTask = data.serverDownloadProgress[0]!.downloads.find((row) => row.mediaType === PlexMediaType.TvShow)!;
 			const task = showTask.children[0]!.children[0]!;
+			showTask.status = DownloadStatus.Downloading;
+			task.status = DownloadStatus.Completed;
 			const libraryId = data.plexLibraries.find((library) => library.type === PlexMediaType.TvShow)!.id;
 			const show = generatePlexMedia({ config: data.config, partialData: { id: 84, type: PlexMediaType.TvShow, plexLibraryId: libraryId, plexServerId: data.plexServers[0]!.id, title: 'Original source show' } });
-			Object.assign(task, { plexLibraryId: libraryId, mediaId: show.id });
+			Object.assign(task, { plexLibraryId: libraryId, mediaId: show.id, title: 'A long episode title that should wrap across the card' });
 			cy.intercept('GET', PlexMediaPaths.getMediaDetailByIdEndpoint(show.id, { type: show.type }), { body: generateResultDTO(show) }).as('sourceShow');
 			cy.intercept({ method: 'GET', pathname: '/api/Download' }, {
 				statusCode: 200,
 				body: generateResultDTO({ downloads: data.serverDownloadProgress, patchSequenceByServer: {} }),
 			});
 			cy.visit(route('/downloads'));
+			for (const row of [showTask, showTask.children[0]!, task]) {
+				cy.getCy(`column-title-${row.id}`).should(($title) => {
+					const card = $title.closest('article')[0]!;
+					expect($title[0]!.getBoundingClientRect().width, 'title uses most of its card').to.be.greaterThan(card.clientWidth * 0.75);
+				});
+			}
+			cy.getCy(`column-status-${showTask.id}`).should('have.text', DownloadStatus.Downloading);
+			cy.getCy(`column-status-${task.id}`).should('have.text', DownloadStatus.Completed);
 			cy.getCy(`column-title-${task.id}`).click();
 			cy.wait('@sourceShow');
 			cy.location('pathname').should('include', `/tvshows/${libraryId}/details/${show.id}`);
