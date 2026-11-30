@@ -182,7 +182,15 @@ internal class DesktopPublishWorkflowUnitTests : BaseUnitTest<DesktopPublishBuil
             .Setup(x =>
                 x.RunCommandAsync(
                     "dotnet",
-                    It.Is<IReadOnlyList<string>>(arguments => arguments.SequenceEqual(publishArguments)),
+                    It.Is<IReadOnlyList<string>>(arguments =>
+                        arguments.Count == publishArguments.Length + 1
+                        && arguments.Take(8).SequenceEqual(publishArguments.Take(8))
+                        && System.Text.RegularExpressions.Regex.IsMatch(
+                            arguments[8],
+                            @"\A-p:ReaparrBuildDate=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z"
+                        )
+                        && arguments[9] == publishArguments[8]
+                    ),
                     null,
                     null
                 )

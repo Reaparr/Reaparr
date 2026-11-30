@@ -299,6 +299,7 @@ internal class DesktopPackageWorkflowUnitTests : BaseUnitTest
             $"dotnet publish \"{paths.AppHostProject}\" --no-restore -p:PublishProfile=Desktop-linux-x64 "
                 + "-p:Version=1.2.3 -p:InformationalVersion=1.2.3-dev.1 "
                 + "-p:ReaparrTelemetryHost=https://telemetry.example.test -p:ReaparrTelemetryProjectToken=[REDACTED] "
+                + "-p:ReaparrBuildDate=<utc-build-date> "
                 + $"\"-p:PublishDir={publish}{fileSystem.Path.DirectorySeparatorChar}\""
         );
         expectedCommands.Add(
@@ -318,7 +319,11 @@ internal class DesktopPackageWorkflowUnitTests : BaseUnitTest
         var events = TestCorrelator.GetLogEventsFromCurrentContext();
         events
             .Where(e => e.MessageTemplate.Text == "> {Command}")
-            .Select(e => e.Properties["Command"].ShouldBeOfType<ScalarValue>().Value)
+            .Select(e => System.Text.RegularExpressions.Regex.Replace(
+                e.Properties["Command"].ShouldBeOfType<ScalarValue>().Value.ShouldBeOfType<string>(),
+                @"(?<=-p:ReaparrBuildDate=)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z(?= )",
+                "<utc-build-date>"
+            ))
             .ShouldBe(expectedCommands);
         events.ShouldContain(e =>
             e.MessageTemplate.Text == "Planned {RuntimeIdentifier} desktop publish to {PublishDirectory}"
