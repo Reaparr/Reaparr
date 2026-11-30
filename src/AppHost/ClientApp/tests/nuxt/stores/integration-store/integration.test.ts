@@ -34,16 +34,10 @@ describe('IntegrationStore', () => {
 		store.items = [{
 			baseUrl: 'http://sonarr',
 			category: 'reaparr-sonarr',
-			downloadFolderId: 1,
-			externalDownloadClientId: null,
-			externalIndexerId: null,
+			configured: false,
+			enabled: true,
 			id: 'id',
-			lastConnectionTestErrorMessage: null,
-			lastConnectionTestHttpStatusCode: null,
-			lastConnectionTestStatus: TestConnectionStatus.Unknown,
-			lastConnectionTestedAt: null,
 			name: 'Sonarr',
-			provisioningState: IntegrationProvisioningState.Unconfigured,
 			type: IntegrationType.Sonarr,
 		}];
 
@@ -60,16 +54,10 @@ describe('IntegrationStore', () => {
 		store.items = [{
 			baseUrl: 'http://sonarr',
 			category: 'reaparr-sonarr',
-			downloadFolderId: 1,
-			externalDownloadClientId: null,
-			externalIndexerId: null,
+			configured: false,
+			enabled: true,
 			id: 'id',
-			lastConnectionTestErrorMessage: null,
-			lastConnectionTestHttpStatusCode: null,
-			lastConnectionTestStatus: TestConnectionStatus.Unknown,
-			lastConnectionTestedAt: null,
 			name: 'Sonarr',
-			provisioningState: IntegrationProvisioningState.Unconfigured,
 			type: IntegrationType.Sonarr,
 		}];
 		store.openAdd(IntegrationType.Sonarr);
@@ -167,16 +155,10 @@ describe('IntegrationStore', () => {
 		store.items = [{
 			baseUrl: 'http://radarr',
 			category: 'radarr',
-			downloadFolderId: 1,
-			externalDownloadClientId: null,
-			externalIndexerId: null,
+			configured: false,
+			enabled: true,
 			id: 'id',
-			lastConnectionTestErrorMessage: null,
-			lastConnectionTestHttpStatusCode: null,
-			lastConnectionTestStatus: TestConnectionStatus.Success,
-			lastConnectionTestedAt: null,
 			name: 'Radarr',
-			provisioningState: IntegrationProvisioningState.Unconfigured,
 			type: IntegrationType.Radarr,
 		}];
 		store.detail = {
@@ -201,9 +183,9 @@ describe('IntegrationStore', () => {
 
 		// Assert
 		expect(testConnection).toHaveBeenCalledWith({ url: 'http://radarr', apiKey: 'key', integrationId: 'id' });
-		expect(store.items[0]!.lastConnectionTestStatus).toBe(TestConnectionStatus.ConnectionFailed);
-		expect(store.items[0]!.lastConnectionTestErrorMessage).toBe('Connection refused');
-		expect(store.items[0]!.lastConnectionTestHttpStatusCode).toBeNull();
+		expect(store.detail?.lastConnectionTestStatus).toBe(TestConnectionStatus.ConnectionFailed);
+		expect(store.detail?.lastConnectionTestErrorMessage).toBe('Connection refused');
+		expect(store.detail?.lastConnectionTestHttpStatusCode).toBeNull();
 		expect(store.isTesting).toBe(false);
 	});
 
@@ -487,16 +469,10 @@ describe('IntegrationStore', () => {
 		store.items = [{
 			baseUrl: 'http://radarr',
 			category: 'radarr',
-			downloadFolderId: 1,
-			externalDownloadClientId: null,
-			externalIndexerId: null,
+			configured: true,
+			enabled: true,
 			id: 'id',
-			lastConnectionTestErrorMessage: null,
-			lastConnectionTestHttpStatusCode: 200,
-			lastConnectionTestStatus: TestConnectionStatus.Success,
-			lastConnectionTestedAt: testResult.testedAt,
 			name: 'Radarr',
-			provisioningState: IntegrationProvisioningState.Configured,
 			type: IntegrationType.Radarr,
 		}];
 		store.detail = {
@@ -536,19 +512,13 @@ describe('IntegrationStore', () => {
 			lastConnectionTestErrorMessage: null,
 			lastConnectionTestedAt: null,
 		};
-		const updatedSummary = {
+		const updatedSummary: IntegrationSummary = {
 			baseUrl: 'http://new-radarr',
 			category: 'radarr',
-			downloadFolderId: 1,
-			externalDownloadClientId: null,
-			externalIndexerId: null,
+			configured: false,
+			enabled: true,
 			id: 'id',
-			lastConnectionTestErrorMessage: null,
-			lastConnectionTestHttpStatusCode: null,
-			lastConnectionTestStatus: TestConnectionStatus.Unknown,
-			lastConnectionTestedAt: null,
 			name: 'Radarr',
-			provisioningState: IntegrationProvisioningState.ChangesPending,
 			type: IntegrationType.Radarr,
 		};
 		const update = vi.spyOn(integrationApi, 'updateRadarrIntegrationEndpoint').mockReturnValue(success(updatedDetail));
@@ -570,7 +540,7 @@ describe('IntegrationStore', () => {
 		expect(refresh).toHaveBeenCalledTimes(1);
 		expect(store.testResult).toBeNull();
 		expect(store.detail?.lastConnectionTestStatus).toBe(TestConnectionStatus.Unknown);
-		expect(store.items[0]?.lastConnectionTestStatus).toBe(TestConnectionStatus.Unknown);
+		expect(store.detail?.lastConnectionTestStatus).toBe(TestConnectionStatus.Unknown);
 	});
 
 	test('Should not reapply a connection test cleared while refresh is pending', async () => {
@@ -585,16 +555,10 @@ describe('IntegrationStore', () => {
 		store.items = [{
 			baseUrl: 'http://radarr',
 			category: 'radarr',
-			downloadFolderId: 1,
-			externalDownloadClientId: null,
-			externalIndexerId: null,
+			configured: true,
+			enabled: true,
 			id: 'id',
-			lastConnectionTestErrorMessage: null,
-			lastConnectionTestHttpStatusCode: 200,
-			lastConnectionTestStatus: TestConnectionStatus.Success,
-			lastConnectionTestedAt: testResult.testedAt,
 			name: 'Radarr',
-			provisioningState: IntegrationProvisioningState.Configured,
 			type: IntegrationType.Radarr,
 		}];
 		store.detail = {
@@ -623,16 +587,10 @@ describe('IntegrationStore', () => {
 			value: [{
 				baseUrl: 'http://radarr',
 				category: 'radarr',
-				downloadFolderId: 1,
-				externalDownloadClientId: null,
-				externalIndexerId: null,
+				configured: true,
+				enabled: true,
 				id: 'id',
-				lastConnectionTestErrorMessage: null,
-				lastConnectionTestHttpStatusCode: null,
-				lastConnectionTestStatus: TestConnectionStatus.Unknown,
-				lastConnectionTestedAt: null,
 				name: 'Radarr',
-				provisioningState: IntegrationProvisioningState.Configured,
 				type: IntegrationType.Radarr,
 			}],
 			errors: [],
@@ -644,7 +602,8 @@ describe('IntegrationStore', () => {
 
 		// Assert
 		expect(refresh).toHaveBeenCalledTimes(1);
-		expect(store.items[0]?.lastConnectionTestStatus).toBe(TestConnectionStatus.Unknown);
+		expect(store.testResult).toBeNull();
+		expect(store.detail?.lastConnectionTestStatus).toBe(TestConnectionStatus.Success);
 	});
 
 	test('Should not report a stale connection test as current after credentials change', async () => {
@@ -686,16 +645,10 @@ describe('IntegrationStore', () => {
 		store.items = [{
 			baseUrl: 'http://radarr',
 			category: 'radarr',
-			downloadFolderId: 1,
-			externalDownloadClientId: null,
-			externalIndexerId: null,
+			configured: false,
+			enabled: true,
 			id: 'id',
-			lastConnectionTestErrorMessage: null,
-			lastConnectionTestHttpStatusCode: null,
-			lastConnectionTestStatus: TestConnectionStatus.Unknown,
-			lastConnectionTestedAt: null,
 			name: 'Radarr',
-			provisioningState: IntegrationProvisioningState.Unconfigured,
 			type: IntegrationType.Radarr,
 		}];
 		store.detail = {
@@ -720,8 +673,8 @@ describe('IntegrationStore', () => {
 
 		// Assert
 		expect(testConnection).toHaveBeenCalledWith({ url: 'http://radarr', apiKey: 'key', integrationId: 'id' });
-		expect(store.items[0]!.lastConnectionTestStatus).toBe(TestConnectionStatus.Success);
-		expect(store.items[0]!.lastConnectionTestedAt).toBe(testResult.testedAt);
+		expect(store.detail?.lastConnectionTestStatus).toBe(TestConnectionStatus.Success);
+		expect(store.detail?.lastConnectionTestedAt).toBe(testResult.testedAt);
 
 		const staleDetail = {
 			...store.detail!,
@@ -730,13 +683,7 @@ describe('IntegrationStore', () => {
 			lastConnectionTestStatus: TestConnectionStatus.Unknown,
 			lastConnectionTestedAt: null,
 		};
-		const staleSummary = {
-			...store.items[0]!,
-			lastConnectionTestErrorMessage: null,
-			lastConnectionTestHttpStatusCode: null,
-			lastConnectionTestStatus: TestConnectionStatus.Unknown,
-			lastConnectionTestedAt: null,
-		};
+		const staleSummary = store.items[0]!;
 		vi.spyOn(integrationApi, 'updateRadarrIntegrationEndpoint').mockReturnValue(success(staleDetail));
 		const refreshResponse = new Subject<ResultDTO<IntegrationSummary[]>>();
 		vi.spyOn(integrationApi, 'getIntegrationsEndpoint').mockReturnValue(refreshResponse.asObservable());
@@ -746,7 +693,7 @@ describe('IntegrationStore', () => {
 		refreshResponse.complete();
 		await save.onComplete();
 
-		expect(store.items[0]!.lastConnectionTestStatus).toBe(TestConnectionStatus.Success);
+		expect(store.detail?.lastConnectionTestStatus).toBe(TestConnectionStatus.Success);
 		expect(store.testResult).toEqual(testResult);
 	});
 

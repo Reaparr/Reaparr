@@ -92,11 +92,8 @@ function makeRecord(provider: Provider, key: 'A' | 'B'): IntegrationRecord {
 			name: detail.name,
 			baseUrl: detail.url,
 			category: detail.category,
-			provisioningState: detail.provisioningState,
-			lastConnectionTestStatus: detail.lastConnectionTestStatus,
-			downloadFolderId: detail.downloadFolderId,
-			externalDownloadClientId: null,
-			externalIndexerId: null,
+			enabled: true,
+			configured: detail.provisioningState === IntegrationProvisioningState.Configured,
 		},
 	};
 }
@@ -149,7 +146,6 @@ function installApi(provider: Provider, workflow: Workflow, options: ApiOptions)
 					name: body.name,
 					baseUrl: body.url,
 					category: body.category,
-					downloadFolderId: body.downloadFolderId,
 				};
 			};
 			workflow.saveTargets.push(record.detail.id);
@@ -173,7 +169,7 @@ function installApi(provider: Provider, workflow: Workflow, options: ApiOptions)
 			workflow.setupTargets.push(record.detail.id);
 			const configuredDetail = { ...record.detail, provisioningState: IntegrationProvisioningState.Configured } as IntegrationDetail;
 			record.detail = configuredDetail;
-			record.summary = { ...record.summary, provisioningState: IntegrationProvisioningState.Configured };
+			record.summary = { ...record.summary, configured: true };
 			request.reply({ statusCode: 200, body: generateResultDTO(configuredDetail) });
 		}).as(`setup${record.key}`);
 	}

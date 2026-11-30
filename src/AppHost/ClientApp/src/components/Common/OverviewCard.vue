@@ -54,7 +54,7 @@
 import type { NamedColor } from 'quasar';
 
 type OverviewCardMode = 'add' | 'edit';
-type OverviewCardIcon = 'plex' | 'radarr' | 'sonarr';
+type OverviewCardIcon = 'plex' | 'radarr' | 'sonarr' | 'apprise' | 'webhook';
 interface OverviewCardChip {
 	value: string | number;
 	color: NamedColor;

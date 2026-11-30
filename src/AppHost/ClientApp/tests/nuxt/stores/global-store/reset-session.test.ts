@@ -4,7 +4,7 @@ import type MockAdapter from 'axios-mock-adapter';
 import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-test-base';
 import { generateLibrarySyncJobQueue, generateResultDTO } from '@mock';
 import { DownloadPaths } from '@api-urls';
-import { DownloadStatus, IntegrationProvisioningState, IntegrationType, NotificationLevel, PhotoItemKind, PlexMediaType, TestConnectionStatus, type DownloadProgressDTO, type ServerDownloadProgressDTO } from '@dto';
+import { DownloadStatus, IntegrationType, NotificationLevel, PhotoItemKind, PlexMediaType, type DownloadProgressDTO, type ServerDownloadProgressDTO } from '@dto';
 import {
 	useAccountStore,
 	useAuthenticationStore,
@@ -155,14 +155,8 @@ describe('GlobalStore.resetSession()', () => {
 			type: IntegrationType.Sonarr,
 			baseUrl: 'http://sonarr',
 			category: 'reaparr-sonarr',
-			downloadFolderId: 1,
-			externalDownloadClientId: null,
-			externalIndexerId: null,
-			lastConnectionTestErrorMessage: null,
-			lastConnectionTestHttpStatusCode: null,
-			lastConnectionTestStatus: TestConnectionStatus.Unknown,
-			lastConnectionTestedAt: null,
-			provisioningState: IntegrationProvisioningState.Unconfigured,
+			configured: false,
+			enabled: true,
 		}];
 		vi.spyOn(signalrStore, 'resetSession').mockRejectedValue(new Error('Hub stop failed'));
 
