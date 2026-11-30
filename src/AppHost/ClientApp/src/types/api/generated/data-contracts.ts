@@ -1833,11 +1833,11 @@ export interface RefreshPlexAccountAccessRapportDTO {
 }
 
 export interface ReleaseNoteDTO {
-  htmlUrl: string;
   isDevRelease: boolean;
   notes: string;
   /** @format date-time */
   releaseDate: string;
+  releaseUrl: string;
   version: string;
 }
 

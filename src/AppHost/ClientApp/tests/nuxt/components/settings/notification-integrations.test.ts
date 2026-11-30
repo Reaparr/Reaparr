@@ -2,7 +2,7 @@ import IntegrationDialog from '@components/Dialogs/Integrations/IntegrationDialo
 import IntegrationOverview from '@components/Views/Settings/Integrations/IntegrationOverview.vue';
 import { mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { of } from 'rxjs';
+import { of, Subject } from 'rxjs';
 import { IntegrationType } from '@dto';
 import { createI18n } from 'vue-i18n';
 import type { SetupContext } from 'vue';
@@ -75,6 +75,28 @@ describe('notification integrations settings', () => {
 		expect(webhooksApi.checkConnection).toHaveBeenCalledWith({ url: 'https://draft.example.test', headerName: 'X-Secret', headerValue: 'draft-secret' });
 		expect(webhooksApi.update).not.toHaveBeenCalled();
 		expect(wrapper.text()).toContain('Webhook accepted the test notification.');
+	});
+
+	it('saves the currently open Webhook when an earlier detail request responds late', async () => {
+		const current = { ...integration, id: 'current', displayName: 'Current Webhook' };
+		const previousResponse = new Subject<{ isSuccess: boolean; value: typeof integration }>();
+		const currentResponse = new Subject<{ isSuccess: boolean; value: typeof integration }>();
+		integrationsApi.getWebhook.mockReturnValueOnce(previousResponse).mockReturnValueOnce(currentResponse);
+		webhooksApi.update.mockReturnValue(of({ isSuccess: true, value: current }));
+		const wrapper = mountSettings();
+		const dialog = wrapper.getComponent(IntegrationDialog).getComponent({ name: 'QCardDialog' });
+
+		dialog.vm.$emit('opened', { id: integration.id, type: IntegrationType.Webhook });
+		dialog.vm.$emit('closed');
+		dialog.vm.$emit('opened', { id: current.id, type: IntegrationType.Webhook });
+		previousResponse.next({ isSuccess: true, value: integration });
+		await wrapper.vm.$nextTick();
+		expect(wrapper.find('[data-cy="notification-display-name"]').exists()).toBe(false);
+
+		currentResponse.next({ isSuccess: true, value: current });
+		await wrapper.vm.$nextTick();
+		await wrapper.get('[data-cy="integration-save"]').trigger('click');
+		expect(webhooksApi.update).toHaveBeenCalledExactlyOnceWith(current.id, expect.objectContaining({ displayName: current.displayName }));
 	});
 
 	it('uses the shared chooser, checks an unsaved Apprise draft and saves its edited selection', async () => {
