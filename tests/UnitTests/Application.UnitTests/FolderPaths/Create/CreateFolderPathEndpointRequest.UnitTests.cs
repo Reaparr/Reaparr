@@ -42,6 +42,19 @@ public class CreateFolderPathEndpointRequestUnitTests
                 TotalSize = null,
             },
         };
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<EnrichFolderPathDirectoryStatsCommand>(command =>
+                        command.FolderPaths.Count == 1 && command.FolderPaths[0].FolderType == FolderType.DownloadFolder
+                    ),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ReturnsAsync(
+                (EnrichFolderPathDirectoryStatsCommand command, CancellationToken _) => Result.Ok(command.FolderPaths)
+            )
+            .Verifiable(Times.Once());
 
         // Act
         var result = await TestEndpointHandleAsync(request);
@@ -50,6 +63,7 @@ public class CreateFolderPathEndpointRequestUnitTests
         result.IsValid.ShouldBeTrue();
         result.Response.ShouldNotBeNull();
         result.Response.IsSuccess.ShouldBeTrue();
+        Mock.Mock<ICommandExecutor>().Verify();
     }
 
     [Test]

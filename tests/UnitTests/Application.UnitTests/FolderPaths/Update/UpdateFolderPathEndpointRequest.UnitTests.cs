@@ -43,6 +43,25 @@ public class UpdateFolderPathEndpointRequestUnitTests
         var db = IDbContext;
         var before = await db.FolderPaths.SingleAsync(x => x.Id == folderId, CancellationToken);
         var control = await db.FolderPaths.SingleAsync(x => x.Id == 7, CancellationToken);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<EnrichFolderPathDirectoryStatsCommand>(command =>
+                        command.FolderPaths.Count == 1
+                        && command.FolderPaths[0].Id == folderId
+                        && command.FolderPaths[0].FolderType == folderType
+                        && command.FolderPaths[0].MediaType == mediaType
+                        && command.FolderPaths[0].DisplayName == "Allowed edit"
+                        && command.FolderPaths[0].DirectoryPath == "/tmp/allowed-folder-edit"
+                    ),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ReturnsAsync(
+                (EnrichFolderPathDirectoryStatsCommand command, CancellationToken _) => Result.Ok(command.FolderPaths)
+            )
+            .Verifiable(Times.Once());
+
         var request = new UpdateFolderPathEndpointRequest
         {
             FolderPathDTO = new FolderPathDTO
@@ -84,6 +103,7 @@ public class UpdateFolderPathEndpointRequestUnitTests
             afterControl.FolderType,
             afterControl.MediaType
         ).ShouldBe((control.Id, control.DisplayName, control.DirectoryPath, control.FolderType, control.MediaType));
+        Mock.Mock<ICommandExecutor>().Verify();
     }
 
     [Test]
