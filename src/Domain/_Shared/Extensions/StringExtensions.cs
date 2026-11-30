@@ -75,9 +75,13 @@ public static partial class StringExtensions
 
     public static bool IsIpAddress(this string ipAddress) => IPAddress.TryParse(ipAddress, out var _);
 
-    public static bool IsValidHttpUrl(this string? url) =>
+    public static Uri? ParseHttpUrl(this string? url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri)
-        && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+        && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+            ? uri
+            : null;
+
+    public static bool IsValidHttpUrl(this string? url) => url.ParseHttpUrl() is not null;
 
     private static string GetProperCapitalization(DirectoryInfo? dirInfo)
     {

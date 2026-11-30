@@ -73,7 +73,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
                 Math.Min(batchSize, totalSize - index),
                 ct
             );
-            if (mediaPageResult.IsFailed)
+            if (mediaPageResult.IsCancelledOrFailed)
                 return mediaPageResult.ToResult().LogIfFailed();
 
             var mediaPage = mediaPageResult.Value;

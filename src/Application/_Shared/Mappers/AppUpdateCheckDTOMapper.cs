@@ -15,6 +15,7 @@ public static class AppUpdateCheckDTOMapper
                     Notes = x.Notes,
                     ReleaseDate = x.ReleaseDate,
                     IsDevRelease = x.IsDevRelease,
+                    ReleaseUrl = x.ReleaseUrl,
                 })
                 .ToList(),
         };

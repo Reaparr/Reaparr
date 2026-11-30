@@ -23,6 +23,10 @@ public sealed class ReaparrDbContext : DbContext, IReaparrDbContext, IReaparrDbC
 
     public DbSet<Notification> Notifications { get; set; }
 
+    public DbSet<WebhookIntegration> WebhookNotificationIntegrations { get; set; }
+
+    public DbSet<AppriseIntegration> AppriseNotificationIntegrations { get; set; }
+
     public DbSet<PlexLibrary> PlexLibraries { get; set; }
     public DbSet<StreamLanguage> StreamLanguages { get; set; }
 

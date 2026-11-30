@@ -12,6 +12,7 @@ public static class ReleaseNoteMapper
             Notes = source.Body ?? string.Empty,
             ReleaseDate = source.PublishedAt ?? DateTime.MinValue,
             IsDevRelease = source.TagName.Contains("-dev."),
+            ReleaseUrl = source.ReleaseUrl,
         };
 
     public static IReadOnlyList<ReleaseNote> ToReleaseNotes(this IReadOnlyList<GitHubReleaseDTO> source) =>

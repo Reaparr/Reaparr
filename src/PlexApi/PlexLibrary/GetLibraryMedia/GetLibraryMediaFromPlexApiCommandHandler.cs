@@ -171,7 +171,6 @@ public class GetLibraryMediaFromPlexApiCommandHandler
 
         if (result.IsFailed && command.MediaType is null)
             await _librarySyncProgressStore.UpdateErrorAsync(plexLibrary.Id, result.ToResult());
-
         return result;
     }
 

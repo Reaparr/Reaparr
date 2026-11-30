@@ -42,4 +42,5 @@ public sealed record ReleaseNoteDTO
     public required DateTime ReleaseDate { get; init; }
 
     public required bool IsDevRelease { get; init; }
+    public required string ReleaseUrl { get; init; } = string.Empty;
 }

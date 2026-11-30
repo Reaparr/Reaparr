@@ -19,6 +19,10 @@ Backend work includes code, tests, configuration, plans, reviews, debugging, and
 
 Do not use this skill for frontend-only work under `src/AppHost/ClientApp/`; use the Reaparr frontend skills instead.
 
+## Long-term code ownership
+
+You are the AI agent responsible for the long-term state of the backend code you touch. A passing check or an accepted patch does not end that responsibility. Leave the next maintainer a coherent contract, readable control flow, and tests that protect observable behavior. Finish the cutover across affected callers and remove obsolete code rather than leaving competing paths or pushing cleanup onto the reviewer.
+
 ## String ordering
 
 - Leave ordinary LINQ sorting and string equality on their established .NET defaults; do not scatter explicit comparers merely to silence culture-sensitive warnings.
@@ -38,6 +42,15 @@ Application endpoints are organized by operation, not grouped into product-level
 - Before creating files, inspect the nearest existing endpoint siblings through native repository tools and match their folder/file organization.
 
 Generic minimal-file or DRY guidance must not override this structure. In Reaparr, the operation is the vertical slice.
+
+## Endpoint contracts and readability
+
+Review the slice from the endpoint file first: the reader should be able to follow the request, validation, operation, and response without opening helpers that merely forward calls or hide the payload.
+
+- Give each operation its own request DTO. Mark inputs required and non-nullable when the operation cannot run without them. Use nullable fields only when absence has a defined meaning. Reuse an established response DTO when the operation returns the same resource representation.
+- Validate request shape and input rules once at the boundary. Keep runtime decisions in the handler: loading a requested resource, checking its current state, and handling dependency failures. Do not turn a complete-input operation into a partial override with a lookup and fallback. A draft check uses the submitted values; an operation on a saved resource takes its ID and uses the stored values.
+- Keep straightforward orchestration and payload construction in the endpoint. Use the library's native API directly: if it accepts a request object and serializes it, pass the object instead of manually serializing it or adding a forwarding wrapper. Explicitly encode a field only when the wire contract requires it, such as JSON carried inside a string field.
+- Prefer small, readable duplication over a shared helper that makes an operation harder to follow. Extract a genuinely shared rule or policy when it must stay consistent across callers, or a domain capability with its own behavior. Do not add a service, interface, handler, or wrapper just to move endpoint code elsewhere.
 
 ## Required Tooling
 
@@ -119,6 +132,15 @@ Prefer Reaparr-specific skills over generic skills when both apply.
 | `tests/BaseTests` | Shared unit/integration test infrastructure, seed data, fake Plex data, mock filesystem/http helpers |
 
 ## Core Backend Patterns
+
+### Cohesive APIs and minimal inputs
+
+- Keep interfaces and implementations organized by domain responsibility. When a single service intentionally spans categories, use matching category-specific partial interface and implementation files; keep shared lifecycle and infrastructure separate. File organization alone does not justify new services, dependencies, or forwarding layers.
+- Give each internal operation its own minimal input contract. Prefer native scalar arguments actually consumed by that operation over shared records, entities, or DTOs carrying unused fields. Keep native identifiers, timestamps, numeric types, nullable values, and enums rather than stringifying them. Use named scalar tuples for necessary structured collections instead of parallel arrays or serialized JSON arguments.
+- Derive fixed values inside the owning implementation. Callers should not supply an operation's predetermined status, event type, severity, reason, or redundant identity fields. Distinct names are justified only when they identify distinct required entities, not as aliases for the same value.
+- Keep calling sites focused on their business operation. The consuming implementation owns enrichment needed solely for its output, including retrieving missing display names from an owning ID. Reuse values already available when they are necessary event-time snapshots, especially before deletion or in nonblocking callbacks. Avoid redundant reads and preserve occurrence-specific facts that cannot be reconstructed later.
+- Await required enrichment before capturing or queueing an event; never block callback threads or introduce detached database tasks to hide asynchronous work. Keep external delivery separate from tracking admission and preserve best-effort failure isolation.
+- After changing a signature, migrate every caller and affected test, then remove obsolete input records, projections, and compatibility overloads. Preserve external payload contracts unless a contract change was explicitly agreed. Necessary internal state and transport types are not prohibited by the preference for minimal caller-facing inputs.
 
 ### Comments
 

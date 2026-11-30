@@ -6,7 +6,7 @@ public sealed record GitHubReleaseDTO
     public string Url { get; init; } = string.Empty;
 
     [JsonPropertyName("html_url")]
-    public string HtmlUrl { get; init; } = string.Empty;
+    public string ReleaseUrl { get; init; } = string.Empty;
 
     [JsonPropertyName("assets_url")]
     public string AssetsUrl { get; init; } = string.Empty;

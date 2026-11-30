@@ -15,6 +15,8 @@ public sealed record ReleaseNote
     /// </summary>
     public required string Notes { get; init; }
 
+    public required string ReleaseUrl { get; init; }
+
     public required DateTime ReleaseDate { get; init; }
 
     public required bool IsDevRelease { get; init; }
