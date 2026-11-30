@@ -13,6 +13,6 @@ public static class AppriseIntegrationDTOMapper
             HeaderName = source.HeaderName,
             ConfigId = source.ConfigId,
             Tag = source.Tag,
-            DisabledEvents = source.DisabledEvents,
+            DisabledEvents = source.DisabledEvents.Where(NotificationEventDefinition.ByEvent.ContainsKey).ToList(),
         };
 }

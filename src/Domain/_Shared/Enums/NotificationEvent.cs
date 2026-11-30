@@ -12,9 +12,6 @@ public enum NotificationEvent
     [JsonStringEnumMemberName("download.resumed")]
     DownloadResumed,
 
-    [JsonStringEnumMemberName("download.finished")]
-    DownloadFinished,
-
     [JsonStringEnumMemberName("download.completed")]
     DownloadCompleted,
 

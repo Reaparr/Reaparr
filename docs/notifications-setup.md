@@ -14,7 +14,7 @@ Notification URLs and header values are stored in plaintext. Restrict access to 
 
 Choose **Webhook** and enter an absolute HTTP(S) receiver URL. An optional secret header can be configured by supplying its name and value. Reaparr sends configured header fields; it does not validate header names, values, or whether both fields are supplied. Use HTTPS and send events only to receivers you trust: notification data may contain absolute file paths.
 
-For n8n, copy the production URL from a Webhook node into Reaparr and subscribe to **Download completed**. Read `body.data.filePath` in the trigger, then map Reaparr’s path to the corresponding path in your automation container. Only `download.completed` identifies a verified final output; `download.finished` means the transfer ended, before the final move.
+For n8n, copy the production URL from a Webhook node into Reaparr and subscribe to **Download completed**. Read `body.data.filePath` in the trigger, then map Reaparr’s path to the corresponding path in your automation container. Reaparr sends this event after the final move, not when the transfer ends.
 
 ## Apprise
 

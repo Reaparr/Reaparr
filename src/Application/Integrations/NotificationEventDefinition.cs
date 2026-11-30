@@ -19,12 +19,6 @@ internal sealed record NotificationEventDefinition(
             [NotificationEvent.DownloadStarted] = new("Downloads", "Download started", Info),
             [NotificationEvent.DownloadPaused] = new("Downloads", "Download automatically paused", Info),
             [NotificationEvent.DownloadResumed] = new("Downloads", "Download automatically resumed", Info),
-            [NotificationEvent.DownloadFinished] = new(
-                "Downloads",
-                "Download transfer finished",
-                Info,
-                IsSuccess: true
-            ),
             [NotificationEvent.DownloadCompleted] = new("Downloads", "Download completed", Info, IsSuccess: true),
             [NotificationEvent.DownloadFailed] = new("Downloads", "Download failed", Error),
             [NotificationEvent.LibrarySyncStarted] = new("Library Sync", "Library sync started", Info),

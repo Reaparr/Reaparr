@@ -11,6 +11,6 @@ public static class WebhookIntegrationDTOMapper
             Url = source.Url,
             HeaderName = source.HeaderName,
             HeaderValue = source.HeaderValue,
-            DisabledEvents = source.DisabledEvents,
+            DisabledEvents = source.DisabledEvents.Where(NotificationEventDefinition.ByEvent.ContainsKey).ToList(),
         };
 }

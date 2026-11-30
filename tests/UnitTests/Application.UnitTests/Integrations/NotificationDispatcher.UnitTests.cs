@@ -73,7 +73,7 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
                 Url = "https://receiver.test/automation",
                 HeaderName = "X-Integration-Secret",
                 HeaderValue = "Webhook",
-                DisabledEvents = [],
+                DisabledEvents = [(NotificationEvent)3, NotificationEvent.DownloadPaused],
             }
         );
         db.AppriseNotificationIntegrations.Add(
@@ -85,12 +85,19 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
                 Url = "https://receiver.test/automation",
                 HeaderName = "X-Integration-Secret",
                 HeaderValue = "Apprise",
-                DisabledEvents = [],
+                DisabledEvents = [(NotificationEvent)3, NotificationEvent.DownloadFailed],
                 ConfigId = "saved",
                 Tag = "movies",
             }
         );
         await db.SaveChangesAsync(CancellationToken);
+        // A disabled transfer-finished event from an older installation must not disable completion.
+        (await db.WebhookNotificationIntegrations.SingleAsync(CancellationToken))
+            .ToDTO()
+            .DisabledEvents.ShouldBe([NotificationEvent.DownloadPaused]);
+        (await db.AppriseNotificationIntegrations.SingleAsync(CancellationToken))
+            .ToDTO()
+            .DisabledEvents.ShouldBe([NotificationEvent.DownloadFailed]);
         using var receiver = new Receiver();
         using var dispatcher = CreateDispatcher(new DispatchClock(), receiver);
         var task = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
