@@ -19,9 +19,14 @@ public class RefreshPlexMovieLibraryCommandUnitTests : BaseUnitTest<RefreshPlexM
             .Setup(x => x.UpdateItemAsync(It.IsAny<int>(), It.IsAny<LibraryProgressItem>()))
             .Returns(Task.CompletedTask);
 
+        var report = new CrudMoviesReport { CreatedMovies = 2, DeletedMovies = 1 };
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<SyncPlexMoviesCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok(new CrudMoviesReport()));
+            .ReturnsAsync(Result.Ok(report));
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackLibraryMediaChanged(It.Is<CrudMoviesReport>(actual => actual == report)))
+            .Returns(true)
+            .Verifiable(Times.Once());
 
         Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand(PlexMediaType.Movie))
             .ReturnsAsync(Result.Ok())
@@ -63,10 +68,14 @@ public class RefreshPlexMovieLibraryCommandUnitTests : BaseUnitTest<RefreshPlexM
             .Callback<int, LibraryProgressItem>((_, item) => capturedItems.Add(item))
             .Returns(Task.CompletedTask);
 
+        var report = new CrudMoviesReport();
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<SyncPlexMoviesCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok(new CrudMoviesReport()));
-
+            .ReturnsAsync(Result.Ok(report));
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackLibraryMediaChanged(It.Is<CrudMoviesReport>(actual => actual == report)))
+            .Returns(true)
+            .Verifiable(Times.Once());
         Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand(PlexMediaType.Movie))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
@@ -102,9 +111,14 @@ public class RefreshPlexMovieLibraryCommandUnitTests : BaseUnitTest<RefreshPlexM
             .Setup(x => x.UpdateItemAsync(It.IsAny<int>(), It.IsAny<LibraryProgressItem>()))
             .Returns(Task.CompletedTask);
 
+        var report = new CrudMoviesReport();
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<SyncPlexMoviesCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok(new CrudMoviesReport()));
+            .ReturnsAsync(Result.Ok(report));
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackLibraryMediaChanged(It.Is<CrudMoviesReport>(actual => actual == report)))
+            .Returns(true)
+            .Verifiable(Times.Once());
         Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand(PlexMediaType.Movie))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
@@ -151,9 +165,14 @@ public class RefreshPlexMovieLibraryCommandUnitTests : BaseUnitTest<RefreshPlexM
             .Setup(x => x.UpdateItemAsync(It.IsAny<int>(), It.IsAny<LibraryProgressItem>()))
             .Returns(Task.CompletedTask);
 
+        var report = new CrudMoviesReport();
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<SyncPlexMoviesCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok(new CrudMoviesReport()));
+            .ReturnsAsync(Result.Ok(report));
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackLibraryMediaChanged(It.Is<CrudMoviesReport>(actual => actual == report)))
+            .Returns(true)
+            .Verifiable(Times.Once());
         Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand(PlexMediaType.Movie))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());

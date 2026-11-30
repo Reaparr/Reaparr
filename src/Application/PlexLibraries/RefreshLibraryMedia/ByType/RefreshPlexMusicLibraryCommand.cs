@@ -23,18 +23,21 @@ public class RefreshPlexMusicLibraryCommandHandler
     private readonly ICommandExecutor _commandExecutor;
     private readonly IReaparrDbContext _dbContext;
     private readonly ILibrarySyncProgressStore _librarySyncProgressStore;
+    private readonly INotificationIntegration _notifications;
 
     public RefreshPlexMusicLibraryCommandHandler(
         ILogger log,
         ICommandExecutor commandExecutor,
         IReaparrDbContext dbContext,
-        ILibrarySyncProgressStore librarySyncProgressStore
+        ILibrarySyncProgressStore librarySyncProgressStore,
+        INotificationIntegration notifications
     )
     {
         _log = log.ForContext<RefreshPlexMusicLibraryCommandHandler>();
         _commandExecutor = commandExecutor;
         _dbContext = dbContext;
         _librarySyncProgressStore = librarySyncProgressStore;
+        _notifications = notifications;
     }
 
     public async Task<Result<PlexLibrary>> ExecuteAsync(
@@ -98,6 +101,8 @@ public class RefreshPlexMusicLibraryCommandHandler
 
         if (syncResult.IsCancelledOrFailed)
             return await PublishMusicRefreshFailureAsync(plexLibraryId, syncResult.ToResult());
+
+        _notifications.TrackLibraryMediaChanged(syncResult.Value);
 
         var comparisonResult = await ReconcileMusicComparisonStateAsync(command, syncResult.Value, cancellationToken);
         if (comparisonResult.IsCancelledOrFailed)

@@ -50,7 +50,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
         // Get the total size of the library
         var totalSizeResult = await client.GetLibraryMediaTotalCountAsync(libraryKey, mediaType, ct);
 
-        if (totalSizeResult.IsFailed)
+        if (totalSizeResult.IsCancelledOrFailed)
             return totalSizeResult.ToResult().LogIfFailed();
 
         var totalSize = totalSizeResult.Value;

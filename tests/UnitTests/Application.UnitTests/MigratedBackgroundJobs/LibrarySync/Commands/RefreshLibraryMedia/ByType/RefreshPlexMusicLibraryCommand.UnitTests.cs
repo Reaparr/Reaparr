@@ -452,6 +452,11 @@ public class RefreshPlexMusicLibraryCommandUnitTests : BaseCommandUnitTest<Refre
             )
             .ReturnsAsync(Result.Ok(new LibraryMetadata(library)))
             .Verifiable(Times.Once());
+        var report = new CrudMusicReport();
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackLibraryMediaChanged(It.Is<CrudMusicReport>(actual => actual == report)))
+            .Returns(true)
+            .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
                 x.Send(
@@ -462,7 +467,7 @@ public class RefreshPlexMusicLibraryCommandUnitTests : BaseCommandUnitTest<Refre
             .Callback<ICommand<Result<CrudMusicReport>>, CancellationToken>(
                 (command, _) => captured = ((SyncPlexMusicCommand)command).LibraryMetadata
             )
-            .ReturnsAsync(Result.Ok(new CrudMusicReport()))
+            .ReturnsAsync(Result.Ok(report))
             .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
@@ -537,6 +542,7 @@ public class RefreshPlexMusicLibraryCommandUnitTests : BaseCommandUnitTest<Refre
         albums[1].Tracks.ShouldBeEmpty();
         (albums[0].ChildCount, albums[0].Duration, albums[0].MediaSize).ShouldBe((1, track.Duration, track.MediaSize));
         (artist.ChildCount, artist.Duration, artist.MediaSize).ShouldBe((2, track.Duration, track.MediaSize));
+        Mock.Mock<INotificationIntegration>().Verify();
         Mock.Mock<ILibrarySyncProgressStore>()
             .Verify(x => x.UpdateErrorAsync(It.IsAny<int>(), It.IsAny<Result>()), Times.Never());
         Mock.Mock<ICommandExecutor>().Verify();

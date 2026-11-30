@@ -194,11 +194,63 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
     }
 
     [Test]
+    [Arguments(PlexMediaType.Movie)]
+    [Arguments(PlexMediaType.TvShow)]
+    [Arguments(PlexMediaType.MusicArtist)]
+    [Arguments(PlexMediaType.PhotoAlbum)]
+    [Arguments(PlexMediaType.OtherVideos)]
+    public async Task ShouldSendLibraryMediaReportWithoutEnrichment(PlexMediaType type)
+    {
+        // Arrange
+        await SetupDatabase(68725);
+        var db = IDbContext;
+        db.WebhookNotificationIntegrations.Add(new WebhookIntegration
+        {
+            Id = Guid.NewGuid(), DisplayName = "Media changes", Enabled = true,
+            Url = "https://receiver.test/library-media-changed",
+            HeaderName = "X-Integration-Secret", HeaderValue = "media-changed", DisabledEvents = [],
+        });
+        await db.SaveChangesAsync(CancellationToken);
+        using var receiver = new Receiver();
+        using var dispatcher = CreateDispatcher(new DispatchClock(), receiver);
+        await dispatcher.SetupAsync(CancellationToken);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        var expectedJson = type switch
+        {
+            PlexMediaType.Movie => """{"createdMovies":2,"updatedMovies":3,"deletedMovies":4,"unchangedMovies":0}""",
+            PlexMediaType.TvShow => """{"createdTvShows":2,"updatedTvShows":0,"deletedTvShows":0,"unchangedTvShows":0,"createdSeasons":3,"updatedSeasons":0,"deletedSeasons":0,"unchangedSeasons":0,"createdEpisodes":4,"updatedEpisodes":0,"deletedEpisodes":0,"unchangedEpisodes":0}""",
+            PlexMediaType.MusicArtist => """{"createdArtists":2,"updatedArtists":0,"deletedArtists":0,"unchangedArtists":0,"createdAlbums":3,"updatedAlbums":0,"deletedAlbums":0,"unchangedAlbums":0,"createdTracks":4,"updatedTracks":0,"deletedTracks":0,"unchangedTracks":0,"changedItemCount":9}""",
+            PlexMediaType.PhotoAlbum => """{"createdPhotoAlbums":2,"updatedPhotoAlbums":0,"deletedPhotoAlbums":0,"unchangedPhotoAlbums":0,"createdPhotos":3,"updatedPhotos":0,"deletedPhotos":4,"unchangedPhotos":0,"changedItemCount":9}""",
+            _ => """{"createdOtherVideos":2,"updatedOtherVideos":3,"deletedOtherVideos":4,"unchangedOtherVideos":0,"changedItemCount":9}""",
+        };
+
+        // Act
+        var admitted = type switch
+        {
+            PlexMediaType.Movie => dispatcher.TrackLibraryMediaChanged(new CrudMoviesReport { CreatedMovies = 2, UpdatedMovies = 3, DeletedMovies = 4 }),
+            PlexMediaType.TvShow => dispatcher.TrackLibraryMediaChanged(new BulkInsertTvShowsRapport { CreatedTvShows = 2, CreatedSeasons = 3, CreatedEpisodes = 4 }),
+            PlexMediaType.MusicArtist => dispatcher.TrackLibraryMediaChanged(new CrudMusicReport { CreatedArtists = 2, CreatedAlbums = 3, CreatedTracks = 4 }),
+            PlexMediaType.PhotoAlbum => dispatcher.TrackLibraryMediaChanged(new CrudPhotosReport { CreatedPhotoAlbums = 2, CreatedPhotos = 3, DeletedPhotos = 4 }),
+            _ => dispatcher.TrackLibraryMediaChanged(new CrudOtherVideosReport { CreatedOtherVideos = 2, UpdatedOtherVideos = 3, DeletedOtherVideos = 4 }),
+        };
+        var request = await receiver.Requests.Reader.ReadAsync(deadline.Token);
+
+        // Assert
+        admitted.ShouldBeTrue();
+        request.Path.ShouldBe("/library-media-changed");
+        using var envelope = JsonDocument.Parse(request.Body);
+        envelope.RootElement.GetProperty("eventType").GetString().ShouldBe("library_media.changed");
+        var data = envelope.RootElement.GetProperty("data");
+        data.Deserialize<Dictionary<string, int>>().ShouldBe(JsonSerializer.Deserialize<Dictionary<string, int>>(expectedJson));
+    }
+
+    [Test]
     public async Task ShouldRejectEventsWhenIngressIsFullOrClosed()
     {
         // Arrange
         using var receiver = new Receiver();
-        using var dispatcher = CreateDispatcher(TimeProvider.System, receiver);
+        using var dispatcher = CreateDispatcher(new DispatchClock(), receiver);
 
         // Act
         var admitted = Enumerable.Range(0, 257).Select(_ => dispatcher.TrackInstanceReady()).ToArray();
