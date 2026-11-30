@@ -187,7 +187,9 @@ internal class DesktopPublishWorkflowUnitTests : BaseUnitTest<DesktopPublishBuil
                         && arguments.Take(8).SequenceEqual(publishArguments.Take(8))
                         && System.Text.RegularExpressions.Regex.IsMatch(
                             arguments[8],
-                            @"\A-p:ReaparrBuildDate=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z"
+                            @"\A-p:ReaparrBuildDate=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z",
+                            System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+                            TimeSpan.FromSeconds(1)
                         )
                         && arguments[9] == publishArguments[8]
                     ),
