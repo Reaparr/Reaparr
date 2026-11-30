@@ -26,11 +26,13 @@ public class EnrichFolderPathDirectoryStatsCommandHandler
 {
     private readonly IAppBuildInfo _appBuildInfo;
     private readonly IDirectory _directory;
+    private readonly ILogger _log;
 
-    public EnrichFolderPathDirectoryStatsCommandHandler(IAppBuildInfo appBuildInfo, IDirectory directory)
+    public EnrichFolderPathDirectoryStatsCommandHandler(IAppBuildInfo appBuildInfo, IDirectory directory, ILogger log)
     {
         _appBuildInfo = appBuildInfo;
         _directory = directory;
+        _log = log.ForContext<EnrichFolderPathDirectoryStatsCommandHandler>();
     }
 
     public Task<Result<List<FolderPath>>> ExecuteAsync(
@@ -44,17 +46,25 @@ public class EnrichFolderPathDirectoryStatsCommandHandler
                 ? _directory.GetDirectoryRoot(folderPath.DirectoryPath)
                 : folderPath.DirectoryPath;
 
+            // A missing drive should not prevent returning the folder configuration.
             var capacityResult = Result.Try(() =>
             {
                 var drive = _directory.FileSystem.DriveInfo.New(drivePath);
                 return (drive.AvailableFreeSpace, drive.TotalSize);
             });
-
-            if (capacityResult.IsSuccess)
+            if (capacityResult.IsFailed)
             {
-                folderPath.AvailableFreeSpace = capacityResult.Value.AvailableFreeSpace;
-                folderPath.TotalSize = capacityResult.Value.TotalSize;
+                _log.Here()
+                    .Debug(
+                        capacityResult.Errors.OfType<ExceptionalError>().FirstOrDefault()?.Exception,
+                        "Unable to read capacity for folder {DirectoryPath}",
+                        folderPath.DirectoryPath
+                    );
+                continue;
             }
+
+            folderPath.AvailableFreeSpace = capacityResult.Value.AvailableFreeSpace;
+            folderPath.TotalSize = capacityResult.Value.TotalSize;
         }
 
         return Task.FromResult(Result.Ok(command.FolderPaths));
