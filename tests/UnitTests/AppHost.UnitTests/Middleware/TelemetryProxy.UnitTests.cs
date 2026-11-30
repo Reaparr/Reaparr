@@ -382,6 +382,17 @@ public class TelemetryProxyUnitTests : BaseUnitTest
                 )
             )
             .AddSingleton(telemetry.Object)
+            .AddSingleton<INetworkSettings>(
+                new NetworkSettingsModule
+                {
+                    ReverseProxyUrl = string.Empty,
+                    BasePath = string.Empty,
+                    TrustProxyHeaders = false,
+                    AllowedProxyIps = [],
+                    ForwardedHostHeader = string.Empty,
+                    ForwardedPathHeader = string.Empty,
+                }
+            )
             .BuildServiceProvider();
         await using (services)
         {
