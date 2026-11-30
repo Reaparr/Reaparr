@@ -1,5 +1,75 @@
 Reaparr Changelog
 
+# [0.41.0-dev.9](https://github.com/Reaparr/Reaparr/compare/v0.41.0-dev.8...v0.41.0-dev.9) (2026-11-30)
+
+
+### Bug Fixes
+
+* **WebAPI:** Acknowledge inspections that are already scheduled ([45d79f2](https://github.com/Reaparr/Reaparr/commit/45d79f294f917cbe39b13937015a7fc0cab772c5))
+* **Web-UI:** Advance active access intervals on chart refresh ([ed54ec6](https://github.com/Reaparr/Reaparr/commit/ed54ec6934d14859d7e67f1abf197569868e4b3a))
+* **WebAPI:** Allow Torznab episode searches across seasons ([2d993a7](https://github.com/Reaparr/Reaparr/commit/2d993a7cc1a3b2565f5bdc297a5c41568789afd1))
+* **Web-UI:** Cache thumbnails by requested rendition ([e70757c](https://github.com/Reaparr/Reaparr/commit/e70757ca331795e69f90458f05da47e9098cbd4c))
+* **Web-UI:** Correct download source title template indentation ([6b4eeba](https://github.com/Reaparr/Reaparr/commit/6b4eebad702de5afe171c0576f6dc8d3fa1faed0))
+* **Web-UI:** Disable animated background on mobile ([3c3534b](https://github.com/Reaparr/Reaparr/commit/3c3534b1c2fe5ea0d343e6583142c0a5fb24349d))
+* **Web-UI:** Disable desktop download when no update is available ([21cac04](https://github.com/Reaparr/Reaparr/commit/21cac04a7845cc2917b982636b0848fa7a9f94d0))
+* **WebAPI:** Explain which assignment prevents folder deletion ([b813076](https://github.com/Reaparr/Reaparr/commit/b813076880d9487f4319a3e77efd0b4fa11d8e48))
+* **WebAPI:** Fill missing episodes when queuing an existing show ([b62629b](https://github.com/Reaparr/Reaparr/commit/b62629b92fa5373adeb6132d3fe3b192a190a87e))
+* **Web-UI:** Filter library choices by overlapping access intervals ([2fe1a76](https://github.com/Reaparr/Reaparr/commit/2fe1a76d6e1fb783585fb08237d8df74a1a24ff5))
+* **Web-UI:** Ignore superseded update check responses ([a5c3b3d](https://github.com/Reaparr/Reaparr/commit/a5c3b3d615dd776dfdc8957dc952410ab3cdb124))
+* **Web-UI:** Improve mobile download rows ([dd9a7a4](https://github.com/Reaparr/Reaparr/commit/dd9a7a4330596989a4fa9faa6034ba6f6cf08f80)), closes [#735](https://github.com/Reaparr/Reaparr/issues/735)
+* **Web-UI:** Include visible notification count in the bell label ([48112da](https://github.com/Reaparr/Reaparr/commit/48112da07e84d979a6702bce161d4f4c7b48908e))
+* **WebAPI:** Keep folder paths available when drives are missing ([3f5b8de](https://github.com/Reaparr/Reaparr/commit/3f5b8de0a88e6efc352136ef29c731dd6cd2e24b))
+* **WebAPI:** Log folder capacity lookup failures ([086f43e](https://github.com/Reaparr/Reaparr/commit/086f43edde4740c24b76d671db4044a3805d3856))
+* **Web-UI:** Preserve generic dialog payload typing ([b5a54db](https://github.com/Reaparr/Reaparr/commit/b5a54db545341288371c3cd05c29f832b939544b))
+* **WebAPI:** Preserve selected TV episode downloads ([ae64886](https://github.com/Reaparr/Reaparr/commit/ae648860bdc059b935ba83f1adccff0952fde3d6))
+* **WebAPI:** Preserve TV download placement per selection ([291098b](https://github.com/Reaparr/Reaparr/commit/291098b5f1668f3c297b827285e269f343e2115d))
+* **Web-UI:** Prevent overlapping edits to the same folder ([cb281da](https://github.com/Reaparr/Reaparr/commit/cb281da06e03a875311381d2823ba50cbb55f778))
+* **WebAPI:** Protect frontend inputs during desktop publish ([2d723ea](https://github.com/Reaparr/Reaparr/commit/2d723ea134963cc7fcaef7885b04b6a487cdc871))
+* **Web-UI:** Refresh mounted posters when artwork changes ([44ac771](https://github.com/Reaparr/Reaparr/commit/44ac771913a1f1b708cc6e825f30a321cd651237))
+* **WebAPI:** Register command validators in shared application startup ([587729f](https://github.com/Reaparr/Reaparr/commit/587729f4a04f8e7e87e7811f2e02c6837867dd87))
+* **WebAPI:** Reject missing prebuilt frontend inputs before publishing ([083bd01](https://github.com/Reaparr/Reaparr/commit/083bd0140163e466d5cab16b891db64b32990851))
+* **WebAPI:** Reject unsupported integration batches before queue creation ([ba1c8db](https://github.com/Reaparr/Reaparr/commit/ba1c8db58f2f50e053d841a28a5cdf94e2ab1dbf))
+* **Web-UI:** Release thumbnail object URLs on session reset ([5e655cc](https://github.com/Reaparr/Reaparr/commit/5e655cc19b15c56c954a5b23eab14840b3d68f0e))
+* **Web-UI:** Remove the persisted legacy release version ([4ecc172](https://github.com/Reaparr/Reaparr/commit/4ecc172e163996d8ad6ef53aad1dcf7b3cfb7a53))
+* **Web-UI:** Replay only the current setup readiness state ([69f7a18](https://github.com/Reaparr/Reaparr/commit/69f7a18a11e8eb3d6e01b9725370ec99c6d5a7ae))
+* **WebAPI:** Resolve folder capacity InspectCode warnings ([b993ab6](https://github.com/Reaparr/Reaparr/commit/b993ab68626dea859542cc86543ab12c6c3f2e47))
+* **Web-UI:** Resolve frontend lint failures ([95731a5](https://github.com/Reaparr/Reaparr/commit/95731a52d242a0fb14b9d2ccf765171c76292d0b))
+* **WebAPI:** Resolve the current Plex connection for image requests ([76f89db](https://github.com/Reaparr/Reaparr/commit/76f89db346aa1bd5871057fff2aa40eb7dfae2b8))
+* **Web-UI:** Restore PostHog App version telemetry ([71b9fe1](https://github.com/Reaparr/Reaparr/commit/71b9fe167b182eef43148995c9f7c3d8f0786490))
+* **WebAPI:** Scope header authentication services to each request ([30b8382](https://github.com/Reaparr/Reaparr/commit/30b838266b9851f0e7f38d72747f32e723dd0292))
+* **WebAPI:** Skip empty episode expansion ([33b1ef9](https://github.com/Reaparr/Reaparr/commit/33b1ef9a53f3aed2650b97d61cc463ebf33f01f7))
+* **WebAPI:** Skip empty library sync after server inspection ([7ca4cf9](https://github.com/Reaparr/Reaparr/commit/7ca4cf9989d65f2a87d3f30105f41aa302e07ef3))
+* **Web-UI:** Suppress connectivity error popups ([b850478](https://github.com/Reaparr/Reaparr/commit/b8504783587f71659208013f7fa6259f9f706bf3))
+* **WebAPI:** Use installation egress for PostHog GeoIP ([767ed15](https://github.com/Reaparr/Reaparr/commit/767ed15371e61a1ad80383f1bd0141bfc23a4bb7))
+
+
+### Features
+
+* **WebAPI:** Add build date to application metadata ([055e36c](https://github.com/Reaparr/Reaparr/commit/055e36c2929f9b2b0a8ef08401ba8cf438dbf24e))
+* **Web-UI:** Link download titles to source media ([17678f4](https://github.com/Reaparr/Reaparr/commit/17678f43df5663d62ed1f292107cc94425be0258))
+* **Web-UI:** Show folder path storage capacity ([8ce460e](https://github.com/Reaparr/Reaparr/commit/8ce460ead94c80f4dbdeac653a591d08fd3b1bfa))
+
+
+### Performance Improvements
+
+* **WebAPI:** Aggregate scoped library counters in SQLite ([4e2760a](https://github.com/Reaparr/Reaparr/commit/4e2760acf0113295ef8d2eeca615aaefc55aa159))
+* **WebAPI:** Batch existing artist task lookups ([09c5e6b](https://github.com/Reaparr/Reaparr/commit/09c5e6b9647f0ffb25a5a7edd18742ec9bbead10))
+* **WebAPI:** Batch library title lookups for revoked access ([e08812b](https://github.com/Reaparr/Reaparr/commit/e08812bc1aaf1f3f3325629282b7bc2e3c844cee))
+* **Web-UI:** Cancel abandoned thumbnail transfers ([d0844db](https://github.com/Reaparr/Reaparr/commit/d0844dbad65c8d6b4f7f0352c8a337e10600b2a8))
+* **WebAPI:** Count and sum matching movies in one query ([866ebbe](https://github.com/Reaparr/Reaparr/commit/866ebbe6c3c60a0d5bce38b554a5d7c799907cb7))
+* **WebAPI:** Deduplicate library history keys before loading them ([e509418](https://github.com/Reaparr/Reaparr/commit/e509418e78a0cbb170fb8a9a51e62a129661fb2f))
+* **WebAPI:** Derive queue targets directly from requested servers ([da37f82](https://github.com/Reaparr/Reaparr/commit/da37f82a8b8d1983e2d1aea7464a9c5eae457dd5))
+* **WebAPI:** Filter offline servers in the library scope query ([3143617](https://github.com/Reaparr/Reaparr/commit/31436172872dc448b906f45fe2352287ef540858))
+* **WebAPI:** Index requested selections by episode ID ([26d6439](https://github.com/Reaparr/Reaparr/commit/26d6439233fbf810a256984b1c1f17c4beed7b20))
+* **WebAPI:** Preserve the Docker restore cache across build dates ([8ea4d37](https://github.com/Reaparr/Reaparr/commit/8ea4d3758bfae27ba42049ed0a8516868c72d6b4))
+* **WebAPI:** Project visible library IDs for episode validation ([cb4dd50](https://github.com/Reaparr/Reaparr/commit/cb4dd5095bad62600538bd176959ad7f3f3e8cc0))
+* **WebAPI:** Return the saved folder without reloading it ([5157335](https://github.com/Reaparr/Reaparr/commit/5157335c45d503a5d20f5c2a66a02032e0987ab7))
+* **Web-UI:** Reuse sorted folder rows in the active tab ([2b1a601](https://github.com/Reaparr/Reaparr/commit/2b1a60188ae90ed17bd2a706eff55262f7e79bb9))
+* **Web-UI:** Reuse the updated library after toggling availability ([d6efd11](https://github.com/Reaparr/Reaparr/commit/d6efd119608c1dd145292133f07f1b786881e4fd))
+* **WebAPI:** Select latest access events without sorting each group ([ed84670](https://github.com/Reaparr/Reaparr/commit/ed8467059ebadbbf1c700dfb54ff93c25d0af7bb))
+* **Database:** Select the preferred server token in one query ([c1953b2](https://github.com/Reaparr/Reaparr/commit/c1953b201f513c3f16dc91903f5eca1687a800a9))
+* **FileSystem:** Stop directory readability probes after the first entry ([3cffb6a](https://github.com/Reaparr/Reaparr/commit/3cffb6acb26851aec33917691791cf9ef02e1d4f))
+
 # [0.41.0-dev.8](https://github.com/Reaparr/Reaparr/compare/v0.41.0-dev.7...v0.41.0-dev.8) (2026-11-28)
 
 
