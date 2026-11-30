@@ -101,35 +101,19 @@
 				class="download-cards"
 				data-cy="download-mobile-list"
 				:items="mobileNodes"
-				:virtual-scroll-item-size="220">
+				:virtual-scroll-item-size="155">
 				<template #default="{ item: entry }: { item: MobileDownloadNode }">
 					<article
 						:key="String(entry.node.key)"
 						class="download-card"
 						:class="{ 'download-card--child': entry.depth > 0 }"
 						:style="{ '--download-depth': entry.depth }">
-						<div
-							class="download-card__top"
-							:class="{ 'download-card__top--expandable': entry.hasChildren }">
-							<q-btn
-								v-if="entry.hasChildren"
-								class="download-card__expand"
-								flat
-								round
-								dense
-								:icon="isMobileNodeExpanded(entry.node) ? 'mdi-chevron-down' : 'mdi-chevron-right'"
-								:aria-label="entry.node.data.title"
-								:aria-expanded="isMobileNodeExpanded(entry.node)"
-								:data-cy="`download-node-toggle-${entry.node.data.id}`"
-								@click.stop="toggleMobileNode(entry.node)" />
-							<q-checkbox
-								:model-value="getMobileSelectionValue(entry.node)"
-								:aria-label="`${t('general.commands.selection')} ${entry.node.data.title}`"
-								@update:model-value="toggleMobileSelection(entry.node, $event === true)" />
+						<div class="download-card__top">
 							<QMediaTypeIcon
 								v-if="entry.node.data.mediaType"
 								:media-type="entry.node.data.mediaType"
-								:size="26" />
+								aria-hidden="true"
+								:size="18" />
 							<div class="download-card__identity">
 								<DownloadSourceTitle
 									:task="entry.node.data"
@@ -141,6 +125,8 @@
 							</div>
 						</div>
 						<QProgressBar
+							size="16px"
+							rounded
 							:cy="`column-percentage-${entry.node.data.id}`"
 							:value="entry.node.data.percentage" />
 						<dl class="download-card__metrics">
@@ -160,7 +146,9 @@
 										:size="entry.node.data.dataTotal" />
 								</dd>
 							</div>
-							<div class="download-card__metric">
+							<div
+								v-if="entry.node.data.status !== DownloadStatus.Completed"
+								class="download-card__metric">
 								<dt>{{ t('components.downloads-table.columns.speed') }}</dt>
 								<dd>
 									<QFileSize
@@ -169,7 +157,9 @@
 										speed />
 								</dd>
 							</div>
-							<div class="download-card__metric">
+							<div
+								v-if="entry.node.data.status !== DownloadStatus.Completed"
+								class="download-card__metric">
 								<dt>{{ t('components.downloads-table.columns.time-remaining') }}</dt>
 								<dd>
 									<QDuration
@@ -180,6 +170,20 @@
 							</div>
 						</dl>
 						<div class="download-card__actions">
+							<q-btn
+								v-if="entry.hasChildren"
+								flat
+								round
+								dense
+								:icon="isMobileNodeExpanded(entry.node) ? 'mdi-chevron-down' : 'mdi-chevron-right'"
+								:aria-label="entry.node.data.title"
+								:aria-expanded="isMobileNodeExpanded(entry.node)"
+								:data-cy="`download-node-toggle-${entry.node.data.id}`"
+								@click.stop="toggleMobileNode(entry.node)" />
+							<q-checkbox
+								:model-value="getMobileSelectionValue(entry.node)"
+								:aria-label="`${t('general.commands.selection')} ${entry.node.data.title}`"
+								@update:model-value="toggleMobileSelection(entry.node, $event === true)" />
 							<IconSquareButton
 								v-for="action in entry.node.data.actions"
 								:key="`${entry.node.data.id}-${kebabCase(action.type)}`"
@@ -682,8 +686,9 @@ defineEmits<{
   }
 
   .download-cards {
+    container: download-list / inline-size;
     min-width: 0;
-    max-height: calc(100vh - 180px);
+    max-height: calc(100dvh - 180px);
     overflow-y: auto;
     padding: 0.375rem;
   }
@@ -696,16 +701,15 @@ defineEmits<{
   .download-card {
     display: grid;
     min-width: 0;
-    gap: 0.5rem;
-    padding: 0.625rem;
+    gap: 0.375rem;
+    padding: 0.5rem;
     border: 1px solid rgba(255, 255, 255, 0.2);
     border-radius: 8px;
     background: rgba(0, 0, 0, 0.2);
   }
 
   .download-card--child {
-    margin-left: 0;
-    padding-inline-start: calc(0.625rem + min(var(--download-depth) * 0.5rem, 1.5rem));
+    padding-inline-start: calc(0.5rem + min(var(--download-depth) * 0.25rem, 0.75rem));
     border-inline-start: 3px solid rgba(255, 255, 255, 0.32);
     border-start-start-radius: 3px;
     border-end-start-radius: 3px;
@@ -715,38 +719,32 @@ defineEmits<{
   .download-card__top {
     display: grid;
     min-width: 0;
-    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr);
     align-items: start;
-    gap: 0.5rem;
+    gap: 0.375rem;
   }
 
-  .download-card__top--expandable {
-    grid-template-columns: auto auto auto minmax(0, 1fr);
-  }
-
-  .download-card__expand {
-    width: 44px;
-    height: 44px;
+  .download-card__top > .q-media-type-icon {
+    margin-block-start: 0.15rem;
   }
 
   .download-card__identity {
+    grid-column: 2;
     min-width: 0;
   }
 
   .download-card__title {
-    display: -webkit-box;
-    overflow: hidden;
+    display: block;
+    font-weight: 600;
     line-height: 1.25;
     overflow-wrap: anywhere;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
+    white-space: normal;
   }
 
   .download-card__status {
     margin-top: 0.125rem;
     font-size: 0.75rem;
-    opacity: 0.72;
+    opacity: 0.85;
   }
 
   .download-card__metrics {
@@ -754,15 +752,16 @@ defineEmits<{
     min-width: 0;
     margin: 0;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.375rem 0.75rem;
+    gap: 0.25rem 0.5rem;
+    font-variant-numeric: tabular-nums;
   }
 
   .download-card__metric {
     min-width: 0;
 
     dt {
-      font-size: 0.7rem;
-      opacity: 0.72;
+      font-size: 0.75rem;
+      opacity: 0.85;
     }
 
     dd {
@@ -775,32 +774,26 @@ defineEmits<{
   .download-card__actions {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     justify-content: flex-end;
-    gap: 0.25rem;
+    gap: 0.125rem;
+    border-block-start: 1px solid rgba(255, 255, 255, 0.12);
 
-    .q-btn {
-      min-width: 44px;
-      min-height: 44px;
+    .q-checkbox {
+      margin-inline-end: auto;
+    }
+
+    .q-btn,
+    .q-checkbox {
+      min-inline-size: 44px;
+      min-block-size: 44px;
     }
   }
 }
 
-@media (min-width: 600px) and (max-width: $breakpoint-sm-max) {
-  .download-card {
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-  }
-
-  .download-card__top,
-  .download-card__metrics,
-  .download-card > .q-linear-progress {
-    grid-column: 1;
-  }
-
-  .download-card__actions {
-    grid-column: 2;
-    grid-row: 1 / span 3;
-    flex-wrap: nowrap;
+@container download-list (inline-size >= 22rem) {
+  .download-card__metrics {
+    grid-template-columns: repeat(auto-fit, minmax(5rem, 1fr));
   }
 }
 </style>
