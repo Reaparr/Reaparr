@@ -5,11 +5,13 @@ namespace Reaparr.Application;
 public class LibrarySyncProgressStore : ILibrarySyncProgressStore
 {
     private readonly IProgressHubService _progressHubService;
+    private readonly INotificationIntegration _notifications;
     private readonly ConcurrentDictionary<int, LibraryProgress> _store = new();
 
-    public LibrarySyncProgressStore(IProgressHubService progressHubService)
+    public LibrarySyncProgressStore(IProgressHubService progressHubService, INotificationIntegration notifications)
     {
         _progressHubService = progressHubService;
+        _notifications = notifications;
     }
 
     public LibraryProgress? Get(int plexLibraryId) =>
@@ -80,6 +82,7 @@ public class LibrarySyncProgressStore : ILibrarySyncProgressStore
         );
 
         await SendProgressUpdateAsync(updated);
+        await _notifications.TrackLibrarySyncUpdateAsync(updated);
     }
 
     public async Task UpdateErrorAsync(int plexLibraryId, Result errorResult)

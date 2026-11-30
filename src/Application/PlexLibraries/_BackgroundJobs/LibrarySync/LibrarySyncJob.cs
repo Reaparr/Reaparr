@@ -15,6 +15,7 @@ public class LibrarySyncJob : IJob
     private readonly IReaparrDbContext _dbContext;
     private readonly IMediaOverviewRebuildCoordinator _mediaOverviewRebuildCoordinator;
     private readonly ITelemetry _telemetry;
+    private readonly INotificationIntegration _notifications;
     private int _serverId;
     private int _libraryId;
 
@@ -24,7 +25,8 @@ public class LibrarySyncJob : IJob
         INotificationHubService notificationHubService,
         IReaparrDbContext dbContext,
         IMediaOverviewRebuildCoordinator mediaOverviewRebuildCoordinator,
-        ITelemetry telemetry
+        ITelemetry telemetry,
+        INotificationIntegration notifications
     )
     {
         _log = log.ForContext<LibrarySyncJob>();
@@ -33,6 +35,7 @@ public class LibrarySyncJob : IJob
         _dbContext = dbContext;
         _mediaOverviewRebuildCoordinator = mediaOverviewRebuildCoordinator;
         _telemetry = telemetry;
+        _notifications = notifications;
     }
 
     public static JobKey GetJobKey(int serverId, int libraryId) =>
@@ -121,6 +124,7 @@ public class LibrarySyncJob : IJob
                     return Result.Ok();
                 }
 
+                await _notifications.TrackLibrarySyncStartedAsync(_libraryId);
                 return (
                     await _commandExecutor.Send(
                         new RefreshLibraryMediaCommand(_libraryId, payloadResult.Value.ForceMediaRefresh),
@@ -190,6 +194,11 @@ public class LibrarySyncJob : IJob
             context.SetResult(JobStatus.Failed, persistenceResult);
             _telemetry.CaptureErrors(persistenceResult, TelemetryActivity.LibrarySync);
         }
+
+        if (persisted && status == LibrarySyncJobStatus.Completed)
+            await _notifications.TrackLibrarySyncCompletedAsync(_libraryId);
+        else if (persisted && status == LibrarySyncJobStatus.Failed)
+            await _notifications.TrackLibrarySyncFailedAsync(_libraryId);
 
         if (
             persisted
