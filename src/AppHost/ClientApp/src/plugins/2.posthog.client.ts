@@ -265,23 +265,23 @@ export default defineNuxtPlugin({
 			if (client.get_distinct_id() !== bootstrap.distinctId) client.reset();
 			client.unregister('environment');
 			client.unregister('release');
-      client.register({
+			client.register({
 				$app_version: bootstrap.releaseVersion,
-        build_date: bootstrap.buildDate,
-        runtime_mode: bootstrap.runtimeMode,
-        runtime_identifier: bootstrap.runtimeIdentifier,
-        release_channel: bootstrap.releaseChannel,
-        runtime_environment: bootstrap.runtimeEnvironment,
-        $process_person_profile: true,
-        $geoip_disable: false,
-      });
-      client.opt_in_capturing({ captureEventName: false });
-      client.identify(bootstrap.distinctId, {
-        $app_version: bootstrap.releaseVersion,
-        build_date: bootstrap.buildDate,
-      });
-      client.set_config(collectorConfig);
-      const backendHostname = getBackendHostname(globalStore.config.baseUrl);
+				build_date: bootstrap.buildDate,
+				runtime_mode: bootstrap.runtimeMode,
+				runtime_identifier: bootstrap.runtimeIdentifier,
+				release_channel: bootstrap.releaseChannel,
+				runtime_environment: bootstrap.runtimeEnvironment,
+				$process_person_profile: true,
+				$geoip_disable: false,
+			});
+			client.opt_in_capturing({ captureEventName: false });
+			client.identify(bootstrap.distinctId, {
+				$app_version: bootstrap.releaseVersion,
+				build_date: bootstrap.buildDate,
+			});
+			client.set_config(collectorConfig);
+			const backendHostname = getBackendHostname(globalStore.config.baseUrl);
 			client.set_config({ tracing_headers: backendHostname ? [backendHostname] : [] });
 			client.startExceptionAutocapture(exceptionAutocaptureConfig);
 			client.startSessionRecording();

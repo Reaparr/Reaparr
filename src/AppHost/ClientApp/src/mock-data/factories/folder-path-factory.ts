@@ -28,8 +28,8 @@ export function generateFolderPath({
 		mediaType: type,
 		isValid: true,
 		isDefault: false,
-        availableFreeSpace: null,
-        totalSize: null,
+		availableFreeSpace: null,
+		totalSize: null,
 		...partialData,
 	};
 }

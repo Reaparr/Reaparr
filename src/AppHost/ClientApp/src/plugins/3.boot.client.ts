@@ -71,18 +71,17 @@ function createUnauthorizedSessionHandler(backendUrl: URL, router: Router): (con
 	};
 }
 
-
 export function isConnectivityFailure(error: AxiosError): boolean {
-  if (error.response) return false;
-  if (error.request) return true;
-  switch (error.code) {
-    case 'ERR_NETWORK':
-    case 'ECONNABORTED':
-    case 'ETIMEDOUT':
-      return true;
-    default:
-      return error.message === 'Network Error';
-  }
+	if (error.response) return false;
+	if (error.request) return true;
+	switch (error.code) {
+		case 'ERR_NETWORK':
+		case 'ECONNABORTED':
+		case 'ETIMEDOUT':
+			return true;
+		default:
+			return error.message === 'Network Error';
+	}
 }
 export function setupAxios(appConfig: IAppConfig, router: Router, t: (key: string) => string) {
 	const backendUrl = new URL(appConfig.baseUrl);
@@ -114,24 +113,24 @@ export function setupAxios(appConfig: IAppConfig, router: Router, t: (key: strin
 				await endUnauthorizedSession(error.config);
 			}
 
-      if (Axios.isAxiosError(error) && error.config && !Axios.isCancel(error) && !error.config.handleErrorsLocally && status >= 400 && status <= 599 && status !== 401) {
-        const url = backendApiUrl(error.config, backendUrl);
-        if (url) {
-          const data = error.response?.data;
-          const backendMessage = Array.isArray(data?.errors)
-            ? data.errors.find((item: unknown) =>
-              typeof item === 'object' && item !== null
-              && 'message' in item && typeof item.message === 'string')?.message
-            : undefined;
-          useAlertStore().showApiError({
-            method: (error.config.method ?? 'GET').toUpperCase(),
-            url: url.href,
-            statusCode: status,
-            code: error.code,
-            message: backendMessage || t('components.alert-dialog.request-failed'),
-          });
-        }
-      }
+			if (Axios.isAxiosError(error) && error.config && !Axios.isCancel(error) && !error.config.handleErrorsLocally && status >= 400 && status <= 599 && status !== 401) {
+				const url = backendApiUrl(error.config, backendUrl);
+				if (url) {
+					const data = error.response?.data;
+					const backendMessage = Array.isArray(data?.errors)
+						? data.errors.find((item: unknown) =>
+							typeof item === 'object' && item !== null
+							&& 'message' in item && typeof item.message === 'string')?.message
+						: undefined;
+					useAlertStore().showApiError({
+						method: (error.config.method ?? 'GET').toUpperCase(),
+						url: url.href,
+						statusCode: status,
+						code: error.code,
+						message: backendMessage || t('components.alert-dialog.request-failed'),
+					});
+				}
+			}
 			// Reject the promise to ensure the calling code can still handle the error
 			return Promise.reject(error);
 		},

@@ -151,7 +151,7 @@ onMounted(() => {
 				}
 
 				if (state) {
-					openDialog(data as T, id);
+					openDialog(data, id);
 				} else {
 					closeDialog(id);
 				}
