@@ -26,18 +26,21 @@ public class RefreshPlexTvShowLibraryCommandHandler
     private readonly ICommandExecutor _commandExecutor;
     private readonly IReaparrDbContext _dbContext;
     private readonly ILibrarySyncProgressStore _librarySyncProgressStore;
+    private readonly INotificationIntegration _notifications;
 
     public RefreshPlexTvShowLibraryCommandHandler(
         ILogger log,
         ICommandExecutor commandExecutor,
         IReaparrDbContext dbContext,
-        ILibrarySyncProgressStore librarySyncProgressStore
+        ILibrarySyncProgressStore librarySyncProgressStore,
+        INotificationIntegration notifications
     )
     {
         _log = log.ForContext<RefreshPlexTvShowLibraryCommandHandler>();
         _commandExecutor = commandExecutor;
         _dbContext = dbContext;
         _librarySyncProgressStore = librarySyncProgressStore;
+        _notifications = notifications;
     }
 
     public async Task<Result<PlexLibrary>> ExecuteAsync(
@@ -109,6 +112,8 @@ public class RefreshPlexTvShowLibraryCommandHandler
             await _librarySyncProgressStore.UpdateErrorAsync(plexLibraryId, syncResult.ToResult());
             return syncResult.ToResult().LogError();
         }
+
+        _notifications.TrackLibraryMediaChanged(syncResult.Value);
 
         var optimizationResult = await _commandExecutor.Send(
             new ScheduleOptimizeDatabaseJobCommand

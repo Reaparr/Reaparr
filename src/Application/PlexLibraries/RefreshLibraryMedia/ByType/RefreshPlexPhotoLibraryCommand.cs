@@ -25,18 +25,21 @@ public class RefreshPlexPhotoLibraryCommandHandler
     private readonly ICommandExecutor _commandExecutor;
     private readonly IReaparrDbContext _dbContext;
     private readonly ILibrarySyncProgressStore _librarySyncProgressStore;
+    private readonly INotificationIntegration _notifications;
 
     public RefreshPlexPhotoLibraryCommandHandler(
         ILogger log,
         ICommandExecutor commandExecutor,
         IReaparrDbContext dbContext,
-        ILibrarySyncProgressStore librarySyncProgressStore
+        ILibrarySyncProgressStore librarySyncProgressStore,
+        INotificationIntegration notifications
     )
     {
         _log = log.ForContext<RefreshPlexPhotoLibraryCommandHandler>();
         _commandExecutor = commandExecutor;
         _dbContext = dbContext;
         _librarySyncProgressStore = librarySyncProgressStore;
+        _notifications = notifications;
     }
 
     public async Task<Result<PlexLibrary>> ExecuteAsync(RefreshPlexPhotoLibraryCommand command, CancellationToken ct)
@@ -56,6 +59,8 @@ public class RefreshPlexPhotoLibraryCommandHandler
         }
 
         // The catalog transaction has committed; postcommit progress and maintenance are best effort.
+        _notifications.TrackLibraryMediaChanged(syncResult.Value);
+
         var optimizationResult = await Result.Try(() =>
             _commandExecutor.Send(
                 new ScheduleOptimizeDatabaseJobCommand { ChangedItemCount = syncResult.Value.ChangedItemCount },

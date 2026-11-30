@@ -47,6 +47,11 @@ public class RefreshPlexTvShowLibraryParentIdentityUnitTests : BaseCommandUnitTe
         var metadata = new InsertMediaMetaDataCommandResponse(library);
         SyncPlexTvShowsCommand? captured = null;
 
+        var report = new BulkInsertTvShowsRapport();
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackLibraryMediaChanged(It.Is<BulkInsertTvShowsRapport>(actual => actual == report)))
+            .Returns(true)
+            .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.Is<GetAllMediaSeasonsCommand>(c => c.PlexLibrary == library), CancellationToken))
             .ReturnsAsync(Result.Ok(seasons))
@@ -65,7 +70,7 @@ public class RefreshPlexTvShowLibraryParentIdentityUnitTests : BaseCommandUnitTe
             .Callback<ICommand<Result<BulkInsertTvShowsRapport>>, CancellationToken>(
                 (command, _) => captured = (SyncPlexTvShowsCommand)command
             )
-            .ReturnsAsync(Result.Ok(new BulkInsertTvShowsRapport()))
+            .ReturnsAsync(Result.Ok(report))
             .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
@@ -129,6 +134,7 @@ public class RefreshPlexTvShowLibraryParentIdentityUnitTests : BaseCommandUnitTe
         Mock.Mock<ILibrarySyncProgressStore>()
             .Verify(x => x.UpdateErrorAsync(It.IsAny<int>(), It.IsAny<Result>()), Times.Never());
         Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<INotificationIntegration>().Verify();
         Mock.Mock<ILibrarySyncProgressStore>().Verify();
     }
 }

@@ -66,7 +66,7 @@ internal sealed record NotificationEventDefinition(
                 Info,
                 IsSuccess: true
             ),
-            [NotificationEvent.LibraryInventoryChanged] = new("Library Inventory", "Library inventory changed", Info),
+            [NotificationEvent.LibraryMediaChanged] = new("Library Media", "Library media changed", Info),
             [NotificationEvent.ReaparrUpdateAvailable] = new("Reaparr Updates", "Reaparr update available", Info),
             [NotificationEvent.SonarrUnreachable] = new("Sonarr", "Sonarr unreachable", Warn),
             [NotificationEvent.SonarrReachable] = new("Sonarr", "Sonarr reachable again", Info, IsSuccess: true),

@@ -54,8 +54,8 @@ public enum NotificationEvent
     [JsonStringEnumMemberName("plex_account.credentials_restored")]
     PlexAccountCredentialsRestored,
 
-    [JsonStringEnumMemberName("library_inventory.changed")]
-    LibraryInventoryChanged,
+    [JsonStringEnumMemberName("library_media.changed")]
+    LibraryMediaChanged,
 
     [JsonStringEnumMemberName("reaparr_update.available")]
     ReaparrUpdateAvailable,

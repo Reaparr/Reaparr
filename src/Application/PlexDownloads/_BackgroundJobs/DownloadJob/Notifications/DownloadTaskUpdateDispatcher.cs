@@ -88,17 +88,40 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
         return new DownloadSnapshotDTO { Downloads = downloads, PatchSequenceByServer = watermark };
     }
 
-    private Task<bool> NotifyFileStatusAsync(DownloadTaskKey key, DownloadStatus previous, DownloadStatus status, MovedDownloadFile? output) =>
+    private Task<bool> NotifyFileStatusAsync(
+        DownloadTaskKey key,
+        DownloadStatus previous,
+        DownloadStatus status,
+        MovedDownloadFile? output
+    ) =>
         (previous, status) switch
         {
-            (DownloadStatus.Queued, DownloadStatus.Downloading) => _notifications.TrackDownloadStartedAsync(key.Id, key.Type),
-            (DownloadStatus.AutoPaused, DownloadStatus.Downloading) => _notifications.TrackDownloadResumedAsync(key.Id, key.Type, status),
-            (DownloadStatus.Downloading, DownloadStatus.AutoPaused) or (DownloadStatus.Moving, DownloadStatus.AutoMovePaused) =>
-                _notifications.TrackDownloadPausedAsync(key.Id, key.Type, status),
+            (DownloadStatus.Queued, DownloadStatus.Downloading) => _notifications.TrackDownloadStartedAsync(
+                key.Id,
+                key.Type
+            ),
+            (DownloadStatus.AutoPaused, DownloadStatus.Downloading) => _notifications.TrackDownloadResumedAsync(
+                key.Id,
+                key.Type,
+                status
+            ),
+            (DownloadStatus.Downloading, DownloadStatus.AutoPaused)
+            or (DownloadStatus.Moving, DownloadStatus.AutoMovePaused) => _notifications.TrackDownloadPausedAsync(
+                key.Id,
+                key.Type,
+                status
+            ),
             (_, DownloadStatus.AuthError or DownloadStatus.SourceUnavailable or DownloadStatus.IntegrityError) =>
                 _notifications.TrackDownloadFailedAsync(key.Id, key.Type, status),
             (DownloadStatus.MoveFinished, DownloadStatus.Completed) when output is { } moved =>
-                _notifications.TrackDownloadCompletedAsync(key.Id, key.Type, null, Path.GetFileName(moved.FilePath), moved.FilePath, moved.FinalBytes),
+                _notifications.TrackDownloadCompletedAsync(
+                    key.Id,
+                    key.Type,
+                    null,
+                    Path.GetFileName(moved.FilePath),
+                    moved.FilePath,
+                    moved.FinalBytes
+                ),
             _ => Task.FromResult(false),
         };
 
@@ -118,10 +141,21 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
     ) => ApplyStatusAsync(key, newStatus, errorResult, cancellationToken);
 
     public Task OnFileMovedAsync(DownloadTaskKey key, string filePath, long finalBytes) =>
-        ApplyStatusAsync(key, DownloadStatus.Completed, null, CancellationToken.None, new MovedDownloadFile(filePath, finalBytes));
+        ApplyStatusAsync(
+            key,
+            DownloadStatus.Completed,
+            null,
+            CancellationToken.None,
+            new MovedDownloadFile(filePath, finalBytes)
+        );
 
-    private async Task ApplyStatusAsync(DownloadTaskKey key, DownloadStatus newStatus, Result? errorResult,
-        CancellationToken cancellationToken, MovedDownloadFile? output = null)
+    private async Task ApplyStatusAsync(
+        DownloadTaskKey key,
+        DownloadStatus newStatus,
+        Result? errorResult,
+        CancellationToken cancellationToken,
+        MovedDownloadFile? output = null
+    )
     {
         var result = await Result.Try(async Task () =>
         {
@@ -179,7 +213,13 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                         catch (Exception ex)
                         {
                             // External delivery must not interrupt status logs, parent rollups, or the UI patch.
-                            _log.Here().Warning("Download notification failed for {TaskId} ({Status}): {ErrorType}", key.Id, newStatus, ex.GetType().Name);
+                            _log.Here()
+                                .Warning(
+                                    "Download notification failed for {TaskId} ({Status}): {ErrorType}",
+                                    key.Id,
+                                    newStatus,
+                                    ex.GetType().Name
+                                );
                         }
                     }
                     AdvanceLifecycleRevision(key.Id);

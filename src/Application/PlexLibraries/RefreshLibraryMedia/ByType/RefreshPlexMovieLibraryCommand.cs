@@ -22,18 +22,21 @@ public class RefreshPlexMovieLibraryCommandHandler
     private readonly ICommandExecutor _commandExecutor;
     private readonly IReaparrDbContext _dbContext;
     private readonly ILibrarySyncProgressStore _librarySyncProgressStore;
+    private readonly INotificationIntegration _notifications;
 
     public RefreshPlexMovieLibraryCommandHandler(
         ILogger log,
         IReaparrDbContext dbContext,
         ILibrarySyncProgressStore librarySyncProgressStore,
-        ICommandExecutor commandExecutor
+        ICommandExecutor commandExecutor,
+        INotificationIntegration notifications
     )
     {
         _log = log.ForContext<RefreshPlexMovieLibraryCommandHandler>();
         _commandExecutor = commandExecutor;
         _dbContext = dbContext;
         _librarySyncProgressStore = librarySyncProgressStore;
+        _notifications = notifications;
     }
 
     public async Task<Result<PlexLibrary>> ExecuteAsync(
@@ -70,11 +73,13 @@ public class RefreshPlexMovieLibraryCommandHandler
             return syncResult.ToResult().LogError();
         }
 
+        var report = syncResult.Value;
+        _notifications.TrackLibraryMediaChanged(report);
+
         var optimizationResult = await _commandExecutor.Send(
             new ScheduleOptimizeDatabaseJobCommand
             {
-                ChangedItemCount =
-                    syncResult.Value.CreatedMovies + syncResult.Value.UpdatedMovies + syncResult.Value.DeletedMovies,
+                ChangedItemCount = report.CreatedMovies + report.UpdatedMovies + report.DeletedMovies,
             },
             cancellationToken
         );
