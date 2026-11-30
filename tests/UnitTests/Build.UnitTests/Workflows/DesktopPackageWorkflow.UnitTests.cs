@@ -319,11 +319,15 @@ internal class DesktopPackageWorkflowUnitTests : BaseUnitTest
         var events = TestCorrelator.GetLogEventsFromCurrentContext();
         events
             .Where(e => e.MessageTemplate.Text == "> {Command}")
-            .Select(e => System.Text.RegularExpressions.Regex.Replace(
-                e.Properties["Command"].ShouldBeOfType<ScalarValue>().Value.ShouldBeOfType<string>(),
-                @"(?<=-p:ReaparrBuildDate=)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z(?= )",
-                "<utc-build-date>"
-            ))
+            .Select(e =>
+                System.Text.RegularExpressions.Regex.Replace(
+                    e.Properties["Command"].ShouldBeOfType<ScalarValue>().Value.ShouldBeOfType<string>(),
+                    @"(?<=-p:ReaparrBuildDate=)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z(?= )",
+                    "<utc-build-date>",
+                    System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+                    TimeSpan.FromSeconds(1)
+                )
+            )
             .ShouldBe(expectedCommands);
         events.ShouldContain(e =>
             e.MessageTemplate.Text == "Planned {RuntimeIdentifier} desktop publish to {PublishDirectory}"
