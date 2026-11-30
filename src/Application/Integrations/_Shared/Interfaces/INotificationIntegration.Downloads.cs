@@ -52,13 +52,6 @@ public partial interface INotificationIntegration
         string filePath,
         long? dataReceived
     );
-    Task<bool> TrackDownloadFinishedAsync(
-        Guid taskId,
-        DownloadTaskType taskType,
-        long? dataReceived,
-        string? fileName,
-        string? filePath
-    );
     Task<bool> TrackDownloadCompletedAsync(
         Guid taskId,
         DownloadTaskType taskType,

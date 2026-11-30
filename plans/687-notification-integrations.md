@@ -122,22 +122,6 @@ Explicit stop commits. Apprise: Download stopped / `warning`.
 - `torrentCategory` — optional string, actual associated category.
 - `dataReceived` — optional integer, cumulative bytes received before reset.
 
-#### `download.finished`
-Transfer finishes; the final move is not certified. Apprise: Download transfer finished / `success`.
-
-- `downloadTaskId` — UUID of the file task.
-- `plexServerId` — integer source server ID.
-- `plexServerDisplayName` — string, source server display name.
-- `plexLibraryId` — integer source library ID.
-- `plexLibraryDisplayName` — string, source library display name.
-- `plexLibraryType` — string enum, saved `PlexLibrary.Type`.
-- `mediaDisplayName` — string, file task's media title.
-- `fileName` — optional string, basename when known.
-- `filePath` — optional string, actual finished transfer output when known; the move may immediately relocate it.
-- `downloadStatus` — string, `DownloadFinished`.
-- `torrentCategory` — optional string, actual associated category.
-- `dataReceived` — optional integer, measured bytes received from the media source.
-
 #### `download.completed`
 The completed write follows verified final output. Apprise: Download completed / `success`.
 
@@ -606,7 +590,6 @@ Verified against upstream docs and source: the API accepts a JSON POST with stri
 | `download.paused` | Use committed `Paused`/`AutoPaused` and `MovePaused`/`AutoMovePaused` from `Pause/PauseDownloadTaskCommand.cs`, `AutoPause/AutoPauseActiveDownloadsCommand.cs`, and move cancellation handling. Map status to phase and action to mode; capture flushed transfer bytes at the write when known. Silent startup recovery is not an action. | One manual transfer pause and one automatic move pause; duplicate write and recovery remap are silent. |
 | `download.resumed` | Preserve resume intent when `StartDownloadTaskCommand` queues a paused file; reopening an automatically paused file explicitly via a user action is still a manual resume. Consume intent only at accepted transfer activation or actual continuation in `MoveDownloadFileFromFileTaskCommand`, after offset validation. If intent must cross Quartz, extend the existing typed job payload. | Manual resume of an auto-paused file reports `manual`; move resume reports `Moving`; bad move offset emits no resume. |
 | `download.stopped` | `Stop/StopDownloadTaskCommandHandler.cs` writes `Stopped` via `ResetDownloadTaskProgress` **before** calling the dispatcher. Snapshot phase and measured progress before reset; use the successful explicit-stop write as the only producer and distinguish repeat stop/cancellation inside the job from explicit stop. | A real explicit stop reports pre-reset bytes; repeat stop, delete, internal retry and pause do not emit. |
-| `download.finished` | Use the dispatcher's successful `DownloadFinished` write after buffered transfer progress is persisted. Snapshot known bytes and the actual finished transfer output before scheduling the move. Never re-report on recovery or the same status. | The event identifies the transfer output before move; its path and status do not claim final readiness. Duplicate `DownloadFinished` stays silent. |
 | `download.completed` | `MoveDownloadFileFromFileTaskCommand` must return the verified actual output path and measured length when available: normal target, in-place rename, retained file in downloads, or already-present validated output. Carry this into `MoveDownloadFileJob.Execute`, through the confirmed `MoveFinished` → `Completed` write before cleanup. Retained-in-downloads is the final output for that branch, not the staging filename. A startup recovery that merely restores `Completed` is not a replay. | For each success branch request contains the actual existing absolute path (including retained or renamed file); cleanup failure does not erase a committed occurrence; a simulated failed `Completed` write emits none. |
 | `download.failed` | Use committed transfer failure states from the client/job that decides the attempt can no longer proceed: `ServerUnreachable`, `AuthError`, `StorageError`, `SourceUnavailable`, `DownloadClientError`, `IntegrityError`, generic `Error` → the respective contract codes. Move writes `MoveError` before `MoveDownloadFileJob` decides whether to register another Quartz retry, so use the job's exhausted/no-retry decision, not the intermediate status write. Distinguish scheduled/already-scheduled retry from retry scheduling failure and use committed `MoveError` for the terminal event. Use the interrupted phase from the owner. | Transfer Finished followed by move retries then final failure → one Failed with `phase: move`; transient retry then success → no Failed; no raw error strings. |
 
@@ -733,7 +716,7 @@ This event relevance review supersedes the earlier broad catalog. Notifications 
 
 | Category | Keep | Remove or narrow |
 |---|---|---|
-| Downloads | actual started, transfer finished, completed, failed | remove queued/stopped; paused/resumed only for automatic control, never manual actions |
+| Downloads | actual started, completed, failed | remove queued/stopped/transfer finished; paused/resumed only for automatic control, never manual actions |
 | Library Sync | actual started, progress, completed, failed | remove queued/cancelled |
 | Plex Access | server/library granted/revoked | retained: externally discovered permissions, not local settings |
 | Plex Connectivity | offline/online | retained: observed reachability |
@@ -757,13 +740,12 @@ The category-specific `INotificationIntegration` and `NotificationDispatcher` pa
 - [`Boot`](../src/AppHost/Boot.cs): inject the existing `INotificationIntegration` singleton. Call `SetupAsync` once in `StartAsync` before recovery/queue kicks or background jobs can publish. Use the existing setup result handling; do not add a hosted service. Publish `instance.ready` at the start of `OnStartedAsync`, before post-start maintenance and Arr checks. Dispatcher owns process/build metadata.
 - `Boot.TerminateApplication`: capture the known fatal reason before `StopApplication`. `OnStopping`: hand off `instance.shutdown_started` once. `StopCoreAsync`: call `StopAsync` after the shutdown handoff; do not drain or wait for HTTP. `OnStopped` is too late. In `Boot.UnitTests.cs`, cover successful start, failed startup/no Ready, graceful/fatal stop, and exactly-once lifecycle. Prove a normal background event reaches a receiver after Boot setup; the direct Test routes bypass the router and cannot prove this.
 
-### Downloads — restore six file-task events
+### Downloads — five file-task events
 
 | Events | Exact owner and required handoff |
 |---|---|
 | `download.started`, automatic `download.resumed` (transfer) | [`DirectPlexDownloadClient.Start`](../src/Application/PlexDownloads/_BackgroundJobs/DownloadJob/DirectDownloadClient/DirectPlexDownloadClient.cs) enters `DownloadAttemptAsync` inside its retry pipeline; [`DashPlexDownloadClient.Start`](../src/Application/PlexDownloads/_BackgroundJobs/DownloadJob/DashDownloadClient/DashPlexDownloadClient.cs) starts the DASH runner after preparing its actual output. Both write `Downloading` before startup is proven; use an actual activation signal (extend the existing client/runner callback if needed), intersect it with the accepted file-task status, and emit once per activation, not once per retry. Carry intent from [`DownloadQueue.ScheduleDownloadWithCooldownAsync`](../src/Application/PlexDownloads/Queue/DownloadQueue.cs) and [`StartDownloadTaskCommandHandler.ExecuteAsync`](../src/Application/PlexDownloads/Start/StartDownloadTaskCommand.cs) through `DownloadTaskScheduler.StartDownloadTaskJob` / `DownloadJobPayload` and `DownloadJob.Execute`. A user resuming an auto-paused task is still manual; do not derive intent from bytes, `Queued`, or a prior auto-paused state alone. |
 | Automatic `download.paused` and `download.resumed` (move) | [`AutoPauseActiveDownloadsCommandHandler.ExecuteAsync`](../src/Application/PlexDownloads/AutoPause/AutoPauseActiveDownloadsCommand.cs) delegates to [`PauseDownloadTaskCommandHandler.ExecuteAsync`](../src/Application/PlexDownloads/Pause/PauseDownloadTaskCommand.cs) with `AutoPause: true`. Publish pause once from the winning `AutoPaused`/`AutoMovePaused` write in the [file-status dispatcher](../src/Application/PlexDownloads/_BackgroundJobs/DownloadJob/Notifications/DownloadTaskUpdateDispatcher.cs), not from the command's success return or the runner's generic cancellation callback. For auto-resume, carry intent through the existing move queue/scheduler; in [`MoveDownloadFileFromFileTaskCommandHandler.ExecuteAsync`](../src/Application/PlexDownloads/_BackgroundJobs/MoveDownloadFileJob/Commands/MoveDownloadFileFromFileTaskCommand.cs), require the offset checks and actual resumed copy in `MoveWithResumeAsync`, not just the preceding `Moving` write. Recovery-only rewrites, manual commands, and bad offsets remain silent. |
-| `download.finished` | Use the winning `DownloadFinished` branch of `DownloadTaskUpdateDispatcher.OnStatusChangedAsync`: publish after buffered progress/status persistence, before parent rollups. Direct's `ProcessDownloadCompletedAsync` and `ReconcileMissingCompletionCallbackAsync`, and DASH's `HandleDownloadCompleted`, already validate the transfer output before reporting completion; carry their actual output path and known bytes to the single hook. Do not duplicate the event in `DownloadJobListener.JobWasExecuted`, which only advances the queues. |
 | `download.completed` | `MoveDownloadFileFromFileTaskCommandHandler.ExecuteAsync` currently returns a bare `Result`; return verified final path and measured length from normal copy, in-place rename, retained download, and validated existing-output branches. [`MoveDownloadFileJob.Execute`](../src/Application/PlexDownloads/_BackgroundJobs/MoveDownloadFileJob/MoveDownloadFileJob.cs) owns `MoveFinished → Completed`: publish only after the confirmed winning status write, before `CleanUpDownloadTaskFoldersCommand`. Expose the accepted-write result from the existing status owner (today it returns `Task` and contains errors); do not infer persistence from having awaited it. |
 | `download.failed` | [`DownloadJob.Execute`](../src/Application/PlexDownloads/_BackgroundJobs/DownloadJob/DownloadJob.cs) has preflight/client-selection and final client-failure paths; the clients also write classified terminal states. Join them at one confirmed file-status handoff per terminal attempt, after Direct's internal retry pipeline resolves. Keep existing classification and `reason`, not raw errors. Move failure belongs to `MoveDownloadFileJob.Execute` after its `MaxRetryCount` / retry-trigger registration decision and a confirmed `MoveError`; a scheduled or already-present retry is silent. Do not classify user cancellation or successful cleanup as failure. |
 

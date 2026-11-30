@@ -133,23 +133,6 @@ public sealed partial class NotificationDispatcher
             dataReceived: dataReceived
         );
 
-    public Task<bool> TrackDownloadFinishedAsync(
-        Guid taskId,
-        DownloadTaskType taskType,
-        long? dataReceived,
-        string? fileName,
-        string? filePath
-    ) =>
-        PublishDownloadAsync(
-            NotificationEvent.DownloadFinished,
-            taskId,
-            taskType,
-            DownloadStatus.DownloadFinished,
-            fileName,
-            filePath,
-            dataReceived: dataReceived
-        );
-
     public Task<bool> TrackDownloadCompletedAsync(
         Guid taskId,
         DownloadTaskType taskType,
