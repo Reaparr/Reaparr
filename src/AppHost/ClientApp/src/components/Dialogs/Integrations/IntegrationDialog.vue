@@ -228,7 +228,7 @@
 <script setup lang="ts">
 import { get, set } from '@vueuse/core';
 import { useSubscription } from '@vueuse/rxjs';
-import { finalize } from 'rxjs';
+import { finalize, Subject, takeUntil } from 'rxjs';
 import { FolderType, IntegrationType, NotificationTransport, TestConnectionStatus, type IntegrationSummary, type NotificationIntegrationDTO } from '@dto';
 import { DialogType } from '@enums';
 import { useDialogStore, useFolderPathStore, useIntegrationStore, useNotificationIntegrationsStore } from '@store';
@@ -263,6 +263,7 @@ const isSavingForSetup = ref(false);
 const notificationTransport = ref<NotificationTransport | null>(null);
 const notificationItem = shallowRef<NotificationIntegrationDTO | null>(null);
 const notificationError = ref('');
+const notificationDetailInvalidated = new Subject<void>();
 const notificationForm = useTemplateRef<{ submit: () => void; checkConnection: () => Promise<void>; saving: boolean; checkingConnection: boolean }>('notificationForm');
 const deletingNotification = ref(false);
 const notificationBusy = computed(() => get(deletingNotification) || Boolean(get(notificationForm)?.saving || get(notificationForm)?.checkingConnection));
@@ -353,6 +354,7 @@ const integrationHelp = computed(() => {
 });
 
 function open(event: unknown): void {
+	notificationDetailInvalidated.next();
 	const item = event as IntegrationSummary | null;
 	set(notificationError, '');
 	if (item?.type === IntegrationType.Apprise || item?.type === IntegrationType.Webhook) {
@@ -360,7 +362,7 @@ function open(event: unknown): void {
 		set(notificationItem, null);
 		set(isEditMode, true);
 		selectNotification(transport);
-		useSubscription(notificationStore.getIntegration(transport, item.id).subscribe({
+		useSubscription(notificationStore.getIntegration(transport, item.id).pipe(takeUntil(notificationDetailInvalidated)).subscribe({
 			next: (result) => {
 				if (result.isSuccess && result.value) set(notificationItem, result.value);
 				else set(notificationError, $t('help.settings.integrations.notifications.load-failed'));
@@ -459,6 +461,7 @@ function setup(): void {
 	useSubscription(store.setupIntegration().subscribe());
 }
 function close(): void {
+	notificationDetailInvalidated.next();
 	set(notificationTransport, null);
 	set(notificationItem, null);
 	set(stage, 1);
