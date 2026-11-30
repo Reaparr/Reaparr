@@ -47,7 +47,7 @@ public class EnrichFolderPathDirectoryStatsCommandHandler
             var capacityResult = Result.Try(() =>
             {
                 var drive = _directory.FileSystem.DriveInfo.New(drivePath);
-                return (AvailableFreeSpace: drive.AvailableFreeSpace, TotalSize: drive.TotalSize);
+                return (drive.AvailableFreeSpace, drive.TotalSize);
             });
 
             if (capacityResult.IsSuccess)
