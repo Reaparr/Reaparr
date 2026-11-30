@@ -82,35 +82,35 @@ const ActionIcon = (name: string) => defineComponent({
 });
 
 const defaultDownloadPath: FolderPathDTO = {
-    id: 1,
-    displayName: 'Download folder',
-    directory: '/downloads',
-    mediaType: PlexMediaType.None,
-    folderType: FolderType.DownloadFolder,
-    isValid: true,
-    isDefault: true,
-    availableFreeSpace: 50,
-    totalSize: 200,
+	id: 1,
+	displayName: 'Download folder',
+	directory: '/downloads',
+	mediaType: PlexMediaType.None,
+	folderType: FolderType.DownloadFolder,
+	isValid: true,
+	isDefault: true,
+	availableFreeSpace: 50,
+	totalSize: 200,
 };
 const AddIconButton = ActionIcon('AddIconButton');
 const DeleteIconButton = ActionIcon('DeleteIconButton');
 
 const customDownloadPath: FolderPathDTO = {
-    id: 42,
-    displayName: 'Custom download',
-    directory: '/custom-downloads',
-    mediaType: PlexMediaType.None,
-    folderType: FolderType.DownloadFolder,
-    isValid: true,
-    isDefault: false,
-    availableFreeSpace: 50,
-    totalSize: 200
+	id: 42,
+	displayName: 'Custom download',
+	directory: '/custom-downloads',
+	mediaType: PlexMediaType.None,
+	folderType: FolderType.DownloadFolder,
+	isValid: true,
+	isDefault: false,
+	availableFreeSpace: 50,
+	totalSize: 200,
 };
 function failedResult(statusCode: number, message: string): ResultDTO<FolderPathDTO> {
-    return generateFailedResultDTO({
-        statusCode,
-        errors: [{ message, reasons: [], metadata: {} }],
-    });
+	return generateFailedResultDTO({
+		statusCode,
+		errors: [{ message, reasons: [], metadata: {} }],
+	});
 }
 
 const mounted: Array<{ unmount: () => void }> = [];

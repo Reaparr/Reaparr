@@ -5,14 +5,13 @@ import { createPinia, setActivePinia } from 'pinia';
 import type { Router } from 'vue-router';
 import type { BaseResultDTO } from '@dto';
 import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-test-base';
-import { isConnectivityFailure } from '@/plugins/3.boot.client';
+import { isConnectivityFailure, setupAxios } from '@/plugins/3.boot.client';
 import { useAlertStore, useAuthenticationStore, useGlobalStore, useIntegrationStore, useSettingsStore, useSignalrStore, useUpdateStore } from '@store';
 import { AuthenticationPaths, DebugPaths, DownloadPaths } from '@api-urls';
 import { generateFailedResultDTO, generateResultDTO } from '@mock';
 import { of } from 'rxjs';
 import { StoreNames } from '@interfaces';
 import { axiosObservable, apiCheckPipe } from '@/types/api/base/ApiPipes';
-import { setupAxios } from '@/plugins/3.boot.client';
 
 const notificationMocks = vi.hoisted(() => ({
 	showErrorNotification: vi.fn(),
@@ -209,24 +208,24 @@ describe('setupAxios()', () => {
 		expect(notificationMocks.showErrorNotification).not.toHaveBeenCalled();
 	});
 
-  test.each([
-    { name: 'network failure with debug mode disabled', debugModeEnabled: false, arrange: () => mock.onGet('/api/Offline').networkError() },
-    { name: 'network failure with debug mode enabled', debugModeEnabled: true, arrange: () => mock.onGet('/api/Offline').networkError() },
-    { name: 'timeout with debug mode disabled', debugModeEnabled: false, arrange: () => mock.onGet('/api/Offline').timeout() },
-    { name: 'timeout with debug mode enabled', debugModeEnabled: true, arrange: () => mock.onGet('/api/Offline').timeout() },
-  ])('Should keep connectivity failures silent: $name', async ({ debugModeEnabled, arrange }) => {
-    // Arrange
-    useSettingsStore().debugSettings.debugModeEnabled = debugModeEnabled;
-    const alertStore = useAlertStore();
-    arrange();
+	test.each([
+		{ name: 'network failure with debug mode disabled', debugModeEnabled: false, arrange: () => mock.onGet('/api/Offline').networkError() },
+		{ name: 'network failure with debug mode enabled', debugModeEnabled: true, arrange: () => mock.onGet('/api/Offline').networkError() },
+		{ name: 'timeout with debug mode disabled', debugModeEnabled: false, arrange: () => mock.onGet('/api/Offline').timeout() },
+		{ name: 'timeout with debug mode enabled', debugModeEnabled: true, arrange: () => mock.onGet('/api/Offline').timeout() },
+	])('Should keep connectivity failures silent: $name', async ({ debugModeEnabled, arrange }) => {
+		// Arrange
+		useSettingsStore().debugSettings.debugModeEnabled = debugModeEnabled;
+		const alertStore = useAlertStore();
+		arrange();
 
-    // Act
-    await Axios.get('/api/Offline').catch((error) => error);
+		// Act
+		await Axios.get('/api/Offline').catch((error) => error);
 
-    // Assert
-    expect(notificationMocks.showErrorNotification).not.toHaveBeenCalled();
-    expect(alertStore.alerts).toEqual([]);
-  });
+		// Assert
+		expect(notificationMocks.showErrorNotification).not.toHaveBeenCalled();
+		expect(alertStore.alerts).toEqual([]);
+	});
 	test('Should classify and suppress network-error popups', async () => {
 		// Arrange
 		const alertStore = useAlertStore();
