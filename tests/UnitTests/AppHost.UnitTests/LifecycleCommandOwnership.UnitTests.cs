@@ -72,6 +72,8 @@ public class LifecycleCommandOwnershipUnitTests : BaseUnitTest
             .Setup(x => x.CheckDownloadQueueForAllServers(CancellationToken.None))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
+        var notifications = new Mock<INotificationIntegration>(MockBehavior.Strict);
+        notifications.Setup(x => x.SetupAsync(CancellationToken.None)).ReturnsAsync(Result.Ok()).Verifiable(Times.Once());
         var backgroundJobs = new Mock<IBackgroundJobsSetup>(MockBehavior.Strict);
         backgroundJobs
             .Setup(x => x.SetupAsync(CancellationToken.None))
@@ -106,6 +108,7 @@ public class LifecycleCommandOwnershipUnitTests : BaseUnitTest
                 builder.RegisterInstance(backgroundJobs.Object).As<IBackgroundJobsSetup>();
                 builder.RegisterInstance(telemetry.Object).As<ITelemetry>();
                 builder.RegisterInstance(moveQueue.Object).As<IMoveDownloadFileQueue>();
+                builder.RegisterInstance(notifications.Object).As<INotificationIntegration>();
                 builder.RegisterType<Boot>();
             }
         );
@@ -123,6 +126,7 @@ public class LifecycleCommandOwnershipUnitTests : BaseUnitTest
         userService.Verify();
         roleService.Verify();
         downloadQueue.Verify();
+        notifications.Verify();
         backgroundJobs.Verify();
         telemetry.Verify();
         moveQueue.Verify();

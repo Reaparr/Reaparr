@@ -21,6 +21,11 @@ public class BootUnitTests : BaseUnitTest<Boot>
         Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStarted).Returns(applicationStarted.Token);
         Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStopping).Returns(CancellationToken.None);
         Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStopped).Returns(CancellationToken.None);
+        Mock.Mock<INotificationIntegration>()
+            .InSequence(sequence)
+            .Setup(x => x.TrackInstanceReady())
+            .Returns(true)
+            .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
             .InSequence(sequence)
             .Setup(x => x.Send(It.IsAny<MigrateLegacyArrSettingsCommand>(), CancellationToken.None))
@@ -48,6 +53,7 @@ public class BootUnitTests : BaseUnitTest<Boot>
 
         // Assert
         Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<INotificationIntegration>().Verify(x => x.TrackInstanceReady(), Times.Once());
     }
 
     [Test]
@@ -69,6 +75,11 @@ public class BootUnitTests : BaseUnitTest<Boot>
             .InSequence(sequence)
             .Setup(x => x.InitializeAsync())
             .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        Mock.Mock<INotificationIntegration>()
+            .InSequence(sequence)
+            .Setup(x => x.SetupAsync(CancellationToken))
+            .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadQueue>()
             .InSequence(sequence)
@@ -97,6 +108,8 @@ public class BootUnitTests : BaseUnitTest<Boot>
         // Assert
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<ITelemetry>().Verify();
+        Mock.Mock<INotificationIntegration>().Verify(x => x.SetupAsync(CancellationToken), Times.Once());
+        Mock.Mock<INotificationIntegration>().Verify(x => x.TrackInstanceReady(), Times.Never());
         Mock.Mock<IDownloadQueue>().Verify();
         Mock.Mock<IBackgroundJobsSetup>().Verify();
         Mock.Mock<IMoveDownloadFileQueue>()
@@ -113,6 +126,7 @@ public class BootUnitTests : BaseUnitTest<Boot>
         Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStarted).Returns(CancellationToken.None);
         Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStopping).Returns(CancellationToken.None);
         Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStopped).Returns(CancellationToken.None);
+        Mock.Mock<INotificationIntegration>().Setup(x => x.SetupAsync(CancellationToken)).ReturnsAsync(Result.Ok());
         Mock.Mock<ICommandExecutor>()
             .InSequence(sequence)
             .Setup(x => x.Send(It.IsAny<CreateDefaultAppUserCommand>(), It.IsAny<CancellationToken>()))
@@ -158,6 +172,7 @@ public class BootUnitTests : BaseUnitTest<Boot>
         Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStarted).Returns(CancellationToken.None);
         Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStopping).Returns(CancellationToken.None);
         Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStopped).Returns(CancellationToken.None);
+        Mock.Mock<INotificationIntegration>().Setup(x => x.SetupAsync(CancellationToken)).ReturnsAsync(Result.Ok());
         Mock.Mock<ICommandExecutor>()
             .InSequence(sequence)
             .Setup(x => x.Send(It.IsAny<CreateDefaultAppUserCommand>(), It.IsAny<CancellationToken>()))
@@ -247,6 +262,7 @@ public class BootUnitTests : BaseUnitTest<Boot>
         Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStarted).Returns(CancellationToken.None);
         Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStopping).Returns(CancellationToken.None);
         Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStopped).Returns(CancellationToken.None);
+        Mock.Mock<INotificationIntegration>().Setup(x => x.SetupAsync(startupToken)).ReturnsAsync(Result.Ok());
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<CreateDefaultAppUserCommand>(), startupToken))
             .ReturnsAsync(Result.Ok())
@@ -307,10 +323,18 @@ public class BootUnitTests : BaseUnitTest<Boot>
         // Arrange
         SetAppRuntimeInfo(x => x.IsIntegrationTestMode = true);
 
-        Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStarted).Returns(CancellationToken.None);
-        Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStopping).Returns(CancellationToken.None);
+        using var started = new CancellationTokenSource();
+        using var stopping = new CancellationTokenSource();
+        var stoppingToken = stopping.Token;
+        Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStarted).Returns(started.Token);
+        Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStopping).Returns(stopping.Token);
         Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStopped).Returns(CancellationToken.None);
-        Mock.Mock<IHostApplicationLifetime>().Setup(x => x.StopApplication()).Verifiable(Times.Once());
+        Mock.Mock<IHostApplicationLifetime>()
+            .Setup(x => x.StopApplication())
+            .Callback(stopping.Cancel)
+            .Verifiable(Times.Once());
+        Mock.Mock<INotificationIntegration>().Setup(x => x.SetupAsync(CancellationToken)).ReturnsAsync(Result.Ok());
+        Mock.Mock<INotificationIntegration>().Setup(x => x.TrackInstanceShutdownStarted(true)).Returns(true).Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<CreateDefaultAppUserCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Ok())
@@ -324,7 +348,7 @@ public class BootUnitTests : BaseUnitTest<Boot>
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadQueue>()
-            .Setup(x => x.Setup(CancellationToken.None))
+            .Setup(x => x.Setup(stoppingToken))
             .Returns(Result.Ok())
             .Verifiable(Times.Once());
         Mock.Mock<IBackgroundJobsSetup>()
@@ -334,28 +358,35 @@ public class BootUnitTests : BaseUnitTest<Boot>
 
         // Act
         await Sut.StartAsync(CancellationToken);
+        await started.CancelAsync();
 
         // Assert
         Mock.Mock<IHostApplicationLifetime>().Verify();
+        Mock.Mock<INotificationIntegration>().Verify();
+        Mock.Mock<INotificationIntegration>().Verify(x => x.TrackInstanceReady(), Times.Never());
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<IDownloadQueue>().Verify();
         Mock.Mock<IBackgroundJobsSetup>().Verify();
     }
 
     [Test]
-    public async Task ShouldRunShutdownPipelineOnce_WhenHostStopsConcurrently()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldRunShutdownPipelineOnce_WhenHostStopsConcurrently(bool hostSignalsFirst)
     {
         // Arrange
         var lifetime = Mock.Mock<IHostApplicationLifetime>();
         using var started = new CancellationTokenSource();
+        using var stopping = new CancellationTokenSource();
+        var stoppingToken = stopping.Token;
         lifetime.SetupGet(x => x.ApplicationStarted).Returns(started.Token);
-        lifetime.SetupGet(x => x.ApplicationStopping).Returns(CancellationToken.None);
+        lifetime.SetupGet(x => x.ApplicationStopping).Returns(stopping.Token);
         lifetime.SetupGet(x => x.ApplicationStopped).Returns(CancellationToken.None);
         var startupEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseStartup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var commands = Mock.Mock<ICommandExecutor>();
         commands
-            .Setup(x => x.Send(It.IsAny<MigrateLegacyArrSettingsCommand>(), CancellationToken.None))
+            .Setup(x => x.Send(It.IsAny<MigrateLegacyArrSettingsCommand>(), stoppingToken))
             .Returns(async () =>
             {
                 startupEntered.SetResult();
@@ -364,11 +395,11 @@ public class BootUnitTests : BaseUnitTest<Boot>
             })
             .Verifiable(Times.Once());
         commands
-            .Setup(x => x.Send(It.IsAny<RecalculatePlexGenreTypesCommand>(), CancellationToken.None))
+            .Setup(x => x.Send(It.IsAny<RecalculatePlexGenreTypesCommand>(), stoppingToken))
             .ReturnsAsync(Result.Ok(new PlexGenreTypeRecalculationResult(0, 0)))
             .Verifiable(Times.Once());
         commands
-            .Setup(x => x.Send(It.IsAny<NotifyArrAppsOnStartupCommand>(), CancellationToken.None))
+            .Setup(x => x.Send(It.IsAny<NotifyArrAppsOnStartupCommand>(), stoppingToken))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
         var queueStopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -402,16 +433,30 @@ public class BootUnitTests : BaseUnitTest<Boot>
             .Setup(x => x.Send(It.IsAny<AutoPauseActiveDownloadsCommand>(), CancellationToken.None))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
+
+        var notifications = Mock.Mock<INotificationIntegration>();
+        notifications.Setup(x => x.TrackInstanceReady()).Returns(true);
+        var shutdown = new MockSequence();
+        notifications.InSequence(shutdown).Setup(x => x.TrackInstanceShutdownStarted(false)).Returns(true).Verifiable(Times.Once());
         Mock.Mock<IBackgroundJobsSetup>()
+            .InSequence(shutdown)
             .Setup(x => x.StopAsync(CancellationToken.None))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
+        notifications.InSequence(shutdown).Setup(x => x.StopAsync(CancellationToken.None)).ReturnsAsync(Result.Ok()).Verifiable(Times.Once());
 
         // Act
         var boot = Sut;
         await started.CancelAsync();
         await startupEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        if (hostSignalsFirst)
+        {
+            await stopping.CancelAsync();
+            notifications.Verify(x => x.TrackInstanceShutdownStarted(false), Times.Once());
+        }
         var firstStop = boot.StopAsync(CancellationToken.None);
+        if (!hostSignalsFirst)
+            await stopping.CancelAsync();
         try
         {
             scheduler.Verify(x => x.Standby(CancellationToken.None), Times.Never());
@@ -441,5 +486,7 @@ public class BootUnitTests : BaseUnitTest<Boot>
         queue.Verify();
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<IBackgroundJobsSetup>().Verify();
+        notifications.Verify(x => x.TrackInstanceShutdownStarted(false), Times.Once());
+        notifications.Verify(x => x.StopAsync(CancellationToken.None), Times.Once());
     }
 }
