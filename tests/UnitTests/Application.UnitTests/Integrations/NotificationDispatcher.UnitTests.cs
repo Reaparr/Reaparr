@@ -282,6 +282,25 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         );
     }
 
+    [Test]
+    public async Task ShouldThrottleChangedSyncCountsPerLibrary()
+    {
+        await SetupDatabase(68724, config => config.PlexMovieLibraryCount = 1);
+        var libraryId = await IDbContext.PlexLibraries.Select(x => x.Id).FirstAsync(CancellationToken);
+        var clock = new DispatchClock();
+        using var receiver = new Receiver();
+        using var dispatcher = CreateDispatcher(clock, receiver);
+        var item = new LibraryProgressItem { MediaType = PlexMediaType.Movie, Received = 1, Total = 5, TimeRemaining = TimeSpan.Zero };
+        var first = new LibraryProgress { PlexLibraryId = libraryId, PlexLibraryType = PlexMediaType.Movie, Items = [item] };
+        var second = first with { Items = [item with { Received = 2 }] };
+
+        (await dispatcher.TrackLibrarySyncUpdateAsync(first)).ShouldBeTrue();
+        (await dispatcher.TrackLibrarySyncUpdateAsync(second)).ShouldBeFalse();
+        clock.Advance(TimeSpan.FromSeconds(1));
+        (await dispatcher.TrackLibrarySyncUpdateAsync(first)).ShouldBeFalse();
+        (await dispatcher.TrackLibrarySyncUpdateAsync(second)).ShouldBeTrue();
+    }
+
     private NotificationDispatcher CreateDispatcher(TimeProvider clock, HttpMessageHandler receiver)
     {
         var factory = new Mock<IHttpClientFactory>(MockBehavior.Strict);
@@ -343,6 +362,8 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
         public override long GetTimestamp() => Interlocked.Read(ref _timestamp);
+
+        public void Advance(TimeSpan amount) => Interlocked.Add(ref _timestamp, amount.Ticks);
 
         public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
 

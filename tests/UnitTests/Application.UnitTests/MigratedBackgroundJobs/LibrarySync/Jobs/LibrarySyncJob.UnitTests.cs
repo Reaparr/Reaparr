@@ -28,6 +28,10 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
 
     private void SetupBeginJob()
     {
+        var notifications = Mock.Mock<INotificationIntegration>();
+        notifications.Setup(x => x.TrackLibrarySyncStartedAsync(It.IsAny<int>())).ReturnsAsync(true);
+        notifications.Setup(x => x.TrackLibrarySyncCompletedAsync(It.IsAny<int>())).ReturnsAsync(true);
+        notifications.Setup(x => x.TrackLibrarySyncFailedAsync(It.IsAny<int>())).ReturnsAsync(true);
         Mock.Mock<ITelemetry>()
             .Setup(x =>
                 x.BeginJob(

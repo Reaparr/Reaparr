@@ -11,24 +11,9 @@ public sealed partial class NotificationDispatcher
     public Task<bool> TrackLibrarySyncFailedAsync(int plexLibraryId) =>
         TrackLibrarySyncAsync(NotificationEvent.LibrarySyncFailed, plexLibraryId);
 
-    public async Task<bool> TrackLibrarySyncUpdateAsync(
-        int plexLibraryId,
-        int received,
-        int? total,
-        decimal? percentage,
-        string timeRemaining,
-        bool isComplete,
-        (
-            PlexMediaType MediaType,
-            int Received,
-            int? Total,
-            decimal? Percentage,
-            string TimeRemaining,
-            bool IsComplete
-        )[] items
-    )
+    public async Task<bool> TrackLibrarySyncUpdateAsync(LibraryProgress progress)
     {
-        var data = await LoadLibraryIdentityAsync(plexLibraryId);
+        var data = await LoadLibraryIdentityAsync(progress.PlexLibraryId);
         if (data is not { } syncData)
             return false;
         return TryPublish(
@@ -40,22 +25,12 @@ public sealed partial class NotificationDispatcher
                 syncData.PlexLibraryId,
                 syncData.PlexLibraryDisplayName,
                 PlexLibraryType = syncData.PlexLibraryType.ToString(),
-                Received = received,
-                Total = total,
-                Percentage = percentage,
-                TimeRemaining = timeRemaining,
-                IsComplete = isComplete,
-                Items = items
-                    .Select(x => new
-                    {
-                        MediaType = x.MediaType.ToString(),
-                        x.Received,
-                        x.Total,
-                        x.Percentage,
-                        x.TimeRemaining,
-                        x.IsComplete,
-                    })
-                    .ToArray(),
+                progress.Received,
+                progress.Total,
+                progress.Percentage,
+                progress.TimeRemaining,
+                progress.IsComplete,
+                progress.Items,
             }
         );
     }
