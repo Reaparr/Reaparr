@@ -369,6 +369,7 @@ public class TelemetryProxyUnitTests : BaseUnitTest
         var telemetry = new Mock<ITelemetry>(MockBehavior.Strict);
         telemetry.Setup(x => x.BeginRequest(null)).Returns(Disposable.Empty).Verifiable(Times.Once());
         var services = new ServiceCollection()
+            .AddLogging()
             .AddSingleton(
                 new TelemetryProxy(
                     forwarderProvider.GetRequiredService<IHttpForwarder>(),
