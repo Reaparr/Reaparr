@@ -227,6 +227,9 @@ describe('PostHog browser plugin', () => {
 		expect(posthogMock.client.startSessionRecording).toHaveBeenCalledOnce();
 		expect(posthogMock.client.unregister).toHaveBeenCalledWith('environment');
 		expect(posthogMock.client.unregister).toHaveBeenCalledWith('release');
+		expect(posthogMock.client.unregister).toHaveBeenCalledWith('release_version');
+		expect(posthogMock.client.unregister.mock.invocationCallOrder.at(-1)!)
+			.toBeLessThan(posthogMock.client.register.mock.invocationCallOrder[0]!);
 		expect(posthogMock.client.register).toHaveBeenCalledWith(expect.objectContaining({
 			release_channel: 'dev', runtime_environment: 'Production', runtime_mode: 'docker', runtime_identifier: 'linux-x64',
 		}));

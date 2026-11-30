@@ -265,6 +265,7 @@ export default defineNuxtPlugin({
 			if (client.get_distinct_id() !== bootstrap.distinctId) client.reset();
 			client.unregister('environment');
 			client.unregister('release');
+			client.unregister('release_version');
 			client.register({
 				$app_version: bootstrap.releaseVersion,
 				build_date: bootstrap.buildDate,
