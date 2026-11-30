@@ -55,6 +55,9 @@ public static class ResultDTOMapper
             if (result.Has201CreatedRequestSuccess())
                 return StatusCodes.Status201Created;
 
+            if (result.HasStatusCode(StatusCodes.Status202Accepted))
+                return StatusCodes.Status202Accepted;
+
             // Status code 204 No Content
             if (result.Has204NoContentRequestSuccess())
                 return StatusCodes.Status204NoContent;

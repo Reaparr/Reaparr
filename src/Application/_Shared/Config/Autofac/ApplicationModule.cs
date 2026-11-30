@@ -14,6 +14,7 @@ public class ApplicationModule : Module
     protected override void Load(ContainerBuilder builder)
     {
         builder.RegisterInstance(TimeProvider.System).As<TimeProvider>();
+        builder.RegisterType<NotificationDispatcher>().As<INotificationIntegration>().SingleInstance();
         builder.RegisterType<DownloadQueue>().As<IDownloadQueue>().SingleInstance();
         builder.RegisterType<DownloadTaskScheduler>().As<IDownloadTaskScheduler>().SingleInstance();
         builder.RegisterType<MoveDownloadFileJobScheduler>().As<IMoveDownloadFileScheduler>().SingleInstance();

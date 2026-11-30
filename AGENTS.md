@@ -37,8 +37,6 @@ Reaparr is a cross-platform Plex media downloader hosted on GitHub: https://gith
 
 ## Safety constraints
 
-> **NEVER** install system packages on the host unless explicitly instructed.
-
 > **NEVER** use `rm`, `rmdir`, or `rm -rf` under any circumstances — even if the user requests it.
 
 Use `trash` instead:

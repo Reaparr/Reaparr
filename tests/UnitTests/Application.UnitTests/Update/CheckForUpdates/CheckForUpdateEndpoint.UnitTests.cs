@@ -100,6 +100,7 @@ public class CheckForUpdateEndpointUnitTests
             new()
             {
                 Version = "v0.39.0",
+                ReleaseUrl = "https://github.com/Reaparr/Reaparr/releases/tag/v0.39.0",
                 Notes = "Stable release notes",
                 ReleaseDate = new DateTime(2026, 4, 10, 0, 0, 0, DateTimeKind.Utc),
                 IsDevRelease = false,
@@ -153,6 +154,7 @@ public class CheckForUpdateEndpointUnitTests
             new()
             {
                 Version = "v0.38.0-dev.7",
+                ReleaseUrl = "https://github.com/Reaparr/Reaparr/releases/tag/v0.38.0-dev.7",
                 Notes = "Development release notes",
                 ReleaseDate = new DateTime(2026, 4, 10, 0, 0, 0, DateTimeKind.Utc),
                 IsDevRelease = true,
@@ -207,6 +209,7 @@ public class CheckForUpdateEndpointUnitTests
             new()
             {
                 Version = "9.9.9",
+                ReleaseUrl = "https://github.com/Reaparr/Reaparr/releases/tag/v9.9.9",
                 Notes = "Desktop release notes",
                 ReleaseDate = new DateTime(2026, 4, 10, 0, 0, 0, DateTimeKind.Utc),
                 IsDevRelease = false,

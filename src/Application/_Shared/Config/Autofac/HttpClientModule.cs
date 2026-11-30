@@ -9,6 +9,21 @@ public static class HttpClientModule
     public static readonly string DefaultClientName = string.Empty;
     public static readonly string PlexThumbnailClientName = "PlexThumbnail";
     internal static readonly string GitHubClientName = "GitHub";
+    internal const string NotificationClientName = "ExternalNotification";
+
+    public static void RegisterNotificationHttpClient(this IServiceCollection services)
+    {
+        services
+            .AddHttpClient(NotificationClientName)
+            .ConfigurePrimaryHttpMessageHandler(() =>
+                new SocketsHttpHandler
+                {
+                    AllowAutoRedirect = false,
+                    UseCookies = false,
+                    ActivityHeadersPropagator = DistributedContextPropagator.CreateNoOutputPropagator(),
+                }
+            );
+    }
 
     public static void RegisterDefaultHttpClient(this IServiceCollection services)
     {

@@ -19,6 +19,10 @@ public interface IReaparrDbContext : IDisposable
 
     DbSet<Notification> Notifications { get; }
 
+    DbSet<WebhookIntegration> WebhookNotificationIntegrations { get; }
+
+    DbSet<AppriseIntegration> AppriseNotificationIntegrations { get; }
+
     DbSet<PlexLibrary> PlexLibraries { get; }
     DbSet<StreamLanguage> StreamLanguages { get; }
 

@@ -1078,6 +1078,11 @@
           "Microsoft.EntityFrameworkCore.Relational": "10.0.0"
         }
       },
+      "RestSharp": {
+        "type": "Transitive",
+        "resolved": "114.1.0",
+        "contentHash": "QXpO6o0lKmbzBPhLZ1nBiZj9Vdb/3qRTyo0s0Vllm9HRLzpD2X+I9tkhGE4WWno6WyUkRsVP1jnyvDyQ5SakGg=="
+      },
       "Semver": {
         "type": "Transitive",
         "resolved": "3.0.0",
@@ -1478,6 +1483,7 @@
           "Reaparr.Settings": "[1.0.0, )",
           "Reaparr.Settings.Contracts": "[1.0.0, )",
           "Reaparr.SignalR.Contracts": "[1.0.0, )",
+          "RestSharp": "[114.1.0, )",
           "Semver": "[3.0.0, )",
           "Velopack": "[1.2.161, )"
         }
