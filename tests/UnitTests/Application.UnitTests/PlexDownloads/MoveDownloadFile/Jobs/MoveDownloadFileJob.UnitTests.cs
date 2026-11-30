@@ -150,7 +150,8 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
         );
         control.DirectoryMeta.DownloadRootPath = paths.DefaultDownloadsDestinationFolder;
         target.DataReceived = 0;
-        target.DataTotal = 4;
+        // A retained file is renamed, not copied. Its notification must report the file length, not the estimate.
+        target.DataTotal = scenario == "keep" ? 6 : 4;
         target.DownloadStatus = scenario switch
         {
             "paused" => DownloadStatus.MovePaused,
@@ -276,7 +277,18 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
                 }
             )
             .Verifiable(scenario is "keep" or "already-moved" ? Times.Never() : Times.Once());
+        var finalPath = scenario == "keep" ? target.DownloadFilePath.RemoveReapTempSuffix() : expectedDestination;
+        var publicationOrder = new MockSequence();
+        var notifications = Mock.Mock<INotificationIntegration>();
+        notifications
+            .InSequence(publicationOrder)
+            .Setup(x =>
+                x.TrackDownloadCompletedAsync(key.Id, key.Type, null, target.FileName, finalPath, bytes.LongLength)
+            )
+            .ReturnsAsync(true)
+            .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
+            .InSequence(publicationOrder)
             .Setup(x =>
                 x.Send(It.Is<CleanUpDownloadTaskFoldersCommand>(c => c.DownloadTaskKey == key), CancellationToken.None)
             )
@@ -324,12 +336,11 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
         persisted.ToParentKey().ShouldBe(target.ToParentKey());
         persisted.DownloadStatus.ShouldBe(DownloadStatus.Completed);
         persisted.DataReceived.ShouldBe(0);
-        persisted.FileDataTransferred.ShouldBe(4);
-        persisted.CurrentFileTransferBytesOffset.ShouldBe(4);
+        persisted.FileDataTransferred.ShouldBe(target.DataTotal);
+        persisted.CurrentFileTransferBytesOffset.ShouldBe(target.DataTotal);
         persisted.Percentage.ShouldBe(100);
         persisted.TimeRemaining.ShouldBe(0);
         persisted.DirectoryMeta.ShouldBe(target.DirectoryMeta);
-        var finalPath = scenario == "keep" ? target.DownloadFilePath.RemoveReapTempSuffix() : expectedDestination;
         (await fs.File.ReadAllBytesAsync(finalPath, CancellationToken)).ShouldBe(bytes);
         fs.Path.GetFileName(finalPath).ShouldBe(target.FileName);
         fs.File.Exists(target.DownloadFilePath).ShouldBeFalse();
@@ -368,6 +379,10 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
         controlLogs.Errors.Count.ShouldBe(0);
         controlLogs.Value.ShouldBeEmpty();
         cancellation.IsCancellationRequested.ShouldBe(scenario == "late-cancellation");
+        notifications.Verify(
+            x => x.TrackDownloadCompletedAsync(key.Id, key.Type, null, target.FileName, finalPath, bytes.LongLength),
+            Times.Once()
+        );
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<IMoveDownloadFileQueue>().Verify();
         Mock.Mock<IEventPublisher>().Verify();
@@ -494,7 +509,7 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
             b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>().SingleInstance()
         );
         Mock.Mock<IDownloadManagerSettings>().SetupGet(x => x.KeepCompletedInDownloadFolder).Returns(false);
-        Result? moveOutcome = null;
+        Result<MovedDownloadFile>? moveOutcome = null;
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.Is<MoveDownloadFileFromFileTaskCommand>(c => c.Key == key), token))
             .Returns<MoveDownloadFileFromFileTaskCommand, CancellationToken>(
@@ -583,7 +598,7 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
             );
         }
         if (scenario != "cancelled")
-            notified.ShouldBeSameAs(moveOutcome);
+            notified.ShouldNotBeNull().Errors.ShouldBe(moveOutcome.Errors);
         var retained = (await dbContext.GetDownloadTaskFileAsync(control.ToKey(), CancellationToken))!;
         retained.DownloadStatus.ShouldBe(DownloadStatus.Queued);
         retained.FileDataTransferred.ShouldBe(0);
@@ -611,7 +626,7 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
             .Message.ShouldBe(
                 scenario == "cancelled"
                     ? $"Download {target.FileName} transitioned to status: {DownloadStatus.MovePaused}"
-                    : moveOutcome.ToString()
+                    : notified!.ToString()
             );
         var controlLogs = await dbContext.GetDownloadTaskLogsAsync(control.ToKey(), null, null, CancellationToken);
         controlLogs.IsSuccess.ShouldBeTrue();
@@ -817,6 +832,7 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
         );
         fs.File.Exists(target.DownloadFilePath).ShouldBeFalse();
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+        Mock.Mock<INotificationIntegration>().VerifyNoOtherCalls();
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<IMoveDownloadFileQueue>().Verify();
         Mock.Mock<ICommandExecutor>()

@@ -3,10 +3,12 @@ using System.Threading.Channels;
 
 namespace Reaparr.Application;
 
+public readonly record struct MovedDownloadFile(string FilePath, long FinalBytes);
+
 public record MoveDownloadFileFromFileTaskCommand(
     DownloadTaskKey Key,
     Subject<IDownloadFileTransferProgress>? MoveDownloadFileProgress = null
-) : ICommand<Result>;
+) : ICommand<Result<MovedDownloadFile>>;
 
 public class MoveDownloadFileFromFileTaskCommandValidator : AbstractValidator<MoveDownloadFileFromFileTaskCommand>
 {
@@ -16,7 +18,8 @@ public class MoveDownloadFileFromFileTaskCommandValidator : AbstractValidator<Mo
     }
 }
 
-public class MoveDownloadFileFromFileTaskCommandHandler : ICommandHandler<MoveDownloadFileFromFileTaskCommand, Result>
+public class MoveDownloadFileFromFileTaskCommandHandler
+    : ICommandHandler<MoveDownloadFileFromFileTaskCommand, Result<MovedDownloadFile>>
 {
     private readonly ILogger _log;
     private readonly ICommandExecutor _commandExecutor;
@@ -58,7 +61,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler : ICommandHandler<MoveDo
         _telemetry = telemetry;
     }
 
-    public async Task<Result> ExecuteAsync(
+    public async Task<Result<MovedDownloadFile>> ExecuteAsync(
         MoveDownloadFileFromFileTaskCommand command,
         CancellationToken cancellationToken
     )
@@ -143,7 +146,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler : ICommandHandler<MoveDo
                         "Move marked finished via renamed downloads file (keep-in-downloads) for {DownloadTaskId}",
                         key.Id
                     );
-                return Result.Ok();
+                return Result.Ok(new MovedDownloadFile(movedInDownloadsPath!, movedInDownloadsSizeResult.Value));
             }
 
             if (movedInDownloadsExists)
@@ -197,7 +200,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler : ICommandHandler<MoveDo
                     CancellationToken.None
                 );
                 _log.Here().Debug("Move marked finished via existing destination file for {DownloadTaskId}", key.Id);
-                return Result.Ok();
+                return Result.Ok(new MovedDownloadFile(destinationPath, destinationSizeResult.Value));
             }
             else
             {
@@ -227,6 +230,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler : ICommandHandler<MoveDo
                 }
 
                 _file.Move(downloadFilePath, destinationPath);
+                var finalBytes = _file.FileSystem.FileInfo.New(destinationPath).Length;
 
                 downloadTask.CurrentFileTransferBytesOffset = downloadTask.DataTotal;
                 downloadTask.FileDataTransferred = downloadTask.DataTotal;
@@ -245,7 +249,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler : ICommandHandler<MoveDo
                     CancellationToken.None
                 );
                 _log.Here().Debug("In-place rename succeeded for {DownloadTaskId}", key.Id);
-                return Result.Ok();
+                return new MovedDownloadFile(destinationPath, finalBytes);
             }
 
             // Determine if we should keep the file in the downloads directory
@@ -280,6 +284,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler : ICommandHandler<MoveDo
                 }
 
                 _file.Move(downloadFilePath, targetInDownloads);
+                var finalBytes = _file.FileSystem.FileInfo.New(targetInDownloads).Length;
 
                 downloadTask.CurrentFileTransferBytesOffset = downloadTask.DataTotal;
                 downloadTask.FileDataTransferred = downloadTask.DataTotal;
@@ -303,7 +308,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler : ICommandHandler<MoveDo
                         key.Id,
                         targetInDownloads
                     );
-                return Result.Ok();
+                return new MovedDownloadFile(targetInDownloads, finalBytes);
             }
 
             // Ensure destination directory exists
@@ -429,6 +434,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler : ICommandHandler<MoveDo
                 return await ErrorDownloadTask(key, moveResult);
 
             _log.Here().Debug("Resumable move completed successfully for {DownloadTaskId}", key.Id);
+            var finalLength = _file.FileSystem.FileInfo.New(destinationPath).Length;
 
             // Instant finish on rename
             downloadTask.CurrentFileTransferBytesOffset = downloadTask.DataTotal;
@@ -448,6 +454,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler : ICommandHandler<MoveDo
                 CancellationToken.None
             );
             _log.Here().Debug("Move finished for {DownloadTaskId}: {DestinationPath}", key.Id, destinationPath);
+            return new MovedDownloadFile(destinationPath, finalLength);
         }
         catch (OperationCanceledException)
         {
@@ -478,8 +485,6 @@ public class MoveDownloadFileFromFileTaskCommandHandler : ICommandHandler<MoveDo
         {
             moveDownloadFileProgress?.OnCompleted();
         }
-
-        return Result.Ok();
     }
 
     private async Task<Result> MoveWithResumeAsync(
