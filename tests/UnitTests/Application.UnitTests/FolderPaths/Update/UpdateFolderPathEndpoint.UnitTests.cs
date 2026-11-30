@@ -183,6 +183,8 @@ public class UpdateFolderPathEndpointUnitTests
         var beforeResolved = await db.GetDownloadFolder(identity);
         beforeResolved.Id.ShouldBe(11);
         var request = Request(11, requestedFolderType, requestedMediaType);
+        if (accepted)
+            SetupDirectoryStats(11);
 
         // Act
         var outcome = await TestEndpointHandleAsync(request);
@@ -210,6 +212,7 @@ public class UpdateFolderPathEndpointUnitTests
         {
             var value = result.Value.ShouldNotBeNull();
             (value.Id, value.DisplayName, value.Directory, value.FolderType, value.MediaType).ShouldBe(expected);
+            Mock.Mock<ICommandExecutor>().Verify();
         }
         else
             result.Value.ShouldBeNull();
@@ -248,6 +251,8 @@ public class UpdateFolderPathEndpointUnitTests
         await db
             .PlexLibraries.Where(x => x.Id == libraryId)
             .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsEnabled, libraryEnabled), CancellationToken);
+        if (accepted)
+            SetupDirectoryStats(11);
 
         // Act
         var outcome = await TestEndpointHandleAsync(Request(11, requestedFolderType, requestedMediaType));
@@ -280,6 +285,7 @@ public class UpdateFolderPathEndpointUnitTests
         {
             var value = result.Value.ShouldNotBeNull();
             (value.Id, value.DisplayName, value.Directory, value.FolderType, value.MediaType).ShouldBe(expected);
+            Mock.Mock<ICommandExecutor>().Verify();
         }
         else
             result.Value.ShouldBeNull();
@@ -297,6 +303,24 @@ public class UpdateFolderPathEndpointUnitTests
         );
         await db.SaveChangesAsync(CancellationToken);
         var control = await db.FolderPaths.SingleAsync(x => x.Id == 12, CancellationToken);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<EnrichFolderPathDirectoryStatsCommand>(command =>
+                        command.FolderPaths.Count == 1
+                        && command.FolderPaths[0].Id == 11
+                        && command.FolderPaths[0].FolderType == FolderType.MovieFolder
+                        && command.FolderPaths[0].MediaType == PlexMediaType.Movie
+                        && command.FolderPaths[0].DisplayName == "Changed name"
+                        && command.FolderPaths[0].DirectoryPath == "/tmp/folder-role-new"
+                    ),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ReturnsAsync(
+                (EnrichFolderPathDirectoryStatsCommand command, CancellationToken _) => Result.Ok(command.FolderPaths)
+            )
+            .Verifiable(Times.Once());
 
         // Act
         var outcome = await TestEndpointHandleAsync(Request(11, FolderType.MovieFolder, PlexMediaType.Movie));
@@ -322,6 +346,7 @@ public class UpdateFolderPathEndpointUnitTests
             afterControl.FolderType,
             afterControl.MediaType
         ).ShouldBe((control.Id, control.DisplayName, control.DirectoryPath, control.FolderType, control.MediaType));
+        Mock.Mock<ICommandExecutor>().Verify();
     }
 
     [Test]
@@ -344,6 +369,7 @@ public class UpdateFolderPathEndpointUnitTests
                 IsDefault = true,
             },
         };
+        SetupDirectoryStats(before.Id);
 
         // Act
         var outcome = await TestEndpointHandleAsync(request);
@@ -364,6 +390,24 @@ public class UpdateFolderPathEndpointUnitTests
         );
         Mock.Mock<ITelemetry>()
             .Verify(x => x.FolderPathChanged(It.IsAny<FolderPath>(), TelemetryAction.Update), Times.Never);
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    private void SetupDirectoryStats(int folderId)
+    {
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<EnrichFolderPathDirectoryStatsCommand>(command =>
+                        command.FolderPaths.Count == 1 && command.FolderPaths[0].Id == folderId
+                    ),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ReturnsAsync(
+                (EnrichFolderPathDirectoryStatsCommand command, CancellationToken _) => Result.Ok(command.FolderPaths)
+            )
+            .Verifiable(Times.Once());
     }
 
     private static FolderPath NewFolder(int id, FolderType folderType, PlexMediaType mediaType) =>
