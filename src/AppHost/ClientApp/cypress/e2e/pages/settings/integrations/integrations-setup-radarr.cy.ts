@@ -35,11 +35,8 @@ const unconfiguredSummary: IntegrationSummary = {
 	name: integrationName,
 	baseUrl: integrationUrl,
 	category: integrationCategory,
-	provisioningState: IntegrationProvisioningState.Unconfigured,
-	lastConnectionTestStatus: TestConnectionStatus.Unknown,
-	downloadFolderId: 0,
-	externalDownloadClientId: null,
-	externalIndexerId: null,
+	enabled: true,
+	configured: false,
 };
 const unconfiguredDetail: RadarrIntegrationDTO = {
 	id: integrationId,
@@ -113,11 +110,8 @@ function createRadarrUrlScenario(): RadarrUrlScenario {
 			name: createRequest.name,
 			baseUrl: persistedUrl,
 			category: createRequest.category,
-			provisioningState: IntegrationProvisioningState.Unconfigured,
-			lastConnectionTestStatus: TestConnectionStatus.Unknown,
-			downloadFolderId: createRequest.downloadFolderId,
-			externalDownloadClientId: null,
-			externalIndexerId: null,
+			enabled: true,
+			configured: false,
 		},
 		calls: { create: 0, test: 0, setup: 0 },
 	};
@@ -239,11 +233,8 @@ describe('Radarr integrations', () => {
 			name: createRequest.name,
 			baseUrl: createRequest.url,
 			category: createRequest.category,
-			provisioningState: IntegrationProvisioningState.Unconfigured,
-			lastConnectionTestStatus: TestConnectionStatus.Success,
-			downloadFolderId: createRequest.downloadFolderId,
-			externalDownloadClientId: null,
-			externalIndexerId: null,
+			enabled: true,
+			configured: false,
 		};
 
 		cy.basePageSetup({ plexAccountCount: 0, plexServerCount: 0 });
@@ -356,11 +347,8 @@ describe('Radarr integrations', () => {
 			name: createRequest.name,
 			baseUrl: createRequest.url,
 			category: createRequest.category,
-			provisioningState: IntegrationProvisioningState.Unconfigured,
-			lastConnectionTestStatus: TestConnectionStatus.Success,
-			downloadFolderId: createRequest.downloadFolderId,
-			externalDownloadClientId: null,
-			externalIndexerId: null,
+			enabled: true,
+			configured: false,
 		};
 		const configuredDetail = { ...createdDetail, provisioningState: IntegrationProvisioningState.Configured };
 
@@ -447,14 +435,7 @@ describe('Radarr integrations', () => {
 		const configuredSummary: IntegrationSummary = {
 			...unconfiguredSummary,
 			name: updatedName,
-			downloadFolderId: 1,
-			provisioningState: IntegrationProvisioningState.Configured,
-			externalDownloadClientId: 1,
-			externalIndexerId: 2,
-			lastConnectionTestStatus: TestConnectionStatus.Success,
-			lastConnectionTestHttpStatusCode: 200,
-			lastConnectionTestErrorMessage: null,
-			lastConnectionTestedAt: testedAt,
+			configured: true,
 		};
 		const configuredDetail: RadarrIntegrationDTO = {
 			...unconfiguredDetail,
@@ -494,7 +475,7 @@ describe('Radarr integrations', () => {
 		}).as('testRadarrConnection');
 		cy.intercept('PUT', IntegrationPaths.updateRadarrIntegrationEndpoint(integrationId), (request) => {
 			updateCallCount++;
-			currentSummary = { ...currentSummary, name: request.body.name, baseUrl: request.body.url, category: request.body.category, downloadFolderId: request.body.downloadFolderId };
+			currentSummary = { ...currentSummary, name: request.body.name, baseUrl: request.body.url, category: request.body.category };
 			currentDetail = { ...currentDetail, name: request.body.name, url: request.body.url, apiKey: request.body.apiKey, category: request.body.category, downloadFolderId: request.body.downloadFolderId };
 			request.reply({ statusCode: 200, body: generateResultDTO(currentDetail) });
 		}).as('updateRadarr');

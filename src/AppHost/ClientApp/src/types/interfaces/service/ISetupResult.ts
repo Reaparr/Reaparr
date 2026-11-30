@@ -9,6 +9,7 @@ export enum StoreNames {
 	GlobalStore = 'GlobalStore',
 	HelpStore = 'HelpStore',
 	IntegrationStore = 'IntegrationStore',
+	NotificationIntegrationsStore = 'NotificationIntegrationsStore',
 	LibraryStore = 'LibraryStore',
 	LocalizationStore = 'LocalizationStore',
 	LogsStore = 'LogsStore',

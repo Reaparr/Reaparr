@@ -649,6 +649,10 @@ export interface FolderPathDTO {
   directory: string;
   displayName: string;
   folderType: FolderType;
+  /** @format int64 */
+  freeBytes?: null | number;
+  /** @format double */
+  freePercent?: null | number;
   /** @format int32 */
   id: number;
   isDefault: boolean;
@@ -759,29 +763,20 @@ export enum IntegrationSetupProgressStage {
 
 export interface IntegrationSummary {
   baseUrl: string;
-  category: string;
-  /** @format int32 */
-  downloadFolderId: number;
-  /** @format int32 */
-  externalDownloadClientId?: null | number;
-  /** @format int32 */
-  externalIndexerId?: null | number;
+  category?: null | string;
+  configured: boolean;
+  enabled: boolean;
   /** @format uuid */
   id: string;
-  lastConnectionTestErrorMessage?: null | string;
-  /** @format int32 */
-  lastConnectionTestHttpStatusCode?: null | number;
-  lastConnectionTestStatus: TestConnectionStatus;
-  /** @format date-time */
-  lastConnectionTestedAt?: null | string;
   name: string;
-  provisioningState: IntegrationProvisioningState;
   type: IntegrationType;
 }
 
 export enum IntegrationType {
   Sonarr = "Sonarr",
   Radarr = "Radarr",
+  Apprise = "Apprise",
+  Webhook = "Webhook",
 }
 
 export enum JobStatus {
@@ -828,6 +823,8 @@ export interface LibraryComparisonCompletedDTO {
   /** @format date-time */
   completedAt: string;
   mediaType: PlexMediaType;
+  /** @format int64 */
+  totalBytes?: null | number;
 }
 
 export interface LibrarySyncJobQueueDTO {
@@ -920,6 +917,10 @@ export type ListOfInt32 = number[];
 export type ListOfInt32OpC4FD0FCD9F0B = number[];
 
 export type ListOfMediaNavigationIndexDTO = MediaNavigationIndexDTO[];
+
+export type ListOfNotificationEventDefinition = NotificationEventDefinition[];
+
+export type ListOfNotificationIntegrationDTO = NotificationIntegrationDTO[];
 
 export type ListOfPhotoAlbumBrowseDTO = PhotoAlbumBrowseDTO[];
 
@@ -1046,6 +1047,30 @@ export interface NotificationDTO {
   message: string;
 }
 
+export interface NotificationEventDefinition {
+  category: string;
+  eventType: string;
+  title: string;
+}
+
+export interface NotificationIntegrationDTO {
+  configId?: null | string;
+  displayName: string;
+  enabled: boolean;
+  disabledEvents: string[];
+  headerValue?: null | string;
+  headerName?: null | string;
+  /** @format uuid */
+  id: string;
+  tag?: null | string;
+  url: string;
+}
+
+export interface NotificationIntegrationListDTO {
+  events: ListOfNotificationEventDefinition;
+  integrations: ListOfNotificationIntegrationDTO;
+}
+
 export enum NotificationLevel {
   None = "None",
   Verbose = "Verbose",
@@ -1055,6 +1080,15 @@ export enum NotificationLevel {
   Warning = "Warning",
   Error = "Error",
   Fatal = "Fatal",
+}
+
+export interface NotificationTestAcknowledgment {
+  message: string;
+}
+
+export enum NotificationTransport {
+  Webhook = "Webhook",
+  Apprise = "Apprise",
 }
 
 export interface PhotoAlbumBrowseDTO {
@@ -1799,6 +1833,7 @@ export interface RefreshPlexAccountAccessRapportDTO {
 }
 
 export interface ReleaseNoteDTO {
+  htmlUrl: string;
   isDevRelease: boolean;
   notes: string;
   /** @format date-time */
@@ -2059,6 +2094,24 @@ export interface ResultDTOOfLiveLogEventDTOArray {
   value?: null | any[];
 }
 
+export interface ResultDTOOfNotificationIntegrationDTO {
+  errors: IReadOnlyListOfErrorDTO;
+  isSuccess: boolean;
+  /** @format int32 */
+  statusCode: number;
+  successes: IReadOnlyListOfSuccessDTO;
+  value?: null | NotificationIntegrationDTO;
+}
+
+export interface ResultDTOOfNotificationIntegrationListDTO {
+  errors: IReadOnlyListOfErrorDTO;
+  isSuccess: boolean;
+  /** @format int32 */
+  statusCode: number;
+  successes: IReadOnlyListOfSuccessDTO;
+  value?: null | NotificationIntegrationListDTO;
+}
+
 export interface ResultDTOOfPhotoAlbumPageDTO {
   errors: IReadOnlyListOfErrorDTO;
   isSuccess: boolean;
@@ -2291,6 +2344,44 @@ export interface ResultDTOOfValidatePlexTokenEndpointResponse {
   statusCode: number;
   successes: IReadOnlyListOfSuccessDTO;
   value?: null | ValidatePlexTokenEndpointResponse;
+}
+
+export interface CheckAppriseConnectionRequest {
+	configId: string;
+	headerName?: null | string;
+	headerValue?: null | string;
+	tag?: null | string;
+	url: string;
+}
+
+export interface CheckWebhookConnectionRequest {
+	headerName?: null | string;
+	headerValue?: null | string;
+	url: string;
+}
+
+export interface SaveNotificationIntegrationRequest {
+  configId?: null | string;
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  displayName: string;
+  enabled: boolean;
+  events: ListOfString;
+  headerName?: null | string;
+  /**
+   * @minLength 0
+   * @maxLength 4096
+   */
+  headerValue?: null | string;
+  /**
+   * @minLength 0
+   * @maxLength 512
+   */
+  tag?: null | string;
+  transport: NotificationTransport;
+  url?: null | string;
 }
 
 export interface SendTelemetryDiagnosticRequest {

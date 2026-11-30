@@ -37,11 +37,8 @@ const unconfiguredSummary: IntegrationSummary = {
 	name: integrationName,
 	baseUrl: integrationUrl,
 	category: integrationCategory,
-	provisioningState: IntegrationProvisioningState.Unconfigured,
-	lastConnectionTestStatus: TestConnectionStatus.Unknown,
-	downloadFolderId: 0,
-	externalDownloadClientId: null,
-	externalIndexerId: null,
+	enabled: true,
+	configured: false,
 };
 const unconfiguredDetail: SonarrIntegrationDTO = {
 	id: integrationId,
@@ -116,12 +113,7 @@ function createSonarrUrlScenario(): SonarrUrlScenario {
 		},
 		currentSummary: {
 			...unconfiguredSummary,
-			downloadFolderId: 1,
-			provisioningState: IntegrationProvisioningState.Configured,
-			lastConnectionTestStatus: TestConnectionStatus.Success,
-			lastConnectionTestHttpStatusCode: 200,
-			lastConnectionTestErrorMessage: null,
-			lastConnectionTestedAt: testedAt,
+			configured: true,
 		},
 		updateCallCount: 0,
 		testConnectionCallCount: 0,
@@ -172,12 +164,7 @@ function installSonarrUrlMutationApi(scenario: SonarrUrlScenario): void {
 			name: body.name,
 			baseUrl: normalizedUrl,
 			category: body.category,
-			downloadFolderId: body.downloadFolderId,
-			provisioningState: scenario.currentDetail.provisioningState,
-			lastConnectionTestStatus: scenario.currentDetail.lastConnectionTestStatus,
-			lastConnectionTestHttpStatusCode: null,
-			lastConnectionTestErrorMessage: null,
-			lastConnectionTestedAt: null,
+			configured: scenario.currentDetail.provisioningState === IntegrationProvisioningState.Configured,
 		};
 		request.reply({ statusCode: 200, body: generateResultDTO(scenario.currentDetail) });
 	}).as('updateSonarr');
@@ -280,9 +267,7 @@ describe('Sonarr integrations', () => {
 		};
 		const currentSummary: IntegrationSummary = {
 			...unconfiguredSummary,
-			downloadFolderId: 1,
-			provisioningState: IntegrationProvisioningState.Configured,
-			lastConnectionTestStatus: TestConnectionStatus.Unknown,
+			configured: true,
 		};
 
 		cy.basePageSetup({ plexAccountCount: 0, plexServerCount: 0 });
@@ -343,11 +328,8 @@ describe('Sonarr integrations', () => {
 			name: createRequest.name,
 			baseUrl: createRequest.url,
 			category: createRequest.category,
-			provisioningState: IntegrationProvisioningState.Unconfigured,
-			lastConnectionTestStatus: TestConnectionStatus.Success,
-			downloadFolderId: createRequest.downloadFolderId,
-			externalDownloadClientId: null,
-			externalIndexerId: null,
+			enabled: true,
+			configured: false,
 		};
 
 		cy.basePageSetup({ plexAccountCount: 0, plexServerCount: 0 });
@@ -460,11 +442,8 @@ describe('Sonarr integrations', () => {
 			name: createRequest.name,
 			baseUrl: createRequest.url,
 			category: createRequest.category,
-			provisioningState: IntegrationProvisioningState.Unconfigured,
-			lastConnectionTestStatus: TestConnectionStatus.Success,
-			downloadFolderId: createRequest.downloadFolderId,
-			externalDownloadClientId: null,
-			externalIndexerId: null,
+			enabled: true,
+			configured: false,
 		};
 		const configuredDetail = { ...createdDetail, provisioningState: IntegrationProvisioningState.Configured };
 
@@ -551,14 +530,7 @@ describe('Sonarr integrations', () => {
 		const configuredSummary: IntegrationSummary = {
 			...unconfiguredSummary,
 			name: updatedName,
-			downloadFolderId: 1,
-			provisioningState: IntegrationProvisioningState.Configured,
-			externalDownloadClientId: 1,
-			externalIndexerId: 2,
-			lastConnectionTestStatus: TestConnectionStatus.Success,
-			lastConnectionTestHttpStatusCode: 200,
-			lastConnectionTestErrorMessage: null,
-			lastConnectionTestedAt: testedAt,
+			configured: true,
 		};
 		const configuredDetail: SonarrIntegrationDTO = {
 			...unconfiguredDetail,
@@ -598,7 +570,7 @@ describe('Sonarr integrations', () => {
 		}).as('testSonarrConnection');
 		cy.intercept('PUT', IntegrationPaths.updateSonarrIntegrationEndpoint(integrationId), (request) => {
 			updateCallCount++;
-			currentSummary = { ...currentSummary, name: request.body.name, baseUrl: request.body.url, category: request.body.category, downloadFolderId: request.body.downloadFolderId };
+			currentSummary = { ...currentSummary, name: request.body.name, baseUrl: request.body.url, category: request.body.category };
 			currentDetail = { ...currentDetail, name: request.body.name, url: request.body.url, apiKey: request.body.apiKey, category: request.body.category, downloadFolderId: request.body.downloadFolderId };
 			request.reply({ statusCode: 200, body: generateResultDTO(currentDetail) });
 		}).as('updateSonarr');

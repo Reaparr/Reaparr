@@ -104,13 +104,10 @@ export const useIntegrationStore = defineStore(StoreNames.IntegrationStore, () =
 			);
 		},
 		refresh() {
-			const testResult = state.testResult;
 			return integrationApi.getIntegrationsEndpoint().pipe(
 				tap((result) => {
 					if (result.isSuccess) {
 						state.items = result.value ?? [];
-						if (testResult && state.testResult === testResult)
-							updateSummaryConnectionStatus(testResult);
 					}
 				}),
 			);
@@ -294,15 +291,7 @@ export const useIntegrationStore = defineStore(StoreNames.IntegrationStore, () =
 	}
 
 	function getUniqueCategory(type: IntegrationType): string {
-		let baseCategory: string;
-		switch (type) {
-			case IntegrationType.Sonarr:
-				baseCategory = 'reaparr-sonarr';
-				break;
-			case IntegrationType.Radarr:
-				baseCategory = 'reaparr-radarr';
-				break;
-		}
+		const baseCategory = type === IntegrationType.Radarr ? 'reaparr-radarr' : 'reaparr-sonarr';
 		const categories = new Set(
 			state.items
 				.filter((item) => item.type === type)
@@ -338,7 +327,6 @@ export const useIntegrationStore = defineStore(StoreNames.IntegrationStore, () =
 	function updateSummaryConnectionStatus(result: TestConnectionResult): void {
 		if (!state.detail) return;
 
-		const index = state.items.findIndex((item) => item.id === state.detail!.id);
 		state.detail = {
 			...state.detail,
 			lastConnectionTestStatus: result.result,
@@ -346,17 +334,6 @@ export const useIntegrationStore = defineStore(StoreNames.IntegrationStore, () =
 			lastConnectionTestErrorMessage: result.errorMessage,
 			lastConnectionTestedAt: result.testedAt,
 		};
-		if (index === -1) return;
-
-		const integration = state.items[index];
-		if (!integration) return;
-		state.items.splice(index, 1, {
-			...integration,
-			lastConnectionTestStatus: result.result,
-			lastConnectionTestHttpStatusCode: result.httpStatusCode,
-			lastConnectionTestErrorMessage: result.errorMessage,
-			lastConnectionTestedAt: result.testedAt,
-		});
 	}
 
 	function setDetail(type: IntegrationType, detail: RadarrIntegrationDTO | SonarrIntegrationDTO): void {
@@ -414,7 +391,9 @@ export const useIntegrationStore = defineStore(StoreNames.IntegrationStore, () =
 		value?: RadarrIntegrationDTO | SonarrIntegrationDTO | null;
 	}): void {
 		if (result.isSuccess && result.value) {
+			const testResult = state.testResult;
 			setDetail(type, result.value);
+			if (testResult && state.testResult === testResult) updateSummaryConnectionStatus(testResult);
 			state.requiresSetupPrompt = result.value.provisioningState !== IntegrationProvisioningState.Configured;
 		} else {
 			state.error = result;

@@ -1,0 +1,97 @@
+import IntegrationDialog from '@components/Dialogs/Integrations/IntegrationDialog.vue';
+import IntegrationOverview from '@components/Views/Settings/Integrations/IntegrationOverview.vue';
+import { mount } from '@vue/test-utils';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { of } from 'rxjs';
+import { IntegrationType } from '@dto';
+import { createI18n } from 'vue-i18n';
+import type { SetupContext } from 'vue';
+import { useDialogStore } from '@store';
+import { createPinia, setActivePinia } from 'pinia';
+import type * as Api from '@api';
+import messages from '@/lang/en-US.json';
+
+const { appriseApi, webhooksApi, integrationsApi } = vi.hoisted(() => {
+	const client = () => ({ create: vi.fn(), update: vi.fn(), remove: vi.fn(), checkConnection: vi.fn() });
+	return { appriseApi: client(), webhooksApi: client(), integrationsApi: { getEvents: vi.fn(), getWebhook: vi.fn(), getApprise: vi.fn() } };
+});
+vi.mock('@api/notificationIntegrations', () => ({ appriseApi, webhooksApi, integrationsApi }));
+
+const { getIntegrationsEndpoint } = vi.hoisted(() => ({ getIntegrationsEndpoint: vi.fn() }));
+vi.mock('@api', async (importOriginal) => {
+	const actual = await importOriginal<typeof Api>();
+	return { ...actual, integrationApi: { ...actual.integrationApi, getIntegrationsEndpoint } };
+});
+
+const event = { eventType: 'download.completed', category: 'Downloads', title: 'Download completed' };
+const secondEvent = { eventType: 'download.failed', category: 'Downloads', title: 'Download failed' };
+const integration = { id: 'abc', displayName: 'Automation', enabled: true, url: 'https://example.test', disabledEvents: ['download.failed'] };
+const stubs = {
+	QSection: { template: '<section><slot /></section>' }, QCard: { template: '<article><slot /></article>' }, QCardSection: { template: '<div><slot /></div>' },
+	QCardDialog: { name: 'QCardDialog', template: '<div><slot /><slot name="actions" /></div>' },
+	OverviewCard: { template: '<button :aria-label="ariaLabel" :data-cy="cy" @click="$emit(\'click\')">{{ title }}</button>', props: ['ariaLabel', 'cy', 'title'], emits: ['click'] },
+	ConfirmationDialog: true, DeleteButton: true,
+	SaveButton: { template: '<button type="button" :data-cy="cy" @click="$emit(\'click\')">Save</button>', props: ['cy'], emits: ['click'] },
+	BaseButton: { template: '<button type="button" :data-cy="cy" @click="$emit(\'click\')">{{ label }}</button>', props: ['cy', 'label'], emits: ['click'] },
+	QBtn: { template: '<button type="button" :data-cy="dataCy" @click="$emit(\'click\')">{{ label }}</button>', props: ['label', 'dataCy'], emits: ['click'] }, QToggle: { template: '<input type="checkbox" :checked="modelValue" @change="$emit(\'update:modelValue\', $event.target.checked)">', props: ['modelValue', 'label'] },
+	QInput: { template: '<input :data-cy="dataCy" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)">', props: ['modelValue', 'dataCy', 'label', 'rules', 'hint', 'type'] }, QSelect: { template: '<select :data-cy="dataCy" :value="modelValue" @change="$emit(\'update:modelValue\', $event.target.value)"><option v-for="option in options" :key="option" :value="option">{{ option }}</option></select>', props: ['options', 'dataCy', 'modelValue', 'label'] },
+	QForm: { template: '<form><slot /></form>', emits: ['submit'], setup(_: unknown, { emit, expose }: SetupContext<['submit']>) { expose({ submit: () => emit('submit'), validate: async () => true }); } }, QCheckbox: { template: '<label><input type="checkbox" :checked="Array.isArray(modelValue) ? modelValue.includes(val) : modelValue" :value="val" @change="$emit(\'update:modelValue\', $event.target.checked)">{{ label }}</label>', props: ['modelValue', 'val', 'label', 'indeterminate'] }, QAlert: { template: '<div><slot /></div>' },
+	QTabs: { template: '<div @click="$emit(\'update:modelValue\', $event.target.value)"><slot /></div>' },
+	QTab: { template: '<button type="button" :value="name">{{ label }}</button>', props: ['name', 'label'] },
+	QSeparator: true, QIcon: true, QImg: true,
+};
+
+function mountSettings() {
+	const pinia = createPinia();
+	setActivePinia(pinia);
+	const i18n = createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } });
+	return mount(IntegrationOverview, { global: { stubs, plugins: [pinia, i18n] } });
+}
+
+describe('notification integrations settings', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		integrationsApi.getEvents.mockReturnValue(of({ isSuccess: true, value: [event, secondEvent] }));
+		integrationsApi.getWebhook.mockReturnValue(of({ isSuccess: true, value: integration }));
+		getIntegrationsEndpoint.mockReturnValue(of({ isSuccess: true, value: [] }));
+	});
+	it('opens a saved Webhook from the shared grid and checks it without updating', async () => {
+		const summary = { id: 'abc', type: IntegrationType.Webhook, name: 'Automation', baseUrl: integration.url, enabled: true, configured: true };
+		getIntegrationsEndpoint.mockReturnValue(of({ isSuccess: true, value: [summary] }));
+		webhooksApi.checkConnection.mockReturnValue(of({ isSuccess: true, value: { message: 'Webhook accepted the test notification.' } }));
+		const wrapper = mountSettings();
+		const open = vi.spyOn(useDialogStore(), 'openIntegrationDialog');
+		await wrapper.vm.$nextTick();
+		await wrapper.get('[data-cy="integration-card"][aria-label="Automation"]').trigger('click');
+		expect(open).toHaveBeenCalledWith(summary);
+		await wrapper.getComponent(IntegrationDialog).getComponent({ name: 'QCardDialog' }).vm.$emit('opened', summary);
+		await wrapper.vm.$nextTick();
+		await wrapper.get('button[value="events"]').trigger('click');
+		expect(wrapper.get('[data-cy="notification-event-download.failed"] input').element).toHaveProperty('checked', false);
+		await wrapper.get('[data-cy="notification-url"]').setValue('https://draft.example.test');
+		await wrapper.get('[data-cy="notification-header-name"]').setValue('X-Secret');
+		await wrapper.get('[data-cy="notification-header-value"]').setValue('draft-secret');
+		await wrapper.get('[data-cy="integration-test"]').trigger('click');
+		expect(webhooksApi.checkConnection).toHaveBeenCalledWith({ url: 'https://draft.example.test', headerName: 'X-Secret', headerValue: 'draft-secret' });
+		expect(webhooksApi.update).not.toHaveBeenCalled();
+		expect(wrapper.text()).toContain('Webhook accepted the test notification.');
+	});
+
+	it('uses the shared chooser, checks an unsaved Apprise draft and saves its edited selection', async () => {
+		appriseApi.create.mockReturnValue(of({ isSuccess: true, value: integration }));
+		appriseApi.checkConnection.mockReturnValue(of({ isSuccess: true, value: { message: 'Apprise accepted the test notification.' } }));
+		const wrapper = mountSettings();
+		await wrapper.get('[data-cy="integration-type-apprise"]').trigger('click');
+		await wrapper.get('[data-cy="notification-display-name"]').setValue('Apprise alerts');
+		await wrapper.get('[data-cy="notification-url"]').setValue('https://apprise.test');
+		await wrapper.get('[data-cy="notification-config-id"]').setValue('alerts');
+		await wrapper.get('button[value="events"]').trigger('click');
+		expect(wrapper.get<HTMLInputElement>('[data-cy="notification-category-Downloads"]').element.checked).toBe(true);
+		await wrapper.get('[data-cy="notification-category-Downloads"]').setValue(false);
+		await wrapper.get('[data-cy="integration-test"]').trigger('click');
+		expect(appriseApi.checkConnection).toHaveBeenCalledWith({ url: 'https://apprise.test', configId: 'alerts', tag: null, headerName: null, headerValue: null });
+		expect(appriseApi.create).not.toHaveBeenCalled();
+		await wrapper.get('[data-cy="integration-save"]').trigger('click');
+		expect(appriseApi.create).toHaveBeenCalledWith(expect.objectContaining({ configId: 'alerts', disabledEvents: ['download.completed', 'download.failed'] }));
+	});
+});

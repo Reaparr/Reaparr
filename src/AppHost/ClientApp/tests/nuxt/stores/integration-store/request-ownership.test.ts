@@ -65,16 +65,10 @@ function makeSummary(type: IntegrationType, id: string, overrides: Partial<Integ
 	return {
 		baseUrl: type === IntegrationType.Radarr ? 'http://radarr' : 'http://sonarr',
 		category: type === IntegrationType.Radarr ? 'radarr' : 'sonarr',
-		downloadFolderId: 1,
-		externalDownloadClientId: null,
-		externalIndexerId: null,
+		configured: false,
+		enabled: true,
 		id,
-		lastConnectionTestErrorMessage: null,
-		lastConnectionTestHttpStatusCode: null,
-		lastConnectionTestStatus: TestConnectionStatus.Unknown,
-		lastConnectionTestedAt: null,
 		name: type,
-		provisioningState: IntegrationProvisioningState.Unconfigured,
 		type,
 		...overrides,
 	};
@@ -652,7 +646,7 @@ describe('IntegrationStore - request ownership', () => {
 		// Act
 		setupResponse.next(success(makeRadarrDetail('old-id', { provisioningState: IntegrationProvisioningState.Configured })));
 		setupResponse.complete();
-		refreshResponse.next(success([makeSummary(IntegrationType.Radarr, 'old-id', { provisioningState: IntegrationProvisioningState.Configured })]));
+		refreshResponse.next(success([makeSummary(IntegrationType.Radarr, 'old-id', { configured: true })]));
 		refreshResponse.complete();
 		await first.onComplete();
 
@@ -661,7 +655,7 @@ describe('IntegrationStore - request ownership', () => {
 		expect(newerSave).toHaveBeenCalledWith(expect.objectContaining({ url: 'http://current-sonarr', apiKey: 'current-key' }));
 		expect(refresh).toHaveBeenCalledTimes(1);
 		expect(first.getValues()).toEqual([]);
-		expect(store.items).toEqual([makeSummary(IntegrationType.Radarr, 'old-id', { provisioningState: IntegrationProvisioningState.Configured })]);
+		expect(store.items).toEqual([makeSummary(IntegrationType.Radarr, 'old-id', { configured: true })]);
 		expect(store.detail).toBeNull();
 		expect(store.draft).toMatchObject({ type: IntegrationType.Sonarr, name: 'Current Sonarr' });
 		expect(store.requiresSetupPrompt).toBe(false);
@@ -727,7 +721,7 @@ describe('IntegrationStore - request ownership', () => {
 		// Act
 		setupResponse.next(setupResult);
 		setupResponse.complete();
-		refreshResponse.next(success([makeSummary(IntegrationType.Radarr, 'radarr-id', { provisioningState: IntegrationProvisioningState.Configured })]));
+		refreshResponse.next(success([makeSummary(IntegrationType.Radarr, 'radarr-id', { configured: true })]));
 		refreshResponse.complete();
 		await result.onComplete();
 

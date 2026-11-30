@@ -12,35 +12,25 @@
 </template>
 
 <script setup lang="ts">
-import type { NamedColor } from 'quasar';
-import { IntegrationProvisioningState, IntegrationType, TestConnectionStatus, type IntegrationSummary } from '@dto';
+import { IntegrationType, type IntegrationSummary } from '@dto';
 
 const props = defineProps<{ integration: IntegrationSummary }>();
-
 const { t } = useI18n();
-
 const integrationChips = computed(() => {
-	const provisioningColor: NamedColor = props.integration.provisioningState === IntegrationProvisioningState.Configured
-		? 'positive'
-		: props.integration.provisioningState === IntegrationProvisioningState.ChangesPending
-			? 'warning'
-			: 'negative';
-	const isConnected = props.integration.lastConnectionTestStatus === TestConnectionStatus.Success;
-
-	return [
-		{
-			color: isConnected ? 'positive' as const : 'negative' as const,
-			value: isConnected
-				? t('help.settings.integrations.connection-status.connected')
-				: t('help.settings.integrations.connection-status.unconnected'),
-		},
-		{
-			color: provisioningColor,
-			value: props.integration.provisioningState,
-		},
-	];
+	const item = props.integration;
+	if (!item.enabled) return [{ color: 'grey' as const, value: t('general.commands.disabled') }];
+	return item.configured
+		? [{ color: 'positive' as const, value: t('help.settings.integrations.notifications.configured') }]
+		: [{ color: 'warning' as const, value: t('help.settings.integrations.notifications.not-configured') }];
 });
-const integrationIcon = computed(() => props.integration.type === IntegrationType.Radarr ? 'radarr' : 'sonarr');
+const integrationIcon = computed(() => {
+	switch (props.integration.type) {
+		case IntegrationType.Apprise: return 'apprise';
+		case IntegrationType.Webhook: return 'webhook';
+		case IntegrationType.Radarr: return 'radarr';
+		case IntegrationType.Sonarr: return 'sonarr';
+	}
+});
 
 function open(): void {
 	emit('edit', props.integration);
