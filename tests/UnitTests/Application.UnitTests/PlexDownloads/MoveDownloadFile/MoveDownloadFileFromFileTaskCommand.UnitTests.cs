@@ -24,7 +24,7 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         );
 
         // Act
-        var result = await TestHandlerExecuteAsync(command);
+        var result = await TestHandlerExecuteAsync<MovedDownloadFile>(command);
 
         // Assert
         result.IsFailed.ShouldBeTrue();
@@ -296,11 +296,14 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
             .Verifiable(Times.Once());
 
         // Act
-        var result = await TestHandlerExecuteAsync(new MoveDownloadFileFromFileTaskCommand(key, progress));
+        var result = await TestHandlerExecuteAsync<MovedDownloadFile>(
+            new MoveDownloadFileFromFileTaskCommand(key, progress)
+        );
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
+        result.Value.ShouldBe(new MovedDownloadFile(finalPath, content.Length));
         moveDownloadTask.ShouldNotBeNull();
         moveDownloadTask!.ToKey().ShouldBe(key);
         moveSourcePath.ShouldBe(sourcePath);
@@ -512,14 +515,20 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
             .Verifiable(Times.Never());
 
         // Act
-        var moveA = await TestHandlerExecuteAsync(new MoveDownloadFileFromFileTaskCommand(aFile.ToKey()));
-        var moveB = await TestHandlerExecuteAsync(new MoveDownloadFileFromFileTaskCommand(bFile.ToKey()));
+        var moveA = await TestHandlerExecuteAsync<MovedDownloadFile>(
+            new MoveDownloadFileFromFileTaskCommand(aFile.ToKey())
+        );
+        var moveB = await TestHandlerExecuteAsync<MovedDownloadFile>(
+            new MoveDownloadFileFromFileTaskCommand(bFile.ToKey())
+        );
 
         // Assert
         moveA.IsSuccess.ShouldBeTrue();
         moveA.Errors.Count.ShouldBe(0);
         moveB.IsSuccess.ShouldBeTrue();
         moveB.Errors.Count.ShouldBe(0);
+        moveA.Value.ShouldBe(new MovedDownloadFile(aFile.DestinationFilePath, aBytes.Length));
+        moveB.Value.ShouldBe(new MovedDownloadFile(bFile.DownloadFilePath.RemoveReapTempSuffix(), bBytes.Length));
         var fs = Mock.Container.Resolve<IFileSystem>();
         (await fs.File.ReadAllBytesAsync(aFile.DestinationFilePath, CancellationToken)).ShouldBe(aBytes);
         fs.File.Exists(aFile.DownloadFilePath).ShouldBeFalse();
@@ -924,13 +933,13 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
             .Verifiable(Times.Once());
 
         // Act
-        var result = await TestHandlerExecuteAsync(new MoveDownloadFileFromFileTaskCommand(key));
+        var result = await TestHandlerExecuteAsync<MovedDownloadFile>(new MoveDownloadFileFromFileTaskCommand(key));
 
         // Assert
         result.IsFailed.ShouldBeTrue();
         result.IsCancelled.ShouldBeFalse();
         result.Errors.Count.ShouldBe(1);
-        notifiedResult.ShouldBeSameAs(result);
+        notifiedResult.ShouldNotBeNull().Errors.ShouldBe(result.Errors);
         var persisted = (await dbContext.GetDownloadTaskFileAsync(key, CancellationToken))!;
         persisted.DownloadStatus.ShouldBe(DownloadStatus.MoveError);
         persisted.CurrentFileTransferBytesOffset.ShouldBe(0);
@@ -959,7 +968,7 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
                     ? new[] { DownloadStatus.MoveError, DownloadStatus.MoveError }
                     : [DownloadStatus.Moving, DownloadStatus.Moving, DownloadStatus.MoveError, DownloadStatus.MoveError]
             );
-        logs.Value.Last().Message.ShouldBe(result.ToString());
+        logs.Value.Last().Message.ShouldBe(notifiedResult.ToString());
         var controlLogs = await dbContext.GetDownloadTaskLogsAsync(control.ToKey(), null, null, CancellationToken);
         controlLogs.IsSuccess.ShouldBeTrue();
         controlLogs.Errors.Count.ShouldBe(0);
@@ -991,7 +1000,7 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         SetupFileSystem(fs => fs.AddFile(control.DownloadFilePath, new MockFileData(new byte[] { 99, 100 })));
 
         // Act
-        var result = await TestHandlerExecuteAsync(new MoveDownloadFileFromFileTaskCommand(key));
+        var result = await TestHandlerExecuteAsync<MovedDownloadFile>(new MoveDownloadFileFromFileTaskCommand(key));
 
         // Assert
         result.IsFailed.ShouldBeTrue();
@@ -1237,7 +1246,9 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         using var subscription = progress.Subscribe(updates.Add, _ => { }, () => subjectCompleted = true);
 
         // Act
-        var result = await TestHandlerExecuteAsync(new MoveDownloadFileFromFileTaskCommand(key, progress));
+        var result = await TestHandlerExecuteAsync<MovedDownloadFile>(
+            new MoveDownloadFileFromFileTaskCommand(key, progress)
+        );
 
         // Assert
         result.IsFailed.ShouldBeTrue();
@@ -1246,7 +1257,7 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         if (cancelled)
             notification.ShouldBeNull();
         else
-            notification.ShouldBeSameAs(result);
+            notification.ShouldNotBeNull().Errors.ShouldBe(result.Errors);
         var persisted = (await dbContext.GetDownloadTaskFileAsync(key, CancellationToken))!;
         persisted.DownloadStatus.ShouldBe(cancelled ? DownloadStatus.MovePaused : DownloadStatus.MoveError);
         if (cancelled)
@@ -1279,7 +1290,7 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
             .Message.ShouldBe(
                 cancelled
                     ? $"Download {target.FileName} transitioned to status: {DownloadStatus.MovePaused}"
-                    : result.ToString()
+                    : notification!.ToString()
             );
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
         Mock.Mock<IEventPublisher>().Verify();
@@ -1428,13 +1439,13 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
             .Verifiable(Times.Once());
 
         // Act
-        var result = await TestHandlerExecuteAsync(new MoveDownloadFileFromFileTaskCommand(key));
+        var result = await TestHandlerExecuteAsync<MovedDownloadFile>(new MoveDownloadFileFromFileTaskCommand(key));
 
         // Assert
         result.IsFailed.ShouldBeTrue();
         result.IsCancelled.ShouldBeFalse();
         result.Errors.Count.ShouldBe(1);
-        notifiedResult.ShouldBeSameAs(result);
+        notifiedResult.ShouldNotBeNull().Errors.ShouldBe(result.Errors);
         var persisted = (await dbContext.GetDownloadTaskFileAsync(key, CancellationToken))!;
         persisted.DownloadStatus.ShouldBe(DownloadStatus.MoveError);
         persisted.DataReceived.ShouldBe(0);
@@ -1451,7 +1462,7 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         logs.IsSuccess.ShouldBeTrue();
         logs.Errors.Count.ShouldBe(0);
         logs.Value.Select(x => x.Status).ShouldBe([DownloadStatus.MoveError, DownloadStatus.MoveError]);
-        logs.Value.Last().Message.ShouldBe(result.ToString());
+        logs.Value.Last().Message.ShouldBe(notifiedResult.ToString());
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<IEventPublisher>().Verify();
     }
@@ -1582,13 +1593,13 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
             .Verifiable(Times.Once());
 
         // Act
-        var result = await TestHandlerExecuteAsync(new MoveDownloadFileFromFileTaskCommand(key));
+        var result = await TestHandlerExecuteAsync<MovedDownloadFile>(new MoveDownloadFileFromFileTaskCommand(key));
 
         // Assert
         result.IsFailed.ShouldBeTrue();
         result.IsCancelled.ShouldBeFalse();
         result.Errors.Count.ShouldBe(1);
-        notifiedResult.ShouldBeSameAs(result);
+        notifiedResult.ShouldNotBeNull().Errors.ShouldBe(result.Errors);
         var persisted = (await dbContext.GetDownloadTaskFileAsync(key, CancellationToken))!;
         persisted.DownloadStatus.ShouldBe(DownloadStatus.MoveError);
         persisted.DataReceived.ShouldBe(total);
@@ -1771,7 +1782,8 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Setup(x => x.StartMoveDownloadFileJob(key, CancellationToken.None))
             .Returns<DownloadTaskKey, CancellationToken>(
-                (resumeKey, ct) => moveHandler.ExecuteAsync(new MoveDownloadFileFromFileTaskCommand(resumeKey), ct)
+                async (resumeKey, ct) =>
+                    (await moveHandler.ExecuteAsync(new MoveDownloadFileFromFileTaskCommand(resumeKey), ct)).ToResult()
             )
             .Verifiable(Times.Once());
         Mock.Mock<IEventPublisher>()

@@ -18,15 +18,23 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         db.WebhookNotificationIntegrations.AddRange(
             new WebhookIntegration
             {
-                Id = Guid.NewGuid(), DisplayName = "Subscribed", Enabled = true,
-                Url = "https://receiver.test/subscribed", HeaderName = "X-Integration-Secret",
-                HeaderValue = "subscribed", DisabledEvents = [],
+                Id = Guid.NewGuid(),
+                DisplayName = "Subscribed",
+                Enabled = true,
+                Url = "https://receiver.test/subscribed",
+                HeaderName = "X-Integration-Secret",
+                HeaderValue = "subscribed",
+                DisabledEvents = [],
             },
             new WebhookIntegration
             {
-                Id = Guid.NewGuid(), DisplayName = "Excluded", Enabled = true,
-                Url = "https://receiver.test/excluded", HeaderName = "X-Integration-Secret",
-                HeaderValue = "excluded", DisabledEvents = [NotificationEvent.ReaparrUpdateAvailable],
+                Id = Guid.NewGuid(),
+                DisplayName = "Excluded",
+                Enabled = true,
+                Url = "https://receiver.test/excluded",
+                HeaderName = "X-Integration-Secret",
+                HeaderValue = "excluded",
+                DisabledEvents = [NotificationEvent.ReaparrUpdateAvailable],
             }
         );
         await db.SaveChangesAsync(CancellationToken);

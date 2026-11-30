@@ -14,6 +14,7 @@ public class MoveDownloadFileJob : IJob
     private readonly IDownloadTaskUpdateDispatcher _downloadTaskUpdateDispatcher;
     private readonly IMoveDownloadFileQueue _moveDownloadFileQueue;
     private readonly ITelemetry _telemetry;
+    private readonly INotificationIntegration _notifications;
 
     public MoveDownloadFileJob(
         ILogger log,
@@ -21,7 +22,8 @@ public class MoveDownloadFileJob : IJob
         IReaparrDbContext dbContext,
         IDownloadTaskUpdateDispatcher downloadTaskUpdateDispatcher,
         IMoveDownloadFileQueue moveDownloadFileQueue,
-        ITelemetry telemetry
+        ITelemetry telemetry,
+        INotificationIntegration notifications
     )
     {
         _log = log.ForContext<MoveDownloadFileJob>();
@@ -30,6 +32,7 @@ public class MoveDownloadFileJob : IJob
         _downloadTaskUpdateDispatcher = downloadTaskUpdateDispatcher;
         _moveDownloadFileQueue = moveDownloadFileQueue;
         _telemetry = telemetry;
+        _notifications = notifications;
     }
 
     public static JobKey GetJobKey(Guid id) => new($"{nameof(MoveDownloadFileJob)}_{id}", nameof(MoveDownloadFileJob));
@@ -134,7 +137,7 @@ public class MoveDownloadFileJob : IJob
                         or DownloadStatus.Completed
                 )
                     await QueueNextAsync();
-                return moveResult;
+                return moveResult.ToResult();
             }
 
             if (moveResult.IsFailed)
@@ -142,7 +145,7 @@ public class MoveDownloadFileJob : IJob
                 _log.Here().Error("Failed to move all files for {DownloadTaskKey}", downloadTaskKey);
                 var retryCount = GetRetryCount(context);
                 if (retryCount >= MaxRetryCount)
-                    return moveResult;
+                    return moveResult.ToResult();
 
                 // The current key is still executing. A separate one-shot trigger survives this firing
                 // and Quartz's non-concurrency guard holds it until this execution has been released.
@@ -167,7 +170,7 @@ public class MoveDownloadFileJob : IJob
                 retryResult.LogIfFailed();
                 _telemetry.CaptureErrors(retryResult, TelemetryActivity.MoveDownloadJob);
                 captureTerminalException = false;
-                return moveResult;
+                return moveResult.ToResult();
             }
 
             var downloadTask = await _dbContext.GetDownloadTaskFileAsync(downloadTaskKey, CancellationToken.None);
@@ -183,6 +186,23 @@ public class MoveDownloadFileJob : IJob
                     DownloadStatus.Completed,
                     CancellationToken.None
                 );
+
+                // The status dispatcher logs write failures; a returned Task alone does not confirm completion.
+                if (await _dbContext.GetDownloadStatusAsync(downloadTaskKey) == DownloadStatus.Completed)
+                {
+                    var output = moveResult.Value;
+                    await _notifications.TrackDownloadCompletedAsync(
+                        downloadTaskKey.Id,
+                        downloadTaskKey.Type,
+                        downloadTask.DownloadClientType == PlexDownloadClientType.Direct
+                        && downloadTask.DataReceived > 0
+                            ? downloadTask.DataReceived
+                            : null,
+                        Path.GetFileName(output.FilePath),
+                        output.FilePath,
+                        output.FinalBytes
+                    );
+                }
 
                 // Clean up the Download task folders
                 var cleanupResult = await _commandExecutor.Send(

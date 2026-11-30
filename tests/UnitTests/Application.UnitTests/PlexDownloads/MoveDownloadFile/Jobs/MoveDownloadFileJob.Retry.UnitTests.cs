@@ -45,7 +45,7 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
         var jobKey = MoveDownloadFileJob.GetJobKey(key.Id);
         var scheduler = Mock.Mock<IScheduler>();
         var moveException = new IOException("retryable move failure");
-        var moveFailure = Result.Fail(new ExceptionalError(moveException));
+        var moveFailure = Result.Fail<MovedDownloadFile>(new ExceptionalError(moveException));
         var pending = new List<ITrigger>();
         Mock.Mock<ITelemetry>()
             .Setup(x => x.CaptureErrors(It.Is<ResultBase>(r => r.IsFailed), TelemetryActivity.MoveDownloadJob))
@@ -156,7 +156,7 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
 
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.Is<MoveDownloadFileFromFileTaskCommand>(c => c.Key == key), CancellationToken))
-            .ReturnsAsync(Result.Fail(new ExceptionalError(moveException)))
+            .ReturnsAsync(Result.Fail<MovedDownloadFile>(new ExceptionalError(moveException)))
             .Verifiable(Times.Once());
         Mock.Mock<IMoveDownloadFileQueue>()
             .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken))
@@ -215,7 +215,7 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
 
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.Is<MoveDownloadFileFromFileTaskCommand>(c => c.Key == key), CancellationToken))
-            .ReturnsAsync(Result.Fail("move failed after retries"))
+            .ReturnsAsync(Result.Fail<MovedDownloadFile>("move failed after retries"))
             .Verifiable(Times.Once());
         Mock.Mock<IMoveDownloadFileQueue>()
             .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken))
@@ -262,7 +262,7 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
 
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.Is<MoveDownloadFileFromFileTaskCommand>(c => c.Key == key), CancellationToken))
-            .ReturnsAsync(Result.Fail("move failed"))
+            .ReturnsAsync(Result.Fail<MovedDownloadFile>("move failed"))
             .Verifiable(Times.Exactly(2));
         Mock.Mock<IMoveDownloadFileQueue>()
             .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken))
