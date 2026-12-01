@@ -28,7 +28,10 @@ public interface IDownloadTaskUpdateDispatcher
         CancellationToken cancellationToken = default
     );
 
-    Task OnFileMovedAsync(DownloadTaskKey key, string filePath, long finalBytes);
+    /// <summary>
+    /// Records a verified move, returning whether this call committed the transition to Completed.
+    /// </summary>
+    Task<Result<bool>> OnFileMovedAsync(DownloadTaskKey key, string filePath, long finalBytes);
 
     /// <summary>
     /// Persists a terminal progress update immediately, bypassing the buffered progress queue.
