@@ -22,6 +22,7 @@ public static class TelemetryProtocol
     public const string TraceId = "$trace_id";
     public const string SpanId = "$span_id";
     public const string SessionId = "$session_id";
+    public const string GeoIpDisable = "$geoip_disable";
     public const string DistinctId = "distinct_id";
     public const string BackendOrigin = "backend";
     public const string FrontendOrigin = "frontend";

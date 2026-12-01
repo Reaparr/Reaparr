@@ -40,6 +40,10 @@ public static partial class Startup
                     .AddAttributes(
                         new Dictionary<string, object>
                         {
+                            [TelemetryProperty.BuildDate] = appBuildInfo.BuildDate.ToString(
+                                "O",
+                                System.Globalization.CultureInfo.InvariantCulture
+                            ),
                             [TelemetryProtocol.ReleaseChannel] = appBuildInfo.IsDevRelease
                                 ? TelemetryProtocol.DevelopmentEnvironment
                                 : TelemetryProtocol.StableEnvironment,
