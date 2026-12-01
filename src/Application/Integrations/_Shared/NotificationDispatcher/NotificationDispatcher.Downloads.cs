@@ -194,7 +194,11 @@ public sealed partial class NotificationDispatcher
                 };
                 fileName = task.FileName;
             }
-            if (eventType == NotificationEvent.DownloadCompleted && task.DownloadClientType == PlexDownloadClientType.Direct && task.DataReceived > 0)
+            if (
+                eventType == NotificationEvent.DownloadCompleted
+                && task.DownloadClientType == PlexDownloadClientType.Direct
+                && task.DataReceived > 0
+            )
                 dataReceived ??= task.DataReceived;
             return BuildDownloadData(
                 task.Id,

@@ -21,18 +21,21 @@ public class RefreshPlexServerAccessCommandHandler
     private readonly IReaparrDbContext _dbContext;
     private readonly ICommandExecutor _commandExecutor;
     private readonly INotificationHubService _notificationHubService;
+    private readonly INotificationIntegration _notifications;
 
     public RefreshPlexServerAccessCommandHandler(
         ILogger log,
         IReaparrDbContext dbContext,
         ICommandExecutor commandExecutor,
-        INotificationHubService notificationHubService
+        INotificationHubService notificationHubService,
+        INotificationIntegration notifications
     )
     {
         _log = log.ForContext<RefreshPlexServerAccessCommandHandler>();
         _dbContext = dbContext;
         _commandExecutor = commandExecutor;
         _notificationHubService = notificationHubService;
+        _notifications = notifications;
     }
 
     public async Task<Result<RefreshPlexServerAccessRapport>> ExecuteAsync(
@@ -67,7 +70,7 @@ public class RefreshPlexServerAccessCommandHandler
             return await RemovePlexAccess(plexAccountId);
         }
 
-        if (result.IsFailed)
+        if (result.IsCancelledOrFailed)
             return result.ToResult().LogIfFailed();
 
         if (!result.Value.Any())
@@ -93,7 +96,7 @@ public class RefreshPlexServerAccessCommandHandler
             cancellationToken
         );
 
-        if (plexServerAccountAccessRapport.IsFailed)
+        if (plexServerAccountAccessRapport.IsCancelledOrFailed)
             return plexServerAccountAccessRapport.LogIfFailed();
 
         _log.Here()
@@ -107,6 +110,7 @@ public class RefreshPlexServerAccessCommandHandler
             RefreshDataType.PlexServerConnection,
         ]);
 
+        _notifications.TrackPlexServerAccessChanged(plexServerAccountAccessRapport.Value);
         return plexServerAccountAccessRapport;
     }
 
@@ -131,7 +135,10 @@ public class RefreshPlexServerAccessCommandHandler
         var rapport = new RefreshPlexServerAccessRapport(plexAccountId, plexAccountName);
 
         if (!plexServers.Any() && affectedLibraryIds.Count == 0)
+        {
+            _notifications.TrackPlexServerAccessChanged(rapport);
             return Result.Ok(rapport);
+        }
 
         foreach (var plexServer in plexServers)
         {
@@ -173,6 +180,7 @@ public class RefreshPlexServerAccessCommandHandler
         var rebuildResult = await _commandExecutor.Send(new QueueMediaOverviewRebuildCommand(), CancellationToken.None);
         rebuildResult.LogIfFailed();
 
+        _notifications.TrackPlexServerAccessChanged(rapport);
         return Result.Ok(rapport);
     }
 }
