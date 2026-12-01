@@ -197,7 +197,7 @@ function assertSavedRadarrUrl(scenario: RadarrUrlScenario): void {
 		.and('be.visible')
 		.and('contain.text', createRequest.name)
 		.and('contain.text', scenario.persistedUrl)
-		.and('contain.text', IntegrationProvisioningState.Unconfigured);
+		.and('contain.text', 'Not configured');
 	cy.getCy('integration-card').click();
 	cy.wait('@getRadarr');
 	cy.getCy('integration-base-url').should('have.value', scenario.persistedUrl);
@@ -323,7 +323,7 @@ describe('Radarr integrations', () => {
 			.and('have.attr', 'aria-label', createRequest.name)
 			.and('contain.text', createRequest.name)
 			.and('contain.text', createRequest.url)
-			.and('contain.text', IntegrationProvisioningState.Unconfigured);
+			.and('contain.text', 'Not configured');
 		cy.getCy('integration-card').find('[alt="radarr"]').should('exist');
 	});
 
@@ -530,8 +530,7 @@ describe('Radarr integrations', () => {
 		cy.getCy('integration-dialog').should('not.exist');
 		cy.getCy('integration-card')
 			.should('contain.text', updatedName)
-			.and('contain.text', IntegrationProvisioningState.Unconfigured)
-			.and('contain.text', 'Connected');
+			.and('contain.text', 'Not configured');
 
 		cy.getCy('integration-card').click();
 		cy.wait('@getRadarr');
