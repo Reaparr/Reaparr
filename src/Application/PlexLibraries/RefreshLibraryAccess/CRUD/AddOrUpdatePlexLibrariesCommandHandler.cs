@@ -30,18 +30,21 @@ public class AddOrUpdatePlexLibrariesCommandHandler
     private readonly IReaparrDbContext _dbContext;
     private readonly ICommandExecutor _commandExecutor;
     private readonly ITelemetry _telemetry;
+    private readonly INotificationIntegration _notifications;
 
     public AddOrUpdatePlexLibrariesCommandHandler(
         ILogger log,
         IReaparrDbContext dbContext,
         ICommandExecutor commandExecutor,
-        ITelemetry telemetry
+        ITelemetry telemetry,
+        INotificationIntegration notifications
     )
     {
         _log = log.ForContext<AddOrUpdatePlexLibrariesCommandHandler>();
         _dbContext = dbContext;
         _commandExecutor = commandExecutor;
         _telemetry = telemetry;
+        _notifications = notifications;
     }
 
     public async Task<Result<List<PlexLibraryAccessRapport>>> ExecuteAsync(
@@ -119,6 +122,8 @@ public class AddOrUpdatePlexLibrariesCommandHandler
         }
 
         await _dbContext.SaveChangesAsync(cancellationToken);
+        foreach (var library in newPlexLibraries)
+            await _notifications.TrackPlexLibraryDiscoveredAsync(library.Id);
 
         // Add or update the PlexAccount, PlexServer and PlexLibrary relationships
         _log.Here()
