@@ -211,6 +211,9 @@ public class TelemetryUnitTests : BaseUnitTest
                     null
                 )
             )
+            .Callback<string, string, Dictionary<string, object>?, GroupCollection?, object?, DateTimeOffset?>(
+                (_, name, properties, _, _, _) => events.Enqueue((name, properties!))
+            )
             .Returns(true)
             .Verifiable(Times.Once());
         using var telemetry = new Telemetry(
@@ -252,7 +255,10 @@ public class TelemetryUnitTests : BaseUnitTest
         properties[TelemetryProtocol.ProcessPersonProfile].ShouldBe(true);
         properties[TelemetryProperty.TelemetryName].ShouldBe(IDENTITY_NAME);
         request.GetTagItem(TelemetryProperty.TelemetryName).ShouldBe(IDENTITY_NAME);
-        properties.ShouldNotContainKey("$geoip_disable");
+        properties[TelemetryProtocol.GeoIpDisable].ShouldBe(false);
+        var profileProperties = (Dictionary<string, object>)events.Single(x => x.Name == TelemetryProtocol.ProfileEvent).Properties["$set"];
+        profileProperties[TelemetryProperty.ReleaseVersion].ShouldBe("0.40.0-dev.1");
+        profileProperties.ShouldNotContainKey(TelemetryProtocol.GeoIpDisable);
         properties[TelemetryProtocol.TraceId].ShouldBe(request.TraceId.ToHexString());
 
         properties[TelemetryProtocol.SpanId].ShouldBe(request.SpanId.ToHexString());
@@ -929,7 +935,7 @@ public class TelemetryUnitTests : BaseUnitTest
             .ShouldBe(456);
         firstProfile[TelemetryProfileProperty.Name].ShouldBe(IDENTITY_NAME);
         firstProfile
-            .Keys.Where(key => key != TelemetryProfileProperty.Name)
+            .Keys.Where(key => key is not (TelemetryProfileProperty.Name or TelemetryProperty.ReleaseVersion or TelemetryProperty.BuildDate))
             .ShouldAllBe(key => key.StartsWith(TelemetryProfileProperty.SettingsPrefix, StringComparison.Ordinal));
         changes.Count.ShouldBe(countAtDisposal);
         user.Verify();

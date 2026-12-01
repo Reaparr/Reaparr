@@ -109,6 +109,8 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         build.SetupGet(x => x.TelemetryHost).Returns(ingestionHost);
         build.SetupGet(x => x.TelemetryProjectToken).Returns(PROJECT_TOKEN);
         build.SetupGet(x => x.InformationalVersion).Returns("1.0.0-test");
+        build.SetupGet(x => x.BuildDate).Returns(new DateTimeOffset(2026, 11, 30, 11, 11, 52, TimeSpan.Zero));
+        const string revision = "0123456789abcdef0123456789abcdef01234567";
         build.SetupGet(x => x.RuntimeMode).Returns("docker");
         build.SetupGet(x => x.RuntimeIdentifier).Returns("linux-x64");
         SetAppRuntimeInfo(runtime =>
@@ -262,8 +264,17 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                     attributes.ShouldContain("1.0.0-test");
                     if (endpoint == TelemetryProtocol.LogsPath)
                     {
+                        attributes.ShouldNotContain("build_date");
+                        attributes.ShouldNotContain(revision);
                         attributes.Contains(LOG_SECRET, StringComparison.Ordinal).ShouldBe(unmasked);
                         attributes.ShouldNotContain("Below the configured log threshold");
+                    }
+                    else
+                    {
+                        attributes.ShouldContain("build_date");
+                        attributes.ShouldContain("source_revision");
+                        attributes.ShouldContain(revision);
+                        attributes.ShouldContain("2026-11-30T11:11:52.0000000+00:00");
                     }
                 }
 

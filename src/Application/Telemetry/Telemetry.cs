@@ -299,6 +299,7 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
             properties[TelemetryProperty.RuntimeMode] = _appBuildInfo.RuntimeMode;
             properties[TelemetryProperty.Platform] = _appBuildInfo.CurrentOS.ToString();
             properties[TelemetryProperty.RuntimeIdentifier] = _appBuildInfo.RuntimeIdentifier;
+            properties[TelemetryProtocol.GeoIpDisable] = false;
             if (Activity.Current is { IdFormat: ActivityIdFormat.W3C } activity)
             {
                 properties[TelemetryProtocol.TraceId] = activity.TraceId.ToHexString();
@@ -339,7 +340,12 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
         var settingsResult = Result.Try(() =>
         {
             var settings = JsonSerializer.SerializeToElement(_settings.ToDTO(), _settingsJsonOptions);
-            var properties = new Dictionary<string, object> { [TelemetryProfileProperty.Name] = _telemetryName };
+            var properties = new Dictionary<string, object>
+            {
+                [TelemetryProfileProperty.Name] = _telemetryName,
+                [TelemetryProperty.ReleaseVersion] = _appBuildInfo.InformationalVersion,
+                [TelemetryProperty.BuildDate] = _appBuildInfo.BuildDate,
+            };
             foreach (var module in settings.EnumerateObject())
             foreach (var property in module.Value.EnumerateObject())
                 properties[$"{TelemetryProfileProperty.SettingsPrefix}{module.Name}.{property.Name}"] = property.Value;

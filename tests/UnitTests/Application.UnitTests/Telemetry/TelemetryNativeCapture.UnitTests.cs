@@ -17,6 +17,8 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
         {
             build.TelemetryHost = "https://telemetry.example.test";
             build.TelemetryProjectToken = "phc_test";
+            build.InformationalVersion = "0.41.0-dev.9";
+            build.BuildDate = new DateTimeOffset(2026, 11, 30, 11, 11, 52, TimeSpan.Zero);
         });
         const string identity = "d6d3fd61-601c-4f83-999d-2e9ec6e41113";
         Mock.Mock<IUserService>().Setup(x => x.GetTelemetryId()).ReturnsAsync(identity).Verifiable(Times.Once());
@@ -123,6 +125,10 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
         );
         var profileProperties = profileEvent.GetProperty("properties");
         profileProperties.GetProperty(TelemetryProtocol.DistinctId).GetString().ShouldBe(identity);
+        foreach (var item in events)
+        {
+            item.GetProperty("properties").GetProperty("$geoip_disable").GetBoolean().ShouldBeFalse();
+        }
         var profile = profileProperties.GetProperty(TelemetryProtocol.PersonProperties);
         profile
             .GetProperty("settings.downloadManagerSettings.keepCompletedInDownloadFolder")
@@ -141,9 +147,14 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
             .ShouldBe("http://192.168.1.5:5000/reaparr?section=42");
         profile.GetRawText().ShouldNotContain("excluded-legacy-api-key");
         profile.GetProperty(TelemetryProfileProperty.Name).GetString().ShouldNotBeNullOrWhiteSpace();
+        profile.GetProperty("$app_version").GetString().ShouldBe("0.41.0-dev.9");
+        profile
+            .GetProperty("build_date")
+            .GetDateTimeOffset()
+            .ShouldBe(new DateTimeOffset(2026, 11, 30, 11, 11, 52, TimeSpan.Zero));
         profile
             .EnumerateObject()
-            .Where(property => property.Name != TelemetryProfileProperty.Name)
+            .Where(property => property.Name is not (TelemetryProfileProperty.Name or "$app_version" or "build_date"))
             .All(property =>
                 property.Name.StartsWith(TelemetryProfileProperty.SettingsPrefix, StringComparison.Ordinal)
             )
