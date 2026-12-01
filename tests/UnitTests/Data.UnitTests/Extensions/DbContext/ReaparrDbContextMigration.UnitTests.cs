@@ -681,9 +681,10 @@ public class ReaparrDbContextMigrationUnitTests : BaseUnitTest
             CancellationToken
         );
         // The shared database also contains Identity and pre-existing legacy tables.
-        // Compare application tables against the current model, and Quartz against the unchanged preceding schema.
+        // Scope the current model comparison to the target migration, before notification integration tables existed.
         var modelTables = ensureCreatedSchema
             .Schema.Tables.Where(x => !x.StartsWith("QRTZ_", StringComparison.Ordinal))
+            .Except(["IntegrationsApprise", "IntegrationsWebhook"])
             .ToHashSet(StringComparer.Ordinal);
         var unrelatedTables = precedingSchema
             .Tables.Except(modelTables)
