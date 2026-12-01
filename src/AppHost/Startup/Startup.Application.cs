@@ -33,10 +33,6 @@ public static partial class Startup
         app.Use(
             async (ctx, next) =>
             {
-                // Rewrite legacy/public API v2 routes
-                if (ctx.Request.Path.StartsWithSegments("/api/v2", out var remaining))
-                    ctx.Request.Path = PublicApiRoutes.DownloadClient + remaining;
-
                 // Set global response headers
                 ctx.Response.OnStarting(() =>
                 {
@@ -72,11 +68,7 @@ public static partial class Startup
 
         // Setup production SPA
         if (!appRuntimeInfo.IsIntegrationTestMode && env.IsProduction())
-        {
-            // Used to deploy the front-end Nuxt client
-            app.UseSpaStaticFiles();
-            app.UseSpa(spa => spa.Options.SourcePath = "ClientApp");
-        }
+            app.UseProductionSpa();
 
         // Use custom header authentication middleware
         app.UseMiddleware<HeaderAuthenticationMiddleware>();
