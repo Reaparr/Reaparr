@@ -353,6 +353,76 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
     }
 
     [Test]
+    [Arguments(true, TestConnectionStatus.Success, 200, TestConnectionStatus.ConnectionFailed, null, "sonarr.unreachable")]
+    [Arguments(false, TestConnectionStatus.ConnectionFailed, null, TestConnectionStatus.InvalidApiKey, 401, "radarr.reachable")]
+    [Arguments(true, TestConnectionStatus.Success, 200, TestConnectionStatus.ConnectionFailed, 403, "sonarr.credentials_rejected")]
+    [Arguments(false, TestConnectionStatus.InvalidApiKey, 401, TestConnectionStatus.Success, 200, "radarr.credentials_restored")]
+    [Arguments(true, TestConnectionStatus.Success, 200, TestConnectionStatus.ConnectionFailed, 503, null)]
+    [Arguments(false, TestConnectionStatus.Unknown, null, TestConnectionStatus.Success, 200, null)]
+    public async Task ShouldPublishOnlyProvenArrHealthTransitions(
+        bool sonarr, TestConnectionStatus previousStatus, int? previousCode,
+        TestConnectionStatus currentStatus, int? currentCode, string? expectedEvent
+    )
+    {
+        // Arrange
+        await SetupDatabase(68729);
+        var db = IDbContext;
+        var integrationId = Guid.NewGuid();
+        const string displayName = "Arr health fixture";
+        if (sonarr)
+            db.SonarrIntegrations.Add(new SonarrIntegration
+            {
+                Id = integrationId, DisplayName = displayName, BaseUrl = "http://sonarr.test", SonarrApiKey = "test-key",
+                Category = "series", DownloadFolderId = FolderTypeDefaults.DefaultDownloadFolderId,
+                ProvisioningState = IntegrationProvisioningState.Configured,
+                QBittorrentApiKey = "qbt_23456789ABCDEFGHIJKLMNPQ", TorznabApiKey = "0123456789abcdef0123456789abcdef",
+            });
+        else
+            db.RadarrIntegrations.Add(new RadarrIntegration
+            {
+                Id = integrationId, DisplayName = displayName, BaseUrl = "http://radarr.test", RadarrApiKey = "test-key",
+                Category = "movies", DownloadFolderId = FolderTypeDefaults.DefaultDownloadFolderId,
+                ProvisioningState = IntegrationProvisioningState.Configured,
+                QBittorrentApiKey = "qbt_23456789ABCDEFGHIJKLMNPQ", TorznabApiKey = "0123456789abcdef0123456789abcdef",
+            });
+        db.WebhookNotificationIntegrations.Add(new WebhookIntegration
+        {
+            Id = Guid.NewGuid(), DisplayName = "Arr receiver", Enabled = true, Url = "https://receiver.test/arr",
+            HeaderName = "X-Integration-Secret", HeaderValue = "test", DisabledEvents = [],
+        });
+        await db.SaveChangesAsync(CancellationToken);
+        using var receiver = new Receiver();
+        var clock = new DispatchClock();
+        using var dispatcher = CreateDispatcher(clock, receiver);
+        await dispatcher.SetupAsync(CancellationToken);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        var current = new TestConnectionResult { Status = currentStatus, HttpStatusCode = currentCode, TestedAt = DateTime.UnixEpoch };
+
+        // Act
+        if (sonarr)
+            await dispatcher.TrackSonarrHealthChangedAsync(integrationId, previousStatus, previousCode, current);
+        else
+            await dispatcher.TrackRadarrHealthChangedAsync(integrationId, previousStatus, previousCode, current);
+        dispatcher.TrackInstanceReady();
+
+        // Assert: the barrier also catches unexpected extra events ahead of it.
+        var receipt = await receiver.Requests.Reader.ReadAsync(deadline.Token);
+        if (expectedEvent is not null)
+        {
+            using var envelope = JsonDocument.Parse(receipt.Body);
+            envelope.RootElement.GetProperty("eventType").GetString().ShouldBe(expectedEvent);
+            var data = envelope.RootElement.GetProperty("data");
+            data.GetProperty("integrationId").GetGuid().ShouldBe(integrationId);
+            data.GetProperty("displayName").GetString().ShouldBe(displayName);
+            await clock.AdvanceToNextDelayAsync(deadline.Token);
+            receipt = await receiver.Requests.Reader.ReadAsync(deadline.Token);
+        }
+        using var barrier = JsonDocument.Parse(receipt.Body);
+        barrier.RootElement.GetProperty("eventType").GetString().ShouldBe("instance.ready");
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task ShouldNotSendServerEventsForEmptyOrUpdatedOnlyReports(bool updated)

@@ -28,14 +28,17 @@ public class TestConnectionToRadarrCommandHandler
 {
     private readonly IReaparrDbContextFactory _dbContextFactory;
     private readonly IRadarrHttpClientFactory _radarrHttpClientFactory;
+    private readonly INotificationIntegration _notifications;
 
     public TestConnectionToRadarrCommandHandler(
         IReaparrDbContextFactory dbContextFactory,
-        IRadarrHttpClientFactory radarrHttpClientFactory
+        IRadarrHttpClientFactory radarrHttpClientFactory,
+        INotificationIntegration notifications
     )
     {
         _dbContextFactory = dbContextFactory;
         _radarrHttpClientFactory = radarrHttpClientFactory;
+        _notifications = notifications;
     }
 
     public async Task<Result<TestConnectionResult>> ExecuteAsync(
@@ -48,26 +51,43 @@ public class TestConnectionToRadarrCommandHandler
 
         using var dbContext = await _dbContextFactory.CreateAsync();
         var integration = await dbContext
-            .RadarrIntegrations.AsTracking()
+            .RadarrIntegrations
             .SingleOrDefaultAsync(x => x.Id == command.IntegrationId.Value, ct);
         if (integration is null)
             return ResultExtensions.EntityNotFound(nameof(RadarrIntegration), command.IntegrationId.Value);
 
         var useStoredCredentials = string.IsNullOrWhiteSpace(command.Url) && string.IsNullOrWhiteSpace(command.ApiKey);
+        var testedUrl = integration.BaseUrl;
+        var testedApiKey = integration.RadarrApiKey;
         var result = useStoredCredentials
-            ? await TestAsync(integration.BaseUrl, integration.RadarrApiKey, ct)
+            ? await TestAsync(testedUrl, testedApiKey, ct)
             : await TestAsync(command.Url, command.ApiKey, ct);
-        if (result.IsFailed)
+        if (result.IsCancelledOrFailed)
             return result.LogIfFailed();
 
-        if (!useStoredCredentials)
+        if (!useStoredCredentials || ct.IsCancellationRequested)
             return result;
 
-        integration.LastConnectionTestStatus = result.Value.Status;
-        integration.LastConnectionTestHttpStatusCode = result.Value.HttpStatusCode;
-        integration.LastConnectionTestErrorMessage = result.Value.ErrorMessage;
-        integration.LastConnectionTestedAt = result.Value.TestedAt;
-        await dbContext.SaveChangesAsync(ct);
+        var current = result.Value;
+        // A newer saved observation or an edited connection makes this probe stale.
+        var updated = await dbContext.RadarrIntegrations.Where(x =>
+                x.Id == integration.Id
+                && x.BaseUrl == testedUrl
+                && x.RadarrApiKey == testedApiKey
+                && x.LastConnectionTestedAt == integration.LastConnectionTestedAt
+            )
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(x => x.LastConnectionTestStatus, current.Status)
+                .SetProperty(x => x.LastConnectionTestHttpStatusCode, current.HttpStatusCode)
+                .SetProperty(x => x.LastConnectionTestErrorMessage, current.ErrorMessage)
+                .SetProperty(x => x.LastConnectionTestedAt, current.TestedAt), ct);
+        if (updated == 0)
+            return result;
+
+        await _notifications.TrackRadarrHealthChangedAsync(
+            integration.Id, integration.LastConnectionTestStatus, integration.LastConnectionTestHttpStatusCode, current
+        );
+
         return result;
     }
 

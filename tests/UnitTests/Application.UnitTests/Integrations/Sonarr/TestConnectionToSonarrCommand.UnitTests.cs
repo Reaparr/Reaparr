@@ -31,7 +31,9 @@ public class TestConnectionToSonarrCommandUnitTests : BaseCommandUnitTest<TestCo
     }
 
     [Test]
-    public async Task ShouldOverwriteStoredSuccess_WhenPersistedConnectionFails()
+    [Arguments(HttpStatusCode.BadGateway)]
+    [Arguments(HttpStatusCode.Forbidden)]
+    public async Task ShouldHandOffPreviousAndAcceptedObservations_WhenSavedProbeFails(HttpStatusCode statusCode)
     {
         // Arrange
         await SetupDatabase(62631);
@@ -55,7 +57,7 @@ public class TestConnectionToSonarrCommandUnitTests : BaseCommandUnitTest<TestCo
         await dbContext.SaveChangesAsync(CancellationToken);
         var before = DateTime.UtcNow;
         var command = new TestConnectionToSonarrCommand(integration.Id, null, null);
-        var client = new HttpClient(new StatusCodeHandler(HttpStatusCode.BadGateway, "Bad Gateway"))
+        var client = new HttpClient(new StatusCodeHandler(statusCode, statusCode.ToString()))
         {
             BaseAddress = new Uri("http://sonarr.test"),
         };
@@ -64,6 +66,10 @@ public class TestConnectionToSonarrCommandUnitTests : BaseCommandUnitTest<TestCo
             .Setup(x => x.Create("http://sonarr.test", "stored-key"))
             .Returns(Result.Ok(client))
             .Verifiable(Times.Once());
+        var notifications = Mock.Mock<INotificationIntegration>();
+        notifications.Setup(x => x.TrackSonarrHealthChangedAsync(integration.Id, TestConnectionStatus.Success, 200,
+                It.Is<TestConnectionResult>(r => r.Status == TestConnectionStatus.ConnectionFailed && r.HttpStatusCode == (int)statusCode)))
+            .Returns(Task.CompletedTask).Verifiable(Times.Once());
 
         // Act
         var result = await TestHandlerExecuteAsync<TestConnectionResult>(command);
@@ -73,11 +79,13 @@ public class TestConnectionToSonarrCommandUnitTests : BaseCommandUnitTest<TestCo
         result.Value.Status.ShouldBe(TestConnectionStatus.ConnectionFailed);
         var updated = await dbContext.SonarrIntegrations.AsNoTracking().SingleAsync(CancellationToken);
         updated.LastConnectionTestStatus.ShouldBe(TestConnectionStatus.ConnectionFailed);
-        updated.LastConnectionTestHttpStatusCode.ShouldBe(StatusCodes.Status502BadGateway);
-        updated.LastConnectionTestErrorMessage.ShouldBe("Bad Gateway");
+        updated.LastConnectionTestHttpStatusCode.ShouldBe((int)statusCode);
+        updated.LastConnectionTestErrorMessage.ShouldBe(statusCode.ToString());
         updated.LastConnectionTestedAt.ShouldNotBeNull();
         updated.LastConnectionTestedAt.Value.ShouldBeGreaterThanOrEqualTo(before);
         Mock.Mock<ISonarrHttpClientFactory>().Verify();
+        notifications.Verify();
+        notifications.VerifyNoOtherCalls();
     }
 
     [Test]
