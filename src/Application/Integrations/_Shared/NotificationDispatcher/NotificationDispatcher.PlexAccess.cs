@@ -2,15 +2,52 @@ namespace Reaparr.Application;
 
 public sealed partial class NotificationDispatcher
 {
-    public void TrackPlexServerAccessChanged(RefreshPlexAccountAccessRapportDTO report)
+    public void TrackPlexServerAccessChanged(
+        RefreshPlexServerAccessRapport serverReport,
+        PlexLibraryAccessRefreshResponse libraryReport
+    )
     {
-        var granted = report.Access.FindAll(x => x.State == PlexAccessState.Granted);
-        var revoked = report.Access.FindAll(x => x.State == PlexAccessState.Revoked);
+        var granted = serverReport.Access.FindAll(x => x.State == PlexAccessState.Granted);
+        var revoked = serverReport.Access.FindAll(x => x.State == PlexAccessState.Revoked);
         if (granted.Count > 0)
-            TryPublish(NotificationEvent.PlexAccessServerGranted, report with { Access = granted });
+            PublishServerAccess(NotificationEvent.PlexAccessServerGranted, serverReport, libraryReport, granted);
         if (revoked.Count > 0)
-            TryPublish(NotificationEvent.PlexAccessServerRevoked, report with { Access = revoked });
+            PublishServerAccess(NotificationEvent.PlexAccessServerRevoked, serverReport, libraryReport, revoked);
     }
+
+    private void PublishServerAccess(
+        NotificationEvent eventType,
+        RefreshPlexServerAccessRapport serverReport,
+        PlexLibraryAccessRefreshResponse libraryReport,
+        List<RefreshPlexServerAccessRapportRow> rows
+    ) =>
+        TryPublish(
+            eventType,
+            new
+            {
+                serverReport.PlexAccountId,
+                serverReport.PlexAccountName,
+                Access = rows.Select(row => new
+                    {
+                        row.PlexServerId,
+                        row.PlexServerName,
+                        row.State,
+                        IsServerOffline = libraryReport.OfflineServers.Contains(row.PlexServerId),
+                        LibraryAccess = libraryReport
+                            .Reports.Where(x => x.PlexServerId == row.PlexServerId)
+                            .SelectMany(x => x.Data)
+                            .Select(x => new
+                            {
+                                x.PlexServerId,
+                                x.PlexLibraryId,
+                                x.PlexLibraryName,
+                                x.State,
+                            })
+                            .ToArray(),
+                    })
+                    .ToArray(),
+            }
+        );
 
     public Task<bool> TrackPlexAccessLibraryGrantedAsync(int accountId, int plexLibraryId) =>
         TrackLibraryAccessAsync(NotificationEvent.PlexAccessLibraryGranted, accountId, plexLibraryId);

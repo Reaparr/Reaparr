@@ -25,7 +25,7 @@ public sealed partial class NotificationDispatcher
         }
         if (result.Value is not { } name)
             return false;
-        
+
         return TryPublish(eventType, new { PlexServerId = plexServerId, PlexServerDisplayName = name });
     }
 }

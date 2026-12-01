@@ -104,6 +104,9 @@ public enum NotificationEvent
 
     [JsonStringEnumMemberName("plex_access.server_revoked")]
     PlexAccessServerRevoked,
+
+    [JsonStringEnumMemberName("plex_account.credentials_rejected")]
+    PlexAccountCredentialsRejected,
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]

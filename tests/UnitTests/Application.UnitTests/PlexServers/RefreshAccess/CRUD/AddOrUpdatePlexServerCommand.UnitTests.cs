@@ -87,11 +87,13 @@ public class AddOrUpdatePlexServerCommandUnitTests : BaseUnitTest<AddOrUpdatePle
         var observed = new List<(int Id, string Name)>();
         Mock.Mock<INotificationIntegration>()
             .Setup(x => x.TrackPlexServerDiscovered(It.IsAny<int>(), It.IsAny<string>()))
-            .Callback<int, string>((id, name) =>
-            {
-                IDbContext.PlexServers.Single(x => x.Id == id).Name.ShouldBe(name);
-                observed.Add((id, name));
-            })
+            .Callback<int, string>(
+                (id, name) =>
+                {
+                    IDbContext.PlexServers.Single(x => x.Id == id).Name.ShouldBe(name);
+                    observed.Add((id, name));
+                }
+            )
             .Returns(true)
             .Verifiable(Times.Exactly(5));
 

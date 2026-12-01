@@ -79,6 +79,11 @@ public class RefreshPlexPhotoLibraryCommandUnitTests : BaseCommandUnitTest<Refre
         var library = await IDbContext.PlexLibraries.SingleAsync(CancellationToken);
         var metadata = CreateMetadata(library, includePhoto: true);
         var report = new CrudPhotosReport { CreatedPhotoAlbums = 1, CreatedPhotos = 1 };
+        metadata.PlexLibrary.SyncedAt = null;
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackLibraryMediaChanged(It.Is<CrudPhotosReport>(actual => actual == report)))
+            .Returns(true)
+            .Verifiable(Times.Once());
 
         Mock.Mock<ILibrarySyncProgressStore>()
             .Setup(x => x.StartAsync(library.Id, PlexMediaType.PhotoAlbum, null))
@@ -138,6 +143,7 @@ public class RefreshPlexPhotoLibraryCommandUnitTests : BaseCommandUnitTest<Refre
 
         result.IsSuccess.ShouldBeTrue(result.ToString());
         result.Errors.Count.ShouldBe(0);
+        Mock.Mock<INotificationIntegration>().Verify();
         result.Value.Id.ShouldBe(library.Id);
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<ILibrarySyncProgressStore>().Verify();
@@ -185,6 +191,10 @@ public class RefreshPlexPhotoLibraryCommandUnitTests : BaseCommandUnitTest<Refre
         );
 
         var report = new CrudPhotosReport { CreatedPhotoAlbums = 1, CreatedPhotos = 1 };
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackLibraryMediaChanged(It.Is<CrudPhotosReport>(actual => actual == report)))
+            .Returns(true)
+            .Verifiable(Times.Once());
         Mock.Mock<ILibrarySyncProgressStore>()
             .Setup(x => x.StartAsync(library.Id, PlexMediaType.PhotoAlbum, null))
             .Returns(Task.CompletedTask)
@@ -266,6 +276,10 @@ public class RefreshPlexPhotoLibraryCommandUnitTests : BaseCommandUnitTest<Refre
         var library = await IDbContext.PlexLibraries.SingleAsync(CancellationToken);
         var metadata = CreateMetadata(library, includePhoto: true);
         var report = new CrudPhotosReport { CreatedPhotoAlbums = 1, CreatedPhotos = 1 };
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackLibraryMediaChanged(It.Is<CrudPhotosReport>(actual => actual == report)))
+            .Returns(true)
+            .Verifiable(Times.Once());
 
         Mock.Mock<ILibrarySyncProgressStore>()
             .Setup(x => x.StartAsync(library.Id, PlexMediaType.PhotoAlbum, null))
@@ -325,7 +339,11 @@ public class RefreshPlexPhotoLibraryCommandUnitTests : BaseCommandUnitTest<Refre
         await SetupDatabase(73106, x => x.PlexPhotoLibraryCount = 1);
         var library = await IDbContext.PlexLibraries.SingleAsync(CancellationToken);
         var metadata = CreateMetadata(library, includePhoto: true);
-        var report = new CrudPhotosReport { CreatedPhotoAlbums = 1, CreatedPhotos = 1 };
+        var report = new CrudPhotosReport { UnchangedPhotoAlbums = 1, CreatedPhotos = 1 };
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackLibraryMediaChanged(report))
+            .Returns(true)
+            .Verifiable(Times.Once());
         using var progressCancellation = new CancellationTokenSource();
         await progressCancellation.CancelAsync();
 
@@ -374,6 +392,7 @@ public class RefreshPlexPhotoLibraryCommandUnitTests : BaseCommandUnitTest<Refre
         result.IsSuccess.ShouldBeTrue(result.ToString());
         result.Errors.Count.ShouldBe(0);
         result.Value.Id.ShouldBe(library.Id);
+        Mock.Mock<INotificationIntegration>().Verify();
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<ILibrarySyncProgressStore>().Verify();
         Mock.Mock<ILibrarySyncProgressStore>()

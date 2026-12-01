@@ -44,7 +44,8 @@ public class RefreshPlexMusicLibraryComparisonReuseCommandUnitTests
         await SeedMusicComparisonRowsAsync(dbContext, fixture.Remote, fixture.Target, fixture.Control);
         var controlBefore = await CaptureMusicComparisonSnapshotAsync(dbContext, fixture.Control.Id);
         var response = await CreateRefreshResponseAsync(dbContext, fixture.Target);
-        var report = force ? new CrudMusicReport() : new CrudMusicReport { UpdatedArtists = 1 };
+        var notifications = Mock.Mock<INotificationIntegration>();
+        var report = new CrudMusicReport { CreatedArtists = 1 };
         ConfigureComparisonInvalidation(fixture, dbContext, shouldInvalidate: true);
         ConfigureRefreshPipeline(fixture, response, Result.Ok(report), force);
 
@@ -64,6 +65,7 @@ public class RefreshPlexMusicLibraryComparisonReuseCommandUnitTests
         controlAfter.Albums.ShouldBe(controlBefore.Albums);
         controlAfter.Tracks.ShouldBe(controlBefore.Tracks);
         controlAfter.Scopes.ShouldBe(controlBefore.Scopes);
+        notifications.Verify();
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<IScheduler>().Verify();
         Mock.Mock<ILibrarySyncProgressStore>().Verify();
@@ -173,6 +175,10 @@ public class RefreshPlexMusicLibraryComparisonReuseCommandUnitTests
                         Result.Ok(new LibraryMetadata(((GetLibraryMediaFromPlexApiCommand)command).PlexLibrary))
                     )
             )
+            .Verifiable(Times.Exactly(2));
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackLibraryMediaChanged(It.IsAny<CrudMusicReport>()))
+            .Returns(true)
             .Verifiable(Times.Exactly(2));
         var syncValidator = new SyncPlexMusicCommandValidator();
         executor
@@ -452,6 +458,11 @@ public class RefreshPlexMusicLibraryComparisonReuseCommandUnitTests
     {
         var maintenanceTimes = syncResult.IsSuccess ? Times.Once() : Times.Never();
         var expectedChanges = syncResult.IsSuccess ? syncResult.Value.ChangedItemCount : 0;
+        if (syncResult.IsSuccess)
+            Mock.Mock<INotificationIntegration>()
+                .Setup(x => x.TrackLibraryMediaChanged(syncResult.Value))
+                .Returns(true)
+                .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
                 x.Send(

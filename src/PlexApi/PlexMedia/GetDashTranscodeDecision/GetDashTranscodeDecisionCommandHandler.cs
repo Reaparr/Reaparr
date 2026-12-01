@@ -21,16 +21,19 @@ public class GetDashTranscodeDecisionCommandHandler
     private readonly ILogger _log;
     private readonly IReaparrDbContext _dbContext;
     private readonly IPlexApiClientFactory _plexApiClientFactory;
+    private readonly IEventPublisher _eventPublisher;
 
     public GetDashTranscodeDecisionCommandHandler(
         ILogger log,
         IReaparrDbContext dbContext,
-        IPlexApiClientFactory plexApiClientFactory
+        IPlexApiClientFactory plexApiClientFactory,
+        IEventPublisher eventPublisher
     )
     {
         _log = log.ForContext<GetDashTranscodeDecisionCommandHandler>();
         _dbContext = dbContext;
         _plexApiClientFactory = plexApiClientFactory;
+        _eventPublisher = eventPublisher;
     }
 
     public async Task<Result<GetDashTranscodeDecisionResult>> ExecuteAsync(
@@ -38,14 +41,15 @@ public class GetDashTranscodeDecisionCommandHandler
         CancellationToken cancellationToken
     )
     {
-        var tokenResult = await _dbContext.GetPlexServerTokenAsync(command.PlexServerId, cancellationToken);
-        if (tokenResult.IsFailed)
-            return tokenResult.ToResult();
+        var accountResult = await _dbContext.GetPlexServerAccountAsync(command.PlexServerId, cancellationToken);
+        if (accountResult.IsCancelledOrFailed)
+            return accountResult.ToResult();
+
+        var accountServer = accountResult.Value;
 
         var connectionResult = await _dbContext.ChoosePlexServerConnection(command.PlexServerId, cancellationToken);
         if (connectionResult.IsFailed)
             return connectionResult.ToResult();
-
         var options = new PlexApiClientOptions
         {
             ConnectionUrl = connectionResult.Value.Url,
@@ -57,18 +61,35 @@ public class GetDashTranscodeDecisionCommandHandler
 
         var debugDecisionUrl = new Url(connectionResult.Value.Url)
             .AppendPathSegment("video/:/transcode/universal/decision")
-            .ApplyDashTranscodeQueryParams(decisionRequest.ToMakeDecisionRequest(), tokenResult.Value)
+            .ApplyDashTranscodeQueryParams(decisionRequest.ToMakeDecisionRequest(), accountServer.AuthToken)
             .ToString();
 
         _log.Here().Information("Requesting Plex transcode decision URL: {Url}", debugDecisionUrl);
 
-        var client = _plexApiClientFactory.CreateClient(tokenResult.Value, options, cancellationToken);
+        var client = _plexApiClientFactory.CreateClient(accountServer.AuthToken, options, cancellationToken);
         var decisionResponse = await client
             .Transcoder.MakeDecisionAsync(decisionRequest.ToMakeDecisionRequest())
             .ToResponse(cancellationToken);
 
         if (decisionResponse.IsCancelledOrFailed)
+        {
+            if (decisionResponse.HasPlex401UnauthorizedError())
+            {
+                var publishResult = await Result.Try(() =>
+                    _eventPublisher.PublishAsync(
+                        new PlexAccountInvalidatedNotification(
+                            accountServer.PlexAccountId,
+                            accountServer.PlexAccount!.DisplayName
+                        ),
+                        Mode.WaitForAll,
+                        cancellationToken
+                    )
+                );
+                publishResult.LogIfFailed();
+            }
+
             return decisionResponse.ToResult();
+        }
 
         var mediaContainer = decisionResponse.Value.MediaContainerWithDecision?.MediaContainer;
         if (mediaContainer is null)

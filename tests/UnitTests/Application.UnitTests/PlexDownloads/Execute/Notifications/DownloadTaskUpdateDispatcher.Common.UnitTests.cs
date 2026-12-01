@@ -982,23 +982,51 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
         await SetupDatabase(84342, config => config.MovieDownloadTasksCount = 1);
         var key = (await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken)).ToKey();
         var notifications = Mock.Mock<INotificationIntegration>();
-        notifications.Setup(x => x.TrackDownloadStartedAsync(key.Id, key.Type)).ReturnsAsync(true).Verifiable(Times.Once());
-        notifications.Setup(x => x.TrackDownloadPausedAsync(key.Id, key.Type, DownloadStatus.AutoPaused)).ReturnsAsync(true).Verifiable(Times.Once());
-        notifications.Setup(x => x.TrackDownloadResumedAsync(key.Id, key.Type, DownloadStatus.Downloading)).ReturnsAsync(true).Verifiable(Times.Once());
-        notifications.Setup(x => x.TrackDownloadFailedAsync(key.Id, key.Type, DownloadStatus.AuthError)).ReturnsAsync(true).Verifiable(Times.Once());
+        notifications
+            .Setup(x => x.TrackDownloadStartedAsync(key.Id, key.Type))
+            .ReturnsAsync(true)
+            .Verifiable(Times.Once());
+        notifications
+            .Setup(x => x.TrackDownloadPausedAsync(key.Id, key.Type, DownloadStatus.AutoPaused))
+            .ReturnsAsync(true)
+            .Verifiable(Times.Once());
+        notifications
+            .Setup(x => x.TrackDownloadResumedAsync(key.Id, key.Type, DownloadStatus.Downloading))
+            .ReturnsAsync(true)
+            .Verifiable(Times.Once());
+        notifications
+            .Setup(x => x.TrackDownloadFailedAsync(key.Id, key.Type, DownloadStatus.AuthError))
+            .ReturnsAsync(true)
+            .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskScheduler>().Setup(x => x.IsServerDownloading(key.PlexServerId)).ReturnsAsync(false);
-        Mock.Mock<ICommandExecutor>().Setup(x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), CancellationToken.None)).ReturnsAsync(Result.Ok());
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), CancellationToken.None))
+            .ReturnsAsync(Result.Ok());
 
         // Act
         var dispatcher = Sut;
-        foreach (var status in new[] { DownloadStatus.Downloading, DownloadStatus.Downloading, DownloadStatus.AutoPaused,
-            DownloadStatus.Downloading, DownloadStatus.Paused, DownloadStatus.StorageError, DownloadStatus.ServerUnreachable,
-            DownloadStatus.DownloadClientError, DownloadStatus.MoveError, DownloadStatus.AuthError, DownloadStatus.AuthError })
+        foreach (
+            var status in new[]
+            {
+                DownloadStatus.Downloading,
+                DownloadStatus.Downloading,
+                DownloadStatus.AutoPaused,
+                DownloadStatus.Downloading,
+                DownloadStatus.Paused,
+                DownloadStatus.StorageError,
+                DownloadStatus.ServerUnreachable,
+                DownloadStatus.DownloadClientError,
+                DownloadStatus.MoveError,
+                DownloadStatus.AuthError,
+                DownloadStatus.AuthError,
+            }
+        )
             await dispatcher.OnStatusChangedAsync(key, status, CancellationToken.None);
 
         // Assert
-        (await IDbContext.DownloadTaskMovieFile.SingleAsync(x => x.Id == key.Id, CancellationToken)).DownloadStatus
-            .ShouldBe(DownloadStatus.AuthError);
+        (
+            await IDbContext.DownloadTaskMovieFile.SingleAsync(x => x.Id == key.Id, CancellationToken)
+        ).DownloadStatus.ShouldBe(DownloadStatus.AuthError);
         notifications.Verify();
         notifications.VerifyNoOtherCalls();
     }

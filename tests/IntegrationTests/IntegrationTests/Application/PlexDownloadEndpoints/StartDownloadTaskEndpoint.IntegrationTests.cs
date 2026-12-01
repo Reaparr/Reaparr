@@ -30,8 +30,16 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
             {
                 builder
                     .Register(_ =>
-                        new FakeCommandExecutor().Intercept<GetDirectDownloadUrlCommand, Result<string>>(
-                            (_, _) => Task.FromResult(Result.Ok("http://mock/direct-file.mkv"))
+                        new FakeCommandExecutor().Intercept<
+                            GetDirectDownloadUrlCommand,
+                            Result<GetDirectDownloadUrlResult>
+                        >(
+                            (_, _) =>
+                                Task.FromResult(
+                                    Result.Ok(
+                                        new GetDirectDownloadUrlResult("http://mock/direct-file.mkv", 1, "Test Account")
+                                    )
+                                )
                         )
                     )
                     .As<ICommandExecutor>()
@@ -165,8 +173,12 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
             config.OverrideServices = builder =>
                 builder
                     .Register(_ =>
-                        new FakeCommandExecutor().Intercept<GetDirectDownloadUrlCommand, Result<string>>(
-                            (_, _) => Task.FromResult(Result.Ok(serverUrl))
+                        new FakeCommandExecutor().Intercept<
+                            GetDirectDownloadUrlCommand,
+                            Result<GetDirectDownloadUrlResult>
+                        >(
+                            (_, _) =>
+                                Task.FromResult(Result.Ok(new GetDirectDownloadUrlResult(serverUrl, 1, "Test Account")))
                         )
                     )
                     .As<ICommandExecutor>()
@@ -236,7 +248,8 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
             container.Resolve<IFile>(),
             container.Resolve<IFileInfoFactory>(),
             container.Resolve<Func<DownloadConfiguration, IDownloadService>>(),
-            container.Resolve<ITelemetry>()
+            container.Resolve<ITelemetry>(),
+            container.Resolve<IEventPublisher>()
         );
 
         // Act
