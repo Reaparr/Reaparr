@@ -67,7 +67,15 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
                 EventType = eventType,
                 SchemaVersion = 1,
                 OccurredAt = occurredAt,
-                Instance = _instance,
+                Instance = new
+                {
+                    _instance.InstanceRunId,
+                    _instance.Version,
+                    _instance.InformationalVersion,
+                    _instance.RuntimeMode,
+                    _instance.RuntimeIdentifier,
+                    _instance.Environment,
+                },
                 Data = data,
             },
             DefaultJsonSerializerOptions.ConfigStandard
@@ -118,34 +126,46 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
             if (_stopToken.IsCancellationRequested)
                 continue;
 
-            var result = await Result.Try(async Task () =>
-            {
-                var definition = NotificationEventDefinition.ByEvent[occurrence.EventType];
-                var destinations = await ResolveDestinationsAsync(occurrence.EventType);
-                if (destinations.Count == 0)
-                    return;
+            var result = await Result.Try(
+                async Task () =>
+                {
+                    var definition = NotificationEventDefinition.ByEvent[occurrence.EventType];
+                    var destinations = await ResolveDestinationsAsync(occurrence.EventType);
+                    if (destinations.Count == 0)
+                        return;
 
-                var json = SerializeEnvelope(
-                    occurrence.EventId,
-                    occurrence.EventType,
-                    occurrence.OccurredAt,
-                    occurrence.Data
-                );
-                foreach (var destination in destinations)
-                    Enqueue(
-                        new SendWork(destination, occurrence.EventType, occurrence.Severity ?? definition.Severity, json)
+                    var json = SerializeEnvelope(
+                        occurrence.EventId,
+                        occurrence.EventType,
+                        occurrence.OccurredAt,
+                        occurrence.Data
                     );
-            }, static ex => new ExceptionalError(ex));
+                    foreach (var destination in destinations)
+                        Enqueue(
+                            new SendWork(
+                                destination,
+                                occurrence.EventType,
+                                occurrence.Severity ?? definition.Severity,
+                                json
+                            )
+                        );
+                },
+                static ex => new ExceptionalError(ex)
+            );
 
             // Log only safe context; the exception can contain destination or payload details.
-            if (result.IsFailed && result.Errors[0] is ExceptionalError error
-                && !(error.Exception is OperationCanceledException && _stopToken.IsCancellationRequested))
-                _log.Here().Warning(
-                    "Could not route notification {EventId} ({EventType}): {ErrorType}",
-                    occurrence.EventId,
-                    occurrence.EventType,
-                    error.Exception.GetType().Name
-                );
+            if (
+                result.IsFailed
+                && result.Errors[0] is ExceptionalError error
+                && !(error.Exception is OperationCanceledException && _stopToken.IsCancellationRequested)
+            )
+                _log.Here()
+                    .Warning(
+                        "Could not route notification {EventId} ({EventType}): {ErrorType}",
+                        occurrence.EventId,
+                        occurrence.EventType,
+                        error.Exception.GetType().Name
+                    );
         }
     }
 

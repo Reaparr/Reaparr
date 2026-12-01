@@ -55,9 +55,17 @@ public sealed partial class NotificationDispatcher
         foreach (var row in report.Data)
         {
             if (row.State == PlexAccessState.Granted)
-                await TrackLibraryAccessAsync(NotificationEvent.PlexAccessLibraryGranted, accountId, row.PlexLibraryId);
+                _ = await TrackLibraryAccessAsync(
+                    NotificationEvent.PlexAccessLibraryGranted,
+                    accountId,
+                    row.PlexLibraryId
+                );
             else if (row.State == PlexAccessState.Revoked)
-                await TrackLibraryAccessAsync(NotificationEvent.PlexAccessLibraryRevoked, accountId, row.PlexLibraryId);
+                _ = await TrackLibraryAccessAsync(
+                    NotificationEvent.PlexAccessLibraryRevoked,
+                    accountId,
+                    row.PlexLibraryId
+                );
         }
     }
 

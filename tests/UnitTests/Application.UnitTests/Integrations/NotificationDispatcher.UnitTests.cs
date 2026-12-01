@@ -1,10 +1,3 @@
-using System.Net;
-using System.Text.Json;
-using System.Threading.Channels;
-using Microsoft.Extensions.DependencyInjection;
-using Reaparr.Domain;
-using Reaparr.Environment;
-
 namespace Reaparr.Application.UnitTests;
 
 public class NotificationDispatcherUnitTests : BaseUnitTest
@@ -51,9 +44,30 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
             NewestVersion = "1.2.4",
             ReleaseNotes =
             [
-                new ReleaseNote { Version = "1.2.4", Notes = "", ReleaseUrl = "https://github.com/reaparr/releases/1.2.4", ReleaseDate = DateTime.UtcNow, IsDevRelease = false },
-                new ReleaseNote { Version = "1.2.3", Notes = "", ReleaseUrl = "https://github.com/reaparr/releases/1.2.4", ReleaseDate = DateTime.UtcNow, IsDevRelease = false },
-                new ReleaseNote { Version = "1.2.2", Notes = "", ReleaseUrl = "http://github.com/reaparr/releases/1.2.2", ReleaseDate = DateTime.UtcNow, IsDevRelease = false },
+                new ReleaseNote
+                {
+                    Version = "1.2.4",
+                    Notes = "",
+                    ReleaseUrl = "https://github.com/reaparr/releases/1.2.4",
+                    ReleaseDate = DateTime.UtcNow,
+                    IsDevRelease = false,
+                },
+                new ReleaseNote
+                {
+                    Version = "1.2.3",
+                    Notes = "",
+                    ReleaseUrl = "https://github.com/reaparr/releases/1.2.4",
+                    ReleaseDate = DateTime.UtcNow,
+                    IsDevRelease = false,
+                },
+                new ReleaseNote
+                {
+                    Version = "1.2.2",
+                    Notes = "",
+                    ReleaseUrl = "http://github.com/reaparr/releases/1.2.2",
+                    ReleaseDate = DateTime.UtcNow,
+                    IsDevRelease = false,
+                },
             ],
         };
         dispatcher.TrackReaparrUpdateAvailable(checkResult).ShouldBeTrue();
@@ -69,7 +83,11 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         var updatePayload = update.RootElement.GetProperty("data");
         updatePayload.GetProperty("currentVersion").GetString().ShouldBe(checkResult.CurrentVersion);
         updatePayload.GetProperty("availableVersion").GetString().ShouldBe(checkResult.NewestVersion);
-        updatePayload.GetProperty("releaseUrls").EnumerateArray().Select(x => x.GetString()).ShouldBe(["https://github.com/reaparr/releases/1.2.4"]);
+        updatePayload
+            .GetProperty("releaseUrls")
+            .EnumerateArray()
+            .Select(x => x.GetString())
+            .ShouldBe(["https://github.com/reaparr/releases/1.2.4"]);
         barrier.RootElement.GetProperty("eventType").GetString().ShouldBe("instance.ready");
     }
 
@@ -368,15 +386,47 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
     }
 
     [Test]
-    [Arguments(true, TestConnectionStatus.Success, 200, TestConnectionStatus.ConnectionFailed, null, "sonarr.unreachable")]
-    [Arguments(false, TestConnectionStatus.ConnectionFailed, null, TestConnectionStatus.InvalidApiKey, 401, "radarr.reachable")]
-    [Arguments(true, TestConnectionStatus.Success, 200, TestConnectionStatus.ConnectionFailed, 403, "sonarr.credentials_rejected")]
-    [Arguments(false, TestConnectionStatus.InvalidApiKey, 401, TestConnectionStatus.Success, 200, "radarr.credentials_restored")]
+    [Arguments(
+        true,
+        TestConnectionStatus.Success,
+        200,
+        TestConnectionStatus.ConnectionFailed,
+        null,
+        "sonarr.unreachable"
+    )]
+    [Arguments(
+        false,
+        TestConnectionStatus.ConnectionFailed,
+        null,
+        TestConnectionStatus.InvalidApiKey,
+        401,
+        "radarr.reachable"
+    )]
+    [Arguments(
+        true,
+        TestConnectionStatus.Success,
+        200,
+        TestConnectionStatus.ConnectionFailed,
+        403,
+        "sonarr.credentials_rejected"
+    )]
+    [Arguments(
+        false,
+        TestConnectionStatus.InvalidApiKey,
+        401,
+        TestConnectionStatus.Success,
+        200,
+        "radarr.credentials_restored"
+    )]
     [Arguments(true, TestConnectionStatus.Success, 200, TestConnectionStatus.ConnectionFailed, 503, null)]
     [Arguments(false, TestConnectionStatus.Unknown, null, TestConnectionStatus.Success, 200, null)]
     public async Task ShouldPublishOnlyProvenArrHealthTransitions(
-        bool sonarr, TestConnectionStatus previousStatus, int? previousCode,
-        TestConnectionStatus currentStatus, int? currentCode, string? expectedEvent
+        bool sonarr,
+        TestConnectionStatus previousStatus,
+        int? previousCode,
+        TestConnectionStatus currentStatus,
+        int? currentCode,
+        string? expectedEvent
     )
     {
         // Arrange
@@ -385,26 +435,47 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         var integrationId = Guid.NewGuid();
         const string displayName = "Arr health fixture";
         if (sonarr)
-            db.SonarrIntegrations.Add(new SonarrIntegration
-            {
-                Id = integrationId, DisplayName = displayName, BaseUrl = "http://sonarr.test", SonarrApiKey = "test-key",
-                Category = "series", DownloadFolderId = FolderTypeDefaults.DefaultDownloadFolderId,
-                ProvisioningState = IntegrationProvisioningState.Configured,
-                QBittorrentApiKey = "qbt_23456789ABCDEFGHIJKLMNPQ", TorznabApiKey = "0123456789abcdef0123456789abcdef",
-            });
+            db.SonarrIntegrations.Add(
+                new SonarrIntegration
+                {
+                    Id = integrationId,
+                    DisplayName = displayName,
+                    BaseUrl = "http://sonarr.test",
+                    SonarrApiKey = "test-key",
+                    Category = "series",
+                    DownloadFolderId = FolderTypeDefaults.DefaultDownloadFolderId,
+                    ProvisioningState = IntegrationProvisioningState.Configured,
+                    QBittorrentApiKey = "qbt_23456789ABCDEFGHIJKLMNPQ",
+                    TorznabApiKey = "0123456789abcdef0123456789abcdef",
+                }
+            );
         else
-            db.RadarrIntegrations.Add(new RadarrIntegration
+            db.RadarrIntegrations.Add(
+                new RadarrIntegration
+                {
+                    Id = integrationId,
+                    DisplayName = displayName,
+                    BaseUrl = "http://radarr.test",
+                    RadarrApiKey = "test-key",
+                    Category = "movies",
+                    DownloadFolderId = FolderTypeDefaults.DefaultDownloadFolderId,
+                    ProvisioningState = IntegrationProvisioningState.Configured,
+                    QBittorrentApiKey = "qbt_23456789ABCDEFGHIJKLMNPQ",
+                    TorznabApiKey = "0123456789abcdef0123456789abcdef",
+                }
+            );
+        db.WebhookNotificationIntegrations.Add(
+            new WebhookIntegration
             {
-                Id = integrationId, DisplayName = displayName, BaseUrl = "http://radarr.test", RadarrApiKey = "test-key",
-                Category = "movies", DownloadFolderId = FolderTypeDefaults.DefaultDownloadFolderId,
-                ProvisioningState = IntegrationProvisioningState.Configured,
-                QBittorrentApiKey = "qbt_23456789ABCDEFGHIJKLMNPQ", TorznabApiKey = "0123456789abcdef0123456789abcdef",
-            });
-        db.WebhookNotificationIntegrations.Add(new WebhookIntegration
-        {
-            Id = Guid.NewGuid(), DisplayName = "Arr receiver", Enabled = true, Url = "https://receiver.test/arr",
-            HeaderName = "X-Integration-Secret", HeaderValue = "test", DisabledEvents = [],
-        });
+                Id = Guid.NewGuid(),
+                DisplayName = "Arr receiver",
+                Enabled = true,
+                Url = "https://receiver.test/arr",
+                HeaderName = "X-Integration-Secret",
+                HeaderValue = "test",
+                DisabledEvents = [],
+            }
+        );
         await db.SaveChangesAsync(CancellationToken);
         using var receiver = new Receiver();
         var clock = new DispatchClock();
@@ -412,7 +483,12 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         await dispatcher.SetupAsync(CancellationToken);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
-        var current = new TestConnectionResult { Status = currentStatus, HttpStatusCode = currentCode, TestedAt = DateTime.UnixEpoch };
+        var current = new TestConnectionResult
+        {
+            Status = currentStatus,
+            HttpStatusCode = currentCode,
+            TestedAt = DateTime.UnixEpoch,
+        };
 
         // Act
         if (sonarr)
@@ -620,18 +696,29 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
     [Arguments(true, 10L, 100L, "storage_health.destination_found", true)]
     [Arguments(true, 11L, 100L, "storage_health.destination_found", false)]
     public async Task ShouldRouteStorageEventsFromObservedFacts(
-        bool exists, long? freeBytes, long? totalBytes, string expectedEvent, bool low
+        bool exists,
+        long? freeBytes,
+        long? totalBytes,
+        string expectedEvent,
+        bool low
     )
     {
         // Arrange
         await SetupDatabase(68730);
         var db = IDbContext;
         var folder = await db.FolderPaths.OrderBy(x => x.Id).FirstAsync(CancellationToken);
-        db.WebhookNotificationIntegrations.Add(new WebhookIntegration
-        {
-            Id = Guid.NewGuid(), DisplayName = "Storage", Enabled = true, Url = "https://receiver.test/storage",
-            HeaderName = "X-Integration-Secret", HeaderValue = "test", DisabledEvents = [],
-        });
+        db.WebhookNotificationIntegrations.Add(
+            new WebhookIntegration
+            {
+                Id = Guid.NewGuid(),
+                DisplayName = "Storage",
+                Enabled = true,
+                Url = "https://receiver.test/storage",
+                HeaderName = "X-Integration-Secret",
+                HeaderValue = "test",
+                DisabledEvents = [],
+            }
+        );
         await db.SaveChangesAsync(CancellationToken);
         using var receiver = new Receiver();
         var clock = new DispatchClock();
@@ -747,7 +834,7 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         first.ShouldBe(("/slow", folders[0].Id, 0L));
         independent.ShouldBe(("/healthy", folders[34].Id, 0L));
         remaining.ShouldBe(
-            Enumerable.Range(1, 32).Select(i => ("/slow", folders[i].Id, (long)i * TimeSpan.TicksPerSecond))
+            Enumerable.Range(1, 32).Select(i => ("/slow", folders[i].Id, i * TimeSpan.TicksPerSecond))
         );
         (await receiver.Requests.Reader.ReadAsync(deadline.Token)).ShouldBe(
             ("/healthy", folders[35].Id, 33L * TimeSpan.TicksPerSecond)
@@ -755,13 +842,31 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
     }
 
     [Test]
-    public async Task ShouldThrottleChangedSyncCountsPerLibrary()
+    public async Task ShouldDeliverChangedSyncCountsInOrder_WhenUpdatesShareADestination()
     {
+        // Arrange
         await SetupDatabase(68724, config => config.PlexMovieLibraryCount = 1);
         var libraryId = await IDbContext.PlexLibraries.Select(x => x.Id).FirstAsync(CancellationToken);
+        var db = IDbContext;
+        db.WebhookNotificationIntegrations.Add(
+            new WebhookIntegration
+            {
+                Id = Guid.NewGuid(),
+                DisplayName = "Sync updates",
+                Enabled = true,
+                Url = "https://receiver.test/sync",
+                HeaderName = "X-Integration-Secret",
+                HeaderValue = "test",
+                DisabledEvents = [],
+            }
+        );
+        await db.SaveChangesAsync(CancellationToken);
         var clock = new DispatchClock();
         using var receiver = new Receiver();
         using var dispatcher = CreateDispatcher(clock, receiver);
+        await dispatcher.SetupAsync(CancellationToken);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
         var item = new LibraryProgressItem
         {
             MediaType = PlexMediaType.Movie,
@@ -777,11 +882,18 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         };
         var second = first with { Items = [item with { Received = 2 }] };
 
-        (await dispatcher.TrackLibrarySyncUpdateAsync(first)).ShouldBeTrue();
-        (await dispatcher.TrackLibrarySyncUpdateAsync(second)).ShouldBeFalse();
-        clock.Advance(TimeSpan.FromSeconds(1));
-        (await dispatcher.TrackLibrarySyncUpdateAsync(first)).ShouldBeFalse();
-        (await dispatcher.TrackLibrarySyncUpdateAsync(second)).ShouldBeTrue();
+        // Act
+        var firstAdmitted = await dispatcher.TrackLibrarySyncUpdateAsync(first);
+        var secondAdmitted = await dispatcher.TrackLibrarySyncUpdateAsync(second);
+
+        // Assert
+        (firstAdmitted, secondAdmitted).ShouldBe((true, true));
+        using var firstDelivery = JsonDocument.Parse((await receiver.Requests.Reader.ReadAsync(deadline.Token)).Body);
+        firstDelivery.RootElement.GetProperty("data").GetProperty("received").GetInt32().ShouldBe(1);
+        receiver.Requests.Reader.TryPeek(out _).ShouldBeFalse();
+        await clock.AdvanceToNextDelayAsync(deadline.Token);
+        using var secondDelivery = JsonDocument.Parse((await receiver.Requests.Reader.ReadAsync(deadline.Token)).Body);
+        secondDelivery.RootElement.GetProperty("data").GetProperty("received").GetInt32().ShouldBe(2);
     }
 
     private NotificationDispatcher CreateDispatcher(TimeProvider clock, HttpMessageHandler receiver)
@@ -841,11 +953,9 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
             Channel.CreateUnbounded<(TimeSpan, TimerCallback, object?)>();
         private long _timestamp;
 
-        public DispatchClock() { }
+        public override long GetTimestamp() => Interlocked.Read(ref _timestamp);
 
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-
-        public override long GetTimestamp() => Interlocked.Read(ref _timestamp);
 
         public void Advance(TimeSpan amount) => Interlocked.Add(ref _timestamp, amount.Ticks);
 
@@ -867,8 +977,6 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
 
     private sealed class Receiver : HttpMessageHandler
     {
-        public Receiver() { }
-
         public Channel<(string Path, string Secret, string Body, long? ContentLength)> Requests { get; } =
             Channel.CreateUnbounded<(string, string, string, long?)>();
 
