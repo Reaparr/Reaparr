@@ -190,8 +190,7 @@ describe('Change Folder Paths', () => {
 			cy.getCy('directory-browser-path-field').find('input').clear().type('/failed');
 			cy.wait('@failedDirectory').its('response.statusCode').should('equal', 500);
 			cy.getCy('directory-browser-path-field').find('.q-spinner').should('not.exist');
-			cy.getCy('alert-dialog').should('be.visible').and('contain.text', 'Directory lookup unavailable');
-			cy.getCy('close-alert-dialog').click();
+			cy.getCy('alert-dialog').should('not.exist');
 			cy.getCy('directory-browser-confirm-button').should('be.disabled');
 
 			cy.get('.q-dialog .dialog-container-top-row input').clear().type('/read-only');
@@ -447,10 +446,6 @@ describe('Change Folder Paths', () => {
 			}).as('failedDirectoryWrite');
 			chooseRootDirectory(scenario.directory);
 			cy.wait('@failedDirectoryWrite').its('response.statusCode').should('eq', 500);
-			cy.getCy('alert-dialog').should('be.visible').within(() => {
-				cy.getCy('api-error').should('contain.text', message);
-				cy.getCy('close-alert-dialog').click();
-			});
 			cy.getCy('alert-dialog').should('not.exist');
 			cy.getCy('directory-browser-save-error').should('be.visible').and('contain.text', message);
 			if (scenario.operation === 'create') {
@@ -479,10 +474,6 @@ describe('Change Folder Paths', () => {
 		}).as('failedName');
 		cy.get('.q-popup-edit input').type('{enter}');
 		cy.wait('@failedName');
-		cy.getCy('alert-dialog').should('be.visible').within(() => {
-			cy.getCy('api-error').should('contain.text', message);
-			cy.getCy('close-alert-dialog').click();
-		});
 		cy.getCy('alert-dialog').should('not.exist');
 		cy.contains('[role="alert"]', message).should('be.visible');
 		cy.getCy(row).parents('.folder-path-row').should('not.contain.text', 'Retry Music Name');
@@ -521,10 +512,6 @@ describe('Change Folder Paths', () => {
 		}).as('failedDelete');
 		cy.getCy('confirmation-dialog-confirmation-button').click();
 		cy.wait('@failedDelete');
-		cy.getCy('alert-dialog').should('be.visible').within(() => {
-			cy.getCy('api-error').should('contain.text', message);
-			cy.getCy('close-alert-dialog').click();
-		});
 		cy.getCy('alert-dialog').should('not.exist');
 		cy.getCy('confirmation-dialog').should('be.visible').and('contain.text', message);
 		cy.getCy('custom-music-folder-input').should('have.value', '/Music');

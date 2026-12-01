@@ -66,8 +66,7 @@ describe('Remove Plex account from Reaparr', () => {
 			cy.wait('@failedRefresh').its('response.statusCode').should('eq', 500);
 			cy.getCy('account-dialog-form').should('not.exist');
 			cy.getCy(`account-card-id-${target.id}`).should('not.exist');
-			cy.getCy('api-error').should('contain.text', 'HTTP 500');
-			cy.getCy('close-alert-dialog').click();
+			cy.getCy('alert-dialog').should('not.exist');
 			cy.getCy(`account-card-id-${retained.id}`).should('be.visible');
 		});
 	});

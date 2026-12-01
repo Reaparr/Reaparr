@@ -488,8 +488,7 @@ describe('Downloads page', () => {
 			cy.getCy('clear-completed-by-server-button').first().scrollIntoView().should('be.visible').click();
 			cy.getCy('confirmation-dialog-confirmation-button').click();
 			cy.wait('@clear').its('response.statusCode').should('equal', 503);
-			cy.getCy('alert-dialog').should('contain.text', 'Download mutation unavailable');
-			cy.getCy('close-alert-dialog').click();
+			cy.getCy('alert-dialog').should('not.exist');
 			cy.getCy('confirmation-dialog').should('be.visible');
 			cy.getCy(`column-title-${completed.id}`).should('exist');
 			cy.getCy('confirmation-dialog-confirmation-button').should('not.be.disabled').click();
@@ -500,8 +499,7 @@ describe('Downloads page', () => {
 
 			cy.getCy(`column-actions-delete-${retained.id}`).first().scrollIntoView().should('be.visible').click();
 			cy.wait('@delete').its('response.statusCode').should('equal', 503);
-			cy.getCy('alert-dialog').should('contain.text', 'Download mutation unavailable');
-			cy.getCy('close-alert-dialog').click();
+			cy.getCy('alert-dialog').should('not.exist');
 			cy.getCy(`column-title-${retained.id}`).first().scrollIntoView().should('be.visible').and('have.text', retained.title);
 			cy.getCy(`column-actions-delete-${retained.id}`).first().scrollIntoView().should('not.be.disabled').click();
 			cy.wait('@delete').its('response.statusCode').should('equal', 200);

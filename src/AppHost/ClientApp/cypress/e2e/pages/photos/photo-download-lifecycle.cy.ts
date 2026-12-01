@@ -148,8 +148,6 @@ describe('Photos download lifecycle', () => {
 		cy.getCy('download-confirmation-submit').find('button').last().click();
 		cy.getCy('download-confirmation-destination-42').click();
 		cy.wait('@missingDestination').its('response.statusCode').should('eq', 404);
-		cy.getCy('alert-dialog').should('contain.text', 'Destination no longer exists');
-		cy.getCy('close-alert-dialog').click();
 		cy.getCy('alert-dialog').should('not.exist');
 		cy.getCy('download-confirmation-error').should('be.visible');
 		cy.getCy('download-confirmation-submit').find('button').first().should('be.disabled');

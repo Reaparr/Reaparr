@@ -88,8 +88,7 @@ describe('Reaparr Server Dialog', () => {
 			// Act
 			cy.getCy('confirmation-dialog-confirmation-button').click();
 			cy.wait('@disableServer').its('response.statusCode').should('equal', 500);
-			cy.getCy('alert-dialog').should('be.visible').and('contain.text', 'Disabling failed');
-			cy.getCy('close-alert-dialog').click();
+			cy.getCy('alert-dialog').should('not.exist');
 
 			// Assert: failure leaves both dialogs available and retry enabled.
 			cy.getCy('confirmation-dialog').should('be.visible');

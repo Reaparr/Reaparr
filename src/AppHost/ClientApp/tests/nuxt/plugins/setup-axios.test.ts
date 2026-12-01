@@ -24,7 +24,6 @@ describe('setupAxios()', () => {
 	let interceptorId: number | undefined;
 	let observerInterceptorId: number | undefined;
 	let router: Router;
-	const translate = (key: string) => `translated:${key}`;
 
 	beforeAll(() => {
 		({ appConfig } = baseSetup());
@@ -36,7 +35,7 @@ describe('setupAxios()', () => {
 		notificationMocks.showErrorNotification.mockClear();
 		router = { push: vi.fn() } as unknown as Router;
 		const useSpy = vi.spyOn(Axios.interceptors.response, 'use');
-		setupAxios(appConfig, router, translate);
+		setupAxios(appConfig, router);
 		interceptorId = useSpy.mock.results[0]?.value;
 		useSpy.mockRestore();
 	});
@@ -56,7 +55,7 @@ describe('setupAxios()', () => {
 	test.each([
 		[400, 'The request was invalid'],
 		[500, 'The backend failed'],
-	])('Should report backend HTTP %i details while preserving the caller result', async (status, message) => {
+	])('Should preserve backend HTTP %i errors without opening a global popup', async (status, message) => {
 		// Arrange
 		const alertStore = useAlertStore();
 		mock.onGet('/api/ErrorPipeline').reply(status, {
@@ -71,16 +70,8 @@ describe('setupAxios()', () => {
 		await result.onComplete();
 
 		// Assert
-		expect(result.getFirstValue()).toMatchObject({ isSuccess: false, statusCode: status });
-		expect(alertStore.alerts).toHaveLength(1);
-		expect(alertStore.alerts[0]?.apiErrors).toEqual([
-			expect.objectContaining({
-				method: 'GET',
-				url: 'http://localhost:3030/api/ErrorPipeline',
-				statusCode: status,
-				message,
-			}),
-		]);
+		expect(result.getFirstValue()).toMatchObject({ isSuccess: false, statusCode: status, errors: [{ message }] });
+		expect(alertStore.alerts).toEqual([]);
 	});
 
 	test('Should clear an expired session and navigate once after a burst of unauthorized responses', async () => {
@@ -332,7 +323,7 @@ describe('setupAxios()', () => {
 		expect(notificationMocks.showErrorNotification).not.toHaveBeenCalled();
 	});
 
-	test('Should reject with the same error object after global reporting', async () => {
+	test('Should reject with the original error object', async () => {
 		// Arrange
 		mock.onDelete('/api/Failure').reply(500, { message: 'Delete failed' });
 		let interceptorError: unknown;
@@ -352,7 +343,7 @@ describe('setupAxios()', () => {
 		expect(caught.response.status).toBe(500);
 	});
 
-	test('Should preserve API error logging after the interceptor reports the failure', async () => {
+	test('Should preserve API error logging without a popup', async () => {
 		// Arrange
 		const logSpy = vi.spyOn(Log, 'error').mockImplementation(() => undefined);
 		mock.onGet('/api/LoggedFailure').reply(500, { message: 'Logged failure' });
@@ -363,6 +354,6 @@ describe('setupAxios()', () => {
 
 		// Assert
 		expect(logSpy).toHaveBeenCalledWith('Error in API call', expect.anything());
-		expect(useAlertStore().alerts).toHaveLength(1);
+		expect(useAlertStore().alerts).toEqual([]);
 	});
 });

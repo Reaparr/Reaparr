@@ -80,12 +80,6 @@ describe('Half-hour download schedule', () => {
 			});
 			cy.getCy('schedule-apply').click();
 			cy.wait('@failedSchedule').its('response.statusCode').should('equal', 503);
-			cy.getCy('alert-dialog').should('be.visible');
-			cy.getCy('api-error').should('have.length', 1)
-				.and('contain.text', 'PUT — HTTP 503')
-				.and('contain.text', SettingsPaths.updateUserSettingsEndpoint())
-				.and('contain.text', 'Schedule persistence unavailable');
-			cy.getCy('close-alert-dialog').click();
 			cy.getCy('alert-dialog').should('not.exist');
 			cy.getCy('schedule-save-error').should('be.visible').and('contain.text', 'Save failed.');
 			cy.getCy('schedule-apply').should('not.be.disabled');

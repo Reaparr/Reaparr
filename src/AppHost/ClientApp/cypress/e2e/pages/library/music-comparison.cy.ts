@@ -233,9 +233,6 @@ describe('Actual Music comparison frontend integration', () => {
 			cy.getPageData();
 			visibleCy(`comparison-chip-${PlexMediaComparisonState.Partial}`).click();
 			cy.wait('@musicComparison').its('response.statusCode').should('eq', 500);
-			cy.getCy('alert-dialog').should('be.visible').within(() => {
-				cy.getCy('close-alert-dialog').click();
-			});
 			cy.getCy('alert-dialog').should('not.exist');
 			cy.getCy('media-comparison-details-error').should('be.visible').and('have.attr', 'role', 'alert');
 			visibleCy('media-comparison-details-dialog-download-button').should('be.disabled');
