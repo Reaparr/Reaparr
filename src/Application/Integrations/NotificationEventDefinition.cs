@@ -21,86 +21,80 @@ internal sealed record NotificationEventDefinition(
             [NotificationEvent.DownloadResumed] = new("Downloads", "Download automatically resumed", Info),
             [NotificationEvent.DownloadCompleted] = new("Downloads", "Download completed", Info, IsSuccess: true),
             [NotificationEvent.DownloadFailed] = new("Downloads", "Download failed", Error),
-            [NotificationEvent.LibrarySyncStarted] = new("Library Sync", "Library sync started", Info),
-            [NotificationEvent.LibrarySyncUpdate] = new("Library Sync", "Library sync progress", Info),
+            [NotificationEvent.LibrarySyncStarted] = new("Plex Library", "Library sync started", Info),
+            [NotificationEvent.LibrarySyncUpdate] = new("Plex Library", "Library sync progress", Info),
             [NotificationEvent.LibrarySyncCompleted] = new(
-                "Library Sync",
+                "Plex Library",
                 "Library sync completed",
                 Info,
                 IsSuccess: true
             ),
-            [NotificationEvent.LibrarySyncFailed] = new("Library Sync", "Library sync failed", Error),
+            [NotificationEvent.LibrarySyncFailed] = new("Plex Library", "Library sync failed", Error),
             [NotificationEvent.PlexAccessServerGranted] = new(
-                "Plex Access",
+                "Plex Server",
                 "Plex server access granted",
                 Info,
                 IsSuccess: true
             ),
-            [NotificationEvent.PlexAccessServerRevoked] = new("Plex Access", "Plex server access revoked", Warn),
+            [NotificationEvent.PlexAccessServerRevoked] = new("Plex Server", "Plex server access revoked", Warn),
             [NotificationEvent.PlexAccessLibraryGranted] = new(
-                "Plex Access",
+                "Plex Library",
                 "Plex library access granted",
                 Info,
                 IsSuccess: true
             ),
-            [NotificationEvent.PlexAccessLibraryRevoked] = new("Plex Access", "Plex library access revoked", Warn),
+            [NotificationEvent.PlexAccessLibraryRevoked] = new("Plex Library", "Plex library access revoked", Warn),
             [NotificationEvent.PlexConnectivityServerOffline] = new(
-                "Plex Connectivity",
+                "Plex Server",
                 "Plex server unreachable",
                 Warn
             ),
             [NotificationEvent.PlexConnectivityServerOnline] = new(
-                "Plex Connectivity",
+                "Plex Server",
                 "Plex server reachable again",
                 Info,
                 IsSuccess: true
             ),
             [NotificationEvent.PlexAccountCredentialsRejected] = new(
-                "Plex Account Health",
+                "Plex Account",
                 "Plex credentials rejected",
                 Error
             ),
-            [NotificationEvent.LibraryMediaChanged] = new("Library Media", "Library media changed", Info),
-            [NotificationEvent.ReaparrUpdateAvailable] = new("Reaparr Updates", "Reaparr update available", Info),
-            [NotificationEvent.SonarrUnreachable] = new("Sonarr", "Sonarr unreachable", Warn),
-            [NotificationEvent.SonarrReachable] = new("Sonarr", "Sonarr reachable again", Info, IsSuccess: true),
-            [NotificationEvent.SonarrCredentialsRejected] = new("Sonarr", "Sonarr credentials rejected", Error),
+            [NotificationEvent.LibraryMediaChanged] = new("Plex Library", "Library media changed", Info),
+            [NotificationEvent.ReaparrUpdateAvailable] = new("Reaparr", "Reaparr update available", Info),
+            [NotificationEvent.SonarrUnreachable] = new("Integrations", "Sonarr unreachable", Warn),
+            [NotificationEvent.SonarrReachable] = new("Integrations", "Sonarr reachable again", Info, IsSuccess: true),
+            [NotificationEvent.SonarrCredentialsRejected] = new("Integrations", "Sonarr credentials rejected", Error),
             [NotificationEvent.SonarrCredentialsRestored] = new(
-                "Sonarr",
+                "Integrations",
                 "Sonarr credentials working again",
                 Info,
                 IsSuccess: true
             ),
-            [NotificationEvent.RadarrUnreachable] = new("Radarr", "Radarr unreachable", Warn),
-            [NotificationEvent.RadarrReachable] = new("Radarr", "Radarr reachable again", Info, IsSuccess: true),
-            [NotificationEvent.RadarrCredentialsRejected] = new("Radarr", "Radarr credentials rejected", Error),
+            [NotificationEvent.RadarrUnreachable] = new("Integrations", "Radarr unreachable", Warn),
+            [NotificationEvent.RadarrReachable] = new("Integrations", "Radarr reachable again", Info, IsSuccess: true),
+            [NotificationEvent.RadarrCredentialsRejected] = new("Integrations", "Radarr credentials rejected", Error),
             [NotificationEvent.RadarrCredentialsRestored] = new(
-                "Radarr",
+                "Integrations",
                 "Radarr credentials working again",
                 Info,
                 IsSuccess: true
             ),
             [NotificationEvent.StorageDestinationMissing] = new(
-                "Storage Health",
+                "Storage",
                 "Destination directory not found",
                 Warn
             ),
             [NotificationEvent.StorageDestinationFound] = new(
-                "Storage Health",
-                "Destination directory found again",
+                "Storage",
+                "Destination directory found",
                 Info,
                 IsSuccess: true
             ),
-            [NotificationEvent.StorageSpaceLow] = new("Storage Health", "Destination storage running low", Warn),
-            [NotificationEvent.StorageSpaceRestored] = new(
-                "Storage Health",
-                "Destination storage recovered",
-                Info,
-                IsSuccess: true
-            ),
-            [NotificationEvent.PlexServerDiscovered] = new("Plex Server Management", "Plex server discovered", Info),
-            [NotificationEvent.PlexLibraryDiscovered] = new("Plex Library Management", "Plex library discovered", Info),
-            [NotificationEvent.InstanceReady] = new("Reaparr Lifecycle", "Reaparr ready", Info, IsSuccess: true),
-            [NotificationEvent.InstanceShutdownStarted] = new("Reaparr Lifecycle", "Reaparr shutting down", Info),
+            [NotificationEvent.StorageSpaceLow] = new("Storage", "Destination storage running low", Warn),
+            [NotificationEvent.PlexServerDiscovered] = new("Plex Server", "Plex server discovered", Info),
+            [NotificationEvent.PlexLibraryDiscovered] = new("Plex Library", "Plex library discovered", Info),
+            [NotificationEvent.InstanceReady] = new("Reaparr", "Reaparr ready", Info, IsSuccess: true),
+            [NotificationEvent.InstanceShutdownStarted] = new("Reaparr", "Reaparr shutting down", Info),
         };
 }
