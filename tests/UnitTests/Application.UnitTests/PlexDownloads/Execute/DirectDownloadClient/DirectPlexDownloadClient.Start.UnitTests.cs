@@ -4,6 +4,7 @@ using System.Reactive.Concurrency;
 using System.Threading.Channels;
 using Downloader;
 using DomainDownloadStatus = Reaparr.Domain.DownloadStatus;
+using HttpStatusCode = System.Net.HttpStatusCode;
 
 namespace Reaparr.Application.UnitTests;
 
@@ -17,6 +18,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         Storage,
         UnauthorizedStorage,
         HttpRequest,
+        HttpUnauthorized,
         HttpIoException,
         Argument,
         NotSupported,
@@ -27,6 +29,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
     public enum DirectFailureKind
     {
         HttpRequest,
+        HttpUnauthorized,
         Storage,
         Unknown,
     }
@@ -135,7 +138,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
 
         Mock.Mock<ICommandExecutor>()
             .Setup(m => m.Send(It.IsAny<GetDirectDownloadUrlCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok("http://plex/file.mkv"));
+            .ReturnsAsync(Result.Ok(new GetDirectDownloadUrlResult("http://plex/file.mkv", 1, "Test Account")));
     }
 
     private void SetupSpeedLimitMocks(string serverMachineIdentifier, int speedLimit = 1000)
@@ -332,7 +335,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
 
         Mock.Mock<ICommandExecutor>()
             .Setup(m => m.Send(It.IsAny<GetDirectDownloadUrlCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok("http://plex/file.mkv"));
+            .ReturnsAsync(Result.Ok(new GetDirectDownloadUrlResult("http://plex/file.mkv", 1, "Test Account")));
 
         // Act
         var fileMock = new Mock<IFile>();
@@ -580,7 +583,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         SetupCommandExecutor();
         Mock.Mock<ICommandExecutor>()
             .Setup(m => m.Send(It.IsAny<GetDirectDownloadUrlCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Fail<string>("No available Plex server connection"));
+            .ReturnsAsync(Result.Fail<GetDirectDownloadUrlResult>("No available Plex server connection"));
 
         // Act
         var fileMock = new Mock<IFile>();
@@ -652,7 +655,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
 
         Mock.Mock<ICommandExecutor>()
             .Setup(m => m.Send(It.IsAny<GetDirectDownloadUrlCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok("http://plex/file.mkv"));
+            .ReturnsAsync(Result.Ok(new GetDirectDownloadUrlResult("http://plex/file.mkv", 1, "Test Account")));
 
         // Make EnsureDownloadDirectoryCommand fail (registered last to override the general ICommand<Result> setup)
         Mock.Mock<ICommandExecutor>()
@@ -1742,7 +1745,9 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
             .Setup(m => m.Send(It.IsAny<GetDirectDownloadUrlCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(
                 Result
-                    .Fail<string>("Plex download URL probe failed with status 500 (InternalServerError)")
+                    .Fail<GetDirectDownloadUrlResult>(
+                        "Plex download URL probe failed with status 500 (InternalServerError)"
+                    )
                     .Add500InternalServerError()
             );
 
@@ -1827,7 +1832,9 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         Mock.Mock<ICommandExecutor>()
             .Setup(m => m.Send(It.IsAny<GetDirectDownloadUrlCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(
-                Result.Fail<string>("Plex download URL probe failed with status 404 (NotFound)").Add404NotFoundError()
+                Result
+                    .Fail<GetDirectDownloadUrlResult>("Plex download URL probe failed with status 404 (NotFound)")
+                    .Add404NotFoundError()
             );
 
         // Act
@@ -2251,6 +2258,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
     [Arguments(CompletionFailureKind.Storage, DomainDownloadStatus.StorageError)]
     [Arguments(CompletionFailureKind.UnauthorizedStorage, DomainDownloadStatus.StorageError)]
     [Arguments(CompletionFailureKind.HttpRequest, DomainDownloadStatus.Error)]
+    [Arguments(CompletionFailureKind.HttpUnauthorized, DomainDownloadStatus.Error)]
     [Arguments(CompletionFailureKind.HttpIoException, DomainDownloadStatus.Error)]
     [Arguments(CompletionFailureKind.Argument, DomainDownloadStatus.Error)]
     [Arguments(CompletionFailureKind.NotSupported, DomainDownloadStatus.Error)]
@@ -2270,6 +2278,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         });
 
         var downloadTask = await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
+        var selectedAccount = await IDbContext.GetPlexServerAccountAsync(downloadTask.PlexServerId, CancellationToken);
         var serverMachineIdentifier = await IDbContext.GetPlexServerMachineIdentifierById(downloadTask.PlexServerId);
         var downloadServiceMock = new Mock<IDownloadService>();
         Exception exception = failureKind switch
@@ -2282,6 +2291,11 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
             CompletionFailureKind.Storage => new IOException("Disk write failed."),
             CompletionFailureKind.UnauthorizedStorage => new UnauthorizedAccessException("Access denied."),
             CompletionFailureKind.HttpRequest => new HttpRequestException("Connection reset."),
+            CompletionFailureKind.HttpUnauthorized => new HttpRequestException(
+                "Unauthorized",
+                null,
+                HttpStatusCode.Unauthorized
+            ),
             CompletionFailureKind.HttpIoException => new HttpIOException(
                 HttpRequestError.ResponseEnded,
                 "The response ended prematurely."
@@ -2295,8 +2309,33 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
             _ => new InvalidOperationException("Unexpected downloader failure."),
         };
 
+        if (failureKind == CompletionFailureKind.HttpUnauthorized)
+            Mock.Mock<IEventPublisher>()
+                .Setup(x =>
+                    x.PublishAsync(
+                        It.Is<PlexAccountInvalidatedNotification>(notification =>
+                            notification.PlexAccountId == selectedAccount.Value.PlexAccountId
+                            && notification.PlexAccountDisplayName == selectedAccount.Value.PlexAccount!.DisplayName
+                        ),
+                        Mode.WaitForAll,
+                        CancellationToken
+                    )
+                )
+                .Returns(Task.CompletedTask)
+                .Verifiable(Times.Once());
         SetupSpeedLimitMocks(serverMachineIdentifier);
         SetupCommandExecutor();
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<GetDirectDownloadUrlCommand>(), CancellationToken))
+            .ReturnsAsync(
+                Result.Ok(
+                    new GetDirectDownloadUrlResult(
+                        "http://plex/file.mkv",
+                        selectedAccount.Value.PlexAccountId,
+                        selectedAccount.Value.PlexAccount!.DisplayName
+                    )
+                )
+            );
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
                 x.OnStatusChangedAsync(
@@ -2345,6 +2384,14 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         result.Errors.Count.ShouldBe(1);
         result.ToString().ShouldContain(exception.Message);
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+        if (failureKind == CompletionFailureKind.HttpUnauthorized)
+            Mock.Mock<IEventPublisher>().Verify();
+        else
+            Mock.Mock<IEventPublisher>()
+                .Verify(
+                    x => x.PublishAsync(It.IsAny<IEvent>(), It.IsAny<Mode>(), It.IsAny<CancellationToken>()),
+                    Times.Never()
+                );
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
                 x =>
@@ -2362,7 +2409,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
     }
 
     [Test]
-    [Arguments(DirectFailureKind.HttpRequest)]
+    [Arguments(DirectFailureKind.HttpUnauthorized)]
     [Arguments(DirectFailureKind.Storage)]
     [Arguments(DirectFailureKind.Unknown)]
     public async Task ShouldFailWithoutRetry_WhenDownloaderThrowsNonTransientException(DirectFailureKind failureKind)
@@ -2376,17 +2423,48 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         });
 
         var downloadTask = await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
+        var selectedAccount = await IDbContext.GetPlexServerAccountAsync(downloadTask.PlexServerId, CancellationToken);
         var serverMachineIdentifier = await IDbContext.GetPlexServerMachineIdentifierById(downloadTask.PlexServerId);
         var downloadServiceMock = new Mock<IDownloadService>();
         Exception exception = failureKind switch
         {
+            DirectFailureKind.HttpUnauthorized => new HttpRequestException(
+                "Unauthorized",
+                null,
+                HttpStatusCode.Unauthorized
+            ),
             DirectFailureKind.HttpRequest => new HttpRequestException("Connection reset."),
             DirectFailureKind.Storage => new IOException("Read failed."),
             _ => new InvalidOperationException("Unexpected direct failure."),
         };
 
         SetupSpeedLimitMocks(serverMachineIdentifier);
+        if (failureKind == DirectFailureKind.HttpUnauthorized)
+            Mock.Mock<IEventPublisher>()
+                .Setup(x =>
+                    x.PublishAsync(
+                        It.Is<PlexAccountInvalidatedNotification>(notification =>
+                            notification.PlexAccountId == selectedAccount.Value.PlexAccountId
+                            && notification.PlexAccountDisplayName == selectedAccount.Value.PlexAccount!.DisplayName
+                        ),
+                        Mode.WaitForAll,
+                        CancellationToken
+                    )
+                )
+                .Returns(Task.CompletedTask)
+                .Verifiable(Times.Once());
         SetupCommandExecutor();
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<GetDirectDownloadUrlCommand>(), CancellationToken))
+            .ReturnsAsync(
+                Result.Ok(
+                    new GetDirectDownloadUrlResult(
+                        "http://plex/file.mkv",
+                        selectedAccount.Value.PlexAccountId,
+                        selectedAccount.Value.PlexAccount!.DisplayName
+                    )
+                )
+            );
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
                 x.OnStatusChangedAsync(
@@ -2415,6 +2493,14 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
             Times.Once()
         );
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+        if (failureKind == DirectFailureKind.HttpUnauthorized)
+            Mock.Mock<IEventPublisher>().Verify();
+        else
+            Mock.Mock<IEventPublisher>()
+                .Verify(
+                    x => x.PublishAsync(It.IsAny<IEvent>(), It.IsAny<Mode>(), It.IsAny<CancellationToken>()),
+                    Times.Never()
+                );
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
                 x =>

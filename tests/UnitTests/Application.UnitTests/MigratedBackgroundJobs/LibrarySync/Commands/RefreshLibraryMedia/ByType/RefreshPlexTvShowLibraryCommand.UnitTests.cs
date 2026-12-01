@@ -60,9 +60,14 @@ public class RefreshPlexTvShowLibraryCommandUnitTests : BaseUnitTest<RefreshPlex
 
     private void SetupSyncCommandSuccess(BulkInsertTvShowsRapport? rapport = null)
     {
+        var report = rapport ?? new BulkInsertTvShowsRapport();
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackLibraryMediaChanged(It.Is<BulkInsertTvShowsRapport>(actual => actual == report)))
+            .Returns(true)
+            .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<SyncPlexTvShowsCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok(rapport ?? new BulkInsertTvShowsRapport()));
+            .ReturnsAsync(Result.Ok(report));
     }
 
     private void SetupSyncCommandCapture(
@@ -70,12 +75,53 @@ public class RefreshPlexTvShowLibraryCommandUnitTests : BaseUnitTest<RefreshPlex
         BulkInsertTvShowsRapport? rapport = null
     )
     {
+        var report = rapport ?? new BulkInsertTvShowsRapport();
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackLibraryMediaChanged(It.Is<BulkInsertTvShowsRapport>(actual => actual == report)))
+            .Returns(true)
+            .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<SyncPlexTvShowsCommand>(), It.IsAny<CancellationToken>()))
             .Callback<ICommand<Result<BulkInsertTvShowsRapport>>, CancellationToken>(
                 (cmd, _) => capture((SyncPlexTvShowsCommand)cmd)
             )
-            .ReturnsAsync(Result.Ok(rapport ?? new BulkInsertTvShowsRapport()));
+            .ReturnsAsync(Result.Ok(report));
+    }
+
+    [Test]
+    public async Task ShouldTrackAddedAndRemovedTvShowRoots_AfterSyncSucceeds()
+    {
+        // Arrange
+        var seed = await SetupDatabase(9422, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexTvShowLibraryCount = 1;
+            config.TvShowCount = 1;
+        });
+        var library = await IDbContext.PlexLibraries.Include(x => x.TvShows).SingleAsync(CancellationToken);
+        library.SyncedAt = null;
+        var (seasons, episodes) = BuildSeasonsAndEpisodes(seed, 0, 0);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(It.Is<ScheduleOptimizeDatabaseJobCommand>(c => c.ChangedItemCount == 2), CancellationToken)
+            )
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        SetupProgressStoreMocks();
+        SetupCommandExecutorForMedia(seasons, episodes);
+        SetupSyncCommandSuccess(new BulkInsertTvShowsRapport { CreatedTvShows = 1, DeletedTvShows = 1 });
+        SetupMediaOverviewRebuild();
+
+        // Act
+        var result = await Sut.ExecuteAsync(
+            new RefreshPlexTvShowLibraryCommand(new InsertMediaMetaDataCommandResponse(library)),
+            CancellationToken
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.Count.ShouldBe(0);
+        Mock.Mock<INotificationIntegration>().Verify();
     }
 
     [Test]
@@ -91,12 +137,12 @@ public class RefreshPlexTvShowLibraryCommandUnitTests : BaseUnitTest<RefreshPlex
         var dbContext = IDbContext;
         var testLibrary = dbContext.PlexLibraries.Include(x => x.TvShows).First();
         var originalSyncedAt = testLibrary.SyncedAt;
-
+        var report = new BulkInsertTvShowsRapport();
         SetupProgressStoreMocks();
 
         var (seasons, episodes) = BuildSeasonsAndEpisodes(seed);
         SetupCommandExecutorForMedia(seasons, episodes);
-        SetupSyncCommandSuccess();
+        SetupSyncCommandSuccess(report);
         SetupMediaOverviewRebuild();
 
         // Act
@@ -112,6 +158,7 @@ public class RefreshPlexTvShowLibraryCommandUnitTests : BaseUnitTest<RefreshPlex
         updatedLibrary.SyncedAt.ShouldBe(originalSyncedAt);
         Mock.Mock<ILibrarySyncProgressStore>()
             .Verify(x => x.UpdateItemAsync(It.IsAny<int>(), It.IsAny<LibraryProgressItem>()), Times.Exactly(3));
+        Mock.Mock<INotificationIntegration>().Verify();
     }
 
     [Test]
@@ -237,6 +284,8 @@ public class RefreshPlexTvShowLibraryCommandUnitTests : BaseUnitTest<RefreshPlex
         result.Errors.First().Message.ShouldContain("Failed to sync TV shows");
         Mock.Mock<ILibrarySyncProgressStore>()
             .Verify(x => x.UpdateErrorAsync(It.IsAny<int>(), It.IsAny<Result>()), Times.Once());
+        Mock.Mock<INotificationIntegration>()
+            .Verify(x => x.TrackLibraryMediaChanged(It.IsAny<BulkInsertTvShowsRapport>()), Times.Never());
     }
 
     // ── Filter: null ParentGuid ────────────────────────────────────────────

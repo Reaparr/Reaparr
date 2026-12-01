@@ -24,6 +24,7 @@ public class RefreshPlexAccountAccessCommandHandler
     private readonly INotificationHubService _notificationHubService;
     private readonly ITelemetry _telemetry;
     private readonly INotificationIntegration _notifications;
+    private readonly IEventPublisher _eventPublisher;
 
     public RefreshPlexAccountAccessCommandHandler(
         ILogger log,
@@ -31,7 +32,8 @@ public class RefreshPlexAccountAccessCommandHandler
         ICommandExecutor commandExecutor,
         INotificationHubService notificationHubService,
         ITelemetry telemetry,
-        INotificationIntegration notifications
+        INotificationIntegration notifications,
+        IEventPublisher eventPublisher
     )
     {
         _log = log.ForContext<RefreshPlexAccountAccessCommandHandler>();
@@ -40,6 +42,7 @@ public class RefreshPlexAccountAccessCommandHandler
         _notificationHubService = notificationHubService;
         _telemetry = telemetry;
         _notifications = notifications;
+        _eventPublisher = eventPublisher;
     }
 
     public async Task<Result<List<RefreshPlexAccountAccessRapportDTO>>> ExecuteAsync(
@@ -60,7 +63,7 @@ public class RefreshPlexAccountAccessCommandHandler
             return Result.Ok(new List<RefreshPlexAccountAccessRapportDTO>());
         }
 
-        var rapports = new List<RefreshPlexAccountAccessRapportDTO>();
+        var rapports = new List<(RefreshPlexServerAccessRapport Server, PlexLibraryAccessRefreshResponse Library)>();
         var errors = new List<IError>();
         foreach (var plexAccount in plexAccounts)
         {
@@ -77,9 +80,16 @@ public class RefreshPlexAccountAccessCommandHandler
 
             if (validationResult.HasPlex401UnauthorizedError())
             {
+                var wasValidated = plexAccount.IsValidated;
                 plexAccount.IsValidated = false;
                 plexAccount.ValidatedAt = null;
                 await _dbContext.SaveChangesAsync(cancellationToken);
+                if (wasValidated)
+                    await _eventPublisher.PublishAsync(
+                        new PlexAccountInvalidatedNotification(plexAccount.Id, plexAccount.DisplayName),
+                        Mode.WaitForAll,
+                        cancellationToken
+                    );
                 _log.Here()
                     .Warning(
                         "Plex account {PlexAccountName} has an invalid token; marking it invalid and revoking access",
@@ -100,7 +110,8 @@ public class RefreshPlexAccountAccessCommandHandler
                     continue;
                 }
 
-                _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, revokeResult, revokeResult.Value);
+                var response = ToDTO(revokeResult.Value.Server, revokeResult.Value.Library);
+                _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, Result.Ok(response), response);
                 rapports.Add(revokeResult.Value);
                 continue;
             }
@@ -167,7 +178,6 @@ public class RefreshPlexAccountAccessCommandHandler
                 new RefreshLibraryAccessCommand(plexAccount.Id),
                 cancellationToken
             );
-
             if (libraryAccessResult.IsCancelled)
             {
                 _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, libraryAccessResult);
@@ -182,9 +192,10 @@ public class RefreshPlexAccountAccessCommandHandler
                 continue;
             }
 
-            var rapport = ToDTO(serverAccessRapport, libraryAccessResult.Value);
+            var libraryAccessRapport = libraryAccessResult.Value;
+            var rapport = ToDTO(serverAccessRapport, libraryAccessRapport);
+            rapports.Add((serverAccessRapport, libraryAccessRapport));
             _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, libraryAccessResult, rapport);
-            rapports.Add(rapport);
         }
 
         await _notificationHubService.SendRefreshNotificationAsync([
@@ -198,15 +209,14 @@ public class RefreshPlexAccountAccessCommandHandler
         rebuildResult.LogIfFailed();
 
         foreach (var rapport in rapports)
-            _notifications.TrackPlexServerAccessChanged(rapport);
+            _notifications.TrackPlexServerAccessChanged(rapport.Server, rapport.Library);
 
-        return Result.Ok(rapports).WithErrors(errors);
+        return Result.Ok(rapports.Select(x => ToDTO(x.Server, x.Library)).ToList()).WithErrors(errors);
     }
 
-    private async Task<Result<RefreshPlexAccountAccessRapportDTO>> RevokeAllAccess(
-        PlexAccount plexAccount,
-        CancellationToken cancellationToken
-    )
+    private async Task<
+        Result<(RefreshPlexServerAccessRapport Server, PlexLibraryAccessRefreshResponse Library)>
+    > RevokeAllAccess(PlexAccount plexAccount, CancellationToken cancellationToken)
     {
         var plexServers = await _dbContext
             .PlexAccountServers.Include(x => x.PlexServer)
@@ -245,16 +255,20 @@ public class RefreshPlexAccountAccessCommandHandler
             cancellationToken
         );
         if (transactionResult.IsCancelledOrFailed)
-            return transactionResult.LogIfFailed().ToResult<RefreshPlexAccountAccessRapportDTO>();
+            return transactionResult
+                .LogIfFailed()
+                .ToResult<(RefreshPlexServerAccessRapport Server, PlexLibraryAccessRefreshResponse Library)>();
 
         var cancelResult = await CancelSyncJobsWithoutEnabledAccess(
             libraryAccess.AffectedLibraryIds,
             cancellationToken
         );
         if (cancelResult.IsCancelledOrFailed)
-            return cancelResult.LogIfFailed().ToResult<RefreshPlexAccountAccessRapportDTO>();
+            return cancelResult
+                .LogIfFailed()
+                .ToResult<(RefreshPlexServerAccessRapport Server, PlexLibraryAccessRefreshResponse Library)>();
 
-        return Result.Ok(ToDTO(serverAccessRapport, libraryAccess.Response));
+        return Result.Ok((Server: serverAccessRapport, Library: libraryAccess.Response));
     }
 
     private async Task<Result> CancelSyncJobsWithoutEnabledAccess(

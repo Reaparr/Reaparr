@@ -1,3 +1,5 @@
+using Reaparr.Application;
+
 namespace Reaparr.Application.UnitTests;
 
 public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<RefreshPlexServerAccessCommand>
@@ -71,6 +73,15 @@ public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<Refre
                 Times.Once()
             );
         Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<INotificationIntegration>()
+            .Verify(
+                x =>
+                    x.TrackPlexServerAccessChanged(
+                        It.IsAny<RefreshPlexServerAccessRapport>(),
+                        It.IsAny<PlexLibraryAccessRefreshResponse>()
+                    ),
+                Times.Never()
+            );
     }
 
     [Test]
@@ -205,7 +216,17 @@ public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<Refre
                     ),
                 Times.Once()
             );
-        commandExecutor.Verify();
+        Mock.Mock<IEventPublisher>()
+            .Verify(
+                x =>
+                    x.PublishAsync(
+                        It.IsAny<PlexAccountInvalidatedNotification>(),
+                        Mode.WaitForAll,
+                        It.IsAny<CancellationToken>()
+                    ),
+                Times.Never()
+            );
+        Mock.Mock<IEventPublisher>().Verify();
     }
 
     [Test]
@@ -253,5 +274,82 @@ public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<Refre
         result.Errors.Count.ShouldBe(0);
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<INotificationHubService>().Verify();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldPreserveAccessAndNotNotify_WhenAccessibleServerRetrievalFails(bool cancelled)
+    {
+        // Arrange
+        await SetupDatabase(66200, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexServerCount = 1;
+        });
+        var dbContext = IDbContext;
+        var plexAccount = await dbContext.PlexAccounts.SingleAsync(CancellationToken);
+        var before = await dbContext
+            .PlexAccountServers.Where(x => x.PlexAccountId == plexAccount.Id)
+            .Select(x => new
+            {
+                x.PlexAccountId,
+                x.PlexServerId,
+                x.AuthToken,
+            })
+            .ToListAsync(CancellationToken);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<GetAccessiblePlexServersCommand>(command => command.PlexAccountId == plexAccount.Id),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ReturnsAsync(
+                cancelled
+                    ? ResultExtensions.TaskIsCancelled("Plex retrieval").ToResult<List<PlexServerAccessDTO>>()
+                    : Result.Fail<List<PlexServerAccessDTO>>("Plex retrieval failed")
+            )
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync<RefreshPlexServerAccessRapport>(
+            new RefreshPlexServerAccessCommand(plexAccount.Id)
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeFalse();
+        result.IsCancelled.ShouldBe(cancelled);
+        result.Errors.Count.ShouldBe(1);
+        var after = await dbContext
+            .PlexAccountServers.Where(x => x.PlexAccountId == plexAccount.Id)
+            .Select(x => new
+            {
+                x.PlexAccountId,
+                x.PlexServerId,
+                x.AuthToken,
+            })
+            .ToListAsync(CancellationToken);
+        after.ShouldBe(before);
+        Mock.Mock<INotificationIntegration>()
+            .Verify(
+                x =>
+                    x.TrackPlexServerAccessChanged(
+                        It.IsAny<RefreshPlexServerAccessRapport>(),
+                        It.IsAny<PlexLibraryAccessRefreshResponse>()
+                    ),
+                Times.Never()
+            );
+        Mock.Mock<IEventPublisher>()
+            .Verify(
+                x =>
+                    x.PublishAsync(
+                        It.IsAny<PlexAccountInvalidatedNotification>(),
+                        Mode.WaitForAll,
+                        It.IsAny<CancellationToken>()
+                    ),
+                Times.Never()
+            );
+        Mock.Mock<ICommandExecutor>().Verify();
     }
 }

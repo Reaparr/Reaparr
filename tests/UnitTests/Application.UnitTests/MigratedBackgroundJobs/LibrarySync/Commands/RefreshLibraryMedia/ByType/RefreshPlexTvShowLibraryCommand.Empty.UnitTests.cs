@@ -63,6 +63,12 @@ public class RefreshPlexTvShowLibraryCommandEmptyUnitTests : BaseCommandUnitTest
         var syncHandler = Mock.Create<SyncPlexTvShowsCommandHandler>();
         var syncValidator = new SyncPlexTvShowsCommandValidator(LogFactory.Create<SyncPlexTvShowsCommandValidator>());
         var progress = new List<LibraryProgressItem>();
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x =>
+                x.TrackLibraryMediaChanged(It.Is<BulkInsertTvShowsRapport>(report => report.DeletedTvShows == 1))
+            )
+            .Returns(true)
+            .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.Is<GetAllMediaSeasonsCommand>(c => c.PlexLibrary.Id == target.Id), CancellationToken))
             .ReturnsAsync(Result.Ok(new List<PlexTvShowSeason>()))
@@ -173,6 +179,7 @@ public class RefreshPlexTvShowLibraryCommandEmptyUnitTests : BaseCommandUnitTest
             .Select(x => (x.MediaType, x.Received, x.Total))
             .ShouldBe([(PlexMediaType.TvShow, 0, 0), (PlexMediaType.Season, 0, 0), (PlexMediaType.Episode, 0, 0)]);
         Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<INotificationIntegration>().Verify();
         Mock.Mock<ILibrarySyncProgressStore>().Verify();
         Mock.Mock<ILibrarySyncProgressStore>()
             .Verify(x => x.UpdateErrorAsync(It.IsAny<int>(), It.IsAny<Result>()), Times.Never());

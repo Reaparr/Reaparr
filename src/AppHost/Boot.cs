@@ -95,7 +95,7 @@ public class Boot : IHostedService
 
         var notificationSetup = await _notifications.SetupAsync(cancellationToken);
         notificationSetup.LogIfFailed();
-        
+
         var downloadQueueSetup = _downloadQueue.Setup(_appLifetime.ApplicationStopping);
         downloadQueueSetup.LogIfFailed();
         if (downloadQueueSetup.IsFailed)

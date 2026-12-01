@@ -54,6 +54,25 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
             .Setup(x => x.Send(It.IsAny<QueueMediaOverviewRebuildCommand>(), CancellationToken))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
+        Mock.Mock<IEventPublisher>()
+            .Setup(x =>
+                x.PublishAsync(
+                    It.Is<PlexAccountInvalidatedNotification>(e =>
+                        e.PlexAccountId == account.Id && e.PlexAccountDisplayName == account.DisplayName
+                    ),
+                    Mode.WaitForAll,
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .Callback<IEvent, Mode, CancellationToken>(
+                (_, _, _) =>
+                {
+                    dbContext.PlexAccounts.AsNoTracking().Single(x => x.Id == account.Id).IsValidated.ShouldBeFalse();
+                    dbContext.PlexAccountServers.Any(x => x.PlexAccountId == account.Id).ShouldBeTrue();
+                }
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
         Mock.Mock<INotificationHubService>()
             .Setup(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()))
             .Returns(Task.CompletedTask)
@@ -92,6 +111,16 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
         ).ShouldBe(beforeLibraries);
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<INotificationHubService>().Verify();
+        Mock.Mock<IEventPublisher>().Verify();
+        Mock.Mock<INotificationIntegration>()
+            .Verify(
+                x =>
+                    x.TrackPlexServerAccessChanged(
+                        It.IsAny<RefreshPlexServerAccessRapport>(),
+                        It.IsAny<PlexLibraryAccessRefreshResponse>()
+                    ),
+                Times.Never()
+            );
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x => x.Send(It.IsAny<RefreshPlexServerAccessCommand>(), It.IsAny<CancellationToken>()),
@@ -225,6 +254,18 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
             )
             .Verifiable(failingStage == "validation" ? Times.Once() : Times.Never());
 
+        var published = new List<(RefreshPlexServerAccessRapport Server, PlexLibraryAccessRefreshResponse Library)>();
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x =>
+                x.TrackPlexServerAccessChanged(
+                    It.IsAny<RefreshPlexServerAccessRapport>(),
+                    It.IsAny<PlexLibraryAccessRefreshResponse>()
+                )
+            )
+            .Callback<RefreshPlexServerAccessRapport, PlexLibraryAccessRefreshResponse>(
+                (server, library) => published.Add((server, library))
+            )
+            .Verifiable(!cancelled && includeSuccessfulAccount ? Times.Once() : Times.Never());
         // Act
         var result = await TestHandlerExecuteAsync<List<RefreshPlexAccountAccessRapportDTO>>(
             new RefreshPlexAccountAccessCommand()
@@ -258,6 +299,10 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<INotificationHubService>().Verify();
         Mock.Mock<ITelemetry>().Verify();
+        published
+            .Select(x => x.Server.PlexAccountId)
+            .ShouldBe(!cancelled && includeSuccessfulAccount ? [accounts[1].Id] : []);
+        Mock.Mock<INotificationIntegration>().Verify();
     }
 
     [Test]
@@ -296,6 +341,23 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
         Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand())
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
+        RefreshPlexServerAccessRapport? publishedServer = null;
+        PlexLibraryAccessRefreshResponse? publishedLibrary = null;
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x =>
+                x.TrackPlexServerAccessChanged(
+                    It.IsAny<RefreshPlexServerAccessRapport>(),
+                    It.IsAny<PlexLibraryAccessRefreshResponse>()
+                )
+            )
+            .Callback<RefreshPlexServerAccessRapport, PlexLibraryAccessRefreshResponse>(
+                (server, library) =>
+                {
+                    publishedServer = server;
+                    publishedLibrary = library;
+                }
+            )
+            .Verifiable(Times.Once());
 
         // Act
         var result = await TestHandlerExecuteAsync<List<RefreshPlexAccountAccessRapportDTO>>(
@@ -304,7 +366,17 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
         result.Value.Count.ShouldBe(1);
+        (publishedServer!.PlexAccountId, publishedServer.PlexAccountName).ShouldBe(
+            (plexAccount.Id, plexAccount.DisplayName)
+        );
+        publishedServer
+            .Access.Select(x => (x.State, x.PlexServerId, x.PlexServerName))
+            .ShouldBe([(PlexAccessState.Updated, 1, "Server")]);
+        publishedLibrary!.Reports.ShouldBeEmpty();
+        publishedLibrary.OfflineServers.ShouldBeEmpty();
+        Mock.Mock<INotificationIntegration>().Verify();
         Mock.Mock<ICommandExecutor>()
             .Verify(x => x.Send(It.IsAny<ValidatePlexTokenCommand>(), It.IsAny<CancellationToken>()), Times.Once());
         Mock.Mock<ICommandExecutor>()
@@ -425,6 +497,18 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
         Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand())
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x =>
+                x.TrackPlexServerAccessChanged(
+                    It.Is<RefreshPlexServerAccessRapport>(r =>
+                        r.PlexAccountId == account.Id && r.PlexAccountName == account.DisplayName
+                    ),
+                    It.Is<PlexLibraryAccessRefreshResponse>(r =>
+                        r.OfflineServers.SequenceEqual(new[] { servers[1].Id }) && r.Reports.Count == 0
+                    )
+                )
+            )
+            .Verifiable(Times.Once());
         await telemetry.InitializeAsync();
 
         // Act
@@ -533,6 +617,18 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
         Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand())
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x =>
+                x.TrackPlexServerAccessChanged(
+                    It.Is<RefreshPlexServerAccessRapport>(r =>
+                        r.PlexAccountId == plexAccount.Id
+                        && r.PlexAccountName == plexAccount.DisplayName
+                        && r.Access.Any(a => a.PlexServerId == revokedServer.Id && a.State == PlexAccessState.Revoked)
+                    ),
+                    It.Is<PlexLibraryAccessRefreshResponse>(r => r.Reports.Count == 0 && r.OfflineServers.Count == 0)
+                )
+            )
+            .Verifiable(Times.Once());
 
         // Act
         var result = await TestHandlerExecuteAsync<List<RefreshPlexAccountAccessRapportDTO>>(
@@ -560,7 +656,9 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
     }
 
     [Test]
-    public async Task ShouldRevokeLibraryAndCancelSync_WhenTokenIsUnauthorized()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldRevokeLibraryAndCancelSync_WhenTokenIsUnauthorized(bool previouslyValidated)
     {
         // Arrange
         await SetupDatabase(77602, config =>
@@ -588,8 +686,8 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
                 PlexLibraryId = library.Id,
             },
         ]);
-        plexAccount.IsValidated = true;
-        plexAccount.ValidatedAt = DateTime.UtcNow;
+        plexAccount.IsValidated = previouslyValidated;
+        plexAccount.ValidatedAt = previouslyValidated ? DateTime.UtcNow : null;
         await dbContext.SaveChangesAsync(CancellationToken);
 
         var commandExecutor = Mock.Mock<ICommandExecutor>();
@@ -618,7 +716,47 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
         Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand())
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
+        Mock.Mock<IEventPublisher>()
+            .Setup(x =>
+                x.PublishAsync(
+                    It.Is<PlexAccountInvalidatedNotification>(e =>
+                        e.PlexAccountId == plexAccount.Id && e.PlexAccountDisplayName == plexAccount.DisplayName
+                    ),
+                    Mode.WaitForAll,
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .Callback<IEvent, Mode, CancellationToken>(
+                (_, _, _) =>
+                {
+                    IDbContext
+                        .PlexAccounts.AsNoTracking()
+                        .Single(x => x.Id == plexAccount.Id)
+                        .IsValidated.ShouldBeFalse();
+                    IDbContext.PlexAccountServers.Any(x => x.PlexAccountId == plexAccount.Id).ShouldBeTrue();
+                }
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(previouslyValidated ? Times.Once() : Times.Never());
 
+        RefreshPlexServerAccessRapport? publishedServer = null;
+        PlexLibraryAccessRefreshResponse? publishedLibrary = null;
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x =>
+                x.TrackPlexServerAccessChanged(
+                    It.IsAny<RefreshPlexServerAccessRapport>(),
+                    It.IsAny<PlexLibraryAccessRefreshResponse>()
+                )
+            )
+            .Callback<RefreshPlexServerAccessRapport, PlexLibraryAccessRefreshResponse>(
+                (server, libraryReport) =>
+                {
+                    IDbContext.PlexAccountServers.Any(x => x.PlexAccountId == plexAccount.Id).ShouldBeFalse();
+                    publishedServer = server;
+                    publishedLibrary = libraryReport;
+                }
+            )
+            .Verifiable(Times.Once());
         // Act
         var result = await TestHandlerExecuteAsync<List<RefreshPlexAccountAccessRapportDTO>>(
             new RefreshPlexAccountAccessCommand()
@@ -663,7 +801,43 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
         ).ShouldBe((library.Id, library.PlexServerId, library.Name, PlexAccessState.Revoked));
         Mock.Mock<INotificationHubService>().Verify();
         Mock.Mock<ICommandExecutor>().Verify();
-        commandExecutor.Verify();
+        Mock.Mock<IEventPublisher>().Verify();
+        Mock.Mock<IEventPublisher>()
+            .Verify(
+                x =>
+                    x.PublishAsync(
+                        It.IsAny<PlexAccountInvalidatedNotification>(),
+                        Mode.WaitForAll,
+                        It.IsAny<CancellationToken>()
+                    ),
+                previouslyValidated ? Times.Once() : Times.Never()
+            );
+        Mock.Mock<INotificationIntegration>().Verify();
+        Mock.Mock<INotificationIntegration>()
+            .Verify(
+                x =>
+                    x.TrackPlexServerAccessChanged(
+                        It.IsAny<RefreshPlexServerAccessRapport>(),
+                        It.IsAny<PlexLibraryAccessRefreshResponse>()
+                    ),
+                Times.Once()
+            );
+        (
+            await IDbContext.PlexAccountServers.AnyAsync(x => x.PlexAccountId == plexAccount.Id, CancellationToken)
+        ).ShouldBeFalse();
+        var publishedReport = result.Value.Single();
+        (publishedReport.PlexAccountId, publishedReport.PlexAccountName).ShouldBe(
+            (plexAccount.Id, plexAccount.DisplayName)
+        );
+        (publishedServer!.PlexAccountId, publishedServer.PlexAccountName).ShouldBe(
+            (plexAccount.Id, plexAccount.DisplayName)
+        );
+        publishedServer.Access.Single().State.ShouldBe(PlexAccessState.Revoked);
+        publishedLibrary!
+            .Reports.SelectMany(x => x.Data)
+            .Select(x => (x.PlexServerId, x.PlexLibraryId, x.PlexLibraryName, x.State))
+            .ShouldBe([(library.PlexServerId, library.Id, library.Name, PlexAccessState.Revoked)]);
+        publishedLibrary.OfflineServers.ShouldBeEmpty();
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x => x.Send(It.IsAny<RefreshPlexServerAccessCommand>(), It.IsAny<CancellationToken>()),

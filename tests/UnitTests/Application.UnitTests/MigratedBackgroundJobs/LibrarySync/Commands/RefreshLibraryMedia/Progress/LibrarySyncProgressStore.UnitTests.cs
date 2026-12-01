@@ -3,7 +3,9 @@ namespace Reaparr.Application.UnitTests;
 public class LibrarySyncProgressStoreUnitTests : BaseUnitTest<LibrarySyncProgressStore>
 {
     public LibrarySyncProgressStoreUnitTests() =>
-        Mock.Mock<INotificationIntegration>().Setup(x => x.TrackLibrarySyncUpdateAsync(It.IsAny<LibraryProgress>())).ReturnsAsync(true);
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackLibrarySyncUpdateAsync(It.IsAny<LibraryProgress>()))
+            .ReturnsAsync(true);
 
     [Test]
     public async Task ShouldSendInitialProgressUpdate_WhenStartAsyncIsCalled()
@@ -217,7 +219,14 @@ public class LibrarySyncProgressStoreUnitTests : BaseUnitTest<LibrarySyncProgres
         // Assert
         capturedDto.ShouldNotBeNull();
         capturedDto.Items.ShouldHaveSingleItem();
-        Mock.Mock<INotificationIntegration>().Verify(x => x.TrackLibrarySyncUpdateAsync(It.Is<LibraryProgress>(p => p.PlexLibraryId == 1 && p.Received == 50 && p.Total == 200)), Times.Once());
+        Mock.Mock<INotificationIntegration>()
+            .Verify(
+                x =>
+                    x.TrackLibrarySyncUpdateAsync(
+                        It.Is<LibraryProgress>(p => p.PlexLibraryId == 1 && p.Received == 50 && p.Total == 200)
+                    ),
+                Times.Once()
+            );
         capturedDto.Items[0].MediaType.ShouldBe(PlexMediaType.Movie);
         capturedDto.Items[0].Received.ShouldBe(50);
         capturedDto.Items[0].Total.ShouldBe(200);

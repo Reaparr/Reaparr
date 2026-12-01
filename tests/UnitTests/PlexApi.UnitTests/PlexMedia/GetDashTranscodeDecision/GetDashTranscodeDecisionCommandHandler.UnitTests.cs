@@ -2,6 +2,7 @@ using System.Net;
 using LukeHagar.PlexAPI.SDK;
 using LukeHagar.PlexAPI.SDK.Models.Components;
 using LukeHagar.PlexAPI.SDK.Models.Requests;
+using Reaparr.Application.Contracts;
 using Reaparr.PlexApi.Contracts;
 
 namespace Reaparr.PlexApi.UnitTests;
@@ -46,6 +47,16 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         // Assert
         result.IsFailed.ShouldBeTrue();
         result.Errors.ShouldContain(x => x.Message.Contains("authenticationToken"));
+        Mock.Mock<IEventPublisher>()
+            .Verify(
+                x =>
+                    x.PublishAsync(
+                        It.IsAny<PlexAccountInvalidatedNotification>(),
+                        It.IsAny<Mode>(),
+                        It.IsAny<CancellationToken>()
+                    ),
+                Times.Never()
+            );
 
         Mock.Mock<IPlexApiClientFactory>()
             .Verify(
@@ -53,6 +64,191 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
                     x.CreateClient(It.IsAny<string>(), It.IsAny<PlexApiClientOptions>(), It.IsAny<CancellationToken>()),
                 Times.Never()
             );
+    }
+
+    [Test]
+    public async Task ShouldPublishInvalidationForSelectedAccount_WhenDecisionRequestReturnsPlexUnauthorized()
+    {
+        // Arrange
+        await SetupDatabase(4103, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 2;
+        });
+        var dbContext = IDbContext;
+        var plexServer = await dbContext.PlexServers.SingleAsync(CancellationToken);
+        var selectedId = await dbContext
+            .PlexAccounts.OrderBy(x => x.Id)
+            .Select(x => x.Id)
+            .FirstAsync(CancellationToken);
+        await dbContext
+            .PlexAccounts.Where(x => x.Id == selectedId)
+            .ExecuteUpdateAsync(patch => patch.SetProperty(x => x.IsMain, false), CancellationToken);
+        await dbContext
+            .PlexAccountServers.Where(x => x.PlexAccountId == selectedId)
+            .ExecuteUpdateAsync(
+                patch => patch.SetProperty(x => x.AuthToken, "selected-account-token"),
+                CancellationToken
+            );
+        var accountServers = await dbContext
+            .PlexAccountServers.Include(x => x.PlexAccount)
+            .OrderBy(x => x.PlexAccountId)
+            .ToListAsync(CancellationToken);
+        var selectedAccountServer = accountServers.First(x => !x.PlexAccount!.IsMain);
+        var otherAccountServer = accountServers.Single(x => x.PlexAccountId != selectedAccountServer.PlexAccountId);
+        var selectedAccountId = selectedAccountServer.PlexAccountId;
+        var selectedDisplayName = selectedAccountServer.PlexAccount!.DisplayName;
+        var savedAccountStates = await dbContext
+            .PlexAccounts.OrderBy(x => x.Id)
+            .Select(x => new
+            {
+                x.Id,
+                x.IsValidated,
+                x.IsEnabled,
+            })
+            .ToListAsync(CancellationToken);
+        var response = FakePlexApiData.GetMakeDecisionResponse(HttpStatusCode.Unauthorized, new Seed(4103));
+        var plexApiMock = new Mock<IPlexAPI>();
+        plexApiMock
+            .Setup(x => x.Transcoder.MakeDecisionAsync(It.IsAny<MakeDecisionRequest>()))
+            .ReturnsAsync(response)
+            .Verifiable(Times.Once());
+        SetupFactory(plexApiMock);
+        Mock.Mock<IEventPublisher>()
+            .Setup(x =>
+                x.PublishAsync(
+                    It.Is<PlexAccountInvalidatedNotification>(n =>
+                        n.PlexAccountId == selectedAccountId && n.PlexAccountDisplayName == selectedDisplayName
+                    ),
+                    Mode.WaitForAll,
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.ExecuteAsync(CreateCommand(plexServer.Id), CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(2);
+        result.HasPlex401UnauthorizedError().ShouldBeTrue();
+        savedAccountStates.ShouldBe(
+            await dbContext
+                .PlexAccounts.OrderBy(x => x.Id)
+                .Select(x => new
+                {
+                    x.Id,
+                    x.IsValidated,
+                    x.IsEnabled,
+                })
+                .ToListAsync(CancellationToken)
+        );
+        selectedAccountServer.AuthToken.ShouldNotBe(otherAccountServer.AuthToken);
+        Mock.Mock<IEventPublisher>().Verify();
+        Mock.Mock<IEventPublisher>()
+            .Verify(
+                x =>
+                    x.PublishAsync(
+                        It.Is<PlexAccountInvalidatedNotification>(n =>
+                            n.PlexAccountId == otherAccountServer.PlexAccountId
+                        ),
+                        Mode.WaitForAll,
+                        It.IsAny<CancellationToken>()
+                    ),
+                Times.Never()
+            );
+        Mock.Mock<IPlexApiClientFactory>()
+            .Verify(
+                x =>
+                    x.CreateClient(
+                        selectedAccountServer.AuthToken,
+                        It.IsAny<PlexApiClientOptions>(),
+                        CancellationToken
+                    ),
+                Times.Once()
+            );
+        plexApiMock.Verify();
+    }
+
+    [Test]
+    [Arguments(HttpStatusCode.Forbidden)]
+    [Arguments(HttpStatusCode.RequestTimeout)]
+    public async Task ShouldNotPublishInvalidation_WhenDecisionRequestReturnsNonUnauthorizedFailure(
+        HttpStatusCode statusCode
+    )
+    {
+        // Arrange
+        await SetupDatabase(4104, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+        });
+        var dbContext = IDbContext;
+        var plexServer = await dbContext.PlexServers.SingleAsync(CancellationToken);
+        var response = FakePlexApiData.GetMakeDecisionResponse(statusCode, new Seed(4104));
+        var plexApiMock = new Mock<IPlexAPI>();
+        plexApiMock
+            .Setup(x => x.Transcoder.MakeDecisionAsync(It.IsAny<MakeDecisionRequest>()))
+            .ReturnsAsync(response)
+            .Verifiable(Times.Once());
+        SetupFactory(plexApiMock);
+
+        // Act
+        var result = await Sut.ExecuteAsync(CreateCommand(plexServer.Id), CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(2);
+        result.HasPlex401UnauthorizedError().ShouldBeFalse();
+        Mock.Mock<IEventPublisher>()
+            .Verify(
+                x =>
+                    x.PublishAsync(
+                        It.IsAny<PlexAccountInvalidatedNotification>(),
+                        It.IsAny<Mode>(),
+                        It.IsAny<CancellationToken>()
+                    ),
+                Times.Never()
+            );
+        plexApiMock.Verify();
+    }
+
+    [Test]
+    public async Task ShouldNotPublishInvalidation_WhenDecisionRequestIsCancelled()
+    {
+        // Arrange
+        await SetupDatabase(4105, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+        });
+        var dbContext = IDbContext;
+        var plexServer = await dbContext.PlexServers.SingleAsync(CancellationToken);
+        var plexApiMock = new Mock<IPlexAPI>();
+        plexApiMock
+            .Setup(x => x.Transcoder.MakeDecisionAsync(It.IsAny<MakeDecisionRequest>()))
+            .ThrowsAsync(new OperationCanceledException(CancellationToken))
+            .Verifiable(Times.Once());
+        SetupFactory(plexApiMock);
+
+        // Act
+        var result = await Sut.ExecuteAsync(CreateCommand(plexServer.Id), CancellationToken);
+
+        // Assert
+        result.IsCancelled.ShouldBeTrue();
+        Mock.Mock<IEventPublisher>()
+            .Verify(
+                x =>
+                    x.PublishAsync(
+                        It.IsAny<PlexAccountInvalidatedNotification>(),
+                        It.IsAny<Mode>(),
+                        It.IsAny<CancellationToken>()
+                    ),
+                Times.Never()
+            );
+        plexApiMock.Verify();
     }
 
     [Test]

@@ -18,7 +18,14 @@ public class RefreshPlexOtherVideoLibraryCommandUnitTests : BaseCommandUnitTest<
         var response = new InsertMediaMetaDataCommandResponse(library);
         var report = new CrudOtherVideosReport();
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.Is<SyncPlexOtherVideosCommand>(c => c.LibraryMetadata == response && c.ForceMediaRefresh == force), CancellationToken))
+            .Setup(x =>
+                x.Send(
+                    It.Is<SyncPlexOtherVideosCommand>(c =>
+                        c.LibraryMetadata == response && c.ForceMediaRefresh == force
+                    ),
+                    CancellationToken
+                )
+            )
             .ReturnsAsync(Result.Ok(report))
             .Verifiable(Times.Once());
         Mock.Mock<INotificationIntegration>()
@@ -26,7 +33,9 @@ public class RefreshPlexOtherVideoLibraryCommandUnitTests : BaseCommandUnitTest<
             .Returns(true)
             .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.Is<ScheduleOptimizeDatabaseJobCommand>(c => c.ChangedItemCount == 0), CancellationToken))
+            .Setup(x =>
+                x.Send(It.Is<ScheduleOptimizeDatabaseJobCommand>(c => c.ChangedItemCount == 0), CancellationToken)
+            )
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
         Mock.Mock<ILibrarySyncProgressStore>()
@@ -38,7 +47,9 @@ public class RefreshPlexOtherVideoLibraryCommandUnitTests : BaseCommandUnitTest<
             .Verifiable(Times.Once());
 
         // Act
-        var result = await TestHandlerExecuteAsync<PlexLibrary>(new RefreshPlexOtherVideoLibraryCommand(response, force));
+        var result = await TestHandlerExecuteAsync<PlexLibrary>(
+            new RefreshPlexOtherVideoLibraryCommand(response, force)
+        );
 
         // Assert
         result.IsSuccess.ShouldBeTrue();

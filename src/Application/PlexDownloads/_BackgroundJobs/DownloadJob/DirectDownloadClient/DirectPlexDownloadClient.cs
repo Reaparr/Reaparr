@@ -6,6 +6,7 @@ using System.Reactive.Subjects;
 using Downloader;
 using Polly;
 using Polly.Retry;
+using HttpStatusCode = System.Net.HttpStatusCode;
 
 namespace Reaparr.Application;
 
@@ -15,6 +16,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
     private readonly IReaparrDbContext _dbContext;
     private readonly IReaparrDbContextFactory _dbContextFactory;
     private readonly ICommandExecutor _commandExecutor;
+    private readonly IEventPublisher _eventPublisher;
     private readonly IDownloadTaskUpdateDispatcher _downloadTaskUpdateDispatcher;
     private readonly IDownloadSpeedLimitProvider _speedLimits;
     private readonly IFile _file;
@@ -49,7 +51,8 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         IFile file,
         IFileInfoFactory fileInfoFactory,
         Func<DownloadConfiguration, IDownloadService> downloadServiceFactory,
-        ITelemetry telemetry
+        ITelemetry telemetry,
+        IEventPublisher eventPublisher
     )
     {
         _log = log.ForContext<DirectPlexDownloadClient>();
@@ -61,6 +64,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         _file = file;
         _fileInfoFactory = fileInfoFactory;
         _telemetry = telemetry;
+        _eventPublisher = eventPublisher;
 
         _configuredDownloadSegments = downloadManagerSettings.DownloadSegments;
         var downloadSegments = Math.Max(1, _configuredDownloadSegments);
@@ -121,7 +125,9 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
             return failedResult;
         }
 
-        var downloadUrl = downloadUrlResult.Value;
+        var downloadUrl = downloadUrlResult.Value.DownloadUrl;
+        var downloadAccountId = downloadUrlResult.Value.PlexAccountId;
+        var downloadAccountDisplayName = downloadUrlResult.Value.PlexAccountDisplayName;
 
         // Ensure the download directory exists and has enough disk space
         var ensureDirectoryStopwatch = Stopwatch.StartNew();
@@ -260,7 +266,9 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                             if (!attemptUrlResult.IsSuccess)
                                 return attemptUrlResult.ToResult();
 
-                            attemptDownloadUrl = attemptUrlResult.Value;
+                            attemptDownloadUrl = attemptUrlResult.Value.DownloadUrl;
+                            downloadAccountId = attemptUrlResult.Value.PlexAccountId;
+                            downloadAccountDisplayName = attemptUrlResult.Value.PlexAccountDisplayName;
                         }
                         using var retryDbContext = await _dbContextFactory.CreateAsync();
                         var latestDownloadTask = await retryDbContext.GetDownloadTaskFileAsync(downloadTaskKey, token);
@@ -319,6 +327,13 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
             )
         );
 
+        await PublishAccountInvalidatedFor401Async(
+            result,
+            downloadAccountId,
+            downloadAccountDisplayName,
+            cancellationToken
+        );
+
         var transportCancellation = result
             .Errors.OfType<ExceptionalError>()
             .FirstOrDefault(error => error.Exception is TaskCanceledException);
@@ -350,6 +365,31 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
             );
 
         return Result.Ok();
+    }
+
+    private async Task PublishAccountInvalidatedFor401Async(
+        Result result,
+        int plexAccountId,
+        string plexAccountDisplayName,
+        CancellationToken cancellationToken
+    )
+    {
+        var unauthorized = result
+            .Errors.OfType<ExceptionalError>()
+            .Select(error => error.Exception)
+            .OfType<HttpRequestException>()
+            .Any(exception => exception.StatusCode == HttpStatusCode.Unauthorized);
+        if (!unauthorized)
+            return;
+
+        var publishResult = await Result.Try(() =>
+            _eventPublisher.PublishAsync(
+                new PlexAccountInvalidatedNotification(plexAccountId, plexAccountDisplayName),
+                Mode.WaitForAll,
+                cancellationToken
+            )
+        );
+        publishResult.LogIfFailed();
     }
 
     private async Task<Result> EnsureDownloadDirectoryAsync(

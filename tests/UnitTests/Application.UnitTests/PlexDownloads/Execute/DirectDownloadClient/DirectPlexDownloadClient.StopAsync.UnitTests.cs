@@ -22,7 +22,9 @@ public class DirectPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DirectPle
     {
         Mock.Mock<ICommandExecutor>()
             .Setup(m => m.Send(It.IsAny<GetDirectDownloadUrlCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok("https://plex.example/download.mp4"));
+            .ReturnsAsync(
+                Result.Ok(new GetDirectDownloadUrlResult("https://plex.example/download.mp4", 1, "Test Account"))
+            );
 
         Mock.Mock<ICommandExecutor>()
             .Setup(m => m.Send(It.IsAny<ICommand<Result>>(), It.IsAny<CancellationToken>()))

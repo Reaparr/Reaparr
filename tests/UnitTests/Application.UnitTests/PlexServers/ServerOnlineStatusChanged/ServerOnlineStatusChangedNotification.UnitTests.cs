@@ -28,6 +28,10 @@ public class ServerOnlineStatusChangedHandlerUnitTests : BaseUnitTest<ServerOnli
         Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand())
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackPlexConnectivityServerOfflineAsync(targetServer.Id))
+            .ReturnsAsync(true)
+            .Verifiable(Times.Once());
 
         // Act
         await Sut.HandleAsync(new ServerOnlineStatusChangedNotification(targetServer.Id, false), CancellationToken);
@@ -40,6 +44,9 @@ public class ServerOnlineStatusChangedHandlerUnitTests : BaseUnitTest<ServerOnli
             );
         Mock.Mock<IDownloadQueue>().Verify();
         Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<INotificationIntegration>().Verify();
+        Mock.Mock<INotificationIntegration>()
+            .Verify(x => x.TrackPlexConnectivityServerOnlineAsync(It.IsAny<int>()), Times.Never());
     }
 
     [Test]
@@ -76,6 +83,10 @@ public class ServerOnlineStatusChangedHandlerUnitTests : BaseUnitTest<ServerOnli
         Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand())
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackPlexConnectivityServerOnlineAsync(targetServer.Id))
+            .ReturnsAsync(true)
+            .Verifiable(Times.Once());
 
         // Act
         await Sut.HandleAsync(new ServerOnlineStatusChangedNotification(targetServer.Id, true), CancellationToken);
@@ -88,5 +99,8 @@ public class ServerOnlineStatusChangedHandlerUnitTests : BaseUnitTest<ServerOnli
             );
         Mock.Mock<IDownloadQueue>().Verify();
         Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<INotificationIntegration>().Verify();
+        Mock.Mock<INotificationIntegration>()
+            .Verify(x => x.TrackPlexConnectivityServerOfflineAsync(It.IsAny<int>()), Times.Never());
     }
 }

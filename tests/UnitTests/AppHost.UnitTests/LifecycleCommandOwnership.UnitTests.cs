@@ -73,7 +73,10 @@ public class LifecycleCommandOwnershipUnitTests : BaseUnitTest
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
         var notifications = new Mock<INotificationIntegration>(MockBehavior.Strict);
-        notifications.Setup(x => x.SetupAsync(CancellationToken.None)).ReturnsAsync(Result.Ok()).Verifiable(Times.Once());
+        notifications
+            .Setup(x => x.SetupAsync(CancellationToken.None))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
         var backgroundJobs = new Mock<IBackgroundJobsSetup>(MockBehavior.Strict);
         backgroundJobs
             .Setup(x => x.SetupAsync(CancellationToken.None))

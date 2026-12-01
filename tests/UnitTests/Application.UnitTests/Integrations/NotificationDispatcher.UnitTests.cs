@@ -66,16 +66,18 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         var db = IDbContext;
         var file = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
         var key = file.ToKey();
-        db.WebhookNotificationIntegrations.Add(new WebhookIntegration
-        {
-            Id = Guid.NewGuid(),
-            DisplayName = "Failed download receiver",
-            Enabled = true,
-            Url = "https://receiver.test/failed",
-            HeaderName = "X-Integration-Secret",
-            HeaderValue = "test",
-            DisabledEvents = [],
-        });
+        db.WebhookNotificationIntegrations.Add(
+            new WebhookIntegration
+            {
+                Id = Guid.NewGuid(),
+                DisplayName = "Failed download receiver",
+                Enabled = true,
+                Url = "https://receiver.test/failed",
+                HeaderName = "X-Integration-Secret",
+                HeaderValue = "test",
+                DisabledEvents = [],
+            }
+        );
         await db.SaveChangesAsync(CancellationToken);
         using var receiver = new Receiver();
         using var dispatcher = CreateDispatcher(new DispatchClock(), receiver);
@@ -194,6 +196,150 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
     }
 
     [Test]
+    [Arguments(PlexAccessState.Granted, "plex_access.server_granted")]
+    [Arguments(PlexAccessState.Revoked, "plex_access.server_revoked")]
+    public async Task ShouldSendOnlyMatchingServerRowsWithLibraryDetails(PlexAccessState state, string eventName)
+    {
+        // Arrange
+        await SetupDatabase(68726);
+        var db = IDbContext;
+        db.WebhookNotificationIntegrations.Add(
+            new WebhookIntegration
+            {
+                Id = Guid.NewGuid(),
+                DisplayName = "Access reports",
+                Enabled = true,
+                Url = "https://receiver.test/access",
+                HeaderName = "X-Integration-Secret",
+                HeaderValue = "test",
+                DisabledEvents =
+                [
+                    state == PlexAccessState.Granted
+                        ? NotificationEvent.PlexAccessServerRevoked
+                        : NotificationEvent.PlexAccessServerGranted,
+                ],
+            }
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        var serverReport = new RefreshPlexServerAccessRapport(991, "Account");
+        var libraryReport = new PlexLibraryAccessRefreshResponse { Reports = [], OfflineServers = [] };
+        foreach (var rowState in new[] { PlexAccessState.Granted, PlexAccessState.Updated, PlexAccessState.Revoked })
+            serverReport.Access.Add(
+                new RefreshPlexServerAccessRapportRow(rowState, (int)rowState, rowState.ToString())
+            );
+        foreach (var serverRow in serverReport.Access)
+            libraryReport.Reports.Add(
+                new PlexLibraryAccessRapport("Account", serverRow.PlexServerId, serverRow.PlexServerName)
+                {
+                    Data = [new PlexLibraryAccessRow(serverRow.State, serverRow.PlexServerId, 42, "Movies")],
+                }
+            );
+        using var receiver = new Receiver();
+        using var dispatcher = CreateDispatcher(new DispatchClock(), receiver);
+        await dispatcher.SetupAsync(CancellationToken);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+
+        // Act
+        dispatcher.TrackPlexServerAccessChanged(serverReport, libraryReport);
+        var request = await receiver.Requests.Reader.ReadAsync(deadline.Token);
+
+        // Assert
+        using var json = JsonDocument.Parse(request.Body);
+        json.RootElement.GetProperty("eventType").GetString().ShouldBe(eventName);
+        var data = json.RootElement.GetProperty("data");
+        data.GetProperty("plexAccountId").GetInt32().ShouldBe(991);
+        data.GetProperty("plexAccountName").GetString().ShouldBe("Account");
+        var row = data.GetProperty("access").EnumerateArray().ShouldHaveSingleItem();
+        row.GetProperty("plexServerId").GetInt32().ShouldBe((int)state);
+        row.GetProperty("state").GetString().ShouldBe(state.ToString());
+        row.GetProperty("plexServerName").GetString().ShouldBe(state.ToString());
+        var library = row.GetProperty("libraryAccess").EnumerateArray().ShouldHaveSingleItem();
+        library.GetProperty("plexLibraryId").GetInt32().ShouldBe(42);
+        library.GetProperty("plexLibraryName").GetString().ShouldBe("Movies");
+        library.GetProperty("state").GetString().ShouldBe(state.ToString());
+        serverReport.Access.Count.ShouldBe(3);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldNotSendServerEventsForEmptyOrUpdatedOnlyReports(bool updated)
+    {
+        // Arrange
+        await SetupDatabase(68727);
+        var db = IDbContext;
+        db.WebhookNotificationIntegrations.Add(
+            new WebhookIntegration
+            {
+                Id = Guid.NewGuid(),
+                DisplayName = "Access reports",
+                Enabled = true,
+                Url = "https://receiver.test/access",
+                HeaderName = "X-Integration-Secret",
+                HeaderValue = "test",
+                DisabledEvents = [],
+            }
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        var serverReport = new RefreshPlexServerAccessRapport(991, "Account");
+        if (updated)
+            serverReport.Access.Add(new RefreshPlexServerAccessRapportRow(PlexAccessState.Updated, 12, "Existing"));
+        var libraryReport = new PlexLibraryAccessRefreshResponse { Reports = [], OfflineServers = [] };
+        using var receiver = new Receiver();
+        using var dispatcher = CreateDispatcher(new DispatchClock(), receiver);
+        await dispatcher.SetupAsync(CancellationToken);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+
+        // Act
+        dispatcher.TrackPlexServerAccessChanged(serverReport, libraryReport);
+        dispatcher.TrackInstanceReady();
+        var request = await receiver.Requests.Reader.ReadAsync(deadline.Token);
+
+        // Assert
+        using var json = JsonDocument.Parse(request.Body);
+        json.RootElement.GetProperty("eventType").GetString().ShouldBe("instance.ready");
+    }
+
+    [Test]
+    public async Task ShouldSendRejectedCredentialsEventWithAccountIdentityWithoutDatabaseLookup()
+    {
+        // Arrange
+        await SetupDatabase(68728);
+        var db = IDbContext;
+        db.WebhookNotificationIntegrations.Add(
+            new WebhookIntegration
+            {
+                Id = Guid.NewGuid(),
+                DisplayName = "Account health",
+                Enabled = true,
+                Url = "https://receiver.test/account",
+                HeaderName = "X-Integration-Secret",
+                HeaderValue = "test",
+                DisabledEvents = [],
+            }
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        using var receiver = new Receiver();
+        using var dispatcher = CreateDispatcher(new DispatchClock(), receiver);
+        await dispatcher.SetupAsync(CancellationToken);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+
+        // Act
+        dispatcher.TrackPlexAccountCredentialsRejected(991, "Account");
+        var request = await receiver.Requests.Reader.ReadAsync(deadline.Token);
+
+        // Assert
+        using var json = JsonDocument.Parse(request.Body);
+        json.RootElement.GetProperty("eventType").GetString().ShouldBe("plex_account.credentials_rejected");
+        var data = json.RootElement.GetProperty("data");
+        data.GetProperty("accountId").GetInt32().ShouldBe(991);
+        data.GetProperty("accountDisplayName").GetString().ShouldBe("Account");
+    }
+
+    [Test]
     [Arguments(PlexMediaType.Movie)]
     [Arguments(PlexMediaType.TvShow)]
     [Arguments(PlexMediaType.MusicArtist)]
@@ -204,12 +350,18 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         // Arrange
         await SetupDatabase(68725);
         var db = IDbContext;
-        db.WebhookNotificationIntegrations.Add(new WebhookIntegration
-        {
-            Id = Guid.NewGuid(), DisplayName = "Media changes", Enabled = true,
-            Url = "https://receiver.test/library-media-changed",
-            HeaderName = "X-Integration-Secret", HeaderValue = "media-changed", DisabledEvents = [],
-        });
+        db.WebhookNotificationIntegrations.Add(
+            new WebhookIntegration
+            {
+                Id = Guid.NewGuid(),
+                DisplayName = "Media changes",
+                Enabled = true,
+                Url = "https://receiver.test/library-media-changed",
+                HeaderName = "X-Integration-Secret",
+                HeaderValue = "media-changed",
+                DisabledEvents = [],
+            }
+        );
         await db.SaveChangesAsync(CancellationToken);
         using var receiver = new Receiver();
         using var dispatcher = CreateDispatcher(new DispatchClock(), receiver);
@@ -219,20 +371,59 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         var expectedJson = type switch
         {
             PlexMediaType.Movie => """{"createdMovies":2,"updatedMovies":3,"deletedMovies":4,"unchangedMovies":0}""",
-            PlexMediaType.TvShow => """{"createdTvShows":2,"updatedTvShows":0,"deletedTvShows":0,"unchangedTvShows":0,"createdSeasons":3,"updatedSeasons":0,"deletedSeasons":0,"unchangedSeasons":0,"createdEpisodes":4,"updatedEpisodes":0,"deletedEpisodes":0,"unchangedEpisodes":0}""",
-            PlexMediaType.MusicArtist => """{"createdArtists":2,"updatedArtists":0,"deletedArtists":0,"unchangedArtists":0,"createdAlbums":3,"updatedAlbums":0,"deletedAlbums":0,"unchangedAlbums":0,"createdTracks":4,"updatedTracks":0,"deletedTracks":0,"unchangedTracks":0,"changedItemCount":9}""",
-            PlexMediaType.PhotoAlbum => """{"createdPhotoAlbums":2,"updatedPhotoAlbums":0,"deletedPhotoAlbums":0,"unchangedPhotoAlbums":0,"createdPhotos":3,"updatedPhotos":0,"deletedPhotos":4,"unchangedPhotos":0,"changedItemCount":9}""",
-            _ => """{"createdOtherVideos":2,"updatedOtherVideos":3,"deletedOtherVideos":4,"unchangedOtherVideos":0,"changedItemCount":9}""",
+            PlexMediaType.TvShow =>
+                """{"createdTvShows":2,"updatedTvShows":0,"deletedTvShows":0,"unchangedTvShows":0,"createdSeasons":3,"updatedSeasons":0,"deletedSeasons":0,"unchangedSeasons":0,"createdEpisodes":4,"updatedEpisodes":0,"deletedEpisodes":0,"unchangedEpisodes":0}""",
+            PlexMediaType.MusicArtist =>
+                """{"createdArtists":2,"updatedArtists":0,"deletedArtists":0,"unchangedArtists":0,"createdAlbums":3,"updatedAlbums":0,"deletedAlbums":0,"unchangedAlbums":0,"createdTracks":4,"updatedTracks":0,"deletedTracks":0,"unchangedTracks":0,"changedItemCount":9}""",
+            PlexMediaType.PhotoAlbum =>
+                """{"createdPhotoAlbums":2,"updatedPhotoAlbums":0,"deletedPhotoAlbums":0,"unchangedPhotoAlbums":0,"createdPhotos":3,"updatedPhotos":0,"deletedPhotos":4,"unchangedPhotos":0,"changedItemCount":9}""",
+            _ =>
+                """{"createdOtherVideos":2,"updatedOtherVideos":3,"deletedOtherVideos":4,"unchangedOtherVideos":0,"changedItemCount":9}""",
         };
 
         // Act
         var admitted = type switch
         {
-            PlexMediaType.Movie => dispatcher.TrackLibraryMediaChanged(new CrudMoviesReport { CreatedMovies = 2, UpdatedMovies = 3, DeletedMovies = 4 }),
-            PlexMediaType.TvShow => dispatcher.TrackLibraryMediaChanged(new BulkInsertTvShowsRapport { CreatedTvShows = 2, CreatedSeasons = 3, CreatedEpisodes = 4 }),
-            PlexMediaType.MusicArtist => dispatcher.TrackLibraryMediaChanged(new CrudMusicReport { CreatedArtists = 2, CreatedAlbums = 3, CreatedTracks = 4 }),
-            PlexMediaType.PhotoAlbum => dispatcher.TrackLibraryMediaChanged(new CrudPhotosReport { CreatedPhotoAlbums = 2, CreatedPhotos = 3, DeletedPhotos = 4 }),
-            _ => dispatcher.TrackLibraryMediaChanged(new CrudOtherVideosReport { CreatedOtherVideos = 2, UpdatedOtherVideos = 3, DeletedOtherVideos = 4 }),
+            PlexMediaType.Movie => dispatcher.TrackLibraryMediaChanged(
+                new CrudMoviesReport
+                {
+                    CreatedMovies = 2,
+                    UpdatedMovies = 3,
+                    DeletedMovies = 4,
+                }
+            ),
+            PlexMediaType.TvShow => dispatcher.TrackLibraryMediaChanged(
+                new BulkInsertTvShowsRapport
+                {
+                    CreatedTvShows = 2,
+                    CreatedSeasons = 3,
+                    CreatedEpisodes = 4,
+                }
+            ),
+            PlexMediaType.MusicArtist => dispatcher.TrackLibraryMediaChanged(
+                new CrudMusicReport
+                {
+                    CreatedArtists = 2,
+                    CreatedAlbums = 3,
+                    CreatedTracks = 4,
+                }
+            ),
+            PlexMediaType.PhotoAlbum => dispatcher.TrackLibraryMediaChanged(
+                new CrudPhotosReport
+                {
+                    CreatedPhotoAlbums = 2,
+                    CreatedPhotos = 3,
+                    DeletedPhotos = 4,
+                }
+            ),
+            _ => dispatcher.TrackLibraryMediaChanged(
+                new CrudOtherVideosReport
+                {
+                    CreatedOtherVideos = 2,
+                    UpdatedOtherVideos = 3,
+                    DeletedOtherVideos = 4,
+                }
+            ),
         };
         var request = await receiver.Requests.Reader.ReadAsync(deadline.Token);
 
@@ -242,7 +433,8 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         using var envelope = JsonDocument.Parse(request.Body);
         envelope.RootElement.GetProperty("eventType").GetString().ShouldBe("library_media.changed");
         var data = envelope.RootElement.GetProperty("data");
-        data.Deserialize<Dictionary<string, int>>().ShouldBe(JsonSerializer.Deserialize<Dictionary<string, int>>(expectedJson));
+        data.Deserialize<Dictionary<string, int>>()
+            .ShouldBe(JsonSerializer.Deserialize<Dictionary<string, int>>(expectedJson));
     }
 
     [Test]
@@ -342,8 +534,19 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         var clock = new DispatchClock();
         using var receiver = new Receiver();
         using var dispatcher = CreateDispatcher(clock, receiver);
-        var item = new LibraryProgressItem { MediaType = PlexMediaType.Movie, Received = 1, Total = 5, TimeRemaining = TimeSpan.Zero };
-        var first = new LibraryProgress { PlexLibraryId = libraryId, PlexLibraryType = PlexMediaType.Movie, Items = [item] };
+        var item = new LibraryProgressItem
+        {
+            MediaType = PlexMediaType.Movie,
+            Received = 1,
+            Total = 5,
+            TimeRemaining = TimeSpan.Zero,
+        };
+        var first = new LibraryProgress
+        {
+            PlexLibraryId = libraryId,
+            PlexLibraryType = PlexMediaType.Movie,
+            Items = [item],
+        };
         var second = first with { Items = [item with { Received = 2 }] };
 
         (await dispatcher.TrackLibrarySyncUpdateAsync(first)).ShouldBeTrue();

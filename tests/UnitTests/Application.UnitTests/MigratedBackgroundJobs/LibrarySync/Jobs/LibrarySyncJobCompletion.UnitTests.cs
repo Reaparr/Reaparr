@@ -85,9 +85,20 @@ public class LibrarySyncJobCompletionUnitTests : BaseUnitTest<LibrarySyncJob>
         await Mock.Create<LibrarySyncJobListener>().JobWasExecuted(context.Object, null, CancellationToken);
 
         // Assert
-        notifications.Verify(x => x.TrackLibrarySyncStartedAsync(current.Id), expectedStatus is LibrarySyncJobStatus.Cancelled or LibrarySyncJobStatus.Queued ? Times.Never() : Times.Once());
-        notifications.Verify(x => x.TrackLibrarySyncCompletedAsync(current.Id), expectedStatus == LibrarySyncJobStatus.Completed ? Times.Once() : Times.Never());
-        notifications.Verify(x => x.TrackLibrarySyncFailedAsync(current.Id), expectedStatus == LibrarySyncJobStatus.Failed ? Times.Once() : Times.Never());
+        notifications.Verify(
+            x => x.TrackLibrarySyncStartedAsync(current.Id),
+            expectedStatus is LibrarySyncJobStatus.Cancelled or LibrarySyncJobStatus.Queued
+                ? Times.Never()
+                : Times.Once()
+        );
+        notifications.Verify(
+            x => x.TrackLibrarySyncCompletedAsync(current.Id),
+            expectedStatus == LibrarySyncJobStatus.Completed ? Times.Once() : Times.Never()
+        );
+        notifications.Verify(
+            x => x.TrackLibrarySyncFailedAsync(current.Id),
+            expectedStatus == LibrarySyncJobStatus.Failed ? Times.Once() : Times.Never()
+        );
         notifications.VerifyNoOtherCalls();
         Mock.Mock<ITelemetry>()
             .Verify(
