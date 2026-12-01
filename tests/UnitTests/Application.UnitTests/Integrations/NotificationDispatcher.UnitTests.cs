@@ -904,7 +904,7 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
             .Setup(x => x.CreateClient(HttpClientModule.NotificationClientName))
             .Returns(() => new HttpClient(receiver, disposeHandler: false));
         return new NotificationDispatcher(
-            Mock.Container.Resolve<Serilog.ILogger>(),
+            Mock.Container.Resolve<ILogger>(),
             Mock.Container.Resolve<IReaparrDbContextFactory>(),
             clock,
             factory.Object,
@@ -957,8 +957,6 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         public override long GetTimestamp() => Interlocked.Read(ref _timestamp);
 
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-
-        public void Advance(TimeSpan amount) => Interlocked.Add(ref _timestamp, amount.Ticks);
 
         public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
 
