@@ -64,23 +64,34 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
 
         // Retrieve the media for this library
         var startTime = DateTime.UtcNow; // Start time for estimation
-        for (var index = 0; index < totalSize; index += batchSize)
+        var ratingKeys = new HashSet<int>();
+        for (var index = 0; index < totalSize; )
         {
-            var mediaPageResult = await client.GetMetadataForLibraryAsync(
-                libraryKey,
-                mediaType,
-                index,
-                Math.Min(batchSize, totalSize - index),
-                ct
-            );
+            var pageSize = Math.Min(batchSize, totalSize - index);
+            var mediaPageResult = await client.GetMetadataForLibraryAsync(libraryKey, mediaType, index, pageSize, ct);
             if (mediaPageResult.IsCancelledOrFailed)
                 return mediaPageResult.ToResult().LogIfFailed();
 
             var mediaPage = mediaPageResult.Value;
             if (mediaPage.Total.HasValue)
                 totalSize = mediaPage.Total.Value;
-            mediaList.AddRange(mediaPage.Items);
-            await SendProgress(plexLibrary.Id, mediaType, startTime, mediaList.Count, totalSize);
+            if (mediaPage.Items.Count != Math.Min(pageSize, totalSize - index))
+                return Result
+                    .Fail<List<LibraryMediaItemDTO>>("Plex returned an incomplete library media page")
+                    .LogError();
+
+            foreach (var item in mediaPage.Items)
+            {
+                if (!ratingKeys.Add(item.RatingKey))
+                    return Result
+                        .Fail<List<LibraryMediaItemDTO>>("Plex returned overlapping library media pages")
+                        .LogError();
+
+                mediaList.Add(item);
+            }
+
+            index = mediaList.Count;
+            await SendProgress(plexLibrary.Id, mediaType, startTime, index, totalSize);
 
             if (ct.IsCancellationRequested)
             {
