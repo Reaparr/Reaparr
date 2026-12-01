@@ -385,6 +385,19 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
                 .GroupBy(x => x.PlexServerId)
                 .ToDictionary(group => group.Key, group => group.ToList()),
         };
+        var discoveredIds = new List<int>();
+        var notifications = Mock.Mock<INotificationIntegration>();
+        notifications.Setup(x => x.TrackPlexLibraryDiscoveredAsync(It.IsAny<int>()))
+            .ReturnsAsync((int id) =>
+            {
+                IDbContext.PlexLibraries.Any(x => x.Id == id).ShouldBeTrue();
+                IDbContext.PlexAccountLibraries.Any(x => x.PlexLibraryId == id).ShouldBeFalse();
+                discoveredIds.Add(id);
+                return true;
+            })
+            .Verifiable(Times.Exactly(serverCount * libraryCount));
+
+        // Act
         var result = await Sut.ExecuteAsync(request, CancellationToken);
 
         // Assert
@@ -416,6 +429,8 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         }
 
         var expectedLibraryIds = plexLibrariesDb.Select(x => x.Id).OrderBy(x => x).ToList();
+        notifications.Verify();
+        discoveredIds.Order().ShouldBe(expectedLibraryIds);
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x =>
@@ -463,6 +478,9 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         };
 
         Mock.SetupCommand(It.IsAny<ScheduleAffectedLibraryComparisonJobsCommand>).ReturnsAsync(Result.Ok());
+        var notifications = Mock.Mock<INotificationIntegration>();
+        notifications.Setup(x => x.TrackPlexLibraryDiscoveredAsync(It.IsAny<int>()))
+            .ReturnsAsync(true).Verifiable(Times.Exactly(libraryCount));
 
         // Act
         var result = await Sut.ExecuteAsync(request, CancellationToken);
@@ -482,6 +500,7 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         historyEvents.Select(x => x.PlexLibraryNameSnapshot).ShouldBe(plexLibraries.Select(x => x.Name));
         historyEvents.Select(x => x.RefreshRunId).Distinct().Count().ShouldBe(1);
         historyEvents.Select(x => x.CreatedAt).ShouldAllBe(x => x > DateTime.MinValue);
+        notifications.Verify();
     }
 
     [Test]
@@ -551,22 +570,25 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
     }
 
     [Test]
-    public async Task ShouldReportGrantedOnly_WhenExistingLibraryAccessIsRestored()
+    public async Task ShouldGrantAccessWithoutDiscovery_WhenAnotherAccountCanAlreadyAccessTheLibrary()
     {
         // Arrange
         await SetupDatabase(35, config =>
         {
             config.PlexServerCount = 1;
             config.PlexMovieLibraryCount = 1;
-            config.PlexAccountCount = 1;
+            config.PlexAccountCount = 2;
         });
 
         var dbContext = IDbContext;
-        var plexAccount = await dbContext.PlexAccounts.FirstAsync(CancellationToken);
+        var accounts = await dbContext.PlexAccounts.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var plexAccount = accounts[1];
         var plexLibrary = await dbContext.PlexLibraries.AsTracking().SingleAsync(CancellationToken);
         await dbContext
             .PlexAccountLibraries.Where(x => x.PlexAccountId == plexAccount.Id && x.PlexLibraryId == plexLibrary.Id)
             .ExecuteDeleteAsync(CancellationToken);
+        (await dbContext.PlexAccountLibraries.Select(x => x.PlexAccountId).ToListAsync(CancellationToken))
+            .ShouldBe([accounts[0].Id]);
 
         var request = new AddOrUpdatePlexLibrariesCommand
         {
@@ -588,11 +610,11 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         rapport.GetRevoked.Count.ShouldBe(0);
         rapport.GetGranted.Single().PlexLibraryId.ShouldBe(plexLibrary.Id);
 
-        var accountLibraryAccess = await dbContext
-            .PlexAccountLibraries.Where(x => x.PlexAccountId == plexAccount.Id)
-            .ToListAsync(CancellationToken);
-        accountLibraryAccess.Count.ShouldBe(1);
-        accountLibraryAccess.Single().PlexLibraryId.ShouldBe(plexLibrary.Id);
+        var accountLibraryAccess = await dbContext.PlexAccountLibraries.OrderBy(x => x.PlexAccountId)
+            .Select(x => new { x.PlexAccountId, x.PlexLibraryId }).ToListAsync(CancellationToken);
+        accountLibraryAccess.ShouldBe(accounts.Select(x => new { PlexAccountId = x.Id, PlexLibraryId = plexLibrary.Id }));
+        Mock.Mock<INotificationIntegration>()
+            .Verify(x => x.TrackPlexLibraryDiscoveredAsync(It.IsAny<int>()), Times.Never());
 
         Mock.Mock<ICommandExecutor>()
             .Verify(
@@ -1157,6 +1179,9 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<ICommand<Result>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Ok());
+        var notifications = Mock.Mock<INotificationIntegration>();
+        notifications.Setup(x => x.TrackPlexLibraryDiscoveredAsync(It.Is<int>(id => id == duplicateLibrary.Id && id > 0)))
+            .ReturnsAsync(true).Verifiable(Times.Once());
 
         // Act
         var result = await Sut.ExecuteAsync(request, CancellationToken);
@@ -1170,6 +1195,7 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         var plexAccountLibrariesDb = await dbContext.PlexAccountLibraries.ToListAsync(CancellationToken);
         plexAccountLibrariesDb.Count.ShouldBe(1);
         result.Value.Single().GetGranted.Count.ShouldBe(1);
+        notifications.Verify();
     }
 
     [Test]
