@@ -349,86 +349,41 @@ public static partial class DbContextExtensions
     /// <param name="dbContext"> The <see cref="IReaparrDbContext"/> to extend from. </param>
     /// <param name="key"> The <see cref="DownloadTaskKey"/> of the download task to update. </param>
     /// <param name="status"> The <see cref="DownloadStatus"/> to set. </param>
-    public static async Task SetDownloadStatus(
+    /// <param name="expectedStatus">If supplied, the row must still have this status for the update to win.</param>
+    /// <returns>The number of rows updated.</returns>
+    public static Task<int> SetDownloadStatus(
         this IReaparrDbContext dbContext,
         DownloadTaskKey key,
-        DownloadStatus status
+        DownloadStatus status,
+        DownloadStatus? expectedStatus = null
     )
     {
-        switch (key.Type)
+        return key.Type switch
         {
-            case DownloadTaskType.Movie:
-                await dbContext
-                    .DownloadTaskMovie.Where(x => x.Id == key.Id)
-                    .ExecuteUpdateAsync(p => p.SetProperty(x => x.DownloadStatus, status), CancellationToken.None);
-                break;
-            case DownloadTaskType.MovieData:
-                await dbContext
-                    .DownloadTaskMovieFile.Where(x => x.Id == key.Id)
-                    .ExecuteUpdateAsync(p => p.SetProperty(x => x.DownloadStatus, status), CancellationToken.None);
-                break;
-            case DownloadTaskType.TvShow:
-                await dbContext
-                    .DownloadTaskTvShow.Where(x => x.Id == key.Id)
-                    .ExecuteUpdateAsync(p => p.SetProperty(x => x.DownloadStatus, status), CancellationToken.None);
-                break;
-            case DownloadTaskType.Season:
-                await dbContext
-                    .DownloadTaskTvShowSeason.Where(x => x.Id == key.Id)
-                    .ExecuteUpdateAsync(p => p.SetProperty(x => x.DownloadStatus, status), CancellationToken.None);
-                break;
-            case DownloadTaskType.Episode:
-                await dbContext
-                    .DownloadTaskTvShowEpisode.Where(x => x.Id == key.Id)
-                    .ExecuteUpdateAsync(p => p.SetProperty(x => x.DownloadStatus, status), CancellationToken.None);
-                break;
-            case DownloadTaskType.EpisodeData:
-                await dbContext
-                    .DownloadTaskTvShowEpisodeFile.Where(x => x.Id == key.Id)
-                    .ExecuteUpdateAsync(p => p.SetProperty(x => x.DownloadStatus, status), CancellationToken.None);
-                break;
-            case DownloadTaskType.PhotoFolder:
-                await dbContext
-                    .DownloadTaskPhotoFolders.Where(x => x.Id == key.Id)
-                    .ExecuteUpdateAsync(p => p.SetProperty(x => x.DownloadStatus, status), CancellationToken.None);
-                break;
-            case DownloadTaskType.PhotoImage:
-                await dbContext
-                    .DownloadTaskPhotoImageFiles.Where(x => x.Id == key.Id)
-                    .ExecuteUpdateAsync(p => p.SetProperty(x => x.DownloadStatus, status), CancellationToken.None);
-                break;
-            case DownloadTaskType.MusicArtist:
-                await dbContext
-                    .DownloadTaskMusicArtists.Where(x => x.Id == key.Id)
-                    .ExecuteUpdateAsync(p => p.SetProperty(x => x.DownloadStatus, status), CancellationToken.None);
-                break;
-            case DownloadTaskType.MusicAlbum:
-                await dbContext
-                    .DownloadTaskMusicAlbums.Where(x => x.Id == key.Id)
-                    .ExecuteUpdateAsync(p => p.SetProperty(x => x.DownloadStatus, status), CancellationToken.None);
-                break;
-            case DownloadTaskType.MusicTrack:
-                await dbContext
-                    .DownloadTaskMusicTracks.Where(x => x.Id == key.Id)
-                    .ExecuteUpdateAsync(p => p.SetProperty(x => x.DownloadStatus, status), CancellationToken.None);
-                break;
-            case DownloadTaskType.MusicTrackData:
-                await dbContext
-                    .DownloadTaskMusicTrackFiles.Where(x => x.Id == key.Id)
-                    .ExecuteUpdateAsync(p => p.SetProperty(x => x.DownloadStatus, status), CancellationToken.None);
-                break;
-            case DownloadTaskType.OtherVideo:
-                await dbContext
-                    .DownloadTaskOtherVideos.Where(x => x.Id == key.Id)
-                    .ExecuteUpdateAsync(p => p.SetProperty(x => x.DownloadStatus, status), CancellationToken.None);
-                break;
-            case DownloadTaskType.OtherVideoData:
-                await dbContext
-                    .DownloadTaskOtherVideoFiles.Where(x => x.Id == key.Id)
-                    .ExecuteUpdateAsync(p => p.SetProperty(x => x.DownloadStatus, status), CancellationToken.None);
-                break;
-            default:
-                throw new ArgumentOutOfRangeException($"{key.Type} is not supported in {nameof(SetDownloadStatus)}");
+            DownloadTaskType.Movie => UpdateStatusAsync(dbContext.DownloadTaskMovie),
+            DownloadTaskType.MovieData => UpdateStatusAsync(dbContext.DownloadTaskMovieFile),
+            DownloadTaskType.TvShow => UpdateStatusAsync(dbContext.DownloadTaskTvShow),
+            DownloadTaskType.Season => UpdateStatusAsync(dbContext.DownloadTaskTvShowSeason),
+            DownloadTaskType.Episode => UpdateStatusAsync(dbContext.DownloadTaskTvShowEpisode),
+            DownloadTaskType.EpisodeData => UpdateStatusAsync(dbContext.DownloadTaskTvShowEpisodeFile),
+            DownloadTaskType.PhotoFolder => UpdateStatusAsync(dbContext.DownloadTaskPhotoFolders),
+            DownloadTaskType.PhotoImage => UpdateStatusAsync(dbContext.DownloadTaskPhotoImageFiles),
+            DownloadTaskType.MusicArtist => UpdateStatusAsync(dbContext.DownloadTaskMusicArtists),
+            DownloadTaskType.MusicAlbum => UpdateStatusAsync(dbContext.DownloadTaskMusicAlbums),
+            DownloadTaskType.MusicTrack => UpdateStatusAsync(dbContext.DownloadTaskMusicTracks),
+            DownloadTaskType.MusicTrackData => UpdateStatusAsync(dbContext.DownloadTaskMusicTrackFiles),
+            DownloadTaskType.OtherVideo => UpdateStatusAsync(dbContext.DownloadTaskOtherVideos),
+            DownloadTaskType.OtherVideoData => UpdateStatusAsync(dbContext.DownloadTaskOtherVideoFiles),
+            _ => throw new ArgumentOutOfRangeException(nameof(key), key, "Unsupported download task type."),
+        };
+
+        Task<int> UpdateStatusAsync<T>(DbSet<T> tasks) where T : DownloadTaskBase
+        {
+            var query = tasks.Where(x => x.Id == key.Id);
+            if (expectedStatus is { } expected)
+                query = query.Where(x => x.DownloadStatus == expected);
+
+            return query.ExecuteUpdateAsync(p => p.SetProperty(x => x.DownloadStatus, status), CancellationToken.None);
         }
     }
 
