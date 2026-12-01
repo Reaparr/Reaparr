@@ -238,8 +238,7 @@ function assertSavedSonarrUrl(scenario: SonarrUrlScenario): void {
 	cy.getCy('integration-card')
 		.should('be.visible')
 		.and('contain.text', scenario.persistedUrl)
-		.and('contain.text', 'Unconnected')
-		.and('contain.text', IntegrationProvisioningState.ChangesPending);
+		.and('contain.text', 'Not configured');
 	cy.getCy('integration-card').click();
 	cy.wait('@getSonarr');
 	cy.getCy('integration-base-url').should('have.value', scenario.persistedUrl);

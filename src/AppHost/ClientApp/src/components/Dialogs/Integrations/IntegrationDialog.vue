@@ -277,6 +277,7 @@ const folderPathStore = useFolderPathStore();
 const notificationStore = useNotificationIntegrationsStore();
 const downloadFolders = computed(() => folderPathStore.folderPaths.filter((folderPath) => folderPath.folderType === FolderType.DownloadFolder));
 const integrationLogo = computed(() => integrationChoices.find(({ type }) => type === (get(notificationTransport) ?? store.draft.type))?.icon ?? '');
+const setupLabel = computed(() => store.shouldSaveBeforeSetup ? $t('help.settings.integrations.save-and-setup') : 'Setup');
 const deleteText = computed(() => get(notificationTransport)
 	? $t('help.settings.integrations.notifications.delete-text')
 	: $t('confirmation.delete-integration.text'));

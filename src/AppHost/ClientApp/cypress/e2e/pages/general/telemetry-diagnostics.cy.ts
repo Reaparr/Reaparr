@@ -479,7 +479,7 @@ describe('Telemetry diagnostics', () => {
 			apiHost: 'https://posthog.isolated.test',
 			projectToken: 'phc_cypress',
 			distinctId: 'c8b4b3fa-a606-477a-9079-79833ea61558',
-		releaseVersion: '0.41.0-dev.1',
+			releaseVersion: '0.41.0-dev.1',
 			buildDate: '2026-11-29T12:34:56Z',
 			releaseChannel: 'dev',
 			runtimeEnvironment: 'Production',
