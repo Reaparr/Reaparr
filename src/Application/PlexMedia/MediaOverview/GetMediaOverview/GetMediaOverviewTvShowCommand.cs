@@ -16,6 +16,12 @@ public sealed class GetMediaOverviewTvShowCommandValidator : AbstractValidator<G
         RuleFor(x => x.Filter.Parameters.PageSize)
             .InclusiveBetween(1, MediaQueryFilter.MaximumPageSize)
             .When(x => x.Filter.Parameters.PageSize.HasValue);
+        RuleFor(x => x.Filter.Parameters.Page)
+            .Must(
+                (x, page) =>
+                    MediaOverviewSnapshotQueryExtensions.IsPageOffsetRepresentable(page, x.Filter.Parameters.PageSize)
+            )
+            .WithMessage("The requested page offset is too large.");
     }
 }
 

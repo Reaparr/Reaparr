@@ -47,6 +47,30 @@ public class GetAllMediaByTypeEndpointUnitTests
     }
 
     [Test]
+    [Arguments(21_474_838, null)]
+    [Arguments(42_949_674, 100)]
+    public async Task ShouldRejectOverflowingPageOffsetWithoutDispatch(int page, int? size)
+    {
+        // Arrange
+        var request = new GetAllMediaByTypeRequest
+        {
+            MediaType = PlexMediaType.Movie,
+            Page = page,
+            PageSize = size,
+        };
+
+        // Act
+        var result = await TestEndpointHandleAsync(request);
+
+        // Assert
+        result.IsValid.ShouldBeFalse();
+        result.ValidationResult.ShouldNotBeNull().Errors.Select(x => x.PropertyName).ShouldBe([nameof(request.Page)]);
+        result.Response.ShouldBeNull();
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<GetMediaOverviewCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Test]
     public async Task ShouldDispatchPhotoAlbumRootUnchanged_WhenRequestingRootOverview()
     {
         // Arrange
