@@ -84,6 +84,16 @@ public class AddOrUpdatePlexServerCommandUnitTests : BaseUnitTest<AddOrUpdatePle
         // Arrange
         var seed = await SetupDatabase(45832543, config => config.PlexServerCount = 0);
         var expectedPlexServers = FakeData.GetPlexServer(seed).Generate(5);
+        var observed = new List<(int Id, string Name)>();
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackPlexServerDiscovered(It.IsAny<int>(), It.IsAny<string>()))
+            .Callback<int, string>((id, name) =>
+            {
+                IDbContext.PlexServers.Single(x => x.Id == id).Name.ShouldBe(name);
+                observed.Add((id, name));
+            })
+            .Returns(true)
+            .Verifiable(Times.Exactly(5));
 
         // Act
         var request = new AddOrUpdatePlexServersCommand(expectedPlexServers);
@@ -91,6 +101,10 @@ public class AddOrUpdatePlexServerCommandUnitTests : BaseUnitTest<AddOrUpdatePle
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.Value.Created.ShouldBe(expectedPlexServers.Select(x => x.Id));
+        observed.ShouldBe(expectedPlexServers.Select(x => (x.Id, x.Name)));
+        Mock.Mock<INotificationIntegration>().Verify();
         var plexServersDbs = IDbContext.PlexServers.Include(x => x.PlexServerConnections).ToList();
         plexServersDbs.Count.ShouldBe(5);
 
@@ -208,6 +222,8 @@ public class AddOrUpdatePlexServerCommandUnitTests : BaseUnitTest<AddOrUpdatePle
         // Assert
         addResult.IsSuccess.ShouldBeTrue();
         updateResult.IsSuccess.ShouldBeTrue();
+        Mock.Mock<INotificationIntegration>()
+            .Verify(x => x.TrackPlexServerDiscovered(It.IsAny<int>(), It.IsAny<string>()), Times.Never());
         var plexServersDbs = IDbContext.PlexServers.Include(x => x.PlexServerConnections).ToList();
         plexServersDbs.Count.ShouldBe(5);
 
