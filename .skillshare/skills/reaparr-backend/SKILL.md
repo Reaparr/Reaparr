@@ -136,11 +136,12 @@ Prefer Reaparr-specific skills over generic skills when both apply.
 ### Cohesive APIs and minimal inputs
 
 - Keep interfaces and implementations organized by domain responsibility. When a single service intentionally spans categories, use matching category-specific partial interface and implementation files; keep shared lifecycle and infrastructure separate. File organization alone does not justify new services, dependencies, or forwarding layers.
-- Give each internal operation its own minimal input contract. Prefer native scalar arguments actually consumed by that operation over shared records, entities, or DTOs carrying unused fields. Keep native identifiers, timestamps, numeric types, nullable values, and enums rather than stringifying them. Use named scalar tuples for necessary structured collections instead of parallel arrays or serialized JSON arguments.
+- Adapt consumer signatures to the facts the owning operation already produces. When an existing typed report is the agreed payload, pass that report directly; use typed overloads for different report types rather than extracting scalar arguments and rebuilding it. Use scalars when only those values are needed. Preserve native types and existing project boundaries.
 - Derive fixed values inside the owning implementation. Callers should not supply an operation's predetermined status, event type, severity, reason, or redundant identity fields. Distinct names are justified only when they identify distinct required entities, not as aliases for the same value.
-- Keep calling sites focused on their business operation. The consuming implementation owns enrichment needed solely for its output, including retrieving missing display names from an owning ID. Reuse values already available when they are necessary event-time snapshots, especially before deletion or in nonblocking callbacks. Avoid redundant reads and preserve occurrence-specific facts that cannot be reconstructed later.
-- Await required enrichment before capturing or queueing an event; never block callback threads or introduce detached database tasks to hide asynchronous work. Keep external delivery separate from tracking admission and preserve best-effort failure isolation.
+- Keep integrations at the existing business boundary: a direct handoff of the available result, not a redesign of the producer. Enrichment queries, extra report fields, parallel counters, snapshots, and changes to reconciliation, scheduling, or optimization require an explicit business requirement; a richer notification alone is not one. If a desired fact is unavailable, agree on a smaller contract rather than inventing or reconstructing it.
+- Separate admission from delivery. Queue-only admission stays synchronous; use async only for actual awaited work. When enrichment is explicitly required, keep it in the consumer and await it before queueing. Preserve failure isolation without adding detached tasks or blocking callbacks.
 - After changing a signature, migrate every caller and affected test, then remove obsolete input records, projections, and compatibility overloads. Preserve external payload contracts unless a contract change was explicitly agreed. Necessary internal state and transport types are not prohibited by the preference for minimal caller-facing inputs.
+- Preserve the owning report's semantics and counts, including zeros and physical rebuild counts. Forward a report unchanged only when its fields are approved for that external contract; do not change the report to manufacture notification semantics. Publication conditions come from the agreed contract, not assumptions about event names: “every successful sync” includes forced and unchanged runs, while failed or cancelled operations provide no successful report.
 
 ### Comments
 
@@ -197,6 +198,7 @@ Prefer Reaparr-specific skills over generic skills when both apply.
 - Rely on Reaparr's configured no-tracking default for read queries; do not add `.AsNoTracking()` explicitly.
 - Keep query behavior deterministic and testable.
 - Use normal database-operation semantics by default. Add an explicit transaction only when a specified business invariant requires several writes to succeed or fail together; scope it to those writes. Multiple writes alone do not establish an atomicity requirement.
+- Use the primary key to identify a row. Add write predicates only for state that a concurrent change would invalidate; prefer a reliable revision marker over comparing an entire result snapshot.
 - Introduce retries only for a demonstrated transient failure with defined replay semantics. Do not add snapshots, ID resets, collection clearing, or tracker clearing merely to make an otherwise single-pass operation replayable.
 
 ### EF Core migrations
@@ -224,6 +226,7 @@ Prefer Reaparr-specific skills over generic skills when both apply.
 - Use Serilog `ILogger` according to existing conventions.
 - For command handlers and services, prefer assigning contextual loggers with `log.ForContext<T>()` when that is the local pattern.
 - Every `_log` usage must include `.Here()` before the log-level call.
+- When consuming an unexpected failure at a best-effort boundary, record a diagnostic rather than swallowing it. If exception details may contain secrets or payloads, log only safe context; expected shutdown cancellation is not a failure.
 
 Good:
 
