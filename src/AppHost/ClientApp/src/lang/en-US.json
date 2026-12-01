@@ -1185,10 +1185,6 @@
                 "test-success": "Connection successful",
                 "test-failed": "Connection failed",
                 "test-url": "URL attempted: {url}",
-                "connection-status": {
-                    "connected": "Connected",
-                    "unconnected": "Unconnected"
-                },
                 "validation": {
                     "category-unique": "This category is already used by another {type} integration.",
                     "base-url-unique": "This base URL is already used by another {type} integration."

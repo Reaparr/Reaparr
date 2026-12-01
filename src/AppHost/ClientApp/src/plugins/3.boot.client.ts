@@ -71,7 +71,6 @@ function createUnauthorizedSessionHandler(backendUrl: URL, router: Router): (con
 	};
 }
 
-
 export function isConnectivityFailure(error: AxiosError): boolean {
 	if (error.response) return false;
 	if (error.request) return true;

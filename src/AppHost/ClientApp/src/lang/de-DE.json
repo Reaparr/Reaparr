@@ -1179,10 +1179,6 @@
                 "test-success": "Verbindung erfolgreich",
                 "test-failed": "Verbindung fehlgeschlagen",
                 "test-url": "Versuchte URL: {url}",
-                "connection-status": {
-                    "connected": "Verbunden",
-                    "unconnected": "Nicht verbunden"
-                },
                 "validation": {
                     "category-unique": "Diese Kategorie wird bereits von einer anderen {type}-Integration verwendet.",
                     "base-url-unique": "Diese Basis-URL wird bereits von einer anderen {type}-Integration verwendet."
