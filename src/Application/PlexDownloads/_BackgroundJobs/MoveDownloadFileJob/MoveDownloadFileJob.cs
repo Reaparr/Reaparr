@@ -179,7 +179,11 @@ public class MoveDownloadFileJob : IJob
             if (downloadTask.DownloadStatus is DownloadStatus.MoveFinished)
             {
                 var output = moveResult.Value;
-                await _downloadTaskUpdateDispatcher.OnFileMovedAsync(downloadTaskKey, output.FilePath, output.FinalBytes);
+                await _downloadTaskUpdateDispatcher.OnFileMovedAsync(
+                    downloadTaskKey,
+                    output.FilePath,
+                    output.FinalBytes
+                );
 
                 // Clean up the Download task folders
                 var cleanupResult = await _commandExecutor.Send(

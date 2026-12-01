@@ -2,13 +2,7 @@ namespace Reaparr.Application;
 
 public sealed partial class NotificationDispatcher
 {
-    public Task<bool> TrackPlexAccountCredentialsRejectedAsync(int accountId) =>
-        TrackPlexAccountHealthAsync(NotificationEvent.PlexAccountCredentialsRejected, accountId);
-
-    public Task<bool> TrackPlexAccountCredentialsRestoredAsync(int accountId) =>
-        TrackPlexAccountHealthAsync(NotificationEvent.PlexAccountCredentialsRestored, accountId);
-
-    private async Task<bool> TrackPlexAccountHealthAsync(NotificationEvent eventType, int accountId)
+    public async Task<bool> TrackPlexAccountCredentialsRejectedAsync(int accountId)
     {
         var result = await Result.Try(async Task<string?> () =>
         {
@@ -24,6 +18,9 @@ public sealed partial class NotificationDispatcher
             return false;
         }
         return result.Value is { } name
-            && TryPublish(eventType, new { AccountId = accountId, AccountDisplayName = name });
+            && TryPublish(
+                NotificationEvent.PlexAccountCredentialsRejected,
+                new { AccountId = accountId, AccountDisplayName = name }
+            );
     }
 }

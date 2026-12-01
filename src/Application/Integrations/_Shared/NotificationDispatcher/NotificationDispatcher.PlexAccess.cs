@@ -2,50 +2,8 @@ namespace Reaparr.Application;
 
 public sealed partial class NotificationDispatcher
 {
-    public async Task<bool> TrackPlexAccessServerGrantedAsync(int accountId, int plexServerId)
-    {
-        var item = await LoadAccountServerAsync(accountId, plexServerId);
-        return item is { } value
-            && TryPublish(
-                NotificationEvent.PlexAccessServerGranted,
-                new
-                {
-                    AccountId = value.AccountId,
-                    AccountDisplayName = value.AccountDisplayName,
-                    PlexServerId = value.PlexServerId,
-                    PlexServerDisplayName = value.PlexServerDisplayName,
-                }
-            );
-    }
-
-    public async Task<bool> TrackPlexAccessServerRevokedAsync(
-        int accountId,
-        int plexServerId,
-        IReadOnlyList<(int PlexLibraryId, string PlexLibraryDisplayName, string PlexLibraryType)> lostPlexLibraries
-    )
-    {
-        var item = await LoadAccountServerAsync(accountId, plexServerId);
-        return item is { } value
-            && TryPublish(
-                NotificationEvent.PlexAccessServerRevoked,
-                new
-                {
-                    AccountId = value.AccountId,
-                    AccountDisplayName = value.AccountDisplayName,
-                    PlexServerId = value.PlexServerId,
-                    PlexServerDisplayName = value.PlexServerDisplayName,
-                    Reason = "permission_change",
-                    LostPlexLibraries = lostPlexLibraries
-                        .Select(x => new
-                        {
-                            x.PlexLibraryId,
-                            x.PlexLibraryDisplayName,
-                            x.PlexLibraryType,
-                        })
-                        .ToArray(),
-                }
-            );
-    }
+    public bool TrackPlexServerAccessChanged(RefreshPlexServerAccessRapport report) =>
+        TryPublish(NotificationEvent.PlexAccessServerChanged, report);
 
     public Task<bool> TrackPlexAccessLibraryGrantedAsync(int accountId, int plexLibraryId) =>
         TrackLibraryAccessAsync(NotificationEvent.PlexAccessLibraryGranted, accountId, plexLibraryId);
@@ -106,43 +64,5 @@ public sealed partial class NotificationDispatcher
                 Reason = "permission_change",
             }
         );
-    }
-
-    private async Task<(
-        int AccountId,
-        string AccountDisplayName,
-        int PlexServerId,
-        string PlexServerDisplayName
-    )?> LoadAccountServerAsync(int accountId, int plexServerId)
-    {
-        var result = await Result.Try(
-            async Task<(
-                int AccountId,
-                string AccountDisplayName,
-                int PlexServerId,
-                string PlexServerDisplayName
-            )?> () =>
-            {
-                using var db = await _dbContextFactory.CreateAsync();
-                var account = await db.PlexAccounts.FindAsync([accountId], CancellationToken.None);
-                var server = await db
-                    .PlexServers.IgnoreIsEnabledFilter()
-                    .SingleOrDefaultAsync(x => x.Id == plexServerId, CancellationToken.None);
-                return account is null || server is null
-                    ? null
-                    : (
-                        AccountId: account.Id,
-                        AccountDisplayName: account.DisplayName,
-                        PlexServerId: server.Id,
-                        PlexServerDisplayName: server.Name
-                    );
-            }
-        );
-        if (result.IsFailed)
-        {
-            result.LogIfFailed();
-            return null;
-        }
-        return result.Value;
     }
 }

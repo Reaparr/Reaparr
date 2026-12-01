@@ -30,12 +30,6 @@ public enum NotificationEvent
     [JsonStringEnumMemberName("library_sync.failed")]
     LibrarySyncFailed,
 
-    [JsonStringEnumMemberName("plex_access.server_granted")]
-    PlexAccessServerGranted,
-
-    [JsonStringEnumMemberName("plex_access.server_revoked")]
-    PlexAccessServerRevoked,
-
     [JsonStringEnumMemberName("plex_access.library_granted")]
     PlexAccessLibraryGranted,
 
@@ -50,9 +44,6 @@ public enum NotificationEvent
 
     [JsonStringEnumMemberName("plex_account.credentials_rejected")]
     PlexAccountCredentialsRejected,
-
-    [JsonStringEnumMemberName("plex_account.credentials_restored")]
-    PlexAccountCredentialsRestored,
 
     [JsonStringEnumMemberName("library_media.changed")]
     LibraryMediaChanged,
@@ -110,6 +101,9 @@ public enum NotificationEvent
 
     [JsonStringEnumMemberName("notification.test")]
     Test,
+
+    [JsonStringEnumMemberName("plex_access.server_changed")]
+    PlexAccessServerChanged,
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]

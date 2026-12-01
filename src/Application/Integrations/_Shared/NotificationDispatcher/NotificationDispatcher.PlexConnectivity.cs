@@ -2,13 +2,13 @@ namespace Reaparr.Application;
 
 public sealed partial class NotificationDispatcher
 {
-    public Task<bool> TrackPlexConnectivityServerOfflineAsync(int plexServerId, DateTime lastSeenAt) =>
-        TrackPlexConnectivityAsync(plexServerId, lastSeenAt);
+    public Task<bool> TrackPlexConnectivityServerOfflineAsync(int plexServerId) =>
+        TrackPlexConnectivityAsync(NotificationEvent.PlexConnectivityServerOffline, plexServerId);
 
     public Task<bool> TrackPlexConnectivityServerOnlineAsync(int plexServerId) =>
-        TrackPlexConnectivityAsync(plexServerId, null);
+        TrackPlexConnectivityAsync(NotificationEvent.PlexConnectivityServerOnline, plexServerId);
 
-    private async Task<bool> TrackPlexConnectivityAsync(int plexServerId, DateTime? lastSeenAt)
+    private async Task<bool> TrackPlexConnectivityAsync(NotificationEvent eventType, int plexServerId)
     {
         var result = await Result.Try(async Task<string?> () =>
         {
@@ -25,19 +25,7 @@ public sealed partial class NotificationDispatcher
         }
         if (result.Value is not { } name)
             return false;
-        return lastSeenAt is { } time
-            ? TryPublish(
-                NotificationEvent.PlexConnectivityServerOffline,
-                new
-                {
-                    PlexServerId = plexServerId,
-                    PlexServerDisplayName = name,
-                    LastSeenAt = time,
-                }
-            )
-            : TryPublish(
-                NotificationEvent.PlexConnectivityServerOnline,
-                new { PlexServerId = plexServerId, PlexServerDisplayName = name }
-            );
+        
+        return TryPublish(eventType, new { PlexServerId = plexServerId, PlexServerDisplayName = name });
     }
 }

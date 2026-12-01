@@ -35,15 +35,20 @@ public sealed partial class NotificationDispatcher
         );
     }
 
-    public bool TrackLibraryMediaChanged(CrudMoviesReport report) => TryPublish(NotificationEvent.LibraryMediaChanged, report);
+    public bool TrackLibraryMediaChanged(CrudMoviesReport report) =>
+        TryPublish(NotificationEvent.LibraryMediaChanged, report);
 
-    public bool TrackLibraryMediaChanged(BulkInsertTvShowsRapport report) => TryPublish(NotificationEvent.LibraryMediaChanged, report);
+    public bool TrackLibraryMediaChanged(BulkInsertTvShowsRapport report) =>
+        TryPublish(NotificationEvent.LibraryMediaChanged, report);
 
-    public bool TrackLibraryMediaChanged(CrudMusicReport report) => TryPublish(NotificationEvent.LibraryMediaChanged, report);
+    public bool TrackLibraryMediaChanged(CrudMusicReport report) =>
+        TryPublish(NotificationEvent.LibraryMediaChanged, report);
 
-    public bool TrackLibraryMediaChanged(CrudPhotosReport report) => TryPublish(NotificationEvent.LibraryMediaChanged, report);
+    public bool TrackLibraryMediaChanged(CrudPhotosReport report) =>
+        TryPublish(NotificationEvent.LibraryMediaChanged, report);
 
-    public bool TrackLibraryMediaChanged(CrudOtherVideosReport report) => TryPublish(NotificationEvent.LibraryMediaChanged, report);
+    public bool TrackLibraryMediaChanged(CrudOtherVideosReport report) =>
+        TryPublish(NotificationEvent.LibraryMediaChanged, report);
 
     private async Task<bool> TrackLibrarySyncAsync(NotificationEvent eventType, int plexLibraryId)
     {

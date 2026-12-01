@@ -19,18 +19,21 @@ public class ServerOnlineStatusChangedHandler : IEventHandler<ServerOnlineStatus
     private readonly IReaparrDbContextFactory _dbContextFactory;
     private readonly IDownloadQueue _downloadQueue;
     private readonly ICommandExecutor _commandExecutor;
+    private readonly INotificationIntegration _notificationIntegration;
 
     public ServerOnlineStatusChangedHandler(
         ILogger log,
         IReaparrDbContextFactory dbContextFactory,
         IDownloadQueue downloadQueue,
-        ICommandExecutor commandExecutor
+        ICommandExecutor commandExecutor,
+        INotificationIntegration notificationIntegration
     )
     {
         _log = log.ForContext<ServerOnlineStatusChangedHandler>();
         _dbContextFactory = dbContextFactory;
         _downloadQueue = downloadQueue;
         _commandExecutor = commandExecutor;
+        _notificationIntegration = notificationIntegration;
     }
 
     public async Task HandleAsync(
@@ -40,6 +43,11 @@ public class ServerOnlineStatusChangedHandler : IEventHandler<ServerOnlineStatus
     {
         var rebuildResult = await _commandExecutor.Send(new QueueMediaOverviewRebuildCommand(), cancellationToken);
         rebuildResult.LogIfFailed();
+
+        if (notification.IsOnline)
+            await _notificationIntegration.TrackPlexConnectivityServerOnlineAsync(notification.PlexServerId);
+        else
+            await _notificationIntegration.TrackPlexConnectivityServerOfflineAsync(notification.PlexServerId);
 
         if (notification.IsOnline)
         {

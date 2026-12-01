@@ -36,7 +36,11 @@ public class AddOrUpdatePlexServersCommandHandler
     private readonly IReaparrDbContext _dbContext;
     private readonly INotificationIntegration _notifications;
 
-    public AddOrUpdatePlexServersCommandHandler(ILogger log, IReaparrDbContext dbContext, INotificationIntegration notifications)
+    public AddOrUpdatePlexServersCommandHandler(
+        ILogger log,
+        IReaparrDbContext dbContext,
+        INotificationIntegration notifications
+    )
     {
         _log = log.ForContext<AddOrUpdatePlexServersCommandHandler>();
         _dbContext = dbContext;
