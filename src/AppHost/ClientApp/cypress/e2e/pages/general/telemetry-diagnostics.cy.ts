@@ -254,8 +254,6 @@ describe('Telemetry diagnostics', () => {
 		cy.wait('@diagnostic').its('response.statusCode').should('eq', 200);
 		cy.getCy('telemetry-backend-status').should('contain.text', 'Diagnostic event was not accepted for sending');
 		cy.getCy('telemetry-frontend-status').should('contain.text', 'Diagnostic event accepted for sending');
-		cy.getCy('alert-dialog').should('be.visible');
-		cy.getCy('close-alert-dialog').click();
 		cy.getCy('alert-dialog').should('not.exist');
 		cy.getCy('telemetry-send-test-event').should('not.be.disabled').click();
 		cy.wait('@diagnostic').its('response.statusCode').should('eq', 200);

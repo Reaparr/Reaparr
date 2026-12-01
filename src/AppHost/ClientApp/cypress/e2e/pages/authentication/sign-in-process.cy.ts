@@ -160,12 +160,6 @@ describe('sign-in-process', () => {
 
 			cy.getCy('login-submit-button').click();
 			cy.wait('@loginLocked');
-			cy.getCy('alert-dialog').should('be.visible');
-			cy.getCy('api-error').should('have.length', 1)
-				.and('contain.text', 'POST — HTTP 403')
-				.and('contain.text', AuthenticationPaths.appUserLoginEndpoint())
-				.and('contain.text', 'Account locked');
-			cy.getCy('close-alert-dialog').click();
 			cy.getCy('alert-dialog').should('not.exist');
 
 			cy.url().should('eq', route('/login'));
@@ -223,9 +217,8 @@ describe('sign-in-process', () => {
 		cy.getCy('login-submit-button').should('not.exist');
 		cy.then(() => held.resolve(null));
 		cy.wait('@logout').its('response.statusCode').should('equal', 500);
-		cy.getCy('alert-dialog').should('be.visible').and('contain.text', 'Logout not confirmed');
+		cy.getCy('alert-dialog').should('not.exist');
 		cy.url().should('eq', route('/'));
-		cy.getCy('close-alert-dialog').click();
 		cy.reload();
 		cy.wait('@authenticatedLogoutStatus').its('response.statusCode').should('equal', 200);
 		cy.url().should('eq', route('/'));

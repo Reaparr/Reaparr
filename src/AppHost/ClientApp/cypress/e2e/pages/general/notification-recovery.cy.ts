@@ -88,8 +88,7 @@ describe('Notification action recovery', () => {
 
 		cy.getCy('notification-1').click();
 		cy.wait('@hide').its('response.statusCode').should('eq', 500);
-		cy.getCy('api-error').should('contain.text', 'HTTP 500');
-		cy.getCy('close-alert-dialog').click();
+		cy.getCy('alert-dialog').should('not.exist');
 		cy.getCy('notification-1').should('be.visible');
 		cy.getCy('notification-2').should('be.visible');
 		cy.getCy('notifications-button').filter(':visible').should('have.attr', 'aria-label', 'Notifications: 2');
@@ -112,8 +111,7 @@ describe('Notification action recovery', () => {
 
 		cy.getCy('clear-notifications').click();
 		cy.wait('@clear').its('response.statusCode').should('eq', 500);
-		cy.getCy('api-error').should('contain.text', 'HTTP 500');
-		cy.getCy('close-alert-dialog').click();
+		cy.getCy('alert-dialog').should('not.exist');
 		cy.get('.notification-drawer').should('be.visible');
 		cy.getCy('notification-1').should('be.visible');
 		cy.getCy('notification-2').should('be.visible');
@@ -143,8 +141,7 @@ describe('Notification action recovery', () => {
 
 		cy.hubPublish('notifications', 'FixtureReconnect', null);
 		cy.wait('@reconnectHistory').its('response.statusCode').should('eq', 500);
-		cy.getCy('alert-dialog').should('be.visible').and('contain.text', 'HTTP 500');
-		cy.getCy('close-alert-dialog').click();
+		cy.getCy('alert-dialog').should('not.exist');
 		cy.getCy('notification-1').should('be.visible');
 		cy.getCy('notification-2').should('be.visible');
 		cy.getCy('notification-3').should('not.exist');

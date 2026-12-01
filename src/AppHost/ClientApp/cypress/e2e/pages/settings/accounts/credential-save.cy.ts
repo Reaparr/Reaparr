@@ -72,10 +72,8 @@ describe('App credential save recovery', () => {
 			cy.getCy('app-username-input').should('have.value', 'ExistingUser22').clear().type('Invalid Username');
 			cy.getCy('save-credentials-button').should('not.be.disabled').click();
 			cy.wait('@saveCredentials').its('response.statusCode').should('equal', 400);
-			cy.getCy('alert-dialog').should('be.visible');
-			cy.getCy('api-error').should('contain.text', 'Username contains an invalid character');
+			cy.getCy('alert-dialog').should('not.exist');
 			cy.getCy('save-credentials-button').should('have.class', 'base-btn-negative');
-			cy.getCy('close-alert-dialog').click();
 			cy.getCy('app-username-input').should('have.value', 'Invalid Username');
 			cy.get('@getCredentials.all').should('have.length', 1);
 

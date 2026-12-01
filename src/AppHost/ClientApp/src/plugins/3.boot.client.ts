@@ -1,6 +1,6 @@
 import Log from 'consola';
 import Axios, { type AxiosError, type AxiosRequestConfig } from 'axios';
-import { useAlertStore, useAuthenticationStore, useGlobalStore, useLocalizationStore } from '@store';
+import { useAuthenticationStore, useGlobalStore, useLocalizationStore } from '@store';
 import { canSendDesktopMessage, sendDesktopMessage } from '@composables/desktop-message-hub';
 import { DesktopMessageType } from '@dto';
 import type IAppConfig from '@class/IAppConfig';
@@ -30,7 +30,7 @@ export default defineNuxtPlugin((nuxtApp) => {
 			baseUrl,
 		};
 		useLocalizationStore().setI18nObject(nuxtApp.$i18n as I18nObjectType);
-		setupAxios(appConfig, nuxtApp.$router as Router, (nuxtApp.$i18n as I18nObjectType).t);
+		setupAxios(appConfig, nuxtApp.$router as Router);
 		useGlobalStore()
 			.setupServices({ config: appConfig })
 			.subscribe(() => {
@@ -83,7 +83,7 @@ export function isConnectivityFailure(error: AxiosError): boolean {
 			return error.message === 'Network Error';
 	}
 }
-export function setupAxios(appConfig: IAppConfig, router: Router, t: (key: string) => string) {
+export function setupAxios(appConfig: IAppConfig, router: Router) {
 	const backendUrl = new URL(appConfig.baseUrl);
 	Axios.defaults.baseURL = appConfig.baseUrl;
 	Axios.defaults.withCredentials = true;
@@ -113,25 +113,6 @@ export function setupAxios(appConfig: IAppConfig, router: Router, t: (key: strin
 				await endUnauthorizedSession(error.config);
 			}
 
-			if (Axios.isAxiosError(error) && error.config && !Axios.isCancel(error) && !error.config.handleErrorsLocally && status >= 400 && status <= 599 && status !== 401) {
-				const url = backendApiUrl(error.config, backendUrl);
-				if (url) {
-					const data = error.response?.data;
-					const backendMessage = Array.isArray(data?.errors)
-						? data.errors.find((item: unknown) =>
-							typeof item === 'object' && item !== null
-							&& 'message' in item && typeof item.message === 'string')?.message
-						: undefined;
-					useAlertStore().showApiError({
-						method: (error.config.method ?? 'GET').toUpperCase(),
-						url: url.href,
-						statusCode: status,
-						code: error.code,
-						message: backendMessage || t('components.alert-dialog.request-failed'),
-					});
-				}
-			}
-			// Reject the promise to ensure the calling code can still handle the error
 			return Promise.reject(error);
 		},
 	);

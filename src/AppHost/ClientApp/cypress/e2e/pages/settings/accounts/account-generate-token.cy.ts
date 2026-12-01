@@ -76,8 +76,6 @@ describe('Add Plex account to Reaparr', () => {
 
 			cy.getCy('account-dialog-generate-token-button').click();
 			cy.wait('@generateTokenFailure').its('response.statusCode').should('eq', 500);
-			cy.getCy('alert-dialog').should('be.visible').and('contain.text', errorMessage);
-			cy.getCy('close-alert-dialog').click();
 			cy.getCy('alert-dialog').should('not.exist');
 			cy.getCy('generate-token-error').should('be.visible').and('contain.text', errorMessage);
 			cy.getCy('generate-token-dialog').should('be.visible');

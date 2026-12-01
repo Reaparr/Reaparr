@@ -27,8 +27,7 @@ describe('Two-factor verification retry feedback', () => {
 		cy.wait('@failedVerification').its('request.body').should('include', {
 			username: account.username, password: account.password, clientId: account.clientId, verificationCode: '111111',
 		});
-		cy.getCy('api-error').should('contain.text', 'HTTP 500');
-		cy.getCy('close-alert-dialog').click();
+		cy.getCy('alert-dialog').should('not.exist');
 		cy.getCy('2fa-code-verification-dialog').should('be.visible');
 		cy.getCy('2fa-code-verification-error').should('be.visible');
 		cy.getCy('2fa-code-verification-dialog').find('[data-test="single-input"]').each(($input) => {

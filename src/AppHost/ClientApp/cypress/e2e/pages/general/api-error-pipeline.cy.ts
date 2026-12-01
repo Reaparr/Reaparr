@@ -13,15 +13,12 @@ import { BackgroundJobsPaths } from '@api/generated/BackgroundJobs';
 import { IntegrationPaths } from '@api/generated/Integration';
 import { headers, route } from '@fixtures';
 import { generateFailedResultDTO, generateResultDTO } from '@mock';
-import { escapeRegExp } from 'lodash-es';
 import type { PlexLibraryDTO } from '@dto';
 
 const failedResult = (statusCode: number, message: string) => generateFailedResultDTO({
 	statusCode,
 	errors: [{ message, reasons: [], metadata: {} }],
 });
-
-const browser = Cypress.browser.name === 'firefox' ? 'Firefox' : 'Google Chrome';
 
 function installExpiryResponses(libraries: PlexLibraryDTO[], currentLibraryTitle: string): () => void {
 	let session: 'old' | 'new' = 'old';
@@ -58,7 +55,7 @@ describe('Global API error pipeline', () => {
 		cy.basePageSetup({ isLoggedIn: false, plexAccountCount: 0, plexServerCount: 0 });
 	});
 
-	it('Shows a startup failure on the login page and recovers after reloading', () => {
+	it('Keeps a startup failure from opening a popup and recovers after reloading', () => {
 		const message = 'Startup failed <script>alert("unsafe")</script>';
 		cy.intercept('GET', AuthenticationPaths.authenticationStatusEndpoint(), {
 			statusCode: 500,
@@ -73,25 +70,6 @@ describe('Global API error pipeline', () => {
 
 		cy.visit(route('/login?report-test=do-not-share'));
 		cy.wait('@startupFailure').its('response.statusCode').should('eq', 500);
-		cy.getCy('alert-dialog').should('be.visible').and('have.length', 1);
-		cy.getCy('api-error').should('have.length', 1).and('contain.text', 'GET — HTTP 500')
-			.and('contain.text', AuthenticationPaths.authenticationStatusEndpoint())
-			.and('contain.text', message);
-		cy.getCy('alert-dialog').find('script').should('not.exist');
-		cy.getCy('report-api-error').should(($link) => {
-			const issue = new URL($link.attr('href')!);
-			expect(issue.searchParams.get('template')).to.equal('BUG-REPORT.yml');
-			expect(issue.searchParams.get('version')).to.equal('v0.31.0');
-			expect(issue.searchParams.get('os')).to.equal('Linux');
-			expect(issue.searchParams.get('browsers')).to.equal(browser);
-			expect(issue.searchParams.get('reproduce-steps')).to.include('Page at report time: /login');
-			expect(issue.searchParams.get('logs')).to.include('Captured frontend request failures (not backend logs):')
-				.and.include(AuthenticationPaths.authenticationStatusEndpoint());
-			expect(issue.href).not.to.include('do-not-share');
-			expect(issue.searchParams.has('checks')).to.equal(false);
-			expect(issue.searchParams.has('screenshot')).to.equal(false);
-		});
-		cy.getCy('close-alert-dialog').click();
 		cy.getCy('alert-dialog').should('not.exist');
 
 		cy.interceptAuthenticationStatus(false);
@@ -100,7 +78,7 @@ describe('Global API error pipeline', () => {
 		cy.getCy('alert-dialog').should('not.exist');
 	});
 
-	it('Coalesces a startup burst, caps it at ten failures, and reports all retained failures', () => {
+	it('Keeps startup failure bursts from opening a popup and recovers after reloading', () => {
 		cy.basePageSetup({ isLoggedIn: true, plexAccountCount: 0, plexServerCount: 0 });
 
 		const failures = [
@@ -141,52 +119,6 @@ describe('Global API error pipeline', () => {
 		}
 		cy.wait('@overflowFailure').its('response.statusCode').should('eq', 500);
 		cy.url().should('eq', route('/setup'));
-		cy.getCy('alert-dialog').should('be.visible').and('have.length', 1);
-		cy.getCy('api-error').should('have.length', 10);
-		for (const failure of failures) {
-			cy.contains('[data-cy="api-error"]', new RegExp(`Startup failure: ${escapeRegExp(failure.path)}\\s*$`))
-				.should('contain.text', `GET — HTTP ${failure.status}`);
-		}
-		cy.getCy('api-errors-omitted').should('contain.text', 'Only the first 10 distinct failures are shown');
-		cy.getCy('alert-dialog').should('not.contain.text', 'Omitted integration failure');
-
-		cy.getCy('alert-dialog').find('[role="radio"]').should('not.exist');
-		cy.getCy('report-api-error').should('have.attr', 'target', '_blank')
-			.and('have.attr', 'rel', 'noopener noreferrer').should(($link) => {
-				const issue = new URL($link.attr('href')!);
-				expect(issue.origin + issue.pathname).to.equal('https://github.com/Reaparr/Reaparr/issues/new');
-				expect(issue.searchParams.get('template')).to.equal('BUG-REPORT.yml');
-				expect(issue.searchParams.get('title')).to.equal('[BUG] - Reaparr: Something went wrong');
-				expect(issue.searchParams.get('version')).to.equal('1.0.0');
-				expect(issue.searchParams.get('browsers')).to.equal(browser);
-				expect(issue.searchParams.has('os')).to.equal(false);
-				expect(issue.searchParams.get('description')).to.include('Deployment: docker');
-				expect(issue.searchParams.get('reproduce-steps')).to.include('Page at report time: /setup');
-				const logs = issue.searchParams.get('logs');
-				for (const failure of failures) {
-					expect(logs).to.include(`${failure.path}\nHTTP ${failure.status}`);
-				}
-				expect(logs).to.include('Only the first 10 distinct failures are shown')
-					.and.not.include('Omitted integration failure');
-			});
-		for (const viewport of [{ width: 1280, height: 720 }, { width: 320, height: 568 }]) {
-			cy.viewport(viewport.width, viewport.height);
-			cy.getCy('close-alert-dialog').should(($close) => {
-				const close = $close[0]!;
-				const footer = close.parentElement!;
-				const report = footer.querySelector<HTMLElement>('[data-cy="report-api-error"]')!;
-				const footerBounds = footer.getBoundingClientRect();
-				const closeBounds = close.getBoundingClientRect();
-				const reportBounds = report.getBoundingClientRect();
-
-				expect(closeBounds.left, 'Close aligns with the left footer edge').to.be.closeTo(footerBounds.left, 1);
-				expect(reportBounds.right, 'Report aligns with the right footer edge').to.be.closeTo(footerBounds.right, 1);
-				expect(closeBounds.bottom, 'Close stays within the viewport').to.be.at.most(viewport.height);
-				expect(reportBounds.bottom, 'Report stays within the viewport').to.be.at.most(viewport.height);
-			});
-		}
-		cy.viewport(390, 844);
-		cy.getCy('close-alert-dialog').should('be.visible').click();
 		cy.getCy('alert-dialog').should('not.exist');
 
 		cy.basePageSetup({ isLoggedIn: true, plexAccountCount: 0, plexServerCount: 0 });
@@ -257,7 +189,7 @@ describe('Global API error pipeline', () => {
 		});
 	});
 
-	it('Shows HTTP errors on submit, reopens repeats, preserves local validation, and recovers from connectivity loss', () => {
+	it('Keeps repeated HTTP errors nonblocking, preserves local validation, and recovers from connectivity loss', () => {
 		cy.visit(route('/login'));
 		cy.getCy('login-username-input').type('admin');
 		cy.getCy('login-password-input').type('password');
@@ -269,12 +201,6 @@ describe('Global API error pipeline', () => {
 			}).as('httpFailure');
 			cy.getCy('login-submit-button').click();
 			cy.wait('@httpFailure').its('response.statusCode').should('eq', status);
-			cy.getCy('alert-dialog').should('be.visible').and('have.length', 1);
-			cy.getCy('api-error').should('have.length', 1)
-				.and('contain.text', `POST — HTTP ${status}`)
-				.and('contain.text', `Login failure ${status}`);
-			cy.getCy('api-errors-omitted').should('not.exist');
-			cy.getCy('close-alert-dialog').click();
 			cy.getCy('alert-dialog').should('not.exist');
 			if (status === 403) {
 				cy.getCy('login-locked-out-alert').should('be.visible');

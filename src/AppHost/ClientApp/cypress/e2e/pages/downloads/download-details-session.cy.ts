@@ -86,8 +86,6 @@ describe('Download details opening ownership', () => {
 		}).as('missingDetails');
 		visible(`column-actions-details-${second.id}`).click();
 		cy.wait('@missingDetails').its('response.statusCode').should('eq', 404);
-		visible('alert-dialog').should('contain.text', 'Current task unavailable');
-		visible('close-alert-dialog').click();
 		cy.getCy('alert-dialog').should('not.exist');
 		cy.get('body').type('{esc}');
 		cy.get('.q-dialog').should('not.exist');

@@ -39,10 +39,7 @@ describe('Desktop update download failure', () => {
 			cy.getCy('updatedialog-cy').should('contain.text', '1.0.1');
 			cy.getCy('updatedialog-cy').contains('button', 'Download').should('not.be.disabled').click();
 			cy.wait('@downloadUpdate').its('response.statusCode').should('equal', 500);
-			cy.getCy('alert-dialog').should('contain.text', 'Update package download failed');
-			cy.getCy('api-error').should('have.length', 1).and('contain.text', '/api/Update/DownloadUpdate');
 			cy.then(() => expect(applyCalls).to.equal(0));
-			cy.getCy('close-alert-dialog').click();
 			cy.getCy('alert-dialog').should('not.exist');
 			cy.getCy('updatedialog-cy').contains('button', 'Download').should('not.be.disabled').click();
 			cy.wait('@downloadUpdate').its('response.statusCode').should('equal', 200);
