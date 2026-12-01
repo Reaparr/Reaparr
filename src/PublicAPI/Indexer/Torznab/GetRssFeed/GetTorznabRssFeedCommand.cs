@@ -181,6 +181,7 @@ public class GetTorznabRssFeedCommandHandler
                     x.PlexServerId,
                     x.PlexApiRatingKey
                 ))
+                .Take(fetchLimit - rows.Count)
                 .ToListAsync(cancellationToken);
             projectionElapsed += Stopwatch.GetElapsedTime(projectionStartedAt);
             projectionCount += batchRows.Count;
@@ -191,7 +192,7 @@ public class GetTorznabRssFeedCommandHandler
         }
 
         LogMediaStageTimings(PlexMediaType.Movie, parentScanElapsed, parentCount, projectionElapsed, projectionCount);
-        return (rows.Take(fetchLimit).ToList(), total);
+        return (rows, total);
     }
 
     private async Task<(List<TorznabFeedCandidate> Rows, int Total)> LoadEpisodeRows(
@@ -256,6 +257,7 @@ public class GetTorznabRssFeedCommandHandler
                     x.PlexServerId,
                     x.PlexApiRatingKey
                 ))
+                .Take(fetchLimit - rows.Count)
                 .ToListAsync(cancellationToken);
             projectionElapsed += Stopwatch.GetElapsedTime(projectionStartedAt);
             projectionCount += batchRows.Count;
@@ -266,7 +268,7 @@ public class GetTorznabRssFeedCommandHandler
         }
 
         LogMediaStageTimings(PlexMediaType.Episode, parentScanElapsed, parentCount, projectionElapsed, projectionCount);
-        return (rows.Take(fetchLimit).ToList(), total);
+        return (rows, total);
     }
 
     private async Task<List<TorznabFeedItemProjection>> HydrateFeedItemsAsync(
