@@ -34,11 +34,13 @@ public class AddOrUpdatePlexServersCommandHandler
 {
     private readonly ILogger _log;
     private readonly IReaparrDbContext _dbContext;
+    private readonly INotificationIntegration _notifications;
 
-    public AddOrUpdatePlexServersCommandHandler(ILogger log, IReaparrDbContext dbContext)
+    public AddOrUpdatePlexServersCommandHandler(ILogger log, IReaparrDbContext dbContext, INotificationIntegration notifications)
     {
         _log = log.ForContext<AddOrUpdatePlexServersCommandHandler>();
         _dbContext = dbContext;
+        _notifications = notifications;
     }
 
     public async Task<Result<PlexServerRapport>> ExecuteAsync(
@@ -48,6 +50,7 @@ public class AddOrUpdatePlexServersCommandHandler
     {
         var incomingPlexServers = command.PlexServers;
         var rapport = new PlexServerRapport();
+        var createdServers = new List<PlexServer>();
 
         // Add or update the PlexServers in the database
         _log.Here().Information("Adding or updating {PlexServersCount} PlexServers now", incomingPlexServers.Count);
@@ -122,11 +125,16 @@ public class AddOrUpdatePlexServersCommandHandler
 
                 _dbContext.PlexServers.Add(incomingPlexServer);
                 _dbContext.PlexServerConnections.AddRange(incomingPlexServer.PlexServerConnections);
-                rapport.Created.Add(incomingPlexServer.Id);
+                createdServers.Add(incomingPlexServer);
             }
         }
 
         await _dbContext.SaveChangesAsync(cancellationToken);
+        foreach (var server in createdServers)
+        {
+            rapport.Created.Add(server.Id);
+            _notifications.TrackPlexServerDiscovered(server.Id, server.Name);
+        }
 
         // ReSharper disable once TemplateIsNotCompileTimeConstantProblem
         _log.Here().Information(rapport.ToString());
