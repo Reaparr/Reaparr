@@ -57,7 +57,7 @@ public class CreateFolderPathEndpointUnitTests
                 {
                     command.FolderPaths[0].AvailableFreeSpace = 321;
                     command.FolderPaths[0].TotalSize = 654;
-                    return Result.Ok(command.FolderPaths);
+                    return Result.Ok(command.FolderPaths.Select(folder => new FolderPathStorageObservation(folder, true, folder.AvailableFreeSpace, folder.TotalSize)).ToList());
                 }
             )
             .Verifiable(Times.Once());
@@ -134,7 +134,7 @@ public class CreateFolderPathEndpointUnitTests
                     It.IsAny<CancellationToken>()
                 )
             )
-            .ReturnsAsync(Result.Fail<List<FolderPath>>("Capacity lookup failed"))
+            .ReturnsAsync(Result.Fail<List<FolderPathStorageObservation>>("Capacity lookup failed"))
             .Verifiable(Times.Once());
         var request = new CreateFolderPathEndpointRequest
         {

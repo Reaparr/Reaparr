@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Reaparr.Application.UnitTests;
 
 public class GetAllFolderPathsEndpointUnitTests
@@ -40,11 +42,17 @@ public class GetAllFolderPathsEndpointUnitTests
                     CancellationToken
                 )
             )
-            .ReturnsAsync(Result.Ok(folders))
+            .ReturnsAsync(Result.Ok(folders.Select(folder => new FolderPathStorageObservation(folder, true, folder.AvailableFreeSpace, folder.TotalSize)).ToList()))
             .Verifiable(Times.Once());
 
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackStorageObservationAsync(It.Is<FolderPathStorageObservation>(observation => ids.Contains(observation.FolderPath.Id) && observation.DirectoryExists)))
+            .ReturnsAsync(true)
+            .Verifiable(Times.Exactly(ids.Length));
         // Act
-        var result = await TestEndpointHandleAsync();
+        var result = await TestEndpointHandleAsync(services =>
+            services.AddSingleton(Mock.Mock<INotificationIntegration>().Object)
+        );
 
         // Assert
         result.StatusCode.ShouldBe(StatusCodes.Status200OK);
@@ -72,5 +80,6 @@ public class GetAllFolderPathsEndpointUnitTests
             })
             .ShouldBe(expected);
         executor.Verify();
+        Mock.Mock<INotificationIntegration>().Verify();
     }
 }

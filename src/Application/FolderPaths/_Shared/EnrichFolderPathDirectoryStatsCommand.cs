@@ -2,7 +2,9 @@ namespace Reaparr.Application;
 
 /// <summary>Calculates directory capacity for folder paths before they are mapped into API responses.</summary>
 /// <remarks>The calculated statistics are response-only values and are not persisted with folder paths.</remarks>
-public record EnrichFolderPathDirectoryStatsCommand : ICommand<Result<List<FolderPath>>>
+public sealed record FolderPathStorageObservation(FolderPath FolderPath, bool DirectoryExists, long? FreeBytes, long? TotalBytes);
+
+public record EnrichFolderPathDirectoryStatsCommand : ICommand<Result<List<FolderPathStorageObservation>>>
 {
     /// <summary>The folder paths whose filesystem capacity should be calculated.</summary>
     public required List<FolderPath> FolderPaths { get; init; }
@@ -14,15 +16,12 @@ public class EnrichFolderPathDirectoryStatsCommandValidator : AbstractValidator<
     {
         RuleFor(x => x).NotNull();
         RuleForEach(x => x.FolderPaths)
-            .ChildRules(folder =>
-            {
-                folder.RuleFor(x => x.DirectoryPath).NotEmpty();
-            });
+            .ChildRules(folder => folder.RuleFor(x => x.DirectoryPath).NotEmpty());
     }
 }
 
 public class EnrichFolderPathDirectoryStatsCommandHandler
-    : ICommandHandler<EnrichFolderPathDirectoryStatsCommand, Result<List<FolderPath>>>
+    : ICommandHandler<EnrichFolderPathDirectoryStatsCommand, Result<List<FolderPathStorageObservation>>>
 {
     private readonly IAppBuildInfo _appBuildInfo;
     private readonly IDirectory _directory;
@@ -35,38 +34,49 @@ public class EnrichFolderPathDirectoryStatsCommandHandler
         _log = log.ForContext<EnrichFolderPathDirectoryStatsCommandHandler>();
     }
 
-    public Task<Result<List<FolderPath>>> ExecuteAsync(
+    public Task<Result<List<FolderPathStorageObservation>>> ExecuteAsync(
         EnrichFolderPathDirectoryStatsCommand command,
         CancellationToken cancellationToken
     )
     {
+        var observations = new List<FolderPathStorageObservation>(command.FolderPaths.Count);
         foreach (var folderPath in command.FolderPaths)
         {
-            var drivePath = _appBuildInfo.IsWindows
-                ? _directory.GetDirectoryRoot(folderPath.DirectoryPath)
-                : folderPath.DirectoryPath;
-
-            // A missing drive should not prevent returning the folder configuration.
-            var capacityResult = Result.Try(() =>
+            var exists = _directory.Exists(folderPath.DirectoryPath);
+            long? freeBytes = null;
+            long? totalBytes = null;
+            if (exists)
+                // A missing drive should not prevent returning the folder configuration.
             {
-                var drive = _directory.FileSystem.DriveInfo.New(drivePath);
-                return (drive.AvailableFreeSpace, drive.TotalSize);
-            });
-            if (capacityResult.IsFailed)
-            {
-                _log.Here()
-                    .Debug(
+                var drivePath = _appBuildInfo.IsWindows
+                    ? _directory.GetDirectoryRoot(folderPath.DirectoryPath)
+                    : folderPath.DirectoryPath;
+                var capacityResult = Result.Try(() =>
+                {
+                    var drive = _directory.FileSystem.DriveInfo.New(drivePath);
+                    return (drive.AvailableFreeSpace, drive.TotalSize);
+                });
+                if (capacityResult.IsSuccess)
+                {
+                    freeBytes = capacityResult.Value.AvailableFreeSpace;
+                    totalBytes = capacityResult.Value.TotalSize;
+                    folderPath.AvailableFreeSpace = freeBytes.Value;
+                    folderPath.TotalSize = totalBytes.Value;
+                }
+                else
+                {
+                    _log.Here().Debug(
                         capacityResult.Errors.OfType<ExceptionalError>().FirstOrDefault()?.Exception,
                         "Unable to read capacity for folder {DirectoryPath}",
                         folderPath.DirectoryPath
                     );
-                continue;
+                }
             }
 
-            folderPath.AvailableFreeSpace = capacityResult.Value.AvailableFreeSpace;
-            folderPath.TotalSize = capacityResult.Value.TotalSize;
+            observations.Add(new FolderPathStorageObservation(folderPath, exists, freeBytes, totalBytes));
         }
 
-        return Task.FromResult(Result.Ok(command.FolderPaths));
+        return Task.FromResult(Result.Ok(observations));
     }
 }
+

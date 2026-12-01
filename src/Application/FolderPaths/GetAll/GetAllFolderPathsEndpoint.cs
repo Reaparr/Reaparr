@@ -5,12 +5,18 @@ public class GetAllFolderPathsEndpoint : EndpointWithoutRequest<List<FolderPathD
     private readonly ILogger _log;
     private readonly IReaparrDbContext _dbContext;
     private readonly ICommandExecutor _commandExecutor;
-
-    public GetAllFolderPathsEndpoint(ILogger log, IReaparrDbContext dbContext, ICommandExecutor commandExecutor)
+    private readonly INotificationIntegration _notificationIntegration;
+    public GetAllFolderPathsEndpoint(
+        ILogger log,
+        IReaparrDbContext dbContext,
+        ICommandExecutor commandExecutor,
+        INotificationIntegration notificationIntegration
+    )
     {
         _log = log.ForContext<GetAllFolderPathsEndpoint>();
         _dbContext = dbContext;
         _commandExecutor = commandExecutor;
+        _notificationIntegration = notificationIntegration;
     }
 
     public override void Configure()
@@ -33,7 +39,9 @@ public class GetAllFolderPathsEndpoint : EndpointWithoutRequest<List<FolderPathD
             await Send.FluentResult(folderPathResults.LogIfFailed(), ct);
             return;
         }
+        foreach (var observation in folderPathResults.Value)
+            await _notificationIntegration.TrackStorageObservationAsync(observation);
 
-        await Send.FluentResult(Result.Ok(folderPathResults.Value.Select(x => x.ToDTO()).ToList()), ct);
+        await Send.FluentResult(Result.Ok(folderPathResults.Value.Select(x => x.FolderPath.ToDTO()).ToList()), ct);
     }
 }

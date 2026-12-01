@@ -1,3 +1,5 @@
+using Semver;
+
 namespace Reaparr.Application;
 
 /// <summary>
@@ -10,6 +12,7 @@ public class CheckForUpdateJob : IJob
     private readonly ICommandExecutor _commandExecutor;
     private readonly ILogger _log;
     private readonly INotificationHubService _notificationHubService;
+    private readonly INotificationIntegration _notificationIntegration;
     private readonly ITelemetry _telemetry;
 
     public static JobKey GetJobKey() => new(nameof(CheckForUpdateJob), nameof(CheckForUpdateJob));
@@ -18,12 +21,14 @@ public class CheckForUpdateJob : IJob
         ILogger log,
         ICommandExecutor commandExecutor,
         INotificationHubService notificationHubService,
+        INotificationIntegration notificationIntegration,
         ITelemetry telemetry
     )
     {
         _log = log.ForContext<CheckForUpdateJob>();
         _commandExecutor = commandExecutor;
         _notificationHubService = notificationHubService;
+        _notificationIntegration = notificationIntegration;
         _telemetry = telemetry;
     }
 
@@ -39,6 +44,9 @@ public class CheckForUpdateJob : IJob
             var checkResult = await _commandExecutor.Send(new CheckForUpdatesCommand(), cancellationToken);
             if (checkResult.IsCancelledOrFailed)
                 return checkResult;
+
+            if (IsNewerVersion(checkResult.Value))
+                _notificationIntegration.TrackReaparrUpdateAvailable(checkResult.Value);
 
             if (checkResult.Value.IsUpdateAvailable)
                 await _notificationHubService.SendRefreshNotificationAsync(RefreshDataType.UpdateAvailable);
@@ -58,4 +66,10 @@ public class CheckForUpdateJob : IJob
             _telemetry.CaptureErrors(result, TelemetryActivity.UpdateCheck);
         }
     }
+
+    private static bool IsNewerVersion(AppUpdateCheckResult checkResult) =>
+        checkResult.IsUpdateAvailable
+        && SemVersion.TryParse(checkResult.CurrentVersion.TrimStart('v'), SemVersionStyles.Any, out var currentVersion)
+        && SemVersion.TryParse(checkResult.NewestVersion.TrimStart('v'), SemVersionStyles.Any, out var newestVersion)
+        && newestVersion.ComparePrecedenceTo(currentVersion) > 0;
 }

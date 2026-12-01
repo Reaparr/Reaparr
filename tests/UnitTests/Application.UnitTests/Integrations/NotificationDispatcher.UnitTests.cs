@@ -44,8 +44,19 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
 
-        // Act
-        dispatcher.TrackReaparrUpdateAvailable("1.2.4", []).ShouldBeTrue();
+        var checkResult = new AppUpdateCheckResult
+        {
+            IsUpdateAvailable = true,
+            CurrentVersion = "1.2.3",
+            NewestVersion = "1.2.4",
+            ReleaseNotes =
+            [
+                new ReleaseNote { Version = "1.2.4", Notes = "", ReleaseUrl = "https://github.com/reaparr/releases/1.2.4", ReleaseDate = DateTime.UtcNow, IsDevRelease = false },
+                new ReleaseNote { Version = "1.2.3", Notes = "", ReleaseUrl = "https://github.com/reaparr/releases/1.2.4", ReleaseDate = DateTime.UtcNow, IsDevRelease = false },
+                new ReleaseNote { Version = "1.2.2", Notes = "", ReleaseUrl = "http://github.com/reaparr/releases/1.2.2", ReleaseDate = DateTime.UtcNow, IsDevRelease = false },
+            ],
+        };
+        dispatcher.TrackReaparrUpdateAvailable(checkResult).ShouldBeTrue();
         dispatcher.TrackInstanceReady().ShouldBeTrue();
         var first = await receiver.Requests.Reader.ReadAsync(deadline.Token);
         var second = await receiver.Requests.Reader.ReadAsync(deadline.Token);
@@ -55,6 +66,10 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         using var update = JsonDocument.Parse(receipts["/subscribed"]);
         using var barrier = JsonDocument.Parse(receipts["/excluded"]);
         update.RootElement.GetProperty("eventType").GetString().ShouldBe("reaparr_update.available");
+        var updatePayload = update.RootElement.GetProperty("data");
+        updatePayload.GetProperty("currentVersion").GetString().ShouldBe(checkResult.CurrentVersion);
+        updatePayload.GetProperty("availableVersion").GetString().ShouldBe(checkResult.NewestVersion);
+        updatePayload.GetProperty("releaseUrls").EnumerateArray().Select(x => x.GetString()).ShouldBe(["https://github.com/reaparr/releases/1.2.4"]);
         barrier.RootElement.GetProperty("eventType").GetString().ShouldBe("instance.ready");
     }
 
@@ -599,6 +614,58 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
     }
 
     [Test]
+    [Arguments(false, null, null, "storage_health.destination_missing", false)]
+    [Arguments(true, null, null, "storage_health.destination_found", false)]
+    [Arguments(true, 0L, 0L, "storage_health.destination_found", false)]
+    [Arguments(true, 10L, 100L, "storage_health.destination_found", true)]
+    [Arguments(true, 11L, 100L, "storage_health.destination_found", false)]
+    public async Task ShouldRouteStorageEventsFromObservedFacts(
+        bool exists, long? freeBytes, long? totalBytes, string expectedEvent, bool low
+    )
+    {
+        // Arrange
+        await SetupDatabase(68730);
+        var db = IDbContext;
+        var folder = await db.FolderPaths.OrderBy(x => x.Id).FirstAsync(CancellationToken);
+        db.WebhookNotificationIntegrations.Add(new WebhookIntegration
+        {
+            Id = Guid.NewGuid(), DisplayName = "Storage", Enabled = true, Url = "https://receiver.test/storage",
+            HeaderName = "X-Integration-Secret", HeaderValue = "test", DisabledEvents = [],
+        });
+        await db.SaveChangesAsync(CancellationToken);
+        using var receiver = new Receiver();
+        var clock = new DispatchClock();
+        using var dispatcher = CreateDispatcher(clock, receiver);
+        await dispatcher.SetupAsync(CancellationToken);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+
+        // Act
+        await dispatcher.TrackStorageObservationAsync(new(folder, exists, freeBytes, totalBytes));
+        dispatcher.TrackInstanceReady();
+
+        // Assert
+        var receipt = await receiver.Requests.Reader.ReadAsync(deadline.Token);
+        using var first = JsonDocument.Parse(receipt.Body);
+        first.RootElement.GetProperty("eventType").GetString().ShouldBe(expectedEvent);
+        first.RootElement.GetProperty("data").GetProperty("folderPathId").GetInt32().ShouldBe(folder.Id);
+        await clock.AdvanceToNextDelayAsync(deadline.Token);
+        receipt = await receiver.Requests.Reader.ReadAsync(deadline.Token);
+        if (low)
+        {
+            using var warning = JsonDocument.Parse(receipt.Body);
+            warning.RootElement.GetProperty("eventType").GetString().ShouldBe("storage_health.space_low");
+            var data = warning.RootElement.GetProperty("data");
+            data.GetProperty("freePercent").GetDouble().ShouldBe(10);
+            data.GetProperty("thresholdPercent").GetInt32().ShouldBe(10);
+            await clock.AdvanceToNextDelayAsync(deadline.Token);
+            receipt = await receiver.Requests.Reader.ReadAsync(deadline.Token);
+        }
+        using var barrier = JsonDocument.Parse(receipt.Body);
+        barrier.RootElement.GetProperty("eventType").GetString().ShouldBe("instance.ready");
+    }
+
+    [Test]
     public async Task ShouldRejectEventsWhenIngressIsFullOrClosed()
     {
         // Arrange
@@ -659,11 +726,11 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
 
         // Act
         await dispatcher.SetupAsync(CancellationToken);
-        (await dispatcher.TrackStorageDestinationFoundAsync(folders[0].Id, null, null, null)).ShouldBeTrue();
+        (await dispatcher.TrackStorageObservationAsync(new(folders[0], true, null, null))).ShouldBeTrue();
         var first = await receiver.Requests.Reader.ReadAsync(deadline.Token);
         for (var sequence = 1; sequence <= 33; sequence++)
-            (await dispatcher.TrackStorageDestinationFoundAsync(folders[sequence].Id, null, null, null)).ShouldBeTrue();
-        (await dispatcher.TrackStorageDestinationMissingAsync(folders[34].Id)).ShouldBeTrue();
+            (await dispatcher.TrackStorageObservationAsync(new(folders[sequence], true, null, null))).ShouldBeTrue();
+        (await dispatcher.TrackStorageObservationAsync(new(folders[34], false, null, null))).ShouldBeTrue();
         var independent = await receiver.Requests.Reader.ReadAsync(deadline.Token);
         receiver.ReleaseSlow.TrySetResult();
         List<(string Path, int Sequence, long StartedAt)> remaining = [];
@@ -674,7 +741,7 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         }
         await clock.AdvanceToNextDelayAsync(deadline.Token);
         receiver.ReleaseHealthy.TrySetResult();
-        (await dispatcher.TrackStorageDestinationMissingAsync(folders[35].Id)).ShouldBeTrue();
+        (await dispatcher.TrackStorageObservationAsync(new(folders[35], false, null, null))).ShouldBeTrue();
 
         // Assert
         first.ShouldBe(("/slow", folders[0].Id, 0L));

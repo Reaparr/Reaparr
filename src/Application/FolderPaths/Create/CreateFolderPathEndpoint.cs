@@ -80,7 +80,7 @@ public class CreateFolderPathEndpoint : Endpoint<CreateFolderPathEndpointRequest
             return;
         }
 
-        var enrichedFolderPath = folderPathResults.Value.Single();
+        var enrichedFolderPath = folderPathResults.Value.Single().FolderPath;
         await Send.FluentResult(Result.Ok(enrichedFolderPath), x => x.ToDTO(), ct);
     }
 }
