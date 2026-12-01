@@ -88,14 +88,20 @@ public class RefreshLibraryAccessHandler
         if (libraryResults.All(x => x.Result.IsFailed))
             return Result.Merge(libraryResults.Select(x => x.Result).ToArray()).ToResult();
 
-        var plexLibraries = libraryResults.Where(x => x.Result.IsSuccess).SelectMany(x => x.Result.Value).ToList();
+        var successfulServerLibraries = libraryResults
+            .Where(x => x.Result.IsSuccess)
+            .ToDictionary(x => x.ServerId, x => x.Result.Value);
         var failedServers = libraryResults
             .Where(x => x.Result.Has504GatewayTimeoutError())
             .Select(x => x.ServerId)
             .ToList();
 
         var updateResult = await _commandExecutor.Send(
-            new AddOrUpdatePlexLibrariesCommand { PlexAccountId = plexAccountId, PlexLibraries = plexLibraries },
+            new AddOrUpdatePlexLibrariesCommand
+            {
+                PlexAccountId = plexAccountId,
+                SuccessfulServerLibraries = successfulServerLibraries,
+            },
             cancellationToken
         );
 
@@ -141,16 +147,6 @@ public class RefreshLibraryAccessHandler
                     );
 
                 return libraries.ToResult().LogError();
-            }
-
-            if (!libraries.Value.Any())
-            {
-                return _log.Here()
-                    .WarningResult(
-                        "PlexServer with name {PlexServerName} returned no Plex libraries for Plex account {PlexAccountName}",
-                        plexServerName,
-                        plexAccountName
-                    );
             }
 
             return libraries;

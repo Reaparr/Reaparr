@@ -3,7 +3,7 @@ namespace Reaparr.Application.UnitTests;
 public class RefreshLibraryAccessAggregationUnitTests : BaseUnitTest<RefreshLibraryAccessHandler>
 {
     [Test]
-    public async Task ShouldCollectEveryTimedOutServer_WhenParallelRefreshesCompleteWithMixedResults()
+    public async Task ShouldReconcileSuccessfulEmptyServersAndPreserveFailedServers_WhenRefreshesCompleteWithMixedResults()
     {
         // Arrange
         var seed = await SetupDatabase(4601, config =>
@@ -22,25 +22,39 @@ public class RefreshLibraryAccessAggregationUnitTests : BaseUnitTest<RefreshLibr
         var firstTimeout = ResultExtensions
             .Create504GatewayTimeoutResult("First timeout")
             .ToResult<List<PlexLibrary>>();
-        var lastTimeout = ResultExtensions.Create504GatewayTimeoutResult("Last timeout").ToResult<List<PlexLibrary>>();
-        Mock.SetupCommand(It.IsAny<AddOrUpdatePlexLibrariesCommand>)
-            .ReturnsAsync(Result.Ok(new List<PlexLibraryAccessRapport>()));
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<AddOrUpdatePlexLibrariesCommand>(command =>
+                        command
+                            .SuccessfulServerLibraries.Keys.Order()
+                            .SequenceEqual(new[] { servers[1].Id, servers[2].Id }.Order())
+                        && command
+                            .SuccessfulServerLibraries[servers[1].Id]
+                            .Select(library => library.PlexServerId)
+                            .SequenceEqual(new[] { servers[1].Id })
+                        && command.SuccessfulServerLibraries[servers[2].Id].Count == 0
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(Result.Ok(new List<PlexLibraryAccessRapport>()))
+            .Verifiable(Times.Once());
 
         // Act: all refreshes must start before any of them is released.
         var execution = Sut.ExecuteAsync(new RefreshLibraryAccessCommand(1), CancellationToken);
         await Task.WhenAll(gates.Values.Select(x => x.Started.Task)).WaitAsync(CancellationToken);
         gates[servers[1].Id].Completion.SetResult(Result.Ok(libraries));
+        gates[servers[2].Id].Completion.SetResult(Result.Ok(new List<PlexLibrary>()));
         gates[servers[3].Id].Completion.SetResult(Result.Fail<List<PlexLibrary>>("Not a timeout"));
-        await Task.WhenAll(
-            Task.Run(() => gates[servers[2].Id].Completion.SetResult(lastTimeout), CancellationToken),
-            Task.Run(() => gates[servers[0].Id].Completion.SetResult(firstTimeout), CancellationToken)
-        );
+        gates[servers[0].Id].Completion.SetResult(firstTimeout);
         var result = await execution;
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.ShouldBeEmpty();
-        result.Value.OfflineServers.Order().ShouldBe(new[] { servers[0].Id, servers[2].Id }.Order());
+        result.Value.OfflineServers.ShouldBe([servers[0].Id]);
+        Mock.Mock<ICommandExecutor>().Verify();
     }
 
     [Test]

@@ -6,6 +6,8 @@ public record RefreshPlexServerAccessRapport(int PlexAccountId, string PlexAccou
 {
     public List<RefreshPlexServerAccessRapportRow> Access { get; set; } = [];
 
+    public List<PlexLibraryAccessRapport> RevokedLibraryAccess { get; } = [];
+
     public void AddGranted(int plexServerId, string plexServerName)
     {
         Access.Add(new(PlexAccessState.Granted, plexServerId, plexServerName));

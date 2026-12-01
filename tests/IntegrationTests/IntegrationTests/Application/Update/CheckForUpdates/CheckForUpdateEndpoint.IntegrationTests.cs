@@ -206,6 +206,7 @@ public class CheckForUpdateEndpointIntegrationTests : BaseIntegrationTests
                 new ReleaseNote
                 {
                     Version = "v0.38.0-dev.7",
+                    ReleaseUrl = "https://github.com/Reaparr/Reaparr/releases/tag/v0.38.0-dev.7",
                     Notes = "Development release notes",
                     ReleaseDate = new DateTime(2026, 4, 10, 0, 0, 0, DateTimeKind.Utc),
                     IsDevRelease = true,
@@ -263,6 +264,7 @@ public class CheckForUpdateEndpointIntegrationTests : BaseIntegrationTests
                 new ReleaseNote
                 {
                     Version = "9.9.9",
+                    ReleaseUrl = "https://github.com/Reaparr/Reaparr/releases/tag/9.9.9",
                     Notes = "Desktop release notes",
                     ReleaseDate = new DateTime(2026, 4, 10, 0, 0, 0, DateTimeKind.Utc),
                     IsDevRelease = false,
