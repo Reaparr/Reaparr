@@ -181,7 +181,7 @@ function openSonarrUrlEditDialog(): void {
 	cy.visit(route('/settings/integrations'));
 	cy.getPageData();
 	cy.wait('@getIntegrations');
-	cy.getCy('integration-card').should('contain.text', 'Connected').click();
+	cy.getCy('integration-card').should('contain.text', 'Configured').click();
 	cy.wait('@getSonarr');
 }
 
@@ -418,7 +418,7 @@ describe('Sonarr integrations', () => {
 			.and('have.attr', 'aria-label', createRequest.name)
 			.and('contain.text', createRequest.name)
 			.and('contain.text', createRequest.url)
-			.and('contain.text', IntegrationProvisioningState.Unconfigured);
+			.and('contain.text', 'Not configured');
 		cy.getCy('integration-card').find('[alt="sonarr"]').should('exist');
 	});
 
@@ -625,8 +625,7 @@ describe('Sonarr integrations', () => {
 		cy.getCy('integration-dialog').should('not.exist');
 		cy.getCy('integration-card')
 			.should('contain.text', updatedName)
-			.and('contain.text', IntegrationProvisioningState.Unconfigured)
-			.and('contain.text', 'Connected');
+			.and('contain.text', 'Not configured');
 
 		cy.getCy('integration-card').click();
 		cy.wait('@getSonarr');
