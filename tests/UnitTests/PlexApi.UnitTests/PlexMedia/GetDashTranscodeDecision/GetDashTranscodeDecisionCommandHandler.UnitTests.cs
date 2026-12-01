@@ -3,6 +3,7 @@ using LukeHagar.PlexAPI.SDK;
 using LukeHagar.PlexAPI.SDK.Models.Components;
 using LukeHagar.PlexAPI.SDK.Models.Requests;
 using Reaparr.Application.Contracts;
+using Reaparr.Data.Contracts;
 using Reaparr.PlexApi.Contracts;
 
 namespace Reaparr.PlexApi.UnitTests;
@@ -94,10 +95,13 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
             .PlexAccountServers.Include(x => x.PlexAccount)
             .OrderBy(x => x.PlexAccountId)
             .ToListAsync(CancellationToken);
+        var selectedAccount = await dbContext.GetPlexServerTokenAsync(plexServer.Id, CancellationToken);
+        selectedAccount.IsSuccess.ShouldBeTrue();
+        selectedAccount.Errors.Count.ShouldBe(0);
         var selectedAccountServer = accountServers.First(x => !x.PlexAccount!.IsMain);
         var otherAccountServer = accountServers.Single(x => x.PlexAccountId != selectedAccountServer.PlexAccountId);
-        var selectedAccountId = selectedAccountServer.PlexAccountId;
-        var selectedDisplayName = selectedAccountServer.PlexAccount!.DisplayName;
+        var selectedAccountId = selectedAccount.Value.PlexAccountId;
+        var selectedDisplayName = selectedAccount.Value.PlexAccountDisplayName;
         var savedAccountStates = await dbContext
             .PlexAccounts.OrderBy(x => x.Id)
             .Select(x => new

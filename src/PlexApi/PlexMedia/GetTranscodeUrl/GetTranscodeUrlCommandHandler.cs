@@ -50,7 +50,7 @@ public class GetTranscodeUrlCommandHandler : ICommandHandler<GetTranscodeUrlComm
             return tokenResult.ToResult();
         }
 
-        var token = tokenResult.Value;
+        var token = tokenResult.Value.AuthToken;
 
         var playbackSessionId = Guid.NewGuid().ToString();
         var playbackId = Guid.NewGuid().ToString();

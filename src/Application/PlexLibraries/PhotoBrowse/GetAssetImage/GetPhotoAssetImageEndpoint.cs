@@ -151,7 +151,7 @@ public sealed class GetPhotoAssetImageEndpoint : Endpoint<GetPhotoAssetImageRequ
             return;
         }
 
-        var token = tokenResult.Value;
+        var token = tokenResult.Value.AuthToken;
         var connection = connectionResult.Value;
         var client = _httpClientFactory.CreateClient(HttpClientModule.PlexThumbnailClientName);
         var upstreamUrl =

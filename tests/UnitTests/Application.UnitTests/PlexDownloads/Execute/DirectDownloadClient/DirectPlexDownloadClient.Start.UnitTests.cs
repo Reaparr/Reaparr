@@ -2278,7 +2278,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         });
 
         var downloadTask = await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
-        var selectedAccount = await IDbContext.GetPlexServerAccountAsync(downloadTask.PlexServerId, CancellationToken);
+        var selectedAccount = await IDbContext.GetPlexServerTokenAsync(downloadTask.PlexServerId, CancellationToken);
         var serverMachineIdentifier = await IDbContext.GetPlexServerMachineIdentifierById(downloadTask.PlexServerId);
         var downloadServiceMock = new Mock<IDownloadService>();
         Exception exception = failureKind switch
@@ -2315,7 +2315,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
                     x.PublishAsync(
                         It.Is<PlexAccountInvalidatedNotification>(notification =>
                             notification.PlexAccountId == selectedAccount.Value.PlexAccountId
-                            && notification.PlexAccountDisplayName == selectedAccount.Value.PlexAccount!.DisplayName
+                            && notification.PlexAccountDisplayName == selectedAccount.Value.PlexAccountDisplayName
                         ),
                         Mode.WaitForAll,
                         CancellationToken
@@ -2332,7 +2332,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
                     new GetDirectDownloadUrlResult(
                         "http://plex/file.mkv",
                         selectedAccount.Value.PlexAccountId,
-                        selectedAccount.Value.PlexAccount!.DisplayName
+                        selectedAccount.Value.PlexAccountDisplayName
                     )
                 )
             );
@@ -2423,7 +2423,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         });
 
         var downloadTask = await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
-        var selectedAccount = await IDbContext.GetPlexServerAccountAsync(downloadTask.PlexServerId, CancellationToken);
+        var selectedAccount = await IDbContext.GetPlexServerTokenAsync(downloadTask.PlexServerId, CancellationToken);
         var serverMachineIdentifier = await IDbContext.GetPlexServerMachineIdentifierById(downloadTask.PlexServerId);
         var downloadServiceMock = new Mock<IDownloadService>();
         Exception exception = failureKind switch
@@ -2445,7 +2445,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
                     x.PublishAsync(
                         It.Is<PlexAccountInvalidatedNotification>(notification =>
                             notification.PlexAccountId == selectedAccount.Value.PlexAccountId
-                            && notification.PlexAccountDisplayName == selectedAccount.Value.PlexAccount!.DisplayName
+                            && notification.PlexAccountDisplayName == selectedAccount.Value.PlexAccountDisplayName
                         ),
                         Mode.WaitForAll,
                         CancellationToken
@@ -2461,7 +2461,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
                     new GetDirectDownloadUrlResult(
                         "http://plex/file.mkv",
                         selectedAccount.Value.PlexAccountId,
-                        selectedAccount.Value.PlexAccount!.DisplayName
+                        selectedAccount.Value.PlexAccountDisplayName
                     )
                 )
             );

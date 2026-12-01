@@ -72,7 +72,7 @@ public class PlexApiClientFactory : IPlexApiClientFactory
             return connectionResult.ToResult().LogIfFailed();
 
         var client = CreateClient(
-            authTokenResult.Value,
+            authTokenResult.Value.AuthToken,
             new PlexApiClientOptions
             {
                 ConnectionUrl = connectionResult.Value.Url,

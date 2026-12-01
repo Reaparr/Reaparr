@@ -610,7 +610,7 @@ public class GetPhotoAssetImageEndpointUnitTests
         await dbContext
             .PlexPhotoMediaData.Where(x => x.Id == asset.Id)
             .ExecuteUpdateAsync(x => x.SetProperty(y => y.SourcePath, sourcePath), CancellationToken);
-        var token = (await dbContext.GetPlexServerTokenAsync(asset.PlexServerId, CancellationToken)).Value;
+        var token = (await dbContext.GetPlexServerTokenAsync(asset.PlexServerId, CancellationToken)).Value.AuthToken;
         var handler = new StubHttpMessageHandler(
             new HttpResponseMessage(upstreamStatus) { Content = new StringContent($"{token} {sourcePath}") }
         );

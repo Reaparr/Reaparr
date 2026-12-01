@@ -334,7 +334,10 @@ public class BootUnitTests : BaseUnitTest<Boot>
             .Callback(stopping.Cancel)
             .Verifiable(Times.Once());
         Mock.Mock<INotificationIntegration>().Setup(x => x.SetupAsync(CancellationToken)).ReturnsAsync(Result.Ok());
-        Mock.Mock<INotificationIntegration>().Setup(x => x.TrackInstanceShutdownStarted(true)).Returns(true).Verifiable(Times.Once());
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackInstanceShutdownStarted(true))
+            .Returns(true)
+            .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<CreateDefaultAppUserCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Ok())
@@ -347,10 +350,7 @@ public class BootUnitTests : BaseUnitTest<Boot>
             .Setup(x => x.Send(It.IsAny<CleanupLibrarySyncJobQueueCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
-        Mock.Mock<IDownloadQueue>()
-            .Setup(x => x.Setup(stoppingToken))
-            .Returns(Result.Ok())
-            .Verifiable(Times.Once());
+        Mock.Mock<IDownloadQueue>().Setup(x => x.Setup(stoppingToken)).Returns(Result.Ok()).Verifiable(Times.Once());
         Mock.Mock<IBackgroundJobsSetup>()
             .Setup(x => x.SetupAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Fail("Background jobs setup failed"))
@@ -437,13 +437,21 @@ public class BootUnitTests : BaseUnitTest<Boot>
         var notifications = Mock.Mock<INotificationIntegration>();
         notifications.Setup(x => x.TrackInstanceReady()).Returns(true);
         var shutdown = new MockSequence();
-        notifications.InSequence(shutdown).Setup(x => x.TrackInstanceShutdownStarted(false)).Returns(true).Verifiable(Times.Once());
+        notifications
+            .InSequence(shutdown)
+            .Setup(x => x.TrackInstanceShutdownStarted(false))
+            .Returns(true)
+            .Verifiable(Times.Once());
         Mock.Mock<IBackgroundJobsSetup>()
             .InSequence(shutdown)
             .Setup(x => x.StopAsync(CancellationToken.None))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
-        notifications.InSequence(shutdown).Setup(x => x.StopAsync(CancellationToken.None)).ReturnsAsync(Result.Ok()).Verifiable(Times.Once());
+        notifications
+            .InSequence(shutdown)
+            .Setup(x => x.StopAsync(CancellationToken.None))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
 
         // Act
         var boot = Sut;

@@ -878,7 +878,7 @@ public class DbContextExtensionsDownloadTasksUnitTests : BaseUnitTest
         db.PlexServerConnections.Add(conn);
         await db.SaveChangesAsync(CancellationToken);
 
-        var access = await db.PlexAccountServers.FirstAsync(CancellationToken);
+        var access = await db.PlexAccountServers.Include(x => x.PlexAccount).FirstAsync(CancellationToken);
         var fileLocationUrl = "/library/parts/123/file.mkv";
 
         // Act
@@ -886,7 +886,10 @@ public class DbContextExtensionsDownloadTasksUnitTests : BaseUnitTest
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        result.Value.ShouldBe($"{conn.Url}{fileLocationUrl}?X-Plex-Token={access.AuthToken}");
+        result.Errors.Count.ShouldBe(0);
+        result.Value.DownloadUrl.ShouldBe($"{conn.Url}{fileLocationUrl}?X-Plex-Token={access.AuthToken}");
+        result.Value.PlexAccountId.ShouldBe(access.PlexAccountId);
+        result.Value.PlexAccountDisplayName.ShouldBe(access.PlexAccount!.DisplayName);
     }
 
     [Test]

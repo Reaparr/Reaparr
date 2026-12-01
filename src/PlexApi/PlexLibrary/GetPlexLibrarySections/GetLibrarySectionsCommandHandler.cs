@@ -38,7 +38,7 @@ public class GetLibrarySectionsCommandHandler : ICommandHandler<GetLibrarySectio
             return ResultExtensions.EntityNotFound(nameof(PlexServer), plexServerId);
 
         var client = _plexApiClientFactory.CreateClient(
-            tokenResult.Value,
+            tokenResult.Value.AuthToken,
             new PlexApiClientOptions { ConnectionUrl = connection.Url },
             cancellationToken: ct
         );

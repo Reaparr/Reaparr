@@ -56,7 +56,7 @@ public static partial class DbContextExtensions
                 cancellationToken
             );
 
-    public static async Task<Result<string>> GetDownloadUrl(
+    public static async Task<Result<(string DownloadUrl, PlexServerToken plexServerToken)>> GetDownloadUrl(
         this IReaparrDbContext dbContext,
         int plexServerId,
         string fileLocationUrl,
@@ -77,8 +77,9 @@ public static partial class DbContextExtensions
             return tokenResult.ToResult();
         }
 
-        var downloadUrl = plexServerConnection.GetDownloadUrl(fileLocationUrl, tokenResult.Value);
-        return Result.Ok(downloadUrl);
+        var token = tokenResult.Value;
+        var downloadUrl = plexServerConnection.GetDownloadUrl(fileLocationUrl, token.AuthToken);
+        return Result.Ok((downloadUrl, tokenResult.Value));
     }
 
     public static async Task<DownloadTaskKey?> GetDownloadTaskKeyAsync(
