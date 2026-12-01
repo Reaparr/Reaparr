@@ -1,4 +1,6 @@
 using Reaparr.Settings.Contracts;
+using Serilog.Events;
+using Serilog.Sinks.TestCorrelator;
 
 namespace Reaparr.PublicAPI.UnitTests;
 
@@ -320,11 +322,11 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             config.PlexServerCount = 1;
             config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
-            config.MovieCount = 2;
+            config.MovieCount = 4;
             config.PlexTvShowLibraryCount = 1;
             config.TvShowCount = 1;
             config.TvShowSeasonCount = 1;
-            config.TvShowEpisodeCount = 2;
+            config.TvShowEpisodeCount = 4;
             config.RadarrIntegrationCount = 1;
         });
         var tiedAddedAt = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
@@ -363,7 +365,7 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             .ThenByDescending(x => x.PlexApiRatingKey)
             .ThenByDescending(x => x.Id)
             .Skip(1)
-            .Take(3)
+            .Take(2)
             .Select(x => x.Title)
             .ToList();
         var integration = (await IDbContext.RadarrIntegrations.SingleAsync(CancellationToken)).Id.ToRadarrIdentity();
@@ -373,21 +375,29 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             Categories = [],
             IncludeMovies = true,
             IncludeEpisodes = true,
-            Limit = 3,
+            Limit = 2,
             Offset = 1,
             TorznabApiKey = "rss-key",
             Attributes = [],
             IncludeAllAttributes = true,
         };
+        using var logContext = TestCorrelator.CreateContext();
 
         // Act
         var result = await TestHandlerExecuteAsync<TorznabMediaSearchResponseDTO>(command);
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        result.Value.Channel.Response.Total.ShouldBe(4);
+        result.Errors.Count.ShouldBe(0);
+        result.Value.Channel.Response.Total.ShouldBe(8);
         result.Value.Channel.Response.Offset.ShouldBe(1);
         result.Value.Channel.Items.Select(x => x.Title).ShouldBe(expectedTitles);
+        var projectionCounts = TestCorrelator
+            .GetLogEventsFromCurrentContext()
+            .Where(x => x.Properties.ContainsKey("ProjectionCount"))
+            .Select(x => ((ScalarValue)x.Properties["ProjectionCount"]).Value)
+            .ToArray();
+        projectionCounts.ShouldBe(new object[] { 3, 3 });
     }
 
     [Test]
