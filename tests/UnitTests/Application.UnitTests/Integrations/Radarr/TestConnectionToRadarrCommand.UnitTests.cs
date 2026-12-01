@@ -31,7 +31,10 @@ public class TestConnectionToRadarrCommandUnitTests : BaseCommandUnitTest<TestCo
     }
 
     [Test]
-    public async Task ShouldOverwriteStoredFailure_WhenPersistedConnectionSucceeds()
+    [Arguments(HttpStatusCode.ServiceUnavailable)]
+    [Arguments(HttpStatusCode.Unauthorized)]
+    [Arguments(null)]
+    public async Task ShouldHandOffPreviousAndAcceptedObservations_WhenSavedProbeSucceeds(HttpStatusCode? previousCode)
     {
         // Arrange
         await SetupDatabase(55331);
@@ -47,9 +50,10 @@ public class TestConnectionToRadarrCommandUnitTests : BaseCommandUnitTest<TestCo
             Category = "movies",
             DownloadFolderId = FolderTypeDefaults.DefaultDownloadFolderId,
             ProvisioningState = IntegrationProvisioningState.Configured,
-            LastConnectionTestStatus = TestConnectionStatus.ConnectionFailed,
-            LastConnectionTestHttpStatusCode = StatusCodes.Status503ServiceUnavailable,
-            LastConnectionTestErrorMessage = "Service Unavailable",
+            LastConnectionTestStatus = previousCode == HttpStatusCode.Unauthorized
+                ? TestConnectionStatus.InvalidApiKey
+                : TestConnectionStatus.ConnectionFailed,
+            LastConnectionTestHttpStatusCode = (int?)previousCode,
             LastConnectionTestedAt = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
         };
         dbContext.RadarrIntegrations.Add(integration);
@@ -65,6 +69,10 @@ public class TestConnectionToRadarrCommandUnitTests : BaseCommandUnitTest<TestCo
             .Setup(x => x.Create("http://radarr.test", "stored-key"))
             .Returns(Result.Ok(client))
             .Verifiable(Times.Once());
+        var notifications = Mock.Mock<INotificationIntegration>();
+        notifications.Setup(x => x.TrackRadarrHealthChangedAsync(integration.Id, integration.LastConnectionTestStatus, (int?)previousCode,
+                It.Is<TestConnectionResult>(r => r.Status == TestConnectionStatus.Success && r.HttpStatusCode == 200)))
+            .Returns(Task.CompletedTask).Verifiable(Times.Once());
 
         // Act
         var result = await TestHandlerExecuteAsync<TestConnectionResult>(command);
@@ -79,6 +87,8 @@ public class TestConnectionToRadarrCommandUnitTests : BaseCommandUnitTest<TestCo
         updated.LastConnectionTestedAt.ShouldNotBeNull();
         updated.LastConnectionTestedAt.Value.ShouldBeGreaterThanOrEqualTo(before);
         Mock.Mock<IRadarrHttpClientFactory>().Verify();
+        notifications.Verify();
+        notifications.VerifyNoOtherCalls();
     }
 
     [Test]
@@ -212,14 +222,64 @@ public class TestConnectionToRadarrCommandUnitTests : BaseCommandUnitTest<TestCo
         Mock.Mock<IRadarrHttpClientFactory>().Verify();
     }
 
-    private sealed class StatusCodeHandler(HttpStatusCode statusCode, string reasonPhrase) : HttpMessageHandler
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldDiscardSavedProbe_WhenCredentialsOrObservationChange(bool changeCredentials)
     {
-        protected override Task<HttpResponseMessage> SendAsync(
-            HttpRequestMessage request,
-            CancellationToken cancellationToken
-        ) =>
-            Task.FromResult(
-                new HttpResponseMessage(statusCode) { RequestMessage = request, ReasonPhrase = reasonPhrase }
-            );
+        // Arrange
+        await SetupDatabase(55333);
+        var db = IDbContext;
+        var integration = new RadarrIntegration
+        {
+            Id = Guid.Parse("00000000-0000-0000-0000-000000055333"),
+            DisplayName = "Radarr",
+            BaseUrl = "http://radarr.test",
+            RadarrApiKey = "stored-key",
+            QBittorrentApiKey = "qbt_23456789ABCDEFGHIJKLMNPQ",
+            TorznabApiKey = "0123456789abcdef0123456789abcdef",
+            Category = "movies",
+            DownloadFolderId = FolderTypeDefaults.DefaultDownloadFolderId,
+            ProvisioningState = IntegrationProvisioningState.Configured,
+            LastConnectionTestStatus = TestConnectionStatus.Success,
+            LastConnectionTestHttpStatusCode = 200,
+        };
+        db.RadarrIntegrations.Add(integration);
+        await db.SaveChangesAsync(CancellationToken);
+        var newerObservation = new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc);
+        var client = new HttpClient(new StatusCodeHandler(HttpStatusCode.Unauthorized, "Unauthorized", async ct =>
+        {
+            var row = db.RadarrIntegrations.Where(x => x.Id == integration.Id);
+            if (changeCredentials)
+                await row.ExecuteUpdateAsync(x => x.SetProperty(y => y.RadarrApiKey, "new-key"), ct);
+            else
+                await row.ExecuteUpdateAsync(x => x.SetProperty(y => y.LastConnectionTestedAt, newerObservation), ct);
+        })) { BaseAddress = new Uri(integration.BaseUrl) };
+        var factory = Mock.Mock<IRadarrHttpClientFactory>();
+        factory.Setup(x => x.Create(integration.BaseUrl, integration.RadarrApiKey))
+            .Returns(Result.Ok(client)).Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync<TestConnectionResult>(new TestConnectionToRadarrCommand(integration.Id, null, null));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.Value.Status.ShouldBe(TestConnectionStatus.InvalidApiKey);
+        var saved = await db.RadarrIntegrations.AsNoTracking().SingleAsync(x => x.Id == integration.Id, CancellationToken);
+        (saved.RadarrApiKey, saved.LastConnectionTestStatus, saved.LastConnectionTestHttpStatusCode, saved.LastConnectionTestedAt)
+            .ShouldBe((changeCredentials ? "new-key" : "stored-key", TestConnectionStatus.Success, (int?)200, changeCredentials ? null : (DateTime?)newerObservation));
+        factory.Verify();
+        Mock.Mock<INotificationIntegration>().VerifyNoOtherCalls();
+    }
+
+    private sealed class StatusCodeHandler(HttpStatusCode statusCode, string reasonPhrase, Func<CancellationToken, Task>? beforeResponse = null) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (beforeResponse is not null)
+                await beforeResponse(cancellationToken);
+            return new HttpResponseMessage(statusCode) { RequestMessage = request, ReasonPhrase = reasonPhrase };
+        }
     }
 }

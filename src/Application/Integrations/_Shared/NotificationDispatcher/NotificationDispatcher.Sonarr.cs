@@ -2,17 +2,16 @@ namespace Reaparr.Application;
 
 public sealed partial class NotificationDispatcher
 {
-    public Task<bool> TrackSonarrUnreachableAsync(Guid integrationId) =>
-        TrackSonarrAsync(NotificationEvent.SonarrUnreachable, integrationId);
-
-    public Task<bool> TrackSonarrReachableAsync(Guid integrationId) =>
-        TrackSonarrAsync(NotificationEvent.SonarrReachable, integrationId);
-
-    public Task<bool> TrackSonarrCredentialsRejectedAsync(Guid integrationId) =>
-        TrackSonarrAsync(NotificationEvent.SonarrCredentialsRejected, integrationId);
-
-    public Task<bool> TrackSonarrCredentialsRestoredAsync(Guid integrationId) =>
-        TrackSonarrAsync(NotificationEvent.SonarrCredentialsRestored, integrationId);
+    public async Task TrackSonarrHealthChangedAsync(
+        Guid integrationId, TestConnectionStatus previousStatus, int? previousHttpStatusCode, TestConnectionResult current
+    )
+    {
+        var eventType = GetArrHealthEvent(previousStatus, previousHttpStatusCode, current,
+            (NotificationEvent.SonarrUnreachable, NotificationEvent.SonarrReachable,
+                NotificationEvent.SonarrCredentialsRejected, NotificationEvent.SonarrCredentialsRestored));
+        if (eventType is { } transition)
+            await TrackSonarrAsync(transition, integrationId);
+    }
 
     private async Task<bool> TrackSonarrAsync(NotificationEvent eventType, Guid integrationId)
     {
