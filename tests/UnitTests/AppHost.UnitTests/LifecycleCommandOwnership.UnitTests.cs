@@ -203,6 +203,15 @@ public class LifecycleCommandOwnershipUnitTests : BaseUnitTest
             )
             .Returns((IDisposable?)null)
             .Verifiable(Times.Once());
+        telemetry
+            .Setup(x => x.LibrarySyncFinished(
+                It.Is<LibrarySyncJobQueue>(row => row.PlexLibraryId == library.Id && row.PlexServerId == library.PlexServerId),
+                library.Type,
+                false,
+                LibrarySyncJobStatus.Completed,
+                false
+            ))
+            .Verifiable(Times.Once());
         Mock.Mock<INotificationHubService>()
             .Setup(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()))
             .Returns(Task.CompletedTask)
@@ -238,8 +247,12 @@ public class LifecycleCommandOwnershipUnitTests : BaseUnitTest
         });
 
         Mock.Mock<INotificationIntegration>()
-            .Setup(x => x.TrackLibrarySyncFailedAsync(library.Id))
-            .ReturnsAsync(false)
+            .Setup(x => x.TrackLibrarySyncStartedAsync(library.Id))
+            .ReturnsAsync(true)
+            .Verifiable(Times.Once());
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackLibrarySyncCompletedAsync(library.Id))
+            .ReturnsAsync(true)
             .Verifiable(Times.Once());
         var jobContext = CreateJobContext(new LibrarySyncJobPayload(library.PlexServerId, library.Id));
         await using (var scope = Mock.Container.BeginLifetimeScope())
@@ -258,7 +271,8 @@ public class LifecycleCommandOwnershipUnitTests : BaseUnitTest
         foreach (var context in probe.Contexts.Distinct())
             Should.Throw<ObjectDisposedException>(() => context.ClearChangeTracker());
         telemetry.Verify();
-        Mock.Mock<INotificationIntegration>().Verify(x => x.TrackLibrarySyncFailedAsync(library.Id), Times.Once());
+        Mock.Mock<INotificationIntegration>().Verify();
+        Mock.Mock<INotificationIntegration>().Verify(x => x.TrackLibrarySyncFailedAsync(library.Id), Times.Never());
         notificationHub.Verify();
         coordinator.Verify();
     }
