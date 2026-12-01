@@ -1,5 +1,5 @@
 using System.Threading.Channels;
-using Microsoft.Extensions.Logging;
+using LogLevel = Microsoft.Extensions.Logging.LogLevel;
 
 namespace Reaparr.Application;
 
@@ -17,6 +17,7 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
     private readonly Dictionary<Guid, Lane> _lanes = new();
     private readonly CancellationTokenSource _stopping = new();
     private readonly CancellationToken _stopToken;
+    private readonly ILogger _log;
     private readonly IReaparrDbContextFactory _dbContextFactory;
     private readonly TimeProvider _clock;
     private readonly IHttpClientFactory _httpClientFactory;
@@ -26,6 +27,7 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
     private int _active;
 
     public NotificationDispatcher(
+        ILogger log,
         IReaparrDbContextFactory dbContextFactory,
         TimeProvider clock,
         IHttpClientFactory httpClientFactory,
@@ -33,6 +35,7 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
         IAppRuntimeInfo appRuntimeInfo
     )
     {
+        _log = log.ForContext<NotificationDispatcher>();
         _dbContextFactory = dbContextFactory;
         _clock = clock;
         _httpClientFactory = httpClientFactory;
@@ -115,22 +118,33 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
             if (_stopToken.IsCancellationRequested)
                 continue;
 
-            // This detached boundary must not capture/log URLs, payloads, or delivery outcomes.
+            var result = await Result.Try(async Task () =>
+            {
+                var definition = NotificationEventDefinition.ByEvent[occurrence.EventType];
+                var destinations = await ResolveDestinationsAsync(occurrence.EventType);
+                if (destinations.Count == 0)
+                    return;
 
-            var definition = NotificationEventDefinition.ByEvent[occurrence.EventType];
-            var destinations = await ResolveDestinationsAsync(occurrence.EventType);
-            if (destinations.Count == 0)
-                continue;
+                var json = SerializeEnvelope(
+                    occurrence.EventId,
+                    occurrence.EventType,
+                    occurrence.OccurredAt,
+                    occurrence.Data
+                );
+                foreach (var destination in destinations)
+                    Enqueue(
+                        new SendWork(destination, occurrence.EventType, occurrence.Severity ?? definition.Severity, json)
+                    );
+            }, static ex => new ExceptionalError(ex));
 
-            var json = SerializeEnvelope(
-                occurrence.EventId,
-                occurrence.EventType,
-                occurrence.OccurredAt,
-                occurrence.Data
-            );
-            foreach (var destination in destinations)
-                Enqueue(
-                    new SendWork(destination, occurrence.EventType, occurrence.Severity ?? definition.Severity, json)
+            // Log only safe context; the exception can contain destination or payload details.
+            if (result.IsFailed && result.Errors[0] is ExceptionalError error
+                && !(error.Exception is OperationCanceledException && _stopToken.IsCancellationRequested))
+                _log.Here().Warning(
+                    "Could not route notification {EventId} ({EventType}): {ErrorType}",
+                    occurrence.EventId,
+                    occurrence.EventType,
+                    error.Exception.GetType().Name
                 );
         }
     }
