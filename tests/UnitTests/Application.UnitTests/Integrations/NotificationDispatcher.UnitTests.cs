@@ -791,6 +791,7 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
             .Setup(x => x.CreateClient(HttpClientModule.NotificationClientName))
             .Returns(() => new HttpClient(receiver, disposeHandler: false));
         return new NotificationDispatcher(
+            Mock.Container.Resolve<Serilog.ILogger>(),
             Mock.Container.Resolve<IReaparrDbContextFactory>(),
             clock,
             factory.Object,
