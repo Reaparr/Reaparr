@@ -54,7 +54,9 @@
 					</QCard>
 				</div>
 			</div>
-			<QAlert v-else-if="notificationError" type="error" role="alert">{{ notificationError }}</QAlert>
+			<QAlert v-else-if="notificationError" type="error" role="alert">
+				{{ notificationError }}
+			</QAlert>
 			<NotificationIntegrationForm
 				v-else-if="notificationTransport && (!isEditMode || notificationItem)"
 				ref="notificationForm"
@@ -217,7 +219,7 @@
 	<ConfirmationDialog
 		:name="DialogType.IntegrationDeleteConfirmationDialog"
 		:title="$t('confirmation.delete-integration.title', { name: notificationItem?.displayName ?? store.detail?.name ?? '' })"
-		:text="$t(notificationTransport ? 'help.settings.integrations.notifications.delete-text' : 'confirmation.delete-integration.text')"
+		:text="deleteText"
 		:warning="notificationTransport ? '' : $t('confirmation.delete-integration.warning', { type: store.detail?.type ?? '' })"
 		:confirm-label="$t('general.commands.delete')"
 		:confirm-loading="notificationTransport ? deletingNotification : store.isDeleting"
@@ -275,10 +277,14 @@ const folderPathStore = useFolderPathStore();
 const notificationStore = useNotificationIntegrationsStore();
 const downloadFolders = computed(() => folderPathStore.folderPaths.filter((folderPath) => folderPath.folderType === FolderType.DownloadFolder));
 const integrationLogo = computed(() => integrationChoices.find(({ type }) => type === (get(notificationTransport) ?? store.draft.type))?.icon ?? '');
-const setupLabel = computed(() => store.shouldSaveBeforeSetup ? $t('help.settings.integrations.save-and-setup') : 'Setup');
+const deleteText = computed(() => get(notificationTransport)
+	? $t('help.settings.integrations.notifications.delete-text')
+	: $t('confirmation.delete-integration.text'));
 const integrationTitle = computed(() => {
 	const transport = get(notificationTransport);
-	if (transport) return $t(get(isEditMode) ? 'help.settings.integrations.notifications.edit-title' : 'help.settings.integrations.notifications.add-title', { transport });
+	if (transport) return get(isEditMode)
+		? $t('help.settings.integrations.notifications.edit-title', { transport })
+		: $t('help.settings.integrations.notifications.add-title', { transport });
 	if (store.draft.type === IntegrationType.Radarr) {
 		return get(isEditMode) ? $t('help.settings.integrations.radarr.edit-title') : $t('help.settings.integrations.radarr.add-title');
 	}

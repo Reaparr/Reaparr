@@ -29,6 +29,7 @@ const integrationIcon = computed(() => {
 		case IntegrationType.Webhook: return 'webhook';
 		case IntegrationType.Radarr: return 'radarr';
 		case IntegrationType.Sonarr: return 'sonarr';
+		default: return undefined;
 	}
 });
 

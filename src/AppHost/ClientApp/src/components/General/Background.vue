@@ -33,7 +33,7 @@ const backgroundOverlay = computed(() => {
 });
 
 watch(
-  [
+	[
 		() => settingsStore.generalSettings.disableAnimatedBackground,
 		() => $q.screen.lt.md,
 	],
@@ -41,7 +41,7 @@ watch(
 );
 
 function toggleAnimatedBackground(state: boolean) {
-  return state ? setupBackgroundEffect() : destroyBackgroundEffect();
+	return state ? setupBackgroundEffect() : destroyBackgroundEffect();
 }
 
 onMounted(() => {

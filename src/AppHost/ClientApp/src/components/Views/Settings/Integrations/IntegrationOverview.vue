@@ -1,6 +1,8 @@
 <template>
 	<QSection :header="$t('components.navigation-drawer.integrations')">
-		<QAlert v-if="notificationError" type="error">{{ notificationError }}</QAlert>
+		<QAlert v-if="notificationError" type="error">
+			{{ notificationError }}
+		</QAlert>
 		<QRow justify="center">
 			<QCol v-for="integration in items" :key="integration.id" class="q-pa-sm" cols="12" sm="6" md="3">
 				<IntegrationCard :integration="integration" @edit="openEdit" />

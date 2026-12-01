@@ -1180,10 +1180,6 @@
                 "test-success": "Connexion réussie",
                 "test-failed": "Échec de la connexion",
                 "test-url": "URL tentée : {url}",
-                "connection-status": {
-                    "connected": "Connecté",
-                    "unconnected": "Non connecté"
-                },
                 "validation": {
                     "category-unique": "Cette catégorie est déjà utilisée par une autre intégration {type}.",
                     "base-url-unique": "Cette URL de base est déjà utilisée par une autre intégration {type}."

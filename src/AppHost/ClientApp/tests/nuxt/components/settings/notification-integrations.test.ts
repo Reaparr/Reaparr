@@ -76,7 +76,7 @@ describe('notification integrations settings', () => {
 		expect(libraryGroup.element).toHaveProperty('indeterminate', true);
 		expect(wrapper.get('[data-cy="notification-event-library_sync.started"] input').element).toHaveProperty('checked', true);
 		expect(wrapper.get('[data-cy="notification-event-plex_access.library_revoked"] input').element).toHaveProperty('checked', false);
-		expect(wrapper.findAll('fieldset legend').map(legend => legend.text())).toEqual(['Downloads', 'Plex Library']);
+		expect(wrapper.findAll('fieldset legend').map((legend) => legend.text())).toEqual(['Downloads', 'Plex Library']);
 		await wrapper.get('[data-cy="notification-url"]').setValue('https://draft.example.test');
 		await wrapper.get('[data-cy="notification-header-name"]').setValue('X-Secret');
 		await wrapper.get('[data-cy="notification-header-value"]').setValue('draft-secret');
