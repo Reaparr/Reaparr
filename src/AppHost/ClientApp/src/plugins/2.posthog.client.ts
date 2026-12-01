@@ -52,12 +52,17 @@ const replayUrlPropertyNames: Record<string, true> = {
 };
 const credentialPropertyNames: Record<string, true> = {
 	authorization: true, proxyauthorization: true, apikey: true, password: true, confirmpassword: true, currentpassword: true, newpassword: true,
-	cookie: true, cookies: true, setcookie: true, credential: true, credentials: true, secret: true, token: true, accesstoken: true, refreshtoken: true,
-	authtoken: true, authenticationtoken: true, plexauthtoken: true, xplextoken: true, xapikey: true, sid: true, sessiontoken: true,
+	cookie: true, cookies: true, setcookie: true, credential: true, credentials: true, secret: true, sid: true,
+	headervalue: true, verificationcode: true,
 };
 
 function normalizedPropertyName(name: string): string {
 	return name.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+}
+
+function isCredentialProperty(name: string): boolean {
+	const key = normalizedPropertyName(name);
+	return key.endsWith('token') || key.endsWith('apikey') || credentialPropertyNames[key] === true;
 }
 
 function looksLikeUrl(value: string): boolean {
@@ -71,7 +76,7 @@ function looksLikeUrl(value: string): boolean {
 /** Redact credential parameters without dropping repeated diagnostic values or nested URLs. */
 function redactParameters(parameters: URLSearchParams): void {
 	for (const key of [...parameters.keys()]) {
-		if (credentialPropertyNames[normalizedPropertyName(key)]) {
+		if (isCredentialProperty(key)) {
 			parameters.set(key, '[redacted]');
 			continue;
 		}
@@ -137,7 +142,7 @@ export function maskReplayAttribute(name: string, value: string, element?: Eleme
 /** Keep native debugging content; credentials are redacted before replay leaves the browser. */
 export function maskReplayNetworkRequest(data: CapturedNetworkRequest): CapturedNetworkRequest | null {
 	const url = new URL(data.name, window.location.href);
-	if (/\/e\/(?:i|s|e|batch|capture|flags|decide|array|static)(?:\/|$)/.test(url.pathname)) return null;
+	if (/\/e\/(?:submit|submit-batch|i|s|e|batch|capture|flags|decide|array|static)(?:\/|$)/.test(url.pathname)) return null;
 	// Notification destinations may carry secrets in the URL or a custom header value.
 	if (/\/api\/integration(?:\/?$|\/(?:apprise|webhooks)(?:\/|$))/i.test(url.pathname)) return null;
 	const masked = { ...data, name: redactUrlCredentials(data.name) };
@@ -177,7 +182,7 @@ function sanitizeValue(value: unknown, propertyName: string): unknown {
 
 	const sanitized: Record<string, unknown> = {};
 	for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-		if (credentialPropertyNames[normalizedPropertyName(key)]) {
+		if (isCredentialProperty(key)) {
 			sanitized[key] = '[redacted]';
 			continue;
 		}
@@ -272,6 +277,7 @@ export default defineNuxtPlugin({
 				$app_version: bootstrap.releaseVersion,
 				build_date: bootstrap.buildDate,
 				runtime_mode: bootstrap.runtimeMode,
+				platform: bootstrap.platform,
 				runtime_identifier: bootstrap.runtimeIdentifier,
 				release_channel: bootstrap.releaseChannel,
 				runtime_environment: bootstrap.runtimeEnvironment,
