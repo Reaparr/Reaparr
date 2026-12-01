@@ -69,7 +69,7 @@ import { useSubscription } from '@vueuse/rxjs';
 import { finalize } from 'rxjs';
 import { useNotificationIntegrationsStore } from '@store';
 import { NotificationTransport, type NotificationEventDefinition, type NotificationIntegrationDTO } from '@dto';
-import { groupBy } from 'lodash-es';
+import { groupBy, sortBy } from 'lodash-es';
 import type { QForm } from 'quasar';
 
 const props = defineProps<{
@@ -98,16 +98,21 @@ const disabledEvents = reactive(new Set(props.item?.disabledEvents));
 const isApprise = computed(() => props.transport === NotificationTransport.Apprise);
 const categoryIcons: Record<string, string> = {
 	Downloads: 'mdi-download-outline',
-	'Library Sync': 'mdi-sync',
-	'Plex Server Management': 'mdi-server',
-	'Plex Library Management': 'mdi-bookshelf',
-	'Storage Health': 'mdi-harddisk',
-	'Reaparr Updates': 'mdi-update',
-	'Reaparr Lifecycle': 'mdi-power',
-	Sonarr: 'mdi-television',
-	Radarr: 'mdi-movie-outline',
+	'Plex Library': 'mdi-bookshelf',
+	'Plex Server': 'mdi-server',
+	'Plex Account': 'mdi-account-outline',
+	Integrations: 'mdi-connection',
+	Reaparr: 'mdi-power',
+	Storage: 'mdi-harddisk',
 };
-const groupedEvents = computed(() => groupBy(props.events ?? [], e => e.category));
+const categoryOrder = Object.keys(categoryIcons);
+const groupedEvents = computed(() => Object.fromEntries(sortBy(
+	Object.entries(groupBy(props.events ?? [], e => e.category)),
+	([category]) => {
+		const index = categoryOrder.indexOf(category);
+		return index === -1 ? categoryOrder.length : index;
+	},
+)));
 const { t: translate } = useI18n();
 const required = (value: string) => Boolean(value?.trim()) || t('required');
 const notificationStore = useNotificationIntegrationsStore();
