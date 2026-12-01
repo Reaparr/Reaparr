@@ -311,24 +311,26 @@ describe('Telemetry diagnostics', () => {
 		});
 	});
 
-	(isolatedNativeBuild ? it : it.skip)('Should retain native network debug data without credential values', () => {
+	(isolatedNativeBuild ? it : it.skip)('Should retain native Plex network debug data without credential values', () => {
 		cy.intercept('GET', TelemetryPaths.getBrowserTelemetryBootstrapEndpoint(), {
-			body: generateResultDTO<BrowserTelemetryBootstrapDTO>({ apiHost: 'https://posthog.isolated.test', projectToken: 'phc_cypress', distinctId: 'c8b4b3fa-a606-477a-9079-79833ea61558', releaseVersion: '0.41.0-dev.1', buildDate: '2026-11-29T12:34:56Z', releaseChannel: 'dev', runtimeEnvironment: 'Production', runtimeMode: 'docker', runtimeIdentifier: 'browser', platform: 'browser' }),
+			body: generateResultDTO<BrowserTelemetryBootstrapDTO>({ apiHost: 'https://posthog.isolated.test', projectToken: 'phc_cypress', distinctId: 'c8b4b3fa-a606-477a-9079-79833ea61558', releaseVersion: '0.41.0-dev.1', sourceRevision, buildDate: '2026-11-29T12:34:56Z', releaseChannel: 'dev', runtimeEnvironment: 'Production', runtimeMode: 'docker', runtimeIdentifier: 'browser', platform: 'browser' }),
 		});
-		cy.intercept('POST', '**/debug-network?*', {
-			body: { result: 'debug-result', accessToken: 'network-credential-sentinel' },
-			headers: { 'content-type': 'application/json', 'x-debug-response': 'response-value' },
+		cy.intercept('POST', '**/api/plex/debug-network?*', {
+			body: { result: 'safe-plex-response-marker', customAuthenticationToken: 'network-credential-sentinel' },
+			headers: { 'content-type': 'application/json', 'x-debug-response': 'safe-plex-header-marker' },
 		});
 		cy.visit(route('/').replace('localhost', 'reaparr.localhost'));
 		cy.getCy('account-selector-btn').should('be.visible').click();
-		cy.wait('@native-lazy-recorder');
+		cy.wrap(null, { timeout: 30000 }).should(() => {
+			expect(nativeCaptures.some((capture) => capture.event === '$snapshot'), 'native recorder started').to.equal(true);
+		});
 		cy.window().then((window) => {
 			const request = new window.XMLHttpRequest();
-			request.open('POST', '/debug-network?search=movie&token=network-credential-sentinel');
+			request.open('POST', '/api/plex/debug-network?search=safe-plex-query-marker&token=network-credential-sentinel');
 			request.setRequestHeader('content-type', 'application/json');
 			request.setRequestHeader('authorization', 'Bearer network-credential-sentinel');
-			request.setRequestHeader('x-debug-request', 'request-value');
-			request.send(JSON.stringify({ search: 'exact movie search', password: 'network-credential-sentinel' }));
+			request.setRequestHeader('x-debug-request', 'safe-plex-header-marker');
+			request.send(JSON.stringify({ search: 'safe-plex-body-marker', manualAuthenticationToken: 'network-credential-sentinel' }));
 		});
 		cy.wrap(null, { timeout: 30000 }).should(() => {
 			const requests: unknown[] = [];
@@ -340,18 +342,19 @@ describe('Telemetry diagnostics', () => {
 					if (Array.isArray(payload?.requests)) requests.push(...payload.requests);
 				}
 			}
-			const request = requests.map(asRecord).find((entry) => String(entry?.name).includes('/debug-network'));
+			const request = requests.map(asRecord).find((entry) => String(entry?.name).includes('/api/plex/debug-network'));
 			const serialized = JSON.stringify(request ?? {});
-			expect(serialized).to.contain('exact movie search');
-			expect(serialized).to.contain('debug-result');
-			expect(serialized).to.contain('request-value');
-			expect(serialized).to.contain('response-value');
+			expect(serialized).to.contain('safe-plex-query-marker');
+			expect(serialized).to.contain('safe-plex-body-marker');
+			expect(serialized).to.contain('safe-plex-response-marker');
+			expect(serialized).to.contain('safe-plex-header-marker');
 			expect(serialized).not.to.contain('network-credential-sentinel');
 			const pageview = nativeCaptures.find((capture) => capture.event === '$pageview');
 			expect(pageview?.properties.$current_url).to.contain('/');
 			expect(pageview?.properties.$geoip_disable).to.equal(false);
 			expect(pageview?.properties.release_channel).to.equal('dev');
 			expect(pageview?.properties.runtime_environment).to.equal('Production');
+			expect(pageview?.properties.platform).to.equal('browser');
 			expect(pageview?.properties.$app_version).to.equal('0.41.0-dev.1');
 			expect(pageview?.properties.build_date).to.equal('2026-11-29T12:34:56Z');
 			expect(pageview?.properties).not.to.have.property('release');

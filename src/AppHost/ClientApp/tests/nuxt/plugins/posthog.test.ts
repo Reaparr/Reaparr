@@ -170,6 +170,9 @@ describe('PostHog browser plugin', () => {
 		const request = { name: '/base/e/s/', entryType: 'resource', startTime: 0, duration: 1 } satisfies CapturedNetworkRequest;
 		// Act / Assert
 		expect(maskReplayNetworkRequest(request)).toBeNull();
+		for (const alias of ['submit', 'submit-batch']) {
+			expect(maskReplayNetworkRequest({ ...request, name: `/base/e/${alias}/` })).toBeNull();
+		}
 		const url = new URL(redactUrlCredentials('https://example.test/?q=one&q=two&redirect=https%3A%2F%2Fexample.test%2F%3Ftoken%3Dsecret#token=secret&tab=details'));
 		expect(url.searchParams.getAll('q')).toEqual(['one', 'two']);
 		expect(url.searchParams.get('redirect')).toBe('https://example.test/?token=%5Bredacted%5D');
@@ -197,6 +200,17 @@ describe('PostHog browser plugin', () => {
 		} satisfies CapturedNetworkRequest;
 
 		expect(maskReplayNetworkRequest(request)).toBeNull();
+	});
+
+	test('Should strip application credentials from recorded API traffic', () => {
+		const request: CapturedNetworkRequest = {
+			name: '/api/PlexAccount/validate/token', entryType: 'resource', startTime: 0, duration: 1,
+			requestBody: JSON.stringify({ manualAuthenticationToken: 'request-secret', plexAccountId: 7 }),
+			responseBody: JSON.stringify({ value: { customAuthenticationToken: 'response-secret', isValidated: true } }),
+		};
+		const masked = maskReplayNetworkRequest(request);
+		expect(JSON.parse(masked!.requestBody!)).toEqual({ manualAuthenticationToken: '[redacted]', plexAccountId: 7 });
+		expect(JSON.parse(masked!.responseBody!)).toEqual({ value: { customAuthenticationToken: '[redacted]', isValidated: true } });
 	});
 
 	test('Should initialize from public bootstrap before login and continue through logout', async () => {
@@ -249,6 +263,7 @@ describe('PostHog browser plugin', () => {
 			.toBeLessThan(posthogMock.client.register.mock.invocationCallOrder[0]!);
 		expect(posthogMock.client.register).toHaveBeenCalledWith(expect.objectContaining({
 			release_channel: 'dev', runtime_environment: 'Production', runtime_mode: 'docker', runtime_identifier: 'linux-x64',
+			platform: bootstrap.platform,
 		}));
 		expect(posthogMock.client.register).toHaveBeenCalledWith(expect.objectContaining({ $app_version: bootstrap.releaseVersion, build_date: bootstrap.buildDate }));
 		expect(posthogMock.client.identify).toHaveBeenCalledWith(bootstrap.distinctId, {
