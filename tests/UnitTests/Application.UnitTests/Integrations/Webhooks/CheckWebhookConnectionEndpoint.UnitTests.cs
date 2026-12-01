@@ -16,8 +16,8 @@ public class CheckWebhookConnectionEndpointUnitTests
         await SetupDatabase(55323);
         Action<IServiceCollection> extraServices = services =>
             services
-                .AddSingleton<IAppRuntimeInfo>(new Reaparr.BaseTests.MockAppRuntimeInfo())
-                .AddSingleton<IAppBuildInfo>(new Reaparr.BaseTests.MockAppBuildInfo());
+                .AddSingleton<IAppRuntimeInfo>(new MockAppRuntimeInfo())
+                .AddSingleton<IAppBuildInfo>(new MockAppBuildInfo());
 
         // Act
         var endpointResult = await TestEndpointHandleAsync(

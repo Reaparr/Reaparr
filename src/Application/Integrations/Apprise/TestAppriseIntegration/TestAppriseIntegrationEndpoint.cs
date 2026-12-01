@@ -25,7 +25,7 @@ public sealed class TestAppriseIntegrationEndpoint : EndpointWithoutRequest<Resu
         Post(ApiRoutes.IntegrationController + "/Apprise/{integrationId:guid}/Test");
         Policies("AuthenticatedUsers");
         Description(x =>
-            x.Produces<ResultDTO<NotificationTestAcknowledgment>>(200).Produces(404).Produces(502).Produces(504)
+            x.Produces<ResultDTO<NotificationTestAcknowledgment>>().Produces(404).Produces(502).Produces(504)
         );
     }
 

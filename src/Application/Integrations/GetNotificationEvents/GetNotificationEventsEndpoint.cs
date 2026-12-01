@@ -8,8 +8,6 @@ public sealed class GetNotificationEventsEndpoint : EndpointWithoutRequest<Resul
         .ByEvent.Select(x => new NotificationEventOption(x.Key, x.Value.Category, x.Value.Title))
         .ToList();
 
-    public GetNotificationEventsEndpoint() { }
-
     public override void Configure()
     {
         Get(ApiRoutes.IntegrationController + "/NotificationEvents");

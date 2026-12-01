@@ -104,10 +104,6 @@ public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<Refre
                 CancellationToken
             )
         ).ShouldBeGreaterThan(0);
-        var revokedLibraryIds = await dbContext
-            .PlexAccountLibraries.Where(x => x.PlexAccountId == revokedAccount.Id)
-            .Select(x => x.PlexLibraryId)
-            .ToListAsync(CancellationToken);
 
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>

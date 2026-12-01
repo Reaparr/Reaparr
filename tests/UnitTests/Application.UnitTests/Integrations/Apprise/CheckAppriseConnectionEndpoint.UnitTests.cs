@@ -1,7 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
-using Reaparr.BaseTests;
-using Reaparr.Domain;
-
 namespace Reaparr.Application.UnitTests;
 
 public sealed class CheckAppriseConnectionEndpointUnitTests

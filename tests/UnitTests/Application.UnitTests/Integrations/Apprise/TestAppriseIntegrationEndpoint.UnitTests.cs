@@ -1,6 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
-using Reaparr.Domain;
-
 namespace Reaparr.Application.UnitTests;
 
 public sealed class TestAppriseIntegrationEndpointUnitTests

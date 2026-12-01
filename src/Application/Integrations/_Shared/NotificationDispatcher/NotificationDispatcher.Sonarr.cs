@@ -3,14 +3,25 @@ namespace Reaparr.Application;
 public sealed partial class NotificationDispatcher
 {
     public async Task TrackSonarrHealthChangedAsync(
-        Guid integrationId, TestConnectionStatus previousStatus, int? previousHttpStatusCode, TestConnectionResult current
+        Guid integrationId,
+        TestConnectionStatus previousStatus,
+        int? previousHttpStatusCode,
+        TestConnectionResult current
     )
     {
-        var eventType = GetArrHealthEvent(previousStatus, previousHttpStatusCode, current,
-            (NotificationEvent.SonarrUnreachable, NotificationEvent.SonarrReachable,
-                NotificationEvent.SonarrCredentialsRejected, NotificationEvent.SonarrCredentialsRestored));
+        var eventType = GetArrHealthEvent(
+            previousStatus,
+            previousHttpStatusCode,
+            current,
+            (
+                NotificationEvent.SonarrUnreachable,
+                NotificationEvent.SonarrReachable,
+                NotificationEvent.SonarrCredentialsRejected,
+                NotificationEvent.SonarrCredentialsRestored
+            )
+        );
         if (eventType is { } transition)
-            await TrackSonarrAsync(transition, integrationId);
+            _ = await TrackSonarrAsync(transition, integrationId);
     }
 
     private async Task<bool> TrackSonarrAsync(NotificationEvent eventType, Guid integrationId)

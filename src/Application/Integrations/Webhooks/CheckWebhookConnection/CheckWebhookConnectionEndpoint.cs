@@ -36,7 +36,7 @@ public sealed class CheckWebhookConnectionEndpoint
     {
         Post(ApiRoutes.IntegrationController + "/Webhooks/Connection");
         Policies("AuthenticatedUsers");
-        Description(x => x.Produces<ResultDTO<NotificationTestAcknowledgment>>(200).Produces(502).Produces(504));
+        Description(x => x.Produces<ResultDTO<NotificationTestAcknowledgment>>().Produces(502).Produces(504));
     }
 
     public override async Task HandleAsync(CheckWebhookConnectionRequest req, CancellationToken ct)
@@ -50,10 +50,10 @@ public sealed class CheckWebhookConnectionEndpoint
             Instance = new
             {
                 InstanceRunId = Guid.Parse(_runtimeInfo.AppRunId),
-                _buildInfo.Version,
-                _buildInfo.InformationalVersion,
-                _buildInfo.RuntimeMode,
-                _buildInfo.RuntimeIdentifier,
+                Version = _buildInfo.Version,
+                InformationalVersion = _buildInfo.InformationalVersion,
+                RuntimeMode = _buildInfo.RuntimeMode,
+                RuntimeIdentifier = _buildInfo.RuntimeIdentifier,
                 Environment = _runtimeInfo.DotnetEnvironment,
             },
             Data = new { IntegrationId = Guid.NewGuid() },

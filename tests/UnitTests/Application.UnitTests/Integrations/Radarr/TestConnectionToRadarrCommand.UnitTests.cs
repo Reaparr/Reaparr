@@ -50,9 +50,10 @@ public class TestConnectionToRadarrCommandUnitTests : BaseCommandUnitTest<TestCo
             Category = "movies",
             DownloadFolderId = FolderTypeDefaults.DefaultDownloadFolderId,
             ProvisioningState = IntegrationProvisioningState.Configured,
-            LastConnectionTestStatus = previousCode == HttpStatusCode.Unauthorized
-                ? TestConnectionStatus.InvalidApiKey
-                : TestConnectionStatus.ConnectionFailed,
+            LastConnectionTestStatus =
+                previousCode == HttpStatusCode.Unauthorized
+                    ? TestConnectionStatus.InvalidApiKey
+                    : TestConnectionStatus.ConnectionFailed,
             LastConnectionTestHttpStatusCode = (int?)previousCode,
             LastConnectionTestedAt = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
         };
@@ -70,9 +71,19 @@ public class TestConnectionToRadarrCommandUnitTests : BaseCommandUnitTest<TestCo
             .Returns(Result.Ok(client))
             .Verifiable(Times.Once());
         var notifications = Mock.Mock<INotificationIntegration>();
-        notifications.Setup(x => x.TrackRadarrHealthChangedAsync(integration.Id, integration.LastConnectionTestStatus, (int?)previousCode,
-                It.Is<TestConnectionResult>(r => r.Status == TestConnectionStatus.Success && r.HttpStatusCode == 200)))
-            .Returns(Task.CompletedTask).Verifiable(Times.Once());
+        notifications
+            .Setup(x =>
+                x.TrackRadarrHealthChangedAsync(
+                    integration.Id,
+                    integration.LastConnectionTestStatus,
+                    (int?)previousCode,
+                    It.Is<TestConnectionResult>(r =>
+                        r.Status == TestConnectionStatus.Success && r.HttpStatusCode == 200
+                    )
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
 
         // Act
         var result = await TestHandlerExecuteAsync<TestConnectionResult>(command);
@@ -248,34 +259,61 @@ public class TestConnectionToRadarrCommandUnitTests : BaseCommandUnitTest<TestCo
         await db.SaveChangesAsync(CancellationToken);
         var newerObservation = new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc);
         var client = new HttpClient(new StatusCodeHandler(HttpStatusCode.Unauthorized, "Unauthorized", async ct =>
-        {
-            var row = db.RadarrIntegrations.Where(x => x.Id == integration.Id);
-            if (changeCredentials)
-                await row.ExecuteUpdateAsync(x => x.SetProperty(y => y.RadarrApiKey, "new-key"), ct);
-            else
-                await row.ExecuteUpdateAsync(x => x.SetProperty(y => y.LastConnectionTestedAt, newerObservation), ct);
-        })) { BaseAddress = new Uri(integration.BaseUrl) };
+            {
+                var row = db.RadarrIntegrations.Where(x => x.Id == integration.Id);
+                if (changeCredentials)
+                    await row.ExecuteUpdateAsync(x => x.SetProperty(y => y.RadarrApiKey, "new-key"), ct);
+                else
+                    await row.ExecuteUpdateAsync(
+                        x => x.SetProperty(y => y.LastConnectionTestedAt, newerObservation),
+                        ct
+                    );
+            })) { BaseAddress = new Uri(integration.BaseUrl) };
         var factory = Mock.Mock<IRadarrHttpClientFactory>();
-        factory.Setup(x => x.Create(integration.BaseUrl, integration.RadarrApiKey))
-            .Returns(Result.Ok(client)).Verifiable(Times.Once());
+        factory
+            .Setup(x => x.Create(integration.BaseUrl, integration.RadarrApiKey))
+            .Returns(Result.Ok(client))
+            .Verifiable(Times.Once());
 
         // Act
-        var result = await TestHandlerExecuteAsync<TestConnectionResult>(new TestConnectionToRadarrCommand(integration.Id, null, null));
+        var result = await TestHandlerExecuteAsync<TestConnectionResult>(
+            new TestConnectionToRadarrCommand(integration.Id, null, null)
+        );
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
         result.Value.Status.ShouldBe(TestConnectionStatus.InvalidApiKey);
-        var saved = await db.RadarrIntegrations.AsNoTracking().SingleAsync(x => x.Id == integration.Id, CancellationToken);
-        (saved.RadarrApiKey, saved.LastConnectionTestStatus, saved.LastConnectionTestHttpStatusCode, saved.LastConnectionTestedAt)
-            .ShouldBe((changeCredentials ? "new-key" : "stored-key", TestConnectionStatus.Success, (int?)200, changeCredentials ? null : (DateTime?)newerObservation));
+        var saved = await db
+            .RadarrIntegrations.AsNoTracking()
+            .SingleAsync(x => x.Id == integration.Id, CancellationToken);
+        (
+            saved.RadarrApiKey,
+            saved.LastConnectionTestStatus,
+            saved.LastConnectionTestHttpStatusCode,
+            saved.LastConnectionTestedAt
+        ).ShouldBe(
+            (
+                changeCredentials ? "new-key" : "stored-key",
+                TestConnectionStatus.Success,
+                200,
+                changeCredentials ? null : newerObservation
+            )
+        );
         factory.Verify();
         Mock.Mock<INotificationIntegration>().VerifyNoOtherCalls();
     }
 
-    private sealed class StatusCodeHandler(HttpStatusCode statusCode, string reasonPhrase, Func<CancellationToken, Task>? beforeResponse = null) : HttpMessageHandler
+    private sealed class StatusCodeHandler(
+        HttpStatusCode statusCode,
+        string reasonPhrase,
+        Func<CancellationToken, Task>? beforeResponse = null
+    ) : HttpMessageHandler
     {
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
         {
             if (beforeResponse is not null)
                 await beforeResponse(cancellationToken);
