@@ -16,7 +16,7 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
         });
 
         var downloadTask = await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
-        var selectedAccount = await IDbContext.GetPlexServerAccountAsync(downloadTask.PlexServerId, CancellationToken);
+        var selectedAccount = await IDbContext.GetPlexServerTokenAsync(downloadTask.PlexServerId, CancellationToken);
         SetupHttpClientFactory(HttpStatusCode.OK);
 
         var sut = CreateSut();
@@ -32,7 +32,7 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
         result.Value.DownloadUrl.ShouldNotContain("download=1");
         result.Errors.Count.ShouldBe(0);
         result.Value.PlexAccountId.ShouldBe(selectedAccount.Value.PlexAccountId);
-        result.Value.PlexAccountDisplayName.ShouldBe(selectedAccount.Value.PlexAccount!.DisplayName);
+        result.Value.PlexAccountDisplayName.ShouldBe(selectedAccount.Value.PlexAccountDisplayName);
         result.Value.DownloadUrl.ShouldContain(selectedAccount.Value.AuthToken);
         Mock.Mock<IHttpClientFactory>().Verify(x => x.CreateClient(It.IsAny<string>()), Times.Once());
     }
@@ -130,14 +130,14 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
         });
 
         var downloadTask = await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
-        var selectedAccount = await IDbContext.GetPlexServerAccountAsync(downloadTask.PlexServerId, CancellationToken);
+        var selectedAccount = await IDbContext.GetPlexServerTokenAsync(downloadTask.PlexServerId, CancellationToken);
         SetupHttpClientFactory(HttpStatusCode.Forbidden, HttpStatusCode.Unauthorized);
         Mock.Mock<IEventPublisher>()
             .Setup(x =>
                 x.PublishAsync(
                     It.Is<PlexAccountInvalidatedNotification>(notification =>
                         notification.PlexAccountId == selectedAccount.Value.PlexAccountId
-                        && notification.PlexAccountDisplayName == selectedAccount.Value.PlexAccount!.DisplayName
+                        && notification.PlexAccountDisplayName == selectedAccount.Value.PlexAccountDisplayName
                     ),
                     Mode.WaitForAll,
                     CancellationToken
@@ -272,10 +272,10 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
             .PlexAccountServers.OrderBy(x => x.PlexAccountId)
             .Select(x => new { x.PlexAccountId, x.AuthToken })
             .ToListAsync(CancellationToken);
-        var selectedAccount = await IDbContext.GetPlexServerAccountAsync(downloadTask.PlexServerId, CancellationToken);
+        var selectedAccount = await IDbContext.GetPlexServerTokenAsync(downloadTask.PlexServerId, CancellationToken);
         selectedAccount.IsSuccess.ShouldBeTrue();
         selectedAccount.Errors.Count.ShouldBe(0);
-        var selectedDisplayName = selectedAccount.Value.PlexAccount!.DisplayName;
+        var selectedDisplayName = selectedAccount.Value.PlexAccountDisplayName;
         SetupHttpClientFactory(HttpStatusCode.Unauthorized);
         Mock.Mock<IEventPublisher>()
             .Setup(x =>

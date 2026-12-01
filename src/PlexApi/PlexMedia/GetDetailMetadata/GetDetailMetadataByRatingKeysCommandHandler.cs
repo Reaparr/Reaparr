@@ -39,7 +39,7 @@ public class GetDetailMetadataByRatingKeysCommandHandler
             return connectionResult.ToResult();
 
         var client = _plexApiClientFactory.CreateClient(
-            tokenResult.Value,
+            tokenResult.Value.AuthToken,
             new PlexApiClientOptions
             {
                 ConnectionUrl = connectionResult.Value.Url,

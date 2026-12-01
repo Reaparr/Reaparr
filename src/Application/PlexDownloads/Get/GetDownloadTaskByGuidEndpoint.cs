@@ -75,7 +75,7 @@ public class GetDownloadTaskByGuidEndpoint : Endpoint<GetDownloadTaskByGuidReque
 
             await Send.FluentResult(
                 Result.Ok(downloadTask),
-                x => x.ToDTO(downloadUrl.ValueOrDefault ?? string.Empty),
+                x => x.ToDTO(downloadUrl.ValueOrDefault.DownloadUrl ?? string.Empty),
                 ct
             );
             return;

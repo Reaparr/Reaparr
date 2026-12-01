@@ -41,11 +41,11 @@ public class GetDashTranscodeDecisionCommandHandler
         CancellationToken cancellationToken
     )
     {
-        var accountResult = await _dbContext.GetPlexServerAccountAsync(command.PlexServerId, cancellationToken);
-        if (accountResult.IsCancelledOrFailed)
-            return accountResult.ToResult();
+        var tokenResult = await _dbContext.GetPlexServerTokenAsync(command.PlexServerId, cancellationToken);
+        if (tokenResult.IsCancelledOrFailed)
+            return tokenResult.ToResult();
 
-        var accountServer = accountResult.Value;
+        var token = tokenResult.Value;
 
         var connectionResult = await _dbContext.ChoosePlexServerConnection(command.PlexServerId, cancellationToken);
         if (connectionResult.IsFailed)
@@ -61,12 +61,12 @@ public class GetDashTranscodeDecisionCommandHandler
 
         var debugDecisionUrl = new Url(connectionResult.Value.Url)
             .AppendPathSegment("video/:/transcode/universal/decision")
-            .ApplyDashTranscodeQueryParams(decisionRequest.ToMakeDecisionRequest(), accountServer.AuthToken)
+            .ApplyDashTranscodeQueryParams(decisionRequest.ToMakeDecisionRequest(), token.AuthToken)
             .ToString();
 
         _log.Here().Information("Requesting Plex transcode decision URL: {Url}", debugDecisionUrl);
 
-        var client = _plexApiClientFactory.CreateClient(accountServer.AuthToken, options, cancellationToken);
+        var client = _plexApiClientFactory.CreateClient(token.AuthToken, options, cancellationToken);
         var decisionResponse = await client
             .Transcoder.MakeDecisionAsync(decisionRequest.ToMakeDecisionRequest())
             .ToResponse(cancellationToken);
@@ -77,10 +77,7 @@ public class GetDashTranscodeDecisionCommandHandler
             {
                 var publishResult = await Result.Try(() =>
                     _eventPublisher.PublishAsync(
-                        new PlexAccountInvalidatedNotification(
-                            accountServer.PlexAccountId,
-                            accountServer.PlexAccount!.DisplayName
-                        ),
+                        new PlexAccountInvalidatedNotification(token.PlexAccountId, token.PlexAccountDisplayName),
                         Mode.WaitForAll,
                         cancellationToken
                     )

@@ -150,7 +150,7 @@ public sealed class GetPlexMediaThumbnailImageEndpoint : Endpoint<GetPlexMediaTh
             return;
         }
 
-        var token = tokenResult.Value;
+        var token = tokenResult.Value.AuthToken;
 
         // Use the named PlexThumbnail HttpClient with connection pooling
         var client = _httpClientFactory.CreateClient(HttpClientModule.PlexThumbnailClientName);

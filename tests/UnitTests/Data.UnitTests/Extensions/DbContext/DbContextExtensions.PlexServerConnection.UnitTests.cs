@@ -515,7 +515,7 @@ public class DbContextExtensionsPlexServerConnectionUnitTests : BaseUnitTest
 
         // Assert
         var sql = reads.ShouldHaveSingleItem();
-        sql.ShouldMatch("(?m)^\\s*SELECT [^,\\r\\n]+\\.\"AuthToken\"\\s*$");
+        sql.ShouldMatch("(?m)^\\s*SELECT [^,\\r\\n]+\\.\"(?:AuthToken|PlexAccountId)\"[^,\\r\\n]*(?:,\\s*[^,\\r\\n]+\\.\"(?:AuthToken|PlexAccountId|DisplayName)\")*\\s*$");
         if (expectedToken is null)
         {
             result.IsFailed.ShouldBeTrue();
@@ -526,7 +526,7 @@ public class DbContextExtensionsPlexServerConnectionUnitTests : BaseUnitTest
         {
             result.IsSuccess.ShouldBeTrue();
             result.Errors.Count.ShouldBe(0);
-            result.Value.ShouldBe(expectedToken);
+            result.Value.AuthToken.ShouldBe(expectedToken);
         }
         (
             await dbContext
@@ -575,7 +575,7 @@ public class DbContextExtensionsPlexServerConnectionUnitTests : BaseUnitTest
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        result.Value.ShouldBe("NON_MAIN_TOKEN");
+        result.Value.AuthToken.ShouldBe("NON_MAIN_TOKEN");
     }
 
     [Test]
@@ -596,7 +596,7 @@ public class DbContextExtensionsPlexServerConnectionUnitTests : BaseUnitTest
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        result.Value.ShouldBe(mainAccess.AuthToken);
+        result.Value.AuthToken.ShouldBe(mainAccess.AuthToken);
     }
 
     [Test]
@@ -635,7 +635,7 @@ public class DbContextExtensionsPlexServerConnectionUnitTests : BaseUnitTest
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        result.Value.ShouldBe(mainAccess.AuthToken);
+        result.Value.AuthToken.ShouldBe(mainAccess.AuthToken);
     }
 
     [Test]
@@ -675,7 +675,7 @@ public class DbContextExtensionsPlexServerConnectionUnitTests : BaseUnitTest
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        result.Value.ShouldBe(access.AuthToken);
+        result.Value.AuthToken.ShouldBe(access.AuthToken);
     }
 
     [Test]
