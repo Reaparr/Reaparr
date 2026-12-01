@@ -2,8 +2,15 @@ namespace Reaparr.Application;
 
 public sealed partial class NotificationDispatcher
 {
-    public bool TrackPlexServerAccessChanged(RefreshPlexServerAccessRapport report) =>
-        TryPublish(NotificationEvent.PlexAccessServerChanged, report);
+    public void TrackPlexServerAccessChanged(RefreshPlexAccountAccessRapportDTO report)
+    {
+        var granted = report.Access.FindAll(x => x.State == PlexAccessState.Granted);
+        var revoked = report.Access.FindAll(x => x.State == PlexAccessState.Revoked);
+        if (granted.Count > 0)
+            TryPublish(NotificationEvent.PlexAccessServerGranted, report with { Access = granted });
+        if (revoked.Count > 0)
+            TryPublish(NotificationEvent.PlexAccessServerRevoked, report with { Access = revoked });
+    }
 
     public Task<bool> TrackPlexAccessLibraryGrantedAsync(int accountId, int plexLibraryId) =>
         TrackLibraryAccessAsync(NotificationEvent.PlexAccessLibraryGranted, accountId, plexLibraryId);

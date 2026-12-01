@@ -42,9 +42,6 @@ public enum NotificationEvent
     [JsonStringEnumMemberName("plex_connectivity.server_online")]
     PlexConnectivityServerOnline,
 
-    [JsonStringEnumMemberName("plex_account.credentials_rejected")]
-    PlexAccountCredentialsRejected,
-
     [JsonStringEnumMemberName("library_media.changed")]
     LibraryMediaChanged,
 
@@ -102,8 +99,11 @@ public enum NotificationEvent
     [JsonStringEnumMemberName("notification.test")]
     Test,
 
-    [JsonStringEnumMemberName("plex_access.server_changed")]
-    PlexAccessServerChanged,
+    [JsonStringEnumMemberName("plex_access.server_granted")]
+    PlexAccessServerGranted,
+
+    [JsonStringEnumMemberName("plex_access.server_revoked")]
+    PlexAccessServerRevoked,
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]

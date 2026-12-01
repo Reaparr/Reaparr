@@ -23,13 +23,15 @@ public class RefreshPlexAccountAccessCommandHandler
     private readonly ICommandExecutor _commandExecutor;
     private readonly INotificationHubService _notificationHubService;
     private readonly ITelemetry _telemetry;
+    private readonly INotificationIntegration _notifications;
 
     public RefreshPlexAccountAccessCommandHandler(
         ILogger log,
         IReaparrDbContext dbContext,
         ICommandExecutor commandExecutor,
         INotificationHubService notificationHubService,
-        ITelemetry telemetry
+        ITelemetry telemetry,
+        INotificationIntegration notifications
     )
     {
         _log = log.ForContext<RefreshPlexAccountAccessCommandHandler>();
@@ -37,6 +39,7 @@ public class RefreshPlexAccountAccessCommandHandler
         _commandExecutor = commandExecutor;
         _notificationHubService = notificationHubService;
         _telemetry = telemetry;
+        _notifications = notifications;
     }
 
     public async Task<Result<List<RefreshPlexAccountAccessRapportDTO>>> ExecuteAsync(
@@ -193,6 +196,9 @@ public class RefreshPlexAccountAccessCommandHandler
 
         var rebuildResult = await _commandExecutor.Send(new QueueMediaOverviewRebuildCommand(), cancellationToken);
         rebuildResult.LogIfFailed();
+
+        foreach (var rapport in rapports)
+            _notifications.TrackPlexServerAccessChanged(rapport);
 
         return Result.Ok(rapports).WithErrors(errors);
     }

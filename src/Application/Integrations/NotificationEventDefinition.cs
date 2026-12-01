@@ -30,12 +30,7 @@ internal sealed record NotificationEventDefinition(
                 IsSuccess: true
             ),
             [NotificationEvent.LibrarySyncFailed] = new("Library Sync", "Library sync failed", Error),
-            [NotificationEvent.PlexAccessServerGranted] = new(
-                "Plex Access",
-                "Plex server access granted",
-                Info,
-                IsSuccess: true
-            ),
+            [NotificationEvent.PlexAccessServerGranted] = new("Plex Access", "Plex server access granted", Info, IsSuccess: true),
             [NotificationEvent.PlexAccessServerRevoked] = new("Plex Access", "Plex server access revoked", Warn),
             [NotificationEvent.PlexAccessLibraryGranted] = new(
                 "Plex Access",
@@ -52,17 +47,6 @@ internal sealed record NotificationEventDefinition(
             [NotificationEvent.PlexConnectivityServerOnline] = new(
                 "Plex Connectivity",
                 "Plex server reachable again",
-                Info,
-                IsSuccess: true
-            ),
-            [NotificationEvent.PlexAccountCredentialsRejected] = new(
-                "Plex Account Health",
-                "Plex credentials rejected",
-                Error
-            ),
-            [NotificationEvent.PlexAccountCredentialsRestored] = new(
-                "Plex Account Health",
-                "Plex credentials working again",
                 Info,
                 IsSuccess: true
             ),
