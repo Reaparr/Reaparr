@@ -2,6 +2,9 @@ namespace Reaparr.Application;
 
 internal static class MediaOverviewSnapshotQueryExtensions
 {
+    internal static bool IsPageOffsetRepresentable(int? page, int? pageSize) =>
+        ((page ?? 1) - 1L) * (pageSize ?? MediaQueryFilter.MaximumPageSize) <= int.MaxValue;
+
     public static IQueryable<TSnapshot> ApplyRankOrder<TSnapshot>(this IQueryable<TSnapshot> snapshots, Sort sort)
         where TSnapshot : BaseMediaOverviewSnapshot
     {

@@ -69,6 +69,12 @@ public class GetAllMediaByTypeRequestValidator : Validator<GetAllMediaByTypeRequ
         RuleFor(x => x.PlexLibraryId).GreaterThanOrEqualTo(0).When(x => x.PlexLibraryId.HasValue);
         RuleFor(x => x.Page).GreaterThanOrEqualTo(1).When(x => x.Page.HasValue);
         RuleFor(x => x.PageSize).GreaterThanOrEqualTo(1).When(x => x.PageSize.HasValue);
+        RuleFor(x => x.Page)
+            .Must(
+                (request, page) =>
+                    MediaOverviewSnapshotQueryExtensions.IsPageOffsetRepresentable(page, request.PageSize)
+            )
+            .WithMessage("The requested page offset is too large.");
         RuleFor(x => x.CountryId).GreaterThan(0).When(x => x.CountryId.HasValue);
         RuleFor(x => x.GenreId).GreaterThan(0).When(x => x.GenreId.HasValue);
         RuleFor(x => x.RoleId).GreaterThan(0).When(x => x.RoleId.HasValue);

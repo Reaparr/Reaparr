@@ -22,6 +22,12 @@ public sealed class GetMediaOverviewCommandValidator : AbstractValidator<GetMedi
         RuleFor(x => x.Filter.Parameters.PageSize)
             .InclusiveBetween(1, MediaQueryFilter.MaximumPageSize)
             .When(x => x.Filter.Parameters.PageSize.HasValue);
+        RuleFor(x => x.Filter.Parameters.Page)
+            .Must(
+                (x, page) =>
+                    MediaOverviewSnapshotQueryExtensions.IsPageOffsetRepresentable(page, x.Filter.Parameters.PageSize)
+            )
+            .WithMessage("The requested page offset is too large.");
         RuleFor(x => x.Filter.Parameters.Sort)
             .Must((command, sort) => sort.IsSupportedSort(command.Filter.MediaType))
             .WithMessage("Sort fields must be supported media sort types.");

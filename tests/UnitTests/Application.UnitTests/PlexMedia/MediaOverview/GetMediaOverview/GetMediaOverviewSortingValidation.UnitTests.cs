@@ -50,4 +50,46 @@ public class GetMediaOverviewSortingValidationUnitTests
         result.IsValid.ShouldBeFalse();
         result.Errors.Select(error => error.PropertyName).ShouldBe(["Filter.Parameters.Sort"]);
     }
+
+    [Test]
+    [Arguments(21_474_837, true)]
+    [Arguments(21_474_838, false)]
+    public void ShouldValidatePageOffsetAtEveryOverviewEntryPoint(int page, bool valid)
+    {
+        // Arrange
+        var filter = new MediaQueryFilter
+        {
+            MediaType = PlexMediaType.Movie,
+            PlexLibraryId = 1,
+            FilterOfflineMedia = false,
+            FilterOwnedMedia = false,
+            Parameters = new FlexQueryParameters { Page = page },
+        };
+
+        // Act
+        var results = new[]
+        {
+            new GetMediaOverviewCommandValidator().Validate(new GetMediaOverviewCommand(filter)),
+            new GetMediaOverviewMovieCommandValidator().Validate(new GetMediaOverviewMovieCommand(filter)),
+            new GetMediaOverviewTvShowCommandValidator().Validate(
+                new GetMediaOverviewTvShowCommand(filter with { MediaType = PlexMediaType.TvShow })
+            ),
+            new GetMediaOverviewMusicCommandValidator().Validate(
+                new GetMediaOverviewMusicCommand(filter with { MediaType = PlexMediaType.MusicArtist })
+            ),
+            new GetMediaOverviewPhotoCommandValidator().Validate(
+                new GetMediaOverviewPhotoCommand(filter with { MediaType = PlexMediaType.PhotoAlbum })
+            ),
+            new GetMediaOverviewOtherVideoCommandValidator().Validate(
+                new GetMediaOverviewOtherVideoCommand(filter with { MediaType = PlexMediaType.OtherVideos })
+            ),
+        };
+
+        // Assert
+        foreach (var result in results)
+        {
+            result.IsValid.ShouldBe(valid);
+            result.Errors.Select(x => x.PropertyName).ShouldBe(valid ? [] : ["Filter.Parameters.Page"]);
+        }
+    }
 }
