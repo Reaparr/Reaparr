@@ -2,82 +2,35 @@ namespace Reaparr.Application;
 
 public sealed partial class NotificationDispatcher
 {
-    public Task<bool> TrackStorageDestinationMissingAsync(int folderPathId) =>
-        TrackStorageAsync(NotificationEvent.StorageDestinationMissing, folderPathId);
-
-    public Task<bool> TrackStorageDestinationFoundAsync(
-        int folderPathId,
-        long? freeBytes,
-        long? totalBytes,
-        double? freePercent
-    ) => TrackStorageAsync(NotificationEvent.StorageDestinationFound, folderPathId, freeBytes, totalBytes, freePercent);
-
-    public Task<bool> TrackStorageSpaceLowAsync(
-        int folderPathId,
-        long? freeBytes,
-        long? totalBytes,
-        double? freePercent
-    ) => TrackStorageAsync(NotificationEvent.StorageSpaceLow, folderPathId, freeBytes, totalBytes, freePercent);
-
-    public Task<bool> TrackStorageSpaceRestoredAsync(
-        int folderPathId,
-        long? freeBytes,
-        long? totalBytes,
-        double? freePercent
-    ) => TrackStorageAsync(NotificationEvent.StorageSpaceRestored, folderPathId, freeBytes, totalBytes, freePercent);
-
-    private async Task<bool> TrackStorageAsync(
-        NotificationEvent eventType,
-        int folderPathId,
-        long? freeBytes = null,
-        long? totalBytes = null,
-        double? freePercent = null
-    )
+    public Task<bool> TrackStorageObservationAsync(FolderPathStorageObservation observation)
     {
-        var result = await Result.Try(async Task<string?> () =>
+        var folderPathId = observation.FolderPath.Id;
+        var folderName = observation.FolderPath.DisplayName;
+        if (!observation.DirectoryExists)
+            return Task.FromResult(TryPublish(NotificationEvent.StorageDestinationMissing, new { FolderPathId = folderPathId, FolderName = folderName }));
+
+        var freeBytes = observation.FreeBytes is >= 0 ? observation.FreeBytes : null;
+        var totalBytes = observation.TotalBytes is > 0 ? observation.TotalBytes : null;
+        var freePercent = freeBytes is { } free && totalBytes is { } total ? free * 100d / total : (double?)null;
+        var published = TryPublish(NotificationEvent.StorageDestinationFound, new
         {
-            using var db = await _dbContextFactory.CreateAsync();
-            return await db
-                .FolderPaths.Where(x => x.Id == folderPathId)
-                .Select(x => x.DisplayName)
-                .SingleOrDefaultAsync(CancellationToken.None);
+            FolderPathId = folderPathId,
+            FolderName = folderName,
+            FreeBytes = freeBytes,
+            TotalBytes = totalBytes,
+            FreePercent = freePercent,
         });
-        if (result.IsFailed)
-        {
-            result.LogIfFailed();
-            return false;
-        }
-        if (result.Value is not { } name)
-            return false;
-        return eventType switch
-        {
-            NotificationEvent.StorageDestinationMissing => TryPublish(
-                eventType,
-                new { FolderPathId = folderPathId, FolderName = name }
-            ),
-            NotificationEvent.StorageDestinationFound => TryPublish(
-                eventType,
-                new
-                {
-                    FolderPathId = folderPathId,
-                    FolderName = name,
-                    FreeBytes = freeBytes,
-                    TotalBytes = totalBytes,
-                    FreePercent = freePercent,
-                }
-            ),
-            _ => TryPublish(
-                eventType,
-                new
-                {
-                    FolderPathId = folderPathId,
-                    FolderName = name,
-                    FreeBytes = freeBytes,
-                    TotalBytes = totalBytes,
-                    FreePercent = freePercent,
-                    ThresholdPercent = 10,
-                }
-            ),
-        };
+        if (freePercent is <= 10)
+            published |= TryPublish(NotificationEvent.StorageSpaceLow, new
+            {
+                FolderPathId = folderPathId,
+                FolderName = folderName,
+                FreeBytes = freeBytes,
+                TotalBytes = totalBytes,
+                FreePercent = freePercent,
+                ThresholdPercent = 10,
+            });
+        return Task.FromResult(published);
     }
+
 }

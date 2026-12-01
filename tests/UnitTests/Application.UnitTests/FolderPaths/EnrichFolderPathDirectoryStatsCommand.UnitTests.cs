@@ -30,19 +30,21 @@ public class EnrichFolderPathDirectoryStatsCommandUnitTests : BaseCommandUnitTes
         var fileSystem = new Mock<IFileSystem>(MockBehavior.Strict);
         fileSystem.SetupGet(x => x.DriveInfo).Returns(driveInfoFactory.Object).Verifiable(Times.Exactly(2));
         var directory = new Mock<IDirectory>(MockBehavior.Strict);
+        directory.Setup(x => x.Exists(folderPaths[0].DirectoryPath)).Returns(true).Verifiable(Times.Once());
+        directory.Setup(x => x.Exists(folderPaths[1].DirectoryPath)).Returns(true).Verifiable(Times.Once());
         directory.SetupGet(x => x.FileSystem).Returns(fileSystem.Object).Verifiable(Times.Exactly(2));
         directory.Setup(x => x.GetDirectoryRoot(It.IsAny<string>())).Verifiable(Times.Never());
         SetupDependencies(builder => builder.RegisterInstance(directory.Object).As<IDirectory>());
 
         // Act
-        var result = await TestHandlerExecuteAsync<List<FolderPath>>(
+        var result = await TestHandlerExecuteAsync<List<FolderPathStorageObservation>>(
             new EnrichFolderPathDirectoryStatsCommand { FolderPaths = folderPaths }
         );
 
         // Assert
         (result.IsSuccess, result.Errors.Count).ShouldBe((true, 0));
-        result.Value.ShouldBeSameAs(folderPaths);
-        result.Value.Select(x => (x.AvailableFreeSpace, x.TotalSize)).ShouldBe([(50L, 200L), (50L, 200L)]);
+        result.Value.Select(x => x.FolderPath).ShouldBe(folderPaths);
+        result.Value.Select(x => (x.FolderPath.AvailableFreeSpace, x.FolderPath.TotalSize, x.DirectoryExists, x.FreeBytes, x.TotalBytes)).ShouldBe([(50L, 200L, true, 50L, 200L), (50L, 200L, true, 50L, 200L)]);
         folderPaths.Select(x => (x.FolderType, x.DisplayName, x.DirectoryPath)).ShouldBe(expectedConfiguration);
         driveInfoFactory.Verify();
         driveInfo.Verify();
@@ -63,19 +65,20 @@ public class EnrichFolderPathDirectoryStatsCommandUnitTests : BaseCommandUnitTes
         var fileSystem = new Mock<IFileSystem>(MockBehavior.Strict);
         fileSystem.SetupGet(x => x.DriveInfo).Returns(driveInfoFactory.Object);
         var directory = new Mock<IDirectory>(MockBehavior.Strict);
+        directory.Setup(x => x.Exists(folderPath.DirectoryPath)).Returns(true).Verifiable(Times.Once());
         directory.SetupGet(x => x.FileSystem).Returns(fileSystem.Object).Verifiable(Times.Once());
         directory.Setup(x => x.GetDirectoryRoot(folderPath.DirectoryPath)).Returns("D:\\").Verifiable(Times.Once());
         SetupDependencies(builder => builder.RegisterInstance(directory.Object).As<IDirectory>());
 
         // Act
-        var result = await TestHandlerExecuteAsync<List<FolderPath>>(
+        var result = await TestHandlerExecuteAsync<List<FolderPathStorageObservation>>(
             new EnrichFolderPathDirectoryStatsCommand { FolderPaths = [folderPath] }
         );
 
         // Assert
         (result.IsSuccess, result.Errors.Count).ShouldBe((true, 0));
-        result.Value.ShouldBe([folderPath]);
-        (folderPath.AvailableFreeSpace, folderPath.TotalSize).ShouldBe((75L, 300L));
+        result.Value.Select(x => x.FolderPath).ShouldBe([folderPath]);
+        (folderPath.AvailableFreeSpace, folderPath.TotalSize, result.Value[0].DirectoryExists).ShouldBe((75L, 300L, true));
         driveInfoFactory.Verify();
         driveInfo.Verify();
         directory.Verify();
@@ -112,22 +115,24 @@ public class EnrichFolderPathDirectoryStatsCommandUnitTests : BaseCommandUnitTes
         var fileSystem = new Mock<IFileSystem>(MockBehavior.Strict);
         fileSystem.SetupGet(x => x.DriveInfo).Returns(driveInfoFactory.Object).Verifiable(Times.Exactly(2));
         var directory = new Mock<IDirectory>(MockBehavior.Strict);
+        directory.Setup(x => x.Exists(folderPaths[0].DirectoryPath)).Returns(true).Verifiable(Times.Once());
+        directory.Setup(x => x.Exists(folderPaths[1].DirectoryPath)).Returns(true).Verifiable(Times.Once());
         directory.SetupGet(x => x.FileSystem).Returns(fileSystem.Object).Verifiable(Times.Exactly(2));
         directory.Setup(x => x.GetDirectoryRoot(It.IsAny<string>())).Verifiable(Times.Never());
         SetupDependencies(builder => builder.RegisterInstance(directory.Object).As<IDirectory>());
         using var logContext = TestCorrelator.CreateContext();
 
         // Act
-        var result = await TestHandlerExecuteAsync<List<FolderPath>>(
+        var result = await TestHandlerExecuteAsync<List<FolderPathStorageObservation>>(
             new EnrichFolderPathDirectoryStatsCommand { FolderPaths = folderPaths }
         );
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
-        result.Value.ShouldBeSameAs(folderPaths);
-        result.Value.Select(x => (x.AvailableFreeSpace, x.TotalSize)).ShouldBe([(0L, 0L), (50L, 200L)]);
-        result.Value.Select(x => x.DirectoryPath).ShouldBe(["/Games", "/mnt/media/shows"]);
+        result.Value.Select(x => x.FolderPath).ShouldBe(folderPaths);
+        result.Value.Select(x => (x.FolderPath.AvailableFreeSpace, x.FolderPath.TotalSize, x.DirectoryExists, x.FreeBytes, x.TotalBytes)).ShouldBe([(0L, 0L, true, null, null), (50L, 200L, true, 50L, 200L)]);
+        result.Value.Select(x => x.FolderPath.DirectoryPath).ShouldBe(["/Games", "/mnt/media/shows"]);
         var diagnostic = TestCorrelator
             .GetLogEventsFromCurrentContext()
             .Single(x => x.MessageTemplate.Text == "Unable to read capacity for folder {DirectoryPath}");
@@ -139,6 +144,32 @@ public class EnrichFolderPathDirectoryStatsCommandUnitTests : BaseCommandUnitTes
         directory.Verify();
     }
 
+    [Test]
+    public async Task ShouldReportMissingDirectoryWithoutReadingCapacity()
+    {
+        // Arrange
+        var folderPath = new FolderPath(FolderType.MovieFolder, "Movies", "/missing/movies");
+        var driveInfoFactory = new Mock<IDriveInfoFactory>(MockBehavior.Strict);
+        driveInfoFactory.Setup(x => x.New(It.IsAny<string>())).Verifiable(Times.Never());
+        var fileSystem = new Mock<IFileSystem>(MockBehavior.Strict);
+        fileSystem.SetupGet(x => x.DriveInfo).Returns(driveInfoFactory.Object).Verifiable(Times.Never());
+        var directory = new Mock<IDirectory>(MockBehavior.Strict);
+        directory.Setup(x => x.Exists(folderPath.DirectoryPath)).Returns(false).Verifiable(Times.Once());
+        directory.SetupGet(x => x.FileSystem).Returns(fileSystem.Object).Verifiable(Times.Never());
+        SetupDependencies(builder => builder.RegisterInstance(directory.Object).As<IDirectory>());
+
+        // Act
+        var result = await TestHandlerExecuteAsync<List<FolderPathStorageObservation>>(
+            new EnrichFolderPathDirectoryStatsCommand { FolderPaths = [folderPath] }
+        );
+
+        // Assert
+        (result.IsSuccess, result.Errors.Count).ShouldBe((true, 0));
+        result.Value.Select(x => (x.FolderPath, x.DirectoryExists, x.FreeBytes, x.TotalBytes)).ShouldBe([(folderPath, false, null, null)]);
+        directory.Verify();
+        fileSystem.Verify();
+        driveInfoFactory.Verify();
+    }
     [Test]
     public async Task ShouldKeepDirectoryCapacityPropertiesOutOfTheEfModel()
     {

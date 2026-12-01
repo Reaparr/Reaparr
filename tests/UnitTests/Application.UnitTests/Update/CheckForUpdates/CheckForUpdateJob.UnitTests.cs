@@ -33,35 +33,50 @@ public class CheckForUpdateJobUnitTests : BaseUnitTest<CheckForUpdateJob>
     }
 
     [Test]
-    [Arguments(true)]
-    [Arguments(false)]
-    public async Task ShouldPublishOnlyWhenSuccessfulCheckFindsAnUpdate(bool updateAvailable)
+    [Arguments(true, "1.2.3", "1.2.4", true)]
+    [Arguments(true, "1.2.3", "1.2.3", false)]
+    [Arguments(true, "1.2.4", "1.2.3", false)]
+    [Arguments(true, "malformed", "1.2.4", false)]
+    [Arguments(true, "1.2.3", "malformed", false)]
+    [Arguments(false, "1.2.3", "1.2.4", false)]
+    public async Task ShouldNotifyOnlyForGenuineNewerVersion(
+        bool updateAvailable,
+        string currentVersion,
+        string newestVersion,
+        bool shouldNotify
+    )
     {
         // Arrange
-        var context = SetupJobContext(CancellationToken);
-        var notificationCount = updateAvailable ? 1 : 0;
         Mock.Mock<ITelemetry>()
-            .Setup(x =>
-                x.BeginJob(TelemetryActivity.UpdateCheck, It.IsAny<(ActivityContext, string?, string, string)>())
-            )
+            .Setup(x => x.BeginJob(TelemetryActivity.UpdateCheck, It.IsAny<(ActivityContext, string?, string, string)>()))
             .Returns((IDisposable?)null)
             .Verifiable(Times.Once());
+        var context = SetupJobContext(CancellationToken);
+        var checkResult = CreateCheckResult(updateAvailable) with
+        {
+            CurrentVersion = currentVersion,
+            NewestVersion = newestVersion,
+        };
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<CheckForUpdatesCommand>(), context.CancellationToken))
-            .ReturnsAsync(Result.Ok(CreateCheckResult(updateAvailable)))
+            .ReturnsAsync(Result.Ok(checkResult))
             .Verifiable(Times.Once());
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackReaparrUpdateAvailable(checkResult))
+            .Returns(true)
+            .Verifiable(Times.Exactly(shouldNotify ? 1 : 0));
         Mock.Mock<INotificationHubService>()
             .Setup(x => x.SendRefreshNotificationAsync(RefreshDataType.UpdateAvailable))
             .Returns(Task.CompletedTask)
-            .Verifiable(Times.Exactly(notificationCount));
+            .Verifiable(updateAvailable ? Times.Once() : Times.Never());
 
         // Act
         await Sut.Execute(context, context.CancellationToken);
 
         // Assert
         context.Result.ShouldBeNull();
-        Mock.Mock<ITelemetry>().Verify();
         Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<INotificationIntegration>().Verify();
         Mock.Mock<INotificationHubService>().Verify();
     }
 
@@ -138,11 +153,12 @@ public class CheckForUpdateJobUnitTests : BaseUnitTest<CheckForUpdateJob>
     }
 
     [Test]
-    public async Task ShouldContainPublisherFailureAsFailedResult_WhenUpdateNotificationThrows()
+    public async Task ShouldContainSignalRFailureAsFailedResult_WhenUpdateRefreshThrows()
     {
         // Arrange
         var context = SetupJobContext(CancellationToken);
         var notificationException = new InvalidOperationException("Update notification failed");
+        var checkResult = CreateCheckResult(true);
         Mock.Mock<ITelemetry>()
             .Setup(x =>
                 x.BeginJob(TelemetryActivity.UpdateCheck, It.IsAny<(ActivityContext, string?, string, string)>())
@@ -151,7 +167,11 @@ public class CheckForUpdateJobUnitTests : BaseUnitTest<CheckForUpdateJob>
             .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<CheckForUpdatesCommand>(), context.CancellationToken))
-            .ReturnsAsync(Result.Ok(CreateCheckResult(true)))
+            .ReturnsAsync(Result.Ok(checkResult))
+            .Verifiable(Times.Once());
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackReaparrUpdateAvailable(checkResult))
+            .Returns(true)
             .Verifiable(Times.Once());
         Mock.Mock<INotificationHubService>()
             .Setup(x => x.SendRefreshNotificationAsync(RefreshDataType.UpdateAvailable))
@@ -182,6 +202,7 @@ public class CheckForUpdateJobUnitTests : BaseUnitTest<CheckForUpdateJob>
         Mock.Mock<ITelemetry>().Verify();
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<INotificationHubService>().Verify();
+        Mock.Mock<INotificationIntegration>().Verify();
     }
 
     [Test]
