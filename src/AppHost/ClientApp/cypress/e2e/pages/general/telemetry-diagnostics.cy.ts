@@ -13,7 +13,7 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 	return value as Record<string, unknown>;
 }
 
-async function decodePartialSnapshotJson(value: string): Promise<unknown> {
+function decodeWireJson(value: string): unknown {
 	const trimmed = value.trimStart();
 	if (trimmed.startsWith('{') || trimmed.startsWith('[')) return JSON.parse(trimmed);
 	const binaryBytes = Uint8Array.from(value, (character) => character.charCodeAt(0));
@@ -31,7 +31,7 @@ async function decodePartialSnapshotEvents(value: unknown): Promise<unknown> {
 		const record = asRecord(event);
 		if (!record || record.cv !== partialSnapshotCompressionVersion) return event;
 		if (record.type === 2 && typeof record.data === 'string') {
-			return { ...record, data: await decodePartialSnapshotJson(record.data) };
+			return { ...record, data: decodeWireJson(record.data) };
 		}
 		if (record.type !== 3) return event;
 		const snapshotData = asRecord(record.data);
@@ -44,7 +44,7 @@ async function decodePartialSnapshotEvents(value: unknown): Promise<unknown> {
 				: [];
 		await Promise.all(fields.map(async (field) => {
 			const fieldValue = data[field];
-			if (typeof fieldValue === 'string') data[field] = await decodePartialSnapshotJson(fieldValue);
+			if (typeof fieldValue === 'string') data[field] = decodeWireJson(fieldValue);
 		}));
 		return { ...record, data };
 	}));
@@ -93,13 +93,7 @@ async function decodeNativeCaptures(body: unknown): Promise<NativeCapture[]> {
 	let value = body;
 	let bytes: Uint8Array | undefined;
 	if (typeof body === 'string') {
-		if (body.startsWith('data=')) {
-			bytes = Uint8Array.from(atob(new URLSearchParams(body).get('data')!), (character) => character.charCodeAt(0));
-		} else if (body.charCodeAt(0) === 0x1F) {
-			bytes = Uint8Array.from(body, (character) => character.charCodeAt(0));
-		} else {
-			value = JSON.parse(body);
-		}
+		value = decodeWireJson(body.startsWith('data=') ? new URLSearchParams(body).get('data')! : body);
 	} else if (body instanceof ArrayBuffer) {
 		bytes = new Uint8Array(body);
 	} else if (ArrayBuffer.isView(body)) {
@@ -313,7 +307,7 @@ describe('Telemetry diagnostics', () => {
 
 	(isolatedNativeBuild ? it : it.skip)('Should retain native Plex network debug data without credential values', () => {
 		cy.intercept('GET', TelemetryPaths.getBrowserTelemetryBootstrapEndpoint(), {
-			body: generateResultDTO<BrowserTelemetryBootstrapDTO>({ apiHost: 'https://posthog.isolated.test', projectToken: 'phc_cypress', distinctId: 'c8b4b3fa-a606-477a-9079-79833ea61558', releaseVersion: '0.41.0-dev.1', sourceRevision, buildDate: '2026-11-29T12:34:56Z', releaseChannel: 'dev', runtimeEnvironment: 'Production', runtimeMode: 'docker', runtimeIdentifier: 'browser', platform: 'browser' }),
+			body: generateResultDTO<BrowserTelemetryBootstrapDTO>({ apiHost: 'https://posthog.isolated.test', projectToken: 'phc_cypress', distinctId: 'c8b4b3fa-a606-477a-9079-79833ea61558', releaseVersion: '0.41.0-dev.1', buildDate: '2026-11-29T12:34:56Z', releaseChannel: 'dev', runtimeEnvironment: 'Production', runtimeMode: 'docker', runtimeIdentifier: 'browser', platform: 'browser' }),
 		});
 		cy.intercept('POST', '**/api/plex/debug-network?*', {
 			body: { result: 'safe-plex-response-marker', customAuthenticationToken: 'network-credential-sentinel' },
