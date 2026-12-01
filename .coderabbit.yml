@@ -37,6 +37,9 @@ reviews:
         - ".github/actions/**/*.yaml"
         - "docker/**"
 
+        # Markdown files
+        - "!**/*.md"
+
         # Generated code
         - "!**/Generated/**"
         - "!**/generated/**"
@@ -49,6 +52,15 @@ reviews:
         - "!**/*.DotSettings.*"
 
         # Temporary PR-size reduction rules; remove after this PR is reviewed
+        - "!src/AppHost/ClientApp/cypress/e2e/pages/general/telemetry-diagnostics.cy.ts"
+        - "!src/AppHost/ClientApp/src/components/General/Background.vue"
+        - "!src/AppHost/ClientApp/tests/nuxt/components/folder-paths-overview.test.ts"
+        - "!src/AppHost/ClientApp/tests/nuxt/plugins/posthog.test.ts"
+        - "!src/AppHost/ClientApp/tests/nuxt/plugins/setup-axios.test.ts"
+        - "!tests/IntegrationTests/IntegrationTests/Application/Update/CheckForUpdates/CheckForUpdateEndpoint.IntegrationTests.cs"
+        - "!tests/UnitTests/Application.UnitTests/Update/CheckForUpdates/CheckForUpdateEndpoint.UnitTests.cs"
+        - "!tests/UnitTests/Application.UnitTests/Update/CheckForUpdates/CheckForUpdatesCommand.UnitTests.cs"
+        - "!tests/UnitTests/Application.UnitTests/PlexLibraries/PhotoBrowse/GetAssetImage/GetPhotoAssetImageEndpoint.UnitTests.cs"
         # - "!**/*.UnitTests.cs"
         # - "!**/*Module.cs"
         # - "!**/*DTOMapper.cs"
