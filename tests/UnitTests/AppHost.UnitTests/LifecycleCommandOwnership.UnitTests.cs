@@ -237,6 +237,10 @@ public class LifecycleCommandOwnershipUnitTests : BaseUnitTest
                 .InstancePerLifetimeScope();
         });
 
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackLibrarySyncFailedAsync(library.Id))
+            .ReturnsAsync(false)
+            .Verifiable(Times.Once());
         var jobContext = CreateJobContext(new LibrarySyncJobPayload(library.PlexServerId, library.Id));
         await using (var scope = Mock.Container.BeginLifetimeScope())
         {
@@ -254,6 +258,7 @@ public class LifecycleCommandOwnershipUnitTests : BaseUnitTest
         foreach (var context in probe.Contexts.Distinct())
             Should.Throw<ObjectDisposedException>(() => context.ClearChangeTracker());
         telemetry.Verify();
+        Mock.Mock<INotificationIntegration>().Verify(x => x.TrackLibrarySyncFailedAsync(library.Id), Times.Once());
         notificationHub.Verify();
         coordinator.Verify();
     }
