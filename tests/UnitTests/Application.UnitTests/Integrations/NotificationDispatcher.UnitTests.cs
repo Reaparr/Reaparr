@@ -1,3 +1,6 @@
+using System.Net;
+using System.Threading.Channels;
+
 namespace Reaparr.Application.UnitTests;
 
 public class NotificationDispatcherUnitTests : BaseUnitTest
@@ -833,9 +836,7 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         // Assert
         first.ShouldBe(("/slow", folders[0].Id, 0L));
         independent.ShouldBe(("/healthy", folders[34].Id, 0L));
-        remaining.ShouldBe(
-            Enumerable.Range(1, 32).Select(i => ("/slow", folders[i].Id, i * TimeSpan.TicksPerSecond))
-        );
+        remaining.ShouldBe(Enumerable.Range(1, 32).Select(i => ("/slow", folders[i].Id, i * TimeSpan.TicksPerSecond)));
         (await receiver.Requests.Reader.ReadAsync(deadline.Token)).ShouldBe(
             ("/healthy", folders[35].Id, 33L * TimeSpan.TicksPerSecond)
         );
