@@ -24,9 +24,11 @@ internal static class PlexLibraryMediaApi
         if (response.IsFailed)
             return response.ToResult().LogIfFailed();
 
-        var rawValue = response.Value.MediaContainerWithMetadata?.MediaContainer?.TotalSize ?? 0;
-        var safeValue = (int)Math.Max(0, Math.Min(rawValue, int.MaxValue));
-        return Result.Ok(safeValue);
+        var total = response.Value.MediaContainerWithMetadata?.MediaContainer?.TotalSize;
+        if (total is not (>= 0 and <= int.MaxValue))
+            return Result.Fail<int>("Plex returned no valid library media total").LogError();
+
+        return Result.Ok((int)total.Value);
     }
 
     public static async Task<Result<PlexLibraryMediaPage>> GetMetadataForLibraryAsync(
@@ -47,11 +49,18 @@ internal static class PlexLibraryMediaApi
             return response.ToResult().LogIfFailed();
 
         var mediaContainer = response.Value.MediaContainerWithMetadata?.MediaContainer;
-        var metadata = mediaContainer?.Metadata ?? [];
-        int? total = mediaContainer?.TotalSize is { } rawTotal
-            ? (int)Math.Max(0, Math.Min(rawTotal, int.MaxValue))
-            : null;
-        return Result.Ok(new PlexLibraryMediaPage(metadata.Select(x => x.ToMediaItemDTO()).ToList(), total));
+        if (mediaContainer is null || mediaContainer.TotalSize is < 0 or > int.MaxValue)
+            return Result.Fail<PlexLibraryMediaPage>("Plex returned an invalid library media page").LogError();
+
+        if (mediaContainer.Offset is { } offset && offset != startIndex)
+            return Result
+                .Fail<PlexLibraryMediaPage>("Plex returned a library media page at an unexpected offset")
+                .LogError();
+
+        var metadata = mediaContainer.Metadata ?? [];
+        return Result.Ok(
+            new PlexLibraryMediaPage(metadata.Select(x => x.ToMediaItemDTO()).ToList(), (int?)mediaContainer.TotalSize)
+        );
     }
 
     public static Task<Result<List<PlexLibraryMediaItem>>> GetPhotoLibraryItemsAsync(
