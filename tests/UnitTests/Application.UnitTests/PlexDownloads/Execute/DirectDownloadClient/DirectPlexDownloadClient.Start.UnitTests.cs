@@ -138,7 +138,14 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
 
         Mock.Mock<ICommandExecutor>()
             .Setup(m => m.Send(It.IsAny<GetDirectDownloadUrlCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok(new GetDirectDownloadUrlResult("http://plex/file.mkv", 1, "Test Account")));
+            .ReturnsAsync(
+                Result.Ok(
+                    new GetDirectDownloadUrlResult(
+                        "http://plex/file.mkv",
+                        new PlexServerToken("test-token", 1, "Test Account")
+                    )
+                )
+            );
     }
 
     private void SetupSpeedLimitMocks(string serverMachineIdentifier, int speedLimit = 1000)
@@ -335,7 +342,14 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
 
         Mock.Mock<ICommandExecutor>()
             .Setup(m => m.Send(It.IsAny<GetDirectDownloadUrlCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok(new GetDirectDownloadUrlResult("http://plex/file.mkv", 1, "Test Account")));
+            .ReturnsAsync(
+                Result.Ok(
+                    new GetDirectDownloadUrlResult(
+                        "http://plex/file.mkv",
+                        new PlexServerToken("test-token", 1, "Test Account")
+                    )
+                )
+            );
 
         // Act
         var fileMock = new Mock<IFile>();
@@ -655,7 +669,14 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
 
         Mock.Mock<ICommandExecutor>()
             .Setup(m => m.Send(It.IsAny<GetDirectDownloadUrlCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok(new GetDirectDownloadUrlResult("http://plex/file.mkv", 1, "Test Account")));
+            .ReturnsAsync(
+                Result.Ok(
+                    new GetDirectDownloadUrlResult(
+                        "http://plex/file.mkv",
+                        new PlexServerToken("test-token", 1, "Test Account")
+                    )
+                )
+            );
 
         // Make EnsureDownloadDirectoryCommand fail (registered last to override the general ICommand<Result> setup)
         Mock.Mock<ICommandExecutor>()
@@ -2331,8 +2352,11 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
                 Result.Ok(
                     new GetDirectDownloadUrlResult(
                         "http://plex/file.mkv",
-                        selectedAccount.Value.PlexAccountId,
-                        selectedAccount.Value.PlexAccountDisplayName
+                        new PlexServerToken(
+                            selectedAccount.Value.AuthToken,
+                            selectedAccount.Value.PlexAccountId,
+                            selectedAccount.Value.PlexAccountDisplayName
+                        )
                     )
                 )
             );
@@ -2460,8 +2484,11 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
                 Result.Ok(
                     new GetDirectDownloadUrlResult(
                         "http://plex/file.mkv",
-                        selectedAccount.Value.PlexAccountId,
-                        selectedAccount.Value.PlexAccountDisplayName
+                        new PlexServerToken(
+                            selectedAccount.Value.AuthToken,
+                            selectedAccount.Value.PlexAccountId,
+                            selectedAccount.Value.PlexAccountDisplayName
+                        )
                     )
                 )
             );

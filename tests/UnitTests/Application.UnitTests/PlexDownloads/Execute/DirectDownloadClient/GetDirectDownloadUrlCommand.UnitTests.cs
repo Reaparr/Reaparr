@@ -31,8 +31,8 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
         result.IsSuccess.ShouldBeTrue();
         result.Value.DownloadUrl.ShouldNotContain("download=1");
         result.Errors.Count.ShouldBe(0);
-        result.Value.PlexAccountId.ShouldBe(selectedAccount.Value.PlexAccountId);
-        result.Value.PlexAccountDisplayName.ShouldBe(selectedAccount.Value.PlexAccountDisplayName);
+        result.Value.PlexServerToken.PlexAccountId.ShouldBe(selectedAccount.Value.PlexAccountId);
+        result.Value.PlexServerToken.PlexAccountDisplayName.ShouldBe(selectedAccount.Value.PlexAccountDisplayName);
         result.Value.DownloadUrl.ShouldContain(selectedAccount.Value.AuthToken);
         Mock.Mock<IHttpClientFactory>().Verify(x => x.CreateClient(It.IsAny<string>()), Times.Once());
     }

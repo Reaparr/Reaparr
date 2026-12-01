@@ -37,7 +37,10 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
                             (_, _) =>
                                 Task.FromResult(
                                     Result.Ok(
-                                        new GetDirectDownloadUrlResult("http://mock/direct-file.mkv", 1, "Test Account")
+                                        new GetDirectDownloadUrlResult(
+                                            "http://mock/direct-file.mkv",
+                                            new PlexServerToken("test-token", 1, "Test Account")
+                                        )
                                     )
                                 )
                         )
@@ -178,7 +181,14 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
                             Result<GetDirectDownloadUrlResult>
                         >(
                             (_, _) =>
-                                Task.FromResult(Result.Ok(new GetDirectDownloadUrlResult(serverUrl, 1, "Test Account")))
+                                Task.FromResult(
+                                    Result.Ok(
+                                        new GetDirectDownloadUrlResult(
+                                            serverUrl,
+                                            new PlexServerToken("test-token", 1, "Test Account")
+                                        )
+                                    )
+                                )
                         )
                     )
                     .As<ICommandExecutor>()

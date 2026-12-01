@@ -262,6 +262,97 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
     }
 
     [Test]
+    public async Task ShouldPublishOnlyGrantedAndRevokedLibraryRowsFromRefreshReport()
+    {
+        // Arrange
+        await SetupDatabase(68728, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 2;
+        });
+        var db = IDbContext;
+        var account = await db.PlexAccounts.SingleAsync(CancellationToken);
+        var libraries = await db.PlexLibraries.OrderBy(x => x.Id).Take(2).ToListAsync(CancellationToken);
+        libraries.Count.ShouldBe(2);
+        db.WebhookNotificationIntegrations.Add(
+            new WebhookIntegration
+            {
+                Id = Guid.NewGuid(),
+                DisplayName = "Library access",
+                Enabled = true,
+                Url = "https://receiver.test/library-access",
+                HeaderName = "X-Integration-Secret",
+                HeaderValue = "test",
+                DisabledEvents = [],
+            }
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        var report = new PlexLibraryAccessRefreshResponse
+        {
+            Reports =
+            [
+                new PlexLibraryAccessRapport("Account", libraries[0].PlexServerId, "Server")
+                {
+                    Data =
+                    [
+                        new PlexLibraryAccessRow(
+                            PlexAccessState.Granted,
+                            libraries[0].PlexServerId,
+                            libraries[0].Id,
+                            libraries[0].Name
+                        ),
+                        new PlexLibraryAccessRow(
+                            PlexAccessState.Updated,
+                            libraries[0].PlexServerId,
+                            libraries[0].Id,
+                            libraries[0].Name
+                        ),
+                        new PlexLibraryAccessRow(
+                            PlexAccessState.Revoked,
+                            libraries[1].PlexServerId,
+                            libraries[1].Id,
+                            libraries[1].Name
+                        ),
+                    ],
+                },
+            ],
+            OfflineServers = [],
+        };
+        using var receiver = new Receiver();
+        var clock = new DispatchClock();
+        using var dispatcher = CreateDispatcher(clock, receiver);
+        await dispatcher.SetupAsync(CancellationToken);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+
+        // Act
+        await dispatcher.TrackPlexLibraryAccessChangedAsync(account.Id, report);
+        var first = await receiver.Requests.Reader.ReadAsync(deadline.Token);
+        await clock.AdvanceToNextDelayAsync(deadline.Token);
+        var second = await receiver.Requests.Reader.ReadAsync(deadline.Token);
+
+        // Assert
+        var payloads = new[] { first, second }
+            .Select(request =>
+            {
+                using var json = JsonDocument.Parse(request.Body);
+                var data = json.RootElement.GetProperty("data");
+                return (
+                    Event: json.RootElement.GetProperty("eventType").GetString(),
+                    AccountId: data.GetProperty("accountId").GetInt32(),
+                    LibraryId: data.GetProperty("plexLibraryId").GetInt32()
+                );
+            })
+            .OrderBy(x => x.LibraryId)
+            .ToArray();
+        payloads.ShouldBe([
+            ("plex_access.library_granted", account.Id, libraries[0].Id),
+            ("plex_access.library_revoked", account.Id, libraries[1].Id),
+        ]);
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task ShouldNotSendServerEventsForEmptyOrUpdatedOnlyReports(bool updated)

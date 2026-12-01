@@ -126,8 +126,8 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         }
 
         var downloadUrl = downloadUrlResult.Value.DownloadUrl;
-        var downloadAccountId = downloadUrlResult.Value.PlexAccountId;
-        var downloadAccountDisplayName = downloadUrlResult.Value.PlexAccountDisplayName;
+        var downloadAccountId = downloadUrlResult.Value.PlexServerToken.PlexAccountId;
+        var downloadAccountDisplayName = downloadUrlResult.Value.PlexServerToken.PlexAccountDisplayName;
 
         // Ensure the download directory exists and has enough disk space
         var ensureDirectoryStopwatch = Stopwatch.StartNew();
@@ -267,8 +267,8 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                                 return attemptUrlResult.ToResult();
 
                             attemptDownloadUrl = attemptUrlResult.Value.DownloadUrl;
-                            downloadAccountId = attemptUrlResult.Value.PlexAccountId;
-                            downloadAccountDisplayName = attemptUrlResult.Value.PlexAccountDisplayName;
+                            downloadAccountId = attemptUrlResult.Value.PlexServerToken.PlexAccountId;
+                            downloadAccountDisplayName = attemptUrlResult.Value.PlexServerToken.PlexAccountDisplayName;
                         }
                         using var retryDbContext = await _dbContextFactory.CreateAsync();
                         var latestDownloadTask = await retryDbContext.GetDownloadTaskFileAsync(downloadTaskKey, token);

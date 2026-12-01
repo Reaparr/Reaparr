@@ -75,7 +75,10 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         var request = new AddOrUpdatePlexLibrariesCommand
         {
             PlexAccountId = account.Id,
-            PlexLibraries = new List<PlexLibrary> { target }.ToApiLibraries(updatedAt),
+            SuccessfulServerLibraries = new Dictionary<int, List<PlexLibrary>>
+            {
+                [target.PlexServerId] = new List<PlexLibrary> { target }.ToApiLibraries(updatedAt),
+            },
         };
         var pipeline = new ValidationPipeline<AddOrUpdatePlexLibrariesCommand, Result<List<PlexLibraryAccessRapport>>>([
             new AddOrUpdatePlexLibrariesValidator(),
@@ -205,7 +208,12 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         var request = new AddOrUpdatePlexLibrariesCommand
         {
             PlexAccountId = plexAccount.Id,
-            PlexLibraries = new List<PlexLibrary> { retainedLibrary }.ToApiLibraries(DateTime.UtcNow),
+            SuccessfulServerLibraries = new Dictionary<int, List<PlexLibrary>>
+            {
+                [retainedLibrary.PlexServerId] = new List<PlexLibrary> { retainedLibrary }.ToApiLibraries(
+                    DateTime.UtcNow
+                ),
+            },
         };
         var commandExecutor = Mock.Mock<ICommandExecutor>();
         commandExecutor
@@ -291,7 +299,10 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         var request = new AddOrUpdatePlexLibrariesCommand
         {
             PlexAccountId = account.Id,
-            PlexLibraries = new List<PlexLibrary> { retained }.ToApiLibraries(DateTime.UtcNow),
+            SuccessfulServerLibraries = new Dictionary<int, List<PlexLibrary>>
+            {
+                [retained.PlexServerId] = new List<PlexLibrary> { retained }.ToApiLibraries(DateTime.UtcNow),
+            },
         };
         var cancellationError = new Error("Sync interruption failed");
         Mock.SetupCommand(() => new CancelLibrarySyncJobCommand(revoked.Id))
@@ -312,7 +323,6 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         Mock.SetupCommand(() => new ScheduleAffectedLibraryComparisonJobsCommand(revoked.Id))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
-
         // Act
         var result = await Sut.ExecuteAsync(request, CancellationToken);
 
@@ -368,12 +378,12 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         }
 
         Mock.SetupCommand(() => It.IsAny<QueueLibrarySyncJobCommand>()).ReturnsAsync(Result.Ok());
-
-        // Act
         var request = new AddOrUpdatePlexLibrariesCommand
         {
             PlexAccountId = plexAccount.Id,
-            PlexLibraries = plexLibraries,
+            SuccessfulServerLibraries = plexLibraries
+                .GroupBy(x => x.PlexServerId)
+                .ToDictionary(group => group.Key, group => group.ToList()),
         };
         var result = await Sut.ExecuteAsync(request, CancellationToken);
 
@@ -449,7 +459,7 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         var request = new AddOrUpdatePlexLibrariesCommand
         {
             PlexAccountId = plexAccount.Id,
-            PlexLibraries = plexLibraries,
+            SuccessfulServerLibraries = new Dictionary<int, List<PlexLibrary>> { [plexServer.Id] = plexLibraries },
         };
 
         Mock.SetupCommand(It.IsAny<ScheduleAffectedLibraryComparisonJobsCommand>).ReturnsAsync(Result.Ok());
@@ -497,7 +507,10 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         var request = new AddOrUpdatePlexLibrariesCommand
         {
             PlexAccountId = plexAccount.Id,
-            PlexLibraries = incomingLibraries.ToApiLibraries(updatedTime),
+            SuccessfulServerLibraries = new Dictionary<int, List<PlexLibrary>>
+            {
+                [removedLibrary.PlexServerId] = incomingLibraries.ToApiLibraries(updatedTime),
+            },
         };
 
         Mock.SetupCommand(It.IsAny<ScheduleAffectedLibraryComparisonJobsCommand>).ReturnsAsync(Result.Ok());
@@ -558,9 +571,11 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         var request = new AddOrUpdatePlexLibrariesCommand
         {
             PlexAccountId = plexAccount.Id,
-            PlexLibraries = new List<PlexLibrary> { plexLibrary }.ToApiLibraries(DateTime.UtcNow),
+            SuccessfulServerLibraries = new Dictionary<int, List<PlexLibrary>>
+            {
+                [plexLibrary.PlexServerId] = new List<PlexLibrary> { plexLibrary }.ToApiLibraries(DateTime.UtcNow),
+            },
         };
-
         // Act
         var result = await Sut.ExecuteAsync(request, CancellationToken);
 
@@ -633,13 +648,15 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         // Create API Data
         var updatedTime = DateTime.UtcNow - TimeSpan.FromHours(4);
         var changedContentChangedAt = plexLibraries.Max(x => x.ContentChangedAt) + 1;
+        var refreshedLibraries = plexLibraries.ToApiLibraries(updatedTime, contentChangedAt: changedContentChangedAt);
+        var successfulServerLibraries = refreshedLibraries
+            .GroupBy(x => x.PlexServerId)
+            .ToDictionary(group => group.Key, group => group.ToList());
         var request = new AddOrUpdatePlexLibrariesCommand
         {
             PlexAccountId = plexAccount.Id,
-            PlexLibraries = plexLibraries.ToApiLibraries(updatedTime, contentChangedAt: changedContentChangedAt),
+            SuccessfulServerLibraries = successfulServerLibraries,
         };
-
-        Mock.SetupCommand(It.IsAny<ScheduleAffectedLibraryComparisonJobsCommand>).ReturnsAsync(Result.Ok());
 
         // Act
         var result = await Sut.ExecuteAsync(request, CancellationToken);
@@ -728,7 +745,10 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         var request = new AddOrUpdatePlexLibrariesCommand
         {
             PlexAccountId = plexAccount.Id,
-            PlexLibraries = [incomingLibrary],
+            SuccessfulServerLibraries = new Dictionary<int, List<PlexLibrary>>
+            {
+                [incomingLibrary.PlexServerId] = [incomingLibrary],
+            },
         };
 
         Mock.SetupCommand(It.IsAny<ScheduleAffectedLibraryComparisonJobsCommand>).ReturnsAsync(Result.Ok());
@@ -774,7 +794,10 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         var request = new AddOrUpdatePlexLibrariesCommand
         {
             PlexAccountId = plexAccount.Id,
-            PlexLibraries = [incomingLibrary],
+            SuccessfulServerLibraries = new Dictionary<int, List<PlexLibrary>>
+            {
+                [incomingLibrary.PlexServerId] = [incomingLibrary],
+            },
         };
 
         Mock.SetupCommand(() => It.IsAny<QueueLibrarySyncJobCommand>()).ReturnsAsync(Result.Ok());
@@ -881,7 +904,9 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         var request = new AddOrUpdatePlexLibrariesCommand
         {
             PlexAccountId = plexAccount.Id,
-            PlexLibraries = incomingLibraries,
+            SuccessfulServerLibraries = incomingLibraries
+                .GroupBy(x => x.PlexServerId)
+                .ToDictionary(group => group.Key, group => group.ToList()),
         };
 
         Mock.SetupCommand(It.IsAny<ScheduleAffectedLibraryComparisonJobsCommand>).ReturnsAsync(Result.Ok());
@@ -947,10 +972,18 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
                 plexLibraries.RemoveAt(i);
 
         var updatedTime = DateTime.UtcNow - TimeSpan.FromHours(2);
+        var refreshedLibraries = plexLibraries.ToApiLibraries(updatedTime);
+        var successfulServerLibraries = dbContext
+            .PlexLibraries.Select(x => x.PlexServerId)
+            .Distinct()
+            .ToDictionary(
+                serverId => serverId,
+                serverId => refreshedLibraries.Where(library => library.PlexServerId == serverId).ToList()
+            );
         var request = new AddOrUpdatePlexLibrariesCommand
         {
             PlexAccountId = plexAccount.Id,
-            PlexLibraries = plexLibraries.ToApiLibraries(updatedTime),
+            SuccessfulServerLibraries = successfulServerLibraries,
         };
 
         Mock.SetupCommand(It.IsAny<ScheduleAffectedLibraryComparisonJobsCommand>).ReturnsAsync(Result.Ok());
@@ -976,7 +1009,7 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         var plexLibrariesDb = IDbContext.PlexLibraries.ToList();
         plexLibrariesDb.Count.ShouldBe(serverCount * libraryCount);
         var plexAccountLibrariesDb = IDbContext.PlexAccountLibraries.ToList();
-        plexAccountLibrariesDb.Count.ShouldBe(request.PlexLibraries.Count);
+        plexAccountLibrariesDb.Count.ShouldBe(refreshedLibraries.Count);
 
         plexAccountLibrariesDb.Select(x => x.PlexAccountId).ShouldAllBe(x => x == plexAccount.Id);
         plexAccountLibrariesDb.Select(x => x.PlexServerId).ShouldAllBe(x => x > 0 && x <= serverCount);
@@ -1002,7 +1035,10 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         var request = new AddOrUpdatePlexLibrariesCommand
         {
             PlexAccountId = plexAccount.Id,
-            PlexLibraries = new List<PlexLibrary> { plexLibrary }.ToApiLibraries(updatedTime),
+            SuccessfulServerLibraries = new Dictionary<int, List<PlexLibrary>>
+            {
+                [plexLibrary.PlexServerId] = new List<PlexLibrary> { plexLibrary }.ToApiLibraries(updatedTime),
+            },
         };
 
         Mock.SetupCommand(It.IsAny<ScheduleAffectedLibraryComparisonJobsCommand>).ReturnsAsync(Result.Ok());
@@ -1068,7 +1104,10 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         var request = new AddOrUpdatePlexLibrariesCommand
         {
             PlexAccountId = plexAccount.Id,
-            PlexLibraries = new List<PlexLibrary> { plexLibrary }.ToApiLibraries(updatedTime),
+            SuccessfulServerLibraries = new Dictionary<int, List<PlexLibrary>>
+            {
+                [plexLibrary.PlexServerId] = new List<PlexLibrary> { plexLibrary }.ToApiLibraries(updatedTime),
+            },
         };
 
         Mock.SetupCommand(It.IsAny<ScheduleAffectedLibraryComparisonJobsCommand>).ReturnsAsync(Result.Ok());
@@ -1109,7 +1148,10 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         var request = new AddOrUpdatePlexLibrariesCommand
         {
             PlexAccountId = plexAccount.Id,
-            PlexLibraries = [plexLibrary, duplicateLibrary],
+            SuccessfulServerLibraries = new Dictionary<int, List<PlexLibrary>>
+            {
+                [plexServer.Id] = [plexLibrary, duplicateLibrary],
+            },
         };
 
         Mock.Mock<ICommandExecutor>()
@@ -1128,6 +1170,61 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         var plexAccountLibrariesDb = await dbContext.PlexAccountLibraries.ToListAsync(CancellationToken);
         plexAccountLibrariesDb.Count.ShouldBe(1);
         result.Value.Single().GetGranted.Count.ShouldBe(1);
+    }
+
+    [Test]
+    public async Task ShouldRevokeOnlyObservedServerAccessOnce_WhenSuccessfulSnapshotIsEmpty()
+    {
+        // Arrange
+        await SetupDatabase(68781, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexServerCount = 2;
+            config.PlexMovieLibraryCount = 1;
+        });
+        var db = IDbContext;
+        var account = await db.PlexAccounts.SingleAsync(CancellationToken);
+        var links = await db.PlexAccountLibraries.OrderBy(x => x.PlexServerId).ToListAsync(CancellationToken);
+        links.Count.ShouldBe(2);
+        var revoked = links[0];
+        var retained = links[1];
+        var request = new AddOrUpdatePlexLibrariesCommand
+        {
+            PlexAccountId = account.Id,
+            SuccessfulServerLibraries = new Dictionary<int, List<PlexLibrary>> { [revoked.PlexServerId] = [] },
+        };
+        Mock.SetupCommand(() => new CancelLibrarySyncJobCommand(revoked.PlexLibraryId))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        // Act
+        var first = await Sut.ExecuteAsync(request, CancellationToken);
+        var second = await Sut.ExecuteAsync(request, CancellationToken);
+
+        // Assert
+        first.IsSuccess.ShouldBeTrue();
+        first.Errors.Count.ShouldBe(0);
+        second.IsSuccess.ShouldBeTrue();
+        second.Errors.Count.ShouldBe(0);
+        first.Value.Single().GetRevoked.Select(x => x.PlexLibraryId).ShouldBe([revoked.PlexLibraryId]);
+        second.Value.SelectMany(x => x.GetRevoked).ShouldBeEmpty();
+        (
+            await db
+                .PlexAccountLibraries.Select(x => new
+                {
+                    x.PlexAccountId,
+                    x.PlexServerId,
+                    x.PlexLibraryId,
+                })
+                .ToListAsync(CancellationToken)
+        ).ShouldBe([
+            new
+            {
+                retained.PlexAccountId,
+                retained.PlexServerId,
+                retained.PlexLibraryId,
+            },
+        ]);
+        Mock.Mock<ICommandExecutor>().Verify();
     }
 
     private sealed record ExpectedLibraryMetrics(

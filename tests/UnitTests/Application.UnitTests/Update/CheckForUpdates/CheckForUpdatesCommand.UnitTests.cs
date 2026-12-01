@@ -73,6 +73,7 @@ public class CheckForUpdatesCommandUnitTests : BaseUnitTest<CheckForUpdatesComma
             new()
             {
                 Version = "v0.39.0",
+                ReleaseUrl = "https://github.com/Reaparr/Reaparr/releases/tag/v0.39.0",
                 Notes = "Target release notes",
                 ReleaseDate = new DateTime(2026, 4, 10, 0, 0, 0, DateTimeKind.Utc),
                 IsDevRelease = false,
@@ -80,6 +81,7 @@ public class CheckForUpdatesCommandUnitTests : BaseUnitTest<CheckForUpdatesComma
             new()
             {
                 Version = "v0.40.0",
+                ReleaseUrl = "https://github.com/Reaparr/Reaparr/releases/tag/v0.40.0",
                 Notes = "Future release notes",
                 ReleaseDate = new DateTime(2026, 4, 11, 0, 0, 0, DateTimeKind.Utc),
                 IsDevRelease = false,

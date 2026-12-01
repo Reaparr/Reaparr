@@ -24,7 +24,14 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
             .Setup(x =>
                 x.Send(It.Is<GetDirectDownloadUrlCommand>(c => c.PlexServerId == key.PlexServerId), CancellationToken)
             )
-            .ReturnsAsync(Result.Ok(new GetDirectDownloadUrlResult("http://plex/resume.mkv", 1, "Test Account")))
+            .ReturnsAsync(
+                Result.Ok(
+                    new GetDirectDownloadUrlResult(
+                        "http://plex/resume.mkv",
+                        new PlexServerToken("test-token", 1, "Test Account")
+                    )
+                )
+            )
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadSpeedLimitProvider>()
             .Setup(x => x.GetEffectiveDownloadSpeedLimitObservable(It.IsAny<string>()))
@@ -127,7 +134,14 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
             .Setup(x =>
                 x.Send(It.Is<GetDirectDownloadUrlCommand>(c => c.PlexServerId == key.PlexServerId), CancellationToken)
             )
-            .ReturnsAsync(Result.Ok(new GetDirectDownloadUrlResult("http://plex/resume.mkv", 1, "Test Account")))
+            .ReturnsAsync(
+                Result.Ok(
+                    new GetDirectDownloadUrlResult(
+                        "http://plex/resume.mkv",
+                        new PlexServerToken("test-token", 1, "Test Account")
+                    )
+                )
+            )
             .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
@@ -282,7 +296,14 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
             .Setup(x =>
                 x.Send(It.Is<GetDirectDownloadUrlCommand>(c => c.PlexServerId == task.PlexServerId), CancellationToken)
             )
-            .ReturnsAsync(Result.Ok(new GetDirectDownloadUrlResult("http://plex/resume.mkv", 1, "Test Account")))
+            .ReturnsAsync(
+                Result.Ok(
+                    new GetDirectDownloadUrlResult(
+                        "http://plex/resume.mkv",
+                        new PlexServerToken("test-token", 1, "Test Account")
+                    )
+                )
+            )
             .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>

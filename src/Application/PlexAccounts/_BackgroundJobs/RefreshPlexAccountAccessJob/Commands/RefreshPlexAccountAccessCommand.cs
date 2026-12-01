@@ -63,7 +63,12 @@ public class RefreshPlexAccountAccessCommandHandler
             return Result.Ok(new List<RefreshPlexAccountAccessRapportDTO>());
         }
 
-        var rapports = new List<(RefreshPlexServerAccessRapport Server, PlexLibraryAccessRefreshResponse Library)>();
+        var rapports =
+            new List<(
+                RefreshPlexServerAccessRapport Server,
+                PlexLibraryAccessRefreshResponse Library,
+                bool CredentialsRejected
+            )>();
         var errors = new List<IError>();
         foreach (var plexAccount in plexAccounts)
         {
@@ -112,7 +117,7 @@ public class RefreshPlexAccountAccessCommandHandler
 
                 var response = ToDTO(revokeResult.Value.Server, revokeResult.Value.Library);
                 _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, Result.Ok(response), response);
-                rapports.Add(revokeResult.Value);
+                rapports.Add((revokeResult.Value.Server, revokeResult.Value.Library, true));
                 continue;
             }
 
@@ -148,26 +153,29 @@ public class RefreshPlexAccountAccessCommandHandler
             }
 
             var serverAccessRapport = serverAccessResult.Value;
-            var lostServerIds = serverAccessRapport
-                .Access.Where(x => x.State == PlexAccessState.Revoked)
-                .Select(x => x.PlexServerId)
-                .ToList();
+            var lostLibraryAccess = await BuildRevokedLibraryAccessResponse(
+                plexAccount,
+                serverAccessRapport,
+                cancellationToken
+            );
+            foreach (var report in lostLibraryAccess.Response.Reports)
+            {
+                var libraryId = report.Data.Single().PlexLibraryId;
+                var deletedCount = await _dbContext
+                    .PlexAccountLibraries.Where(x =>
+                        x.PlexAccountId == plexAccount.Id
+                        && x.PlexServerId == report.PlexServerId
+                        && x.PlexLibraryId == libraryId
+                    )
+                    .ExecuteDeleteAsync(cancellationToken);
+                if (deletedCount > 0)
+                    serverAccessRapport.RevokedLibraryAccess.Add(report);
+            }
 
-            var lostLibraryIds = await _dbContext
-                .PlexAccountLibraries.Where(x =>
-                    x.PlexAccountId == plexAccount.Id && lostServerIds.Contains(x.PlexServerId)
-                )
-                .Select(x => x.PlexLibraryId)
-                .Distinct()
-                .ToListAsync(cancellationToken);
-
-            await _dbContext
-                .PlexAccountLibraries.Where(x =>
-                    x.PlexAccountId == plexAccount.Id && lostServerIds.Contains(x.PlexServerId)
-                )
-                .ExecuteDeleteAsync(cancellationToken);
-
-            var cancelResult = await CancelSyncJobsWithoutEnabledAccess(lostLibraryIds, cancellationToken);
+            var cancelResult = await CancelSyncJobsWithoutEnabledAccess(
+                lostLibraryAccess.AffectedLibraryIds,
+                cancellationToken
+            );
             if (cancelResult.IsCancelledOrFailed)
             {
                 _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, cancelResult);
@@ -193,8 +201,9 @@ public class RefreshPlexAccountAccessCommandHandler
             }
 
             var libraryAccessRapport = libraryAccessResult.Value;
+            libraryAccessRapport.Reports.AddRange(serverAccessRapport.RevokedLibraryAccess);
             var rapport = ToDTO(serverAccessRapport, libraryAccessRapport);
-            rapports.Add((serverAccessRapport, libraryAccessRapport));
+            rapports.Add((serverAccessRapport, libraryAccessRapport, false));
             _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, libraryAccessResult, rapport);
         }
 
@@ -209,7 +218,11 @@ public class RefreshPlexAccountAccessCommandHandler
         rebuildResult.LogIfFailed();
 
         foreach (var rapport in rapports)
+        {
             _notifications.TrackPlexServerAccessChanged(rapport.Server, rapport.Library);
+            if (!rapport.CredentialsRejected)
+                await _notifications.TrackPlexLibraryAccessChangedAsync(rapport.Server.PlexAccountId, rapport.Library);
+        }
 
         return Result.Ok(rapports.Select(x => ToDTO(x.Server, x.Library)).ToList()).WithErrors(errors);
     }

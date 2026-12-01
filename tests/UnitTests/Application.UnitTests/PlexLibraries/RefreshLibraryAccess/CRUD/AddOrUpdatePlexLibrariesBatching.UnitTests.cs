@@ -156,7 +156,10 @@ public class AddOrUpdatePlexLibrariesBatchingUnitTests : BaseUnitTest<AddOrUpdat
         var request = new AddOrUpdatePlexLibrariesCommand
         {
             PlexAccountId = accounts[0],
-            PlexLibraries = all.Take(1).ToList().ToApiLibraries(DateTime.UtcNow),
+            SuccessfulServerLibraries = new Dictionary<int, List<PlexLibrary>>
+            {
+                [all[0].PlexServerId] = all.Take(1).ToList().ToApiLibraries(DateTime.UtcNow),
+            },
         };
         var reads = new LibraryReadCounter();
         var name = db.DatabaseName;
@@ -237,7 +240,9 @@ public class AddOrUpdatePlexLibrariesBatchingUnitTests : BaseUnitTest<AddOrUpdat
         var request = new AddOrUpdatePlexLibrariesCommand
         {
             PlexAccountId = accounts[0],
-            PlexLibraries = libraries.ToApiLibraries(DateTime.UtcNow),
+            SuccessfulServerLibraries = libraries
+                .GroupBy(x => x.PlexServerId)
+                .ToDictionary(group => group.Key, group => group.ToList().ToApiLibraries(DateTime.UtcNow)),
         };
 
         // Act
@@ -310,7 +315,13 @@ public class AddOrUpdatePlexLibrariesBatchingUnitTests : BaseUnitTest<AddOrUpdat
             libraries,
             targetLibraries,
             expectedLibraries,
-            new AddOrUpdatePlexLibrariesCommand { PlexAccountId = accountId, PlexLibraries = incoming }
+            new AddOrUpdatePlexLibrariesCommand
+            {
+                PlexAccountId = accountId,
+                SuccessfulServerLibraries = incoming
+                    .GroupBy(x => x.PlexServerId)
+                    .ToDictionary(group => group.Key, group => group.ToList()),
+            }
         );
     }
 

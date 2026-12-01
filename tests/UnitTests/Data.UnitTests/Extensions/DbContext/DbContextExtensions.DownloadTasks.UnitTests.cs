@@ -888,8 +888,8 @@ public class DbContextExtensionsDownloadTasksUnitTests : BaseUnitTest
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
         result.Value.DownloadUrl.ShouldBe($"{conn.Url}{fileLocationUrl}?X-Plex-Token={access.AuthToken}");
-        result.Value.PlexAccountId.ShouldBe(access.PlexAccountId);
-        result.Value.PlexAccountDisplayName.ShouldBe(access.PlexAccount!.DisplayName);
+        result.Value.plexServerToken.PlexAccountId.ShouldBe(access.PlexAccountId);
+        result.Value.plexServerToken.PlexAccountDisplayName.ShouldBe(access.PlexAccount!.DisplayName);
     }
 
     [Test]

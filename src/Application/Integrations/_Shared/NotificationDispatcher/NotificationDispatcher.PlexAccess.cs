@@ -49,11 +49,17 @@ public sealed partial class NotificationDispatcher
             }
         );
 
-    public Task<bool> TrackPlexAccessLibraryGrantedAsync(int accountId, int plexLibraryId) =>
-        TrackLibraryAccessAsync(NotificationEvent.PlexAccessLibraryGranted, accountId, plexLibraryId);
-
-    public Task<bool> TrackPlexAccessLibraryRevokedAsync(int accountId, int plexLibraryId) =>
-        TrackLibraryAccessAsync(NotificationEvent.PlexAccessLibraryRevoked, accountId, plexLibraryId);
+    public async Task TrackPlexLibraryAccessChangedAsync(int accountId, PlexLibraryAccessRefreshResponse libraryReport)
+    {
+        foreach (var report in libraryReport.Reports)
+        foreach (var row in report.Data)
+        {
+            if (row.State == PlexAccessState.Granted)
+                await TrackLibraryAccessAsync(NotificationEvent.PlexAccessLibraryGranted, accountId, row.PlexLibraryId);
+            else if (row.State == PlexAccessState.Revoked)
+                await TrackLibraryAccessAsync(NotificationEvent.PlexAccessLibraryRevoked, accountId, row.PlexLibraryId);
+        }
+    }
 
     private async Task<bool> TrackLibraryAccessAsync(NotificationEvent eventType, int accountId, int plexLibraryId)
     {

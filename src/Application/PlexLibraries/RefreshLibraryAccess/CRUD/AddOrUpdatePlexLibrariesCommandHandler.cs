@@ -4,7 +4,7 @@ public record AddOrUpdatePlexLibrariesCommand : ICommand<Result<List<PlexLibrary
 {
     public required int PlexAccountId { get; init; }
 
-    public required List<PlexLibrary> PlexLibraries { get; init; }
+    public required Dictionary<int, List<PlexLibrary>> SuccessfulServerLibraries { get; init; }
 }
 
 public class AddOrUpdatePlexLibrariesValidator : AbstractValidator<AddOrUpdatePlexLibrariesCommand>
@@ -12,14 +12,14 @@ public class AddOrUpdatePlexLibrariesValidator : AbstractValidator<AddOrUpdatePl
     public AddOrUpdatePlexLibrariesValidator()
     {
         RuleFor(x => x.PlexAccountId).GreaterThan(0);
-        RuleFor(x => x.PlexLibraries).NotEmpty();
-        RuleForEach(x => x.PlexLibraries)
+        RuleFor(x => x.SuccessfulServerLibraries).NotNull();
+        RuleForEach(x => x.SuccessfulServerLibraries.Values.SelectMany(libraries => libraries))
             .ChildRules(library =>
             {
                 library.RuleFor(x => x.PlexServerId).GreaterThan(0);
                 library.RuleFor(x => x.Title).NotEmpty();
                 library.RuleFor(x => x.Uuid).NotEmpty();
-            });
+            }).OverridePropertyName(nameof(AddOrUpdatePlexLibrariesCommand.SuccessfulServerLibraries));
     }
 }
 
@@ -62,10 +62,10 @@ public class AddOrUpdatePlexLibrariesCommandHandler
         if (plexAccount is null)
             return ResultExtensions.IsNull(nameof(plexAccount));
 
-        var plexServerLibrariesDict = command
-            .PlexLibraries.GroupBy(x => x.PlexServerId)
-            .ToDictionary(group => group.Key, group => group.GroupBy(x => x.Uuid).Select(x => x.Last()).ToList());
-
+        var plexServerLibrariesDict = command.SuccessfulServerLibraries.ToDictionary(
+            x => x.Key,
+            x => x.Value.GroupBy(library => library.Uuid).Select(group => group.Last()).ToList()
+        );
         var existingLibraries = await LoadExistingLibrariesAsync(plexServerLibrariesDict, cancellationToken);
 
         foreach (var (_, incomingPlexLibraries) in plexServerLibrariesDict)
@@ -204,13 +204,20 @@ public class AddOrUpdatePlexLibrariesCommandHandler
                     .Where(x => lostLibraryIds.Contains(x.Id))
                     .Select(x => new { x.Id, x.Title })
                     .ToDictionaryAsync(x => x.Id, x => x.Title, cancellationToken);
-                await _dbContext
-                    .PlexAccountLibraries.Where(x =>
-                        x.PlexAccountId == plexAccountId
-                        && x.PlexServerId == plexServerId
-                        && lostLibraryIds.Contains(x.PlexLibraryId)
-                    )
-                    .ExecuteDeleteAsync(cancellationToken);
+                var deletedLibraryIds = new List<int>();
+                foreach (var lostLibraryId in lostLibraryIds)
+                {
+                    // The exact primary-key-scoped delete identifies which concurrent reconciler won this revocation.
+                    var deletedCount = await _dbContext
+                        .PlexAccountLibraries.Where(x =>
+                            x.PlexAccountId == plexAccountId
+                            && x.PlexServerId == plexServerId
+                            && x.PlexLibraryId == lostLibraryId
+                        )
+                        .ExecuteDeleteAsync(cancellationToken);
+                    if (deletedCount > 0)
+                        deletedLibraryIds.Add(lostLibraryId);
+                }
 
                 var remainingEnabledLibraryIds = await _dbContext
                     .PlexAccountLibraries.Where(x =>
@@ -219,7 +226,7 @@ public class AddOrUpdatePlexLibrariesCommandHandler
                     .Select(x => x.PlexLibraryId)
                     .Distinct()
                     .ToListAsync(cancellationToken);
-                foreach (var lostLibraryId in lostLibraryIds.Except(remainingEnabledLibraryIds))
+                foreach (var lostLibraryId in deletedLibraryIds.Except(remainingEnabledLibraryIds))
                 {
                     var cancelResult = await _commandExecutor.Send(
                         new CancelLibrarySyncJobCommand(lostLibraryId),
@@ -228,7 +235,7 @@ public class AddOrUpdatePlexLibrariesCommandHandler
                     if (cancelResult.IsCancelledOrFailed)
                         revocationErrors.AddRange(cancelResult.Errors);
                 }
-                foreach (var lostLibraryId in lostLibraryIds)
+                foreach (var lostLibraryId in deletedLibraryIds)
                 {
                     rapport.AddRevoked(
                         lostLibraryId,
