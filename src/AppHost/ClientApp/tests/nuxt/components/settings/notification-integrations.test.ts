@@ -59,6 +59,10 @@ describe('notification integrations settings', () => {
 		const summary = { id: 'abc', type: IntegrationType.Webhook, name: 'Automation', baseUrl: integration.url, enabled: true, configured: true };
 		getIntegrationsEndpoint.mockReturnValue(of({ isSuccess: true, value: [summary] }));
 		webhooksApi.checkConnection.mockReturnValue(of({ isSuccess: true, value: { message: 'Webhook accepted the test notification.' } }));
+		const librarySync = { eventType: 'library_sync.started', category: 'Plex Library', title: 'Library sync started' };
+		const libraryAccess = { eventType: 'plex_access.library_revoked', category: 'Plex Library', title: 'Library access revoked' };
+		integrationsApi.getEvents.mockReturnValue(of({ isSuccess: true, value: [librarySync, event, secondEvent, libraryAccess] }));
+		integrationsApi.getWebhook.mockReturnValue(of({ isSuccess: true, value: { ...integration, disabledEvents: ['download.failed', libraryAccess.eventType] } }));
 		const wrapper = mountSettings();
 		const open = vi.spyOn(useDialogStore(), 'openIntegrationDialog');
 		await wrapper.vm.$nextTick();
@@ -68,6 +72,11 @@ describe('notification integrations settings', () => {
 		await wrapper.vm.$nextTick();
 		await wrapper.get('button[value="events"]').trigger('click');
 		expect(wrapper.get('[data-cy="notification-event-download.failed"] input').element).toHaveProperty('checked', false);
+		const libraryGroup = wrapper.get('[data-cy="notification-category-Plex Library"]');
+		expect(libraryGroup.element).toHaveProperty('indeterminate', true);
+		expect(wrapper.get('[data-cy="notification-event-library_sync.started"] input').element).toHaveProperty('checked', true);
+		expect(wrapper.get('[data-cy="notification-event-plex_access.library_revoked"] input').element).toHaveProperty('checked', false);
+		expect(wrapper.findAll('fieldset legend').map(legend => legend.text())).toEqual(['Downloads', 'Plex Library']);
 		await wrapper.get('[data-cy="notification-url"]').setValue('https://draft.example.test');
 		await wrapper.get('[data-cy="notification-header-name"]').setValue('X-Secret');
 		await wrapper.get('[data-cy="notification-header-value"]').setValue('draft-secret');
