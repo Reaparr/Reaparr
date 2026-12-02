@@ -85,6 +85,17 @@ describe('Add Plex account to Reaparr', () => {
 			cy.getCy('generate-token-dialog').should('not.exist');
 
 			cy.intercept({ method: 'GET', url: endpoint, times: 1 }, {
+				body: generateResultDTO<GeneratePlexTokenResponse>({
+					isUnAuthorized: true, needsVerificationCode: false, plexAuthToken: '',
+				}),
+			});
+			cy.getCy('account-dialog-generate-token-button').click();
+			cy.getCy('generate-token-error').should('be.visible').and('contain.text', 'username or password');
+			cy.getCy('generate-token-dialog-copy-button').should('not.exist');
+			cy.getCy('generate-token-dialog-hide-button').click();
+			cy.getCy('generate-token-dialog').should('not.exist');
+
+			cy.intercept({ method: 'GET', url: endpoint, times: 1 }, {
 				statusCode: 200,
 				body: generateResultDTO<GeneratePlexTokenResponse>({
 					isUnAuthorized: false,
@@ -96,6 +107,7 @@ describe('Add Plex account to Reaparr', () => {
 			cy.getCy('account-dialog-generate-token-button').click();
 			cy.wait('@generateTokenRetry').its('response.statusCode').should('eq', 200);
 			cy.getCy('generate-token-dialog-token-input').should('have.value', 'retried-plex-token');
+			cy.getCy('generate-token-dialog-copy-button').should('be.visible');
 			cy.getCy('generate-token-error').should('not.exist');
 		});
 	});
