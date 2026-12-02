@@ -28,6 +28,7 @@
 					<QCol class="q-mx-md">
 						<q-input
 							v-model:model-value="url"
+							data-cy="draft-connection-url"
 							:label="$t('components.add-connection-dialog.input.connection-url')" />
 					</QCol>
 					<QCol cols="auto">
@@ -78,6 +79,7 @@
 						<q-input
 							:outlined="false"
 							:model-value="response.machineIdentifier"
+							data-cy="draft-connection-identity"
 							readonly
 							:label="$t('components.server-dialog.tabs.server-data.headers.machine-id')" />
 					</QCol>
@@ -98,6 +100,7 @@
 				<QSpace v-if="plexServerConnectionId > 0" />
 				<QCol cols="auto">
 					<ValidationButton
+						:key="connection.url"
 						trigger-once
 						:label="$t('components.add-connection-dialog.test-connection-button')"
 						:loading="loadingTestConnection"
@@ -137,6 +140,7 @@ const loadingTestConnection = ref(false);
 const isValidTestConnection = ref(false);
 const loadingCreateConnection = ref(false);
 const response = ref<ServerIdentityDTO | null>(null);
+let testGeneration = 0;
 
 const serverStore = useServerStore();
 const connectionStore = useServerConnectionStore();
@@ -237,19 +241,28 @@ const type = computed(() => {
 	return PlexConnectionTypes.Public;
 });
 
+watch(() => get(connection).url, () => {
+	testGeneration++;
+	set(response, null);
+	set(isValidTestConnection, false);
+	set(loadingTestConnection, false);
+}, { flush: 'sync' });
+
 function checkConnection() {
+	const generation = ++testGeneration;
 	set(loadingTestConnection, true);
 	telemetry.connectionUrlTestRequested(get(plexServerId));
 	set(response, null);
 	useSubscription(connectionStore.checkServerConnectionUrl(get(connection).url).subscribe({
 		next: (result) => {
+			if (generation !== testGeneration) return;
 			set(isValidTestConnection, result.isSuccess);
 			if (result.isSuccess) {
 				set(response, result.value);
 			}
 		},
 		complete: () => {
-			set(loadingTestConnection, false);
+			if (generation === testGeneration) set(loadingTestConnection, false);
 		},
 	}));
 }
