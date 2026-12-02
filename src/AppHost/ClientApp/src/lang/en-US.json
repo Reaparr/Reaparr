@@ -480,6 +480,7 @@
 			"log-out-button": "Logout"
 		},
 		"media-selection-dialog": {
+			"load-error": "Could not load the entire range. Your selection has not changed. Please retry.",
 			"title": "Set the index range to select the media (#{min} - #{max})"
 		},
 		"q-status": {

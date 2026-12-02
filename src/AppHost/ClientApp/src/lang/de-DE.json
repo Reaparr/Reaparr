@@ -476,6 +476,7 @@
             "log-out-button": "Ausloggen"
         },
         "media-selection-dialog": {
+            "load-error": "Der Bereich konnte nicht vollständig geladen werden. Die Auswahl wurde nicht geändert. Bitte erneut versuchen.",
             "title": "Legen Sie den Indexbereich fest, um das Medium auszuwählen (#{min} - #{max})"
         },
         "q-status": {

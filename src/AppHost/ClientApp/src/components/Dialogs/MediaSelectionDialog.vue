@@ -3,7 +3,8 @@
 		min-width="50vw"
 		max-width="50vw"
 		:name="DialogType.MediaSelectionDialog"
-		:loading="false"
+		:loading="applying"
+		@closed="closed$.next()"
 		@opened="onOpen()">
 		<template #title>
 			{{
@@ -16,6 +17,11 @@
 		<!--	Help text	-->
 		<template #default>
 			<div class="media-selection-content">
+				<p
+					v-if="loadError"
+					role="alert">
+					{{ $t('components.media-selection-dialog.load-error') }}
+				</p>
 				<QRow
 					justify="center"
 					align="center"
@@ -26,7 +32,7 @@
 						<q-range
 							v-model="selectedRange"
 							:min="1"
-							:max="mediaOverviewStore.itemsLength"
+							:max="mediaOverviewStore.totalCount"
 							:step="1"
 							track-size="5px"
 							thumb-size="35px"
@@ -48,7 +54,7 @@
 								<tr>
 									<td colspan="2">
 										<q-input
-											v-model.number="numberInput[column]"
+											v-model.number="selectedRange[column]"
 											type="number"
 											outlined
 											style="max-width: 200px" />
@@ -88,6 +94,8 @@
 				<QCol cols="2">
 					<BaseButton
 						:label="$t('general.commands.set-selection')"
+						:disable="!validRange || applying"
+						cy="apply-media-selection-range"
 						color="positive"
 						block
 						@click="setSelection(close)" />
@@ -99,6 +107,8 @@
 
 <script setup lang="ts">
 import { get, set } from '@vueuse/core';
+import { useSubscription } from '@vueuse/rxjs';
+import { finalize, Subject, takeUntil } from 'rxjs';
 import { DialogType } from '@enums';
 import { useMediaOverviewStore } from '@store';
 import { clamp } from 'lodash-es';
@@ -114,17 +124,17 @@ const selectedRange = ref({
 
 const mediaOverviewStore = useMediaOverviewStore();
 
-const numberInput = computed({
-	get: () => selectedRange.value,
-	set: (value) => {
-		adjustValue('min', value.min);
-		adjustValue('max', value.max);
-	},
+const applying = ref(false);
+const loadError = ref(false);
+const closed$ = new Subject<void>();
+const validRange = computed(() => {
+	const { min, max } = get(selectedRange);
+	return Number.isSafeInteger(min) && Number.isSafeInteger(max) && min >= 1 && min <= max && max <= mediaOverviewStore.totalCount;
 });
 
 function adjustValue(type: RangeField, value: number) {
 	let minValue = 1;
-	let maxValue = mediaOverviewStore.itemsLength;
+	let maxValue = mediaOverviewStore.totalCount;
 	switch (type) {
 		case 'min':
 			minValue = 1;
@@ -132,19 +142,26 @@ function adjustValue(type: RangeField, value: number) {
 			break;
 		case 'max':
 			minValue = get(selectedRange).min;
-			maxValue = mediaOverviewStore.itemsLength;
+			maxValue = mediaOverviewStore.totalCount;
 			break;
 	}
 	get(selectedRange)[type] = clamp(get(selectedRange)[type] + value, minValue, maxValue);
 }
 function setSelection(close: () => void) {
-	mediaOverviewStore.setSelectionRange(selectedRange.value.min, selectedRange.value.max);
-	close();
+	if (get(applying) || !get(validRange)) return;
+	set(applying, true);
+	set(loadError, false);
+	const { min, max } = get(selectedRange);
+	useSubscription(mediaOverviewStore.setSelectionRange(min, max).pipe(takeUntil(closed$), finalize(() => set(applying, false))).subscribe((ok) => {
+		if (ok) close();
+		else set(loadError, true);
+	}));
 }
 function onOpen(): void {
+	set(loadError, false);
 	set(selectedRange, {
 		min: 1,
-		max: mediaOverviewStore.itemsLength,
+		max: mediaOverviewStore.totalCount,
 	});
 }
 </script>

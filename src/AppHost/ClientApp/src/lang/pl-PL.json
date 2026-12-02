@@ -476,6 +476,7 @@
             "log-out-button": "Wyloguj"
         },
         "media-selection-dialog": {
+            "load-error": "Nie udało się wczytać całego zakresu. Wybór nie został zmieniony. Spróbuj ponownie.",
             "title": "Ustaw zakres indeksu, aby wybrać media (#{min} - #{max})"
         },
         "q-status": {

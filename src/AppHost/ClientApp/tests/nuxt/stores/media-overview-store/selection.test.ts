@@ -149,16 +149,103 @@ describe('MediaOverviewStore - Selection', () => {
 
 		// Items are sorted by title by default so sortIndex is assigned 1..N
 		// Act — select items with sortIndex 2 through 5
-		store.setSelectionRange(2, 5);
+		const result = subscribeSpyTo(store.setSelectionRange(2, 5));
+		await result.onComplete();
 
 		// Assert
 		const selectedIds = store.selection.keys;
 		const selectedItems = store.getMediaItems.filter((x) => selectedIds.includes(x.id));
+		expect(result.getFirstValue()).toBe(true);
 		expect(selectedItems.length).toBe(4); // sortIndex 2, 3, 4, 5
 		for (const item of selectedItems) {
 			expect(item.sortIndex).toBeGreaterThanOrEqual(2);
 			expect(item.sortIndex).toBeLessThanOrEqual(5);
 		}
+	});
+
+	test('setSelectionRange should preserve selection when range results are incomplete', async () => {
+		// Arrange
+		const store = useMediaOverviewStore();
+		await loadMovies(store, 10, 100);
+		store.setSelection({ indexKey: store.selection.indexKey, keys: [store.getMediaItems[0]!.id], allSelected: false });
+		const originalKeys = [...store.selection.keys];
+
+		// Act
+		const result = subscribeSpyTo(store.setSelectionRange(1, 100));
+		await result.onComplete();
+
+		// Assert
+		expect(result.getFirstValue()).toBe(false);
+		expect(store.selection.keys).toEqual(originalKeys);
+	});
+	test('setSelectionRange should fetch a missing page between cached pages and select the exact range', async () => {
+		// Arrange
+		const store = useMediaOverviewStore();
+		const firstPage = await loadMovies(store, 100, 300);
+		const lastPage = { ...firstPage, page: 3, mediaList: firstPage.mediaList.map((item) => ({ ...item, id: item.id + 200, sortIndex: item.sortIndex + 200 })) };
+		store.addMediaPage(lastPage);
+		const missingPage = { ...firstPage, page: 2, mediaList: firstPage.mediaList.map((item) => ({ ...item, id: -item.id, sortIndex: item.sortIndex + 100 })) };
+		let requestedPage = 0;
+		mock.onGet(new RegExp('/api/PlexMedia')).reply((request) => {
+			requestedPage = Number(request.params.page);
+			return [200, generateResultDTO(missingPage)];
+		});
+
+		// Act
+		const result = subscribeSpyTo(store.setSelectionRange(99, 202));
+		await result.onComplete();
+
+		// Assert
+		expect(result.getFirstValue()).toBe(true);
+		expect(requestedPage).toBe(2);
+		expect(store.selection.keys).toEqual([...firstPage.mediaList.slice(98), ...missingPage.mediaList, ...lastPage.mediaList.slice(0, 2)].map((item) => item.id));
+	});
+
+	test('setSelectionRange should not commit when its page request is cancelled', async () => {
+		// Arrange
+		const store = useMediaOverviewStore();
+		await loadMovies(store, 10, 200);
+		const originalKeys = [store.getMediaItems[0]!.id];
+		store.setSelection({ indexKey: store.selection.indexKey, keys: originalKeys, allSelected: false });
+		const { promise, resolve } = Promise.withResolvers<[number, unknown]>();
+		mock.onGet(new RegExp('/api/PlexMedia')).reply(() => promise);
+
+		// Act
+		const result = subscribeSpyTo(store.setSelectionRange(101, 102));
+		await Promise.resolve();
+		store.cancelPendingRequests();
+		await Promise.resolve();
+		resolve([200, generateResultDTO(generatePlexMediaStatisticsDTO(generatePlexMediaSlims({
+			config: { movieCount: 100 },
+			partialData: { plexServerId: 1, plexLibraryId: 0, type: PlexMediaType.Movie },
+		})))]);
+		await result.onComplete();
+
+		// Assert
+		expect(result.getFirstValue()).toBe(false);
+		expect(store.selection.keys).toEqual(originalKeys);
+	});
+
+	test('range selection joins a viewport request without issuing a second fetch', async () => {
+		const store = useMediaOverviewStore();
+		const first = await loadMovies(store, 100, 102);
+		const next = { ...first, page: 2, mediaList: first.mediaList.slice(0, 2).map((row, i) => ({ ...row, id: -row.id, sortIndex: 101 + i })) };
+		const response = Promise.withResolvers<[number, unknown]>();
+		const started = Promise.withResolvers<boolean>();
+		let calls = 0;
+		mock.onGet(new RegExp('/api/PlexMedia')).reply(() => {
+			calls++;
+			started.resolve(true);
+			return response.promise;
+		});
+		const viewport = subscribeSpyTo(store.requestMediaPage(2));
+		await started.promise;
+		const selection = subscribeSpyTo(store.setSelectionRange(100, 102));
+		response.resolve([200, generateResultDTO(next)]);
+		await Promise.all([viewport.onComplete(), selection.onComplete()]);
+		expect(selection.getFirstValue()).toBe(true);
+		expect(store.selection.keys).toEqual([first.mediaList[99]!.id, ...next.mediaList.map((row) => row.id)]);
+		expect(calls).toBe(1);
 	});
 
 	test('setRootSelected(false) should clear all previously selected items', async () => {
