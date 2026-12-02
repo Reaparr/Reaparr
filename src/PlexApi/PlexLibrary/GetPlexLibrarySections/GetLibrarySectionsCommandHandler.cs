@@ -46,7 +46,8 @@ public class GetLibrarySectionsCommandHandler : ICommandHandler<GetLibrarySectio
         if (response.IsFailed)
             return response.ToResult();
 
-        if (response.Value.Object?.MediaContainer?.Directory is null)
+        var container = response.Value.Object?.MediaContainer;
+        if (container?.Directory is not { } directories)
         {
             _log.Here()
                 .Error(
@@ -56,7 +57,9 @@ public class GetLibrarySectionsCommandHandler : ICommandHandler<GetLibrarySectio
             return Result.Fail("Plex returned no library section collection").LogError();
         }
 
-        var directories = response.Value.Object.MediaContainer.Directory;
+        if (directories.Count == 0 && (container.Size is > 0 || container.TotalSize is > 0))
+            return Result.Fail("Plex reported library sections but returned an empty collection").LogError();
+
         var mappedLibraries = directories
             .Select(x => new PlexLibrary
             {

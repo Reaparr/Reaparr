@@ -9,11 +9,17 @@ namespace Reaparr.PlexApi.UnitTests;
 public class GetLibrarySectionsCommandHandlerUnitTests : BaseUnitTest<GetLibrarySectionsCommandHandler>
 {
     [Test]
-    [Arguments(null, null, false)]
-    [Arguments(1L, null, false)]
-    [Arguments(0L, 1L, false)]
-    [Arguments(0L, 0L, true)]
-    public async Task ShouldRequireEvidenceForEmptySections(long? size, long? total, bool authoritative)
+    [Arguments(false, null, null, false)]
+    [Arguments(true, null, null, true)]
+    [Arguments(true, 1L, null, false)]
+    [Arguments(true, 0L, 1L, false)]
+    [Arguments(true, 0L, 0L, true)]
+    public async Task ShouldAcceptOnlyExplicitConsistentEmptySections(
+        bool hasDirectory,
+        long? size,
+        long? total,
+        bool authoritative
+    )
     {
         // Arrange
         await SetupDatabase(9302, config =>
@@ -33,7 +39,7 @@ public class GetLibrarySectionsCommandHandlerUnitTests : BaseUnitTest<GetLibrary
                     {
                         MediaContainer = new GetSectionsMediaContainer
                         {
-                            Directory = [],
+                            Directory = hasDirectory ? [] : null,
                             Size = size,
                             TotalSize = total,
                         },
