@@ -144,7 +144,11 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
         outcome.LogIfFailed();
     }
 
-    public Task<(bool Committed, Result Outcome)> OnFileMovedAsync(DownloadTaskKey key, string filePath, long finalBytes) =>
+    public Task<(bool Committed, Result Outcome)> OnFileMovedAsync(
+        DownloadTaskKey key,
+        string filePath,
+        long finalBytes
+    ) =>
         ApplyStatusAsync(
             key,
             DownloadStatus.Completed,

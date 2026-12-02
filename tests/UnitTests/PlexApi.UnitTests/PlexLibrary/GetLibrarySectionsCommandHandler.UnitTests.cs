@@ -23,17 +23,27 @@ public class GetLibrarySectionsCommandHandlerUnitTests : BaseUnitTest<GetLibrary
         });
         var serverId = await IDbContext.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
         var sdk = new Mock<IPlexAPI>();
-        sdk.Setup(x => x.Library.GetSectionsAsync()).ReturnsAsync(new GetSectionsResponse
-        {
-            StatusCode = 200,
-            RawResponse = new HttpResponseMessage(HttpStatusCode.OK),
-            Object = new GetSectionsResponseBody
-            {
-                MediaContainer = new GetSectionsMediaContainer { Directory = [], Size = size, TotalSize = total },
-            },
-        });
+        sdk.Setup(x => x.Library.GetSectionsAsync())
+            .ReturnsAsync(
+                new GetSectionsResponse
+                {
+                    StatusCode = 200,
+                    RawResponse = new HttpResponseMessage(HttpStatusCode.OK),
+                    Object = new GetSectionsResponseBody
+                    {
+                        MediaContainer = new GetSectionsMediaContainer
+                        {
+                            Directory = [],
+                            Size = size,
+                            TotalSize = total,
+                        },
+                    },
+                }
+            );
         Mock.Mock<IPlexApiClientFactory>()
-            .Setup(x => x.CreateClient(It.IsAny<string>(), It.IsAny<PlexApiClientOptions>(), It.IsAny<CancellationToken>()))
+            .Setup(x =>
+                x.CreateClient(It.IsAny<string>(), It.IsAny<PlexApiClientOptions>(), It.IsAny<CancellationToken>())
+            )
             .Returns(sdk.Object);
 
         // Act

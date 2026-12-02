@@ -48,10 +48,7 @@ public class EnrichFolderPathDirectoryStatsCommandUnitTests : BaseCommandUnitTes
             .Value.Select(x =>
                 (x.FolderPath.AvailableFreeSpace, x.FolderPath.TotalSize, x.DirectoryExists, x.FreeBytes, x.TotalBytes)
             )
-            .ShouldBe([
-                (50L, 200L, true, 50L, 200L),
-                (50L, 200L, true, 50L, 200L),
-            ]);
+            .ShouldBe([(50L, 200L, true, 50L, 200L), (50L, 200L, true, 50L, 200L)]);
         folderPaths.Select(x => (x.FolderType, x.DisplayName, x.DirectoryPath)).ShouldBe(expectedConfiguration);
         driveInfoFactory.Verify();
         driveInfo.Verify();
@@ -85,7 +82,9 @@ public class EnrichFolderPathDirectoryStatsCommandUnitTests : BaseCommandUnitTes
         // Assert
         (result.IsSuccess, result.Errors.Count).ShouldBe((true, 0));
         result.Value.Select(x => x.FolderPath).ShouldBe([folderPath]);
-        (folderPath.AvailableFreeSpace, folderPath.TotalSize, result.Value[0].DirectoryExists).ShouldBe((75L, 300L, true));
+        (folderPath.AvailableFreeSpace, folderPath.TotalSize, result.Value[0].DirectoryExists).ShouldBe(
+            (75L, 300L, true)
+        );
         driveInfoFactory.Verify();
         driveInfo.Verify();
         directory.Verify();
@@ -142,10 +141,7 @@ public class EnrichFolderPathDirectoryStatsCommandUnitTests : BaseCommandUnitTes
             .Value.Select(x =>
                 (x.FolderPath.AvailableFreeSpace, x.FolderPath.TotalSize, x.DirectoryExists, x.FreeBytes, x.TotalBytes)
             )
-            .ShouldBe([
-                (0L, 0L, true, null, null),
-                (50L, 200L, true, 50L, 200L),
-            ]);
+            .ShouldBe([(0L, 0L, true, null, null), (50L, 200L, true, 50L, 200L)]);
         result.Value.Select(x => x.FolderPath.DirectoryPath).ShouldBe(["/Games", "/mnt/media/shows"]);
         var diagnostic = TestCorrelator
             .GetLogEventsFromCurrentContext()

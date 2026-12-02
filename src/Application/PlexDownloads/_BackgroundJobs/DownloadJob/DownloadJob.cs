@@ -90,7 +90,10 @@ public class DownloadJob : IJob
                         result.ToResult(),
                         cancellationToken
                     );
-                    await _eventPublisher.PublishAsync(new SendNotificationResult(result.ToResult()), cancellationToken);
+                    await _eventPublisher.PublishAsync(
+                        new SendNotificationResult(result.ToResult()),
+                        cancellationToken
+                    );
                 }
 
                 return result.LogIfFailed().ToResult();

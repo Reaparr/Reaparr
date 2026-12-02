@@ -325,9 +325,15 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
             .Verifiable(Times.Once());
         if (scenario == "post-commit-failure")
             Mock.Mock<ITelemetry>()
-                .Setup(x => x.DownloadLifecycleChanged(
-                    It.IsAny<DownloadTaskKey>(), DownloadStatus.Completed, It.IsAny<DateTime>(),
-                    It.IsAny<IntegrationIdentity?>(), It.IsAny<DateTime>()))
+                .Setup(x =>
+                    x.DownloadLifecycleChanged(
+                        It.IsAny<DownloadTaskKey>(),
+                        DownloadStatus.Completed,
+                        It.IsAny<DateTime>(),
+                        It.IsAny<IntegrationIdentity?>(),
+                        It.IsAny<DateTime>()
+                    )
+                )
                 .Throws(new InvalidOperationException("completion telemetry failed"));
 
         // Act

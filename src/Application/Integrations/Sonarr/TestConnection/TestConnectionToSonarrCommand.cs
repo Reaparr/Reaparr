@@ -83,11 +83,12 @@ public class TestConnectionToSonarrCommandHandler
                     && x.LastConnectionTestedAt == previousTestedAt
                 )
                 .ExecuteUpdateAsync(
-                    setters => setters
-                        .SetProperty(x => x.LastConnectionTestStatus, current.Status)
-                        .SetProperty(x => x.LastConnectionTestHttpStatusCode, current.HttpStatusCode)
-                        .SetProperty(x => x.LastConnectionTestErrorMessage, current.ErrorMessage)
-                        .SetProperty(x => x.LastConnectionTestedAt, current.TestedAt),
+                    setters =>
+                        setters
+                            .SetProperty(x => x.LastConnectionTestStatus, current.Status)
+                            .SetProperty(x => x.LastConnectionTestHttpStatusCode, current.HttpStatusCode)
+                            .SetProperty(x => x.LastConnectionTestErrorMessage, current.ErrorMessage)
+                            .SetProperty(x => x.LastConnectionTestedAt, current.TestedAt),
                     ct
                 );
             if (updated != 0)
