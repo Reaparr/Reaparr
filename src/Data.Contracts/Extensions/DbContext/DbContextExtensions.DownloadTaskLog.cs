@@ -102,16 +102,13 @@ public static partial class DbContextExtensions
                     .ToListAsync(ct)
             ),
             DownloadTaskType.PhotoFolder => await Result.Try(async Task<List<DownloadTaskLogBase>> () =>
-            {
-                var fileIds = await GetPhotoFolderFileIdsAsync(dbContext, downloadTaskKey.Id, ct);
-                return await dbContext
-                    .DownloadTaskPhotoImageFileLogs.Where(x => fileIds.Contains(x.DownloadTaskFileId))
+                await QueryPhotoFolderLogs(dbContext, downloadTaskKey.Id)
                     .ApplyWhere(sinceId != null, x => x.Id > sinceId)
                     .OrderBy(x => x.Id)
                     .Select(x => (DownloadTaskLogBase)x)
                     .ApplyTake(take ?? 0)
-                    .ToListAsync(ct);
-            }),
+                    .ToListAsync(ct)
+            ),
             DownloadTaskType.PhotoImage => await Result.Try(async Task<List<DownloadTaskLogBase>> () =>
                 await dbContext
                     .DownloadTaskPhotoImageFileLogs.Where(x => x.DownloadTaskFileId == downloadTaskKey.Id)
@@ -416,6 +413,53 @@ public static partial class DbContextExtensions
             await dbContext.BulkInsertAsync(photos, cancellationToken: cancellationToken);
         if (videos is not null)
             await dbContext.BulkInsertAsync(videos, cancellationToken: cancellationToken);
+    }
+
+    private static IQueryable<DownloadTaskPhotoImageFileLog> QueryPhotoFolderLogs(
+        IReaparrDbContext dbContext,
+        Guid folderId
+    )
+    {
+        // EF cannot express recursive traversal. Keep the subtree as the outer loop so SQLite
+        // seeks its children and files by parent ID instead of scanning sibling folders.
+        var format = $$"""
+            SELECT * FROM (
+            WITH RECURSIVE subtree AS (
+                SELECT "{{nameof(DownloadTaskPhotoFolder.Id)}}", "{{nameof(
+                DownloadTaskPhotoFolder.PlexServerId
+            )}}", "{{nameof(DownloadTaskPhotoFolder.PlexLibraryId)}}"
+                FROM "{{nameof(IReaparrDbContext.DownloadTaskPhotoFolders)}}"
+                WHERE "{{nameof(DownloadTaskPhotoFolder.Id)}}" = {0}
+                UNION
+                SELECT child."{{nameof(DownloadTaskPhotoFolder.Id)}}", subtree."{{nameof(
+                DownloadTaskPhotoFolder.PlexServerId
+            )}}", subtree."{{nameof(DownloadTaskPhotoFolder.PlexLibraryId)}}"
+                FROM subtree
+                CROSS JOIN "{{nameof(IReaparrDbContext.DownloadTaskPhotoFolders)}}" AS child
+                  INDEXED BY "IX_{{nameof(IReaparrDbContext.DownloadTaskPhotoFolders)}}_{{nameof(DownloadTaskPhotoFolder.ParentId)}}"
+                  ON child."{{nameof(DownloadTaskPhotoFolder.ParentId)}}" = subtree."{{nameof(
+                DownloadTaskPhotoFolder.Id
+            )}}"
+                 AND child."{{nameof(DownloadTaskPhotoFolder.PlexServerId)}}" = subtree."{{nameof(
+                DownloadTaskPhotoFolder.PlexServerId
+            )}}"
+                 AND child."{{nameof(DownloadTaskPhotoFolder.PlexLibraryId)}}" = subtree."{{nameof(
+                DownloadTaskPhotoFolder.PlexLibraryId
+            )}}"
+            )
+            SELECT file."{{nameof(DownloadTaskPhotoImageFile.Id)}}" AS "Value"
+            FROM subtree
+            CROSS JOIN "{{nameof(IReaparrDbContext.DownloadTaskPhotoImageFiles)}}" AS file
+              INDEXED BY "IX_{{nameof(IReaparrDbContext.DownloadTaskPhotoImageFiles)}}_{{nameof(DownloadTaskPhotoImageFile.ParentId)}}"
+              ON file."{{nameof(DownloadTaskPhotoImageFile.ParentId)}}" = subtree."{{nameof(
+                DownloadTaskPhotoFolder.Id
+            )}}"
+            )
+            """;
+        var fileIds = dbContext.SqlQuery<Guid>(
+            System.Runtime.CompilerServices.FormattableStringFactory.Create(format, folderId)
+        );
+        return dbContext.DownloadTaskPhotoImageFileLogs.Where(log => fileIds.Contains(log.DownloadTaskFileId));
     }
 
     private static async Task<List<Guid>> GetPhotoFolderFileIdsAsync(

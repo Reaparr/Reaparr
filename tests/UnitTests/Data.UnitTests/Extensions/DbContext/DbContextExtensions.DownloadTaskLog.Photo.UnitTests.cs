@@ -1,3 +1,9 @@
+using System.Data.Common;
+using Autofac;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Reaparr.Environment;
+
 namespace Reaparr.Data.UnitTests;
 
 public class DbContextExtensionsDownloadTaskLogPhotoUnitTests : BaseUnitTest
@@ -103,9 +109,21 @@ public class DbContextExtensionsDownloadTaskLogPhotoUnitTests : BaseUnitTest
         dbContext.DownloadTaskPhotoImageFileLogs.AddRange(targetLogs.Concat(nestedLogs).Concat(siblingLogs));
         await dbContext.SaveChangesAsync(CancellationToken);
         var key = type == DownloadTaskType.PhotoFolder ? root.ToKey() : targetFile.ToKey();
+        var probe = new LogReadPlanProbe();
+        var databaseName = dbContext.DatabaseName;
+        var options = new DbContextOptionsBuilder<ReaparrDbContext>();
+        options.ConfigureSqlite(databaseName, SqliteOpenMode.Memory);
+        options.UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking).AddInterceptors(probe);
+        await using var measuredContext = new ReaparrDbContext(
+            options.Options,
+            Mock.Container.Resolve<ILogger>(),
+            Mock.Container.Resolve<IPathProvider>(),
+            Mock.Container.Resolve<IAppRuntimeInfo>(),
+            databaseName
+        );
 
         // Act
-        var result = await dbContext.GetDownloadTaskLogsAsync(
+        var result = await measuredContext.GetDownloadTaskLogsAsync(
             key,
             incremental ? targetLogs[0].Id : null,
             incremental ? 1 : null,
@@ -113,12 +131,24 @@ public class DbContextExtensionsDownloadTaskLogPhotoUnitTests : BaseUnitTest
         );
 
         // Assert
-        result.IsSuccess.ShouldBeTrue();
+        result.IsSuccess.ShouldBeTrue(result.ToString());
         result.Errors.Count.ShouldBe(0);
         var expected = type == DownloadTaskType.PhotoFolder ? targetLogs.Concat(nestedLogs).ToArray() : targetLogs;
         if (incremental)
             expected = [expected[1]];
         result.Value.Select(x => (x.Id, x.Message)).ShouldBe(expected.Select(x => (x.Id, x.Message)));
+        probe.ReadCount.ShouldBe(1);
+        if (type == DownloadTaskType.PhotoFolder)
+        {
+            probe.Plan.ShouldContain(step =>
+                step.Contains("SEARCH child", StringComparison.Ordinal)
+                && step.Contains("ParentId=?", StringComparison.Ordinal)
+            );
+            probe.Plan.ShouldContain(step =>
+                step.Contains("SEARCH file", StringComparison.Ordinal)
+                && step.Contains("ParentId=?", StringComparison.Ordinal)
+            );
+        }
     }
 
     [Test]
@@ -215,7 +245,7 @@ public class DbContextExtensionsDownloadTaskLogPhotoUnitTests : BaseUnitTest
         var secondLogs = await dbContext.GetDownloadTaskLogsAsync(roots[1].ToKey(), null, null, CancellationToken);
 
         // Assert
-        firstLogs.IsSuccess.ShouldBeTrue();
+        firstLogs.IsSuccess.ShouldBeTrue(firstLogs.ToString());
         firstLogs.Errors.Count.ShouldBe(0);
         firstLogs.Value.Select(x => x.Message).ShouldBe(["first-image"]);
         secondLogs.IsSuccess.ShouldBeTrue();
@@ -286,4 +316,37 @@ public class DbContextExtensionsDownloadTaskLogPhotoUnitTests : BaseUnitTest
             CreatedAt = new DateTime(2026, 10, 4, 10, 0, 0, DateTimeKind.Utc),
             DownloadTaskFileId = imageFile.Id,
         };
+
+    private sealed class LogReadPlanProbe : DbCommandInterceptor
+    {
+        public int ReadCount { get; private set; }
+        public List<string> Plan { get; } = [];
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            ReadCount++;
+            await using var explain = command.Connection!.CreateCommand();
+            explain.Transaction = command.Transaction;
+            explain.CommandText = "EXPLAIN QUERY PLAN " + command.CommandText;
+            foreach (DbParameter parameter in command.Parameters)
+            {
+                var copy = explain.CreateParameter();
+                copy.ParameterName = parameter.ParameterName;
+                copy.DbType = parameter.DbType;
+                copy.Value = parameter.Value;
+                explain.Parameters.Add(copy);
+            }
+
+            await using var reader = await explain.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+                Plan.Add(reader.GetString(3));
+
+            return result;
+        }
+    }
 }
