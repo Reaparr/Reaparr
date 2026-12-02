@@ -29,9 +29,9 @@ public interface IDownloadTaskUpdateDispatcher
     );
 
     /// <summary>
-    /// Records a verified move, returning whether this call committed the transition to Completed.
+    /// Records a verified move and reports the committed transition separately from follow-up failures.
     /// </summary>
-    Task<Result<bool>> OnFileMovedAsync(DownloadTaskKey key, string filePath, long finalBytes);
+    Task<(bool Committed, Result Outcome)> OnFileMovedAsync(DownloadTaskKey key, string filePath, long finalBytes);
 
     /// <summary>
     /// Persists a terminal progress update immediately, bypassing the buffered progress queue.

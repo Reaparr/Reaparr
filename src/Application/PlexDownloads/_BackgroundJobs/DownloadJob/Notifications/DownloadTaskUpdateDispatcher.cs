@@ -140,11 +140,11 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
         CancellationToken cancellationToken = default
     )
     {
-        var result = await ApplyStatusAsync(key, newStatus, errorResult, cancellationToken);
-        result.LogIfFailed();
+        var (_, outcome) = await ApplyStatusAsync(key, newStatus, errorResult, cancellationToken);
+        outcome.LogIfFailed();
     }
 
-    public Task<Result<bool>> OnFileMovedAsync(DownloadTaskKey key, string filePath, long finalBytes) =>
+    public Task<(bool Committed, Result Outcome)> OnFileMovedAsync(DownloadTaskKey key, string filePath, long finalBytes) =>
         ApplyStatusAsync(
             key,
             DownloadStatus.Completed,
@@ -153,7 +153,7 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
             new MovedDownloadFile(filePath, finalBytes)
         );
 
-    private async Task<Result<bool>> ApplyStatusAsync(
+    private async Task<(bool Committed, Result Outcome)> ApplyStatusAsync(
         DownloadTaskKey key,
         DownloadStatus newStatus,
         Result? errorResult,
@@ -161,7 +161,8 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
         MovedDownloadFile? output = null
     )
     {
-        return await Result.Try(async Task<Result<bool>> () =>
+        var committed = false;
+        var outcome = await Result.Try(async Task<Result> () =>
         {
             if (newStatus is DownloadStatus.Deleted)
             {
@@ -172,7 +173,7 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                     retirement.LogError();
                 }
                 await PublishDeletionPatchAsync(key, cancellationToken);
-                return Result.Ok(false);
+                return Result.Ok();
             }
 
             var statusGate = GetProgressGate(key.Id);
@@ -184,11 +185,11 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                 if (currentStatus is null)
                 {
                     RetireNode(key.Id);
-                    return Result.Ok(false);
+                    return Result.Ok();
                 }
 
                 if (output is not null && currentStatus != DownloadStatus.MoveFinished)
-                    return Result.Ok(false);
+                    return Result.Ok();
 
                 var hasStatusChanged = currentStatus != newStatus;
                 _statusByNodeId[key.Id] = newStatus;
@@ -214,8 +215,9 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                             else
                                 RetireNode(key.Id);
 
-                            return Result.Ok(false);
+                            return Result.Ok();
                         }
+                        committed = true;
                     }
                     catch
                     {
@@ -272,7 +274,7 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                 var changedParentStatuses = await dbContext.DetermineDownloadStatus(key, cancellationToken);
                 var rootKey = await dbContext.GetRootDownloadTaskKeyAsync(key, cancellationToken: cancellationToken);
                 if (rootKey is null)
-                    return Result.Ok(hasStatusChanged);
+                    return Result.Ok();
 
                 var changedNodeIds = changedParentStatuses.Select(x => x.Key.Id).Append(key.Id).Distinct().ToList();
                 if (hasStatusChanged || changedParentStatuses.Count > 0)
@@ -323,13 +325,14 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                     );
                 }
 
-                return Result.Ok(hasStatusChanged);
+                return Result.Ok();
             }
             finally
             {
                 statusGate.Release();
             }
         });
+        return (committed, outcome);
     }
 
     /// <inheritdoc />
