@@ -97,9 +97,22 @@ describe('AccountGenerateTokenDialog', () => {
 		expect(rendered.get('[data-cy="generate-token-dialog-token-input"]').attributes('value')).toBe('second-account-token');
 	});
 
-	test('Should show an inline token error and clear it when retrying after reopening', async () => {
+	test.each([
+		{
+			kind: 'HTTP failure', status: 500, errorMessage: 'Plex token generation failed',
+			response: generateFailedResultDTO({
+				statusCode: 500, errors: [{ message: 'Plex token generation failed', reasons: [], metadata: {} }],
+			}),
+		},
+		{
+			kind: 'rejected credentials', status: 200,
+			errorMessage: 'username or password was invalid',
+			response: generateResultDTO<GeneratePlexTokenResponse>({
+				isUnAuthorized: true, needsVerificationCode: false, plexAuthToken: '',
+			}),
+		},
+	])('Should explain $kind and recover after reopening', async ({ status, response, errorMessage }) => {
 		// Arrange
-		const errorMessage = 'Plex token generation failed';
 		const successfulResponse = generateResultDTO<GeneratePlexTokenResponse>({
 			isUnAuthorized: false,
 			needsVerificationCode: false,
@@ -107,10 +120,7 @@ describe('AccountGenerateTokenDialog', () => {
 		});
 		const retryResponse = Promise.withResolvers<[number, typeof successfulResponse]>();
 		mock.onGet(endpoint)
-			.replyOnce(500, generateFailedResultDTO({
-				statusCode: 500,
-				errors: [{ message: errorMessage, reasons: [], metadata: {} }],
-			}))
+			.replyOnce(status, response)
 			.onGet(endpoint)
 			.reply(() => retryResponse.promise);
 		const rendered = await render();
@@ -121,7 +131,7 @@ describe('AccountGenerateTokenDialog', () => {
 		await flushPromises();
 
 		// Assert
-		expect(rendered.get('[data-cy="generate-token-error"]').text()).toBe(errorMessage);
+		expect(rendered.get('[data-cy="generate-token-error"]').text()).toContain(errorMessage);
 		expect(rendered.find('[data-cy="generate-token-dialog-token-input"]').attributes('value')).toBe('');
 
 		// Act

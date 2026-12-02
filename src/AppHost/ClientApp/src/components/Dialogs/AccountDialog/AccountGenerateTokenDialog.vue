@@ -51,6 +51,7 @@
 					readonly>
 					<template #append>
 						<IconButton
+							v-if="generatedToken"
 							cy="generate-token-dialog-copy-button"
 							icon="mdi-content-copy"
 							@click="copyGeneratedToken" />
@@ -86,6 +87,7 @@ const verificationCodeValue = ref<string>('');
 const needVerificationToken = ref<boolean>(false);
 const errorMessage = ref('');
 
+const { t } = useI18n();
 const telemetry = useTelemetry();
 const accountDialogStore = useAccountDialogStore();
 const { copy } = useClipboard({ legacy: true });
@@ -115,6 +117,11 @@ function requestToken(verificationCode: string = '') {
 
 			if (!isSuccess) {
 				set(errorMessage, errors.map((error) => error.message).join('\n'));
+				return;
+			}
+
+			if (value?.isUnAuthorized) {
+				set(errorMessage, t('components.account-token-validate-dialog.invalid-credentials'));
 				return;
 			}
 
