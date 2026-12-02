@@ -50,6 +50,56 @@ public class GetMovieDownloadPreviewCommandUnitTests : BaseCommandUnitTest<GetMo
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldPreviewExactlyTheQueuedVersionParts(bool explicitVersion)
+    {
+        // Arrange: two parts in the original version, plus a higher-quality single-file version.
+        await SetupDatabase(53419, config =>
+        {
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 1;
+            config.IncludeMultiPartMovies = true;
+        });
+        var db = IDbContext;
+        var movie = await db.PlexMovies.Include(x => x.MediaDataList).SingleAsync(CancellationToken);
+        var original = movie.MediaDataList.OrderBy(x => x.Id).ToArray();
+        original.Length.ShouldBe(2);
+        var alternative = FakeData.GetPlexMovieMediaData(new Seed(9021))
+            .RuleFor(x => x.PlexMovieId, movie.Id)
+            .RuleFor(x => x.PlexLibraryId, movie.PlexLibraryId)
+            .RuleFor(x => x.PlexServerId, movie.PlexServerId)
+            .RuleFor(x => x.VideoQuality, VideoQuality.UHD_4K)
+            .RuleFor(x => x.Size, 912345L)
+            .Generate();
+        db.PlexMovieData.Add(alternative);
+        await db.SaveChangesAsync(CancellationToken);
+        var selection = new DownloadMediaDTO
+        {
+            Type = PlexMediaType.Movie, SelectionKind = null, MediaIds = [movie.Id],
+            PlexServerId = movie.PlexServerId, PlexLibraryId = movie.PlexLibraryId,
+            Qualities = explicitVersion ? [new PlexMediaQualityDTO
+            {
+                MediaId = movie.Id, DataId = original[1].Id, MediaDataType = PlexMediaType.Movie, VideoQuality = original[1].VideoQuality,
+            }] : [],
+        };
+
+        // Act
+        var preview = await TestHandlerExecuteAsync<IEnumerable<DownloadPreview>>(new GetMovieDownloadPreviewCommand([selection]));
+        var created = await Mock.Create<GenerateDownloadTaskMoviesCommandHandler>().ExecuteAsync(new GenerateDownloadTaskMoviesCommand([selection]), CancellationToken);
+
+        // Assert
+        created.IsSuccess.ShouldBeTrue();
+        preview.IsSuccess.ShouldBeTrue();
+        var expected = explicitVersion ? original : [alternative];
+        var files = await db.DownloadTaskMovieFile.OrderBy(x => x.PlexApiPartId).ToListAsync(CancellationToken);
+        files.Select(x => x.PlexApiPartId).ShouldBe(expected.Select(x => x.PlexApiPartId).Order());
+        var shown = preview.Value.Single();
+        shown.Size.ShouldBe(files.Sum(x => x.DataTotal));
+        shown.Qualities.Select(x => x.DataId).Order().ShouldBe(expected.Select(x => x.Id).Order());
+    }
+
+    [Test]
     [Arguments(DownloadStatus.Queued)]
     [Arguments(DownloadStatus.Completed)]
     public async Task ShouldReturnSelectedMoviesWithExactSizes_WhenMatchingTaskHasStatus(DownloadStatus status)

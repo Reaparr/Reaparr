@@ -128,8 +128,9 @@ public class GenerateDownloadTaskMoviesCommandHandler
                 var movieDownloadTask = plexMovie.MapToDownloadTask(request.Integration);
                 rootTasks.Add(movieDownloadTask);
 
-                var movieData = SelectMovieQuality(plexMovie, downloadMediaDto);
-                if (movieData is null)
+                var requested = downloadMediaDto.Qualities.FirstOrDefault(x => x.MediaId == plexMovie.Id);
+                var allPartsForSelectedMedia = MovieDownloadParts.Select(plexMovie, requested?.DataId);
+                if (allPartsForSelectedMedia.Count == 0)
                 {
                     _log.Here()
                         .Error(
@@ -141,10 +142,6 @@ public class GenerateDownloadTaskMoviesCommandHandler
                     downloadTasks.Add(movieDownloadTask);
                     continue;
                 }
-                // Get all parts for the selected media (multi-part movies have multiple parts with the same PlexMediaId)
-                var allPartsForSelectedMedia = plexMovie
-                    .MediaDataList.Where(x => x.PlexApiMediaId == movieData.PlexApiMediaId)
-                    .ToList();
 
                 // Map all parts to DownloadTaskMovieFile and add to movieDownloadTask
                 movieDownloadTask.Children.AddRange(
@@ -200,69 +197,5 @@ public class GenerateDownloadTaskMoviesCommandHandler
                 RootTaskIds = rootTasks.Select(x => x.Id).ToArray(),
             }
         );
-    }
-
-    /// <summary>
-    /// Selects the appropriate movie quality from the available media data list.
-    /// First attempts to use the requested quality, then falls back to the best available quality.
-    /// </summary>
-    /// <param name="plexMovie">The movie containing media data options</param>
-    /// <param name="downloadMediaDto">The download request containing quality preferences</param>
-    /// <returns>The selected movie media data, or null if no suitable quality is found</returns>
-    private PlexMovieMediaData? SelectMovieQuality(PlexMovie plexMovie, DownloadMediaDTO downloadMediaDto)
-    {
-        if (!plexMovie.MediaDataList.Any())
-        {
-            _log.Here()
-                .Warning(
-                    "Movie {MovieTitle} (ID: {MovieId}) has no media data available",
-                    plexMovie.Title,
-                    plexMovie.Id
-                );
-            return null;
-        }
-
-        // Try to find the specifically requested quality
-        var requestedQuality = downloadMediaDto.Qualities.FirstOrDefault(x => x.MediaId == plexMovie.Id);
-        if (requestedQuality is not null)
-        {
-            var specificQuality = plexMovie.MediaDataList.FirstOrDefault(x => x.Id == requestedQuality.DataId);
-            if (specificQuality is not null)
-            {
-                _log.Here()
-                    .Debug(
-                        "Selected requested quality {Quality} for movie {MovieTitle} (DataId: {DataId})",
-                        requestedQuality.VideoQuality,
-                        plexMovie.Title,
-                        requestedQuality.DataId
-                    );
-                return specificQuality;
-            }
-        }
-
-        // Fall back to the best available quality
-        var bestQuality = plexMovie.MediaDataList.PickMediaQuality();
-        if (bestQuality is not null)
-        {
-            _log.Here()
-                .Debug(
-                    "Selected best available quality {Quality} for movie {MovieTitle} (DataId: {DataId})",
-                    bestQuality.VideoQuality,
-                    plexMovie.Title,
-                    bestQuality.Id
-                );
-        }
-        else
-        {
-            _log.Here()
-                .Error(
-                    "No suitable quality found for movie {MovieTitle} (ID: {MovieId}) from {AvailableCount} media data options",
-                    plexMovie.Title,
-                    plexMovie.Id,
-                    plexMovie.MediaDataList.Count
-                );
-        }
-
-        return bestQuality;
     }
 }

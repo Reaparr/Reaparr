@@ -36,42 +36,17 @@ public class GetMovieDownloadPreviewCommandHandler
         CancellationToken cancellationToken
     )
     {
-        var moviesDownloadMedia = downloadMedias.Merge(PlexMediaType.Movie);
-        if (!moviesDownloadMedia.Any() || !moviesDownloadMedia.Any(x => x.MediaIds.Any()))
-            return Result.Ok(Enumerable.Empty<DownloadPreview>());
-
         var previews = new List<DownloadPreview>();
-        var movieQualities = moviesDownloadMedia.SelectMany(x => x.Qualities).ToList();
-        var movieIdsWithQuality = movieQualities.Select(x => x.MediaId).ToHashSet();
-
-        // Fetch movies with specific qualities
-        if (movieQualities.Any())
+        foreach (var selection in downloadMedias.MergeAndGroupList())
         {
-            var movieMediaDataIds = movieQualities.Select(x => x.DataId).ToHashSet();
-
-            var resultWithQualities = await _dbContext
-                .PlexMovies.Include(x => x.MediaDataList.Where(y => movieMediaDataIds.Contains(y.Id)))
-                .Where(x => movieIdsWithQuality.Contains(x.Id))
-                .ProjectToDownloadPreview()
+            var movies = await _dbContext.PlexMovies
+                .Where(x => selection.MediaIds.Contains(x.Id) && x.PlexLibraryId == selection.PlexLibraryId && x.PlexServerId == selection.PlexServerId)
+                .Include(x => x.MediaDataList)
                 .ToListAsync(cancellationToken);
-
-            previews.AddRange(resultWithQualities);
+            var requested = selection.Qualities.ToLookup(x => x.MediaId);
+            foreach (var movie in movies)
+                previews.Add(movie.ToMovieDownloadPreview(MovieDownloadParts.Select(movie, requested[movie.Id].FirstOrDefault()?.DataId)));
         }
-
-        // Fetch movies without specific qualities (use best available quality)
-        var movieIds = moviesDownloadMedia.SelectMany(x => x.MediaIds).Except(movieIdsWithQuality).ToHashSet();
-        if (movieIds.Any())
-        {
-            var result = await _dbContext
-                .PlexMovies.Include(x => x.MediaDataList)
-                .Where(x => movieIds.Contains(x.Id))
-                .ProjectToDownloadPreview()
-                .ToListAsync(cancellationToken);
-
-            previews.AddRange(result);
-        }
-
-        var sortedPreviews = previews.OrderByNatural(x => x.Title);
-        return Result.Ok(sortedPreviews);
+        return Result.Ok(previews.OrderByNatural(x => x.Title));
     }
 }

@@ -66,15 +66,13 @@ public static class DownloadPreviewMapper
 
     #region PlexMovie
 
-    private static DownloadPreview ProjectToDownloadPreviewMapper(this PlexMovie source)
+    internal static DownloadPreview ToMovieDownloadPreview(this PlexMovie source, List<PlexMovieMediaData> parts)
     {
-        var totalMediaSize = source.MediaDataList.Sum(x => x.Size);
-
         return new()
         {
             Id = source.Id,
             Title = source.Title,
-            Size = totalMediaSize == 0 ? source.MediaSize : totalMediaSize,
+            Size = parts.Sum(x => x.Size),
             ChildCount = source.ChildCount,
             MediaType = source.Type,
             TvShowId = default,
@@ -82,8 +80,7 @@ public static class DownloadPreviewMapper
             ArtistId = default,
             AlbumId = default,
             Children = [],
-            Qualities = source
-                .MediaDataList.SortByQuality()
+            Qualities = parts.SortByQuality()
                 .Select(x => new PlexMediaQuality
                 {
                     VideoQuality = x.VideoQuality,
@@ -94,9 +91,6 @@ public static class DownloadPreviewMapper
                 .ToList(),
         };
     }
-
-    public static IQueryable<DownloadPreview> ProjectToDownloadPreview(this IQueryable<PlexMovie> source) =>
-        source.Select(x => ProjectToDownloadPreviewMapper(x));
 
     #endregion
 
