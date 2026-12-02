@@ -356,7 +356,8 @@ function onEntrySelectionChanged(sequence: number, selected: boolean): void {
 }
 function copySelectedEntries(): void {
 	const sequences = get(selectedEntries);
-	const entries = logsStore.getLogs.filter((x) => sequences.has(x.sequence));
+	const entries = logsStore.logs.filter((x) => sequences.has(x.sequence));
+	if (logsStore.sortDirection === SortDirection.Desc) entries.reverse();
 	const text = entries.map(formatLogEntry).join('\n');
 	copy(text).then(() => {
 		telemetry.logsCopied(entries.length);
@@ -396,6 +397,7 @@ function onPauseScrollChanged(value: boolean): void {
 }
 function onClearLogs(): void {
 	logsStore.clearLogs();
+	set(selectedEntries, new Set<number>());
 }
 function onRefreshLogs(): void {
 	telemetry.logsRefreshRequested();
