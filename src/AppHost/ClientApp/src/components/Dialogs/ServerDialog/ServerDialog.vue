@@ -16,8 +16,9 @@
 						serverName: serverStore.getServerName(plexServer?.id ?? 0) ?? $t('general.error.unknown'),
 					})
 				"
-				:value="serverStore.getServerName(plexServer?.id ?? 0)"
-				@save="onServerAliasSave" />
+				:model-value="serverStore.getServerName(plexServerId)"
+				:disabled="settingsStore.shouldMaskServerNames"
+				@update:model-value="onServerAliasSave" />
 		</template>
 		<template #default>
 			<QRow
@@ -169,7 +170,7 @@
 import { get, set } from '@vueuse/core';
 import type { PlexServerDTO } from '@dto';
 import { DialogType } from '@enums';
-import { useServerStore, useLibraryStore, useDialogStore } from '@store';
+import { useServerStore, useLibraryStore, useDialogStore, useSettingsStore } from '@store';
 
 const tabPositions: Record<string, number> = {
 	'server-data': 0,
@@ -186,6 +187,7 @@ const plexServer = ref<PlexServerDTO | null>(null);
 const plexServerId = ref<number>(0);
 
 const serverStore = useServerStore();
+const settingsStore = useSettingsStore();
 const $q = useQuasar();
 const libraryStore = useLibraryStore();
 const dialogStore = useDialogStore();
@@ -218,7 +220,8 @@ function close(): void {
 	set(plexServerId, 0);
 	set(tabIndex, 'server-data');
 }
-function onServerAliasSave(serverAlias: string): void {
+function onServerAliasSave(serverAlias: string | undefined): void {
+	if (serverAlias === undefined || settingsStore.shouldMaskServerNames) return;
 	useSubscription(serverStore.setServerAlias(get(plexServerId), serverAlias).subscribe());
 }
 </script>
