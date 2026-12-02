@@ -90,8 +90,6 @@ jobs:
               with:
                   persist-credentials: false
                   ref: ${{ github.sha }}
-            - name: Client App Install
-              uses: ./.github/actions/client-app-install/
             - name: Download retained source maps
               uses: actions/download-artifact@v8
               with:
