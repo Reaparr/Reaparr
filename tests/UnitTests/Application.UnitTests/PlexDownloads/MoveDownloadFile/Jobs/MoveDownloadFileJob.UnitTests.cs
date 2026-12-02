@@ -47,6 +47,7 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
     [Arguments(PlexMediaType.MusicTrack, "cleanup-failure")]
     [Arguments(PlexMediaType.PhotoImage, "cleanup-failure")]
     [Arguments(PlexMediaType.OtherVideos, "cleanup-failure")]
+    [Arguments(PlexMediaType.Movie, "post-commit-failure")]
     [Arguments(PlexMediaType.Movie, "retry")]
     [Arguments(PlexMediaType.Episode, "retry")]
     [Arguments(PlexMediaType.MusicTrack, "retry")]
@@ -322,12 +323,18 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
             )
             .Returns((Activity?)null)
             .Verifiable(Times.Once());
+        if (scenario == "post-commit-failure")
+            Mock.Mock<ITelemetry>()
+                .Setup(x => x.DownloadLifecycleChanged(
+                    It.IsAny<DownloadTaskKey>(), DownloadStatus.Completed, It.IsAny<DateTime>(),
+                    It.IsAny<IntegrationIdentity?>(), It.IsAny<DateTime>()))
+                .Throws(new InvalidOperationException("completion telemetry failed"));
 
         // Act
         await Sut.Execute(context, context.CancellationToken);
 
         // Assert
-        if (scenario == "cleanup-failure")
+        if (scenario is "cleanup-failure" or "post-commit-failure")
             context.Result.ShouldBeOfType<BackgroundJobResult>().Status.ShouldBe(JobStatus.Failed);
         else
             context.Result.ShouldBeNull();

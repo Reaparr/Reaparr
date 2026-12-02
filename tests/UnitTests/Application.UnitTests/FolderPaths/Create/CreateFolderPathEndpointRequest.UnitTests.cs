@@ -52,7 +52,12 @@ public class CreateFolderPathEndpointRequestUnitTests
                 )
             )
             .ReturnsAsync(
-                (EnrichFolderPathDirectoryStatsCommand command, CancellationToken _) => Result.Ok(command.FolderPaths.Select(folder => new FolderPathStorageObservation(folder, true, null, null)).ToList())
+                (EnrichFolderPathDirectoryStatsCommand command, CancellationToken _) =>
+                    Result.Ok(
+                        command
+                            .FolderPaths.Select(folder => new FolderPathStorageObservation(folder, FolderPathDirectoryState.Exists, null, null))
+                            .ToList()
+                    )
             )
             .Verifiable(Times.Once());
 

@@ -56,19 +56,14 @@ public class RefreshPlexAccountAccessCommandHandler
                 ? plexAccountsQuery.Where(x => x.Id == command.PlexAccountId)
                 : plexAccountsQuery.Where(x => x.IsEnabled);
 
-        var plexAccounts = await plexAccountsQuery.ToListAsync(cancellationToken);
+        var plexAccounts = await plexAccountsQuery.OrderBy(x => x.Id).ToListAsync(cancellationToken);
         if (!plexAccounts.Any())
         {
             _log.Here().Warning("No enabled Plex accounts found to refresh Plex access");
             return Result.Ok(new List<RefreshPlexAccountAccessRapportDTO>());
         }
 
-        var rapports =
-            new List<(
-                RefreshPlexServerAccessRapport Server,
-                PlexLibraryAccessRefreshResponse Library,
-                bool CredentialsRejected
-            )>();
+        var rapports = new List<RefreshPlexAccountAccessRapportDTO>();
         var errors = new List<IError>();
         foreach (var plexAccount in plexAccounts)
         {
@@ -117,7 +112,8 @@ public class RefreshPlexAccountAccessCommandHandler
 
                 var response = ToDTO(revokeResult.Value.Server, revokeResult.Value.Library);
                 _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, Result.Ok(response), response);
-                rapports.Add((revokeResult.Value.Server, revokeResult.Value.Library, true));
+                _notifications.TrackPlexServerAccessChanged(revokeResult.Value.Server, revokeResult.Value.Library);
+                rapports.Add(response);
                 continue;
             }
 
@@ -178,6 +174,7 @@ public class RefreshPlexAccountAccessCommandHandler
             );
             if (cancelResult.IsCancelledOrFailed)
             {
+                await TrackCommittedServerAccessAsync(serverAccessRapport);
                 _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, cancelResult);
                 return cancelResult.LogIfFailed().ToResult<List<RefreshPlexAccountAccessRapportDTO>>();
             }
@@ -188,12 +185,14 @@ public class RefreshPlexAccountAccessCommandHandler
             );
             if (libraryAccessResult.IsCancelled)
             {
+                await TrackCommittedServerAccessAsync(serverAccessRapport);
                 _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, libraryAccessResult);
                 return libraryAccessResult.ToResult();
             }
 
             if (libraryAccessResult.IsFailed)
             {
+                await TrackCommittedServerAccessAsync(serverAccessRapport);
                 libraryAccessResult.LogError();
                 errors.AddRange(libraryAccessResult.Errors);
                 _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, libraryAccessResult);
@@ -203,7 +202,9 @@ public class RefreshPlexAccountAccessCommandHandler
             var libraryAccessRapport = libraryAccessResult.Value;
             libraryAccessRapport.Reports.AddRange(serverAccessRapport.RevokedLibraryAccess);
             var rapport = ToDTO(serverAccessRapport, libraryAccessRapport);
-            rapports.Add((serverAccessRapport, libraryAccessRapport, false));
+            _notifications.TrackPlexServerAccessChanged(serverAccessRapport, libraryAccessRapport);
+            await _notifications.TrackPlexLibraryAccessChangedAsync(plexAccount.Id, libraryAccessRapport);
+            rapports.Add(rapport);
             _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, libraryAccessResult, rapport);
         }
 
@@ -217,14 +218,22 @@ public class RefreshPlexAccountAccessCommandHandler
         var rebuildResult = await _commandExecutor.Send(new QueueMediaOverviewRebuildCommand(), cancellationToken);
         rebuildResult.LogIfFailed();
 
-        foreach (var rapport in rapports)
-        {
-            _notifications.TrackPlexServerAccessChanged(rapport.Server, rapport.Library);
-            if (!rapport.CredentialsRejected)
-                await _notifications.TrackPlexLibraryAccessChangedAsync(rapport.Server.PlexAccountId, rapport.Library);
-        }
+        return Result.Ok(rapports).WithErrors(errors);
+    }
 
-        return Result.Ok(rapports.Select(x => ToDTO(x.Server, x.Library)).ToList()).WithErrors(errors);
+    private async Task TrackCommittedServerAccessAsync(RefreshPlexServerAccessRapport serverReport)
+    {
+        if (!serverReport.Access.Any(row => row.State is PlexAccessState.Granted or PlexAccessState.Revoked))
+            return;
+
+        var libraryReport = new PlexLibraryAccessRefreshResponse
+        {
+            Reports = serverReport.RevokedLibraryAccess,
+            OfflineServers = [],
+        };
+        _notifications.TrackPlexServerAccessChanged(serverReport, libraryReport);
+        if (libraryReport.Reports.Count > 0)
+            await _notifications.TrackPlexLibraryAccessChangedAsync(serverReport.PlexAccountId, libraryReport);
     }
 
     private async Task<

@@ -6,6 +6,158 @@ namespace Reaparr.Application.UnitTests;
 public class NotificationDispatcherUnitTests : BaseUnitTest
 {
     [Test]
+    public async Task ShouldReadLegacyDisabledEventsWithoutChangingRetainedSelections()
+    {
+        await SetupDatabase(68731);
+        var db = (DbContext)IDbContext;
+        var ids = Guid.NewGuid();
+        const string legacy = "[3,4,5,17,18,19]";
+        await db.Database.ExecuteSqlAsync($"INSERT INTO IntegrationsWebhook (Id, DisplayName, Enabled, Url, DisabledEvents) VALUES ({ids}, 'Webhook', 1, 'https://receiver.test', {legacy})", CancellationToken);
+        await db.Database.ExecuteSqlAsync($"INSERT INTO IntegrationsApprise (Id, DisplayName, Enabled, Url, ConfigId, DisabledEvents) VALUES ({ids}, 'Apprise', 1, 'https://receiver.test', 'alerts', {legacy})", CancellationToken);
+
+        var webhook = await IDbContext.WebhookNotificationIntegrations.SingleAsync(CancellationToken);
+        var apprise = await IDbContext.AppriseNotificationIntegrations.SingleAsync(CancellationToken);
+        NotificationEvent[] expected = [NotificationEvent.DownloadCompleted, NotificationEvent.DownloadFailed, NotificationEvent.ReaparrUpdateAvailable];
+        webhook.ToDTO().DisabledEvents.ShouldBe(expected);
+        apprise.ToDTO().DisabledEvents.ShouldBe(expected);
+        JsonSerializer.Deserialize<NotificationEvent>("\"download.finished\"").ShouldBe(NotificationEvent.DownloadFinished);
+        JsonSerializer.Deserialize<NotificationEvent>("\"library_inventory.changed\"").ShouldBe(NotificationEvent.LibraryInventoryChanged);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldLogDeliveryFailureWithoutRequestDetails(bool transportFailure)
+    {
+        await SetupDatabase(transportFailure ? 68734 : 68732);
+        var db = IDbContext;
+        var id = Guid.NewGuid();
+        db.WebhookNotificationIntegrations.Add(new WebhookIntegration
+        {
+            Id = id, DisplayName = "Delivery failure", Enabled = true,
+            Url = "https://receiver.test/private-path", HeaderName = "X-Integration-Secret", HeaderValue = "private-header",
+            DisabledEvents = [],
+        });
+        await db.SaveChangesAsync(CancellationToken);
+        var sink = new DeliveryLogSink();
+        await using var logger = new Serilog.LoggerConfiguration().WriteTo.Sink(sink).CreateLogger();
+        using var receiver = new DelegateReceiver((_, _) => transportFailure
+            ? Task.FromException<HttpResponseMessage>(new HttpRequestException("private-exception"))
+            : Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("private-response") }));
+        var factory = new Mock<IHttpClientFactory>();
+        factory.Setup(x => x.CreateClient(HttpClientModule.NotificationClientName)).Returns(() => new HttpClient(receiver, false));
+        using var dispatcher = new NotificationDispatcher(logger, Mock.Container.Resolve<IReaparrDbContextFactory>(),
+            TimeProvider.System, factory.Object, Mock.Container.Resolve<IAppBuildInfo>(), Mock.Container.Resolve<IAppRuntimeInfo>());
+        await dispatcher.SetupAsync(CancellationToken);
+
+        dispatcher.TrackInstanceReady().ShouldBeTrue();
+        var entry = await sink.Delivery.Task.WaitAsync(TimeSpan.FromSeconds(25), CancellationToken);
+
+        entry.Exception.ShouldBeNull();
+        entry.Properties["DestinationId"].ShouldBe(new Serilog.Events.ScalarValue(id));
+        entry.Properties["EventType"].ShouldBe(new Serilog.Events.ScalarValue(NotificationEvent.InstanceReady));
+        entry.Properties[transportFailure ? "ErrorType" : "StatusCode"].ShouldBe(
+            new Serilog.Events.ScalarValue(transportFailure ? (object)nameof(HttpRequestException) : 503));
+        entry.RenderMessage().ShouldNotContain("private-");
+    }
+
+    [Test]
+    public async Task ShouldSendWaitingWorkAfterAGlobalSlotOpens()
+    {
+        await SetupDatabase(68733);
+        var db = IDbContext;
+        db.WebhookNotificationIntegrations.AddRange(Enumerable.Range(0, 17).Select(index => new WebhookIntegration
+        {
+            Id = Guid.NewGuid(), DisplayName = $"Receiver {index}", Enabled = true,
+            Url = $"https://receiver.test/{index}", HeaderName = null, HeaderValue = null,
+            DisabledEvents = index == 16 ? [NotificationEvent.InstanceReady] : [NotificationEvent.InstanceShutdownStarted],
+        }));
+        await db.SaveChangesAsync(CancellationToken);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var receipts = Channel.CreateUnbounded<string>();
+        using var receiver = new DelegateReceiver(async (request, token) =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            await receipts.Writer.WriteAsync(path, token);
+            if (path == "/0") await release.Task.WaitAsync(token);
+            else if (path != "/16") await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        });
+        using var dispatcher = CreateDispatcher(TimeProvider.System, receiver);
+        await dispatcher.SetupAsync(CancellationToken);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
+
+        dispatcher.TrackInstanceReady().ShouldBeTrue();
+        var active = new List<string>(16);
+        for (var index = 0; index < 16; index++) active.Add(await receipts.Reader.ReadAsync(deadline.Token));
+        active.Order().ShouldBe(Enumerable.Range(0, 16).Select(index => $"/{index}").Order());
+        dispatcher.TrackInstanceShutdownStarted(false).ShouldBeTrue();
+        using var saturated = new CancellationTokenSource(TimeSpan.FromMilliseconds(250));
+        await Should.ThrowAsync<OperationCanceledException>(async () => await receipts.Reader.ReadAsync(saturated.Token));
+        release.SetResult();
+
+        (await receipts.Reader.ReadAsync(deadline.Token)).ShouldBe("/16");
+    }
+
+    private sealed class DelegateReceiver : HttpMessageHandler
+    {
+        private readonly Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> _send;
+
+        public DelegateReceiver(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) => _send = send;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            _send(request, cancellationToken);
+    }
+
+    private sealed class DeliveryLogSink : Serilog.Core.ILogEventSink
+    {
+        public TaskCompletionSource<Serilog.Events.LogEvent> Delivery { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Emit(Serilog.Events.LogEvent logEvent)
+        {
+            if (logEvent.Properties.ContainsKey("DestinationId") || logEvent.Properties.ContainsKey("EventId"))
+                Delivery.TrySetResult(logEvent);
+        }
+    }
+
+    [Test]
+    public async Task ShouldContinueRoutingAfterDestinationResolutionFailure()
+    {
+        // Arrange
+        await SetupDatabase(68729);
+        var db = IDbContext;
+        db.WebhookNotificationIntegrations.Add(
+            new WebhookIntegration
+            {
+                Id = Guid.NewGuid(),
+                DisplayName = "Receiver",
+                Enabled = true,
+                Url = "https://receiver.test/updates",
+                HeaderName = "X-Integration-Secret",
+                HeaderValue = "test",
+                DisabledEvents = [],
+            }
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        using var receiver = new Receiver();
+        var factory = new FailingOnceDbContextFactory(Mock.Container.Resolve<IReaparrDbContextFactory>());
+        using var dispatcher = CreateDispatcher(new DispatchClock(), receiver, factory);
+        await dispatcher.SetupAsync(CancellationToken);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+
+        // Act
+        dispatcher.TrackInstanceReady().ShouldBeTrue();
+        dispatcher.TrackInstanceShutdownStarted(false).ShouldBeTrue();
+        var receipt = await receiver.Requests.Reader.ReadAsync(deadline.Token);
+
+        // Assert
+        using var body = JsonDocument.Parse(receipt.Body);
+        body.RootElement.GetProperty("eventType").GetString().ShouldBe("instance.shutdown_started");
+    }
+
+    [Test]
     public async Task ShouldRouteUpdateOnlyToSubscribedReceiver()
     {
         // Arrange
@@ -30,7 +182,8 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
                 Url = "https://receiver.test/excluded",
                 HeaderName = "X-Integration-Secret",
                 HeaderValue = "excluded",
-                DisabledEvents = [NotificationEvent.ReaparrUpdateAvailable],
+                // 19 is the persisted value for reaparr_update.available in the base revision.
+                DisabledEvents = [(NotificationEvent)19],
             }
         );
         await db.SaveChangesAsync(CancellationToken);
@@ -59,15 +212,15 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
                 {
                     Version = "1.2.3",
                     Notes = "",
-                    ReleaseUrl = "https://github.com/reaparr/releases/1.2.4",
+                    ReleaseUrl = "https://github.com/reaparr/releases/1.2.3",
                     ReleaseDate = DateTime.UtcNow,
                     IsDevRelease = false,
                 },
                 new ReleaseNote
                 {
-                    Version = "1.2.2",
+                    Version = "1.2.4",
                     Notes = "",
-                    ReleaseUrl = "http://github.com/reaparr/releases/1.2.2",
+                    ReleaseUrl = "http://github.com/reaparr/releases/unverified",
                     ReleaseDate = DateTime.UtcNow,
                     IsDevRelease = false,
                 },
@@ -90,12 +243,13 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
             .GetProperty("releaseUrls")
             .EnumerateArray()
             .Select(x => x.GetString())
-            .ShouldBe(["https://github.com/reaparr/releases/1.2.4"]);
+            .ShouldBe(["https://github.com/reaparr/releases/1.2.4", "https://github.com/reaparr/releases/1.2.3"]);
         barrier.RootElement.GetProperty("eventType").GetString().ShouldBe("instance.ready");
     }
 
     [Test]
-    public async Task ShouldAdmitTerminalFailureOnlyWhenTheFileHasThatStatus()
+    [Arguments(DownloadStatus.SourceUnavailable, "source_unavailable")]
+    public async Task ShouldAdmitFailureOnlyWhenTheFileHasThatStatus(DownloadStatus status, string reason)
     {
         // Arrange
         await SetupDatabase(68722, config => config.MovieDownloadTasksCount = 1);
@@ -121,9 +275,9 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         await db.SetDownloadStatus(key, DownloadStatus.MovePaused);
 
         // Act
-        var rejected = await dispatcher.TrackDownloadFailedAsync(key.Id, key.Type, DownloadStatus.SourceUnavailable);
-        await db.SetDownloadStatus(key, DownloadStatus.SourceUnavailable);
-        var accepted = await dispatcher.TrackDownloadFailedAsync(key.Id, key.Type, DownloadStatus.SourceUnavailable);
+        var rejected = await dispatcher.TrackDownloadFailedAsync(key.Id, key.Type, status);
+        await db.SetDownloadStatus(key, status);
+        var accepted = await dispatcher.TrackDownloadFailedAsync(key.Id, key.Type, status);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
         var receipt = await receiver.Requests.Reader.ReadAsync(deadline.Token);
@@ -136,8 +290,8 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         envelope.RootElement.GetProperty("eventType").GetString().ShouldBe("download.failed");
         var data = envelope.RootElement.GetProperty("data");
         data.GetProperty("downloadTaskId").GetGuid().ShouldBe(key.Id);
-        data.GetProperty("downloadStatus").GetString().ShouldBe("SourceUnavailable");
-        data.GetProperty("reason").GetString().ShouldBe("source_unavailable");
+        data.GetProperty("downloadStatus").GetString().ShouldBe(status.ToString());
+        data.GetProperty("reason").GetString().ShouldBe(reason);
     }
 
     [Test]
@@ -364,9 +518,12 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
 
         // Act
         await dispatcher.TrackPlexLibraryAccessChangedAsync(account.Id, report);
+        dispatcher.TrackInstanceReady().ShouldBeTrue();
         var first = await receiver.Requests.Reader.ReadAsync(deadline.Token);
         await clock.AdvanceToNextDelayAsync(deadline.Token);
         var second = await receiver.Requests.Reader.ReadAsync(deadline.Token);
+        await clock.AdvanceToNextDelayAsync(deadline.Token);
+        using var barrier = JsonDocument.Parse((await receiver.Requests.Reader.ReadAsync(deadline.Token)).Body);
 
         // Assert
         var payloads = new[] { first, second }
@@ -386,6 +543,7 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
             ("plex_access.library_granted", account.Id, libraries[0].Id),
             ("plex_access.library_revoked", account.Id, libraries[1].Id),
         ]);
+        barrier.RootElement.GetProperty("eventType").GetString().ShouldBe("instance.ready");
     }
 
     [Test]
@@ -495,9 +653,9 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
 
         // Act
         if (sonarr)
-            await dispatcher.TrackSonarrHealthChangedAsync(integrationId, previousStatus, previousCode, current);
+            dispatcher.TrackSonarrHealthChanged(integrationId, displayName, previousStatus, previousCode, current);
         else
-            await dispatcher.TrackRadarrHealthChangedAsync(integrationId, previousStatus, previousCode, current);
+            dispatcher.TrackRadarrHealthChanged(integrationId, displayName, previousStatus, previousCode, current);
         dispatcher.TrackInstanceReady();
 
         // Assert: the barrier also catches unexpected extra events ahead of it.
@@ -688,6 +846,7 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         using var envelope = JsonDocument.Parse(request.Body);
         envelope.RootElement.GetProperty("eventType").GetString().ShouldBe("library_media.changed");
         var data = envelope.RootElement.GetProperty("data");
+        envelope.RootElement.GetProperty("schemaVersion").GetInt32().ShouldBe(1);
         data.Deserialize<Dictionary<string, int>>()
             .ShouldBe(JsonSerializer.Deserialize<Dictionary<string, int>>(expectedJson));
     }
@@ -731,7 +890,9 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
 
         // Act
-        await dispatcher.TrackStorageObservationAsync(new(folder, exists, freeBytes, totalBytes));
+        await dispatcher.TrackStorageObservationAsync(new(folder, exists ? FolderPathDirectoryState.Exists : FolderPathDirectoryState.Missing, freeBytes, totalBytes));
+        for (var repeat = 0; repeat < 40; repeat++)
+            (await dispatcher.TrackStorageObservationAsync(new(folder, exists ? FolderPathDirectoryState.Exists : FolderPathDirectoryState.Missing, freeBytes, totalBytes))).ShouldBeFalse();
         dispatcher.TrackInstanceReady();
 
         // Assert
@@ -753,6 +914,9 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         }
         using var barrier = JsonDocument.Parse(receipt.Body);
         barrier.RootElement.GetProperty("eventType").GetString().ShouldBe("instance.ready");
+
+        clock.AdvanceTimestamp(TimeSpan.FromMinutes(1));
+        (await dispatcher.TrackStorageObservationAsync(new(folder, exists ? FolderPathDirectoryState.Exists : FolderPathDirectoryState.Missing, freeBytes, totalBytes))).ShouldBeTrue();
     }
 
     [Test]
@@ -816,11 +980,11 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
 
         // Act
         await dispatcher.SetupAsync(CancellationToken);
-        (await dispatcher.TrackStorageObservationAsync(new(folders[0], true, null, null))).ShouldBeTrue();
+        (await dispatcher.TrackStorageObservationAsync(new(folders[0], FolderPathDirectoryState.Exists, null, null))).ShouldBeTrue();
         var first = await receiver.Requests.Reader.ReadAsync(deadline.Token);
         for (var sequence = 1; sequence <= 33; sequence++)
-            (await dispatcher.TrackStorageObservationAsync(new(folders[sequence], true, null, null))).ShouldBeTrue();
-        (await dispatcher.TrackStorageObservationAsync(new(folders[34], false, null, null))).ShouldBeTrue();
+            (await dispatcher.TrackStorageObservationAsync(new(folders[sequence], FolderPathDirectoryState.Exists, null, null))).ShouldBeTrue();
+        (await dispatcher.TrackStorageObservationAsync(new(folders[34], FolderPathDirectoryState.Missing, null, null))).ShouldBeTrue();
         var independent = await receiver.Requests.Reader.ReadAsync(deadline.Token);
         receiver.ReleaseSlow.TrySetResult();
         List<(string Path, int Sequence, long StartedAt)> remaining = [];
@@ -831,7 +995,7 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         }
         await clock.AdvanceToNextDelayAsync(deadline.Token);
         receiver.ReleaseHealthy.TrySetResult();
-        (await dispatcher.TrackStorageObservationAsync(new(folders[35], false, null, null))).ShouldBeTrue();
+        (await dispatcher.TrackStorageObservationAsync(new(folders[35], FolderPathDirectoryState.Missing, null, null))).ShouldBeTrue();
 
         // Assert
         first.ShouldBe(("/slow", folders[0].Id, 0L));
@@ -872,7 +1036,7 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         {
             MediaType = PlexMediaType.Movie,
             Received = 1,
-            Total = 5,
+            Total = -1,
             TimeRemaining = TimeSpan.Zero,
         };
         var first = new LibraryProgress
@@ -884,20 +1048,30 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         var second = first with { Items = [item with { Received = 2 }] };
 
         // Act
-        var firstAdmitted = await dispatcher.TrackLibrarySyncUpdateAsync(first);
-        var secondAdmitted = await dispatcher.TrackLibrarySyncUpdateAsync(second);
+        (await dispatcher.TrackLibrarySyncUpdateAsync(first)).ShouldBeTrue();
+        (await dispatcher.TrackLibrarySyncUpdateAsync(second)).ShouldBeFalse();
+        using var firstDelivery = JsonDocument.Parse((await receiver.Requests.Reader.ReadAsync(deadline.Token)).Body);
+        await clock.AdvanceToNextDelayAsync(deadline.Token);
+        (await dispatcher.TrackLibrarySyncUpdateAsync(first)).ShouldBeFalse();
+        (await dispatcher.TrackLibrarySyncUpdateAsync(second)).ShouldBeTrue();
+        using var secondDelivery = JsonDocument.Parse((await receiver.Requests.Reader.ReadAsync(deadline.Token)).Body);
 
         // Assert
-        (firstAdmitted, secondAdmitted).ShouldBe((true, true));
-        using var firstDelivery = JsonDocument.Parse((await receiver.Requests.Reader.ReadAsync(deadline.Token)).Body);
-        firstDelivery.RootElement.GetProperty("data").GetProperty("received").GetInt32().ShouldBe(1);
-        receiver.Requests.Reader.TryPeek(out _).ShouldBeFalse();
-        await clock.AdvanceToNextDelayAsync(deadline.Token);
-        using var secondDelivery = JsonDocument.Parse((await receiver.Requests.Reader.ReadAsync(deadline.Token)).Body);
+        var data = firstDelivery.RootElement.GetProperty("data");
+        data.GetProperty("received").GetInt32().ShouldBe(1);
+        data.TryGetProperty("total", out _).ShouldBeFalse();
+        data.TryGetProperty("percentage", out _).ShouldBeFalse();
+        var media = data.GetProperty("items")[0];
+        media.TryGetProperty("total", out _).ShouldBeFalse();
+        media.TryGetProperty("percentage", out _).ShouldBeFalse();
         secondDelivery.RootElement.GetProperty("data").GetProperty("received").GetInt32().ShouldBe(2);
     }
 
-    private NotificationDispatcher CreateDispatcher(TimeProvider clock, HttpMessageHandler receiver)
+    private NotificationDispatcher CreateDispatcher(
+        TimeProvider clock,
+        HttpMessageHandler receiver,
+        IReaparrDbContextFactory? dbContextFactory = null
+    )
     {
         var factory = new Mock<IHttpClientFactory>(MockBehavior.Strict);
         factory
@@ -905,12 +1079,32 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
             .Returns(() => new HttpClient(receiver, disposeHandler: false));
         return new NotificationDispatcher(
             Mock.Container.Resolve<ILogger>(),
-            Mock.Container.Resolve<IReaparrDbContextFactory>(),
+            dbContextFactory ?? Mock.Container.Resolve<IReaparrDbContextFactory>(),
             clock,
             factory.Object,
             Mock.Container.Resolve<IAppBuildInfo>(),
             Mock.Container.Resolve<IAppRuntimeInfo>()
         );
+    }
+
+    private sealed class FailingOnceDbContextFactory : IReaparrDbContextFactory
+    {
+        private readonly IReaparrDbContextFactory _inner;
+        private int _calls;
+
+        public FailingOnceDbContextFactory(IReaparrDbContextFactory inner)
+        {
+            _inner = inner;
+        }
+
+        public Task<IReaparrDbContext> CreateAsync()
+        {
+            if (Interlocked.Increment(ref _calls) == 1)
+                throw new InvalidOperationException("destination lookup failed");
+            return _inner.CreateAsync();
+        }
+
+        public IReaparrDbContext Create() => _inner.Create();
     }
 
     private sealed class PacedReceiver : HttpMessageHandler
@@ -952,13 +1146,14 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
     {
         private readonly Channel<(TimeSpan Delay, TimerCallback Callback, object? State)> _delays =
             Channel.CreateUnbounded<(TimeSpan, TimerCallback, object?)>();
+        private DateTimeOffset _utcNow = DateTimeOffset.UnixEpoch;
         private long _timestamp;
 
         public override long GetTimestamp() => Interlocked.Read(ref _timestamp);
 
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
-        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
+        public override DateTimeOffset GetUtcNow() => _utcNow;
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
@@ -972,6 +1167,9 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
             Interlocked.Add(ref _timestamp, delay.Ticks);
             callback(state);
         }
+
+        public void AdvanceBy(TimeSpan delay) => _utcNow += delay;
+        public void AdvanceTimestamp(TimeSpan delay) => Interlocked.Add(ref _timestamp, delay.Ticks);
     }
 
     private sealed class Receiver : HttpMessageHandler

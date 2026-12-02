@@ -81,7 +81,20 @@ public class DownloadJob : IJob
 
             var result = await SetDownloadAndDestination(downloadTask, cancellationToken);
             if (result.IsCancelledOrFailed)
+            {
+                if (!result.IsCancelled && !cancellationToken.IsCancellationRequested)
+                {
+                    await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
+                        downloadTaskKey,
+                        DownloadStatus.StorageError,
+                        result.ToResult(),
+                        cancellationToken
+                    );
+                    await _eventPublisher.PublishAsync(new SendNotificationResult(result.ToResult()), cancellationToken);
+                }
+
                 return result.LogIfFailed().ToResult();
+            }
 
             downloadTask = result.Value;
 

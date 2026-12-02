@@ -6,7 +6,12 @@ public sealed partial class NotificationDispatcher
         TestConnectionStatus previousStatus,
         int? previousHttpStatusCode,
         TestConnectionResult current,
-        (NotificationEvent Unreachable, NotificationEvent Reachable, NotificationEvent Rejected, NotificationEvent Restored) events
+        (
+            NotificationEvent Unreachable,
+            NotificationEvent Reachable,
+            NotificationEvent Rejected,
+            NotificationEvent Restored
+        ) events
     )
     {
         if (previousHttpStatusCode.HasValue && IsUnreachable(current.Status, current.HttpStatusCode))

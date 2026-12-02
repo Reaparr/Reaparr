@@ -179,16 +179,16 @@ public class MoveDownloadFileJob : IJob
             if (downloadTask.DownloadStatus is DownloadStatus.MoveFinished)
             {
                 var output = moveResult.Value;
-                var completionResult = await _downloadTaskUpdateDispatcher.OnFileMovedAsync(
+                var (committed, completionResult) = await _downloadTaskUpdateDispatcher.OnFileMovedAsync(
                     downloadTaskKey,
                     output.FilePath,
                     output.FinalBytes
                 );
-                if (completionResult.IsCancelledOrFailed)
-                    return completionResult.ToResult();
-
-                if (!completionResult.Value)
+                if (!committed)
                 {
+                    if (completionResult.IsCancelledOrFailed)
+                        return completionResult;
+
                     await QueueNextAsync();
                     return Result.Ok();
                 }
@@ -198,6 +198,8 @@ public class MoveDownloadFileJob : IJob
                     new CleanUpDownloadTaskFoldersCommand(downloadTaskKey),
                     CancellationToken.None
                 );
+                if (completionResult.IsCancelledOrFailed)
+                    return Result.Merge(completionResult, cleanupResult);
                 if (cleanupResult.IsCancelled)
                 {
                     _log.Here()

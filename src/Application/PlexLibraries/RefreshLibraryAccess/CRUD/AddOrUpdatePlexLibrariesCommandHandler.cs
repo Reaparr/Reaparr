@@ -19,7 +19,8 @@ public class AddOrUpdatePlexLibrariesValidator : AbstractValidator<AddOrUpdatePl
                 library.RuleFor(x => x.PlexServerId).GreaterThan(0);
                 library.RuleFor(x => x.Title).NotEmpty();
                 library.RuleFor(x => x.Uuid).NotEmpty();
-            }).OverridePropertyName(nameof(AddOrUpdatePlexLibrariesCommand.SuccessfulServerLibraries));
+            })
+            .OverridePropertyName(nameof(AddOrUpdatePlexLibrariesCommand.SuccessfulServerLibraries));
     }
 }
 

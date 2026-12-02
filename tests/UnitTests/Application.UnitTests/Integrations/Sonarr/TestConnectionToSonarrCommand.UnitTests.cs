@@ -67,9 +67,19 @@ public class TestConnectionToSonarrCommandUnitTests : BaseCommandUnitTest<TestCo
             .Returns(Result.Ok(client))
             .Verifiable(Times.Once());
         var notifications = Mock.Mock<INotificationIntegration>();
-        notifications.Setup(x => x.TrackSonarrHealthChangedAsync(integration.Id, TestConnectionStatus.Success, 200,
-                It.Is<TestConnectionResult>(r => r.Status == TestConnectionStatus.ConnectionFailed && r.HttpStatusCode == (int)statusCode)))
-            .Returns(Task.CompletedTask).Verifiable(Times.Once());
+        notifications
+            .Setup(x =>
+                x.TrackSonarrHealthChanged(
+                    integration.Id,
+                    integration.DisplayName,
+                    TestConnectionStatus.Success,
+                    200,
+                    It.Is<TestConnectionResult>(r =>
+                        r.Status == TestConnectionStatus.ConnectionFailed && r.HttpStatusCode == (int)statusCode
+                    )
+                )
+            )
+            .Verifiable(Times.Once());
 
         // Act
         var result = await TestHandlerExecuteAsync<TestConnectionResult>(command);

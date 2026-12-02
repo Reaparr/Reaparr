@@ -6,6 +6,7 @@ public class GetAllFolderPathsEndpoint : EndpointWithoutRequest<List<FolderPathD
     private readonly IReaparrDbContext _dbContext;
     private readonly ICommandExecutor _commandExecutor;
     private readonly INotificationIntegration _notificationIntegration;
+
     public GetAllFolderPathsEndpoint(
         ILogger log,
         IReaparrDbContext dbContext,

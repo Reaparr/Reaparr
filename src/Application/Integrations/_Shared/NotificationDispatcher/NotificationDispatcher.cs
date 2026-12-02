@@ -14,6 +14,7 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
     );
 
     private readonly Lock _gate = new();
+    private readonly SemaphoreSlim _sendSlots = new(16, 16);
     private readonly Dictionary<Guid, Lane> _lanes = new();
     private readonly CancellationTokenSource _stopping = new();
     private readonly CancellationToken _stopToken;
@@ -24,7 +25,6 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
     private readonly InstanceMetadata _instance;
     private int _closed;
     private int _pending;
-    private int _active;
 
     public NotificationDispatcher(
         ILogger log,
@@ -272,60 +272,78 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
                 }
             }
 
-            SendWork work;
             lock (_gate)
             {
-                if (_stopToken.IsCancellationRequested)
+                if (_closed != 0)
                     return;
 
-                if (!lane.Pending.TryDequeue(out work))
+                if (lane.Pending.Count == 0)
                 {
                     _lanes.Remove(id);
                     return;
                 }
-
-                _pending--;
             }
 
             try
             {
-                using var request = await PrepareAsync(work);
-                if (request is null)
-                    continue;
+                await _sendSlots.WaitAsync(_stopToken);
+            }
+            catch (OperationCanceledException) when (_stopToken.IsCancellationRequested)
+            {
+                return;
+            }
 
+            try
+            {
+                SendWork work;
                 lock (_gate)
                 {
-                    if (_stopToken.IsCancellationRequested)
+                    if (_closed != 0)
                         return;
 
-                    lastOpportunity = _clock.GetTimestamp();
-                    if (_active == 16)
-                        continue;
-
-                    _active++;
+                    work = lane.Pending.Dequeue();
+                    _pending--;
                 }
 
                 try
                 {
+                    using var request = await PrepareAsync(work);
+                    if (request is null || _stopToken.IsCancellationRequested)
+                        continue;
+
                     using var client = _httpClientFactory.CreateClient(HttpClientModule.NotificationClientName);
+                    lastOpportunity = _clock.GetTimestamp();
                     using var response = await client.SendAsync(
                         request,
                         HttpCompletionOption.ResponseHeadersRead,
                         _stopToken
                     );
+                    if (!response.IsSuccessStatusCode)
+                        _log.Here().Warning(
+                            "Notification {EventType} delivery to {DestinationId} returned HTTP {StatusCode}",
+                            work.EventType,
+                            id,
+                            (int)response.StatusCode
+                        );
                 }
-                finally
+                catch (OperationCanceledException) when (_stopToken.IsCancellationRequested)
                 {
-                    lock (_gate)
-                        _active--;
+                    return;
                 }
-#pragma warning disable RCS1075
+                catch (Exception exception)
+                {
+                    _log.Here().Warning(
+                        "Notification {EventType} delivery to {DestinationId} failed: {ErrorType}",
+                        work.EventType,
+                        id,
+                        exception.GetType().Name
+                    );
+                }
             }
-            catch (Exception)
+            finally
             {
-                // Do not expose request or response details through diagnostics.
+                _sendSlots.Release();
             }
-#pragma warning restore RCS1075
         }
     }
 

@@ -387,14 +387,17 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         };
         var discoveredIds = new List<int>();
         var notifications = Mock.Mock<INotificationIntegration>();
-        notifications.Setup(x => x.TrackPlexLibraryDiscoveredAsync(It.IsAny<int>()))
-            .ReturnsAsync((int id) =>
-            {
-                IDbContext.PlexLibraries.Any(x => x.Id == id).ShouldBeTrue();
-                IDbContext.PlexAccountLibraries.Any(x => x.PlexLibraryId == id).ShouldBeFalse();
-                discoveredIds.Add(id);
-                return true;
-            })
+        notifications
+            .Setup(x => x.TrackPlexLibraryDiscoveredAsync(It.IsAny<int>()))
+            .ReturnsAsync(
+                (int id) =>
+                {
+                    IDbContext.PlexLibraries.Any(x => x.Id == id).ShouldBeTrue();
+                    IDbContext.PlexAccountLibraries.Any(x => x.PlexLibraryId == id).ShouldBeFalse();
+                    discoveredIds.Add(id);
+                    return true;
+                }
+            )
             .Verifiable(Times.Exactly(serverCount * libraryCount));
 
         // Act
@@ -479,8 +482,10 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
 
         Mock.SetupCommand(It.IsAny<ScheduleAffectedLibraryComparisonJobsCommand>).ReturnsAsync(Result.Ok());
         var notifications = Mock.Mock<INotificationIntegration>();
-        notifications.Setup(x => x.TrackPlexLibraryDiscoveredAsync(It.IsAny<int>()))
-            .ReturnsAsync(true).Verifiable(Times.Exactly(libraryCount));
+        notifications
+            .Setup(x => x.TrackPlexLibraryDiscoveredAsync(It.IsAny<int>()))
+            .ReturnsAsync(true)
+            .Verifiable(Times.Exactly(libraryCount));
 
         // Act
         var result = await Sut.ExecuteAsync(request, CancellationToken);
@@ -587,8 +592,9 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         await dbContext
             .PlexAccountLibraries.Where(x => x.PlexAccountId == plexAccount.Id && x.PlexLibraryId == plexLibrary.Id)
             .ExecuteDeleteAsync(CancellationToken);
-        (await dbContext.PlexAccountLibraries.Select(x => x.PlexAccountId).ToListAsync(CancellationToken))
-            .ShouldBe([accounts[0].Id]);
+        (await dbContext.PlexAccountLibraries.Select(x => x.PlexAccountId).ToListAsync(CancellationToken)).ShouldBe([
+            accounts[0].Id,
+        ]);
 
         var request = new AddOrUpdatePlexLibrariesCommand
         {
@@ -610,9 +616,13 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         rapport.GetRevoked.Count.ShouldBe(0);
         rapport.GetGranted.Single().PlexLibraryId.ShouldBe(plexLibrary.Id);
 
-        var accountLibraryAccess = await dbContext.PlexAccountLibraries.OrderBy(x => x.PlexAccountId)
-            .Select(x => new { x.PlexAccountId, x.PlexLibraryId }).ToListAsync(CancellationToken);
-        accountLibraryAccess.ShouldBe(accounts.Select(x => new { PlexAccountId = x.Id, PlexLibraryId = plexLibrary.Id }));
+        var accountLibraryAccess = await dbContext
+            .PlexAccountLibraries.OrderBy(x => x.PlexAccountId)
+            .Select(x => new { x.PlexAccountId, x.PlexLibraryId })
+            .ToListAsync(CancellationToken);
+        accountLibraryAccess.ShouldBe(
+            accounts.Select(x => new { PlexAccountId = x.Id, PlexLibraryId = plexLibrary.Id })
+        );
         Mock.Mock<INotificationIntegration>()
             .Verify(x => x.TrackPlexLibraryDiscoveredAsync(It.IsAny<int>()), Times.Never());
 
@@ -1180,8 +1190,10 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
             .Setup(x => x.Send(It.IsAny<ICommand<Result>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Ok());
         var notifications = Mock.Mock<INotificationIntegration>();
-        notifications.Setup(x => x.TrackPlexLibraryDiscoveredAsync(It.Is<int>(id => id == duplicateLibrary.Id && id > 0)))
-            .ReturnsAsync(true).Verifiable(Times.Once());
+        notifications
+            .Setup(x => x.TrackPlexLibraryDiscoveredAsync(It.Is<int>(id => id == duplicateLibrary.Id && id > 0)))
+            .ReturnsAsync(true)
+            .Verifiable(Times.Once());
 
         // Act
         var result = await Sut.ExecuteAsync(request, CancellationToken);
