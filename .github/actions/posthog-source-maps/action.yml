@@ -27,6 +27,12 @@ inputs:
 runs:
     using: 'composite'
     steps:
+        -   name: Setup Bun for retained source maps
+            if: inputs.inject == 'false'
+            uses: oven-sh/setup-bun@v2
+            with:
+                bun-version-file: src/AppHost/ClientApp/package.json
+
         -   name: Inject, upload, and remove private source maps
             shell: bash
             working-directory: src/AppHost/ClientApp/
@@ -44,8 +50,13 @@ runs:
                     export POSTHOG_CLI_HOST="${TELEMETRY_HOST/.i.posthog.com/.posthog.com}"
                 fi
                 test -n "$(find "$SOURCE_MAP_DIRECTORY" -type f -name '*.map' -print -quit)" || { echo "::error::No generated source maps were found"; exit 1; }
+                cli=(bunx --no-install posthog-cli)
                 if [ "$INJECT_SOURCE_MAPS" = 'true' ]; then
-                    bunx --no-install posthog-cli sourcemap inject --directory "$SOURCE_MAP_DIRECTORY" --release-name reaparr --release-version "$RELEASE_VERSION"
+                    "${cli[@]}" sourcemap inject --directory "$SOURCE_MAP_DIRECTORY" --release-name reaparr --release-version "$RELEASE_VERSION"
+                else
+                    # Use the same CLI version that produced the retained maps, without installing the app.
+                    package=$(bun -e 'const pkg = Bun.JSONC.parse(await Bun.file("bun.lock").text()).packages["@posthog/cli"]?.[0]; if (!pkg?.startsWith("@posthog/cli@")) throw new Error("Missing locked PostHog CLI"); console.log(pkg)')
+                    cli=(bunx --package "$package" posthog-cli)
                 fi
-                bunx --no-install posthog-cli sourcemap upload --directory "$SOURCE_MAP_DIRECTORY" --release-name reaparr --release-version "$RELEASE_VERSION" --delete-after
+                "${cli[@]}" sourcemap upload --directory "$SOURCE_MAP_DIRECTORY" --release-name reaparr --release-version "$RELEASE_VERSION" --delete-after
                 test -z "$(find "$SOURCE_MAP_DIRECTORY" -type f -name '*.map' -print -quit)" || { echo "::error::Source maps remain in public assets after upload"; exit 1; }
