@@ -23,6 +23,12 @@ public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<Refre
                 CancellationToken
             )
         ).ShouldBeTrue();
+        dbContext.PlexLibraryAccessHistoryEvents.Add(new PlexLibraryAccessHistoryEvent
+        {
+            RefreshRunId = Guid.NewGuid(), CreatedAt = DateTime.UtcNow.AddDays(-1), State = PlexAccessState.Granted,
+            PlexAccountId = plexAccount.Id, PlexServerId = library.PlexServerId, PlexLibraryId = libraryId,
+        });
+        await dbContext.SaveChangesAsync(CancellationToken);
 
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
@@ -31,8 +37,8 @@ public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<Refre
                     It.IsAny<CancellationToken>()
                 )
             )
-            .ReturnsAsync(Result.Ok(new List<PlexServerAccessDTO>()))
-            .Verifiable(Times.Once());
+            .ReturnsAsync(Result.Ok(new PlexServerDiscoveryResult([], new HashSet<string>())))
+            .Verifiable(Times.Exactly(2));
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
                 x.Send(
@@ -60,6 +66,12 @@ public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<Refre
                 x.GetRevoked.Select(row => (x.PlexServerId, row.PlexLibraryId, row.PlexLibraryName))
             )
             .ShouldBe([(library.PlexServerId, library.Id, library.Name)]);
+        var repeated = await TestHandlerExecuteAsync<RefreshPlexServerAccessRapport>(new RefreshPlexServerAccessCommand(plexAccount.Id));
+        repeated.IsSuccess.ShouldBeTrue();
+        repeated.Value.RevokedLibraryAccess.ShouldBeEmpty();
+        var history = await dbContext.PlexLibraryAccessHistoryEvents.Where(x => x.PlexAccountId == plexAccount.Id && x.PlexLibraryId == libraryId)
+            .OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).Select(x => x.State).ToListAsync(CancellationToken);
+        history.ShouldBe([PlexAccessState.Granted, PlexAccessState.Revoked]);
         (
             await dbContext.PlexAccountServers.AnyAsync(x => x.PlexAccountId == plexAccount.Id, CancellationToken)
         ).ShouldBeFalse();
@@ -110,7 +122,7 @@ public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<Refre
                     It.IsAny<CancellationToken>()
                 )
             )
-            .ReturnsAsync(Result.Ok(new List<PlexServerAccessDTO>()))
+            .ReturnsAsync(Result.Ok(new PlexServerDiscoveryResult([], new HashSet<string>())))
             .Verifiable(Times.Once());
         Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand())
             .ReturnsAsync(Result.Ok())
@@ -125,6 +137,9 @@ public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<Refre
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
         result.Value.Access.Count.ShouldBe(2);
+        var historicalOwners = await dbContext.PlexLibraryAccessHistoryEvents.Where(x => x.State == PlexAccessState.Revoked)
+            .Select(x => x.PlexAccountId).Distinct().ToListAsync(CancellationToken);
+        historicalOwners.ShouldBe([revokedAccount.Id]);
         (
             await dbContext.PlexAccountServers.AnyAsync(x => x.PlexAccountId == revokedAccount.Id, CancellationToken)
         ).ShouldBeFalse();
@@ -170,7 +185,7 @@ public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<Refre
                     It.IsAny<CancellationToken>()
                 )
             )
-            .ReturnsAsync(Result.Fail<List<PlexServerAccessDTO>>("Unauthorized").AddPlex401UnauthorizedError())
+            .ReturnsAsync(Result.Fail<PlexServerDiscoveryResult>("Unauthorized").AddPlex401UnauthorizedError())
             .Verifiable(Times.Once());
         foreach (var libraryId in targetLibraryIds)
         {
@@ -251,7 +266,7 @@ public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<Refre
 
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<GetAccessiblePlexServersCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok(list))
+            .ReturnsAsync(Result.Ok(new PlexServerDiscoveryResult(list, new HashSet<string>(list.Select(x => x.PlexServer.MachineIdentifier)))))
             .Verifiable(Times.Once());
         Mock.SetupCommand<Result<PlexServerRapport>>(x => x is AddOrUpdatePlexServersCommand)
             .ReturnsAsync(Result.Ok(new PlexServerRapport()))
@@ -304,8 +319,8 @@ public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<Refre
             )
             .ReturnsAsync(
                 cancelled
-                    ? ResultExtensions.TaskIsCancelled("Plex retrieval").ToResult<List<PlexServerAccessDTO>>()
-                    : Result.Fail<List<PlexServerAccessDTO>>("Plex retrieval failed")
+                    ? ResultExtensions.TaskIsCancelled("Plex retrieval").ToResult<PlexServerDiscoveryResult>()
+                    : Result.Fail<PlexServerDiscoveryResult>("Plex retrieval failed")
             )
             .Verifiable(Times.Once());
 

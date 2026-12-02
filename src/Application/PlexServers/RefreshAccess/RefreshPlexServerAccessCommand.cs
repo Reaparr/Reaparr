@@ -20,17 +20,20 @@ public class RefreshPlexServerAccessCommandHandler
     private readonly ILogger _log;
     private readonly IReaparrDbContext _dbContext;
     private readonly ICommandExecutor _commandExecutor;
+    private readonly IReaparrDbContextFactory _dbContextFactory;
     private readonly INotificationHubService _notificationHubService;
 
     public RefreshPlexServerAccessCommandHandler(
         ILogger log,
         IReaparrDbContext dbContext,
+        IReaparrDbContextFactory dbContextFactory,
         ICommandExecutor commandExecutor,
         INotificationHubService notificationHubService
     )
     {
         _log = log.ForContext<RefreshPlexServerAccessCommandHandler>();
         _dbContext = dbContext;
+        _dbContextFactory = dbContextFactory;
         _commandExecutor = commandExecutor;
         _notificationHubService = notificationHubService;
     }
@@ -64,20 +67,25 @@ public class RefreshPlexServerAccessCommandHandler
 
             _log.Here()
                 .Error("{PlexAccountName} token has been invalidated and has lost Plex Server access", plexAccountName);
-            return await RemovePlexAccess(plexAccountId, authoritative: false);
+            return await RemovePlexAccess(plexAccountId, authoritative: false, observedServerIdentifiers: null);
         }
 
         if (result.IsCancelledOrFailed)
             return result.ToResult().LogIfFailed();
 
-        if (!result.Value.Any())
+        var discovery = result.Value;
+        if (!discovery.Servers.Any())
         {
             _log.Here().Warning("No Plex servers found for PlexAccount: {PlexAccountName}", plexAccountName);
-            return await RemovePlexAccess(plexAccountId, authoritative: true);
+            return await RemovePlexAccess(
+                plexAccountId,
+                authoritative: true,
+                observedServerIdentifiers: discovery.ObservedServerIdentifiers
+            );
         }
 
-        var serverList = result.Value.Select(x => x.PlexServer).ToList();
-        var serverAccessTokens = result.Value.Select(x => x.AccessToken).ToList();
+        var serverList = discovery.Servers.Select(x => x.PlexServer).ToList();
+        var serverAccessTokens = discovery.Servers.Select(x => x.AccessToken).ToList();
 
         // Add PlexServers and their PlexServerConnections
         var updateResult = await _commandExecutor.Send(
@@ -96,6 +104,7 @@ public class RefreshPlexServerAccessCommandHandler
         if (plexServerAccountAccessRapport.IsCancelledOrFailed)
             return plexServerAccountAccessRapport.LogIfFailed();
 
+        plexServerAccountAccessRapport.Value.ObservedServerIdentifiers = discovery.ObservedServerIdentifiers;
         _log.Here()
             .Information(
                 "Successfully refreshed accessible Plex servers for account {PlexAccountDisplayName}",
@@ -115,7 +124,12 @@ public class RefreshPlexServerAccessCommandHandler
     /// </summary>
     /// <param name="plexAccountId">The account whose access is removed.</param>
     /// <param name="authoritative">Whether Plex confirmed the account has no accessible servers.</param>
-    private async Task<Result<RefreshPlexServerAccessRapport>> RemovePlexAccess(int plexAccountId, bool authoritative)
+    /// <param name="observedServerIdentifiers">Identifiers from both successful discovery lists, or null when incomplete.</param>
+    private async Task<Result<RefreshPlexServerAccessRapport>> RemovePlexAccess(
+        int plexAccountId,
+        bool authoritative,
+        IReadOnlySet<string>? observedServerIdentifiers
+    )
     {
         var plexServers = await _dbContext
             .PlexAccountServers.Include(x => x.PlexServer)
@@ -125,18 +139,15 @@ public class RefreshPlexServerAccessCommandHandler
         var accountLibraries = await _dbContext
             .PlexAccountLibraries.IgnoreQueryFilters()
             .Where(x => x.PlexAccountId == plexAccountId)
-            .Select(x => new
-            {
-                x.PlexLibraryId,
-                x.PlexServerId,
-                LibraryName = x.PlexLibrary!.Title,
-                ServerName = x.PlexServer!.Name,
-            })
+            .Select(x => x.PlexLibraryId)
             .ToListAsync(CancellationToken.None);
-        var affectedLibraryIds = accountLibraries.Select(x => x.PlexLibraryId).Distinct().ToList();
+        var affectedLibraryIds = accountLibraries.Distinct().ToList();
 
         var plexAccountName = await _dbContext.GetPlexAccountDisplayName(plexAccountId, CancellationToken.None);
-        var rapport = new RefreshPlexServerAccessRapport(plexAccountId, plexAccountName);
+        var rapport = new RefreshPlexServerAccessRapport(plexAccountId, plexAccountName)
+        {
+            ObservedServerIdentifiers = observedServerIdentifiers,
+        };
 
         if (!plexServers.Any() && affectedLibraryIds.Count == 0)
             return Result.Ok(rapport);
@@ -148,35 +159,17 @@ public class RefreshPlexServerAccessCommandHandler
             );
         }
 
-        await _dbContext
-            .PlexAccountServers.Where(x => x.PlexAccountId == plexAccountId)
-            .ExecuteDeleteAsync(CancellationToken.None);
+        await _dbContext.PlexAccountServers.Where(x => x.PlexAccountId == plexAccountId).ExecuteDeleteAsync(CancellationToken.None);
         if (authoritative)
         {
-            foreach (var library in accountLibraries)
-            {
-                var deletedCount = await _dbContext
-                    .PlexAccountLibraries.Where(x =>
-                        x.PlexAccountId == plexAccountId
-                        && x.PlexLibraryId == library.PlexLibraryId
-                        && x.PlexServerId == library.PlexServerId
-                    )
-                    .ExecuteDeleteAsync(CancellationToken.None);
-                if (deletedCount > 0)
-                    rapport.RevokedLibraryAccess.Add(
-                        new PlexLibraryAccessRapport(
-                            plexAccountName,
-                            library.PlexServerId,
-                            library.ServerName
-                        ).AddRevoked(library.PlexLibraryId, library.LibraryName)
-                    );
-            }
+            var removal = await RevokeServerLibraryLinks.ExecuteAsync(_dbContextFactory, rapport, null, CancellationToken.None);
+            if (removal.IsCancelledOrFailed)
+                return removal.ToResult();
+            rapport.RevokedLibraryAccess.AddRange(removal.Value);
         }
         else
         {
-            await _dbContext
-                .PlexAccountLibraries.Where(x => x.PlexAccountId == plexAccountId)
-                .ExecuteDeleteAsync(CancellationToken.None);
+            await _dbContext.PlexAccountLibraries.Where(x => x.PlexAccountId == plexAccountId).ExecuteDeleteAsync(CancellationToken.None);
         }
 
         if (affectedLibraryIds.Count > 0)

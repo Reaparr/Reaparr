@@ -20,6 +20,7 @@ public class RefreshPlexAccountAccessCommandHandler
 {
     private readonly ILogger _log;
     private readonly IReaparrDbContext _dbContext;
+    private readonly IReaparrDbContextFactory _dbContextFactory;
     private readonly ICommandExecutor _commandExecutor;
     private readonly INotificationHubService _notificationHubService;
     private readonly ITelemetry _telemetry;
@@ -29,6 +30,7 @@ public class RefreshPlexAccountAccessCommandHandler
     public RefreshPlexAccountAccessCommandHandler(
         ILogger log,
         IReaparrDbContext dbContext,
+        IReaparrDbContextFactory dbContextFactory,
         ICommandExecutor commandExecutor,
         INotificationHubService notificationHubService,
         ITelemetry telemetry,
@@ -38,6 +40,7 @@ public class RefreshPlexAccountAccessCommandHandler
     {
         _log = log.ForContext<RefreshPlexAccountAccessCommandHandler>();
         _dbContext = dbContext;
+        _dbContextFactory = dbContextFactory;
         _commandExecutor = commandExecutor;
         _notificationHubService = notificationHubService;
         _telemetry = telemetry;
@@ -149,27 +152,19 @@ public class RefreshPlexAccountAccessCommandHandler
             }
 
             var serverAccessRapport = serverAccessResult.Value;
-            var lostLibraryAccess = await BuildRevokedLibraryAccessResponse(
-                plexAccount,
-                serverAccessRapport,
-                cancellationToken
-            );
-            foreach (var report in lostLibraryAccess.Response.Reports)
+            var lostServers = serverAccessRapport.Access.Where(x => x.State == PlexAccessState.Revoked).Select(x => x.PlexServerId).ToArray();
+            List<PlexLibraryAccessRapport> removedHere = [];
+            if (lostServers.Length > 0)
             {
-                var libraryId = report.Data.Single().PlexLibraryId;
-                var deletedCount = await _dbContext
-                    .PlexAccountLibraries.Where(x =>
-                        x.PlexAccountId == plexAccount.Id
-                        && x.PlexServerId == report.PlexServerId
-                        && x.PlexLibraryId == libraryId
-                    )
-                    .ExecuteDeleteAsync(cancellationToken);
-                if (deletedCount > 0)
-                    serverAccessRapport.RevokedLibraryAccess.Add(report);
+                var removal = await RevokeServerLibraryLinks.ExecuteAsync(_dbContextFactory, serverAccessRapport, lostServers, cancellationToken);
+                if (removal.IsCancelledOrFailed)
+                    return removal.ToResult();
+                removedHere = removal.Value;
+                serverAccessRapport.RevokedLibraryAccess.AddRange(removedHere);
             }
 
             var cancelResult = await CancelSyncJobsWithoutEnabledAccess(
-                lostLibraryAccess.AffectedLibraryIds,
+                removedHere.SelectMany(x => x.Data).Select(x => x.PlexLibraryId).Distinct().ToList(),
                 cancellationToken
             );
             if (cancelResult.IsCancelledOrFailed)
