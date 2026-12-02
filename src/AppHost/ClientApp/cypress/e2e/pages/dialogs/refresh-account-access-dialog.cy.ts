@@ -2,6 +2,7 @@ import { PlexAccountPaths } from '@api-urls';
 import { generateRefreshPlexAccountAccessRapportDTO, generateResultDTO } from '@mock';
 
 import { DialogType } from '@enums';
+import { PlexAccessState } from '@dto';
 
 describe('Refresh Account Access Dialog', () => {
 	beforeEach(() => {
@@ -80,4 +81,36 @@ describe('Refresh Account Access Dialog', () => {
 			}
 		});
 	});
+});
+
+describe('Access report screenshot masking', () => {
+	for (const mask of ['account', 'server', 'library', 'none'] as const) {
+		it(`Should respect the ${mask} mask independently`, () => {
+			cy.basePageSetup({
+				plexAccountCount: 1, plexServerCount: 1, plexMovieLibraryCount: 1,
+				override: { settings: (settings) => ({ ...settings, debugSettings: {
+					...settings.debugSettings,
+					maskAccountNames: mask === 'account', maskServerNames: mask === 'server', maskLibraryNames: mask === 'library',
+				} }) },
+			});
+			cy.visitEmptyPage();
+			cy.getPageData().then(({ plexAccounts, plexLibraries }) => {
+				const accountId = plexAccounts[0]!.id;
+				const { id: libraryId, plexServerId } = plexLibraries[0]!;
+				cy.intercept('GET', PlexAccountPaths.refreshPlexAccountAccessEndpoint(accountId), {
+					body: generateResultDTO([{
+						plexAccountId: accountId, plexAccountName: 'Report Account', access: [{
+							plexServerId, plexServerName: 'Report Server', isServerOffline: false, state: PlexAccessState.Updated,
+							libraryAccess: [{ plexServerId, plexLibraryId: libraryId, plexLibraryName: 'Report Library', state: PlexAccessState.Revoked }],
+						}],
+					}]),
+				});
+				cy.getCy('account-selector-btn').click();
+				cy.getCy(`refresh-account-${accountId}-btn`).click();
+				cy.getCy(`refresh-account-access-tab-${accountId}`).should('have.text', mask === 'account' ? '**MASKED**' : 'Report Account');
+				cy.getCy(`access-dialog-title-server-${plexServerId}`).should('have.text', mask === 'server' ? '**MASKED**' : 'Report Server');
+				cy.getCy(`access-dialog-title-server-${plexServerId}-lib-${libraryId}`).should('have.text', mask === 'library' ? '**MASKED**' : 'Report Library');
+			});
+		});
+	}
 });

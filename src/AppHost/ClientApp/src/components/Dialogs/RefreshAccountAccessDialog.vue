@@ -27,7 +27,7 @@
 					:key="plexAccount.plexAccountId"
 					:data-cy="`refresh-account-access-tab-${plexAccount.plexAccountId}`"
 					:name="plexAccount.plexAccountId"
-					:label="plexAccount.plexAccountName" />
+					:label="settingsStore.shouldMaskAccountNames ? '**MASKED**' : plexAccount.plexAccountName" />
 			</q-tabs>
 			<q-separator />
 		</template>
@@ -80,7 +80,7 @@
 									<QText
 										:bold="node.isServer? 'bold' : 'regular'"
 										class="access-dialog-title q-ml-sm q-mt-auto"
-										:value="node.name"
+										:value="(node.isServer ? settingsStore.shouldMaskServerNames : settingsStore.shouldMaskLibraryNames) ? '**MASKED**' : node.name"
 										size="body2"
 										:cy="`access-dialog-title-${node.id}`" />
 								</QCol>
@@ -124,7 +124,7 @@ import type {	PlexLibraryAccessRapportDTO,
 import { DialogType } from '@enums';
 import type { QIconTooltipData } from '@interfaces';
 import { sortBy } from 'lodash-es';
-import { useLibraryStore } from '@store';
+import { useLibraryStore, useSettingsStore } from '@store';
 
 interface IAccessNode extends Omit<PlexLibraryAccessRapportDTO, 'plexLibraryName' | 'plexLibraryId'>, Omit<PlexServerAccessRapportDTO, 'libraryAccess' | 'plexServerName'> {
 	id: string;
@@ -146,6 +146,7 @@ const tab = ref(0);
 
 const { t } = useI18n();
 const libraryStore = useLibraryStore();
+const settingsStore = useSettingsStore();
 
 const plexAccessNodes = computed((): IPlexAccountAccessRapportNode[] => {
 	return get(refreshRapports).map((rapport) => {
