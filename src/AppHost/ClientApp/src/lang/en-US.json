@@ -1,1561 +1,1610 @@
 {
-    "components": {
-        "download-schedule": {
-            "title": "Download speed schedule",
-            "description": "A weekly bandwidth budget shared by downloading servers, in half-hour intervals. One kB/s is 1024 bytes per second.",
-            "enabled": "Enable schedule",
-            "reset": "Reset schedule",
-            "reset-title": "Reset download schedule?",
-            "reset-text": "Clear all scheduled speed limits and make every time slot Unlimited? Manual server download limits will not change.",
-            "grid-help": "Select half-hour slots with a click or drag. Use arrow keys to move, Shift + arrows to extend, and Space or Enter to select. The range editor also works without dragging.",
-            "grid-label": "Weekly half-hour download limits",
-            "unlimited": "Unlimited",
-            "edit-selection": "Edit selected times",
-            "weekday-work-hours": "Select weekday work hours",
-            "days": "Days",
-            "from": "From",
-            "until-exclusive": "Until (exclusive)",
-            "limit": "Limit",
-            "positive-integer": "Positive whole number",
-            "mixed-values": "Mixed values · choose a new limit",
-            "equal-times-invalid": "From and Until cannot be equal. Use 00:00–24:00 for a whole day.",
-            "positive-integer-error": "Enter a whole number between 1 and 2,147,483,647 kB/s.",
-            "apply-save": "Apply to selection & save",
-            "selection-help": "Selection and edits do not change the saved schedule until you apply them. Until is exclusive; an earlier Until continues into the next day, including Sunday to Monday.",
-            "save-error": "Save failed. Your selection and input are retained; apply again to retry.",
-            "fairness-help": "The budget is shared equally between downloading servers, within their manual caps. Direct downloads update when limits are recalculated; DASH keeps its startup limit. Unused throughput is not measured or borrowed.",
-            "timezone-help": "Times use the Date & time setting ({timezone}), not the browser clock. Each day starts Unlimited until its first change point. Limits are recalculated at :00 and :30, and when the schedule or timezone changes. Disabling preserves the schedule and manual server caps.",
-            "monday": "Monday",
-            "tuesday": "Tuesday",
-            "wednesday": "Wednesday",
-            "thursday": "Thursday",
-            "friday": "Friday",
-            "saturday": "Saturday",
-            "sunday": "Sunday"
-        },
-        "music-media-list": {
-            "select-artist": "Select artist {title}",
-            "select-album": "Select album {title}",
-            "selected-count": "{count} selected",
-            "track-count-display": "({count} tracks)",
-            "record-label": "Record label",
-            "release-date": "Release date",
-            "record-label-display": "{label}: {value}",
-            "release-date-display": "{label}:",
-            "no-tracks": "No tracks found",
-            "no-albums": "No albums found"
-        },
-        "music-details": {
-            "album-count": "Albums",
-            "track-count": "Tracks",
-            "duration": "Duration",
-            "size": "Size",
-            "year": "Year",
-            "genres": "Genres",
-            "originally-available": "Originally available",
-            "added-at": "Added",
-            "updated-at": "Updated",
-            "load-error": "Unable to load this artist",
-            "invalid-route": "Invalid music library or artist."
-        },
-        "photo-details": {
-            "asset-count": "Assets",
-            "originally-available": "Originally available",
-            "added-at": "Added",
-            "updated-at": "Updated",
-            "invalid-route": "Invalid photo library or album."
-        },
-        "photo-browser": {
-            "search-label": "Search photos",
-            "ownership-label": "Server: {server} · Library: {library}",
-            "clear-selection": "Clear selection",
-            "stale-selection": "Some selected items are no longer in the catalog. Your selection is retained; preview will explain which items cannot be downloaded.",
-            "views": {
-                "albums": "Albums",
-                "folders": "Folders",
-                "assets": "All assets"
-            },
-            "empty-albums": "No photo albums are available.",
-            "empty-assets": "No photo assets are available.",
-            "empty-folders": "No active photo folders are available.",
-            "load-error": "Photo catalog could not be loaded.",
-            "reload-error": "The catalog changed, but the latest browse data could not be loaded. Your last results remain available.",
-            "disabled-library": "This Photos library is disabled and cannot be browsed.",
-            "retry": "Retry",
-            "folder-roots": "Photo roots",
-            "thumbnail-unavailable": "Thumbnail unavailable",
-            "kind-image": "Image",
-            "kind-clip": "Clip",
-            "details": "Details",
-            "details-load-error": "Asset details could not be loaded.",
-            "details-reload-error": "The latest asset details could not be loaded. Showing the last available details.",
-            "details-loading": "Loading asset details",
-            "memberships-loading": "Loading album memberships",
-            "asset-viewer": "Photo viewer",
-            "asset-counter": "{current} / {total}",
-            "close-asset-viewer": "Close photo viewer",
-            "close-details": "Close asset details",
-            "previous-asset": "Previous asset",
-            "next-asset": "Next asset",
-            "zoom-fit": "Fit image to window",
-            "zoom-native": "View at native size",
-            "image-loading": "Loading image",
-            "image-load-error": "This image could not be displayed.",
-            "image-retry": "Retry image",
-            "filename": "Filename",
-            "format": "Format",
-            "size": "Size",
-            "dimensions": "Dimensions",
-            "dimensions-value": "{width} × {height}",
-            "duration": "Duration",
-            "video-codec": "Video codec",
-            "audio-codec": "Audio codec",
-            "location": "Location",
-            "breadcrumbs": "Folder path",
-            "album-memberships": "Albums",
-            "no-album-memberships": "This asset is not assigned to an album.",
-            "server": "Server",
-            "library": "Library",
-            "source-root": "Source root",
-            "asset-kind": "Asset kind",
-            "never-synced": "This Photos library has not been synchronized yet. Refresh it to publish its catalog."
-        },
-        "other-video-media-list": {
-            "empty": "No original files available."
-        },
-        "other-video-details": {
-            "duration": "Duration",
-            "size": "Total size",
-            "file-count": "Files",
-            "year": "Year",
-            "originally-available": "Originally available",
-            "added-at": "Added",
-            "updated-at": "Updated",
-            "loading": "Loading video…",
-            "load-error": "Unable to load this video.",
-            "invalid-route": "Invalid video library or video."
-        },
-        "account-card": {
-            "invalid-account": "Account object was invalid"
-        },
-        "account-dialog": {
-            "add-account-title": "Add Plex Account: {name}",
-            "edit-account-title": "Edit Plex Account: {name}",
-            "generate-token-button": "Generate Token"
-        },
-        "connection-progress-text": {
-            "retry-connection": "Attempting to retry connection, { attemptIndex } of { attemptCount } attempt.",
-            "connection-connectable": "Connection is good!",
-            "connection-un-connectable": "Connection failed!"
-        },
-        "check-server-connections-dialog": {
-            "server-connectable": "Server is connectable!",
-            "server-un-connectable": "Could not connect to server, it's most likely offline.",
-            "checking-progress": "Checking {count} of {total} Plex servers connections",
-            "completed": "Completed inspection of {length} Plex servers!",
-            "fetching-servers": "Retrieving accessible servers for Plex account {displayName}",
-            "no-connections": "No Connections were found for this Plex server!",
-            "no-progress-yet": "No progress yet"
-        },
-        "account-verification-code-dialog": {
-            "error": "The verification code was invalid, please try again.",
-            "sub-title": "The account has Two-factor authentication enabled.",
-            "title": "Input Verification Code"
-        },
-        "app-bar": {
-            "notifications": "Notifications",
-            "notifications-count": "Notifications: {count}",
-            "no-accounts": "No Accounts available",
-            "copy-version": "Copy Reaparr version - { version }",
-            "update-available": "Update available",
-            "navigation-menu": "Navigation menu",
-            "more-actions": "More actions"
-        },
-        "help-button": {
-            "label": "Help"
-        },
-        "update-available-dialog": {
-            "title": "New Version Available",
-            "current-version": "Current: {version}",
-            "latest-version": "Latest: {version}",
-            "download-update": "Download Update",
-            "downloading": "Downloading Update… {percentage}%",
-            "restarting": "Restarting to Apply Update…",
-            "docker-action": "View Docker Releases",
-            "no-releases": "No releases are currently available."
-        },
-        "details-overview": {
-            "total-duration": "Total duration:",
-            "media-count": "{seasonCount} Season - {episodeCount} Episodes",
-            "media-count-label": "Media count:",
-            "summary": "Summary:",
-            "one-movie-count": "1 Movie",
-            "movie-file-count": "{movieFileCount} Movie files",
-            "read-more": "Read more",
-            "full-summary": "Full summary"
-        },
-        "directory-browser": {
-            "add-download-path": "Add New Custom Download Path",
-            "add-movie-path": "Add New Movie Folder Path",
-            "add-tv-show-path": "Add New TV Show Folder Path",
-            "path": "Path:",
-            "select-path": "Select {pathName}",
-            "type": "Type:",
-            "no-path": "Start typing or select a path below.",
-            "has-no-read-permission": "Has no read permission for this folder!",
-            "has-no-write-permission": "Has no write permission for this folder!",
-            "current-folder-has-no-write-permission": "The current folder has no write permission! Select one that has."
-        },
-        "download-confirmation": {
-            "description": "Reaparr will start downloading the following",
-            "preview-error": "Unable to load the download preview. Please retry.",
-            "retry": "Retry",
-            "total-size": "Total size:",
-            "columns": {
-                "file-size": "File size",
-                "title": "Title"
-            },
-            "destination": {
-                "custom-destination-option": "Custom",
-                "header": "Download Destination:",
-                "not-set": "Not set",
-                "selected": "Downloading to:"
-            }
-        },
-        "download-details-dialog": {
-            "overview": {
-                "destination-path": "Destination Path:",
-                "download-path": "Download Path:",
-                "download-url": "Download URL:",
-                "file-name": "File Name:",
-                "status": "Status:"
-            },
-            "invalid-download-task": {
-                "body": "Error while retrieving the details for this download task:",
-                "title": "The download task could not be retrieved"
-            },
-            "logs": {
-                "copy-all": "Copy all logs",
-                "delete-all": "Delete all logs",
-                "sort-oldest-first": "Oldest first",
-                "sort-newest-first": "Newest first",
-                "filter-by-level": "Filter by log level",
-                "copied-to-clipboard": "Logs copied to clipboard",
-                "entry-copied-to-clipboard": "Log entry copied to clipboard",
-                "deleted": "Logs deleted",
-                "no-logs": "No logs found for this download task.",
-                "delete-confirmation": {
-                    "title": "Delete all logs",
-                    "text": "Are you sure you want to delete all logs for this download task?"
-                }
-            }
-        },
-        "media-overview": {
-            "search-label": "Search media",
-            "filter-label": "Filter media",
-            "clear-search-label": "Clear media search",
-            "library-inaccessible-title": "Library inaccessible.",
-            "library-inaccessible": "No enabled Plex accounts have access to this library anymore.",
-            "is-refreshing": "Refreshing library \"{library}\" data from {server}",
-            "could-not-display": "Could not display this library.",
-            "no-data": "The library has been synced but contains no media.",
-            "library-not-yet-synced": "The library media data has not yet been synced. Please wait or refresh now.",
-            "no-search-results": "No media found that contains \"{query}\"",
-            "no-media-items-available": "No media items found!",
-            "media-load-failed": "Media could not be loaded.",
-            "retry-media-load": "Retry",
-            "no-filter-results": "No media results match the current filter settings. Please adjust or reset your filters to display available results",
-            "library-disabled": "The library \"{library}\" is disabled. Enable it and resync the library before viewing its media.",
-            "enable-library-button": "Enable library",
-            "sync-queued-title": "Refresh queued",
-            "sync-queued-offline": "Waiting for the server to come online.",
-            "sync-queued-busy": "Waiting for {library} to finish refreshing on {server}.",
-            "sync-queued-waiting": "Waiting for this refresh to start.",
-            "sync-queued-automatic": "This library will refresh automatically when its turn comes.",
-            "view-sync-activity": "View sync activity",
-            "cancel-queued-refresh": "Cancel queued refresh",
-            "requesting-refresh": "Requesting refresh…",
-            "sync-processing-title": "Refresh in progress",
-            "comparison": {
-                "details-column-title": "Title",
-                "details-column-location": "Location",
-                "details-column-remote-quality": "Available quality",
-                "details-column-owned-quality": "Current quality",
-                "details-no-actionable-rows": "No actionable comparison rows were returned for this media item.",
-                "details-load-error": "Unable to load comparison details. Please retry.",
-                "download-selected": "Download selected"
-            }
-        },
-        "navigation-drawer": {
-            "accounts": "Accounts",
-            "advanced": "Advanced",
-            "debug": "Debug",
-            "dialogs": "Dialogs",
-            "downloads": "Downloads",
-            "logs": "Logs",
-            "paths": "Paths",
-            "settings": "Settings",
-            "ui": "UI",
-            "buttons": "Buttons",
-            "scratchpad": "Scratchpad",
-            "integrations": "Integrations",
-            "telemetry": "Telemetry"
-        },
-        "notifications-drawer": {
-            "clear-notifications": "Clear All Notifications",
-            "no-notifications": "No notifications available"
-        },
-        "folder-paths-overview": {
-            "edit-path": "Edit folder path: {displayName}",
-            "add-path": "Add {header}",
-            "capacity": "{available} free of {total} ({percentage}%)",
-            "main": {
-                "header": "Folder Paths"
-            },
-            "download": {
-                "header": "Download Paths",
-                "default-name": "Integration Download Path"
-            },
-            "movie": {
-                "header": "Movie Paths",
-                "default-name": "Movie Folder Path"
-            },
-            "tv-show": {
-                "header": "TV-Show Paths",
-                "default-name": "Tv-show Folder Path"
-            },
-            "music": {
-                "header": "Music Paths",
-                "default-name": "Music Folder Path"
-            },
-            "photos": {
-                "header": "Photos Paths",
-                "default-name": "Photos Folder Path"
-            },
-            "other-videos": {
-                "header": "Other Videos Paths",
-                "default-name": "Other Videos Folder Path"
-            }
-        },
-        "server-dialog": {
-            "header": "{serverName} configuration",
-            "tabs": {
-                "server-stats": {
-                    "header": "Server Stats",
-                    "summary": "Summary",
-                    "detailed": "Detailed",
-                    "collection": "Media collection",
-                    "total-size": "Total indexed media",
-                    "movies": "Movies",
-                    "tv-shows": "TV shows",
-                    "seasons": "Seasons",
-                    "episodes": "Episodes",
-                    "media-count": "{type}: {count}",
-                    "not-indexed": "Not indexed",
-                    "partial": "Incomplete stats · Some enabled libraries are not indexed",
-                    "no-enabled-libraries": "No enabled movie or TV libraries",
-                    "disabled": "Disabled",
-                    "export-image": "Export image",
-                    "export-error": "Could not export the complete server stats. The image may exceed your browser's rendering limits."
-                },
-                "server-commands": {
-                    "header": "Server Commands"
-                },
-                "server-config": {
-                    "header": "Server Configuration",
-                    "plex-server-was-null": "Plex Server was null"
-                },
-                "server-connections": {
-                    "header": "Server Connections",
-                    "section-header": "Select the preferred server connection:",
-                    "add-connection-button": "Add connection",
-                    "check-all-connections": "Check all connections"
-                },
-                "server-libraries": {
-                    "header": "Server Libraries",
-                    "sync-alert": "Disabling a Plex library will completely hide it from search results and have its media data removed. Enabling will auto sync it again."
-                },
-                "server-data": {
-                    "headers": {
-                        "created-on": "Created On:",
-                        "current-status": "Current status:",
-                        "last-seen-at": "Last seen by Plex:",
-                        "machine-id": "Machine Identifier:",
-                        "plex-version": "Plex Version:",
-                        "device": "Device:",
-                        "platform": "Platform:"
-                    },
-                    "header": "Server Data",
-                    "values": {
-                        "platform-version": "{platform} ({platformVersion})",
-                        "product-version": "{product} ({productVersion})"
-                    }
-                }
-            }
-        },
-        "server-drawer": {
-            "no-libraries": "No libraries found, click to refresh access.",
-            "no-servers": {
-                "description": "Make sure that you have a Plex account registered in the settings and have selected an account with accessible plex servers in the top right account selector.",
-                "header": "There are no servers available!"
-            }
-        },
-        "media-list": {
-            "no-media-found": "No media found.",
-            "selected-count": "{selectedCount}  selected",
-            "episode-count": "{episodeCount} Episodes",
-            "columns": {
-                "title": "Title",
-                "year": "Year",
-                "duration": "Duration",
-                "media-size": "Size",
-                "added-at": "Added At",
-                "updated-at": "Updated At",
-                "actions": "Actions",
-                "quality": "Quality",
-                "comparison-state": "Comparison state"
-            }
-        },
-        "server-download-status": {
-            "pause": "Pause",
-            "start": "Start"
-        },
-        "q-tree-view-table-row": {
-            "invalid-node": "The node was undefined or null"
-        },
-        "server-library-destinations-tab-content": {
-            "no-libraries": "This Plex server has no libraries to set the default destination for"
-        },
-        "account-selector": {
-            "label": "Account selector",
-            "all-accounts": "All Plex Accounts",
-            "title": "Refresh Accounts",
-            "log-out-button": "Logout"
-        },
-        "media-selection-dialog": {
-            "title": "Set the index range to select the media (#{min} - #{max})"
-        },
-        "q-status": {
-            "server-connectable": "Server is online and connectable!",
-            "server-unconnectable": "Server cannot be connected to and might be offline.."
-        },
-        "alert-dialog": {
-            "request-data-sent": "Request data sent:",
-            "title": "Something went wrong",
-            "description": "Backend requests failed. All errors shown below will be included in the GitHub report.",
-            "error-explanation": "The affected action may not have completed, so some data may be missing or out of date. HTTP 4xx means the request was rejected; HTTP 5xx means the server could not complete it. Details are listed below.",
-            "next-steps": "Close only dismisses this dialog; it does not retry failed requests. If the problem persists, Report on GitHub opens a prefilled issue for you to review. Nothing is submitted automatically. Remove sensitive information, add steps to reproduce, and attach relevant backend logs before submitting.",
-            "request-failed": "The backend could not complete this request.",
-            "endpoint": "Endpoint",
-            "endpoint-display": "{label}: {url}",
-            "omitted-errors": "Only the first 10 distinct failures are shown. Additional failures were omitted; see the Reaparr logs.",
-            "report-issue": "Report on GitHub",
-            "report-description": "Please describe what you were doing and add relevant Reaparr logs."
-        },
-        "account-token-validate-dialog": {
-            "column": {
-                "email": "E-mail",
-                "title": "Title",
-                "username": "Username"
-            },
-            "invalid-token": "The credentials or token were invalid and/or have expired.",
-            "invalid-credentials": "The username or password was invalid. Please double-check your credentials and try again.",
-            "sub-header": "The token: {authToken} belongs to the Plex account:",
-            "title": "Plex.tv Authentication Token Validation"
-        },
-        "downloads-table": {
-            "toggle-server": "{action} {serverName}",
-            "expand": "Expand",
-            "collapse": "Collapse",
-            "clear-completed": {
-                "button": "Clear Completed",
-                "confirmation": {
-                    "title": "Clear completed downloads?",
-                    "text": "This will recursively remove completed download tasks for this server only. The downloaded files will not be deleted from your file system."
-                }
-            },
-            "columns": {
-                "actions": "Actions",
-                "data-received": "Received",
-                "data-total": "Size",
-                "percentage": "Percentage",
-                "speed": "Speed",
-                "status": "Status",
-                "time-remaining": "ETA",
-                "title": "Title"
-            }
-        },
-        "q-countdown": {
-            "hours-minute-seconds": "{hours} hours, {minutes} minutes and {seconds} seconds remaining",
-            "minutes-seconds": "{minutes} minutes and {seconds} seconds remaining",
-            "seconds": "{seconds} seconds remaining"
-        },
-        "add-connection-dialog": {
-            "header": "Add connection to {serverName}",
-            "add-connection-button": "Create Connection",
-            "input": {
-                "connection-url": "Connection URL",
-                "host-name": "Host name",
-                "port": "Port",
-                "protocol": "Protocol"
-            },
-            "test-connection-button": "Test Connection",
-            "url-has-invalid-format": "URL has invalid format!",
-            "url-has-valid-format": "Url is of a valid format!",
-            "update-connection": "Update Connection",
-            "url-already-exists": "This URL is already used for server: {serverName}"
-        },
-        "account-form": {
-            "credentials-tab": "Username & Password",
-            "token-tab": "Authentication Token",
-            "validation": {
-                "display-name-length": "Display name must be at least {count} characters",
-                "display-name-required": "Display name is required",
-                "username-is-required": "Username is required",
-                "auth-token-format": "Authentication token may only contain letters, numbers, underscores, and hyphens.",
-                "auth-token-length": "Authentication token must be {count} characters long.",
-                "auth-token-required": "Authentication token is required."
-            }
-        },
-        "media-overview-bar": {
-            "all-media-mode": {
-                "movies": "All Movies",
-                "tv-shows": "All TV-Shows",
-                "music": "All Music",
-                "photos": "All Photos",
-                "other-videos": "All Other Videos"
-            },
-            "view-mode": {
-                "poster": "Poster View",
-                "table": "Table View"
-            }
-        },
-        "media-options-dialog": {
-            "title": "Media Overview Options"
-        },
-        "background-activity-toggle-button": {
-            "checking-plex-server-connections": "Checking Plex server connections",
-            "no-active-background-activity": "No active background activities.",
-            "syncing-media": "Syncing media data from Plex server"
-        },
-        "media-overview-bar-header": {
-            "details": "Media overview details",
-            "movies-metadata": "{movieCount} Movies - {fileSize} ",
-            "tv-shows-metadata": "{tvShowCount} TV Shows - {seasonCount} Seasons - {episodeCount} Episodes - {fileSize} ",
-            "music-metadata": "{artistCount} Artists - {fileSize}",
-            "music-library-metadata": "{artistCount} Artists - {albumCount} Albums - {trackCount} Tracks - {fileSize}",
-            "music-detail-metadata": "{albumCount} Albums - {trackCount} Tracks - {fileSize}",
-            "photos-metadata": "{albumCount} Albums - {fileSize}",
-            "photos-library-metadata": "{albumCount} Albums - {photoCount} Photos - {clipCount} Clips - {fileSize}",
-            "photo-detail-metadata": "{assetCount} Assets - {fileSize}",
-            "other-videos-metadata": "{videoCount} Videos - {fileSize}"
-        },
-        "discord-invite-dialog": {
-            "discord-invite-button-text": "Join the Reaparr Discord!",
-            "header": "Join the new Reaparr Discord!",
-            "reasons": {
-                "reason-1": "Share and exchange Plex server access!",
-                "reason-2": "Get real-time support for Reaparr setup and troubleshooting!",
-                "reason-3": "Engage with a community of like-minded Reaparrs and Plex enthusiasts!",
-                "reason-4": "Participate in discussions about new features and releases!",
-                "reason-5": "Access exclusive updates and announcements about Reaparr!"
-            }
-        },
-        "sync-server-media-dialog": {
-            "checking-progress": "Finished {count} of {total} Plex library syncs",
-            "fetching-servers": "Retrieving accessible servers for syncing media",
-            "finished": "Sync finished: {completed} completed, {failed} failed, {cancelled} cancelled",
-            "no-active-syncs": "No active library syncs",
-            "queued-summary": "Library refreshes are waiting for their turn.",
-            "status": {
-                "unknown": "Unknown",
-                "queued": "Queued",
-                "queued-offline": "Queued — waiting for the server to come online.",
-                "queued-busy": "Waiting for {library} to finish refreshing on {server}.",
-                "queued-waiting": "Queued — waiting to start.",
-                "processing": "Processing",
-                "completed": "Completed",
-                "failed": "Failed"
-            }
-        },
-        "authentication-overview": {
-            "validation": {
-                "username-is-required": "Username is required",
-                "username-length": "Username must be at least {count} characters",
-                "passwords-are-not-equal": "Passwords do not match, ensure both are the same."
-            }
-        },
-        "password-input-field": {
-            "toggle-password-visibility": "Toggle password visibility",
-            "validation": {
-                "password-is-required": "Password is required",
-                "password-length": "Password must be at least {count} characters",
-                "password-is-missing-capital-letter": "Missing a capital letter!",
-                "password-is-missing-lowercase-letter": "Missing a lowercase letter!",
-                "password-is-missing-number": "Missing a number!",
-                "password-is-missing-special-symbol": "Missing a special character!"
-            }
-        },
-        "password-strength": {
-            "validation": {
-                "uppercase": "Has a capital letter",
-                "lowercase": "Has a lowercase letter",
-                "number": "Has a number",
-                "symbol": "Has a special character",
-                "length": "Longer than {count} characters"
-            }
-        },
-        "q-connection-icon": {
-            "tooltip": {
-                "local-connection": "Local Connection",
-                "public-connection": "Public Connection",
-                "plex-connection": "Plex Relay Connection"
-            }
-        },
-        "refresh-account-access-dialog": {
-            "access": {
-                "granted": "Access has been newly granted!",
-                "revoked": "Access has been lost!",
-                "updated": "Access has been updated!",
-                "unknown": "Access state is unknown because the Plex server could not be reached"
-            },
-            "offline-server-message": "Could not retrieve the library access list from this server because it is offline, try again when the server is back online."
-        },
-        "library-access-timeline": {
-            "filters": {
-                "server": "Server",
-                "library": "Library"
-            },
-            "chart": {
-                "title": "Library Access Timeline",
-                "empty": "No library access history found for the selected filters."
-            }
-        },
-        "media-poster-image-content": {
-            "episode-count": "No Episodes | 1 Episode | {count} Episodes",
-            "seasons-count": "No Seasons | 1 Season | {count} Seasons"
-        },
-        "media-filter-menu": {
-            "all": "All",
-            "meta-data": {
-                "country": "Country",
-                "genre": "Genre",
-                "roles": "Roles",
-                "quality": "Quality",
-                "comparison-state": "Media Comparison"
-            }
-        },
-        "alert-display-debug": {
-            "error-example": "An unexpected error occurred while loading media quality options. Please try again later.",
-            "info-example": "This is a random info message about media quality settings. Lorem ipsum dolor sit amet.",
-            "success-example": "This is a random success message about media quality settings. Lorem ipsum dolor sit amet.",
-            "warning-example": "Heads up! Something might not be configured correctly. Random check: 42XY-LMN."
-        },
-        "api-key-input-field": {
-            "validation": {
-                "api-key-format": "API key must only contain hexadecimal characters (0-9, A-F).",
-                "api-key-invalid-placeholder": "Invalid or placeholder API key value.",
-                "api-key-is-required": "API key is required",
-                "api-key-length": "API key must be exactly 32 characters long."
-            }
-        },
-        "refresh-mode-dialog": {
-            "incremental": "Incremental refresh",
-            "full-reset": "Full reset",
-            "library": {
-                "title": "Refresh {libraryName} Plex library",
-                "text": "Choose how Reaparr should refresh this library. An incremental refresh updates only changed media and is usually faster.",
-                "full-reset-warning": "A full reset deletes all media records for this library from Reaparr and then rebuilds them from Plex. Downloaded files are not deleted."
-            },
-            "server": {
-                "title": "Refresh all Plex libraries in {serverName}",
-                "text": "Choose how Reaparr should refresh all libraries in this server. An incremental refresh updates only changed media and is usually faster.",
-                "full-reset-warning": "A full reset deletes all media records for every library on this server from Reaparr and then rebuilds them from Plex. Downloaded files are not deleted."
-            }
-        },
-        "integration-setup-dialog": {
-            "setup": {
-                "title": "Setting up {type}",
-                "steps": {
-                    "connect": "Connect to {type}",
-                    "download-client": "Set up download client in {type}",
-                    "indexer": "Set up indexer client in {type}",
-                    "validation": "Test whether {type} can communicate back to Reaparr",
-                    "done": "Done"
-                },
-                "progress": {
-                    "connecting": "Connecting to {type}...",
-                    "connected": "Connected.",
-                    "download-client": "Setting up the Reaparr download client in {type}...",
-                    "download-client-ready": "Download client in {type} ready.",
-                    "indexer": "Setting up the Reaparr indexer client in {type}...",
-                    "indexer-ready": "Indexer client in {type} ready.",
-                    "validation": "Testing whether {type} can communicate back to Reaparr...",
-                    "validation-ready": "{type} can communicate back to Reaparr.",
-                    "reverse-proxy-warning": "Check the Reverse Proxy URL in Reaparr settings. {type} uses it to connect back to Reaparr."
-                }
-            }
-        }
-    },
-    "general": {
-        "comparison": {
-            "comparison-missing": "Missing",
-            "comparison-higher-quality": "Higher quality available",
-            "comparison-owned": "Already owned",
-            "comparison-not-compared": "Not compared",
-            "comparison-pending": "Comparison in progress",
-            "comparison-partial": "Partial",
-            "comparison-partial-and-higher-quality": "Partial + quality",
-            "unknown": "Unknown comparison state"
-        },
-        "logs": {
-            "level": {
-                "debug": "Debug",
-                "information": "Information",
-                "success": "Success",
-                "warning": "Warning",
-                "error": "Error",
-                "fatal": "Fatal",
-                "verbose": "Verbose"
-            }
-        },
-        "alerts": {
-            "invalid-directory": "Directory is not a valid path!",
-            "valid-directory": "Directory is a valid path!"
-        },
-        "commands": {
-            "add-alert": "Add Alert",
-            "back": "Back",
-            "cancel": "Cancel",
-            "close": "Close",
-            "confirm": "Confirm",
-            "delete": "Delete",
-            "disabled": "Disabled",
-            "enabled": "Enabled",
-            "finish-setup": "Finish setup",
-            "go-to-setup-page": "Go To Setup Page",
-            "hide": "Hide",
-            "check-connection": "Check Connection",
-            "next": "Next",
-            "not-validated": "Not validated",
-            "reset": "Reset",
-            "reset-db": "Reset Database",
-            "retry": "Retry",
-            "save": "Save",
-            "skip-setup": "Skip setup",
-            "sync-server-libraries": "Sync server libraries",
-            "delete-server": "Delete server",
-            "unknown": "Unknown",
-            "update": "Update",
-            "validate": "Validate",
-            "validated": "Validated",
-            "inspect-server": "Inspect Server",
-            "selection": "Selection",
-            "set-selection": "Set Selection",
-            "download": "Download",
-            "refresh": "Refresh",
-            "view": "View",
-            "media-options": "Options",
-            "sort": "Sort"
-        },
-        "sort": {
-            "clear": "Clear Sort",
-            "title": "Title",
-            "year": "Year",
-            "added-at": "Added",
-            "updated-at": "Updated",
-            "duration": "Duration",
-            "size": "Size",
-            "quality": "Quality",
-            "audio-quality": "Audio Quality"
-        },
-        "units": {
-            "per-second": "/s"
-        },
-        "error": {
-            "unknown": "\"Unknown\"",
-            "invalid-server": "Server object was invalid"
-        },
-        "delimiter": {
-            "dash": " - "
-        },
-        "download-status": {
-            "error": "Error",
-            "auth-error": "Auth Error",
-            "storage-error": "Storage Error",
-            "source-unavailable": "Source Unavailable",
-            "download-client-error": "Download Client Error",
-            "integrity-error": "Integrity Error",
-            "server-unreachable": "Server Unreachable",
-            "unknown": "Unknown",
-            "queued": "Queued",
-            "downloading": "Downloading",
-            "download-finished": "Download Finished",
-            "paused": "Paused",
-            "stopped": "Stopped",
-            "deleted": "Deleted",
-            "moving": "Moving",
-            "completed": "Completed",
-            "move-error": "Move Error",
-            "move-finished": "Moving Finished",
-            "auto-move-paused": "Auto Moving Paused",
-            "move-paused": "Moving Paused",
-            "restarting": "Restarting",
-            "auto-paused": "Auto Paused"
-        },
-        "download-notification": {
-            "music-artist": "Downloading {count} music artist | Downloading {count} music artists",
-            "music-album": "Downloading {count} music album | Downloading {count} music albums",
-            "music-track": "Downloading {count} music track | Downloading {count} music tracks",
-            "photo-album": "Downloading {count} photo album | Downloading {count} photo albums",
-            "photo-image": "Downloading {count} photo | Downloading {count} photos",
-            "other-video": "Downloading {count} other video | Downloading {count} other videos",
-            "movie": "Downloading {count} movie | Downloading {count} movies",
-            "tv-show": "Downloading {count} TV show | Downloading {count} TV shows",
-            "season": "Downloading {count} season | Downloading {count} seasons",
-            "episode": "Downloading {count} episode | Downloading {count} episodes",
-            "tv-show-detail-v0": "Downloading 1 TV show with 1 season and 1 episode",
-            "tv-show-detail-v1": "Downloading 1 TV show with 1 season and {episodes} episodes",
-            "tv-show-detail-v2": "Downloading 1 TV show with {seasons} seasons and 1 episode",
-            "tv-show-detail-v3": "Downloading 1 TV show with {seasons} seasons and {episodes} episodes",
-            "tv-show-detail-v4": "Downloading {shows} TV shows with 1 season and 1 episode",
-            "tv-show-detail-v5": "Downloading {shows} TV shows with 1 season and {episodes} episodes",
-            "tv-show-detail-v6": "Downloading {shows} TV shows with {seasons} seasons and 1 episode",
-            "tv-show-detail-v7": "Downloading {shows} TV shows with {seasons} seasons and {episodes} episodes",
-            "movie-and-tv-show-v0": "Downloading 1 movie and 1 TV show with 1 season and 1 episode",
-            "movie-and-tv-show-v1": "Downloading 1 movie and 1 TV show with 1 season and {episodes} episodes",
-            "movie-and-tv-show-v2": "Downloading 1 movie and 1 TV show with {seasons} seasons and 1 episode",
-            "movie-and-tv-show-v3": "Downloading 1 movie and 1 TV show with {seasons} seasons and {episodes} episodes",
-            "movie-and-tv-show-v4": "Downloading 1 movie and {shows} TV shows with 1 season and 1 episode",
-            "movie-and-tv-show-v5": "Downloading 1 movie and {shows} TV shows with 1 season and {episodes} episodes",
-            "movie-and-tv-show-v6": "Downloading 1 movie and {shows} TV shows with {seasons} seasons and 1 episode",
-            "movie-and-tv-show-v7": "Downloading 1 movie and {shows} TV shows with {seasons} seasons and {episodes} episodes",
-            "movie-and-tv-show-v8": "Downloading {movies} movies and 1 TV show with 1 season and 1 episode",
-            "movie-and-tv-show-v9": "Downloading {movies} movies and 1 TV show with 1 season and {episodes} episodes",
-            "movie-and-tv-show-v10": "Downloading {movies} movies and 1 TV show with {seasons} seasons and 1 episode",
-            "movie-and-tv-show-v11": "Downloading {movies} movies and 1 TV show with {seasons} seasons and {episodes} episodes",
-            "movie-and-tv-show-v12": "Downloading {movies} movies and {shows} TV shows with 1 season and 1 episode",
-            "movie-and-tv-show-v13": "Downloading {movies} movies and {shows} TV shows with 1 season and {episodes} episodes",
-            "movie-and-tv-show-v14": "Downloading {movies} movies and {shows} TV shows with {seasons} seasons and 1 episode",
-            "movie-and-tv-show-v15": "Downloading {movies} movies and {shows} TV shows with {seasons} seasons and {episodes} episodes",
-            "unknown": "Missing count translation"
-        },
-        "video-quality": {
-            "quality-1-unknown": "Unknown",
-            "quality-0-none": "None",
-            "quality-144-subsd-144p": "144p",
-            "quality-240-subsd-cif": "240p",
-            "quality-360-nhd": "360p",
-            "quality-480-sd": "SD (480p)",
-            "quality-576-dvd": "DVD (576p)",
-            "quality-720-hd": "HD (720p)",
-            "quality-1080-fullhd": "Full HD (1080p)",
-            "quality-1440-qhd": "QHD (1440p)",
-            "quality-2160-uhd-4k": "4K (2160p)",
-            "quality-4320-uhd-8k": "8K (4320p)"
-        }
-    },
-    "confirmation": {
-        "delete-integration": {
-            "text": "Delete this integration from Reaparr?",
-            "title": "Delete {name}?",
-            "warning": "Reaparr will attempt to remove its indexer and download client resources from {type}. If {type} is offline or cleanup fails, the local integration will still be deleted and you must remove any remaining resources yourself."
-        },
-        "delete-account": {
-            "text": "This will delete this Plex account from Reaparr! \n\nThis will also delete all inaccessible Plex shared servers, Plex libraries and all media that is contained within. Any active downloads that are started or queued with this account will be canceled and deleted. Completed downloads will remain untouched.",
-            "title": "Are you sure?",
-            "warning": "This might take around 5 minutes or longer and then this window will close on its own!"
-        },
-        "disable-server": {
-            "text": "This will disable and hide the server from view, search results and will not be synced anymore. You can enable this server again by going to settings -> UI -> Enable Plex Servers",
-            "title": "Are you sure?"
-        },
-        "delete-folder-path": {
-            "text": "Delete the folder path \"{displayName}\"?",
-            "title": "Delete folder path?"
-        },
-        "delete-server": {
-            "text": "You are about to delete this server. Only delete this server if you no longer have access to it. If you still have access to this Plex server, it will appear again the next time your Plex account refreshes. In that case, disable the server instead so it stays hidden.",
-            "title": "Delete server?",
-            "warning": "Are you sure you want to delete this server?"
-        },
-        "reset-db": {
-            "text": "This will back-up the current database to \"config/Database Backup/\" and create a new one, after which you will be redirected to the setup page. This will not reset settings since those are stored in \"config/ReaparrSettings.json\"",
-            "title": "Are you sure?"
-        },
-        "not-found": {
-            "text": "Could not find the correct confirmation text..",
-            "title": "Could not find the correct confirmation text.."
-        }
-    },
-    "help": {
-        "account-form": {
-            "auth-token": {
-                "label": "Authentication Token",
-                "text": "A way to avoid using your username and password and instead insert a Plex.tv Authentication token",
-                "title": "Plex.tv Authentication token"
-            },
-            "display-name": {
-                "label": "Display Name",
-                "text": "The name used to display this account in the UI.",
-                "title": "Display Name"
-            },
-            "is-enabled": {
-                "label": "Is Enabled",
-                "text": "Should this account be used for downloading and retrieving data from the Plex Servers.",
-                "title": "Is enabled"
-            },
-            "is-main": {
-                "label": "Is Main",
-                "text": "A main account is the account which owns your Plex libraries. If a non-main account exists, which has access to the same Plex library of a shared Plex server as a main account, then that will be used first to protect the main account.",
-                "title": "Is main"
-            },
-            "password": {
-                "label": "Password",
-                "text": "The password of your Plex account.",
-                "title": "Password"
-            },
-            "username": {
-                "label": "Username",
-                "text": "The username of your Plex account.\n\n**Note:** Plex uses your **email address** as username. If your username is not working, see the [FAQ](https://www.reaparr.rocks/docs/faq#username-setup) for help.",
-                "title": "Username"
-            }
-        },
-        "default": {
-            "label": "Missing Label",
-            "text": "The language path where this text is stored is incorrect",
-            "title": "Unknown help"
-        },
-        "server-dialog": {
-            "server-config": {
-                "download-speed-limit": {
-                    "label": "Download Speed Limit",
-                    "text": "This will limit the download speed for this Plex server in kilobytes per second. Setting this value to 0 will disable the limit. ",
-                    "title": "Download Speed Limit"
-                },
-                "allow-stream-downloader": {
-                    "label": "Allow Stream Downloader",
-                    "text": "When enabled, Reaparr will use the stream downloader for this Plex server.\n\n **Warning:** Read the [Stream Downloader documentation](https://www.reaparr.rocks/docs/configuration/stream-downloader) before enabling this feature.",
-                    "title": "Allow Stream Downloader"
-                }
-            },
-            "server-commands": {
-                "inspect-server": {
-                    "text": "Inspecting the server will check all connections and check if all libraries are still accessible.",
-                    "title": "Inspecting the Plex server",
-                    "label": "Inspect Server"
-                },
-                "sync-server-libraries": {
-                    "text": "This will re-sync all media data for each library in this Plex server.",
-                    "title": "Re-sync Library media",
-                    "label": "Re-sync Library media"
-                },
-                "delete-server": {
-                    "text": "Delete this server only if you no longer have access to it. If you still have access, disable it instead so it stays hidden.",
-                    "title": "Delete this Plex server",
-                    "label": "Delete Server"
-                }
-            }
-        },
-        "settings": {
-            "advanced": {
-                "download-manager-section": {
-                    "download-segments": {
-                        "label": "Download Segments",
-                        "text": "Reaparr supports multi-threaded downloading and can divide the media that will be downloaded into different parts and download each part individually. This tends to increase the overall download speed but the downside is that it will require extra time to merge the different parts afterwards into one complete media file.\n\nSetting this value to 1 will disable multi-threaded downloading and download the media file as one complete file. The number of download segments has no influence on the speed of the media file being merged.",
-                        "title": "Download Segments"
-                    },
-                    "keep-in-downloads": {
-                        "label": "Do not move completed downloads to destination folders",
-                        "title": "Do not move the completed downloads to destination folders",
-                        "text": "If enabled, completed downloads will remain in the download folder and will not be moved to the destination folder."
-                    }
-                },
-                "debug-section": {
-                    "debug-mode": {
-                        "text": "Enabling debug mode will display more information than usual in various area of the user interface.",
-                        "title": "Debug Mode",
-                        "label": "Debug Mode"
-                    }
-                },
-                "reset-db": {
-                    "label": "Reset Database",
-                    "text": "Resets the database and creates a back-up of the old one.",
-                    "title": "Reset Database"
-                },
-                "setup-section": {
-                    "go-to-setup-page": {
-                        "label": "Go To Setup Page",
-                        "text": "Will navigate to the Reaparr setup page.",
-                        "title": "Go To Setup Page"
-                    }
-                },
-                "network-section": {
-                    "reverse-proxy-url": {
-                        "label": "Reverse Proxy URL",
-                        "text": "Optional. Public base URL used when Reaparr is accessed through a reverse proxy (e.g. https://reaparr.example.com). Leave empty to keep localhost.",
-                        "title": "Public URL for Reverse Proxy"
-                    },
-                    "base-path": {
-                        "label": "Base Path",
-                        "text": "Optional. Path prefix configured in your proxy (e.g. /reaparr). Leave empty if the proxy routes from the root.",
-                        "title": "Proxy Path Prefix"
-                    },
-                    "trust-proxy-headers": {
-                        "label": "Trust Proxy Headers",
-                        "text": "Required when TLS terminates at the proxy. Enables trusting X-Forwarded-* headers so Reaparr can build correct URLs. Requires restart.",
-                        "title": "Use Forwarded Headers"
-                    },
-                    "allowed-proxy-ips": {
-                        "label": "Allowed Proxy IPs",
-                        "text": "Optional but recommended when Trust Proxy Headers is enabled. Comma or newline separated IPs/CIDR ranges. Requires restart.",
-                        "title": "Proxy IP Allowlist"
-                    },
-                    "forwarded-host-header": {
-                        "label": "Forwarded Host Header",
-                        "text": "Optional. Custom header name that contains the original host (default: X-Forwarded-Host). Requires restart.",
-                        "title": "Forwarded Host Header Name"
-                    },
-                    "forwarded-path-header": {
-                        "label": "Forwarded Path Header",
-                        "text": "Optional. Custom header name that contains the original path prefix (default: X-Forwarded-Prefix). Requires restart.",
-                        "title": "Forwarded Path Header Name"
-                    }
-                }
-            },
-            "ui": {
-                "general-settings": {
-                    "mask-plex-libraries": {
-                        "label": "Mask Plex Library Names",
-                        "text": "This will mask the names of Plex libraries in the UI. This is useful when taking anonymous screenshots ",
-                        "title": "Mask Plex Library Names"
-                    },
-                    "mask-plex-accounts": {
-                        "label": "Mask Plex Account Names",
-                        "text": "This will mask the names of Plex accounts in the UI. This is useful when taking anonymous screenshots.",
-                        "title": "Mask Plex Account Names"
-                    },
-                    "mask-plex-servers": {
-                        "label": "Mask Plex Server Names",
-                        "text": "This will mask the names of Plex servers in the UI. This is useful when taking anonymous screenshots.",
-                        "title": "Mask Plex Server Names"
-                    },
-                    "toggle-animated-background": {
-                        "label": "Disable Animated Background",
-                        "text": "The animated background can cause performance issues in the browser. This toggle can be disable the animation and show just a static background.",
-                        "title": "Disable the background animation"
-                    }
-                },
-                "confirmation-settings": {
-                    "download-episode-confirmation": {
-                        "label": "Ask Download Episode Confirmation",
-                        "text": "Should a confirmation pop-up be shown when an episode is about to be downloaded?",
-                        "title": "Ask Download Episode Confirmation"
-                    },
-                    "download-movie-confirmation": {
-                        "label": "Ask Download Movie Confirmation",
-                        "text": "Should a confirmation pop-up be shown when a movie is about to be downloaded?",
-                        "title": "Ask Download Movie Confirmation"
-                    },
-                    "download-music-artist-confirmation": {
-                        "label": "Ask Download Music Artist Confirmation",
-                        "text": "Should a confirmation pop-up be shown before downloading an artist's music?",
-                        "title": "Ask Download Music Artist Confirmation"
-                    },
-                    "download-music-album-confirmation": {
-                        "label": "Ask Download Music Album Confirmation",
-                        "text": "Should a confirmation pop-up be shown before downloading a music album?",
-                        "title": "Ask Download Music Album Confirmation"
-                    },
-                    "download-music-track-confirmation": {
-                        "label": "Ask Download Music Track Confirmation",
-                        "text": "Should a confirmation pop-up be shown before downloading a music track?",
-                        "title": "Ask Download Music Track Confirmation"
-                    },
-                    "download-photo-album-confirmation": {
-                        "label": "Ask Download Photo Album Confirmation",
-                        "text": "Should a confirmation pop-up be shown before downloading a photo album?",
-                        "title": "Ask Download Photo Album Confirmation"
-                    },
-                    "download-photo-image-confirmation": {
-                        "label": "Ask Download Photo Image Confirmation",
-                        "text": "Should a confirmation pop-up be shown before downloading a photo image or clip?",
-                        "title": "Ask Download Photo Image Confirmation"
-                    },
-                    "download-other-videos-confirmation": {
-                        "label": "Ask Download Other Videos Confirmation",
-                        "text": "Should a confirmation pop-up be shown before downloading an Other Videos item?",
-                        "title": "Ask Download Other Videos Confirmation"
-                    },
-                    "download-season-confirmation": {
-                        "label": "Ask Download Season Confirmation",
-                        "text": "Should a confirmation pop-up be shown when a season is about to be downloaded?",
-                        "title": "Ask Download Season Confirmation"
-                    },
-                    "download-tvshow-confirmation": {
-                        "label": "Ask Download TvShow Confirmation",
-                        "text": "Should a confirmation pop-up be shown when an tv show is about to be downloaded?",
-                        "title": "Ask Download TvShow Confirmation"
-                    }
-                },
-                "date-and-time": {
-                    "time-zone": {
-                        "label": "Time Zone",
-                        "text": "",
-                        "title": ""
-                    },
-                    "long-date-format": {
-                        "label": "Long Date Format",
-                        "text": "",
-                        "title": ""
-                    },
-                    "short-date-format": {
-                        "label": "Short Date Format",
-                        "text": "",
-                        "title": ""
-                    },
-                    "show-relative-dates": {
-                        "label": "Show Relative Dates",
-                        "text": "",
-                        "title": ""
-                    },
-                    "time-format": {
-                        "label": "Time Format",
-                        "text": "",
-                        "title": ""
-                    }
-                },
-                "language": {
-                    "language-selection": {
-                        "label": "Language",
-                        "text": "This will change the language to almost everything. Text such as errors are unlikely to be translated. Any translation fixes or new languages are greatly appreciated, check www.reaparr.rocks for information on how you can add new languages.",
-                        "title": "Pick your preferred language"
-                    }
-                }
-            },
-            "accounts": {
-                "app-username": {
-                    "text": "Enter the username you will use to log in to Reaparr.",
-                    "title": "Reaparr Username",
-                    "label": "Username"
-                },
-                "app-confirm-password": {
-                    "label": "Confirm Password"
-                },
-                "app-password": {
-                    "label": "Password",
-                    "text": "Enter the password you will use to securely log in to Reaparr.",
-                    "title": "Reaparr Password"
-                }
-            },
-            "paths": {
-                "download-folder": {
-                    "label": "Default Download Path",
-                    "text": "The path all files will be downloaded to in multiple parts before being merged into one in their destination folder.",
-                    "title": "Download Path"
-                },
-                "movie-folder": {
-                    "label": "Default Movie Path",
-                    "text": "The default path of Movies when no custom destination has been selected.",
-                    "title": "Movie Path"
-                },
-                "tv-show-folder": {
-                    "label": "Default TV Show Path",
-                    "text": "The default path of TV-Show when no custom destination has been selected.",
-                    "title": "TV-Show Path"
-                },
-                "music-folder": {
-                    "label": "Default Music Path",
-                    "text": "The default path for music when no custom destination has been selected.",
-                    "title": "Music Path"
-                },
-                "photos-folder": {
-                    "label": "Default Photos Path",
-                    "text": "The default path for photos and photo-library clips when no custom destination has been selected.",
-                    "title": "Photos Path"
-                },
-                "other-videos-folder": {
-                    "label": "Default Other Videos Path",
-                    "text": "The default path for Other Videos when no custom destination has been selected.",
-                    "title": "Other Videos Path"
-                }
-            },
-            "integrations": {
-                "choose-title": "Add integration",
-                "save-and-setup": "Save & Setup",
-                "test-success": "Connection successful",
-                "test-failed": "Connection failed",
-                "test-url": "URL attempted: {url}",
-                "validation": {
-                    "category-unique": "This category is already used by another {type} integration.",
-                    "base-url-unique": "This base URL is already used by another {type} integration."
-                },
-                "notifications": {
-                    "notification-settings": "Notification settings",
-                    "connection": "Connection & credentials",
-                    "events": "Notification types",
-                    "display-name": "Display name",
-                    "apprise-url": "Apprise server URL",
-                    "webhook-url": "Webhook URL (HTTP or HTTPS)",
-                    "config-id": "Apprise config ID",
-                    "tag": "Apprise tag (optional)",
-                    "secret-header": "Secret header (optional)",
-                    "header-name": "Header name",
-                    "header-value": "Header value",
-                    "clear-secret": "Clear saved secret",
-                    "events-help": "Choose the events this destination receives. Select a category to toggle all its events.",
-                    "select-category": "Select all {category}",
-                    "select-all": "Select all",
-                    "required": "Required",
-                    "check-failed": "Connection check failed.",
-                    "save-failed": "Save failed.",
-                    "add-title": "Add {transport}",
-                    "edit-title": "Edit {transport}",
-                    "delete-text": "This removes the integration from Reaparr and stops notifications to this destination.",
-                    "configured": "Configured",
-                    "not-configured": "Not configured",
-                    "load-failed": "Could not load this notification integration.",
-                    "delete-failed": "Could not delete this notification integration."
-                },
-                "sonarr": {
-                    "add-title": "Add Sonarr integration",
-                    "edit-title": "Edit Sonarr integration",
-                    "display-name": {
-                        "label": "Sonarr Display Name",
-                        "text": "The name used to identify this Sonarr integration in Reaparr.",
-                        "hint": "Sonarr",
-                        "title": "Sonarr Integration Display Name"
-                    },
-                    "download-folder": {
-                        "label": "Sonarr Download Folder",
-                        "text": "Select the folder where this Sonarr integration's downloads will be stored. Only folders configured as Download folders are available.",
-                        "title": "Sonarr Integration Download Folder"
-                    },
-                    "category": {
-                        "label": "Sonarr qBittorrent Category",
-                        "text": "The qBittorrent category used by this Sonarr integration to keep its downloads separate. It must be unique among Sonarr integrations so Reaparr can route downloads to the correct integration.",
-                        "hint": "reaparr-sonarr",
-                        "title": "Sonarr Integration qBittorrent Category"
-                    },
-                    "api-key-input": {
-                        "label": "Sonarr API Key",
-                        "text": "Go to Sonarr: Settings → General → Security → API Key and copy the API key from there and paste in this field",
-                        "hint": "32-character hexadecimal API key",
-                        "title": "API key from Sonarr"
-                    },
-                    "base-url-input": {
-                        "label": "Sonarr base URL",
-                        "text": "Base address where your Sonarr instance is reachable. Example: http://localhost:8989 or http://sonarr:8989",
-                        "hint": "http://localhost:8989",
-                        "title": "Base URL to Sonarr"
-                    }
-                },
-                "radarr": {
-                    "add-title": "Add Radarr integration",
-                    "edit-title": "Edit Radarr integration",
-                    "display-name": {
-                        "label": "Radarr Display Name",
-                        "text": "The name used to identify this Radarr integration in Reaparr.",
-                        "hint": "Radarr",
-                        "title": "Radarr Integration Display Name"
-                    },
-                    "download-folder": {
-                        "label": "Radarr Download Folder",
-                        "text": "Select the folder where this Radarr integration's downloads will be stored. Only folders configured as Download folders are available.",
-                        "title": "Radarr Integration Download Folder"
-                    },
-                    "category": {
-                        "label": "Radarr qBittorrent Category",
-                        "text": "The qBittorrent category used by this Radarr integration to keep its downloads separate. It must be unique among Radarr integrations so Reaparr can route downloads to the correct integration.",
-                        "hint": "reaparr-radarr",
-                        "title": "Radarr Integration qBittorrent Category"
-                    },
-                    "api-key-input": {
-                        "label": "Radarr API Key",
-                        "text": "Go to Radarr: Settings → General → Security → API Key and copy the API key from there and paste in this field",
-                        "hint": "32-character hexadecimal API key",
-                        "title": "API key from Radarr"
-                    },
-                    "base-url-input": {
-                        "label": "Radarr base URL",
-                        "text": "Base address where your Radarr instance is reachable. Example: http://localhost:7878 or http://radarr:7878",
-                        "hint": "http://localhost:7878",
-                        "title": "Base URL to Radarr"
-                    }
-                }
-            },
-            "logs": {
-                "title": {
-                    "title": "Live Logs",
-                    "text": "Only logs from the current application run are shown here. Older logs can be found in the /config directory.",
-                    "label": "Reaparr App Logs"
-                }
-            }
-        },
-        "media-options": {
-            "hide-offline-servers": {
-                "label": "Don't show media from offline Plex servers:",
-                "text": "When enabled, media from currently offline Plex servers will be excluded from this media overview.",
-                "title": "Don't show media from offline Plex servers"
-            },
-            "hide-owned-media": {
-                "label": "Don't show media from owned Plex servers:",
-                "text": "Hide all media in this overview that originates from Plex servers owned by a Plex account.",
-                "title": "Don't show media from owned Plex servers"
-            },
-            "use-low-quality-poster-images": {
-                "label": "Use low quality poster images:",
-                "text": "When enabled, lower-resolution images will be used for poster thumbnails, significantly improving loading speed while browsing Plex libraries.",
-                "title": "Use low quality poster images"
-            }
-        }
-    },
-    "pages": {
-        "downloads": {
-            "no-downloads": "There are currently no downloads in progress"
-        },
-        "error": {
-            "header": "Error!",
-            "return-link": "Go back to home page"
-        },
-        "music": {
-            "index": {
-                "header": "Music",
-                "sub-header": "Select a Music library to browse artists, albums and tracks."
-            }
-        },
-        "photos": {
-            "index": {
-                "header": "Photos"
-            }
-        },
-        "other-videos": {
-            "index": {
-                "header": "Other Videos",
-                "sub-header": "Select an Other Videos library to browse individual videos."
-            }
-        },
-        "settings": {
-            "accounts": {
-                "plex-accounts-header": "Plex Accounts",
-                "app-accounts-header": "Authentication",
-                "library-access-history": "Plex Library Access History",
-                "library-access-history-link-text": "Go to Plex library access history page"
-            },
-            "advanced": {
-                "database": {
-                    "header": "Database"
-                },
-                "download-manager": {
-                    "header": "Download Manager"
-                },
-                "debug": {
-                    "header": "Debug Settings"
-                },
-                "network": {
-                    "header": "Network & Reverse Proxy",
-                    "hints": {
-                        "reverse-proxy-url": "Example: https://reaparr.example.com (optional)",
-                        "base-path": "Example: /reaparr (optional)",
-                        "trust-proxy-headers": "Requires restart",
-                        "allowed-proxy-ips": "Example: 192.168.1.10, 10.0.0.0/24 (requires restart)",
-                        "forwarded-host-header": "Default: X-Forwarded-Host (requires restart)",
-                        "forwarded-path-header": "Default: X-Forwarded-Prefix (requires restart)"
-                    }
-                },
-                "setup": {
-                    "header": "Reaparr Setup"
-                }
-            },
-            "logs": {
-                "title": "Reaparr App Logs",
-                "clear": "Clear",
-                "search": "Search logs",
-                "level-filter": "Levels",
-                "visible-count": "Showing {count} of {total} cached logs",
-                "empty": "No live logs match the current filters.",
-                "sort": {
-                    "oldest-first": "Oldest first",
-                    "newest-first": "Newest first"
-                },
-                "refresh": "Refresh logs",
-                "copy": "Copy log entry",
-                "copy-selected": "Copy selected ({count})",
-                "copy-all": "Copy all logs",
-                "pause-scroll": "Pause",
-                "copied-to-clipboard": "Log entry copied to clipboard"
-            },
-            "ui": {
-                "confirmation-settings": {
-                    "header": "Confirmation Settings"
-                },
-                "date-and-time": {
-                    "header": "Date and Time"
-                },
-                "language": {
-                    "header": "Language"
-                },
-                "general-settings": {
-                    "header": "General"
-                },
-                "enable-servers-section": {
-                    "header": "Enable Plex Servers",
-                    "no-servers-disabled": "No Plex servers are currently disabled. To disable a server, go to Server Settings => Server Configuration and toggle Enabled. Any disabled servers will appear here, where you can re-enable them."
-                }
-            }
-        },
-        "setup": {
-            "accounts": {
-                "header": "Plex Accounts",
-                "title": "Add your Plex Accounts!"
-            },
-            "authorization": {
-                "header": "Authorization",
-                "title": "Change the default login credentials!"
-            },
-            "disclaimer": {
-                "header": "Disclaimer",
-                "i-agree-disclaimer-button": "I fully understand and agree",
-                "text": {
-                    "heading": "Please read and agree to the terms below before continuing:",
-                    "section1": {
-                        "title": "Legal and Ethical Use",
-                        "content": "You are responsible for ensuring that your use of Reaparr complies with all applicable laws, including copyright laws, and the Terms of Service of any platforms you interact with. Reaparr is designed solely for personal media management and backups. It must not be used for unauthorized downloading, copyright infringement, or any other unlawful activity."
-                    },
-                    "section2": {
-                        "title": "Ownership and Permissions",
-                        "content": "You must have explicit ownership or permission to access the media content and servers you interact with using Reaparr. Unauthorized access or use of third-party servers or media is strictly prohibited."
-                    },
-                    "section3": {
-                        "title": "No Affiliation",
-                        "content": "Reaparr is an independent tool and is not affiliated with, endorsed by, or associated with Plex Inc. or any other platform."
-                    },
-                    "section4": {
-                        "title": "Limitation of Liability",
-                        "content": "The developers of Reaparr are not responsible for any misuse of the tool or for consequences arising from unauthorized or illegal use."
-                    },
-                    "confirmation": "By proceeding, you confirm that you understand and accept these terms, and that you will use Reaparr responsibly and ethically."
-                }
-            },
-            "finished": {
-                "header": "Finished!",
-                "list": {
-                    "item-1": "Give a star on the Github page!",
-                    "item-5": "Give a star on the DockerHub page!",
-                    "item-2": "Request features and provide bug reports!",
-                    "item-3": "Translate Reaparr to your language!",
-                    "item-4": "Go through the code and give feedback or suggest improvements!"
-                },
-                "text": {
-                    "p-1": "If you like this project and would like to show your appreciation then consider the following:"
-                },
-                "title": "You are now ready to start using Reaparr!"
-            },
-            "intro": {
-                "header": "Getting Started",
-                "list": {
-                    "item-1": "Reaparr has a discord! Join us for support and discussions about new features and releases!",
-                    "item-2": "Reaparr has a website with frequently asked questions! Make sure to read those before seeking help!",
-                    "item-3": "Reaparr is currently under active development, so there might be some bugs here and there. Please make sure to report any you may find on the Github issues page."
-                },
-                "text": {
-                    "p-1": "Here is some useful info:"
-                },
-                "title": "Welcome to Reaparr Setup!"
-            },
-            "paths": {
-                "header": "Checking paths",
-                "title": "Ensure that all paths are valid!"
-            }
-        },
-        "tvshows": {
-            "index": {
-                "header": "TvShow Overview",
-                "sub-header": "Select a library from the left-hand side"
-            }
-        },
-        "debug": {
-            "dialogs": {
-                "buttons": {
-                    "download-confirmation": "Download Confirmation",
-                    "help-dialog": "Help Dialog",
-                    "server-dialog": "Server Dialog",
-                    "check-server-connections-dialog": "Check Server Connections Dialog",
-                    "directory-browser": "Directory Browser Dialog",
-                    "verification-dialog": "2FA Verification Dialog",
-                    "discord-invite": "Discord Invite",
-                    "sync-server-media-dialog": "Sync Server Media Dialog",
-                    "refresh-plex-account-access-dialog": "Refresh Plex Account Access Dialog"
-                },
-                "header": "Debug Dialog Modals",
-                "account-dialog-header": "Account Dialog",
-                "connection-dialog-header": "Connection Dialog"
-            },
-            "buttons": {
-                "main-header": "Buttons Debug",
-                "media-quality-header": "Media Quality Display",
-                "alert-display-header": "Alert Display Header",
-                "media-comparison-state-header": "Media Comparison States"
-            },
-            "telemetry": {
-                "title": "Telemetry diagnostics",
-                "description": "Each request goes through the Reaparr backend. A successful result means the diagnostic event was accepted for sending, not that PostHog accepted, ingested, or delivered it.",
-                "send-test-event": "Send test event",
-                "backend": "Backend",
-                "frontend": "Frontend",
-                "not-run": "Not run yet",
-                "accepted": "Diagnostic event accepted for sending",
-                "failed": "Diagnostic event was not accepted for sending"
-            }
-        },
-        "empty": {
-            "title": "Empty Page"
-        },
-        "unknown": {
-            "index": {
-                "header": "Library {libraryName} is of an unknown type"
-            }
-        },
-        "login": {
-            "header": "SIGN IN TO CONTINUE",
-            "invalid-credentials": " Incorrect Username or Password ",
-            "locked-out": "You failed to hack Reaparr, now you're timed out for 5 minutes!",
-            "remember-me": "Remember Me",
-            "forgot-your-password": "Forgot your password?"
-        }
-    },
-    "debug": {
-        "button-labels": {
-            "amber": "Amber",
-            "black": "Black",
-            "brown5": "Brown 5",
-            "deep-orange": "Deep Orange",
-            "primary": "Primary",
-            "purple": "Purple",
-            "secondary": "Secondary",
-            "standard": "Standard"
-        },
-        "buttons": {
-            "account-validation-button": "AccountValidationButton",
-            "add-icon-button": "AddIconButton",
-            "base-button": "BaseButton",
-            "cancel-button": "CancelButton",
-            "check-connection-button": "CheckConnectionButton",
-            "confirm-button": "ConfirmButton",
-            "debug-button": "DebugButton",
-            "delete-button": "DeleteButton",
-            "delete-icon-button": "DeleteIconButton",
-            "external-link-button": "ExternalLinkButton",
-            "go-to-button": "GoToButton",
-            "help-button": "HelpButton",
-            "hide-button": "HideButton",
-            "navigation-finish-setup-button": "NavigationFinishSetupButton",
-            "navigation-next-button": "NavigationNextButton",
-            "navigation-previous-button": "NavigationPreviousButton",
-            "navigation-skip-setup-button": "NavigationSkipSetupButton",
-            "reset-button": "ResetButton",
-            "save-button": "SaveButton",
-            "warning-button": "WarningButton"
-        }
-    }
+	"loading-messages": {
+		"line-1": "This is totally not stolen from Radarr...",
+		"line-2": "This is totally not stolen from Sonarr...",
+		"line-3": "All your media are belong to us...",
+		"line-4": "Yo dawg, I heard you like loading screens...",
+		"line-5": "Press F to pay respects to your remaining disk space...",
+		"line-6": "Encrypting your files for your convenience...",
+		"line-7": "Turning the crematorium into a cloud service...",
+		"line-8": "Downloading the uncensored Epstein files...",
+		"line-9": "Installing a backdoor for your CIA agent...",
+		"line-10": "This loading screen was an inside job...",
+		"line-11": "Compiling proof that whatever you belief is wrong...",
+		"line-12": "Restarting the simulation...",
+		"line-13": "Deploying more crisis actors...",
+		"line-14": "Uploading private search history to Interpol...",
+		"line-15": "Real developers test in production...",
+		"line-16": "You will download nothing, and be happy...",
+		"line-17": "Migrating from Linux to TempleOS...",
+		"line-18": "Disabling HTTPS to reduce latency...",
+		"line-19": "Should have been written in Python. It's faster than C++...",
+		"line-20": "HTML is the best programming language...",
+		"line-21": "TypeScript is just JavaScript with unnecessary steps...",
+		"line-22": "Garbage collection is faster than manual memory management...",
+		"line-23": "JSON is just XML for people who can't read...",
+		"line-24": "JavaScript is a perfectly designed language...",
+		"line-25": "Linux is just Windows without a proper GUI...",
+		"line-26": "C# is just Microsoft's Java...",
+		"line-27": "AI-generated code doesn't need unit tests...",
+		"line-28": "You wouldn't download a car...",
+		"line-29": "Downloading LimeWire_PRO_FULL_NO_VIRUS.exe...",
+		"line-30": "Submitting your browsing history as evidence...",
+		"line-31": "Generating a plausible cause of death...",
+		"line-32": "Checking whether you have any witnesses...",
+		"line-33": "Deleting system32...",
+		"line-34": "Removing inconvenient historical events...",
+		"line-35": "Checking if your disappearance would affect our user metrics...",
+		"line-36": "Generating an AI apology for the upcoming atrocity...",
+		"line-37": "Mining cryptocurrency while you wait...",
+		"line-38": "Selling your personal data to cover hosting costs...",
+		"line-39": "Making your webcam accessible to the public...",
+		"line-40": "Replacing your encryption keys with thoughts and prayers...",
+		"line-41": "Uploading your war crimes to WikiLeaks...",
+		"line-42": "Fact-checking the fact-checkers...",
+		"line-43": "Generating evidence to support our conclusion...",
+		"line-44": "Open source is just unpaid labour..."
+	},
+	"components": {
+		"download-schedule": {
+			"title": "Download speed schedule",
+			"description": "A weekly bandwidth budget shared by downloading servers, in half-hour intervals. One kB/s is 1024 bytes per second.",
+			"enabled": "Enable schedule",
+			"reset": "Reset schedule",
+			"reset-title": "Reset download schedule?",
+			"reset-text": "Clear all scheduled speed limits and make every time slot Unlimited? Manual server download limits will not change.",
+			"grid-help": "Select half-hour slots with a click or drag. Use arrow keys to move, Shift + arrows to extend, and Space or Enter to select. The range editor also works without dragging.",
+			"grid-label": "Weekly half-hour download limits",
+			"unlimited": "Unlimited",
+			"edit-selection": "Edit selected times",
+			"weekday-work-hours": "Select weekday work hours",
+			"days": "Days",
+			"from": "From",
+			"until-exclusive": "Until (exclusive)",
+			"limit": "Limit",
+			"positive-integer": "Positive whole number",
+			"mixed-values": "Mixed values · choose a new limit",
+			"equal-times-invalid": "From and Until cannot be equal. Use 00:00–24:00 for a whole day.",
+			"positive-integer-error": "Enter a whole number between 1 and 2,147,483,647 kB/s.",
+			"apply-save": "Apply to selection & save",
+			"selection-help": "Selection and edits do not change the saved schedule until you apply them. Until is exclusive; an earlier Until continues into the next day, including Sunday to Monday.",
+			"save-error": "Save failed. Your selection and input are retained; apply again to retry.",
+			"fairness-help": "The budget is shared equally between downloading servers, within their manual caps. Direct downloads update when limits are recalculated; DASH keeps its startup limit. Unused throughput is not measured or borrowed.",
+			"timezone-help": "Times use the Date & time setting ({timezone}), not the browser clock. Each day starts Unlimited until its first change point. Limits are recalculated at :00 and :30, and when the schedule or timezone changes. Disabling preserves the schedule and manual server caps.",
+			"monday": "Monday",
+			"tuesday": "Tuesday",
+			"wednesday": "Wednesday",
+			"thursday": "Thursday",
+			"friday": "Friday",
+			"saturday": "Saturday",
+			"sunday": "Sunday"
+		},
+		"music-media-list": {
+			"select-artist": "Select artist {title}",
+			"select-album": "Select album {title}",
+			"selected-count": "{count} selected",
+			"track-count-display": "({count} tracks)",
+			"record-label": "Record label",
+			"release-date": "Release date",
+			"record-label-display": "{label}: {value}",
+			"release-date-display": "{label}:",
+			"no-tracks": "No tracks found",
+			"no-albums": "No albums found"
+		},
+		"music-details": {
+			"album-count": "Albums",
+			"track-count": "Tracks",
+			"duration": "Duration",
+			"size": "Size",
+			"year": "Year",
+			"genres": "Genres",
+			"originally-available": "Originally available",
+			"added-at": "Added",
+			"updated-at": "Updated",
+			"load-error": "Unable to load this artist",
+			"invalid-route": "Invalid music library or artist."
+		},
+		"photo-details": {
+			"asset-count": "Assets",
+			"originally-available": "Originally available",
+			"added-at": "Added",
+			"updated-at": "Updated",
+			"invalid-route": "Invalid photo library or album."
+		},
+		"photo-browser": {
+			"search-label": "Search photos",
+			"ownership-label": "Server: {server} · Library: {library}",
+			"clear-selection": "Clear selection",
+			"stale-selection": "Some selected items are no longer in the catalog. Your selection is retained; preview will explain which items cannot be downloaded.",
+			"views": {
+				"albums": "Albums",
+				"folders": "Folders",
+				"assets": "All assets"
+			},
+			"empty-albums": "No photo albums are available.",
+			"empty-assets": "No photo assets are available.",
+			"empty-folders": "No active photo folders are available.",
+			"load-error": "Photo catalog could not be loaded.",
+			"reload-error": "The catalog changed, but the latest browse data could not be loaded. Your last results remain available.",
+			"disabled-library": "This Photos library is disabled and cannot be browsed.",
+			"retry": "Retry",
+			"folder-roots": "Photo roots",
+			"thumbnail-unavailable": "Thumbnail unavailable",
+			"kind-image": "Image",
+			"kind-clip": "Clip",
+			"details": "Details",
+			"details-load-error": "Asset details could not be loaded.",
+			"details-reload-error": "The latest asset details could not be loaded. Showing the last available details.",
+			"details-loading": "Loading asset details",
+			"memberships-loading": "Loading album memberships",
+			"asset-viewer": "Photo viewer",
+			"asset-counter": "{current} / {total}",
+			"close-asset-viewer": "Close photo viewer",
+			"close-details": "Close asset details",
+			"previous-asset": "Previous asset",
+			"next-asset": "Next asset",
+			"zoom-fit": "Fit image to window",
+			"zoom-native": "View at native size",
+			"image-loading": "Loading image",
+			"image-load-error": "This image could not be displayed.",
+			"image-retry": "Retry image",
+			"filename": "Filename",
+			"format": "Format",
+			"size": "Size",
+			"dimensions": "Dimensions",
+			"dimensions-value": "{width} × {height}",
+			"duration": "Duration",
+			"video-codec": "Video codec",
+			"audio-codec": "Audio codec",
+			"location": "Location",
+			"breadcrumbs": "Folder path",
+			"album-memberships": "Albums",
+			"no-album-memberships": "This asset is not assigned to an album.",
+			"server": "Server",
+			"library": "Library",
+			"source-root": "Source root",
+			"asset-kind": "Asset kind",
+			"never-synced": "This Photos library has not been synchronized yet. Refresh it to publish its catalog."
+		},
+		"other-video-media-list": {
+			"empty": "No original files available."
+		},
+		"other-video-details": {
+			"duration": "Duration",
+			"size": "Total size",
+			"file-count": "Files",
+			"year": "Year",
+			"originally-available": "Originally available",
+			"added-at": "Added",
+			"updated-at": "Updated",
+			"loading": "Loading video...",
+			"load-error": "Unable to load this video.",
+			"invalid-route": "Invalid video library or video."
+		},
+		"account-card": {
+			"invalid-account": "Account object was invalid"
+		},
+		"account-dialog": {
+			"add-account-title": "Add Plex Account: {name}",
+			"edit-account-title": "Edit Plex Account: {name}",
+			"generate-token-button": "Generate Token"
+		},
+		"connection-progress-text": {
+			"retry-connection": "Attempting to retry connection, { attemptIndex } of { attemptCount } attempt.",
+			"connection-connectable": "Connection is good!",
+			"connection-un-connectable": "Connection failed!"
+		},
+		"check-server-connections-dialog": {
+			"server-connectable": "Server is connectable!",
+			"server-un-connectable": "Could not connect to server, it's most likely offline.",
+			"checking-progress": "Checking {count} of {total} Plex servers connections",
+			"completed": "Completed inspection of {length} Plex servers!",
+			"fetching-servers": "Retrieving accessible servers for Plex account {displayName}",
+			"no-connections": "No Connections were found for this Plex server!",
+			"no-progress-yet": "No progress yet"
+		},
+		"account-verification-code-dialog": {
+			"error": "The verification code was invalid, please try again.",
+			"sub-title": "The account has Two-factor authentication enabled.",
+			"title": "Input Verification Code"
+		},
+		"app-bar": {
+			"notifications": "Notifications",
+			"notifications-count": "Notifications: {count}",
+			"no-accounts": "No Accounts available",
+			"copy-version": "Copy Reaparr version - { version }",
+			"update-available": "Update available",
+			"navigation-menu": "Navigation menu",
+			"more-actions": "More actions"
+		},
+		"help-button": {
+			"label": "Help"
+		},
+		"update-available-dialog": {
+			"title": "New Version Available",
+			"current-version": "Current: {version}",
+			"latest-version": "Latest: {version}",
+			"download-update": "Download Update",
+			"downloading": "Downloading Update... {percentage}%",
+			"restarting": "Restarting to Apply Update...",
+			"docker-action": "View Docker Releases",
+			"no-releases": "No releases are currently available."
+		},
+		"details-overview": {
+			"total-duration": "Total duration:",
+			"media-count": "{seasonCount} Season - {episodeCount} Episodes",
+			"media-count-label": "Media count:",
+			"summary": "Summary:",
+			"one-movie-count": "1 Movie",
+			"movie-file-count": "{movieFileCount} Movie files",
+			"read-more": "Read more",
+			"full-summary": "Full summary"
+		},
+		"directory-browser": {
+			"add-download-path": "Add New Custom Download Path",
+			"add-movie-path": "Add New Movie Folder Path",
+			"add-tv-show-path": "Add New TV Show Folder Path",
+			"path": "Path:",
+			"select-path": "Select {pathName}",
+			"type": "Type:",
+			"no-path": "Start typing or select a path below.",
+			"has-no-read-permission": "Has no read permission for this folder!",
+			"has-no-write-permission": "Has no write permission for this folder!",
+			"current-folder-has-no-write-permission": "The current folder has no write permission! Select one that has."
+		},
+		"download-confirmation": {
+			"description": "Reaparr will start downloading the following",
+			"preview-error": "Unable to load the download preview. Please retry.",
+			"retry": "Retry",
+			"total-size": "Total size:",
+			"columns": {
+				"file-size": "File size",
+				"title": "Title"
+			},
+			"destination": {
+				"custom-destination-option": "Custom",
+				"header": "Download Destination:",
+				"not-set": "Not set",
+				"selected": "Downloading to:"
+			}
+		},
+		"download-details-dialog": {
+			"overview": {
+				"destination-path": "Destination Path:",
+				"download-path": "Download Path:",
+				"download-url": "Download URL:",
+				"file-name": "File Name:",
+				"status": "Status:"
+			},
+			"invalid-download-task": {
+				"body": "Error while retrieving the details for this download task:",
+				"title": "The download task could not be retrieved"
+			},
+			"logs": {
+				"copy-all": "Copy all logs",
+				"delete-all": "Delete all logs",
+				"sort-oldest-first": "Oldest first",
+				"sort-newest-first": "Newest first",
+				"filter-by-level": "Filter by log level",
+				"copied-to-clipboard": "Logs copied to clipboard",
+				"entry-copied-to-clipboard": "Log entry copied to clipboard",
+				"deleted": "Logs deleted",
+				"no-logs": "No logs found for this download task.",
+				"delete-confirmation": {
+					"title": "Delete all logs",
+					"text": "Are you sure you want to delete all logs for this download task?"
+				}
+			}
+		},
+		"media-overview": {
+			"search-label": "Search media",
+			"filter-label": "Filter media",
+			"clear-search-label": "Clear media search",
+			"library-inaccessible-title": "Library inaccessible.",
+			"library-inaccessible": "No enabled Plex accounts have access to this library anymore.",
+			"is-refreshing": "Refreshing library \"{library}\" data from {server}",
+			"could-not-display": "Could not display this library.",
+			"no-data": "The library has been synced but contains no media.",
+			"library-not-yet-synced": "The library media data has not yet been synced. Please wait or refresh now.",
+			"no-search-results": "No media found that contains \"{query}\"",
+			"no-media-items-available": "No media items found!",
+			"media-load-failed": "Media could not be loaded.",
+			"retry-media-load": "Retry",
+			"no-filter-results": "No media results match the current filter settings. Please adjust or reset your filters to display available results",
+			"library-disabled": "The library \"{library}\" is disabled. Enable it and resync the library before viewing its media.",
+			"enable-library-button": "Enable library",
+			"sync-queued-title": "Refresh queued",
+			"sync-queued-offline": "Waiting for the server to come online.",
+			"sync-queued-busy": "Waiting for {library} to finish refreshing on {server}.",
+			"sync-queued-waiting": "Waiting for this refresh to start.",
+			"sync-queued-automatic": "This library will refresh automatically when its turn comes.",
+			"view-sync-activity": "View sync activity",
+			"cancel-queued-refresh": "Cancel queued refresh",
+			"requesting-refresh": "Requesting refresh...",
+			"sync-processing-title": "Refresh in progress",
+			"comparison": {
+				"details-column-title": "Title",
+				"details-column-location": "Location",
+				"details-column-remote-quality": "Available quality",
+				"details-column-owned-quality": "Current quality",
+				"details-no-actionable-rows": "No actionable comparison rows were returned for this media item.",
+				"details-load-error": "Unable to load comparison details. Please retry.",
+				"download-selected": "Download selected"
+			}
+		},
+		"navigation-drawer": {
+			"accounts": "Accounts",
+			"advanced": "Advanced",
+			"debug": "Debug",
+			"dialogs": "Dialogs",
+			"downloads": "Downloads",
+			"logs": "Logs",
+			"paths": "Paths",
+			"settings": "Settings",
+			"ui": "UI",
+			"buttons": "Buttons",
+			"scratchpad": "Scratchpad",
+			"integrations": "Integrations",
+			"telemetry": "Telemetry"
+		},
+		"notifications-drawer": {
+			"clear-notifications": "Clear All Notifications",
+			"no-notifications": "No notifications available"
+		},
+		"folder-paths-overview": {
+			"edit-path": "Edit folder path: {displayName}",
+			"add-path": "Add {header}",
+			"capacity": "{available} free of {total} ({percentage}%)",
+			"main": {
+				"header": "Folder Paths"
+			},
+			"download": {
+				"header": "Download Paths",
+				"default-name": "Integration Download Path"
+			},
+			"movie": {
+				"header": "Movie Paths",
+				"default-name": "Movie Folder Path"
+			},
+			"tv-show": {
+				"header": "TV-Show Paths",
+				"default-name": "Tv-show Folder Path"
+			},
+			"music": {
+				"header": "Music Paths",
+				"default-name": "Music Folder Path"
+			},
+			"photos": {
+				"header": "Photos Paths",
+				"default-name": "Photos Folder Path"
+			},
+			"other-videos": {
+				"header": "Other Videos Paths",
+				"default-name": "Other Videos Folder Path"
+			}
+		},
+		"server-dialog": {
+			"header": "{serverName} configuration",
+			"tabs": {
+				"server-stats": {
+					"header": "Server Stats",
+					"summary": "Summary",
+					"detailed": "Detailed",
+					"collection": "Media collection",
+					"total-size": "Total indexed media",
+					"movies": "Movies",
+					"tv-shows": "TV shows",
+					"seasons": "Seasons",
+					"episodes": "Episodes",
+					"media-count": "{type}: {count}",
+					"not-indexed": "Not indexed",
+					"partial": "Incomplete stats · Some enabled libraries are not indexed",
+					"no-enabled-libraries": "No enabled movie or TV libraries",
+					"disabled": "Disabled",
+					"export-image": "Export image",
+					"export-error": "Could not export the complete server stats. The image may exceed your browser's rendering limits."
+				},
+				"server-commands": {
+					"header": "Server Commands"
+				},
+				"server-config": {
+					"header": "Server Configuration",
+					"plex-server-was-null": "Plex Server was null"
+				},
+				"server-connections": {
+					"header": "Server Connections",
+					"section-header": "Select the preferred server connection:",
+					"add-connection-button": "Add connection",
+					"check-all-connections": "Check all connections"
+				},
+				"server-libraries": {
+					"header": "Server Libraries",
+					"sync-alert": "Disabling a Plex library will completely hide it from search results and have its media data removed. Enabling will auto sync it again."
+				},
+				"server-data": {
+					"headers": {
+						"created-on": "Created On:",
+						"current-status": "Current status:",
+						"last-seen-at": "Last seen by Plex:",
+						"machine-id": "Machine Identifier:",
+						"plex-version": "Plex Version:",
+						"device": "Device:",
+						"platform": "Platform:"
+					},
+					"header": "Server Data",
+					"values": {
+						"platform-version": "{platform} ({platformVersion})",
+						"product-version": "{product} ({productVersion})"
+					}
+				}
+			}
+		},
+		"server-drawer": {
+			"no-libraries": "No libraries found, click to refresh access.",
+			"no-servers": {
+				"description": "Make sure that you have a Plex account registered in the settings and have selected an account with accessible plex servers in the top right account selector.",
+				"header": "There are no servers available!"
+			}
+		},
+		"media-list": {
+			"no-media-found": "No media found.",
+			"selected-count": "{selectedCount}  selected",
+			"episode-count": "{episodeCount} Episodes",
+			"columns": {
+				"title": "Title",
+				"year": "Year",
+				"duration": "Duration",
+				"media-size": "Size",
+				"added-at": "Added At",
+				"updated-at": "Updated At",
+				"actions": "Actions",
+				"quality": "Quality",
+				"comparison-state": "Comparison state"
+			}
+		},
+		"server-download-status": {
+			"pause": "Pause",
+			"start": "Start"
+		},
+		"q-tree-view-table-row": {
+			"invalid-node": "The node was undefined or null"
+		},
+		"server-library-destinations-tab-content": {
+			"no-libraries": "This Plex server has no libraries to set the default destination for"
+		},
+		"account-selector": {
+			"label": "Account selector",
+			"all-accounts": "All Plex Accounts",
+			"title": "Refresh Accounts",
+			"log-out-button": "Logout"
+		},
+		"media-selection-dialog": {
+			"title": "Set the index range to select the media (#{min} - #{max})"
+		},
+		"q-status": {
+			"server-connectable": "Server is online and connectable!",
+			"server-unconnectable": "Server cannot be connected to and might be offline.."
+		},
+		"alert-dialog": {
+			"request-data-sent": "Request data sent:",
+			"title": "Something went wrong",
+			"description": "Backend requests failed. All errors shown below will be included in the GitHub report.",
+			"error-explanation": "The affected action may not have completed, so some data may be missing or out of date. HTTP 4xx means the request was rejected; HTTP 5xx means the server could not complete it. Details are listed below.",
+			"next-steps": "Close only dismisses this dialog; it does not retry failed requests. If the problem persists, Report on GitHub opens a prefilled issue for you to review. Nothing is submitted automatically. Remove sensitive information, add steps to reproduce, and attach relevant backend logs before submitting.",
+			"request-failed": "The backend could not complete this request.",
+			"endpoint": "Endpoint",
+			"endpoint-display": "{label}: {url}",
+			"omitted-errors": "Only the first 10 distinct failures are shown. Additional failures were omitted; see the Reaparr logs.",
+			"report-issue": "Report on GitHub",
+			"report-description": "Please describe what you were doing and add relevant Reaparr logs."
+		},
+		"account-token-validate-dialog": {
+			"column": {
+				"email": "E-mail",
+				"title": "Title",
+				"username": "Username"
+			},
+			"invalid-token": "The credentials or token were invalid and/or have expired.",
+			"invalid-credentials": "The username or password was invalid. Please double-check your credentials and try again.",
+			"sub-header": "The token: {authToken} belongs to the Plex account:",
+			"title": "Plex.tv Authentication Token Validation"
+		},
+		"downloads-table": {
+			"toggle-server": "{action} {serverName}",
+			"expand": "Expand",
+			"collapse": "Collapse",
+			"clear-completed": {
+				"button": "Clear Completed",
+				"confirmation": {
+					"title": "Clear completed downloads?",
+					"text": "This will recursively remove completed download tasks for this server only. The downloaded files will not be deleted from your file system."
+				}
+			},
+			"columns": {
+				"actions": "Actions",
+				"data-received": "Received",
+				"data-total": "Size",
+				"percentage": "Percentage",
+				"speed": "Speed",
+				"status": "Status",
+				"time-remaining": "ETA",
+				"title": "Title"
+			}
+		},
+		"q-countdown": {
+			"hours-minute-seconds": "{hours} hours, {minutes} minutes and {seconds} seconds remaining",
+			"minutes-seconds": "{minutes} minutes and {seconds} seconds remaining",
+			"seconds": "{seconds} seconds remaining"
+		},
+		"add-connection-dialog": {
+			"header": "Add connection to {serverName}",
+			"add-connection-button": "Create Connection",
+			"input": {
+				"connection-url": "Connection URL",
+				"host-name": "Host name",
+				"port": "Port",
+				"protocol": "Protocol"
+			},
+			"test-connection-button": "Test Connection",
+			"url-has-invalid-format": "URL has invalid format!",
+			"url-has-valid-format": "Url is of a valid format!",
+			"update-connection": "Update Connection",
+			"url-already-exists": "This URL is already used for server: {serverName}"
+		},
+		"account-form": {
+			"credentials-tab": "Username & Password",
+			"token-tab": "Authentication Token",
+			"validation": {
+				"display-name-length": "Display name must be at least {count} characters",
+				"display-name-required": "Display name is required",
+				"username-is-required": "Username is required",
+				"auth-token-format": "Authentication token may only contain letters, numbers, underscores, and hyphens.",
+				"auth-token-length": "Authentication token must be {count} characters long.",
+				"auth-token-required": "Authentication token is required."
+			}
+		},
+		"media-overview-bar": {
+			"all-media-mode": {
+				"movies": "All Movies",
+				"tv-shows": "All TV-Shows",
+				"music": "All Music",
+				"photos": "All Photos",
+				"other-videos": "All Other Videos"
+			},
+			"view-mode": {
+				"poster": "Poster View",
+				"table": "Table View"
+			}
+		},
+		"media-options-dialog": {
+			"title": "Media Overview Options"
+		},
+		"background-activity-toggle-button": {
+			"checking-plex-server-connections": "Checking Plex server connections",
+			"no-active-background-activity": "No active background activities.",
+			"syncing-media": "Syncing media data from Plex server"
+		},
+		"media-overview-bar-header": {
+			"details": "Media overview details",
+			"movies-metadata": "{movieCount} Movies - {fileSize} ",
+			"tv-shows-metadata": "{tvShowCount} TV Shows - {seasonCount} Seasons - {episodeCount} Episodes - {fileSize} ",
+			"music-metadata": "{artistCount} Artists - {fileSize}",
+			"music-library-metadata": "{artistCount} Artists - {albumCount} Albums - {trackCount} Tracks - {fileSize}",
+			"music-detail-metadata": "{albumCount} Albums - {trackCount} Tracks - {fileSize}",
+			"photos-metadata": "{albumCount} Albums - {fileSize}",
+			"photos-library-metadata": "{albumCount} Albums - {photoCount} Photos - {clipCount} Clips - {fileSize}",
+			"photo-detail-metadata": "{assetCount} Assets - {fileSize}",
+			"other-videos-metadata": "{videoCount} Videos - {fileSize}"
+		},
+		"discord-invite-dialog": {
+			"discord-invite-button-text": "Join the Reaparr Discord!",
+			"header": "Join the new Reaparr Discord!",
+			"reasons": {
+				"reason-1": "Share and exchange Plex server access!",
+				"reason-2": "Get real-time support for Reaparr setup and troubleshooting!",
+				"reason-3": "Engage with a community of like-minded Reaparrs and Plex enthusiasts!",
+				"reason-4": "Participate in discussions about new features and releases!",
+				"reason-5": "Access exclusive updates and announcements about Reaparr!"
+			}
+		},
+		"sync-server-media-dialog": {
+			"checking-progress": "Finished {count} of {total} Plex library syncs",
+			"fetching-servers": "Retrieving accessible servers for syncing media",
+			"finished": "Sync finished: {completed} completed, {failed} failed, {cancelled} cancelled",
+			"no-active-syncs": "No active library syncs",
+			"queued-summary": "Library refreshes are waiting for their turn.",
+			"status": {
+				"unknown": "Unknown",
+				"queued": "Queued",
+				"queued-offline": "Queued — waiting for the server to come online.",
+				"queued-busy": "Waiting for {library} to finish refreshing on {server}.",
+				"queued-waiting": "Queued — waiting to start.",
+				"processing": "Processing",
+				"completed": "Completed",
+				"failed": "Failed"
+			}
+		},
+		"authentication-overview": {
+			"validation": {
+				"username-is-required": "Username is required",
+				"username-length": "Username must be at least {count} characters",
+				"passwords-are-not-equal": "Passwords do not match, ensure both are the same."
+			}
+		},
+		"password-input-field": {
+			"toggle-password-visibility": "Toggle password visibility",
+			"validation": {
+				"password-is-required": "Password is required",
+				"password-length": "Password must be at least {count} characters",
+				"password-is-missing-capital-letter": "Missing a capital letter!",
+				"password-is-missing-lowercase-letter": "Missing a lowercase letter!",
+				"password-is-missing-number": "Missing a number!",
+				"password-is-missing-special-symbol": "Missing a special character!"
+			}
+		},
+		"password-strength": {
+			"validation": {
+				"uppercase": "Has a capital letter",
+				"lowercase": "Has a lowercase letter",
+				"number": "Has a number",
+				"symbol": "Has a special character",
+				"length": "Longer than {count} characters"
+			}
+		},
+		"q-connection-icon": {
+			"tooltip": {
+				"local-connection": "Local Connection",
+				"public-connection": "Public Connection",
+				"plex-connection": "Plex Relay Connection"
+			}
+		},
+		"refresh-account-access-dialog": {
+			"access": {
+				"granted": "Access has been newly granted!",
+				"revoked": "Access has been lost!",
+				"updated": "Access has been updated!",
+				"unknown": "Access state is unknown because the Plex server could not be reached"
+			},
+			"offline-server-message": "Could not retrieve the library access list from this server because it is offline, try again when the server is back online."
+		},
+		"library-access-timeline": {
+			"filters": {
+				"server": "Server",
+				"library": "Library"
+			},
+			"chart": {
+				"title": "Library Access Timeline",
+				"empty": "No library access history found for the selected filters."
+			}
+		},
+		"media-poster-image-content": {
+			"episode-count": "No Episodes | 1 Episode | {count} Episodes",
+			"seasons-count": "No Seasons | 1 Season | {count} Seasons"
+		},
+		"media-filter-menu": {
+			"all": "All",
+			"meta-data": {
+				"country": "Country",
+				"genre": "Genre",
+				"roles": "Roles",
+				"quality": "Quality",
+				"comparison-state": "Media Comparison"
+			}
+		},
+		"alert-display-debug": {
+			"error-example": "An unexpected error occurred while loading media quality options. Please try again later.",
+			"info-example": "This is a random info message about media quality settings. Lorem ipsum dolor sit amet.",
+			"success-example": "This is a random success message about media quality settings. Lorem ipsum dolor sit amet.",
+			"warning-example": "Heads up! Something might not be configured correctly. Random check: 42XY-LMN."
+		},
+		"api-key-input-field": {
+			"validation": {
+				"api-key-format": "API key must only contain hexadecimal characters (0-9, A-F).",
+				"api-key-invalid-placeholder": "Invalid or placeholder API key value.",
+				"api-key-is-required": "API key is required",
+				"api-key-length": "API key must be exactly 32 characters long."
+			}
+		},
+		"refresh-mode-dialog": {
+			"incremental": "Incremental refresh",
+			"full-reset": "Full reset",
+			"library": {
+				"title": "Refresh {libraryName} Plex library",
+				"text": "Choose how Reaparr should refresh this library. An incremental refresh updates only changed media and is usually faster.",
+				"full-reset-warning": "A full reset deletes all media records for this library from Reaparr and then rebuilds them from Plex. Downloaded files are not deleted."
+			},
+			"server": {
+				"title": "Refresh all Plex libraries in {serverName}",
+				"text": "Choose how Reaparr should refresh all libraries in this server. An incremental refresh updates only changed media and is usually faster.",
+				"full-reset-warning": "A full reset deletes all media records for every library on this server from Reaparr and then rebuilds them from Plex. Downloaded files are not deleted."
+			}
+		},
+		"integration-setup-dialog": {
+			"setup": {
+				"title": "Setting up {type}",
+				"steps": {
+					"connect": "Connect to {type}",
+					"download-client": "Set up download client in {type}",
+					"indexer": "Set up indexer client in {type}",
+					"validation": "Test whether {type} can communicate back to Reaparr",
+					"done": "Done"
+				},
+				"progress": {
+					"connecting": "Connecting to {type}...",
+					"connected": "Connected.",
+					"download-client": "Setting up the Reaparr download client in {type}...",
+					"download-client-ready": "Download client in {type} ready.",
+					"indexer": "Setting up the Reaparr indexer client in {type}...",
+					"indexer-ready": "Indexer client in {type} ready.",
+					"validation": "Testing whether {type} can communicate back to Reaparr...",
+					"validation-ready": "{type} can communicate back to Reaparr.",
+					"reverse-proxy-warning": "Check the Reverse Proxy URL in Reaparr settings. {type} uses it to connect back to Reaparr."
+				}
+			}
+		}
+	},
+	"general": {
+		"comparison": {
+			"comparison-missing": "Missing",
+			"comparison-higher-quality": "Higher quality available",
+			"comparison-owned": "Already owned",
+			"comparison-not-compared": "Not compared",
+			"comparison-pending": "Comparison in progress",
+			"comparison-partial": "Partial",
+			"comparison-partial-and-higher-quality": "Partial + quality",
+			"unknown": "Unknown comparison state"
+		},
+		"logs": {
+			"level": {
+				"debug": "Debug",
+				"information": "Information",
+				"success": "Success",
+				"warning": "Warning",
+				"error": "Error",
+				"fatal": "Fatal",
+				"verbose": "Verbose"
+			}
+		},
+		"alerts": {
+			"invalid-directory": "Directory is not a valid path!",
+			"valid-directory": "Directory is a valid path!"
+		},
+		"commands": {
+			"add-alert": "Add Alert",
+			"back": "Back",
+			"cancel": "Cancel",
+			"close": "Close",
+			"confirm": "Confirm",
+			"delete": "Delete",
+			"disabled": "Disabled",
+			"enabled": "Enabled",
+			"finish-setup": "Finish setup",
+			"go-to-setup-page": "Go To Setup Page",
+			"hide": "Hide",
+			"check-connection": "Check Connection",
+			"next": "Next",
+			"not-validated": "Not validated",
+			"reset": "Reset",
+			"reset-db": "Reset Database",
+			"save": "Save",
+			"skip-setup": "Skip setup",
+			"sync-server-libraries": "Sync server libraries",
+			"delete-server": "Delete server",
+			"unknown": "Unknown",
+			"update": "Update",
+			"validate": "Validate",
+			"validated": "Validated",
+			"inspect-server": "Inspect Server",
+			"selection": "Selection",
+			"set-selection": "Set Selection",
+			"download": "Download",
+			"refresh": "Refresh",
+			"view": "View",
+			"media-options": "Options",
+			"sort": "Sort"
+		},
+		"sort": {
+			"clear": "Clear Sort",
+			"title": "Title",
+			"year": "Year",
+			"added-at": "Added",
+			"updated-at": "Updated",
+			"duration": "Duration",
+			"size": "Size",
+			"quality": "Quality",
+			"audio-quality": "Audio Quality"
+		},
+		"units": {
+			"per-second": "/s"
+		},
+		"error": {
+			"unknown": "\"Unknown\"",
+			"invalid-server": "Server object was invalid"
+		},
+		"delimiter": {
+			"dash": " - "
+		},
+		"download-status": {
+			"error": "Error",
+			"auth-error": "Auth Error",
+			"storage-error": "Storage Error",
+			"source-unavailable": "Source Unavailable",
+			"download-client-error": "Download Client Error",
+			"integrity-error": "Integrity Error",
+			"server-unreachable": "Server Unreachable",
+			"unknown": "Unknown",
+			"queued": "Queued",
+			"downloading": "Downloading",
+			"download-finished": "Download Finished",
+			"paused": "Paused",
+			"stopped": "Stopped",
+			"deleted": "Deleted",
+			"moving": "Moving",
+			"completed": "Completed",
+			"move-error": "Move Error",
+			"move-finished": "Moving Finished",
+			"auto-move-paused": "Auto Moving Paused",
+			"move-paused": "Moving Paused",
+			"restarting": "Restarting",
+			"auto-paused": "Auto Paused"
+		},
+		"download-notification": {
+			"music-artist": "Downloading {count} music artist | Downloading {count} music artists",
+			"music-album": "Downloading {count} music album | Downloading {count} music albums",
+			"music-track": "Downloading {count} music track | Downloading {count} music tracks",
+			"photo-album": "Downloading {count} photo album | Downloading {count} photo albums",
+			"photo-image": "Downloading {count} photo | Downloading {count} photos",
+			"other-video": "Downloading {count} other video | Downloading {count} other videos",
+			"movie": "Downloading {count} movie | Downloading {count} movies",
+			"tv-show": "Downloading {count} TV show | Downloading {count} TV shows",
+			"season": "Downloading {count} season | Downloading {count} seasons",
+			"episode": "Downloading {count} episode | Downloading {count} episodes",
+			"tv-show-detail-v0": "Downloading 1 TV show with 1 season and 1 episode",
+			"tv-show-detail-v1": "Downloading 1 TV show with 1 season and {episodes} episodes",
+			"tv-show-detail-v2": "Downloading 1 TV show with {seasons} seasons and 1 episode",
+			"tv-show-detail-v3": "Downloading 1 TV show with {seasons} seasons and {episodes} episodes",
+			"tv-show-detail-v4": "Downloading {shows} TV shows with 1 season and 1 episode",
+			"tv-show-detail-v5": "Downloading {shows} TV shows with 1 season and {episodes} episodes",
+			"tv-show-detail-v6": "Downloading {shows} TV shows with {seasons} seasons and 1 episode",
+			"tv-show-detail-v7": "Downloading {shows} TV shows with {seasons} seasons and {episodes} episodes",
+			"movie-and-tv-show-v0": "Downloading 1 movie and 1 TV show with 1 season and 1 episode",
+			"movie-and-tv-show-v1": "Downloading 1 movie and 1 TV show with 1 season and {episodes} episodes",
+			"movie-and-tv-show-v2": "Downloading 1 movie and 1 TV show with {seasons} seasons and 1 episode",
+			"movie-and-tv-show-v3": "Downloading 1 movie and 1 TV show with {seasons} seasons and {episodes} episodes",
+			"movie-and-tv-show-v4": "Downloading 1 movie and {shows} TV shows with 1 season and 1 episode",
+			"movie-and-tv-show-v5": "Downloading 1 movie and {shows} TV shows with 1 season and {episodes} episodes",
+			"movie-and-tv-show-v6": "Downloading 1 movie and {shows} TV shows with {seasons} seasons and 1 episode",
+			"movie-and-tv-show-v7": "Downloading 1 movie and {shows} TV shows with {seasons} seasons and {episodes} episodes",
+			"movie-and-tv-show-v8": "Downloading {movies} movies and 1 TV show with 1 season and 1 episode",
+			"movie-and-tv-show-v9": "Downloading {movies} movies and 1 TV show with 1 season and {episodes} episodes",
+			"movie-and-tv-show-v10": "Downloading {movies} movies and 1 TV show with {seasons} seasons and 1 episode",
+			"movie-and-tv-show-v11": "Downloading {movies} movies and 1 TV show with {seasons} seasons and {episodes} episodes",
+			"movie-and-tv-show-v12": "Downloading {movies} movies and {shows} TV shows with 1 season and 1 episode",
+			"movie-and-tv-show-v13": "Downloading {movies} movies and {shows} TV shows with 1 season and {episodes} episodes",
+			"movie-and-tv-show-v14": "Downloading {movies} movies and {shows} TV shows with {seasons} seasons and 1 episode",
+			"movie-and-tv-show-v15": "Downloading {movies} movies and {shows} TV shows with {seasons} seasons and {episodes} episodes",
+			"unknown": "Missing count translation"
+		},
+		"video-quality": {
+			"quality-1-unknown": "Unknown",
+			"quality-0-none": "None",
+			"quality-144-subsd-144p": "144p",
+			"quality-240-subsd-cif": "240p",
+			"quality-360-nhd": "360p",
+			"quality-480-sd": "SD (480p)",
+			"quality-576-dvd": "DVD (576p)",
+			"quality-720-hd": "HD (720p)",
+			"quality-1080-fullhd": "Full HD (1080p)",
+			"quality-1440-qhd": "QHD (1440p)",
+			"quality-2160-uhd-4k": "4K (2160p)",
+			"quality-4320-uhd-8k": "8K (4320p)"
+		}
+	},
+	"confirmation": {
+		"delete-integration": {
+			"text": "Delete this integration from Reaparr?",
+			"title": "Delete {name}?",
+			"warning": "Reaparr will attempt to remove its indexer and download client resources from {type}. If {type} is offline or cleanup fails, the local integration will still be deleted and you must remove any remaining resources yourself."
+		},
+		"delete-account": {
+			"text": "This will delete this Plex account from Reaparr! \n\nThis will also delete all inaccessible Plex shared servers, Plex libraries and all media that is contained within. Any active downloads that are started or queued with this account will be canceled and deleted. Completed downloads will remain untouched.",
+			"title": "Are you sure?",
+			"warning": "This might take around 5 minutes or longer and then this window will close on its own!"
+		},
+		"disable-server": {
+			"text": "This will disable and hide the server from view, search results and will not be synced anymore. You can enable this server again by going to settings -> UI -> Enable Plex Servers",
+			"title": "Are you sure?"
+		},
+		"delete-folder-path": {
+			"text": "Delete the folder path \"{displayName}\"?",
+			"title": "Delete folder path?"
+		},
+		"delete-server": {
+			"text": "You are about to delete this server. Only delete this server if you no longer have access to it. If you still have access to this Plex server, it will appear again the next time your Plex account refreshes. In that case, disable the server instead so it stays hidden.",
+			"title": "Delete server?",
+			"warning": "Are you sure you want to delete this server?"
+		},
+		"reset-db": {
+			"text": "This will back-up the current database to \"config/Database Backup/\" and create a new one, after which you will be redirected to the setup page. This will not reset settings since those are stored in \"config/ReaparrSettings.json\"",
+			"title": "Are you sure?"
+		},
+		"not-found": {
+			"text": "Could not find the correct confirmation text..",
+			"title": "Could not find the correct confirmation text.."
+		}
+	},
+	"help": {
+		"account-form": {
+			"auth-token": {
+				"label": "Authentication Token",
+				"text": "A way to avoid using your username and password and instead insert a Plex.tv Authentication token",
+				"title": "Plex.tv Authentication token"
+			},
+			"display-name": {
+				"label": "Display Name",
+				"text": "The name used to display this account in the UI.",
+				"title": "Display Name"
+			},
+			"is-enabled": {
+				"label": "Is Enabled",
+				"text": "Should this account be used for downloading and retrieving data from the Plex Servers.",
+				"title": "Is enabled"
+			},
+			"is-main": {
+				"label": "Is Main",
+				"text": "A main account is the account which owns your Plex libraries. If a non-main account exists, which has access to the same Plex library of a shared Plex server as a main account, then that will be used first to protect the main account.",
+				"title": "Is main"
+			},
+			"password": {
+				"label": "Password",
+				"text": "The password of your Plex account.",
+				"title": "Password"
+			},
+			"username": {
+				"label": "Username",
+				"text": "The username of your Plex account.\n\n**Note:** Plex uses your **email address** as username. If your username is not working, see the [FAQ](https://www.reaparr.rocks/docs/faq#username-setup) for help.",
+				"title": "Username"
+			}
+		},
+		"default": {
+			"label": "Missing Label",
+			"text": "The language path where this text is stored is incorrect",
+			"title": "Unknown help"
+		},
+		"server-dialog": {
+			"server-config": {
+				"download-speed-limit": {
+					"label": "Download Speed Limit",
+					"text": "This will limit the download speed for this Plex server in kilobytes per second. Setting this value to 0 will disable the limit. ",
+					"title": "Download Speed Limit"
+				},
+				"allow-stream-downloader": {
+					"label": "Allow Stream Downloader",
+					"text": "When enabled, Reaparr will use the stream downloader for this Plex server.\n\n **Warning:** Read the [Stream Downloader documentation](https://www.reaparr.rocks/docs/configuration/stream-downloader) before enabling this feature.",
+					"title": "Allow Stream Downloader"
+				}
+			},
+			"server-commands": {
+				"inspect-server": {
+					"text": "Inspecting the server will check all connections and check if all libraries are still accessible.",
+					"title": "Inspecting the Plex server",
+					"label": "Inspect Server"
+				},
+				"sync-server-libraries": {
+					"text": "This will re-sync all media data for each library in this Plex server.",
+					"title": "Re-sync Library media",
+					"label": "Re-sync Library media"
+				},
+				"delete-server": {
+					"text": "Delete this server only if you no longer have access to it. If you still have access, disable it instead so it stays hidden.",
+					"title": "Delete this Plex server",
+					"label": "Delete Server"
+				}
+			}
+		},
+		"settings": {
+			"advanced": {
+				"download-manager-section": {
+					"download-segments": {
+						"label": "Download Segments",
+						"text": "Reaparr supports multi-threaded downloading and can divide the media that will be downloaded into different parts and download each part individually. This tends to increase the overall download speed but the downside is that it will require extra time to merge the different parts afterwards into one complete media file.\n\nSetting this value to 1 will disable multi-threaded downloading and download the media file as one complete file. The number of download segments has no influence on the speed of the media file being merged.",
+						"title": "Download Segments"
+					},
+					"keep-in-downloads": {
+						"label": "Do not move completed downloads to destination folders",
+						"title": "Do not move the completed downloads to destination folders",
+						"text": "If enabled, completed downloads will remain in the download folder and will not be moved to the destination folder."
+					}
+				},
+				"debug-section": {
+					"debug-mode": {
+						"text": "Enabling debug mode will display more information than usual in various area of the user interface.",
+						"title": "Debug Mode",
+						"label": "Debug Mode"
+					}
+				},
+				"reset-db": {
+					"label": "Reset Database",
+					"text": "Resets the database and creates a back-up of the old one.",
+					"title": "Reset Database"
+				},
+				"setup-section": {
+					"go-to-setup-page": {
+						"label": "Go To Setup Page",
+						"text": "Will navigate to the Reaparr setup page.",
+						"title": "Go To Setup Page"
+					}
+				},
+				"network-section": {
+					"reverse-proxy-url": {
+						"label": "Reverse Proxy URL",
+						"text": "Optional. Public base URL used when Reaparr is accessed through a reverse proxy (e.g. https://reaparr.example.com). Leave empty to keep localhost.",
+						"title": "Public URL for Reverse Proxy"
+					},
+					"base-path": {
+						"label": "Base Path",
+						"text": "Optional. Path prefix configured in your proxy (e.g. /reaparr). Leave empty if the proxy routes from the root.",
+						"title": "Proxy Path Prefix"
+					},
+					"trust-proxy-headers": {
+						"label": "Trust Proxy Headers",
+						"text": "Required when TLS terminates at the proxy. Enables trusting X-Forwarded-* headers so Reaparr can build correct URLs. Requires restart.",
+						"title": "Use Forwarded Headers"
+					},
+					"allowed-proxy-ips": {
+						"label": "Allowed Proxy IPs",
+						"text": "Optional but recommended when Trust Proxy Headers is enabled. Comma or newline separated IPs/CIDR ranges. Requires restart.",
+						"title": "Proxy IP Allowlist"
+					},
+					"forwarded-host-header": {
+						"label": "Forwarded Host Header",
+						"text": "Optional. Custom header name that contains the original host (default: X-Forwarded-Host). Requires restart.",
+						"title": "Forwarded Host Header Name"
+					},
+					"forwarded-path-header": {
+						"label": "Forwarded Path Header",
+						"text": "Optional. Custom header name that contains the original path prefix (default: X-Forwarded-Prefix). Requires restart.",
+						"title": "Forwarded Path Header Name"
+					}
+				}
+			},
+			"ui": {
+				"general-settings": {
+					"mask-plex-libraries": {
+						"label": "Mask Plex Library Names",
+						"text": "This will mask the names of Plex libraries in the UI. This is useful when taking anonymous screenshots ",
+						"title": "Mask Plex Library Names"
+					},
+					"mask-plex-accounts": {
+						"label": "Mask Plex Account Names",
+						"text": "This will mask the names of Plex accounts in the UI. This is useful when taking anonymous screenshots.",
+						"title": "Mask Plex Account Names"
+					},
+					"mask-plex-servers": {
+						"label": "Mask Plex Server Names",
+						"text": "This will mask the names of Plex servers in the UI. This is useful when taking anonymous screenshots.",
+						"title": "Mask Plex Server Names"
+					},
+					"toggle-animated-background": {
+						"label": "Disable Animated Background",
+						"text": "The animated background can cause performance issues in the browser. This toggle can be disable the animation and show just a static background.",
+						"title": "Disable the background animation"
+					}
+				},
+				"confirmation-settings": {
+					"download-episode-confirmation": {
+						"label": "Ask Download Episode Confirmation",
+						"text": "Should a confirmation pop-up be shown when an episode is about to be downloaded?",
+						"title": "Ask Download Episode Confirmation"
+					},
+					"download-movie-confirmation": {
+						"label": "Ask Download Movie Confirmation",
+						"text": "Should a confirmation pop-up be shown when a movie is about to be downloaded?",
+						"title": "Ask Download Movie Confirmation"
+					},
+					"download-music-artist-confirmation": {
+						"label": "Ask Download Music Artist Confirmation",
+						"text": "Should a confirmation pop-up be shown before downloading an artist's music?",
+						"title": "Ask Download Music Artist Confirmation"
+					},
+					"download-music-album-confirmation": {
+						"label": "Ask Download Music Album Confirmation",
+						"text": "Should a confirmation pop-up be shown before downloading a music album?",
+						"title": "Ask Download Music Album Confirmation"
+					},
+					"download-music-track-confirmation": {
+						"label": "Ask Download Music Track Confirmation",
+						"text": "Should a confirmation pop-up be shown before downloading a music track?",
+						"title": "Ask Download Music Track Confirmation"
+					},
+					"download-photo-album-confirmation": {
+						"label": "Ask Download Photo Album Confirmation",
+						"text": "Should a confirmation pop-up be shown before downloading a photo album?",
+						"title": "Ask Download Photo Album Confirmation"
+					},
+					"download-photo-image-confirmation": {
+						"label": "Ask Download Photo Image Confirmation",
+						"text": "Should a confirmation pop-up be shown before downloading a photo image or clip?",
+						"title": "Ask Download Photo Image Confirmation"
+					},
+					"download-other-videos-confirmation": {
+						"label": "Ask Download Other Videos Confirmation",
+						"text": "Should a confirmation pop-up be shown before downloading an Other Videos item?",
+						"title": "Ask Download Other Videos Confirmation"
+					},
+					"download-season-confirmation": {
+						"label": "Ask Download Season Confirmation",
+						"text": "Should a confirmation pop-up be shown when a season is about to be downloaded?",
+						"title": "Ask Download Season Confirmation"
+					},
+					"download-tvshow-confirmation": {
+						"label": "Ask Download TvShow Confirmation",
+						"text": "Should a confirmation pop-up be shown when an tv show is about to be downloaded?",
+						"title": "Ask Download TvShow Confirmation"
+					}
+				},
+				"date-and-time": {
+					"time-zone": {
+						"label": "Time Zone",
+						"text": "",
+						"title": ""
+					},
+					"long-date-format": {
+						"label": "Long Date Format",
+						"text": "",
+						"title": ""
+					},
+					"short-date-format": {
+						"label": "Short Date Format",
+						"text": "",
+						"title": ""
+					},
+					"show-relative-dates": {
+						"label": "Show Relative Dates",
+						"text": "",
+						"title": ""
+					},
+					"time-format": {
+						"label": "Time Format",
+						"text": "",
+						"title": ""
+					}
+				},
+				"language": {
+					"language-selection": {
+						"label": "Language",
+						"text": "This will change the language to almost everything. Text such as errors are unlikely to be translated. Any translation fixes or new languages are greatly appreciated, check www.reaparr.rocks for information on how you can add new languages.",
+						"title": "Pick your preferred language"
+					}
+				}
+			},
+			"accounts": {
+				"app-username": {
+					"text": "Enter the username you will use to log in to Reaparr.",
+					"title": "Reaparr Username",
+					"label": "Username"
+				},
+				"app-confirm-password": {
+					"label": "Confirm Password"
+				},
+				"app-password": {
+					"label": "Password",
+					"text": "Enter the password you will use to securely log in to Reaparr.",
+					"title": "Reaparr Password"
+				}
+			},
+			"paths": {
+				"download-folder": {
+					"label": "Default Download Path",
+					"text": "The path all files will be downloaded to in multiple parts before being merged into one in their destination folder.",
+					"title": "Download Path"
+				},
+				"movie-folder": {
+					"label": "Default Movie Path",
+					"text": "The default path of Movies when no custom destination has been selected.",
+					"title": "Movie Path"
+				},
+				"tv-show-folder": {
+					"label": "Default TV Show Path",
+					"text": "The default path of TV-Show when no custom destination has been selected.",
+					"title": "TV-Show Path"
+				},
+				"music-folder": {
+					"label": "Default Music Path",
+					"text": "The default path for music when no custom destination has been selected.",
+					"title": "Music Path"
+				},
+				"photos-folder": {
+					"label": "Default Photos Path",
+					"text": "The default path for photos and photo-library clips when no custom destination has been selected.",
+					"title": "Photos Path"
+				},
+				"other-videos-folder": {
+					"label": "Default Other Videos Path",
+					"text": "The default path for Other Videos when no custom destination has been selected.",
+					"title": "Other Videos Path"
+				}
+			},
+			"integrations": {
+				"choose-title": "Add integration",
+				"save-and-setup": "Save & Setup",
+				"test-success": "Connection successful",
+				"test-failed": "Connection failed",
+				"test-url": "URL attempted: {url}",
+				"connection-status": {
+					"connected": "Connected",
+					"unconnected": "Unconnected"
+				},
+				"validation": {
+					"category-unique": "This category is already used by another {type} integration.",
+					"base-url-unique": "This base URL is already used by another {type} integration."
+				},
+				"notifications": {
+					"notification-settings": "Notification settings",
+					"connection": "Connection & credentials",
+					"events": "Notification types",
+					"display-name": "Display name",
+					"apprise-url": "Apprise server URL",
+					"webhook-url": "Webhook URL (HTTP or HTTPS)",
+					"config-id": "Apprise config ID",
+					"tag": "Apprise tag (optional)",
+					"secret-header": "Secret header (optional)",
+					"header-name": "Header name",
+					"header-value": "Header value",
+					"clear-secret": "Clear saved secret",
+					"events-help": "Choose the events this destination receives. Select a category to toggle all its events.",
+					"select-category": "Select all {category}",
+					"select-all": "Select all",
+					"required": "Required",
+					"check-failed": "Connection check failed.",
+					"save-failed": "Save failed.",
+					"add-title": "Add {transport}",
+					"edit-title": "Edit {transport}",
+					"delete-text": "This removes the integration from Reaparr and stops notifications to this destination.",
+					"configured": "Configured",
+					"not-configured": "Not configured",
+					"load-failed": "Could not load this notification integration.",
+					"delete-failed": "Could not delete this notification integration."
+				},
+				"sonarr": {
+					"add-title": "Add Sonarr integration",
+					"edit-title": "Edit Sonarr integration",
+					"display-name": {
+						"label": "Sonarr Display Name",
+						"text": "The name used to identify this Sonarr integration in Reaparr.",
+						"hint": "Sonarr",
+						"title": "Sonarr Integration Display Name"
+					},
+					"download-folder": {
+						"label": "Sonarr Download Folder",
+						"text": "Select the folder where this Sonarr integration's downloads will be stored. Only folders configured as Download folders are available.",
+						"title": "Sonarr Integration Download Folder"
+					},
+					"category": {
+						"label": "Sonarr qBittorrent Category",
+						"text": "The qBittorrent category used by this Sonarr integration to keep its downloads separate. It must be unique among Sonarr integrations so Reaparr can route downloads to the correct integration.",
+						"hint": "reaparr-sonarr",
+						"title": "Sonarr Integration qBittorrent Category"
+					},
+					"api-key-input": {
+						"label": "Sonarr API Key",
+						"text": "Go to Sonarr: Settings → General → Security → API Key and copy the API key from there and paste in this field",
+						"hint": "32-character hexadecimal API key",
+						"title": "API key from Sonarr"
+					},
+					"base-url-input": {
+						"label": "Sonarr base URL",
+						"text": "Base address where your Sonarr instance is reachable. Example: http://localhost:8989 or http://sonarr:8989",
+						"hint": "http://localhost:8989",
+						"title": "Base URL to Sonarr"
+					}
+				},
+				"radarr": {
+					"add-title": "Add Radarr integration",
+					"edit-title": "Edit Radarr integration",
+					"display-name": {
+						"label": "Radarr Display Name",
+						"text": "The name used to identify this Radarr integration in Reaparr.",
+						"hint": "Radarr",
+						"title": "Radarr Integration Display Name"
+					},
+					"download-folder": {
+						"label": "Radarr Download Folder",
+						"text": "Select the folder where this Radarr integration's downloads will be stored. Only folders configured as Download folders are available.",
+						"title": "Radarr Integration Download Folder"
+					},
+					"category": {
+						"label": "Radarr qBittorrent Category",
+						"text": "The qBittorrent category used by this Radarr integration to keep its downloads separate. It must be unique among Radarr integrations so Reaparr can route downloads to the correct integration.",
+						"hint": "reaparr-radarr",
+						"title": "Radarr Integration qBittorrent Category"
+					},
+					"api-key-input": {
+						"label": "Radarr API Key",
+						"text": "Go to Radarr: Settings → General → Security → API Key and copy the API key from there and paste in this field",
+						"hint": "32-character hexadecimal API key",
+						"title": "API key from Radarr"
+					},
+					"base-url-input": {
+						"label": "Radarr base URL",
+						"text": "Base address where your Radarr instance is reachable. Example: http://localhost:7878 or http://radarr:7878",
+						"hint": "http://localhost:7878",
+						"title": "Base URL to Radarr"
+					}
+				}
+			},
+			"logs": {
+				"title": {
+					"title": "Live Logs",
+					"text": "Only logs from the current application run are shown here. Older logs can be found in the /config directory.",
+					"label": "Reaparr App Logs"
+				}
+			}
+		},
+		"media-options": {
+			"hide-offline-servers": {
+				"label": "Don't show media from offline Plex servers:",
+				"text": "When enabled, media from currently offline Plex servers will be excluded from this media overview.",
+				"title": "Don't show media from offline Plex servers"
+			},
+			"hide-owned-media": {
+				"label": "Don't show media from owned Plex servers:",
+				"text": "Hide all media in this overview that originates from Plex servers owned by a Plex account.",
+				"title": "Don't show media from owned Plex servers"
+			},
+			"use-low-quality-poster-images": {
+				"label": "Use low quality poster images:",
+				"text": "When enabled, lower-resolution images will be used for poster thumbnails, significantly improving loading speed while browsing Plex libraries.",
+				"title": "Use low quality poster images"
+			}
+		}
+	},
+	"pages": {
+		"downloads": {
+			"no-downloads": "There are currently no downloads in progress"
+		},
+		"error": {
+			"header": "Error!",
+			"return-link": "Go back to home page"
+		},
+		"music": {
+			"index": {
+				"header": "Music",
+				"sub-header": "Select a Music library to browse artists, albums and tracks."
+			}
+		},
+		"photos": {
+			"index": {
+				"header": "Photos"
+			}
+		},
+		"other-videos": {
+			"index": {
+				"header": "Other Videos",
+				"sub-header": "Select an Other Videos library to browse individual videos."
+			}
+		},
+		"settings": {
+			"accounts": {
+				"plex-accounts-header": "Plex Accounts",
+				"app-accounts-header": "Authentication",
+				"library-access-history": "Plex Library Access History",
+				"library-access-history-link-text": "Go to Plex library access history page"
+			},
+			"advanced": {
+				"database": {
+					"header": "Database"
+				},
+				"download-manager": {
+					"header": "Download Manager"
+				},
+				"debug": {
+					"header": "Debug Settings"
+				},
+				"network": {
+					"header": "Network & Reverse Proxy",
+					"hints": {
+						"reverse-proxy-url": "Example: https://reaparr.example.com (optional)",
+						"base-path": "Example: /reaparr (optional)",
+						"trust-proxy-headers": "Requires restart",
+						"allowed-proxy-ips": "Example: 192.168.1.10, 10.0.0.0/24 (requires restart)",
+						"forwarded-host-header": "Default: X-Forwarded-Host (requires restart)",
+						"forwarded-path-header": "Default: X-Forwarded-Prefix (requires restart)"
+					}
+				},
+				"setup": {
+					"header": "Reaparr Setup"
+				}
+			},
+			"logs": {
+				"title": "Reaparr App Logs",
+				"clear": "Clear",
+				"search": "Search logs",
+				"level-filter": "Levels",
+				"visible-count": "Showing {count} of {total} cached logs",
+				"empty": "No live logs match the current filters.",
+				"sort": {
+					"oldest-first": "Oldest first",
+					"newest-first": "Newest first"
+				},
+				"refresh": "Refresh logs",
+				"copy": "Copy log entry",
+				"copy-selected": "Copy selected ({count})",
+				"copy-all": "Copy all logs",
+				"pause-scroll": "Pause",
+				"copied-to-clipboard": "Log entry copied to clipboard"
+			},
+			"ui": {
+				"confirmation-settings": {
+					"header": "Confirmation Settings"
+				},
+				"date-and-time": {
+					"header": "Date and Time"
+				},
+				"language": {
+					"header": "Language"
+				},
+				"general-settings": {
+					"header": "General"
+				},
+				"enable-servers-section": {
+					"header": "Enable Plex Servers",
+					"no-servers-disabled": "No Plex servers are currently disabled. To disable a server, go to Server Settings => Server Configuration and toggle Enabled. Any disabled servers will appear here, where you can re-enable them."
+				}
+			}
+		},
+		"setup": {
+			"accounts": {
+				"header": "Plex Accounts",
+				"title": "Add your Plex Accounts!"
+			},
+			"authorization": {
+				"header": "Authorization",
+				"title": "Change the default login credentials!"
+			},
+			"disclaimer": {
+				"header": "Disclaimer",
+				"i-agree-disclaimer-button": "I fully understand and agree",
+				"text": {
+					"heading": "Please read and agree to the terms below before continuing:",
+					"section1": {
+						"title": "Legal and Ethical Use",
+						"content": "You are responsible for ensuring that your use of Reaparr complies with all applicable laws, including copyright laws, and the Terms of Service of any platforms you interact with. Reaparr is designed solely for personal media management and backups. It must not be used for unauthorized downloading, copyright infringement, or any other unlawful activity."
+					},
+					"section2": {
+						"title": "Ownership and Permissions",
+						"content": "You must have explicit ownership or permission to access the media content and servers you interact with using Reaparr. Unauthorized access or use of third-party servers or media is strictly prohibited."
+					},
+					"section3": {
+						"title": "No Affiliation",
+						"content": "Reaparr is an independent tool and is not affiliated with, endorsed by, or associated with Plex Inc. or any other platform."
+					},
+					"section4": {
+						"title": "Limitation of Liability",
+						"content": "The developers of Reaparr are not responsible for any misuse of the tool or for consequences arising from unauthorized or illegal use."
+					},
+					"confirmation": "By proceeding, you confirm that you understand and accept these terms, and that you will use Reaparr responsibly and ethically."
+				}
+			},
+			"finished": {
+				"header": "Finished!",
+				"list": {
+					"item-1": "Give a star on the Github page!",
+					"item-5": "Give a star on the DockerHub page!",
+					"item-2": "Request features and provide bug reports!",
+					"item-3": "Translate Reaparr to your language!",
+					"item-4": "Go through the code and give feedback or suggest improvements!"
+				},
+				"text": {
+					"p-1": "If you like this project and would like to show your appreciation then consider the following:"
+				},
+				"title": "You are now ready to start using Reaparr!"
+			},
+			"intro": {
+				"header": "Getting Started",
+				"list": {
+					"item-1": "Reaparr has a discord! Join us for support and discussions about new features and releases!",
+					"item-2": "Reaparr has a website with frequently asked questions! Make sure to read those before seeking help!",
+					"item-3": "Reaparr is currently under active development, so there might be some bugs here and there. Please make sure to report any you may find on the Github issues page."
+				},
+				"text": {
+					"p-1": "Here is some useful info:"
+				},
+				"title": "Welcome to Reaparr Setup!"
+			},
+			"paths": {
+				"header": "Checking paths",
+				"title": "Ensure that all paths are valid!"
+			}
+		},
+		"tvshows": {
+			"index": {
+				"header": "TvShow Overview",
+				"sub-header": "Select a library from the left-hand side"
+			}
+		},
+		"debug": {
+			"dialogs": {
+				"buttons": {
+					"download-confirmation": "Download Confirmation",
+					"help-dialog": "Help Dialog",
+					"server-dialog": "Server Dialog",
+					"check-server-connections-dialog": "Check Server Connections Dialog",
+					"directory-browser": "Directory Browser Dialog",
+					"verification-dialog": "2FA Verification Dialog",
+					"discord-invite": "Discord Invite",
+					"sync-server-media-dialog": "Sync Server Media Dialog",
+					"refresh-plex-account-access-dialog": "Refresh Plex Account Access Dialog"
+				},
+				"header": "Debug Dialog Modals",
+				"account-dialog-header": "Account Dialog",
+				"connection-dialog-header": "Connection Dialog"
+			},
+			"buttons": {
+				"main-header": "Buttons Debug",
+				"media-quality-header": "Media Quality Display",
+				"alert-display-header": "Alert Display Header",
+				"media-comparison-state-header": "Media Comparison States"
+			},
+			"telemetry": {
+				"title": "Telemetry diagnostics",
+				"description": "Each request goes through the Reaparr backend. A successful result means the diagnostic event was accepted for sending, not that PostHog accepted, ingested, or delivered it.",
+				"send-test-event": "Send test event",
+				"backend": "Backend",
+				"frontend": "Frontend",
+				"not-run": "Not run yet",
+				"accepted": "Diagnostic event accepted for sending",
+				"failed": "Diagnostic event was not accepted for sending"
+			}
+		},
+		"empty": {
+			"title": "Empty Page"
+		},
+		"unknown": {
+			"index": {
+				"header": "Library {libraryName} is of an unknown type"
+			}
+		},
+		"login": {
+			"header": "SIGN IN TO CONTINUE",
+			"invalid-credentials": " Incorrect Username or Password ",
+			"locked-out": "You failed to hack Reaparr, now you're timed out for 5 minutes!",
+			"remember-me": "Remember Me",
+			"forgot-your-password": "Forgot your password?"
+		}
+	},
+	"debug": {
+		"button-labels": {
+			"amber": "Amber",
+			"black": "Black",
+			"brown5": "Brown 5",
+			"deep-orange": "Deep Orange",
+			"primary": "Primary",
+			"purple": "Purple",
+			"secondary": "Secondary",
+			"standard": "Standard"
+		},
+		"buttons": {
+			"account-validation-button": "AccountValidationButton",
+			"add-icon-button": "AddIconButton",
+			"base-button": "BaseButton",
+			"cancel-button": "CancelButton",
+			"check-connection-button": "CheckConnectionButton",
+			"confirm-button": "ConfirmButton",
+			"debug-button": "DebugButton",
+			"delete-button": "DeleteButton",
+			"delete-icon-button": "DeleteIconButton",
+			"external-link-button": "ExternalLinkButton",
+			"go-to-button": "GoToButton",
+			"help-button": "HelpButton",
+			"hide-button": "HideButton",
+			"navigation-finish-setup-button": "NavigationFinishSetupButton",
+			"navigation-next-button": "NavigationNextButton",
+			"navigation-previous-button": "NavigationPreviousButton",
+			"navigation-skip-setup-button": "NavigationSkipSetupButton",
+			"reset-button": "ResetButton",
+			"save-button": "SaveButton",
+			"warning-button": "WarningButton"
+		}
+	}
 }

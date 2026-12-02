@@ -62,6 +62,8 @@ export default withNuxt([{
 				'error',
 				{
 					extensions: ['.js', '.vue', '.ts'],
+					// Nuxt reads this group directly when generating the pre-Vue splash.
+					ignores: ['/^loading-messages(?:\\.|$)/'],
 				},
 			],
 			'@intlify/vue-i18n/key-format-style': [

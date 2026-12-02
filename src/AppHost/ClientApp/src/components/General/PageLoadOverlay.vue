@@ -1,7 +1,7 @@
 <template>
 	<div>
 		<div
-			v-if="loading"
+			v-if="loading && startupComplete"
 			class="page-load-overlay">
 			<Logo
 				:size="256"
@@ -15,30 +15,32 @@
 </template>
 
 <script setup lang="ts">
-withDefaults(defineProps<{ loading?: boolean }>(), {
+const props = withDefaults(defineProps<{ loading?: boolean }>(), {
 	loading: true,
 });
+
+const startupComplete = ref(false);
+// Nuxt normally removes the HTML splash when Vue mounts, before the startup API calls finish.
+const releaseSplash = useNuxtApp().deferHydration();
+onScopeDispose(releaseSplash);
+watch(() => props.loading, (loading) => {
+	if (loading) return;
+	startupComplete.value = true;
+	void releaseSplash();
+}, { flush: 'post' });
 </script>
 
 <style>
 .page-load-overlay {
-  z-index: -1 !important;
+  z-index: 1;
   position: fixed;
-  width: 100%;
-  height: 100%;
-  top: 0;
+  inset: 0;
   display: flex;
   justify-content: center;
-}
-
-.page-load-overlay .page-load-overlay-logo {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  margin: auto;
-  animation: rotate-animation 3s cubic-bezier(0.25, 0.46, 0.45, 0.94) infinite;
+  flex-direction: column;
+  align-items: center;
+  padding: 1rem;
+  text-align: center;
 }
 
 .page-load-overlay-logo {
@@ -46,6 +48,12 @@ withDefaults(defineProps<{ loading?: boolean }>(), {
   height: 256px;
   animation: rotate-animation 3s cubic-bezier(0.25, 0.46, 0.45, 0.94) infinite;
   margin: 0 auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-load-overlay-logo {
+    animation: none;
+  }
 }
 
 @keyframes rotate-animation {

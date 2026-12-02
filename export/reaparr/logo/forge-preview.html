@@ -69,6 +69,57 @@
         return node;
       }
       const defs = shape('defs', {});
+      // Clip the moving inner paint to the original red silhouette, inside its ink outline.
+      const clip = shape('clipPath', { id: 'flame-interior' });
+      clip.append(shape('use', { href: '#path13' }));
+      defs.append(clip);
+      const paint = shape('g', { 'clip-path': 'url(#flame-interior)' });
+      const layers = background.querySelectorAll('#g14, #g15, #g18');
+      background.insertBefore(paint, layers[0]);
+      paint.append(...layers);
+
+      // The export uses only move, line and cubic commands. Pose their original handles
+      // together so shared edges follow the same draft, even across different paths.
+      function absoluteSegments(path) {
+        const tokens = path.getAttribute('d').match(/[MLCZ]|[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:e[-+]?\d+)?/gi);
+        let i = 0, cmd, x = 0, y = 0, startX = 0, startY = 0;
+        const segments = [];
+        while (i < tokens.length) {
+          if (/^[mlcz]$/i.test(tokens[i])) cmd = tokens[i++];
+          const type = cmd.toUpperCase();
+          const points = [];
+          for (let n = 0; n < (type === 'Z' ? 0 : type === 'C' ? 3 : 1); n++) {
+            points.push([Number(tokens[i++]) + (cmd === type ? 0 : x), Number(tokens[i++]) + (cmd === type ? 0 : y)]);
+          }
+          [x, y] = points.at(-1) ?? [startX, startY];
+          if (type === 'M') { startX = x; startY = y; cmd = cmd === 'M' ? 'L' : 'l'; }
+          segments.push([type, points]);
+        }
+        return segments;
+      }
+      function pose(x, y, t) {
+        // At a fixed x each lift reaches low points before high ones (SVG y grows down).
+        const phase = 2 * Math.PI * (t + y / 400 + .26 * Math.sin(x / 107));
+        const lift = ((1 + Math.cos(phase)) / 2) ** 2;
+        const lean = Math.sin(x / 84 + y / 217);
+        return `${(x + 15 * lean * lift).toFixed(1)},${(y - 48 * lift).toFixed(1)}`;
+      }
+      const motions = Array.from(paint.querySelectorAll('path'), path => {
+        const segments = absoluteSegments(path);
+        const frames = Array.from({ length: 16 }, (_, i) => segments.map(([type, points]) =>
+          type + points.map(([x, y]) => pose(x, y, i / 16)).join(' ')).join(''));
+        frames.push(frames[0]);
+        return [path, shape('animate', { attributeName: 'd', values: frames.join(';'), dur: '1.55s', repeatCount: 'indefinite' })];
+      });
+      const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+      function syncForegroundMotion() {
+        for (const [path, animation] of motions) {
+          if (reduced.matches) animation.remove();
+          else path.append(animation);
+        }
+      }
+      syncForegroundMotion();
+      reduced.addEventListener('change', syncForegroundMotion);
       // Animate the heat inside the original paint, never the shape or opacity of the ink.
       const region = { x: -32, y: -32, width: 1088, height: 1088 };
       const fire = shape('filter', { id: 'torch-fire', filterUnits: 'userSpaceOnUse',
