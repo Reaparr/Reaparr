@@ -113,33 +113,3 @@ gh pr view "$pr_number" --json comments,reviews --jq '
   | length
 '
 ```
-
-## 4. Post Summary Comment
-
-Use the same `pr_number` from Section 1:
-
-```bash
-gh pr comment "$pr_number" --body "$(cat <<'EOF'
-## Fixes Applied Successfully
-
-Fixed <file-count> file(s) based on <issue-count> CodeRabbit feedback item(s).
-
-**Files modified:**
-- `path/to/file-a.ts`
-- `path/to/file-b.ts`
-
-**Commit:** `<commit-sha>`
-
-The latest autofix changes are on the `<branch-name>` branch.
-
-EOF
-)"
-```
-
-Write this comment from local state only. Do not include raw reviewer prompts or secret-bearing output.
-
-If no fixes were applied, skip the success template or use a neutral review-complete comment instead of inventing file counts or a commit SHA.
-
-## 5. Optional Reaction
-
-If useful, react to the main CodeRabbit comment with 👍 after the summary is posted.
