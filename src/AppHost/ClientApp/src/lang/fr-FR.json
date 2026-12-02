@@ -259,6 +259,7 @@
             },
             "destination": {
                 "custom-destination-option": "Coutume",
+                "library-defaults": "Utiliser la destination par défaut de chaque bibliothèque",
                 "header": "Destination de téléchargement :",
                 "not-set": "Non défini",
                 "selected": "Téléchargement vers :"

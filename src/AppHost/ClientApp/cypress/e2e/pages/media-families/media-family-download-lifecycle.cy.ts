@@ -107,7 +107,7 @@ function setupFamily(family: Family) {
 		override: { plexLibraries: (libraries) => libraries.map((library) => ({ ...library, id: 45, name: `${family} library`, count: 1 })) },
 	}).then(({ config, plexLibraries, settings }) => {
 		cy.intercept('GET', SettingsPaths.getUserSettingsEndpoint(), (request) => request.reply(reply(settings)));
-		const library = { ...plexLibraries[0]!, type: families[family].type };
+		const library = { ...plexLibraries[0]!, type: families[family].type, defaultDestinationId: 81 };
 		const root = createRoot(family, config, library.id, library.plexServerId);
 		const folder = (id: number, name: string, isDefault: boolean): FolderPathDTO => ({
 			id, displayName: name, directory: `/owned/${family}/${name.toLowerCase()}`, mediaType: families[family].type,
@@ -213,10 +213,10 @@ function selectMediaTableRow(containerCy: string, title: string) {
 	});
 }
 
-function assertPreview(state: WorkflowState, command: DownloadMediaDTO | DownloadMediaDTO[], media: PlexMediaDTO, noQuality = true) {
+function assertPreview(command: DownloadMediaDTO | DownloadMediaDTO[], media: PlexMediaDTO, noQuality = true) {
 	cy.wait('@preview').its('request.body').should('deep.equal', {
 		downloadMedias: Array.isArray(command) ? command : [command],
-		destinationFolderPathId: state.defaultFolder.id,
+		destinationFolderPathId: null,
 		customDestinationFolderPath: '',
 	});
 	cy.getCy('download-confirmation-dialog').within(() => {
@@ -244,7 +244,7 @@ function chooseDestination(state: WorkflowState) {
 	cy.getCy('download-confirmation-dialog').should('contain.text', state.overrideFolder.directory).and('not.contain.text', '/wrong/movie/default');
 }
 
-function createAndOpenQueue(state: WorkflowState, command: DownloadMediaDTO | DownloadMediaDTO[], media: PlexMediaDTO, destinationId = state.defaultFolder.id, customPath = '') {
+function createAndOpenQueue(command: DownloadMediaDTO | DownloadMediaDTO[], media: PlexMediaDTO, destinationId: number | null = null, customPath = '') {
 	submit().should('not.be.disabled').click();
 	cy.wait('@create').its('request.body').should('deep.equal', { downloadMedias: Array.isArray(command) ? command : [command], destinationFolderPathId: destinationId, customDestinationFolderPath: customPath });
 	cy.getCy('download-confirmation-dialog').should('not.exist');
@@ -322,10 +322,10 @@ for (const scope of ['artist', 'album', 'track'] as const) {
 			cy.getCy(`music-album-${album.id}`).find('[data-cy="media-q-table-mobile-card"], tbody tr').filter(`:contains("${track.title}")`).find('[role="checkbox"]').should('have.attr', 'aria-checked', 'true');
 			openConfirmation(scope === 'track');
 			const command = assertCommand(state, target.type, target.id);
-			assertPreview(state, command, target);
+			assertPreview(command, target);
 			cy.getCy('download-confirmation-dialog').should('contain.text', state.defaultFolder.directory);
 			if (scope === 'album') chooseDestination(state);
-			createAndOpenQueue(state, command, target, scope === 'album' ? state.overrideFolder.id : state.defaultFolder.id);
+			createAndOpenQueue(command, target, scope === 'album' ? state.overrideFolder.id : null);
 			cy.get('@pageData').then((data) => {
 				const { config } = data as unknown as { config: MockConfig };
 				const item = state.queue.downloads[0]!;
@@ -360,11 +360,11 @@ it('Music mixed selections require confirmation when the track preference is ena
 		selectMediaTableRow(`music-album-${otherAlbum.id}`, track.title);
 		openConfirmation();
 		const commands = [assertCommand(state, album.type, album.id), assertCommand(state, track.type, track.id)];
-		assertPreview(state, commands, album);
+		assertPreview(commands, album);
 		cy.getCy(`column-title-preview-${track.id}`).should('be.visible').and('have.text', track.title);
 		cy.then(() => expect(state.createCount).to.equal(0));
 
-		createAndOpenQueue(state, commands, album);
+		createAndOpenQueue(commands, album);
 		queueCy(`column-title-${taskId(track.id)}`).should('have.text', track.title);
 		queueCy(`column-status-${taskId(track.id)}`).should('have.text', 'Queued');
 		cy.reload();
@@ -413,9 +413,9 @@ it('Music poster quality labels do not filter downloads and the normal artist ac
 		cy.getCy('media-poster-menu-download').click();
 		cy.getCy('download-confirmation-dialog').should('be.visible');
 		const command = assertCommand(state, PlexMediaType.MusicArtist, state.root.id);
-		assertPreview(state, command, state.root);
+		assertPreview(command, state.root);
 		cy.then(() => expect(state.createCount).to.equal(0));
-		createAndOpenQueue(state, command, state.root);
+		createAndOpenQueue(command, state.root);
 	});
 });
 
@@ -442,7 +442,7 @@ for (const destination of ['default', 'override', 'custom'] as const) {
 				mediaId: state.root.id, dataId: part.id, mediaDataType: PlexMediaType.OtherVideos, audioQuality: AudioQuality.None, videoQuality: part.videoQuality,
 			}]));
 			openConfirmation(destination === 'custom');
-			assertPreview(state, commands, state.root, false);
+			assertPreview(commands, state.root, false);
 			cy.getCy('download-confirmation-dialog').should('contain.text', state.defaultFolder.directory);
 			if (destination === 'override') chooseDestination(state);
 			if (destination === 'custom') {
@@ -459,7 +459,7 @@ for (const destination of ['default', 'override', 'custom'] as const) {
 				cy.getCy('directory-browser-confirm-button').should('not.be.disabled').click();
 				cy.getCy('download-confirmation-dialog').should('contain.text', folder.path);
 			}
-			createAndOpenQueue(state, commands, state.root, destination === 'override' ? state.overrideFolder.id : destination === 'custom' ? 0 : state.defaultFolder.id, destination === 'custom' ? '/custom/originals' : '');
+			createAndOpenQueue(commands, state.root, destination === 'override' ? state.overrideFolder.id : destination === 'custom' ? 0 : null, destination === 'custom' ? '/custom/originals' : '');
 			cy.get('@pageData').then((data) => {
 				const { config } = data as unknown as { config: MockConfig };
 				const item = state.queue.downloads[0]!;

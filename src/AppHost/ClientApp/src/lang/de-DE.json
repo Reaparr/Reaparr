@@ -259,6 +259,7 @@
             },
             "destination": {
                 "custom-destination-option": "Brauch",
+                "library-defaults": "Standardziel jeder Bibliothek verwenden",
                 "header": "Download-Ziel:",
                 "not-set": "Nicht festgelegt",
                 "selected": "Herunterladen nach:"
