@@ -109,7 +109,10 @@ export default defineNuxtConfig({
 					return [locale, Object.values<string>(catalog['loading-messages'])];
 				}));
 				const json = JSON.stringify(messages).replace(/</g, '\\u003c');
-				const fallback = messages['en-US'][0]!.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
+				const fallbackMessage = messages['en-US']?.[0];
+				if (fallbackMessage === undefined)
+					throw new Error('Missing English startup loading message');
+				const fallback = fallbackMessage.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
 				const html = template.replace('LOADING_FALLBACK', () => fallback).replace('/* LOADING_MESSAGES */ {}', () => json);
 				return `export const template = ${JSON.stringify(html)}`;
 			},

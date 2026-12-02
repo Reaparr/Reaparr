@@ -25,7 +25,7 @@ it('Keeps the original glowing splash visible until startup completes', () => {
 			const lines = Object.values(french['loading-messages']);
 			cy.stub(win.Math, 'random').returns((lines.indexOf(french['loading-messages']['line-12']) + 0.5) / lines.length);
 			win.document.addEventListener('DOMContentLoaded', () => {
-				cy.stub(win.document.querySelector('#__nuxt-loader')!, 'remove').callThrough().as('removeSplash');
+				cy.spy(win.document.querySelector('#__nuxt-loader')!, 'remove').as('removeSplash');
 			}, { once: true });
 		},
 	});
