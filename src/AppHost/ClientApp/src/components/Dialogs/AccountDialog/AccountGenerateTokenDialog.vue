@@ -95,8 +95,6 @@ function onOpen() {
 }
 function onComplete(verificationCode: string) {
 	requestToken(verificationCode);
-	set(needVerificationToken, false);
-	set(verificationCodeValue, '');
 }
 function copyGeneratedToken() {
 	copy(get(generatedToken)).then(() => {
@@ -105,6 +103,8 @@ function copyGeneratedToken() {
 }
 function requestToken(verificationCode: string = '') {
 	const requestId = ++latestRequestId;
+	set(needVerificationToken, false);
+	set(verificationCodeValue, '');
 	set(errorMessage, '');
 	set(generatedToken, '');
 	useSubscription(accountDialogStore.generateToken(verificationCode).subscribe({
