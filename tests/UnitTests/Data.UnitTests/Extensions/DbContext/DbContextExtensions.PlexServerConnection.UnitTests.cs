@@ -515,7 +515,9 @@ public class DbContextExtensionsPlexServerConnectionUnitTests : BaseUnitTest
 
         // Assert
         var sql = reads.ShouldHaveSingleItem();
-        sql.ShouldMatch("(?m)^\\s*SELECT [^,\\r\\n]+\\.\"(?:AuthToken|PlexAccountId)\"[^,\\r\\n]*(?:,\\s*[^,\\r\\n]+\\.\"(?:AuthToken|PlexAccountId|DisplayName)\")*\\s*$");
+        sql.ShouldMatch(
+            "(?m)^\\s*SELECT [^,\\r\\n]+\\.\"(?:AuthToken|PlexAccountId)\"[^,\\r\\n]*(?:,\\s*[^,\\r\\n]+\\.\"(?:AuthToken|PlexAccountId|DisplayName)\")*\\s*$"
+        );
         if (expectedToken is null)
         {
             result.IsFailed.ShouldBeTrue();

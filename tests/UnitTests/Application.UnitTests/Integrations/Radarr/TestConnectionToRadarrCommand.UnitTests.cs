@@ -73,8 +73,9 @@ public class TestConnectionToRadarrCommandUnitTests : BaseCommandUnitTest<TestCo
         var notifications = Mock.Mock<INotificationIntegration>();
         notifications
             .Setup(x =>
-                x.TrackRadarrHealthChangedAsync(
+                x.TrackRadarrHealthChanged(
                     integration.Id,
+                    integration.DisplayName,
                     integration.LastConnectionTestStatus,
                     (int?)previousCode,
                     It.Is<TestConnectionResult>(r =>
@@ -82,7 +83,6 @@ public class TestConnectionToRadarrCommandUnitTests : BaseCommandUnitTest<TestCo
                     )
                 )
             )
-            .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
 
         // Act

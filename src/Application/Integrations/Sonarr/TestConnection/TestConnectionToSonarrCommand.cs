@@ -26,6 +26,7 @@ public class TestConnectionToSonarrCommandValidator : AbstractValidator<TestConn
 public class TestConnectionToSonarrCommandHandler
     : ICommandHandler<TestConnectionToSonarrCommand, Result<TestConnectionResult>>
 {
+    private static readonly SemaphoreSlim _savedObservationGate = new(1, 1);
     private readonly IReaparrDbContextFactory _dbContextFactory;
     private readonly ISonarrHttpClientFactory _sonarrHttpClientFactory;
     private readonly INotificationIntegration _notificationIntegration;
@@ -50,9 +51,10 @@ public class TestConnectionToSonarrCommandHandler
             return await TestAsync(command.Url, command.ApiKey, ct);
 
         using var dbContext = await _dbContextFactory.CreateAsync();
-        var integration = await dbContext
-            .SonarrIntegrations
-            .SingleOrDefaultAsync(x => x.Id == command.IntegrationId.Value, ct);
+        var integration = await dbContext.SonarrIntegrations.SingleOrDefaultAsync(
+            x => x.Id == command.IntegrationId.Value,
+            ct
+        );
         if (integration is null)
             return ResultExtensions.EntityNotFound(nameof(SonarrIntegration), command.IntegrationId.Value);
 
@@ -68,30 +70,39 @@ public class TestConnectionToSonarrCommandHandler
 
         if (!useStoredCredentials || ct.IsCancellationRequested)
             return result;
-
-        // A newer saved observation or an edited connection makes this probe stale.
-        var updated = await dbContext
-            .SonarrIntegrations.Where(x =>
-                x.Id == integration.Id
-                && x.BaseUrl == testedUrl
-                && x.SonarrApiKey == testedApiKey
-                && x.LastConnectionTestedAt == previousTestedAt
-            )
-            .ExecuteUpdateAsync(
-                setters =>
-                    setters
-                        .SetProperty(x => x.LastConnectionTestStatus, result.Value.Status)
-                        .SetProperty(x => x.LastConnectionTestHttpStatusCode, result.Value.HttpStatusCode)
-                        .SetProperty(x => x.LastConnectionTestErrorMessage, result.Value.ErrorMessage)
-                        .SetProperty(x => x.LastConnectionTestedAt, result.Value.TestedAt),
-                ct
-            );
-        if (updated == 0)
-            return result;
-
-        await _notificationIntegration.TrackSonarrHealthChangedAsync(
-            integration.Id, integration.LastConnectionTestStatus, integration.LastConnectionTestHttpStatusCode, result.Value
-        );
+        await _savedObservationGate.WaitAsync(ct);
+        try
+        {
+            // Serialize the conditional write and its handoff, not the upstream probe.
+            var current = result.Value;
+            var updated = await dbContext
+                .SonarrIntegrations.Where(x =>
+                    x.Id == integration.Id
+                    && x.BaseUrl == testedUrl
+                    && x.SonarrApiKey == testedApiKey
+                    && x.LastConnectionTestedAt == previousTestedAt
+                )
+                .ExecuteUpdateAsync(
+                    setters => setters
+                        .SetProperty(x => x.LastConnectionTestStatus, current.Status)
+                        .SetProperty(x => x.LastConnectionTestHttpStatusCode, current.HttpStatusCode)
+                        .SetProperty(x => x.LastConnectionTestErrorMessage, current.ErrorMessage)
+                        .SetProperty(x => x.LastConnectionTestedAt, current.TestedAt),
+                    ct
+                );
+            if (updated != 0)
+                _notificationIntegration.TrackSonarrHealthChanged(
+                    integration.Id,
+                    integration.DisplayName,
+                    integration.LastConnectionTestStatus,
+                    integration.LastConnectionTestHttpStatusCode,
+                    current
+                );
+        }
+        finally
+        {
+            _savedObservationGate.Release();
+        }
 
         return result;
     }

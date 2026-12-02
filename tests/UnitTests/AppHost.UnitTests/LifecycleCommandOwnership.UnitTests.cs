@@ -204,13 +204,17 @@ public class LifecycleCommandOwnershipUnitTests : BaseUnitTest
             .Returns((IDisposable?)null)
             .Verifiable(Times.Once());
         telemetry
-            .Setup(x => x.LibrarySyncFinished(
-                It.Is<LibrarySyncJobQueue>(row => row.PlexLibraryId == library.Id && row.PlexServerId == library.PlexServerId),
-                library.Type,
-                false,
-                LibrarySyncJobStatus.Completed,
-                false
-            ))
+            .Setup(x =>
+                x.LibrarySyncFinished(
+                    It.Is<LibrarySyncJobQueue>(row =>
+                        row.PlexLibraryId == library.Id && row.PlexServerId == library.PlexServerId
+                    ),
+                    library.Type,
+                    false,
+                    LibrarySyncJobStatus.Completed,
+                    false
+                )
+            )
             .Verifiable(Times.Once());
         Mock.Mock<INotificationHubService>()
             .Setup(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()))

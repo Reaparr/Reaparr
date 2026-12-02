@@ -57,7 +57,16 @@ public class CreateFolderPathEndpointUnitTests
                 {
                     command.FolderPaths[0].AvailableFreeSpace = 321;
                     command.FolderPaths[0].TotalSize = 654;
-                    return Result.Ok(command.FolderPaths.Select(folder => new FolderPathStorageObservation(folder, true, folder.AvailableFreeSpace, folder.TotalSize)).ToList());
+                    return Result.Ok(
+                        command
+                            .FolderPaths.Select(folder => new FolderPathStorageObservation(
+                                folder,
+                                FolderPathDirectoryState.Exists,
+                                folder.AvailableFreeSpace,
+                                folder.TotalSize
+                            ))
+                            .ToList()
+                    );
                 }
             )
             .Verifiable(Times.Once());

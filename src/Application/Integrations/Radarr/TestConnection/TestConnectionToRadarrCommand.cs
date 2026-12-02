@@ -26,6 +26,7 @@ public class TestConnectionToRadarrCommandValidator : AbstractValidator<TestConn
 public class TestConnectionToRadarrCommandHandler
     : ICommandHandler<TestConnectionToRadarrCommand, Result<TestConnectionResult>>
 {
+    private static readonly SemaphoreSlim _savedObservationGate = new(1, 1);
     private readonly IReaparrDbContextFactory _dbContextFactory;
     private readonly IRadarrHttpClientFactory _radarrHttpClientFactory;
     private readonly INotificationIntegration _notifications;
@@ -50,9 +51,10 @@ public class TestConnectionToRadarrCommandHandler
             return await TestAsync(command.Url, command.ApiKey, ct);
 
         using var dbContext = await _dbContextFactory.CreateAsync();
-        var integration = await dbContext
-            .RadarrIntegrations
-            .SingleOrDefaultAsync(x => x.Id == command.IntegrationId.Value, ct);
+        var integration = await dbContext.RadarrIntegrations.SingleOrDefaultAsync(
+            x => x.Id == command.IntegrationId.Value,
+            ct
+        );
         if (integration is null)
             return ResultExtensions.EntityNotFound(nameof(RadarrIntegration), command.IntegrationId.Value);
 
@@ -69,24 +71,38 @@ public class TestConnectionToRadarrCommandHandler
             return result;
 
         var current = result.Value;
-        // A newer saved observation or an edited connection makes this probe stale.
-        var updated = await dbContext.RadarrIntegrations.Where(x =>
-                x.Id == integration.Id
-                && x.BaseUrl == testedUrl
-                && x.RadarrApiKey == testedApiKey
-                && x.LastConnectionTestedAt == integration.LastConnectionTestedAt
-            )
-            .ExecuteUpdateAsync(setters => setters
-                .SetProperty(x => x.LastConnectionTestStatus, current.Status)
-                .SetProperty(x => x.LastConnectionTestHttpStatusCode, current.HttpStatusCode)
-                .SetProperty(x => x.LastConnectionTestErrorMessage, current.ErrorMessage)
-                .SetProperty(x => x.LastConnectionTestedAt, current.TestedAt), ct);
-        if (updated == 0)
-            return result;
-
-        await _notifications.TrackRadarrHealthChangedAsync(
-            integration.Id, integration.LastConnectionTestStatus, integration.LastConnectionTestHttpStatusCode, current
-        );
+        await _savedObservationGate.WaitAsync(ct);
+        try
+        {
+            // Serialize the conditional write and its handoff, not the upstream probe.
+            var updated = await dbContext
+                .RadarrIntegrations.Where(x =>
+                    x.Id == integration.Id
+                    && x.BaseUrl == testedUrl
+                    && x.RadarrApiKey == testedApiKey
+                    && x.LastConnectionTestedAt == integration.LastConnectionTestedAt
+                )
+                .ExecuteUpdateAsync(
+                    setters => setters
+                        .SetProperty(x => x.LastConnectionTestStatus, current.Status)
+                        .SetProperty(x => x.LastConnectionTestHttpStatusCode, current.HttpStatusCode)
+                        .SetProperty(x => x.LastConnectionTestErrorMessage, current.ErrorMessage)
+                        .SetProperty(x => x.LastConnectionTestedAt, current.TestedAt),
+                    ct
+                );
+            if (updated != 0)
+                _notifications.TrackRadarrHealthChanged(
+                    integration.Id,
+                    integration.DisplayName,
+                    integration.LastConnectionTestStatus,
+                    integration.LastConnectionTestHttpStatusCode,
+                    current
+                );
+        }
+        finally
+        {
+            _savedObservationGate.Release();
+        }
 
         return result;
     }

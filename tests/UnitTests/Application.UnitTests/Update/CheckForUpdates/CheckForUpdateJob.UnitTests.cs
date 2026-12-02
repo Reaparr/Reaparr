@@ -48,7 +48,9 @@ public class CheckForUpdateJobUnitTests : BaseUnitTest<CheckForUpdateJob>
     {
         // Arrange
         Mock.Mock<ITelemetry>()
-            .Setup(x => x.BeginJob(TelemetryActivity.UpdateCheck, It.IsAny<(ActivityContext, string?, string, string)>()))
+            .Setup(x =>
+                x.BeginJob(TelemetryActivity.UpdateCheck, It.IsAny<(ActivityContext, string?, string, string)>())
+            )
             .Returns((IDisposable?)null)
             .Verifiable(Times.Once());
         var context = SetupJobContext(CancellationToken);

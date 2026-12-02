@@ -417,6 +417,48 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
     }
 
     [Test]
+    public async Task ShouldReportStorageError_WhenNoDestinationFolderCanBeResolved()
+    {
+        // Arrange
+        await SetupDatabase(39398, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var task = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var key = task.ToKey();
+        await db.DownloadTaskMovieFile.Where(x => x.Id == task.Id).ExecuteUpdateAsync(
+            setters => setters
+                .SetProperty(x => x.DirectoryMeta, task.DirectoryMeta with { DestinationRootPath = string.Empty })
+                .SetProperty(x => x.DestinationFolderPathId, (int?)null)
+                .SetProperty(x => x.DownloadStatus, DownloadStatus.Queued),
+            CancellationToken
+        );
+        var fallback = await db.GetDefaultDestinationFolderPath(PlexMediaType.Movie);
+        await db.PlexLibraries.Where(x => x.Id == task.PlexLibraryId).ExecuteUpdateAsync(
+            setters => setters.SetProperty(x => x.DefaultDestinationId, (int?)null), CancellationToken
+        );
+        await db.FolderPaths.Where(x => x.Id == fallback.Id).ExecuteDeleteAsync(CancellationToken);
+        var context = SetupJobContext(key);
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher.Setup(x => x.OnStatusChangedAsync(
+                key, DownloadStatus.StorageError, It.Is<Result>(r => r.Has404NotFoundError()), CancellationToken.None))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        var publisher = Mock.Mock<IEventPublisher>();
+        publisher.Setup(x => x.PublishAsync(It.IsAny<SendNotificationResult>(), CancellationToken.None))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        // Act
+        await Sut.Execute(context);
+
+        // Assert
+        context.Result.ShouldBeOfType<BackgroundJobResult>().Status.ShouldBe(JobStatus.Failed);
+        dispatcher.Verify();
+        publisher.Verify();
+        Mock.Mock<ICommandExecutor>().Verify(
+            x => x.Send(It.IsAny<DeterminePlexDownloadClientCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Test]
     public async Task ShouldDisposeDownloadClient_WhenJobExecutionCompletes()
     {
         // Arrange

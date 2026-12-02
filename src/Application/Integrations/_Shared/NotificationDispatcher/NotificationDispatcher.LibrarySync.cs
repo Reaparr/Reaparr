@@ -2,20 +2,51 @@ namespace Reaparr.Application;
 
 public sealed partial class NotificationDispatcher
 {
-    public Task<bool> TrackLibrarySyncStartedAsync(int plexLibraryId) =>
-        TrackLibrarySyncAsync(NotificationEvent.LibrarySyncStarted, plexLibraryId);
+    private readonly Lock _librarySyncUpdateGate = new();
+    private readonly Dictionary<int, (long Timestamp, IReadOnlyList<LibraryProgressItem> Items)> _lastLibrarySyncUpdate = new();
+
+    public Task<bool> TrackLibrarySyncStartedAsync(int plexLibraryId)
+    {
+        lock (_librarySyncUpdateGate)
+            _lastLibrarySyncUpdate.Remove(plexLibraryId);
+        return TrackLibrarySyncAsync(NotificationEvent.LibrarySyncStarted, plexLibraryId);
+    }
 
     public Task<bool> TrackLibrarySyncCompletedAsync(int plexLibraryId) =>
-        TrackLibrarySyncAsync(NotificationEvent.LibrarySyncCompleted, plexLibraryId);
+        TrackLibrarySyncTerminalAsync(NotificationEvent.LibrarySyncCompleted, plexLibraryId);
 
     public Task<bool> TrackLibrarySyncFailedAsync(int plexLibraryId) =>
-        TrackLibrarySyncAsync(NotificationEvent.LibrarySyncFailed, plexLibraryId);
+        TrackLibrarySyncTerminalAsync(NotificationEvent.LibrarySyncFailed, plexLibraryId);
+
+    private Task<bool> TrackLibrarySyncTerminalAsync(NotificationEvent eventType, int plexLibraryId)
+    {
+        lock (_librarySyncUpdateGate)
+            _lastLibrarySyncUpdate.Remove(plexLibraryId);
+        return TrackLibrarySyncAsync(eventType, plexLibraryId);
+    }
 
     public async Task<bool> TrackLibrarySyncUpdateAsync(LibraryProgress progress)
     {
+        var now = _clock.GetTimestamp();
+        lock (_librarySyncUpdateGate)
+        {
+            if (
+                _lastLibrarySyncUpdate.TryGetValue(progress.PlexLibraryId, out var previous)
+                && (_clock.GetElapsedTime(previous.Timestamp, now) < TimeSpan.FromSeconds(1)
+                    || (previous.Items.Count == progress.Items.Count
+                        && previous.Items.Zip(progress.Items).All(pair =>
+                            pair.First.MediaType == pair.Second.MediaType
+                            && pair.First.Received == pair.Second.Received
+                            && pair.First.Total == pair.Second.Total)))
+            )
+                return false;
+            _lastLibrarySyncUpdate[progress.PlexLibraryId] = (now, progress.Items);
+        }
+
         var data = await LoadLibraryIdentityAsync(progress.PlexLibraryId);
         if (data is not { } syncData)
             return false;
+        var hasUnknownTotals = progress.Items.Any(x => x.Total < 0);
         return TryPublish(
             NotificationEvent.LibrarySyncUpdate,
             new
@@ -26,11 +57,19 @@ public sealed partial class NotificationDispatcher
                 syncData.PlexLibraryDisplayName,
                 PlexLibraryType = syncData.PlexLibraryType.ToString(),
                 progress.Received,
-                progress.Total,
-                progress.Percentage,
-                progress.TimeRemaining,
+                Total = hasUnknownTotals ? (int?)null : progress.Total,
+                Percentage = hasUnknownTotals ? (decimal?)null : progress.Percentage,
+                TimeRemaining = hasUnknownTotals ? (TimeSpan?)null : progress.TimeRemaining,
                 progress.IsComplete,
-                progress.Items,
+                Items = progress.Items.Select(item => new
+                {
+                    item.MediaType,
+                    item.Received,
+                    Total = item.Total < 0 ? (int?)null : item.Total,
+                    Percentage = item.Total < 0 ? (decimal?)null : item.Percentage,
+                    TimeRemaining = item.Total < 0 ? (TimeSpan?)null : item.TimeRemaining,
+                    item.IsComplete,
+                }).ToArray(),
             }
         );
     }

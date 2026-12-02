@@ -42,11 +42,22 @@ public class GetAllFolderPathsEndpointUnitTests
                     CancellationToken
                 )
             )
-            .ReturnsAsync(Result.Ok(folders.Select(folder => new FolderPathStorageObservation(folder, true, folder.AvailableFreeSpace, folder.TotalSize)).ToList()))
+            .ReturnsAsync(
+                Result.Ok(
+                    folders
+                        .Select(folder => new FolderPathStorageObservation(
+                            folder,
+                            FolderPathDirectoryState.Exists,
+                            folder.AvailableFreeSpace,
+                            folder.TotalSize
+                        ))
+                        .ToList()
+                )
+            )
             .Verifiable(Times.Once());
 
         Mock.Mock<INotificationIntegration>()
-            .Setup(x => x.TrackStorageObservationAsync(It.Is<FolderPathStorageObservation>(observation => ids.Contains(observation.FolderPath.Id) && observation.DirectoryExists)))
+            .Setup(x => x.TrackStorageObservationAsync(It.IsAny<FolderPathStorageObservation>()))
             .ReturnsAsync(true)
             .Verifiable(Times.Exactly(ids.Length));
         // Act

@@ -9,6 +9,44 @@ namespace Reaparr.PlexApi.UnitTests;
 public class GetLibrarySectionsCommandHandlerUnitTests : BaseUnitTest<GetLibrarySectionsCommandHandler>
 {
     [Test]
+    [Arguments(null, null, false)]
+    [Arguments(1L, null, false)]
+    [Arguments(0L, 1L, false)]
+    [Arguments(0L, 0L, true)]
+    public async Task ShouldRequireEvidenceForEmptySections(long? size, long? total, bool authoritative)
+    {
+        // Arrange
+        await SetupDatabase(9302, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+        });
+        var serverId = await IDbContext.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
+        var sdk = new Mock<IPlexAPI>();
+        sdk.Setup(x => x.Library.GetSectionsAsync()).ReturnsAsync(new GetSectionsResponse
+        {
+            StatusCode = 200,
+            RawResponse = new HttpResponseMessage(HttpStatusCode.OK),
+            Object = new GetSectionsResponseBody
+            {
+                MediaContainer = new GetSectionsMediaContainer { Directory = [], Size = size, TotalSize = total },
+            },
+        });
+        Mock.Mock<IPlexApiClientFactory>()
+            .Setup(x => x.CreateClient(It.IsAny<string>(), It.IsAny<PlexApiClientOptions>(), It.IsAny<CancellationToken>()))
+            .Returns(sdk.Object);
+
+        // Act
+        var result = await Sut.ExecuteAsync(new GetLibrarySectionsCommand(serverId), CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBe(authoritative);
+        result.Errors.Count.ShouldBe(authoritative ? 0 : 1);
+        if (authoritative)
+            result.Value.ShouldBeEmpty();
+    }
+
+    [Test]
     public async Task ShouldClassifyLibraryFamiliesWithoutChangingItemTypes_WhenReadingSections()
     {
         // Arrange

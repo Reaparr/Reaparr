@@ -377,7 +377,8 @@ public static partial class DbContextExtensions
             _ => throw new ArgumentOutOfRangeException(nameof(key), key, "Unsupported download task type."),
         };
 
-        Task<int> UpdateStatusAsync<T>(DbSet<T> tasks) where T : DownloadTaskBase
+        Task<int> UpdateStatusAsync<T>(DbSet<T> tasks)
+            where T : DownloadTaskBase
         {
             var query = tasks.Where(x => x.Id == key.Id);
             if (expectedStatus is { } expected)

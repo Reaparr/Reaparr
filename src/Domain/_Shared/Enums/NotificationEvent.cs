@@ -3,110 +3,121 @@ namespace Reaparr.Domain;
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum NotificationEvent
 {
+    // These IDs are persisted. Retired members remain readable but are not in the active event catalog.
+
     [JsonStringEnumMemberName("download.started")]
-    DownloadStarted,
+    DownloadStarted = 0,
 
     [JsonStringEnumMemberName("download.paused")]
-    DownloadPaused,
+    DownloadPaused = 1,
 
     [JsonStringEnumMemberName("download.resumed")]
-    DownloadResumed,
+    DownloadResumed = 2,
+
+    [JsonStringEnumMemberName("download.finished")]
+    DownloadFinished = 3,
 
     [JsonStringEnumMemberName("download.completed")]
-    DownloadCompleted,
+    DownloadCompleted = 4,
 
     [JsonStringEnumMemberName("download.failed")]
-    DownloadFailed,
+    DownloadFailed = 5,
 
     [JsonStringEnumMemberName("library_sync.started")]
-    LibrarySyncStarted,
+    LibrarySyncStarted = 6,
 
     [JsonStringEnumMemberName("library_sync.update")]
-    LibrarySyncUpdate,
+    LibrarySyncUpdate = 7,
 
     [JsonStringEnumMemberName("library_sync.completed")]
-    LibrarySyncCompleted,
+    LibrarySyncCompleted = 8,
 
     [JsonStringEnumMemberName("library_sync.failed")]
-    LibrarySyncFailed,
-
-    [JsonStringEnumMemberName("plex_access.library_granted")]
-    PlexAccessLibraryGranted,
-
-    [JsonStringEnumMemberName("plex_access.library_revoked")]
-    PlexAccessLibraryRevoked,
-
-    [JsonStringEnumMemberName("plex_connectivity.server_offline")]
-    PlexConnectivityServerOffline,
-
-    [JsonStringEnumMemberName("plex_connectivity.server_online")]
-    PlexConnectivityServerOnline,
-
-    [JsonStringEnumMemberName("library_media.changed")]
-    LibraryMediaChanged,
-
-    [JsonStringEnumMemberName("reaparr_update.available")]
-    ReaparrUpdateAvailable,
-
-    [JsonStringEnumMemberName("sonarr.unreachable")]
-    SonarrUnreachable,
-
-    [JsonStringEnumMemberName("sonarr.reachable")]
-    SonarrReachable,
-
-    [JsonStringEnumMemberName("sonarr.credentials_rejected")]
-    SonarrCredentialsRejected,
-
-    [JsonStringEnumMemberName("sonarr.credentials_restored")]
-    SonarrCredentialsRestored,
-
-    [JsonStringEnumMemberName("radarr.unreachable")]
-    RadarrUnreachable,
-
-    [JsonStringEnumMemberName("radarr.reachable")]
-    RadarrReachable,
-
-    [JsonStringEnumMemberName("radarr.credentials_rejected")]
-    RadarrCredentialsRejected,
-
-    [JsonStringEnumMemberName("radarr.credentials_restored")]
-    RadarrCredentialsRestored,
-
-    [JsonStringEnumMemberName("storage_health.destination_missing")]
-    StorageDestinationMissing,
-
-    [JsonStringEnumMemberName("storage_health.destination_found")]
-    StorageDestinationFound,
-
-    [JsonStringEnumMemberName("storage_health.space_low")]
-    StorageSpaceLow,
-
-    [JsonStringEnumMemberName("storage_health.space_restored")]
-    StorageSpaceRestored,
-
-    [JsonStringEnumMemberName("plex_server.discovered")]
-    PlexServerDiscovered,
-
-    [JsonStringEnumMemberName("plex_library.discovered")]
-    PlexLibraryDiscovered,
-
-    [JsonStringEnumMemberName("instance.ready")]
-    InstanceReady,
-
-    [JsonStringEnumMemberName("instance.shutdown_started")]
-    InstanceShutdownStarted,
-
-    [JsonStringEnumMemberName("notification.test")]
-    Test,
+    LibrarySyncFailed = 9,
 
     [JsonStringEnumMemberName("plex_access.server_granted")]
-    PlexAccessServerGranted,
+    PlexAccessServerGranted = 10,
 
     [JsonStringEnumMemberName("plex_access.server_revoked")]
-    PlexAccessServerRevoked,
+    PlexAccessServerRevoked = 11,
+
+    [JsonStringEnumMemberName("plex_access.library_granted")]
+    PlexAccessLibraryGranted = 12,
+
+    [JsonStringEnumMemberName("plex_access.library_revoked")]
+    PlexAccessLibraryRevoked = 13,
+
+    [JsonStringEnumMemberName("plex_connectivity.server_offline")]
+    PlexConnectivityServerOffline = 14,
+
+    [JsonStringEnumMemberName("plex_connectivity.server_online")]
+    PlexConnectivityServerOnline = 15,
 
     [JsonStringEnumMemberName("plex_account.credentials_rejected")]
-    PlexAccountCredentialsRejected,
+    PlexAccountCredentialsRejected = 16,
+
+    [JsonStringEnumMemberName("plex_account.credentials_restored")]
+    PlexAccountCredentialsRestored = 17,
+
+    [JsonStringEnumMemberName("library_inventory.changed")]
+    LibraryInventoryChanged = 18,
+
+    [JsonStringEnumMemberName("reaparr_update.available")]
+    ReaparrUpdateAvailable = 19,
+
+    [JsonStringEnumMemberName("sonarr.unreachable")]
+    SonarrUnreachable = 20,
+
+    [JsonStringEnumMemberName("sonarr.reachable")]
+    SonarrReachable = 21,
+
+    [JsonStringEnumMemberName("sonarr.credentials_rejected")]
+    SonarrCredentialsRejected = 22,
+
+    [JsonStringEnumMemberName("sonarr.credentials_restored")]
+    SonarrCredentialsRestored = 23,
+
+    [JsonStringEnumMemberName("radarr.unreachable")]
+    RadarrUnreachable = 24,
+
+    [JsonStringEnumMemberName("radarr.reachable")]
+    RadarrReachable = 25,
+
+    [JsonStringEnumMemberName("radarr.credentials_rejected")]
+    RadarrCredentialsRejected = 26,
+
+    [JsonStringEnumMemberName("radarr.credentials_restored")]
+    RadarrCredentialsRestored = 27,
+
+    [JsonStringEnumMemberName("storage_health.destination_missing")]
+    StorageDestinationMissing = 28,
+
+    [JsonStringEnumMemberName("storage_health.destination_found")]
+    StorageDestinationFound = 29,
+
+    [JsonStringEnumMemberName("storage_health.space_low")]
+    StorageSpaceLow = 30,
+
+    [JsonStringEnumMemberName("storage_health.space_restored")]
+    StorageSpaceRestored = 31,
+
+    [JsonStringEnumMemberName("plex_server.discovered")]
+    PlexServerDiscovered = 32,
+
+    [JsonStringEnumMemberName("plex_library.discovered")]
+    PlexLibraryDiscovered = 33,
+
+    [JsonStringEnumMemberName("instance.ready")]
+    InstanceReady = 34,
+
+    [JsonStringEnumMemberName("instance.shutdown_started")]
+    InstanceShutdownStarted = 35,
+
+    [JsonStringEnumMemberName("notification.test")]
+    Test = 36,
+
+    [JsonStringEnumMemberName("library_media.changed")]
+    LibraryMediaChanged = 37,
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
