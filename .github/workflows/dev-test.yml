@@ -303,23 +303,16 @@ jobs:
                 working-directory: src/AppHost/ClientApp/
 
     Front-End-Integration-Tests:
+        name: Front-End-Integration-Tests (shard ${{ matrix.shard }})
         needs: [ Check-Frontend-Changes, Check-PR-Status ]
         if: needs.Check-Frontend-Changes.outputs.should_run == 'true' && (needs.Check-PR-Status.result == 'success' || github.event_name == 'workflow_dispatch')
         runs-on: ubuntu-latest
         timeout-minutes: 15
         strategy:
-            # Shard locally while Cypress Cloud scheduling is unavailable.
+            # cypress-split discovers the same specs on each runner and assigns disjoint shards.
             fail-fast: false
             matrix:
-                include:
-                    -   containers: 1
-                        spec: 'cypress/e2e/pages/+(library|responsive)/**/*.cy.{js,jsx,ts,tsx}'
-                    -   containers: 2
-                        spec: 'cypress/e2e/pages/+(media-families|authentication|photos)/**/*.cy.{js,jsx,ts,tsx}'
-                    -   containers: 3
-                        spec: 'cypress/e2e/pages/+(general|dialogs)/**/*.cy.{js,jsx,ts,tsx}'
-                    -   containers: 4
-                        spec: 'cypress/e2e/pages/!(library|responsive|media-families|authentication|photos|general|dialogs)/**/*.cy.{js,jsx,ts,tsx}'
+                shard: [1, 2, 3, 4]
         steps:
             -   uses: actions/checkout@v7
                 with:
@@ -344,10 +337,11 @@ jobs:
                     record: false
                     browser: ${{ steps.chrome.outputs.chrome-path }}
                     start: bun run static-server
-                    spec: ${{ matrix.spec }}
                     working-directory: ./src/AppHost/ClientApp/
                     wait-on: 'http://localhost:${{ env.PORT }}'
                 env:
+                    SPLIT: ${{ strategy.job-total }}
+                    SPLIT_INDEX: ${{ strategy.job-index }}
                     CYPRESS_NODE_ENV: development
                     PORT: 3035
                     CYPRESS_WEB_PORT: 3035
