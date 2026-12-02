@@ -77,6 +77,26 @@ describe('AccountGenerateTokenDialog', () => {
 		return wrapper;
 	}
 
+	test('Should show the next account token after abandoning a code challenge', async () => {
+		mock.onGet(endpoint).reply(200, generateResultDTO<GeneratePlexTokenResponse>({
+			isUnAuthorized: false, needsVerificationCode: true, plexAuthToken: '',
+		}));
+		mock.onGet(PlexAccountPaths.generatePlexTokenEndpoint(43)).reply(200, generateResultDTO<GeneratePlexTokenResponse>({
+			isUnAuthorized: false, needsVerificationCode: false, plexAuthToken: 'second-account-token',
+		}));
+		const rendered = await render();
+		const dialog = rendered.findComponent(cardDialogStub);
+		dialog.vm.$emit('opened');
+		await flushPromises();
+		expect(rendered.find('[data-cy="2fa-code-verification-input"]').exists()).toBe(true);
+
+		dialog.vm.$emit('closed');
+		useAccountDialogStore().id = 43;
+		dialog.vm.$emit('opened');
+		await flushPromises();
+		expect(rendered.get('[data-cy="generate-token-dialog-token-input"]').attributes('value')).toBe('second-account-token');
+	});
+
 	test('Should show an inline token error and clear it when retrying after reopening', async () => {
 		// Arrange
 		const errorMessage = 'Plex token generation failed';

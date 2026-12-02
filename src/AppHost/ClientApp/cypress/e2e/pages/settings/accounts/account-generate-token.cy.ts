@@ -100,6 +100,32 @@ describe('Add Plex account to Reaparr', () => {
 		});
 	});
 
+	it('Should show the second account token after leaving the first account’s code prompt', () => {
+		cy.getPageData().then(({ plexAccounts }) => {
+			const [first, second] = plexAccounts;
+			if (!first || !second) throw new Error('Expected two accounts in the fixture');
+			cy.intercept('GET', PlexAccountPaths.generatePlexTokenEndpoint(first.id, { verificationCode: '' }), {
+				body: generateResultDTO<GeneratePlexTokenResponse>({
+					isUnAuthorized: false, needsVerificationCode: true, plexAuthToken: '',
+				}),
+			});
+			cy.intercept('GET', PlexAccountPaths.generatePlexTokenEndpoint(second.id, { verificationCode: '' }), {
+				body: generateResultDTO<GeneratePlexTokenResponse>({
+					isUnAuthorized: false, needsVerificationCode: false, plexAuthToken: 'second-account-token',
+				}),
+			});
+			cy.getCy(`account-card-id-${first.id}`).click();
+			cy.getCy('account-dialog-generate-token-button').click();
+			cy.getCy('2fa-code-verification-input').find('[data-test="single-input"]').first().type('1');
+			cy.getCy('generate-token-dialog-hide-button').click();
+			cy.getCy('account-dialog-form').within(() => cy.getCy('dialog-close-button').click());
+			cy.getCy(`account-card-id-${second.id}`).click();
+			cy.getCy('account-dialog-generate-token-button').click();
+			cy.getCy('generate-token-dialog-token-input').should('have.value', 'second-account-token');
+			cy.getCy('generate-token-dialog-copy-button').should('be.visible');
+		});
+	});
+
 	it('Should generate and copy a plex token when the plex account has an username, password and is 2FA', () => {
 		cy.getPageData().then(({ plexAccounts }) => {
 			const account: PlexAccountDTO = plexAccounts[0]!;
