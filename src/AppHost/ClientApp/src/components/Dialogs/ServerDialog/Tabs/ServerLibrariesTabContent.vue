@@ -10,7 +10,7 @@
 			:key="library.id"
 			class="server-library-row"
 			col-label="3"
-			:label="library.title">
+			:label="libraryStore.getLibraryName(library.id)">
 			<template #append>
 				<QMediaTypeIcon
 					:media-type="library.type"

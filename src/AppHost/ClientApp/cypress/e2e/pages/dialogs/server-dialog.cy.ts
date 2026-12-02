@@ -49,6 +49,25 @@ describe('Reaparr Server Dialog', () => {
 		cy.getCy('server-dialog-cy').should('not.exist');
 	});
 
+	it('masks library control labels without changing which library they address', () => {
+		cy.getPageData().then(({ plexServers, plexLibraries, settings }) => {
+			const server = plexServers.find((item) => item.isEnabled)!;
+			const library = plexLibraries.find((item) => item.plexServerId === server.id)!;
+			cy.intercept('GET', SettingsPaths.getUserSettingsEndpoint(), (req) => req.reply({ body: generateResultDTO(settings), ...headers }));
+			for (const masked of [true, false]) {
+				cy.then(() => {
+					settings.debugSettings.maskLibraryNames = masked;
+				});
+				cy.reload();
+				cy.getPageData();
+				cy.getCy(`server-drawer-item-${server.id}`).filter(':visible').first().closest('.q-expansion-item').find('[data-cy^="server-dialog-"]').click();
+				cy.getCy('server-dialog-tab-4').click();
+				cy.getCy(`library-toggle-${library.id}`).closest('.server-library-row').find('.help-row-label .q-text')
+					.should('have.text', masked ? '**MASKED**' : library.title);
+			}
+		});
+	});
+
 	it('persists an edited server alias and keeps the masked name out of the editor', () => {
 		cy.getPageData().then(({ plexServers, settings }) => {
 			const server = plexServers.find((item) => item.isEnabled)!;
