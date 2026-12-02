@@ -142,9 +142,9 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        result.Value.Count.ShouldBe(serverCount);
+        result.Value.Servers.Count.ShouldBe(serverCount);
 
-        var connections = result.Value.SelectMany(x => x.PlexServer.PlexServerConnections).ToList();
+        var connections = result.Value.Servers.SelectMany(x => x.PlexServer.PlexServerConnections).ToList();
 
         connections.Select(connection => connection.Url).ShouldBeUnique();
     }
@@ -194,7 +194,7 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
         // Assert
         result.IsSuccess.ShouldBeTrue();
 
-        var connections = result.Value.SelectMany(x => x.PlexServer.PlexServerConnections).ToList();
+        var connections = result.Value.Servers.SelectMany(x => x.PlexServer.PlexServerConnections).ToList();
 
         connections.Select(connection => connection.Url).ShouldBeUnique();
     }
@@ -234,7 +234,8 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        result.Value.Count.ShouldBe(serverCount);
+        result.Value.Servers.Count.ShouldBe(serverCount);
+        result.Value.ObservedServerIdentifiers.ShouldBeNull();
     }
 
     [Test]
@@ -257,6 +258,9 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
             config.PlexServerAccessCount = serverCount;
         });
 
+        var secondOnly = response2.PlexDevices!.First(x => x.Provides.Contains("server"));
+        secondOnly.ClientIdentifier = "second-view-only";
+        secondOnly.AccessToken = string.Empty;
         SetCallMock(response1, response2);
 
         // Act
@@ -265,11 +269,40 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        result.Value.Count.ShouldBe(serverCount);
+        result.Value.Servers.Count.ShouldBe(serverCount);
+        result.Value.Servers.Select(x => x.PlexServer.MachineIdentifier).ShouldNotContain("second-view-only");
+        result.Value.ObservedServerIdentifiers.ShouldNotBeNull().ShouldContain("second-view-only");
 
-        var connections = result.Value.SelectMany(x => x.PlexServer.PlexServerConnections).ToList();
+        var connections = result.Value.Servers.SelectMany(x => x.PlexServer.PlexServerConnections).ToList();
 
         connections.Select(connection => connection.Url).ShouldBeUnique();
+    }
+
+    [Test]
+    [Arguments(true, true)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task ShouldConfirmEmptyInventoryOnlyWhenBothDeviceListsExist(bool firstPresent, bool secondPresent)
+    {
+        // Arrange
+        await SetupDatabase(1234, config => config.PlexAccountCount = 1);
+        var accountId = await IDbContext.PlexAccounts.Select(x => x.Id).SingleAsync(CancellationToken);
+        var first = FakePlexApiData.GetServerResourcesResponse(HttpStatusCode.OK, new Seed(939));
+        var second = FakePlexApiData.GetServerResourcesResponse(HttpStatusCode.OK, new Seed(940));
+        first.PlexDevices = firstPresent ? [] : null;
+        second.PlexDevices = secondPresent ? [] : null;
+        SetCallMock(first, second);
+
+        // Act
+        var result = await Sut.ExecuteAsync(new GetAccessiblePlexServersCommand(accountId), CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Value.Servers.ShouldBeEmpty();
+        if (firstPresent && secondPresent)
+            result.Value.ObservedServerIdentifiers.ShouldNotBeNull().ShouldBeEmpty();
+        else
+            result.Value.ObservedServerIdentifiers.ShouldBeNull();
     }
 
     [Test]
@@ -452,14 +485,14 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        result.Value.Count.ShouldBe(1);
+        result.Value.Servers.Count.ShouldBe(1);
 
-        var server1 = result.Value.First();
+        var server1 = result.Value.Servers.First();
         server1.ShouldNotBeNull();
 
         result.IsSuccess.ShouldBeTrue();
 
-        var connections = result.Value.SelectMany(x => x.PlexServer.PlexServerConnections).ToList();
+        var connections = result.Value.Servers.SelectMany(x => x.PlexServer.PlexServerConnections).ToList();
 
         connections.Select(connection => connection.Url).ShouldBeUnique();
     }

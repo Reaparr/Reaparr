@@ -620,6 +620,7 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
         ]);
 
         var serverRapport = new RefreshPlexServerAccessRapport(plexAccount.Id, plexAccount.DisplayName);
+        serverRapport.ObservedServerIdentifiers = new HashSet<string> { retainedServer.MachineIdentifier };
         serverRapport.AddUpdated(retainedServer.Id, retainedServer.Name);
         serverRapport.AddRevoked(revokedServer.Id, revokedServer.Name);
 
@@ -713,6 +714,9 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
             .Select(x => new { x.PlexAccountId, x.PlexLibraryId })
             .ToListAsync(CancellationToken);
         accessAfter.ShouldBe([new { PlexAccountId = otherAccount.Id, PlexLibraryId = revokedLibrary.Id }]);
+        var transitions = await IDbContext.PlexLibraryAccessHistoryEvents.Where(x => x.State == PlexAccessState.Revoked)
+            .Select(x => new { x.PlexAccountId, x.PlexLibraryId }).ToListAsync(CancellationToken);
+        transitions.ShouldBe([new { PlexAccountId = plexAccount.Id, PlexLibraryId = (int?)revokedLibrary.Id }]);
         if (!libraryRefreshFails)
             result
                 .Value.Single()

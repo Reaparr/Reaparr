@@ -4,7 +4,7 @@ using LukeHagar.PlexAPI.SDK.Models.Requests;
 namespace Reaparr.PlexApi;
 
 public class GetAccessiblePlexServersCommandHandler
-    : ICommandHandler<GetAccessiblePlexServersCommand, Result<List<PlexServerAccessDTO>>>
+    : ICommandHandler<GetAccessiblePlexServersCommand, Result<PlexServerDiscoveryResult>>
 {
     private readonly IReaparrDbContext _dbContext;
     private readonly IPlexApiClientFactory _plexApiClientFactory;
@@ -18,7 +18,7 @@ public class GetAccessiblePlexServersCommandHandler
         _plexApiClientFactory = plexApiClientFactory;
     }
 
-    public async Task<Result<List<PlexServerAccessDTO>>> ExecuteAsync(
+    public async Task<Result<PlexServerDiscoveryResult>> ExecuteAsync(
         GetAccessiblePlexServersCommand command,
         CancellationToken ct
     )
@@ -41,7 +41,7 @@ public class GetAccessiblePlexServersCommandHandler
             return plexDevicesResult.ToResult();
 
         var plexServers = plexDevicesResult
-            .Value.FindAll(x => x.Provides.Contains("server"))
+            .Value.Devices.Where(x => x.Provides.Contains("server"))
             .Select(x => new PlexServerAccessDTO
             {
                 AccessToken = new ServerAccessTokenDTO
@@ -106,10 +106,10 @@ public class GetAccessiblePlexServersCommandHandler
             })
             .ToList();
 
-        return Result.Ok(plexServers);
+        return Result.Ok(new PlexServerDiscoveryResult(plexServers, plexDevicesResult.Value.ObservedServerIdentifiers));
     }
 
-    private async Task<Result<List<PlexDevice>>> GetDevices(
+    private async Task<Result<(List<PlexDevice> Devices, IReadOnlySet<string>? ObservedServerIdentifiers)>> GetDevices(
         string plexToken,
         string clientId,
         CancellationToken cancellationToken
@@ -144,13 +144,17 @@ public class GetAccessiblePlexServersCommandHandler
             return Result.Merge(result[0].ToResult(), result[1].ToResult());
 
         if (result[0].IsFailed && result[1].IsSuccess)
-            return result[1].ToApiResult(x => x.PlexDevices ?? []);
+            return result[1].ToApiResult(x => (x.PlexDevices ?? [], (IReadOnlySet<string>?)null));
 
         if (result[0].IsSuccess && result[1].IsFailed)
-            return result[0].ToApiResult(x => x.PlexDevices ?? []);
+            return result[0].ToApiResult(x => (x.PlexDevices ?? [], (IReadOnlySet<string>?)null));
 
         var deviceList1 = result[0].Value.PlexDevices?.FindAll(x => x.Provides.Contains("server")) ?? [];
         var deviceList2 = result[1].Value.PlexDevices?.FindAll(x => x.Provides.Contains("server")) ?? [];
+        // A server listed by either resource view is not confirmed absent, even without an access token.
+        IReadOnlySet<string>? observed = result[0].Value.PlexDevices is null || result[1].Value.PlexDevices is null
+            ? null
+            : deviceList1.Concat(deviceList2).Select(device => device.ClientIdentifier).ToHashSet();
 
         var uniqueConnections = new HashSet<string>();
 
@@ -171,6 +175,6 @@ public class GetAccessiblePlexServersCommandHandler
             });
         }
 
-        return Result.Ok(deviceList1);
+        return Result.Ok((deviceList1, observed));
     }
 }
