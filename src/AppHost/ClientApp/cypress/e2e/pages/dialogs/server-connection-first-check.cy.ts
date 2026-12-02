@@ -4,6 +4,44 @@ import { generateResultDTO } from '@mock';
 import type { PlexServerStatusDTO } from '@dto';
 
 describe('First manual server connection check', () => {
+	it('keeps test identity with the current draft and allows an untested address to be saved', () => {
+		cy.basePageSetup({ plexAccountCount: 1, plexServerCount: 1 }).then(({ plexServers, plexServerConnections }) => {
+			const server = plexServers[0]!;
+			const delayed = Promise.withResolvers<undefined>();
+			const started = Promise.withResolvers<undefined>();
+			cy.intercept('POST', PlexServerConnectionPaths.validatePlexServerConnectionEndpoint(), (req) => {
+				const a = req.body.url === 'http://a.example';
+				req.alias = a ? 'testDraftA' : 'testDraftB';
+				const reply = () => req.reply({ body: generateResultDTO({ machineIdentifier: a ? 'identity-a' : 'identity-b', version: '1' }), ...headers });
+				if (!a) return reply();
+				started.resolve(undefined);
+				return delayed.promise.then(reply);
+			});
+			cy.intercept('POST', PlexServerConnectionPaths.createPlexServerConnectionEndpoint(), (req) => {
+				expect(req.body.url).to.equal('http://c.example');
+				req.reply({ statusCode: 201, body: generateResultDTO({ ...plexServerConnections[0], ...req.body, id: 987, isCustom: true }), ...headers });
+			}).as('createDraft');
+			cy.visitEmptyPage();
+			cy.getCy(`server-drawer-item-${server.id}`).filter(':visible').first().closest('.q-item').find('[data-cy^="server-dialog-"]').click();
+			cy.getCy('server-dialog-tab-2').click();
+			cy.contains('button', 'Add connection').click();
+			cy.getCy('draft-connection-url').type('http://a.example');
+			cy.getCy('validation-button').filter(':visible').click();
+			cy.then(() => started.promise);
+			cy.getCy('draft-connection-url').clear().type('http://b.example');
+			cy.getCy('validation-button').filter(':visible').click();
+			cy.getCy('draft-connection-identity').should('have.value', 'identity-b');
+			cy.then(() => delayed.resolve(undefined));
+			cy.wait('@testDraftA').its('response.body.value.machineIdentifier').should('eq', 'identity-a');
+			cy.getCy('draft-connection-identity').should('have.value', 'identity-b');
+			cy.getCy('draft-connection-url').clear().type('http://c.example');
+			cy.getCy('draft-connection-identity').should('not.exist');
+			cy.contains('button', 'Create Connection').click();
+			cy.wait('@createDraft');
+			cy.contains('.server-connection-row', 'http://c.example').should('be.visible');
+		});
+	});
+
 	it('updates an unchecked row immediately and displays a later failure without refreshing the connection list', () => {
 		// Arrange
 		cy.viewport(1280, 800);
