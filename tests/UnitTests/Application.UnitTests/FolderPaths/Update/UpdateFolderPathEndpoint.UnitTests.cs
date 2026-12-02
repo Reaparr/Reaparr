@@ -39,7 +39,7 @@ public class UpdateFolderPathEndpointUnitTests
                         command
                             .FolderPaths.Select(folder => new FolderPathStorageObservation(
                                 folder,
-                                FolderPathDirectoryState.Exists,
+                                true,
                                 folder.AvailableFreeSpace,
                                 folder.TotalSize
                             ))
@@ -330,7 +330,7 @@ public class UpdateFolderPathEndpointUnitTests
                 (EnrichFolderPathDirectoryStatsCommand command, CancellationToken _) =>
                     Result.Ok(
                         command
-                            .FolderPaths.Select(folder => new FolderPathStorageObservation(folder, FolderPathDirectoryState.Exists, null, null))
+                            .FolderPaths.Select(folder => new FolderPathStorageObservation(folder, true, null, null))
                             .ToList()
                     )
             )
@@ -422,7 +422,7 @@ public class UpdateFolderPathEndpointUnitTests
                 (EnrichFolderPathDirectoryStatsCommand command, CancellationToken _) =>
                     Result.Ok(
                         command
-                            .FolderPaths.Select(folder => new FolderPathStorageObservation(folder, FolderPathDirectoryState.Exists, null, null))
+                            .FolderPaths.Select(folder => new FolderPathStorageObservation(folder, true, null, null))
                             .ToList()
                     )
             )
