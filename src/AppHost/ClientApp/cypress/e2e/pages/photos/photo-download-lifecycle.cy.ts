@@ -19,7 +19,7 @@ const album: PhotoAlbumBrowseDTO = {
 	assetBytes: 2048,
 };
 
-function setup() {
+function setup(mixed = false) {
 	cy.intercept({ method: 'GET', pathname: '/api/**' }, (request) => {
 		if (request.url.includes('/api/PlexPhoto/')) return;
 		throw new Error(`Unmocked API request: ${request.method} ${request.url}`);
@@ -35,8 +35,8 @@ function setup() {
 		override: {
 			plexServer: (items) => items.map((item) => ({ ...item, id: serverId, name: 'Photo server' })),
 			plexServerConnections: (items) => items,
-			plexLibraries: (items) => items.map((item) => ({ ...item, id: libraryId, type: PlexMediaType.PhotoAlbum, plexServerId: serverId, title: 'Photo library', isEnabled: true, syncedAt: '2026-01-01T00:00:00Z' })),
-			plexAccounts: (items) => items.map((item) => ({ ...item, plexServerAccess: [serverId], plexLibraryAccess: [libraryId] })),
+			plexLibraries: (items) => (mixed ? [libraryId, libraryId + 1] : [libraryId]).map((id) => ({ ...items[0]!, id, type: PlexMediaType.PhotoAlbum, plexServerId: serverId, defaultDestinationId: id === libraryId ? 42 : 5, title: `Photo library ${id}`, isEnabled: true, syncedAt: '2026-01-01T00:00:00Z' })),
+			plexAccounts: (items) => items.map((item) => ({ ...item, plexServerAccess: [serverId], plexLibraryAccess: mixed ? [libraryId, libraryId + 1] : [libraryId] })),
 			downloadTasks: (items) => items,
 			settings: (settings) => ({ ...settings, confirmationSettings: { ...settings.confirmationSettings, askDownloadPhotoAlbumConfirmation: true } }),
 			folderPaths: (items) => [...items, {
@@ -46,9 +46,10 @@ function setup() {
 			}],
 		},
 	});
+	const albums = mixed ? [album, { ...album, id: albumId + 1, title: 'Second album', plexLibraryId: libraryId + 1 }] : [album];
 	cy.intercept('GET', '**/api/PlexPhoto/albums*', {
 		statusCode: 200,
-		body: generateResultDTO({ items: [album], page: 1, pageSize: 100, totalCount: 1, totalAssetBytes: 2048 }),
+		body: generateResultDTO({ items: albums, page: 1, pageSize: 100, totalCount: albums.length, totalAssetBytes: 2048 * albums.length }),
 		...headers,
 	}).as('photoAlbums');
 	cy.intercept({ method: 'GET', pathname: '/api/PlexPhoto/assets' }, {
@@ -95,14 +96,34 @@ describe('Photos download lifecycle', () => {
 			expect(body.downloadMedias).to.have.length(1);
 			expect(body.downloadMedias[0]).to.include({ plexLibraryId: libraryId, plexServerId: serverId, type: PlexMediaType.PhotoAlbum, selectionKind: PhotoItemKind.Album });
 			expect(body.downloadMedias[0].qualities).to.deep.equal([]);
-			expect(body.destinationFolderPathId).to.be.a('number');
+			expect(body.destinationFolderPathId).to.equal(null);
 		});
+		cy.get('.download-confirmation-destination-path').should('contain.text', '/OldPhotos');
 		cy.getCy('download-confirmation-submit').should('be.visible').click();
 		cy.wait('@photoCreate').its('request.body.downloadMedias[0]').should('include', { type: PlexMediaType.PhotoAlbum, selectionKind: PhotoItemKind.Album });
+		cy.get('@photoCreate').its('request.body.destinationFolderPathId').should('eq', null);
 		cy.getCy('download-confirmation-submit').should('not.exist');
 		cy.getCy('change-view-mode-btn').filter(':visible').click();
 		cy.getCy('view-mode-poster-btn').filter(':visible').click();
 		cy.getCy(`photo-album-${libraryId}-${albumId}`).should('be.visible');
+	});
+
+	it('inherits distinct library destinations in a single confirmed download', () => {
+		setup(true);
+		cy.visit(route('/photos'));
+		cy.wait('@photoAlbums');
+		cy.getCy('change-view-mode-btn').filter(':visible').click();
+		cy.getCy('view-mode-table-btn').filter(':visible').click();
+		for (const title of [album.title, 'Second album'])
+			cy.getCy('photo-overview-table').contains('tbody tr', title).find('[role="checkbox"]').click();
+		cy.getCy('media-overview-bar-download-button').click();
+		cy.wait('@photoPreview').its('request.body.destinationFolderPathId').should('eq', null);
+		cy.get('.download-confirmation-destination-path').should('contain.text', 'Use each library');
+		cy.getCy('download-confirmation-submit').find('button').first().click();
+		cy.wait('@photoCreate').its('request.body').should((body) => {
+			expect(body.destinationFolderPathId).to.equal(null);
+			expect(body.downloadMedias.map((selection: { plexLibraryId: number }) => selection.plexLibraryId)).to.have.members([libraryId, libraryId + 1]);
+		});
 	});
 
 	it('recovers from a stale destination without closing the dialog or submitting a failed preview', () => {
@@ -144,7 +165,7 @@ describe('Photos download lifecycle', () => {
 		cy.getCy('view-mode-table-btn').filter(':visible').click();
 		cy.getCy('photo-overview-table').contains('tbody tr', album.title).find('[role="checkbox"]').click();
 		cy.getCy('media-overview-bar-download-button').click();
-		cy.wait('@photoPreview').its('request.body.destinationFolderPathId').should('eq', 5);
+		cy.wait('@photoPreview').its('request.body.destinationFolderPathId').should('eq', null);
 		cy.getCy('download-confirmation-submit').find('button').last().click();
 		cy.getCy('download-confirmation-destination-42').click();
 		cy.wait('@missingDestination').its('response.statusCode').should('eq', 404);

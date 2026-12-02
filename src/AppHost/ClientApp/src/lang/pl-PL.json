@@ -259,6 +259,7 @@
             },
             "destination": {
                 "custom-destination-option": "Zwyczaj",
+                "library-defaults": "Użyj domyślnego miejsca docelowego każdej biblioteki",
                 "header": "Miejsce docelowe pobierania:",
                 "not-set": "Nie ustawiono",
                 "selected": "Pobieranie do:"

@@ -100,7 +100,7 @@
 			<div class="download-confirmation-actions">
 				<div
 					class="download-confirmation-destination"
-					:title="selectedFolderPath.directory">
+					:title="selectedDestination">
 					<QText
 						:value="t('components.download-confirmation.destination.selected')"
 						bold="" />
@@ -122,6 +122,17 @@
 								{{ $t('components.download-confirmation.destination.header') }}
 							</q-item-label>
 							<q-separator />
+							<q-item
+								clickable
+								tag="label"
+								data-cy="download-confirmation-destination-inherit">
+								<q-item-section avatar>
+									<q-radio
+										v-model="selectedFolderPath"
+										val="inherit" />
+								</q-item-section>
+								<q-item-section>{{ t('components.download-confirmation.destination.library-defaults') }}</q-item-section>
+							</q-item>
 							<!-- Download Destination -->
 							<q-item
 								v-for="folderPath in folderPathDestinations"
@@ -187,7 +198,7 @@ import {
 	PlexMediaType,
 } from '@dto';
 import { DialogType } from '@enums';
-import { useDialogStore, useDownloadStore, useFolderPathStore } from '@store';
+import { useDialogStore, useDownloadStore, useFolderPathStore, useLibraryStore } from '@store';
 import Convert from '@class/Convert';
 import Log from 'consola';
 
@@ -212,12 +223,13 @@ const customDirectory = ref<FolderPathDTO>({
 	availableFreeSpace: null,
 	totalSize: null,
 });
-const selectedFolderPath = ref<FolderPathDTO>(get(customDirectory));
+const selectedFolderPath = ref<FolderPathDTO | 'inherit'>('inherit');
 
 const telemetry = useTelemetry();
 const { t } = useI18n();
 const downloadStore = useDownloadStore();
 const folderPathStore = useFolderPathStore();
+const libraryStore = useLibraryStore();
 const dialogStore = useDialogStore();
 useSubscription(
 	previewRequests.pipe(
@@ -280,7 +292,17 @@ const folderPathDestinations = computed(() => folderPathStore.getFolderPaths().f
 const canDownload = computed(() =>
 	!get(loading) && !get(previewFailed) && !get(noEligibleFiles) && get(downloadPreview).length > 0,
 );
-const selectedDestination = computed(() => get(selectedFolderPath).directory || t('components.download-confirmation.destination.not-set'));
+const selectedDestination = computed(() => {
+	const selected = get(selectedFolderPath);
+	if (selected !== 'inherit') return selected.directory || t('components.download-confirmation.destination.not-set');
+	const familyDefault = get(folderPathDestinations).find((path) => path.isDefault);
+	const directories = new Set(get(downloadMediaCommand).map(({ plexLibraryId }) => {
+		const id = libraryStore.getLibrary(plexLibraryId)?.defaultDestinationId;
+		return (id ? folderPathStore.getFolderPath(id) : familyDefault)?.directory;
+	}));
+	if (directories.size === 1) return [...directories][0] || t('components.download-confirmation.destination.not-set');
+	return t('components.download-confirmation.destination.library-defaults');
+});
 
 watch(selectedFolderPath, () => {
 	if (get(downloadMediaCommand).length > 0)
@@ -295,8 +317,7 @@ function openDialog(data: DownloadMediaDTO[]): void {
 		folderType: Convert.mediaTypeToFolderType(get(mediaType)),
 	});
 	set(downloadMediaCommand, []);
-	const destinations = get(folderPathDestinations);
-	set(selectedFolderPath, destinations.find((path) => path.isDefault) ?? destinations[0] ?? get(customDirectory));
+	set(selectedFolderPath, 'inherit');
 	set(downloadMediaCommand, data);
 	requestPreview('open');
 }
@@ -322,6 +343,7 @@ function cancelPreview(): void {
 }
 function buildDownloadRequest(): DownloadPreviewRequest {
 	const destination = get(selectedFolderPath);
+	if (destination === 'inherit') return { downloadMedias: get(downloadMediaCommand), destinationFolderPathId: null, customDestinationFolderPath: '' };
 	const custom = destination.id === 0;
 	const customPath = custom ? destination.directory : '';
 	let destinationFolderPathId: number | null = destination.id;

@@ -138,7 +138,7 @@ describe('DownloadConfirmation - family destinations and preview lifetime', () =
 		expect(wrapper.text()).toContain('/destination/21');
 		expect(submit().attributes('disabled')).toBeUndefined();
 		await submit().trigger('click');
-		expect(wrapper.emitted('download')?.[0]?.[0]).toMatchObject({ destinationFolderPathId: 21, customDestinationFolderPath: '' });
+		expect(wrapper.emitted('download')?.[0]?.[0]).toMatchObject({ destinationFolderPathId: null, customDestinationFolderPath: '' });
 	});
 
 	test.each([PlexMediaType.MusicTrack, PlexMediaType.PhotoImage])('Should omit video quality controls from a %s preview', async (type) => {
@@ -243,7 +243,7 @@ describe('DownloadConfirmation - family destinations and preview lifetime', () =
 
 		await wrapper.findAllComponents({ name: 'QRadio' }).find((radio) => radio.props('val').id === 5)!.trigger('click');
 		await flushPromises();
-		expect(previewRequests.map((request) => request.destinationFolderPathId)).toEqual([5, 42, 5]);
+		expect(previewRequests.map((request) => request.destinationFolderPathId)).toEqual([null, 42, 5]);
 		expect(buttons()[0]!.attributes('disabled')).toBeDefined();
 		expect(buttons()[1]!.attributes('disabled')).toBeUndefined();
 		await buttons()[0]!.trigger('click');
@@ -280,7 +280,7 @@ describe('DownloadConfirmation - family destinations and preview lifetime', () =
 		expect(wrapper.text()).toContain('/destination/41');
 		await wrapper.get('[data-cy="download-confirmation-submit"]').findAll('button')[0]!.trigger('click');
 		expect(wrapper.emitted('download')?.[0]?.[0]).toMatchObject({
-			destinationFolderPathId: 41,
+			destinationFolderPathId: null,
 			downloadMedias: [{ type: PlexMediaType.PhotoImage, selectionKind: toDownloadSelectionKind(PlexMediaType.PhotoImage) }],
 		});
 	});

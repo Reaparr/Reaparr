@@ -263,6 +263,7 @@
 			},
 			"destination": {
 				"custom-destination-option": "Custom",
+				"library-defaults": "Use each library’s default destination",
 				"header": "Download Destination:",
 				"not-set": "Not set",
 				"selected": "Downloading to:"
