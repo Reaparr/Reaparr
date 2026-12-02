@@ -1,6 +1,7 @@
 import { resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { defineConfig } from 'cypress';
+import cypressSplit from 'cypress-split';
 import vitePreprocessor from 'cypress-vite';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
@@ -15,7 +16,7 @@ export default defineConfig({
 	e2e: {
 		viewportHeight: 1080,
 		viewportWidth: 1920,
-		setupNodeEvents(on) {
+		setupNodeEvents(on, config) {
 			on(
 				'file:preprocessor',
 				vitePreprocessor({
@@ -23,6 +24,11 @@ export default defineConfig({
 					mode: 'development',
 				}),
 			);
+			// Leave local runs (including explicit --spec selections) untouched.
+			if (process.env.SPLIT) {
+				cypressSplit(on, config);
+			}
+			return config;
 		},
 	},
 });
