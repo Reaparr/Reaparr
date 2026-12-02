@@ -6,6 +6,7 @@
 
 <script setup lang="ts">
 import { format } from 'date-fns';
+import { TZDate } from '@date-fns/tz';
 import { useSettingsStore } from '@store';
 import type { IQTextProps } from '@interfaces';
 
@@ -24,7 +25,7 @@ const props = withDefaults(defineProps<Pick<IQTextProps, 'align'> & {
 const settingsStore = useSettingsStore();
 
 const date = computed(() => {
-	return new Date(props.text);
+	return new TZDate(props.text, settingsStore.dateTimeSettings.timeZone);
 });
 const dateTimeString = computed(() => {
 	if (!props.text) {
