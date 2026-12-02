@@ -64,7 +64,7 @@ describe('Other Videos root detail - request lifetime', () => {
 		const second = new Subject<PlexMediaDTO>();
 		vi.spyOn(useMediaStore(), 'getMediaDataDetailById').mockReturnValueOnce(first).mockReturnValueOnce(second);
 		const wrapper = await render();
-		expect(wrapper.get('[data-cy="other-video-details-loading"]').text()).toBe('Loading video…');
+		expect(wrapper.get('[data-cy="other-video-details-loading"]').attributes('role')).toBe('status');
 
 		// Act
 		routeState.params.videoId = '30';
