@@ -5,7 +5,7 @@ description: Use when a user requests a Reaparr codebase audit, ten actionable i
 
 # Reaparr Codebase Improvements
 
-Find ten worthwhile improvements, ranked **bugs first, performance second, general improvements third**. Explain what goes wrong and what changes in plain English. The user chooses the work; the agent owns complete implementation and honest verification.
+Find up to ten improvements worth interrupting a Reaparr maintainer for. First establish that the behavior is real **and** that leaving it alone has a material cost. Only then rank the survivors: **bugs first, performance second, general improvements third**. The user chooses the work; the agent owns implementation and verification.
 
 **Flow:** Discover -> challenge findings -> preflight verification -> present choices -> implement one fix -> verify -> review -> commit -> next fix.
 
@@ -38,7 +38,7 @@ Read `IMPROVEMENTS.MD` when present. Compare underlying problems and remedies, n
 Keep one compact working record in host session/artifact storage. It holds:
 
 - **Coverage:** areas and complete behaviors traced, exclusions, limits, and promising next areas.
-- **Candidates:** trigger evidence, wrong result, existing protections, confidence, consumers, and unresolved assumptions.
+- **Candidates:** user promise, reference and affected outcomes, first divergence, recovery, residual cost, supporting evidence, and unresolved assumptions.
 - **Decisions:** stable ID -> approved/deferred/denied/details/pending; exact remedy, dependencies, agreed checks/limits, review mode, execution status, observed issue links and commit hashes.
 
 Use todos for investigation, decisions, and one item per approved fix through its commit. Do not duplicate these records in several repository documents. When repository rules require a written plan, create **one compact temporary batch plan after selection** in the prescribed location, with a section per selected ID. Update the current section as needed rather than routinely creating a plan file for each small fix. **Never stage or commit generated workflow plans.** Retain them while the batch is in progress or blocked; clean them up at batch completion as described in section 6. README and CHANGELOG files remain untouched unless explicitly requested.
@@ -47,7 +47,7 @@ Use todos for investigation, decisions, and one item per approved fix through it
 
 ## 2. Discover broadly, then try to disprove each finding
 
-Start with targeted reads of entry points, boundaries, state, integrations, and relevant tests. Trace **input -> validation -> decision -> side effect -> response -> consumer**, including negative paths and outer handlers.
+Start with a **user promise**, preferably from a report, regression, workaround, or existing trace: “When Reaparr marks my download complete, I can open the file at the reported final path.” Follow the **same task and file** from request through the job result, filesystem, persisted state, API and UI, using only the boundaries involved. Locate the first point where two accounts of that outcome disagree. Follow cancellation, retry or restart through to what the user ultimately sees; a temporary disagreement may be expected. If the promise holds, move to another workflow rather than proposing a cleaner implementation.
 
 Keep a small coverage map across these lenses: correctness; data integrity; security/privacy; concurrency/reliability; performance/scale; API/integration contracts; test effectiveness; UX/accessibility; delivery/operations; maintainability. Mark each inspected, not applicable with a reason, or uninspected with a limit. One file does not establish subsystem coverage. Use the previous batch's unchecked areas to guide genuinely new exploration.
 
@@ -63,11 +63,23 @@ For every shortlisted bug, record concrete answers before calling it confirmed:
 | **Wrong result** | The observable incorrect outcome, who it affects, and the intended outcome it violates. |
 | **Existing protection** | Why validators, caller guards, outer error/finally handlers, transactions, scheduler rules, retries, state recalculation, or consumers do not already prevent or repair it. |
 
-Make a separate challenge pass over the shortlist: attempt to refute the claim, follow early returns through outer handlers and eventual consumers, inspect relevant tests, and reject duplicates or intentional behavior. A TODO, suspicious line, static warning, test gap, or reviewer confidence is not proof.
+Challenge every finalist with a **reference case and an affected case**. Keep the task, starting state and consumer comparable; change the suspected trigger. Record the ordinary outcome, where the affected path first diverges, and both outcomes after normal recovery. For performance, compare work or cost at a representative load, not just returned values. If the user gets an equivalent result at equivalent cost, discard the lead. If the difference depends on an unverified assumption, keep it out of the shortlist. This is a read-only comparison of existing evidence, not a requirement to run a reproduction during discovery.
 
 For third-party assumptions, verify the relevant input/behavior with current primary documentation, source establishing the applicable contract, or sanitized runtime evidence. A synthetic test accepting unchanged parent timestamps proves conditional reconciliation behavior, **not** that Plex sends that combination. If that missing external fact determines whether the bug exists, keep it **Needs investigation** outside the actionable ten. Do not run expensive live checks merely to fill the batch; report an honest shortfall when evidence is unavailable.
 
-Classify surviving work:
+### Materiality gate — is doing nothing worse?
+
+Before assigning an ID, answer: **Who would notice if we shipped unchanged, under what realistic conditions, and what would it cost them?** Cite the evidence for the workload or preconditions separately from the evidence for the code path. State frequency as unknown when it is. A production incident is not required: a supported operation that can irreversibly lose the only good file can qualify even if rare.
+
+| Candidate | Evidence that earns a proposal |
+|---|---|
+| Correctness or reliability | Show the failed task, incorrect result, lost state, or recovery burden **after** fallback, retry, and reconciliation. For a race or extreme input, explain how real callers reach it and what harm persists. A stale ID with a working fallback is not an outage. |
+| Performance | Connect the work to actual use: an existing profile or query plan, or a source-derived count grounded in a representative workload (rows read per page, requests per refresh, memory held concurrently). One avoidable allocation, an unbounded query on paper, or a benchmark proposed for *after* approval does not establish a bottleneck. |
+| UX, documentation or maintainability | Identify a supported task users cannot complete, a recurring operator mistake, or a concrete change that repeatedly causes regressions or rework. Wording drift, stylistic preferences, and missing tests alone do not qualify. |
+
+Compare the smallest remedy with doing nothing, including new failure modes and maintenance cost. For example, making the whole app refuse startup to handle one recoverable queue error needs evidence that the wider outage is preferable. If the impact is negligible, discard the lead. If a missing fact could change the decision, retain it as **Needs investigation** with the one observation that would settle it; do not present a Fix/Defer/Deny card for it.
+
+Classify the survivors:
 
 - **Confirmed defect:** trigger and complete path establish wrong behavior. State **reproduced** or **source-established**, and distinguish deployed-version assumptions.
 - **Supported improvement:** concrete waste, usability cost, or maintenance consequence is evidenced without pretending current behavior is broken.
@@ -77,11 +89,11 @@ Distinguish unbounded/redundant work from measured slowness. Do not invent bench
 
 Rank bugs by harm, confidence and reach, then performance, then concrete general improvements. Keep change risk separate from impact. Deduplicate by root cause/remedy; broaden into other relevant areas before declaring a shortfall.
 
-**Done when:** each actionable proposal survives the trigger/result/protection challenge and has a bounded remedy. High confidence cannot replace missing evidence.
+**Done when:** each actionable proposal passes both the evidence and materiality gates and has a bounded remedy. If none pass, report what was checked and stop without a selection form.
 
 ## 3. Preflight verification and prepare the proposals
 
-For each candidate, identify the smallest proof of the promised behavior and inspect its prerequisites **before asking for Fix approval**. Use maintained configuration, existing fixtures and narrow non-mutating readiness checks. Record tools/environments as available, unavailable, or unverified; an untested tool is not known-good. Reuse known-good routes rather than repeatedly rediscovering them.
+**Before selection, check feasibility only for findings that pass both gates.** Name the observable result and a credible proof route from maintained configuration or an existing fixture. Disclose what that route cannot prove. Check a prerequisite now only if its availability could change the remedy, the strength of the claim, or the user's decision (for example, a real Arr instance when claiming compatibility). Do not inventory runners, resolve exact test selectors, or plan implementation for unselected candidates. A route identified in source is not a check that has passed.
 
 | Verification route | What it can establish |
 |---|---|
@@ -97,18 +109,18 @@ Assign stable IDs after the highest known ID from this run or available prior re
 
 ### Proposal template
 
-Before the cards, report the current changed-file budget, show **Checked / Not checked / Good next areas**, then a compact ranked table: ID, title, class, impact, change risk and relative effort. Put technical detail in question previews rather than repeating it throughout chat.
+Report the current changed-file budget and briefly identify coverage limits. Use a ranked table when comparing several options. With one survivor, present one short card: **what breaks, evidence, why it matters, smallest fix, proof**. Include material tradeoffs and verification limits in that card; keep rejected leads and detailed coverage in the working record. The same selection and review choices apply regardless of batch size.
 
 Each card contains:
 
-1. **Problem and example:** who is affected; “When [specific action/input], [wrong result]. After the fix, [expected result].” Label source-only evidence and material uncertainty.
+1. **Problem and stakes:** contrast the reference and affected cases at the final consumer. State the remaining harm or cost, who bears it, and what changes after the fix. Distinguish observed from source-derived impact.
 2. **Evidence:** exact repository-relative file/lines or symbols, relevant callers/tests, trigger proof, and the protection checked during the challenge pass.
 3. **Fix and boundary:** smallest complete remedy, affected consumers, and behavior intentionally unchanged.
 4. **Tradeoffs:** compatibility, migrations, dependencies, abstractions, deployment actions and mutually exclusive remedies. Nothing required is hidden as an implementation detail.
-5. **Proof plan:** observable invariant, exact test seam/runtime scenario, preflight status, required checks and agreed limits. Say which checks have actually run.
+5. **Proof plan:** name the observable invariant, the required proof route, and any limit that affects consent. Distinguish available evidence from checks that would run only if selected.
 6. **Classification, priority, confidence, risk and effort:** small/medium/large scope, not invented time estimates; include the review route defined below.
 
-Define a **recommended set by exact IDs and brief reasons** once readiness and tradeoffs are known. Prefer a small coherent implementation set when fixes overlap or carry substantial risk; selecting all ten remains valid. Discovery breadth does not compel implementing every finding.
+Define a **recommended set by exact IDs**. Give the reason to do each now rather than leave it alone. Ease of implementation, a ready test fixture, or space left in the file budget is not a reason to recommend a fix.
 
 **Done when:** the user can evaluate both the change and its achievable proof without a predictable mid-batch environment surprise.
 
@@ -139,6 +151,8 @@ A material remedy/dependency/verification change needs fresh approval for the ad
 ## 5. Implement, verify, review and commit one ID
 
 Check the selected round's projected changed-file budget before editing. Add a todo for every approved ID in execution order, approved prerequisites first. Keep only the current fix active through its commit. Read current implementation, relevant callers, canonical tests, and actual model/harness contracts before editing; check mutability, identities, response types and fixture APIs instead of guessing them.
+
+For the selected ID, **before editing**, resolve the exact fixtures, test selectors, tools and required review route. Confirm the agreed proof is achievable. If it is not, use the existing stop conditions: preserve the original decision and ask before narrowing the claim or provisioning anything.
 
 Implement only the selected remedy and necessary callers/contracts/regressions. Preserve unrelated changes. A bug test must distinguish the demonstrated wrong outcome from the correct one at a consumer-visible seam; mock echoes, wiring-only assertions, source-text checks, bare not-throw and arbitrary test-count targets are not proof.
 
@@ -189,6 +203,19 @@ Report briefly:
 After every selected fix is verified, reviewed, committed and its todo done, ask through the question tool: **“Would you like me to find another ten improvements?”** Options **Find another ten** / **Finish here**, no default. With no selected/committed fixes, this post-commit question does not apply.
 
 Only an explicit **Find another ten** starts a new read-only audit. Carry forward the compact coverage map and decision history, recheck denials/issues/current source, prioritize promising unchecked areas, preserve existing IDs, and number genuinely new proposals after the highest known ID. Previously deferred/pending work is labeled and linked, not recycled as new discoveries to fill ten. Each new batch needs fresh implementation and workflow decisions. An unanswered continuation question ends at that decision boundary; it authorizes no further work.
+
+## When changing this skill: calibrate the proposal decisions
+
+After a change to discovery, ranking, or selection, replay four **historical** leads read-only using the evidence available *before* selection. First classify each as **promote**, **discard**, or **needs investigation** and give the deciding reason. Then compare with these controls:
+
+| Historical evidence | Expected decision and why |
+|---|---|
+| A failed replacement move removed a previously good destination; ordinary failure handling did not restore it (I11). | **Promote on merit:** the failed transfer leaves the user worse off than before it started. Its recorded denial still excludes it from all live proposals. |
+| A deleted preferred connection left a stale ID, but selection fell back to a working connection; no further harm was shown (I164). | **Discard:** the stored value differs, but a material difference for the user was not established. |
+| Each file copy allocated a 1 MiB buffer, with no representative workload showing memory pressure or delay (I167). | **Discard on this evidence:** a byte count proves an allocation, not a user problem. Later approval and a passing allocation test do not supply the missing workload. |
+| A synthetic fixture allowed changed episodes under an unchanged Plex parent timestamp ([#702](https://github.com/Reaparr/Reaparr/issues/702)). | **Needs investigation:** the fixture establishes local behavior, not whether Plex produces that input. A documented contract or sanitized observation would settle the question. |
+
+If a decision differs, identify the rule or evidence responsible. Revise an ambiguous rule and replay the cases; report the dispositions and reasons, not just a Markdown check. Calibration neither reopens prior decisions nor starts an audit, creates IDs, or authorizes edits to product code.
 
 ## Reference: deferred issues and denials
 

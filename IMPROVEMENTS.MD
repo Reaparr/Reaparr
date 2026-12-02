@@ -222,6 +222,41 @@ Deferred proposals, requests for details, and unanswered questions do not belong
 - **Affected code:** `src/AppHost/ClientApp/src/components/Overviews/FolderPathsOverview.vue`, `saveDisplayName`; folder settings tests.
 - **Reason:** Not provided.
 
+## I161 — 2026-12-02 — Honor cancellation during photo totals
+
+- **Problem:** Cancelling a photo browse request does not cancel its unpaged asset count and byte-total query because the shared helper uses `CancellationToken.None`.
+- **Proposed fix:** Forward request cancellation to that aggregate for search, unmapped assets, album members, and folder children while preserving totals and paging.
+- **Affected code:** `src/Data.Contracts/Extensions/DbContext/DbContextExtensions.PlexPhoto.cs` (`GetPlexPhotoAssetTotalsAsync`) and its callers in `src/Application/PlexLibraries/PhotoBrowse/`.
+- **Reason:** Not provided.
+
+## I162 — 2026-12-02 — Stop startup if active downloads cannot be recovered
+
+- **Problem:** A failed startup status write can be counted as a successful recovery, leaving a stale `Downloading` status that blocks the server's download queue.
+- **Proposed fix:** Propagate recovery persistence or rollup failures and stop startup before scheduler admission, without retrying or rolling back earlier writes.
+- **Affected code:** `RecoverInterruptedDownloadsCommand`, `DownloadTaskUpdateDispatcher`, `Boot.StartAsync`, and their recovery regression tests.
+- **Reason:** Not provided.
+
+## I163 — 2026-12-02 — Document routine external notification drops
+
+- **Problem:** The setup guide does not explain that normal delivery can drop notifications when queue or send limits are reached, even if a connection test succeeds.
+- **Proposed fix:** Document the existing limits, drop behavior, and lack of retry or replay; distinguish live delivery from synchronous tests without changing behavior.
+- **Affected code:** `docs/notifications-setup.md`; delivery behavior in `NotificationDispatcher`.
+- **Reason:** Not provided.
+
+## I164 — 2026-12-02 — Don’t save a deleted connection as preferred
+
+- **Problem:** A concurrent deletion can occur between checking a custom connection and saving it as preferred, leaving the server pointing at a deleted connection.
+- **Proposed fix:** Make the preferred connection write conditional on the connection still belonging to that server.
+- **Affected code:** `SetPreferredPlexServerConnectionEndpoint`; connection ownership regression tests.
+- **Reason:** Not provided.
+
+## I165 — 2026-12-02 — Check prebuilt frontend input before publishing
+
+- **Problem:** When frontend generation is skipped, missing default frontend output can be detected only after restore and publish.
+- **Proposed fix:** Validate the effective prebuilt input before launching commands, preserving dry-run and frontend generation behavior.
+- **Affected code:** `tools/Build/Workflows/DesktopPublishWorkflow.cs`; desktop publish regression tests.
+- **Reason:** Not provided.
+
 ## Record format
 
 For each denial, record:

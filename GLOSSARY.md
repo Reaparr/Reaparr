@@ -26,3 +26,8 @@ _Avoid_: Online status, connectivity
 **Plex Reachability**:
 Whether Reaparr can reach a Plex server without relying on a Plex account's credentials.
 _Avoid_: Plex Access
+
+### Storage
+
+**Folder Storage Observation**:
+What Reaparr found during one check of a configured folder: whether the directory existed and, when available, its free space and total capacity. Unknown capacity does not mean the directory was missing or had no free space.
