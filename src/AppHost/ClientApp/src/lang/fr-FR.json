@@ -476,6 +476,7 @@
             "log-out-button": "Se déconnecter"
         },
         "media-selection-dialog": {
+            "load-error": "Impossible de charger toute la plage. Votre sélection reste inchangée. Veuillez réessayer.",
             "title": "Définissez la plage d'index pour sélectionner le média (#{min} - #{max})"
         },
         "q-status": {

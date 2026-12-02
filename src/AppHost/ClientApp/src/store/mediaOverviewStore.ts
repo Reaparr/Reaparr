@@ -19,8 +19,8 @@ import type { IMediaOverviewSort } from '@composables/event-bus';
 import { type IMetaDataMediaFilter, type ISelection, type ISortOption, StoreNames } from '@interfaces';
 import { plexLibraryApi, plexMediaApi } from '@api';
 
-import { defaultIfEmpty, filter, map, shareReplay, switchMap, takeUntil, tap } from 'rxjs/operators';
-import { BehaviorSubject, defer, finalize, forkJoin, type Observable, of, Subject } from 'rxjs';
+import { catchError, concatMap, defaultIfEmpty, every, filter, map, shareReplay, switchMap, takeUntil, tap } from 'rxjs/operators';
+import { BehaviorSubject, defer, finalize, forkJoin, type Observable, of, range, Subject } from 'rxjs';
 import { useLibraryStore, useSettingsStore } from '@store';
 import {
 	createDefaultMediaOverviewSort,
@@ -125,7 +125,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 	const settingsStore = useSettingsStore();
 	const libraryStore = useLibraryStore();
 	const mediaPages = new Map<number, readonly PlexMediaSlimDTO[]>();
-	const pendingPages = new Map<number, number>();
+	const pendingPages = new Map<number, Observable<PlexMediaStatisticsDTO | null>>();
 	const comparisonRefreshKeysInFlight = new Map<string, number>();
 
 	const searchQuery = useRouteQuery('q', '', { mode: 'replace' });
@@ -623,16 +623,27 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			rememberSelection(selection);
 			telemetry.mediaSelectionChanged(selection, state.libraryId, get(getters.getMediaType));
 		},
-		setSelectionRange(min: number, max: number) {
-			const keys = get(getters.getMediaItems)
-				.filter((x) => x && x.sortIndex >= min && x.sortIndex <= max)
-				.map((x) => x.id);
-			rememberSelection({
-				indexKey: state.selection.indexKey,
-				keys,
-				allSelected: false,
-			});
-			telemetry.mediaRangeSelected({ min, max, count: keys.length }, state.libraryId, get(getters.getMediaType));
+		setSelectionRange(min: number, max: number): Observable<boolean> {
+			if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min < 1 || max < min || max > state.totalCount) return of(false);
+			const generation = requestGeneration;
+			const queryHash = state.queryHash;
+			const first = actions.getPageForIndex(min - 1);
+			const last = actions.getPageForIndex(max - 1);
+			return range(first, last - first + 1).pipe(
+				concatMap((page) => mediaPages.has(page) ? of(true) : requestMediaPageForGeneration(page, state.pageSize, false, generation).pipe(map(Boolean), defaultIfEmpty(false))),
+				every((loaded) => loaded && isRequestGenerationActive(generation) && state.queryHash === queryHash),
+				map((loaded) => {
+					if (!loaded) return false;
+					const rows = getters.getMediaItemsForRange(min - 1, max);
+					if (rows.length !== max - min + 1 || rows.some((row, i) => row.sortIndex !== min + i)) return false;
+					const keys = rows.map((row) => row.id);
+					if (new Set(keys).size !== keys.length) return false;
+					rememberSelection({ indexKey: state.selection.indexKey, keys, allSelected: false });
+					telemetry.mediaRangeSelected({ min, max, count: keys.length }, state.libraryId, get(getters.getMediaType));
+					return true;
+				}),
+				catchError(() => of(false)),
+			);
 		},
 		setRootSelected(value: boolean) {
 			const keys = value ? get(getters.getMediaItems).map((x) => x.id) : [];
@@ -803,10 +814,11 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 		generation: number,
 	): Observable<PlexMediaStatisticsDTO | null> {
 		if (!isRequestGenerationActive(generation)
-			|| pendingPages.get(page) === generation
 			|| (!forceRefresh && mediaPages.has(page))) {
 			return of(null);
 		}
+		const pending = pendingPages.get(page);
+		if (pending) return pending;
 
 		const mediaType = get(getters.getMediaType);
 		const cancelSubject = cancelSubject$;
@@ -823,8 +835,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			return loadSortCapabilitiesForPage(page, size, forceRefresh, generation);
 		}
 
-		pendingPages.set(page, generation);
-		return plexMediaApi.getAllMediaByTypeEndpoint({
+		const request: Observable<PlexMediaStatisticsDTO | null> = plexMediaApi.getAllMediaByTypeEndpoint({
 			q: state.filterQuery,
 			page,
 			size,
@@ -853,11 +864,14 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 				}
 			}),
 			finalize(() => {
-				if (pendingPages.get(page) === generation) {
+				if (pendingPages.get(page) === request) {
 					pendingPages.delete(page);
 				}
 			}),
+			shareReplay({ bufferSize: 1, refCount: true }),
 		);
+		pendingPages.set(page, request);
+		return request;
 	}
 
 	function hasSuccessfulSortMetadata(result: { isSuccess: boolean; value?: PlexMediaMetadataDTO | null }): boolean {

@@ -78,6 +78,7 @@
 					:label="$t('general.commands.selection')"
 					:width="verticalButtonWidth"
 					icon="mdi-select-marker"
+					cy="media-overview-bar-selection-button"
 					@click="$emit('action', 'selection-dialog')" />
 
 				<!--	Sort button	-->
