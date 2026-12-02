@@ -138,6 +138,8 @@ export function maskReplayAttribute(name: string, value: string, element?: Eleme
 export function maskReplayNetworkRequest(data: CapturedNetworkRequest): CapturedNetworkRequest | null {
 	const url = new URL(data.name, window.location.href);
 	if (/\/e\/(?:i|s|e|batch|capture|flags|decide|array|static)(?:\/|$)/.test(url.pathname)) return null;
+	// Notification destinations may carry secrets in the URL or a custom header value.
+	if (/\/api\/integration(?:\/?$|\/(?:apprise|webhooks)(?:\/|$))/i.test(url.pathname)) return null;
 	const masked = { ...data, name: redactUrlCredentials(data.name) };
 	for (const key of ['requestHeaders', 'responseHeaders'] as const) {
 		if (masked[key]) masked[key] = sanitizeValue(masked[key], '') as CapturedNetworkRequest[typeof key];

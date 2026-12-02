@@ -182,6 +182,23 @@ describe('PostHog browser plugin', () => {
 		expect(textResponse?.responseBody).toBe('ordinary failure details');
 	});
 
+	test.each([
+		'/api/Integration',
+		'/api/Integration/Apprise/123',
+		'/base/api/integration/webhooks/Connection',
+	])('Should exclude credential-bearing integration traffic from replay (%s)', (name) => {
+		const request = {
+			name,
+			entryType: 'resource',
+			startTime: 0,
+			duration: 1,
+			requestBody: '{"headerValue":"draft-secret"}',
+			responseBody: '{"value":{"url":"https://receiver.example.test/private-path","headerValue":"saved-secret"}}',
+		} satisfies CapturedNetworkRequest;
+
+		expect(maskReplayNetworkRequest(request)).toBeNull();
+	});
+
 	test('Should initialize from public bootstrap before login and continue through logout', async () => {
 		// Arrange
 		const globalStore = useGlobalStore();
