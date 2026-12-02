@@ -293,16 +293,22 @@ listenMediaOverviewDownloadCommand((command) => {
 	}
 });
 useMediaOverviewBarDownloadCommandBus().on(() => {
-	const downloadCommand: DownloadMediaDTO = {
-		plexServerId: libraryStore.getServerByLibraryId(mediaOverviewStore.libraryId)?.id ?? 0,
-		plexLibraryId: mediaOverviewStore.libraryId,
-		mediaIds: mediaOverviewStore.selection.keys,
-		type: mediaOverviewStore.getMediaType,
-		qualities: [],
-		selectionKind: toDownloadSelectionKind(mediaOverviewStore.getMediaType),
-		keepCompletedInDownloadFolder: settingsStore.downloadManagerSettings.keepCompletedInDownloadFolder,
-	};
-	sendMediaOverviewDownloadCommand([downloadCommand]);
+	const groups = new Map<number, DownloadMediaDTO>();
+	for (const id of mediaOverviewStore.selection.keys) {
+		const row = mediaOverviewStore.getSelectedSource(id);
+		if (!row) return;
+		let group = groups.get(row.plexLibraryId);
+		if (!group) {
+			group = {
+				plexServerId: row.plexServerId, plexLibraryId: row.plexLibraryId, type: row.type,
+				mediaIds: [], qualities: [], selectionKind: toDownloadSelectionKind(row.type),
+				keepCompletedInDownloadFolder: settingsStore.downloadManagerSettings.keepCompletedInDownloadFolder,
+			};
+			groups.set(row.plexLibraryId, group);
+		}
+		group.mediaIds.push(id);
+	}
+	if (groups.size > 0) sendMediaOverviewDownloadCommand([...groups.values()]);
 });
 
 function resetProgress() {

@@ -150,6 +150,23 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 	// Media requests can be replaced by search/filter refreshes without interrupting
 	// the library lookup and metadata required by the active initialization.
 
+	const selectedSources = new Map<number, Pick<PlexMediaSlimDTO, 'plexLibraryId' | 'plexServerId' | 'type'>>();
+	function rememberSelection(selection: ISelection) {
+		const missing = new Set(selection.keys);
+		for (const id of selectedSources.keys()) {
+			if (!missing.delete(id)) selectedSources.delete(id);
+		}
+		if (missing.size > 0) {
+			for (const row of get(getters.getMediaItems)) {
+				if (!missing.delete(row.id)) continue;
+				const { plexServerId, plexLibraryId, type } = row;
+				selectedSources.set(row.id, { plexServerId, plexLibraryId, type });
+				if (missing.size === 0) break;
+			}
+		}
+		state.selection = selection;
+	}
+
 	const telemetry = useTelemetry();
 	const actions = {
 		cancelPendingRequests() {
@@ -169,6 +186,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			state.itemsLength = 0;
 			state.queryHash = '';
 			state.selection = cloneDeep(defaultState.selection);
+			selectedSources.clear();
 			state.downloadButtonVisible = false;
 			state.lastMediaItemViewed = null;
 			state.pendingMediaHighlightId = null;
@@ -602,28 +620,31 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			useSubscription(actions.initializeLibrary(0).subscribe());
 		},
 		setSelection(selection: ISelection) {
-			state.selection = selection;
+			rememberSelection(selection);
 			telemetry.mediaSelectionChanged(selection, state.libraryId, get(getters.getMediaType));
 		},
 		setSelectionRange(min: number, max: number) {
 			const keys = get(getters.getMediaItems)
 				.filter((x) => x && x.sortIndex >= min && x.sortIndex <= max)
 				.map((x) => x.id);
-			state.selection = {
+			rememberSelection({
 				indexKey: state.selection.indexKey,
 				keys,
 				allSelected: false,
-			} as ISelection;
+			});
 			telemetry.mediaRangeSelected({ min, max, count: keys.length }, state.libraryId, get(getters.getMediaType));
 		},
 		setRootSelected(value: boolean) {
 			const keys = value ? get(getters.getMediaItems).map((x) => x.id) : [];
-			state.selection = {
+			rememberSelection({
 				indexKey: state.selection?.indexKey ?? 0,
 				keys,
 				allSelected: value,
-			} as ISelection;
+			});
 			telemetry.mediaRootSelectionChanged(state.selection, state.libraryId, get(getters.getMediaType));
+		},
+		getSelectedSource(id: number) {
+			return selectedSources.get(id);
 		},
 		clearSort() {
 			state.sortedState = createDefaultMediaOverviewSort();
@@ -675,6 +696,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			invalidateLibraryInitialization();
 			invalidateMetadataGeneration();
 			mediaPages.clear();
+			selectedSources.clear();
 			pendingPages.clear();
 			Object.assign(state, cloneDeep(defaultState));
 			state.loading = true;
