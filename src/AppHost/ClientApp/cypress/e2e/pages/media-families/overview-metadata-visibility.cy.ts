@@ -81,6 +81,28 @@ function setupVisibilityFixture() {
 }
 
 describe('All-media metadata visibility', () => {
+	for (const count of [1, 2]) {
+		it(`submits toolbar selections from ${count} home library scopes`, () => {
+			setupVisibilityFixture();
+			cy.intercept('POST', '**/api/Download/preview', { body: generateResultDTO({ previews: [{ key: '1', title: 'Selected movies', size: 100, type: PlexMediaType.Movie, children: [], qualities: [] }], totalSize: 100, expanded: {} }), ...headers }).as('preview');
+			cy.intercept('POST', '**/api/Download/create', { body: generateResultDTO({ movies: count, tvShows: 0, seasons: 0, episodes: 0, musicArtists: 0, musicAlbums: 0, musicTracks: 0, photoFolders: 0, photoImages: 0, otherVideos: 0, total: count }), ...headers }).as('create');
+			cy.visit(route('/'));
+			cy.wait('@scopeMedia-false-false');
+			cy.getPageData().then(({ plexServers, plexLibraries }) => {
+				const expected = plexServers.slice(0, count).map((server, index) => ({
+					plexServerId: server.id, plexLibraryId: plexLibraries.find((library) => library.plexServerId === server.id)!.id,
+					mediaIds: [genres[index]!.id], type: PlexMediaType.Movie, qualities: [], selectionKind: null, keepCompletedInDownloadFolder: false,
+				}));
+				for (const genre of genres.slice(0, count))
+					cy.contains('.media-table-row', `${genre.name} movie`).find('[role="checkbox"]').click();
+				cy.getCy('media-overview-bar-download-button').filter(':visible').click();
+				cy.wait('@preview').its('request.body.downloadMedias').should('deep.equal', expected);
+				cy.getCy('download-confirmation-submit').find('button').first().click();
+				cy.wait('@create').its('request.body.downloadMedias').should('deep.equal', expected);
+			});
+		});
+	}
+
 	it('Keeps genre choices aligned with media after hiding and restoring owned and offline libraries', () => {
 		// Arrange
 		setupVisibilityFixture();

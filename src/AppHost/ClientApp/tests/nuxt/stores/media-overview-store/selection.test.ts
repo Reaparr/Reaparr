@@ -54,6 +54,18 @@ describe('MediaOverviewStore - Selection', () => {
 		return movies;
 	}
 
+	test('retains the original source for a selected movie when refreshing the page cache', async () => {
+		const store = useMediaOverviewStore();
+		const first = await loadMovies(store, 2);
+		const row = first.mediaList[0]!;
+		store.setSelection({ keys: [row.id], allSelected: false, indexKey: 0 });
+		store.addMediaPage({ ...first, queryHash: 'replacement', mediaList: [] });
+		expect(store.getMediaItems).toEqual([]);
+		expect(store.getSelectedSource(row.id)).toEqual({ plexLibraryId: row.plexLibraryId, plexServerId: row.plexServerId, type: row.type });
+		store.clearLibraryMediaData(99);
+		expect(store.getSelectedSource(row.id)).toBeUndefined();
+	});
+
 	test('hasSelectedMedia should be false initially', () => {
 		// Arrange
 		const store = useMediaOverviewStore();
