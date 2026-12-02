@@ -161,6 +161,7 @@ function onClose() {
 	set(logs, []);
 }
 function handleLogsDeleted() {
+	openingRequests.next(null);
 	set(logs, []);
 }
 function handleLogsRefreshed(updated: DownloadTaskLogDTO[]) {
