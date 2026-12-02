@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reaparr · Forge ignition</title>
+  <style>
+    :root { color-scheme: dark; font: 1rem/1.5 system-ui, sans-serif; }
+    body {
+      margin: 0;
+      min-block-size: 100svh;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(ellipse at center, #280c0b, #10090a 72%);
+      color: #fff3df;
+    }
+    main { display: grid; justify-items: center; gap: 1.25rem; text-align: center; padding: 1.5rem; }
+    #logo { position: relative; isolation: isolate; inline-size: min(256px, 75vw); aspect-ratio: 1; }
+    #logo::before {
+      content: '';
+      position: absolute;
+      z-index: -1;
+      inset: -20%;
+      background: radial-gradient(ellipse, #ff480080, #eb1b231c 48%, transparent 68%);
+    }
+    #logo svg { display: block; inline-size: 100%; block-size: 100%; }
+    p { margin: 0; padding: .55em .75em; border: 1px solid red; border-radius: .8rem; background: #281014; box-shadow: 0 0 20px 3px red; font-weight: 700; }
+    button { font: inherit; padding: .3em .85em; cursor: pointer; }
+    #pause, #replay { display: none; }
+    @media (prefers-reduced-motion: no-preference) {
+      #logo svg { overflow: visible; }
+      #pause, #replay { display: inline; }
+      #logo #layer1 { filter: url(#torch-fire); }
+      .ignite::before { animation: heat 1350ms ease-out both; }
+      .ignite.paused::before { animation-play-state: paused; }
+    }
+    @keyframes heat {
+      0% { opacity: .4; transform: scale(.86); }
+      48% { opacity: 1; transform: scale(1.12); }
+      100% { opacity: 1; transform: none; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div id="logo" role="img" aria-label="Reaparr logo"></div>
+    <p>Restarting the simulation...</p>
+    <div>
+      <button id="replay" type="button" disabled>Replay ignition</button>
+      <button id="pause" type="button" disabled>Pause animation</button>
+    </div>
+    <small id="error" role="status"></small>
+  </main>
+  <script type="module">
+    const logo = document.querySelector('#logo');
+    const replay = document.querySelector('#replay');
+    const pause = document.querySelector('#pause');
+    try {
+      const response = await fetch('./reaparr-full.svg');
+      if (!response.ok) throw new Error(`SVG request failed: ${response.status}`);
+      const source = new DOMParser().parseFromString(await response.text(), 'image/svg+xml');
+      const svg = document.importNode(source.documentElement, true);
+      const background = svg.querySelector('#layer1');
+      if (!background) throw new Error('Missing original flame layer');
+
+      function shape(tag, attributes) {
+        const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+        for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+        return node;
+      }
+      const defs = shape('defs', {});
+      // Animate the heat inside the original paint, never the shape or opacity of the ink.
+      const region = { x: -32, y: -32, width: 1088, height: 1088 };
+      const fire = shape('filter', { id: 'torch-fire', filterUnits: 'userSpaceOnUse',
+        primitiveUnits: 'userSpaceOnUse', ...region, 'color-interpolation-filters': 'sRGB' });
+      fire.append(shape('feColorMatrix', { in: 'SourceGraphic', type: 'matrix',
+        values: '1 .15 0 0 0  .32 1 0 0 0  0 .16 1 0 0  0 0 0 1 0', result: 'hot-paint' }));
+
+      // Two seamless fields move in screen Y only. Broad draft carries the body;
+      // faster narrow streaks overtake it, so tongues form and burn away rather than sway.
+      function updraft(name, period, frequency, seed, seconds) {
+        // Keep the seeded tile inside the filter region; tile AFTER offsetting it so
+        // fresh fuel is always visible at the bottom, even just before the loop wraps.
+        const tileRegion = { x: -32, y: 0, width: 1088, height: period };
+        const noise = shape('feTurbulence', { ...tileRegion, type: 'fractalNoise',
+          stitchTiles: 'stitch', baseFrequency: frequency, numOctaves: 2, seed });
+        const offset = shape('feOffset', { dy: 0, ...region });
+        const lift = shape('animate', { attributeName: 'dy', from: 0, to: -period,
+          dur: `${seconds}s`, repeatCount: 'indefinite' });
+        // Hot streaks briefly accelerate past the steadier body without reversing at the seam.
+        if (name === 'licks') {
+          lift.setAttribute('calcMode', 'spline');
+          lift.setAttribute('keyTimes', '0;1');
+          lift.setAttribute('keySplines', '.32 .19 .68 .81');
+        }
+        offset.append(lift);
+        // First fill a buffer taller than the artwork. The final feTile repeats the
+        // sampled period, not the bounds of the artwork.
+        fire.append(noise, shape('feTile', region), offset,
+          shape('feColorMatrix', { ...tileRegion, type: 'matrix',
+            values: '1 0 0 0 0  1 0 0 0 0  1 0 0 0 0  0 0 0 0 1' }),
+          shape('feTile', { ...region, result: name }));
+      }
+      updraft('body', 384, '.012 .0046', 7, 1.55);
+      updraft('licks', 320, '.023 .0055', 23, 1.0);
+      fire.append(shape('feComposite', { in: 'body', in2: 'licks', operator: 'arithmetic',
+        k2: .66, k3: .34, result: 'draft' }),
+        shape('feColorMatrix', { in: 'draft', type: 'matrix',
+          values: '0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1 0 0 0 0', result: 'heat-mask' }));
+      const contrast = shape('feComponentTransfer', { in: 'heat-mask', result: 'hot-streaks' });
+      contrast.append(shape('feFuncA', { type: 'linear', slope: 5, intercept: -2 }));
+      fire.append(contrast, shape('feComposite', { in: 'hot-paint', in2: 'hot-streaks', operator: 'in' }),
+        shape('feComposite', { in2: 'SourceGraphic', operator: 'atop' }));
+      defs.append(fire);
+      svg.prepend(defs);
+
+      const play = () => {
+        logo.classList.remove('ignite', 'paused');
+        svg.setCurrentTime(0);
+        svg.unpauseAnimations();
+        pause.textContent = 'Pause animation';
+        void logo.offsetWidth;
+        logo.classList.add('ignite');
+      };
+      logo.append(svg);
+      replay.disabled = false;
+      pause.disabled = false;
+      pause.addEventListener('click', () => {
+        const paused = logo.classList.toggle('paused');
+        if (paused) svg.pauseAnimations();
+        else svg.unpauseAnimations();
+        pause.textContent = paused ? 'Resume animation' : 'Pause animation';
+      });
+      replay.addEventListener('click', play);
+      play();
+    } catch (error) {
+      document.querySelector('#error').textContent = 'Could not load the logo. Serve this directory over HTTP and open forge-preview.html.';
+      console.error(error);
+    }
+  </script>
+</body>
+</html>
