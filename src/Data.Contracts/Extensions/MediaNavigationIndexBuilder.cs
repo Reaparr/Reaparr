@@ -26,6 +26,28 @@ public static class MediaNavigationIndexBuilder
         return result;
     }
 
+    public static async Task<List<MediaNavigationIndexDTO>> BuildAsync(
+        IAsyncEnumerable<MediaNavigationIndexRow> rows,
+        SortType sortType,
+        CancellationToken cancellationToken
+    )
+    {
+        var result = new List<MediaNavigationIndexDTO>();
+        var seenLabels = new HashSet<string>(StringComparer.Ordinal);
+
+        var index = 0;
+        await foreach (var row in rows.WithCancellation(cancellationToken))
+        {
+            var label = GetLabel(row, sortType);
+            if (seenLabels.Add(label))
+                result.Add(new MediaNavigationIndexDTO { Label = label, Index = index });
+
+            index++;
+        }
+
+        return result;
+    }
+
     public static Task<List<MediaNavigationIndexDTO>> BuildAsync(
         IQueryable<MediaNavigationIndexRow> rows,
         Sort sort,
