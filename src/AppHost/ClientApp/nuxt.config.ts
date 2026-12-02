@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'url';
+import { readFileSync } from 'node:fs';
 import { defineNuxtConfig } from 'nuxt/config';
 
 const posthogBrowserApiHost = (process.env.NUXT_PUBLIC_PLATFORM ?? process.env.PLATFORM) === 'docker'
@@ -100,6 +101,19 @@ export default defineNuxtConfig({
 	compatibilityDate: '2024-07-25',
 
 	nitro: {
+		virtual: {
+			'#spa-template': () => {
+				const template = readFileSync(new URL('./src/app/spa-loading-template.html', import.meta.url), 'utf8');
+				const messages = Object.fromEntries(['en-US', 'fr-FR', 'de-DE', 'pl-PL'].map((locale) => {
+					const catalog = JSON.parse(readFileSync(new URL(`./src/lang/${locale}.json`, import.meta.url), 'utf8'));
+					return [locale, Object.values<string>(catalog['loading-messages'])];
+				}));
+				const json = JSON.stringify(messages).replace(/</g, '\\u003c');
+				const fallback = messages['en-US'][0]!.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
+				const html = template.replace('LOADING_FALLBACK', () => fallback).replace('/* LOADING_MESSAGES */ {}', () => json);
+				return `export const template = ${JSON.stringify(html)}`;
+			},
+		},
 		prerender: {
 			crawlLinks: true,
 		},

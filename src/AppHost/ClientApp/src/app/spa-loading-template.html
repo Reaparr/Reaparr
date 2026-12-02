@@ -14,26 +14,44 @@
 			}
 
 			.background-effect {
-				z-index: -1 !important;
+				z-index: 1;
 				position: fixed;
-				width: 100%;
-				height: 100%;
-				top: 0;
+				inset: 0;
 				display: flex;
 				justify-content: center;
+				flex-direction: column;
+				align-items: center;
+				padding: 1rem;
+				text-align: center;
 			}
 
 			.background-effect .logo-square {
-				position: absolute;
-				top: 0;
-				left: 0;
-				right: 0;
-				bottom: 0;
-				margin: auto;
-				animation: rotate-animation 3s cubic-bezier(0.25, 0.46, 0.45, 0.94) infinite;
+				width: 256px;
+				height: 256px;
+				animation: splash-rotate 3s cubic-bezier(0.25, 0.46, 0.45, 0.94) infinite;
 			}
 
-			@keyframes rotate-animation {
+			.page-load-overlay-message {
+				box-sizing: border-box;
+				max-inline-size: 100%;
+				margin: clamp(0.75rem, 3vh, 1.5rem) 0 0;
+				padding: 0.55em 0.75em;
+				border: 1px solid red;
+				border-radius: 0.8rem;
+				background: #281014;
+				color: #fff3df;
+				box-shadow: 0 0 20px 3px red;
+				font: 700 clamp(1rem, 0.8rem + 1vw, 2rem)/1.25 sans-serif;
+				overflow-wrap: anywhere;
+			}
+
+			@media (prefers-reduced-motion: reduce) {
+				.background-effect .logo-square {
+					animation: none;
+				}
+			}
+
+			@keyframes splash-rotate {
 				from {
 					transform: rotateY(0deg);
 				}
@@ -47,6 +65,22 @@
 	<body>
 		<div class="background-effect">
 			<img alt="Reaparr Logo" class="logo-square" height="256" src="/img/logo/reaparr-full.svg" width="256" />
+			<p class="page-load-overlay-message" role="status" data-cy="page-load-message">LOADING_FALLBACK</p>
+			<script>
+				(() => {
+					const messages = /* LOADING_MESSAGES */ {};
+					const message = document.currentScript.previousElementSibling;
+					const supported = Object.keys(messages);
+					const preferences = [document.cookie.match(/(?:^|;\s*)i18n_redirected=([^;]*)/)?.[1], ...navigator.languages];
+					const locale = preferences.map((preference) => supported.find((code) =>
+						code.toLowerCase().split('-')[0] === preference?.toLowerCase().split('-')[0],
+					)).find(Boolean) || 'en-US';
+					const lines = messages[locale];
+					if (!lines) return;
+					message.lang = locale;
+					message.textContent = lines[Math.floor(Math.random() * lines.length)];
+				})();
+			</script>
 		</div>
 		<script language="JavaScript" type="module" src="/background-effect.js"></script>
 	</body>
