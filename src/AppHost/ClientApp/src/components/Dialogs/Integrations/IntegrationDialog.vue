@@ -25,6 +25,22 @@
 		</template>
 		<template #default>
 			<div
+				v-if="notificationTransport && !notificationStore.events"
+				class="q-pa-sm">
+				<QAlert
+					v-if="notificationStore.error"
+					type="error"
+					role="alert">
+					{{ notificationStore.error }}
+				</QAlert>
+				<BaseButton
+					:label="$t('general.commands.retry')"
+					:loading="notificationStore.loadingEvents"
+					:disable="notificationStore.loadingEvents"
+					data-cy="notification-retry-events"
+					@click="loadNotificationEvents" />
+			</div>
+			<div
 				v-if="!store.detail && stage === 1"
 				class="row q-col-gutter-md q-pa-sm">
 				<div
@@ -422,6 +438,10 @@ function selectType(type: IntegrationType): void {
 function selectNotification(transport: NotificationTransport): void {
 	set(notificationTransport, transport);
 	set(stage, 2);
+	if (!notificationStore.events && !notificationStore.error) loadNotificationEvents();
+}
+function loadNotificationEvents(): void {
+	useSubscription(notificationStore.refreshEvents().subscribe());
 }
 function notificationChanged(): void {
 	dialogStore.closeDialog(DialogType.IntegrationDialog);
