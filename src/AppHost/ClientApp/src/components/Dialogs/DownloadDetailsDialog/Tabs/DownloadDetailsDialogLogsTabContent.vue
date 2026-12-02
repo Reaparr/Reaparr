@@ -194,12 +194,17 @@ const logsLoading = ref(false);
 const highestSeenId = ref<number | undefined>(undefined);
 const freshLogIds = ref<number[]>([]);
 let readGeneration = 0;
+let panelActive = true;
 
 const { t } = useI18n();
 const { copy } = useClipboard({ legacy: true });
 const dialogStore = useDialogStore();
 const telemetry = useTelemetry();
 const logRefreshTimer = useIntervalFn(() => refreshLogs(), 1000, { immediate: false });
+
+function resumeVisiblePolling() {
+	if (panelActive) logRefreshTimer.resume();
+}
 
 const logLevelLabels = computed<Record<NotificationLevel, string>>(() => ({
 	[NotificationLevel.None]: t('general.commands.unknown'),
@@ -310,7 +315,7 @@ function deleteLogs() {
 				const deleteResult = result as BaseResultDTO;
 				if (!deleteResult.isSuccess) {
 					set(logsLoading, false);
-					logRefreshTimer.resume();
+					resumeVisiblePolling();
 					return;
 				}
 
@@ -320,11 +325,11 @@ function deleteLogs() {
 				emit('logs-deleted');
 				showSuccessNotification(t('components.download-details-dialog.logs.deleted'), 5000);
 				set(logsLoading, false);
-				logRefreshTimer.resume();
+				resumeVisiblePolling();
 			},
 			error: () => {
 				set(logsLoading, false);
-				logRefreshTimer.resume();
+				resumeVisiblePolling();
 			},
 		}),
 	);
@@ -374,7 +379,7 @@ function refreshLogs() {
 				emit('logs-refreshed', get(logs));
 			}
 			set(logsLoading, false);
-			logRefreshTimer.resume();
+			resumeVisiblePolling();
 		}),
 	);
 }
@@ -384,9 +389,21 @@ onMounted(() => {
 	if (get(logs).length === 0) {
 		set(logsLoading, true);
 	}
-	logRefreshTimer.resume();
+	resumeVisiblePolling();
+});
+onDeactivated(() => {
+	panelActive = false;
+	readGeneration++;
+	logRefreshTimer.pause();
+});
+onActivated(() => {
+	if (panelActive) return;
+	panelActive = true;
+	refreshLogs();
 });
 onUnmounted(() => {
+	panelActive = false;
+	readGeneration++;
 	logRefreshTimer.pause();
 	set(logs, []);
 	set(freshLogIds, []);
