@@ -46,6 +46,39 @@ describe('Download details opening ownership', () => {
 		pending.clear();
 	});
 
+	it('does not poll the kept-alive hidden tab, even after a pending response, and catches up on return', () => {
+		let reads = 0;
+		const started = Promise.withResolvers<undefined>();
+		const released = Promise.withResolvers<undefined>();
+		cy.then(() => {
+			cy.intercept({ method: 'GET', pathname: `/api/Download/logs/${first.id}` }, (req) => {
+				reads++;
+				if (reads === 2) {
+					req.alias = 'hiddenResponse';
+					started.resolve(undefined);
+					return released.promise.then(() => req.reply({ body: generateResultDTO([log(102, 'While hidden')]), ...headers }));
+				}
+				req.reply({ body: generateResultDTO(reads === 1 ? [log(101, 'Before hiding')] : [log(102, 'While hidden'), log(103, 'Caught up')]), ...headers });
+			});
+			visible(`column-actions-details-${first.id}`).click();
+		});
+		visible('download-details-dialog-tab-2').click();
+		cy.contains('Before hiding').should('be.visible');
+		cy.tick(1000);
+		cy.then(() => started.promise);
+		visible('download-details-dialog-tab-1').click();
+		visible('download-details-dialog-tab-content-1').should('be.visible');
+		cy.getCy('download-details-dialog-tab-content-2').should('not.exist');
+		cy.then(() => released.resolve(undefined));
+		cy.wait('@hiddenResponse');
+		cy.tick(10000);
+		cy.then(() => expect(reads).to.equal(2));
+		visible('download-details-dialog-tab-2').click();
+		cy.contains('Caught up').should('be.visible');
+		cy.get('.logs-panel .log-row').should('have.length', 3);
+		cy.then(() => expect(reads).to.equal(3));
+	});
+
 	it('keeps logs on failed deletion and rejects a delayed poll after successful deletion', () => {
 		const started = Promise.withResolvers<undefined>();
 		const released = Promise.withResolvers<undefined>();
