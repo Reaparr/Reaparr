@@ -47,7 +47,7 @@ public class GetAllFolderPathsEndpointUnitTests
                     folders
                         .Select(folder => new FolderPathStorageObservation(
                             folder,
-                            FolderPathDirectoryState.Exists,
+                            true,
                             folder.AvailableFreeSpace,
                             folder.TotalSize
                         ))

@@ -61,7 +61,7 @@ public class CreateFolderPathEndpointUnitTests
                         command
                             .FolderPaths.Select(folder => new FolderPathStorageObservation(
                                 folder,
-                                FolderPathDirectoryState.Exists,
+                                true,
                                 folder.AvailableFreeSpace,
                                 folder.TotalSize
                             ))

@@ -10,10 +10,6 @@ public sealed partial class NotificationDispatcher
     {
         var folderPathId = observation.FolderPath.Id;
         var folderName = observation.FolderPath.DisplayName;
-        var state = observation.DirectoryState;
-        if (state == FolderPathDirectoryState.Unknown)
-            return Task.FromResult(false);
-
         var path = observation.FolderPath.DirectoryPath;
         var freeBytes = observation.FreeBytes is >= 0 ? observation.FreeBytes : null;
         var totalBytes = observation.TotalBytes is > 0 ? observation.TotalBytes : null;
@@ -28,9 +24,9 @@ public sealed partial class NotificationDispatcher
                 _storageWindowStart = now;
             }
 
-            var observed = state == FolderPathDirectoryState.Missing
-                ? NotificationEvent.StorageDestinationMissing
-                : NotificationEvent.StorageDestinationFound;
+            var observed = observation.DirectoryExists
+                ? NotificationEvent.StorageDestinationFound
+                : NotificationEvent.StorageDestinationMissing;
             var admitted = observed == NotificationEvent.StorageDestinationMissing
                 ? PublishObservation(observed, new { FolderPathId = folderPathId, FolderName = folderName })
                 : PublishObservation(observed, new
@@ -42,7 +38,7 @@ public sealed partial class NotificationDispatcher
                     FreePercent = freePercent,
                 });
 
-            if (state == FolderPathDirectoryState.Exists && freePercent is <= 10)
+            if (observation.DirectoryExists && freePercent is <= 10)
                 admitted |= PublishObservation(NotificationEvent.StorageSpaceLow, new
                 {
                     FolderPathId = folderPathId,
