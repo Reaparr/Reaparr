@@ -612,4 +612,49 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
         readBack.Length.ShouldBe(newContent.Length);
         readBack.ShouldBe(newContent);
     }
+
+    [Test]
+    public async Task ShouldAvoidAllocatingALargeBufferPerSmallMove()
+    {
+        // Arrange
+        const int copies = 8;
+        byte[] contents = [1, 2, 3];
+        var commands = Enumerable
+            .Range(0, copies + 1)
+            .Select(index => new MoveFileWithResumeCommand
+            {
+                SourcePath = $"/test/source-{index}.bin",
+                TargetPath = $"/test/target-{index}.bin",
+                CurrentOffset = 0,
+                DataTotal = contents.Length,
+                Progress = _ => { },
+            })
+            .ToArray();
+        SetupFileSystem(fs =>
+        {
+            fs.AddDirectory("/test");
+            foreach (var command in commands)
+                fs.AddFile(command.SourcePath, new MockFileData(contents));
+        });
+        var handler = Sut;
+        var file = Mock.Container.Resolve<IFile>();
+        (await handler.ExecuteAsync(commands[0], CancellationToken.None)).IsSuccess.ShouldBeTrue();
+
+        // Act: verify the in-memory I/O completed synchronously so the count covers the whole copy.
+        var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+        var operations = new Task<Result>[copies];
+        for (var index = 0; index < copies; index++)
+            operations[index] = handler.ExecuteAsync(commands[index + 1], CancellationToken.None);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
+
+        // Assert
+        operations.ShouldAllBe(operation => operation.IsCompletedSuccessfully);
+        (await Task.WhenAll(operations)).ShouldAllBe(result => result.IsSuccess && result.Errors.Count == 0);
+        allocated.ShouldBeLessThan(4L * 1024 * 1024);
+        foreach (var command in commands.Skip(1))
+        {
+            (await file.ReadAllBytesAsync(command.TargetPath, CancellationToken.None)).ShouldBe(contents);
+            file.Exists(command.SourcePath).ShouldBeFalse();
+        }
+    }
 }
