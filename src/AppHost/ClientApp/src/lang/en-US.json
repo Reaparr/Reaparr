@@ -491,7 +491,6 @@
 			"description": "Backend requests failed. All errors shown below will be included in the GitHub report.",
 			"error-explanation": "The affected action may not have completed, so some data may be missing or out of date. HTTP 4xx means the request was rejected; HTTP 5xx means the server could not complete it. Details are listed below.",
 			"next-steps": "Close only dismisses this dialog; it does not retry failed requests. If the problem persists, Report on GitHub opens a prefilled issue for you to review. Nothing is submitted automatically. Remove sensitive information, add steps to reproduce, and attach relevant backend logs before submitting.",
-			"request-failed": "The backend could not complete this request.",
 			"endpoint": "Endpoint",
 			"endpoint-display": "{label}: {url}",
 			"omitted-errors": "Only the first 10 distinct failures are shown. Additional failures were omitted; see the Reaparr logs.",
@@ -1231,10 +1230,6 @@
 				"test-success": "Connection successful",
 				"test-failed": "Connection failed",
 				"test-url": "URL attempted: {url}",
-				"connection-status": {
-					"connected": "Connected",
-					"unconnected": "Unconnected"
-				},
 				"validation": {
 					"category-unique": "This category is already used by another {type} integration.",
 					"base-url-unique": "This base URL is already used by another {type} integration."
