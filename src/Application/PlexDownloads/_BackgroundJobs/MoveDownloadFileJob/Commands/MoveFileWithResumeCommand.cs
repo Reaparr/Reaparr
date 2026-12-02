@@ -1,3 +1,5 @@
+using System.Buffers;
+
 namespace Reaparr.Application;
 
 public record MoveFileWithResumeCommand : ICommand<Result>
@@ -50,7 +52,7 @@ public class MoveFileWithResumeCommandHandler : ICommandHandler<MoveFileWithResu
     /// Based on https://github.com/dotnet/runtime/discussions/74405#discussioncomment-3488674
     /// 1048576 bytes = 1 MB
     /// </summary>
-    private readonly int _bufferSize = 1048576;
+    private const int BUFFER_SIZE = 1048576;
 
     public MoveFileWithResumeCommandHandler(ILogger log, IFile file)
     {
@@ -110,63 +112,70 @@ public class MoveFileWithResumeCommandHandler : ICommandHandler<MoveFileWithResu
             var stopwatch = Stopwatch.StartNew();
             var previousDataTransferred = 0L;
 
-            var buffer = new byte[_bufferSize];
-            while (true)
+            var buffer = ArrayPool<byte>.Shared.Rent(BUFFER_SIZE);
+            try
             {
-                var readResult = await Result.Try(async Task<int> () =>
-                    await readStream.ReadAsync(buffer, 0, buffer.Length, cancellationToken)
-                );
-
-                if (readResult.IsCancelled || cancellationToken.IsCancellationRequested)
+                while (true)
                 {
-                    _log.Here()
-                        .Warning(
-                            "User cancellation requested during file move from {SourcePath} to {TargetPath}",
-                            sourcePath,
-                            targetPath
-                        );
-                    return ResultExtensions.TaskIsCancelled(nameof(MoveFileWithResumeCommandHandler));
-                }
+                    var readResult = await Result.Try(async Task<int> () =>
+                        await readStream.ReadAsync(buffer, 0, BUFFER_SIZE, cancellationToken)
+                    );
 
-                if (readResult.IsFailed)
-                    return readResult.ToResult().LogError();
-
-                var bytesRead = readResult.Value;
-                if (bytesRead == 0)
-                    break;
-
-                var writeResult = await Result.Try(async Task () =>
-                    await writeStream.WriteAsync(buffer, 0, bytesRead, cancellationToken)
-                );
-
-                if (writeResult.IsCancelled || cancellationToken.IsCancellationRequested)
-                {
-                    _log.Here()
-                        .Warning(
-                            "User cancellation requested during file move from {SourcePath} to {TargetPath}",
-                            sourcePath,
-                            targetPath
-                        );
-                    return ResultExtensions.TaskIsCancelled(nameof(MoveFileWithResumeCommandHandler));
-                }
-
-                if (writeResult.IsFailed)
-                    return writeResult.LogError();
-
-                currentOffset += bytesRead;
-                previousDataTransferred += bytesRead;
-
-                moveDownloadFileProgres(
-                    new MoveFileTransferProgressDTO
+                    if (readResult.IsCancelled || cancellationToken.IsCancellationRequested)
                     {
-                        Transferred = currentOffset,
-                        DataTotal = dataTotal,
-                        FileTransferSpeed = DataFormat.GetTransferSpeed(
-                            previousDataTransferred,
-                            stopwatch.Elapsed.TotalSeconds
-                        ),
+                        _log.Here()
+                            .Warning(
+                                "User cancellation requested during file move from {SourcePath} to {TargetPath}",
+                                sourcePath,
+                                targetPath
+                            );
+                        return ResultExtensions.TaskIsCancelled(nameof(MoveFileWithResumeCommandHandler));
                     }
-                );
+
+                    if (readResult.IsFailed)
+                        return readResult.ToResult().LogError();
+
+                    var bytesRead = readResult.Value;
+                    if (bytesRead == 0)
+                        break;
+
+                    var writeResult = await Result.Try(async Task () =>
+                        await writeStream.WriteAsync(buffer, 0, bytesRead, cancellationToken)
+                    );
+
+                    if (writeResult.IsCancelled || cancellationToken.IsCancellationRequested)
+                    {
+                        _log.Here()
+                            .Warning(
+                                "User cancellation requested during file move from {SourcePath} to {TargetPath}",
+                                sourcePath,
+                                targetPath
+                            );
+                        return ResultExtensions.TaskIsCancelled(nameof(MoveFileWithResumeCommandHandler));
+                    }
+
+                    if (writeResult.IsFailed)
+                        return writeResult.LogError();
+
+                    currentOffset += bytesRead;
+                    previousDataTransferred += bytesRead;
+
+                    moveDownloadFileProgres(
+                        new MoveFileTransferProgressDTO
+                        {
+                            Transferred = currentOffset,
+                            DataTotal = dataTotal,
+                            FileTransferSpeed = DataFormat.GetTransferSpeed(
+                                previousDataTransferred,
+                                stopwatch.Elapsed.TotalSeconds
+                            ),
+                        }
+                    );
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
             }
         }
 
