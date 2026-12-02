@@ -1,4 +1,4 @@
-import { PlexServerPaths } from '@api-urls';
+import { PlexServerPaths, SettingsPaths } from '@api-urls';
 import { headers } from '@fixtures';
 import { generateFailedResultDTO, generateResultDTO } from '@mock';
 
@@ -47,6 +47,39 @@ describe('Reaparr Server Dialog', () => {
 		cy.getCy('server-stats-export-image').should('be.visible');
 		cy.getCy('server-dialog-close-btn').click();
 		cy.getCy('server-dialog-cy').should('not.exist');
+	});
+
+	it('persists an edited server alias and keeps the masked name out of the editor', () => {
+		cy.getPageData().then(({ plexServers, settings }) => {
+			const server = plexServers.find((item) => item.isEnabled)!;
+			const saved = settings.serverSettings.data.find((item) => item.machineIdentifier === server.machineIdentifier)!;
+			cy.intercept('GET', SettingsPaths.getUserSettingsEndpoint(), (req) => req.reply({ body: generateResultDTO(settings), ...headers }));
+			cy.intercept('PUT', PlexServerPaths.setServerAlias(server.id), (req) => {
+				expect(req.body.serverAlias).to.equal('Family archive');
+				saved.plexServerName = req.body.serverAlias;
+				req.reply({ body: generateResultDTO(null), ...headers });
+			}).as('aliasSave');
+			const open = () => cy.getCy(`server-drawer-item-${server.id}`).filter(':visible').first()
+				.closest('.q-expansion-item').find('[data-cy^="server-dialog-"]').click();
+			open();
+			cy.getCy('server-dialog-cy').find('.editable-text-item').click();
+			cy.get('.q-popup-edit input').should('have.value', server.name).clear().type('Family archive{enter}');
+			cy.wait('@aliasSave');
+			cy.getCy('server-dialog-cy').find('.editable-text-display').should('contain.text', 'Family archive');
+			cy.reload();
+			cy.getPageData();
+			open();
+			cy.getCy('server-dialog-cy').find('.editable-text-display').should('contain.text', 'Family archive');
+			cy.then(() => {
+				settings.debugSettings.maskServerNames = true;
+			});
+			cy.reload();
+			cy.getPageData();
+			open();
+			cy.getCy('server-dialog-cy').find('.editable-text-item').should('contain.text', '**MASKED**').and('not.contain.text', 'Family archive');
+			cy.get('.q-popup-edit input').should('not.exist');
+			cy.get('@aliasSave.all').should('have.length', 1);
+		});
 	});
 
 	it('Should keep server settings and confirmation open after disabling fails and recover on retry', () => {
