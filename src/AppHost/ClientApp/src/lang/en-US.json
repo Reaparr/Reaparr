@@ -740,6 +740,7 @@
             "not-validated": "Not validated",
             "reset": "Reset",
             "reset-db": "Reset Database",
+            "retry": "Retry",
             "save": "Save",
             "skip-setup": "Skip setup",
             "sync-server-libraries": "Sync server libraries",

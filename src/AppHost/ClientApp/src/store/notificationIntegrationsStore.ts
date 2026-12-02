@@ -1,6 +1,6 @@
 import { acceptHMRUpdate, defineStore } from 'pinia';
 import { reactive, toRefs } from 'vue';
-import { tap } from 'rxjs';
+import { catchError, defer, finalize, of, tap } from 'rxjs';
 import { cloneDeep } from 'lodash-es';
 import { integrationsApi, appriseApi, webhooksApi } from '@api/notificationIntegrations';
 import type { SaveAppriseIntegrationRequest, SaveWebhookIntegrationRequest } from '@api/notificationIntegrations';
@@ -10,20 +10,31 @@ import { StoreNames } from '@interfaces';
 interface INotificationIntegrationsState {
 	events: NotificationEventDefinition[] | null;
 	error: string;
+	loadingEvents: boolean;
 }
 
 export const useNotificationIntegrationsStore = defineStore(StoreNames.NotificationIntegrationsStore, () => {
-	const defaultState: INotificationIntegrationsState = { events: null, error: '' };
+	const defaultState: INotificationIntegrationsState = { events: null, error: '', loadingEvents: false };
 	const state = reactive<INotificationIntegrationsState>(cloneDeep(defaultState));
 
 	const actions = {
 		refreshEvents() {
-			state.error = '';
-			return integrationsApi.getEvents().pipe(tap((result) => {
-				if (result.isSuccess && result.value) {
-					state.events = result.value;
-				} else state.error = result.errors?.map((error) => error.message).join(', ') || 'Unable to load notification events.';
-			}));
+			return defer(() => {
+				if (state.loadingEvents) return of();
+				state.loadingEvents = true;
+				state.error = '';
+				return integrationsApi.getEvents().pipe(
+					tap((result) => {
+						if (result.isSuccess && result.value) state.events = result.value;
+						else state.error = result.errors?.map((error) => error.message).join(', ') || 'Unable to load notification events.';
+					}),
+					catchError(() => {
+						state.error = 'Unable to load notification events.';
+						return of();
+					}),
+					finalize(() => { state.loadingEvents = false; }),
+				);
+			});
 		},
 		getIntegration(transport: NotificationTransport, id: string) {
 			return transport === NotificationTransport.Apprise ? integrationsApi.getApprise(id) : integrationsApi.getWebhook(id);

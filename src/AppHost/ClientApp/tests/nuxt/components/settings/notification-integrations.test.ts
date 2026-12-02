@@ -55,6 +55,20 @@ describe('notification integrations settings', () => {
 		integrationsApi.getWebhook.mockReturnValue(of({ isSuccess: true, value: integration }));
 		getIntegrationsEndpoint.mockReturnValue(of({ isSuccess: true, value: [] }));
 	});
+	it('retries a failed event load in the dialog without losing the draft', async () => {
+		integrationsApi.getEvents.mockReturnValueOnce(of({ isSuccess: false, errors: [{ message: 'Events unavailable' }] }));
+		webhooksApi.create.mockReturnValue(of({ isSuccess: true, value: integration }));
+		const wrapper = mountSettings();
+		await wrapper.get('[data-cy="integration-type-webhook"]').trigger('click');
+		await wrapper.get('[data-cy="notification-display-name"]').setValue('My draft');
+		expect(wrapper.get('[role="alert"]').text()).toContain('Events unavailable');
+		await wrapper.get('[data-cy="integration-save"]').trigger('click');
+		expect(webhooksApi.create).not.toHaveBeenCalled();
+
+		await wrapper.get('[data-cy="notification-retry-events"]').trigger('click');
+		await wrapper.get('[data-cy="integration-save"]').trigger('click');
+		expect(webhooksApi.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ displayName: 'My draft' }));
+	});
 	it('opens a saved Webhook from the shared grid and checks it without updating', async () => {
 		const summary = { id: 'abc', type: IntegrationType.Webhook, name: 'Automation', baseUrl: integration.url, enabled: true, configured: true };
 		getIntegrationsEndpoint.mockReturnValue(of({ isSuccess: true, value: [summary] }));
