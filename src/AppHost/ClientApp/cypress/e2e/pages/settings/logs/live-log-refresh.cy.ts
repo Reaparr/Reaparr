@@ -18,6 +18,25 @@ describe('Live log history refresh', () => {
 		);
 	});
 
+	it('copies selected events across searches in the displayed order and clears their selection', () => {
+		cy.basePageSetup({ isLoggedIn: true, plexAccountCount: 0, plexServerCount: 0 });
+		const event = { timestamp: '2026-10-18T12:00:00Z', level: LogSeverity.Error };
+		cy.intercept('GET', DebugPaths.getAllLogsEndpoint(), { body: generateResultDTO([
+			{ ...event, sequence: 10, message: 'First error' }, { ...event, sequence: 11, message: 'Retry outcome' },
+		]) });
+		cy.visit(route('/settings/logs'));
+		cy.window().then((win) => cy.stub(win.navigator.clipboard, 'writeText').resolves().as('clipboard'));
+		cy.get('.live-log-viewer__entry-checkbox[aria-label$=" 10"]').click();
+		cy.getCy('live-log-viewer').find('input[type="text"]').filter(':visible').first().type('Retry');
+		cy.get('.live-log-viewer__message').should('have.length', 1);
+		cy.get('.live-log-viewer__entry-checkbox[aria-label$=" 11"]').click();
+		cy.getCy('live-log-viewer').find('button').filter(':has(.mdi-sort-ascending)').click();
+		cy.contains('button', 'Copy selected (2)').click();
+		cy.get('@clipboard').should('have.been.calledOnce').its('firstCall.args.0').should('match', /Retry outcome[\s\S]*First error/);
+		cy.getCy('live-log-viewer').find('button').filter(':has(.mdi-delete-sweep)').click();
+		cy.contains('button', 'Copy selected').should('not.exist');
+	});
+
 	it('Should show each event once after overlapping snapshots while preserving separate same-text events', () => {
 		cy.basePageSetup({ isLoggedIn: true, plexAccountCount: 0, plexServerCount: 0 }).then(() => {
 			const cached: LiveLogEventDTO = {
