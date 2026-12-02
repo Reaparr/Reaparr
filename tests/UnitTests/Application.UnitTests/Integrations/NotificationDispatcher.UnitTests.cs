@@ -61,22 +61,25 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         );
         await db.SaveChangesAsync(CancellationToken);
         var sink = new DeliveryLogSink();
-        await using var logger = new Serilog.LoggerConfiguration().WriteTo.Sink(sink).CreateLogger();
-        using var receiver = new DelegateReceiver(
-            (_, _) =>
-                transportFailure
-                    ? Task.FromException<HttpResponseMessage>(new HttpRequestException("private-exception"))
-                    : Task.FromResult(
-                        new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
-                        {
-                            Content = new StringContent("private-response"),
-                        }
-                    )
-        );
+        await using var logger = new LoggerConfiguration().WriteTo.Sink(sink).CreateLogger();
         var factory = new Mock<IHttpClientFactory>();
         factory
             .Setup(x => x.CreateClient(HttpClientModule.NotificationClientName))
-            .Returns(() => new HttpClient(receiver, false));
+            .Returns(() =>
+                new HttpClient(
+                    new DelegateReceiver(
+                        (_, _) =>
+                            transportFailure
+                                ? Task.FromException<HttpResponseMessage>(new HttpRequestException("private-exception"))
+                                : Task.FromResult(
+                                    new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                                    {
+                                        Content = new StringContent("private-response"),
+                                    }
+                                )
+                    )
+                )
+            );
         using var dispatcher = new NotificationDispatcher(
             logger,
             Mock.Container.Resolve<IReaparrDbContextFactory>(),
@@ -95,7 +98,7 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         entry.Properties["EventType"].ShouldBe(new Serilog.Events.ScalarValue(NotificationEvent.InstanceReady));
         entry
             .Properties[transportFailure ? "ErrorType" : "StatusCode"]
-            .ShouldBe(new Serilog.Events.ScalarValue(transportFailure ? (object)nameof(HttpRequestException) : 503));
+            .ShouldBe(new Serilog.Events.ScalarValue(transportFailure ? nameof(HttpRequestException) : 503));
         entry.RenderMessage().ShouldNotContain("private-");
     }
 
@@ -1205,14 +1208,13 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
     {
         private readonly Channel<(TimeSpan Delay, TimerCallback Callback, object? State)> _delays =
             Channel.CreateUnbounded<(TimeSpan, TimerCallback, object?)>();
-        private DateTimeOffset _utcNow = DateTimeOffset.UnixEpoch;
         private long _timestamp;
 
         public override long GetTimestamp() => Interlocked.Read(ref _timestamp);
 
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
-        public override DateTimeOffset GetUtcNow() => _utcNow;
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
@@ -1226,8 +1228,6 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
             Interlocked.Add(ref _timestamp, delay.Ticks);
             callback(state);
         }
-
-        public void AdvanceBy(TimeSpan delay) => _utcNow += delay;
 
         public void AdvanceTimestamp(TimeSpan delay) => Interlocked.Add(ref _timestamp, delay.Ticks);
     }
