@@ -219,14 +219,14 @@ public sealed class GetMediaOverviewMovieCommandHandler
         return Result.Ok(result);
     }
 
-    private static async Task<List<MediaNavigationIndexDTO>> BuildNavigationIndexesAsync(
+    private static Task<List<MediaNavigationIndexDTO>> BuildNavigationIndexesAsync(
         IQueryable<MediaOverviewMovieSnapshot> orderedSnapshots,
         IQueryable<PlexMovie> movies,
         SortType sortType,
         CancellationToken cancellationToken
     )
     {
-        var navigationRows = await orderedSnapshots
+        var navigationRows = orderedSnapshots
             .Join(
                 movies,
                 snapshot => snapshot.PlexMovieId,
@@ -243,8 +243,8 @@ public sealed class GetMediaOverviewMovieCommandHandler
                         MediaSize = movie.MediaSize,
                     }
             )
-            .ToListAsync(cancellationToken);
-        return MediaNavigationIndexBuilder.Build(navigationRows, sortType);
+            .AsAsyncEnumerable();
+        return MediaNavigationIndexBuilder.BuildAsync(navigationRows, sortType, cancellationToken);
     }
 
     private void LogPhase(MediaQueryFilter filter, string phase, TimeSpan elapsed, int rowCount) =>

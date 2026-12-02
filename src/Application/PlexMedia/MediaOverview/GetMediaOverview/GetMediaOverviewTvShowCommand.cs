@@ -218,14 +218,14 @@ public sealed class GetMediaOverviewTvShowCommandHandler
         return Result.Ok(result);
     }
 
-    private static async Task<List<MediaNavigationIndexDTO>> BuildNavigationIndexesAsync(
+    private static Task<List<MediaNavigationIndexDTO>> BuildNavigationIndexesAsync(
         IQueryable<MediaOverviewTvShowSnapshot> orderedSnapshots,
         IQueryable<PlexTvShow> tvShows,
         SortType sortType,
         CancellationToken cancellationToken
     )
     {
-        var navigationRows = await orderedSnapshots
+        var navigationRows = orderedSnapshots
             .Join(
                 tvShows,
                 snapshot => snapshot.PlexTvShowId,
@@ -242,8 +242,8 @@ public sealed class GetMediaOverviewTvShowCommandHandler
                         MediaSize = tvShow.MediaSize,
                     }
             )
-            .ToListAsync(cancellationToken);
-        return MediaNavigationIndexBuilder.Build(navigationRows, sortType);
+            .AsAsyncEnumerable();
+        return MediaNavigationIndexBuilder.BuildAsync(navigationRows, sortType, cancellationToken);
     }
 
     private void LogPhase(MediaQueryFilter filter, string phase, TimeSpan elapsed, int rowCount) =>
