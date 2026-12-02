@@ -18,6 +18,21 @@ describe('Live log history refresh', () => {
 		);
 	});
 
+	it('displays the next calendar day for a log instant in the configured time zone', () => {
+		cy.basePageSetup({
+			isLoggedIn: true, plexAccountCount: 0, plexServerCount: 0,
+			override: { settings: (settings) => ({ ...settings, dateTimeSettings: {
+				...settings.dateTimeSettings, timeZone: 'Asia/Tokyo', timeFormat: 'HH:mm:ss', shortDateFormat: 'yyyy-MM-dd',
+			} }) },
+		});
+		cy.intercept('GET', DebugPaths.getAllLogsEndpoint(), { body: generateResultDTO([
+			{ sequence: 10, timestamp: '2026-10-18T22:13:00Z', level: LogSeverity.Information, message: 'Local midnight boundary' },
+		]) });
+		cy.visit(route('/settings/logs'));
+		cy.contains('.live-log-viewer__row', 'Local midnight boundary').find('.live-log-viewer__timestamp')
+			.should('have.text', '07:13:00 - 2026-10-19');
+	});
+
 	it('copies selected events across searches in the displayed order and clears their selection', () => {
 		cy.basePageSetup({ isLoggedIn: true, plexAccountCount: 0, plexServerCount: 0 });
 		const event = { timestamp: '2026-10-18T12:00:00Z', level: LogSeverity.Error };
@@ -25,7 +40,7 @@ describe('Live log history refresh', () => {
 			{ ...event, sequence: 10, message: 'First error' }, { ...event, sequence: 11, message: 'Retry outcome' },
 		]) });
 		cy.visit(route('/settings/logs'));
-		cy.window().then((win) => cy.stub(win.navigator.clipboard, 'writeText').resolves().as('clipboard'));
+		cy.window().then((win) => cy.wrap(cy.stub(win.navigator.clipboard, 'writeText').resolves()).as('clipboard'));
 		cy.get('.live-log-viewer__entry-checkbox[aria-label$=" 10"]').click();
 		cy.getCy('live-log-viewer').find('input[type="text"]').filter(':visible').first().type('Retry');
 		cy.get('.live-log-viewer__message').should('have.length', 1);
