@@ -46,6 +46,51 @@ describe('Download details opening ownership', () => {
 		pending.clear();
 	});
 
+	it('keeps logs on failed deletion and rejects a delayed poll after successful deletion', () => {
+		const started = Promise.withResolvers<undefined>();
+		const released = Promise.withResolvers<undefined>();
+		let deleted = false;
+		let held = false;
+		cy.then(() => {
+			const pathname = `/api/Download/logs/${first.id}`;
+			cy.intercept({ method: 'GET', pathname }, (req) => {
+				if (deleted) return req.reply({ body: generateResultDTO(req.query.sinceId ? [] : [log(104, 'New after clear')]), ...headers });
+				if (req.query.sinceId && !held) {
+					held = true;
+					req.alias = 'oldPoll';
+					started.resolve(undefined);
+					return released.promise.then(() => req.reply({ body: generateResultDTO([log(102, 'Deleted delayed log')]), ...headers }));
+				}
+				req.reply({ body: generateResultDTO(req.query.sinceId ? [] : [log(101, 'Original log')]), ...headers });
+			});
+			cy.intercept({ method: 'DELETE', pathname }, (req) => {
+				if (!deleted) return req.reply({ body: generateFailedResultDTO({}), ...headers });
+				req.reply({ body: generateResultDTO(null), ...headers });
+			}).as('deleteLogs');
+			visible(`column-actions-details-${first.id}`).click();
+		});
+		visible('download-details-dialog-tab-2').click();
+		cy.contains('Original log').should('be.visible');
+		cy.tick(1000);
+		cy.then(() => started.promise);
+		const clear = () => {
+			cy.get('.logs-toolbar button[aria-label*="Delete"]').click();
+			visible('confirmation-dialog-confirmation-button').click();
+			cy.wait('@deleteLogs');
+		};
+		clear();
+		cy.contains('Original log').should('be.visible');
+		cy.then(() => {
+			deleted = true;
+		});
+		clear();
+		cy.then(() => released.resolve(undefined));
+		cy.wait('@oldPoll');
+		cy.tick(1000);
+		cy.contains('New after clear').should('be.visible');
+		cy.get('.logs-panel').should('not.contain.text', 'Original log').and('not.contain.text', 'Deleted delayed log');
+	});
+
 	it('Should preserve the current details after a closed request finishes and recover a later failed opening', () => {
 		cy.intercept('GET', DownloadPaths.getDownloadTaskByGuidEndpoint(first.id), (request) => {
 			const { promise, resolve } = Promise.withResolvers<undefined>();

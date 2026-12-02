@@ -193,6 +193,7 @@ const logs = ref<DownloadTaskLogDTO[]>([]);
 const logsLoading = ref(false);
 const highestSeenId = ref<number | undefined>(undefined);
 const freshLogIds = ref<number[]>([]);
+let readGeneration = 0;
 
 const { t } = useI18n();
 const { copy } = useClipboard({ legacy: true });
@@ -313,6 +314,7 @@ function deleteLogs() {
 					return;
 				}
 
+				readGeneration++;
 				set(logs, []);
 				set(highestSeenId, undefined);
 				emit('logs-deleted');
@@ -346,6 +348,7 @@ function refreshLogs() {
 		return;
 	}
 
+	const generation = readGeneration;
 	logRefreshTimer.pause();
 
 	const sinceId = get(highestSeenId);
@@ -360,6 +363,7 @@ function refreshLogs() {
 			sinceId,
 			take,
 		}).subscribe((data) => {
+			if (generation !== readGeneration) return;
 			if (data.isSuccess && data.value && data.value.length > 0) {
 				if (sinceId !== undefined) {
 					trackFreshLogs(data.value.map((l) => l.id));
