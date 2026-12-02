@@ -241,7 +241,7 @@ Supported values for Linux packaged runs are:
 | Value | Behavior |
 | --- | --- |
 | `published` | Launch the executable from the publish directory. |
-| `packaged` | Find the newest `*.AppImage` in the artifact directory, run `chmod +x`, and execute the AppImage. |
+| `packaged` | Require exactly one top-level `*.AppImage` in the artifact directory, run `chmod +x`, and execute it. |
 
 Validation of `--launch-mode` is only strict for Linux RIDs when packaging was not skipped. In that case, any value other than `published` or `packaged` fails.
 
@@ -348,7 +348,7 @@ Linux packaged launch:
 --launch-mode packaged
 ```
 
-For Linux RIDs, when packaging is not skipped and launch mode is `packaged`, the tool finds the newest `*.AppImage` in the artifact directory, marks it executable with `chmod +x`, and launches it.
+For Linux RIDs, when packaging is not skipped and launch mode is `packaged`, the tool requires exactly one top-level `*.AppImage` in the artifact directory. If none or more than one are present, launch fails before running `chmod`.
 
 Windows launch on non-Windows hosts:
 
@@ -466,6 +466,6 @@ The publish workflow could not find the frontend public directory to copy. Eithe
 
 Install the missing tool or update `PATH`. Use `--dry-run` to inspect commands without requiring external tools.
 
-### No Linux AppImage was found
+### No Linux AppImage found or multiple AppImages found
 
-`desktop run --launch-mode packaged` looks for `*.AppImage` directly inside the artifact directory. Confirm packaging succeeded and that `--artifact-dir` points to the directory containing the AppImage.
+`desktop run --launch-mode packaged` looks for exactly one `*.AppImage` directly inside the artifact directory; nested files do not count. Confirm packaging succeeded and that `--artifact-dir` points to the directory containing the AppImage. If you preserve older artifacts, use a dedicated output directory for the build you want to launch.
