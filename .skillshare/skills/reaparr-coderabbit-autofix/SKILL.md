@@ -230,7 +230,7 @@ mutation($threadId: ID!) {
 
 Report every finding's verdict, decision, implementation state, verification, and thread-resolution outcome. List changed files and remaining failures or blockers. State explicitly: **changes are local, unstaged, uncommitted, and unpushed; the user must review them**.
 
-If fixes were applied, post one minimal PR summary from local state: locally implemented issues, individually resolved threads, deferred/unresolved items, changed files, and actual check results. Say that GitHub's branch does not yet contain the local fixes. Do not include commit metadata or claim remote delivery. If nothing changed, the local verdict summary is sufficient.
+Deliver the report only in the current conversation. The only GitHub writes in this workflow are individual review-thread resolutions from Step 7; never post a PR summary, comment, reply, review, or reaction.
 
 ## Completion Check
 
