@@ -3,7 +3,10 @@ namespace Reaparr.Application;
 public sealed partial class NotificationDispatcher
 {
     private readonly Lock _librarySyncUpdateGate = new();
-    private readonly Dictionary<int, (long Timestamp, IReadOnlyList<LibraryProgressItem> Items)> _lastLibrarySyncUpdate = new();
+    private readonly Dictionary<
+        int,
+        (long Timestamp, IReadOnlyList<LibraryProgressItem> Items)
+    > _lastLibrarySyncUpdate = new();
 
     public Task<bool> TrackLibrarySyncStartedAsync(int plexLibraryId)
     {
@@ -32,12 +35,19 @@ public sealed partial class NotificationDispatcher
         {
             if (
                 _lastLibrarySyncUpdate.TryGetValue(progress.PlexLibraryId, out var previous)
-                && (_clock.GetElapsedTime(previous.Timestamp, now) < TimeSpan.FromSeconds(1)
-                    || (previous.Items.Count == progress.Items.Count
-                        && previous.Items.Zip(progress.Items).All(pair =>
-                            pair.First.MediaType == pair.Second.MediaType
-                            && pair.First.Received == pair.Second.Received
-                            && pair.First.Total == pair.Second.Total)))
+                && (
+                    _clock.GetElapsedTime(previous.Timestamp, now) < TimeSpan.FromSeconds(1)
+                    || (
+                        previous.Items.Count == progress.Items.Count
+                        && previous
+                            .Items.Zip(progress.Items)
+                            .All(pair =>
+                                pair.First.MediaType == pair.Second.MediaType
+                                && pair.First.Received == pair.Second.Received
+                                && pair.First.Total == pair.Second.Total
+                            )
+                    )
+                )
             )
                 return false;
             _lastLibrarySyncUpdate[progress.PlexLibraryId] = (now, progress.Items);
@@ -61,15 +71,17 @@ public sealed partial class NotificationDispatcher
                 Percentage = hasUnknownTotals ? (decimal?)null : progress.Percentage,
                 TimeRemaining = hasUnknownTotals ? (TimeSpan?)null : progress.TimeRemaining,
                 progress.IsComplete,
-                Items = progress.Items.Select(item => new
-                {
-                    item.MediaType,
-                    item.Received,
-                    Total = item.Total < 0 ? (int?)null : item.Total,
-                    Percentage = item.Total < 0 ? (decimal?)null : item.Percentage,
-                    TimeRemaining = item.Total < 0 ? (TimeSpan?)null : item.TimeRemaining,
-                    item.IsComplete,
-                }).ToArray(),
+                Items = progress
+                    .Items.Select(item => new
+                    {
+                        item.MediaType,
+                        item.Received,
+                        Total = item.Total < 0 ? (int?)null : item.Total,
+                        Percentage = item.Total < 0 ? (decimal?)null : item.Percentage,
+                        TimeRemaining = item.Total < 0 ? (TimeSpan?)null : item.TimeRemaining,
+                        item.IsComplete,
+                    })
+                    .ToArray(),
             }
         );
     }

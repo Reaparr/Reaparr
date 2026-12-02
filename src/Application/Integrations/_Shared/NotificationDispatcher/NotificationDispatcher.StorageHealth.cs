@@ -27,27 +27,34 @@ public sealed partial class NotificationDispatcher
             var observed = observation.DirectoryExists
                 ? NotificationEvent.StorageDestinationFound
                 : NotificationEvent.StorageDestinationMissing;
-            var admitted = observed == NotificationEvent.StorageDestinationMissing
-                ? PublishObservation(observed, new { FolderPathId = folderPathId, FolderName = folderName })
-                : PublishObservation(observed, new
-                {
-                    FolderPathId = folderPathId,
-                    FolderName = folderName,
-                    FreeBytes = freeBytes,
-                    TotalBytes = totalBytes,
-                    FreePercent = freePercent,
-                });
+            var admitted =
+                observed == NotificationEvent.StorageDestinationMissing
+                    ? PublishObservation(observed, new { FolderPathId = folderPathId, FolderName = folderName })
+                    : PublishObservation(
+                        observed,
+                        new
+                        {
+                            FolderPathId = folderPathId,
+                            FolderName = folderName,
+                            FreeBytes = freeBytes,
+                            TotalBytes = totalBytes,
+                            FreePercent = freePercent,
+                        }
+                    );
 
             if (observation.DirectoryExists && freePercent is <= 10)
-                admitted |= PublishObservation(NotificationEvent.StorageSpaceLow, new
-                {
-                    FolderPathId = folderPathId,
-                    FolderName = folderName,
-                    FreeBytes = freeBytes,
-                    TotalBytes = totalBytes,
-                    FreePercent = freePercent,
-                    ThresholdPercent = 10,
-                });
+                admitted |= PublishObservation(
+                    NotificationEvent.StorageSpaceLow,
+                    new
+                    {
+                        FolderPathId = folderPathId,
+                        FolderName = folderName,
+                        FreeBytes = freeBytes,
+                        TotalBytes = totalBytes,
+                        FreePercent = freePercent,
+                        ThresholdPercent = 10,
+                    }
+                );
 
             return Task.FromResult(admitted);
 

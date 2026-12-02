@@ -313,9 +313,7 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<INotificationHubService>().Verify();
         Mock.Mock<ITelemetry>().Verify();
-        published
-            .Select(x => x.Server.PlexAccountId)
-            .ShouldBe(includeSuccessfulAccount ? [successfulId] : []);
+        published.Select(x => x.Server.PlexAccountId).ShouldBe(includeSuccessfulAccount ? [successfulId] : []);
         Mock.Mock<INotificationIntegration>().Verify();
     }
 
@@ -646,9 +644,13 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
         Mock.SetupCommand<Result<RefreshPlexServerAccessRapport>>(x => x is RefreshPlexServerAccessCommand)
             .ReturnsAsync(Result.Ok(serverRapport));
         Mock.SetupCommand<Result<PlexLibraryAccessRefreshResponse>>(x => x is RefreshLibraryAccessCommand)
-            .ReturnsAsync(libraryRefreshFails
-                ? ResultExtensions.Create504GatewayTimeoutResult("Library refresh timed out").ToResult<PlexLibraryAccessRefreshResponse>()
-                : Result.Ok(new PlexLibraryAccessRefreshResponse { Reports = [], OfflineServers = [] }));
+            .ReturnsAsync(
+                libraryRefreshFails
+                    ? ResultExtensions
+                        .Create504GatewayTimeoutResult("Library refresh timed out")
+                        .ToResult<PlexLibraryAccessRefreshResponse>()
+                    : Result.Ok(new PlexLibraryAccessRefreshResponse { Reports = [], OfflineServers = [] })
+            );
         Mock.Mock<INotificationHubService>()
             .Setup(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()))
             .Returns(Task.CompletedTask);
@@ -712,7 +714,10 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
             .ToListAsync(CancellationToken);
         accessAfter.ShouldBe([new { PlexAccountId = otherAccount.Id, PlexLibraryId = revokedLibrary.Id }]);
         if (!libraryRefreshFails)
-            result.Value.Single().Access.Single(x => x.PlexServerId == revokedServer.Id).State.ShouldBe(PlexAccessState.Revoked);
+            result
+                .Value.Single()
+                .Access.Single(x => x.PlexServerId == revokedServer.Id)
+                .State.ShouldBe(PlexAccessState.Revoked);
         Mock.Mock<INotificationIntegration>().Verify();
         Mock.Mock<ICommandExecutor>().Verify();
         commandExecutor.Verify();

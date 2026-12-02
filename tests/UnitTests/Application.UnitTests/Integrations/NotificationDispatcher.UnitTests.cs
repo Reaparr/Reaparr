@@ -12,16 +12,31 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         var db = (DbContext)IDbContext;
         var ids = Guid.NewGuid();
         const string legacy = "[3,4,5,17,18,19]";
-        await db.Database.ExecuteSqlAsync($"INSERT INTO IntegrationsWebhook (Id, DisplayName, Enabled, Url, DisabledEvents) VALUES ({ids}, 'Webhook', 1, 'https://receiver.test', {legacy})", CancellationToken);
-        await db.Database.ExecuteSqlAsync($"INSERT INTO IntegrationsApprise (Id, DisplayName, Enabled, Url, ConfigId, DisabledEvents) VALUES ({ids}, 'Apprise', 1, 'https://receiver.test', 'alerts', {legacy})", CancellationToken);
+        await db.Database.ExecuteSqlAsync(
+            $"INSERT INTO IntegrationsWebhook (Id, DisplayName, Enabled, Url, DisabledEvents) VALUES ({ids}, 'Webhook', 1, 'https://receiver.test', {legacy})",
+            CancellationToken
+        );
+        await db.Database.ExecuteSqlAsync(
+            $"INSERT INTO IntegrationsApprise (Id, DisplayName, Enabled, Url, ConfigId, DisabledEvents) VALUES ({ids}, 'Apprise', 1, 'https://receiver.test', 'alerts', {legacy})",
+            CancellationToken
+        );
 
         var webhook = await IDbContext.WebhookNotificationIntegrations.SingleAsync(CancellationToken);
         var apprise = await IDbContext.AppriseNotificationIntegrations.SingleAsync(CancellationToken);
-        NotificationEvent[] expected = [NotificationEvent.DownloadCompleted, NotificationEvent.DownloadFailed, NotificationEvent.ReaparrUpdateAvailable];
+        NotificationEvent[] expected =
+        [
+            NotificationEvent.DownloadCompleted,
+            NotificationEvent.DownloadFailed,
+            NotificationEvent.ReaparrUpdateAvailable,
+        ];
         webhook.ToDTO().DisabledEvents.ShouldBe(expected);
         apprise.ToDTO().DisabledEvents.ShouldBe(expected);
-        JsonSerializer.Deserialize<NotificationEvent>("\"download.finished\"").ShouldBe(NotificationEvent.DownloadFinished);
-        JsonSerializer.Deserialize<NotificationEvent>("\"library_inventory.changed\"").ShouldBe(NotificationEvent.LibraryInventoryChanged);
+        JsonSerializer
+            .Deserialize<NotificationEvent>("\"download.finished\"")
+            .ShouldBe(NotificationEvent.DownloadFinished);
+        JsonSerializer
+            .Deserialize<NotificationEvent>("\"library_inventory.changed\"")
+            .ShouldBe(NotificationEvent.LibraryInventoryChanged);
     }
 
     [Test]
@@ -32,22 +47,44 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         await SetupDatabase(transportFailure ? 68734 : 68732);
         var db = IDbContext;
         var id = Guid.NewGuid();
-        db.WebhookNotificationIntegrations.Add(new WebhookIntegration
-        {
-            Id = id, DisplayName = "Delivery failure", Enabled = true,
-            Url = "https://receiver.test/private-path", HeaderName = "X-Integration-Secret", HeaderValue = "private-header",
-            DisabledEvents = [],
-        });
+        db.WebhookNotificationIntegrations.Add(
+            new WebhookIntegration
+            {
+                Id = id,
+                DisplayName = "Delivery failure",
+                Enabled = true,
+                Url = "https://receiver.test/private-path",
+                HeaderName = "X-Integration-Secret",
+                HeaderValue = "private-header",
+                DisabledEvents = [],
+            }
+        );
         await db.SaveChangesAsync(CancellationToken);
         var sink = new DeliveryLogSink();
         await using var logger = new Serilog.LoggerConfiguration().WriteTo.Sink(sink).CreateLogger();
-        using var receiver = new DelegateReceiver((_, _) => transportFailure
-            ? Task.FromException<HttpResponseMessage>(new HttpRequestException("private-exception"))
-            : Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("private-response") }));
+        using var receiver = new DelegateReceiver(
+            (_, _) =>
+                transportFailure
+                    ? Task.FromException<HttpResponseMessage>(new HttpRequestException("private-exception"))
+                    : Task.FromResult(
+                        new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                        {
+                            Content = new StringContent("private-response"),
+                        }
+                    )
+        );
         var factory = new Mock<IHttpClientFactory>();
-        factory.Setup(x => x.CreateClient(HttpClientModule.NotificationClientName)).Returns(() => new HttpClient(receiver, false));
-        using var dispatcher = new NotificationDispatcher(logger, Mock.Container.Resolve<IReaparrDbContextFactory>(),
-            TimeProvider.System, factory.Object, Mock.Container.Resolve<IAppBuildInfo>(), Mock.Container.Resolve<IAppRuntimeInfo>());
+        factory
+            .Setup(x => x.CreateClient(HttpClientModule.NotificationClientName))
+            .Returns(() => new HttpClient(receiver, false));
+        using var dispatcher = new NotificationDispatcher(
+            logger,
+            Mock.Container.Resolve<IReaparrDbContextFactory>(),
+            TimeProvider.System,
+            factory.Object,
+            Mock.Container.Resolve<IAppBuildInfo>(),
+            Mock.Container.Resolve<IAppRuntimeInfo>()
+        );
         await dispatcher.SetupAsync(CancellationToken);
 
         dispatcher.TrackInstanceReady().ShouldBeTrue();
@@ -56,8 +93,9 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         entry.Exception.ShouldBeNull();
         entry.Properties["DestinationId"].ShouldBe(new Serilog.Events.ScalarValue(id));
         entry.Properties["EventType"].ShouldBe(new Serilog.Events.ScalarValue(NotificationEvent.InstanceReady));
-        entry.Properties[transportFailure ? "ErrorType" : "StatusCode"].ShouldBe(
-            new Serilog.Events.ScalarValue(transportFailure ? (object)nameof(HttpRequestException) : 503));
+        entry
+            .Properties[transportFailure ? "ErrorType" : "StatusCode"]
+            .ShouldBe(new Serilog.Events.ScalarValue(transportFailure ? (object)nameof(HttpRequestException) : 503));
         entry.RenderMessage().ShouldNotContain("private-");
     }
 
@@ -66,23 +104,36 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
     {
         await SetupDatabase(68733);
         var db = IDbContext;
-        db.WebhookNotificationIntegrations.AddRange(Enumerable.Range(0, 17).Select(index => new WebhookIntegration
-        {
-            Id = Guid.NewGuid(), DisplayName = $"Receiver {index}", Enabled = true,
-            Url = $"https://receiver.test/{index}", HeaderName = null, HeaderValue = null,
-            DisabledEvents = index == 16 ? [NotificationEvent.InstanceReady] : [NotificationEvent.InstanceShutdownStarted],
-        }));
+        db.WebhookNotificationIntegrations.AddRange(
+            Enumerable
+                .Range(0, 17)
+                .Select(index => new WebhookIntegration
+                {
+                    Id = Guid.NewGuid(),
+                    DisplayName = $"Receiver {index}",
+                    Enabled = true,
+                    Url = $"https://receiver.test/{index}",
+                    HeaderName = null,
+                    HeaderValue = null,
+                    DisabledEvents =
+                        index == 16 ? [NotificationEvent.InstanceReady] : [NotificationEvent.InstanceShutdownStarted],
+                })
+        );
         await db.SaveChangesAsync(CancellationToken);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var receipts = Channel.CreateUnbounded<string>();
-        using var receiver = new DelegateReceiver(async (request, token) =>
-        {
-            var path = request.RequestUri!.AbsolutePath;
-            await receipts.Writer.WriteAsync(path, token);
-            if (path == "/0") await release.Task.WaitAsync(token);
-            else if (path != "/16") await Task.Delay(Timeout.InfiniteTimeSpan, token);
-            return new HttpResponseMessage(HttpStatusCode.NoContent);
-        });
+        using var receiver = new DelegateReceiver(
+            async (request, token) =>
+            {
+                var path = request.RequestUri!.AbsolutePath;
+                await receipts.Writer.WriteAsync(path, token);
+                if (path == "/0")
+                    await release.Task.WaitAsync(token);
+                else if (path != "/16")
+                    await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            }
+        );
         using var dispatcher = CreateDispatcher(TimeProvider.System, receiver);
         await dispatcher.SetupAsync(CancellationToken);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
@@ -90,11 +141,14 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
 
         dispatcher.TrackInstanceReady().ShouldBeTrue();
         var active = new List<string>(16);
-        for (var index = 0; index < 16; index++) active.Add(await receipts.Reader.ReadAsync(deadline.Token));
+        for (var index = 0; index < 16; index++)
+            active.Add(await receipts.Reader.ReadAsync(deadline.Token));
         active.Order().ShouldBe(Enumerable.Range(0, 16).Select(index => $"/{index}").Order());
         dispatcher.TrackInstanceShutdownStarted(false).ShouldBeTrue();
         using var saturated = new CancellationTokenSource(TimeSpan.FromMilliseconds(250));
-        await Should.ThrowAsync<OperationCanceledException>(async () => await receipts.Reader.ReadAsync(saturated.Token));
+        await Should.ThrowAsync<OperationCanceledException>(async () =>
+            await receipts.Reader.ReadAsync(saturated.Token)
+        );
         release.SetResult();
 
         (await receipts.Reader.ReadAsync(deadline.Token)).ShouldBe("/16");
@@ -104,15 +158,19 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
     {
         private readonly Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> _send;
 
-        public DelegateReceiver(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) => _send = send;
+        public DelegateReceiver(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) =>
+            _send = send;
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            _send(request, cancellationToken);
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        ) => _send(request, cancellationToken);
     }
 
     private sealed class DeliveryLogSink : Serilog.Core.ILogEventSink
     {
-        public TaskCompletionSource<Serilog.Events.LogEvent> Delivery { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<Serilog.Events.LogEvent> Delivery { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public void Emit(Serilog.Events.LogEvent logEvent)
         {
@@ -1170,6 +1228,7 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         }
 
         public void AdvanceBy(TimeSpan delay) => _utcNow += delay;
+
         public void AdvanceTimestamp(TimeSpan delay) => Interlocked.Add(ref _timestamp, delay.Ticks);
     }
 

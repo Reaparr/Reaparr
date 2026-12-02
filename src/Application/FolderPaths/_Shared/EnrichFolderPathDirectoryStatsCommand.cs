@@ -2,7 +2,12 @@ namespace Reaparr.Application;
 
 /// <summary>Calculates directory capacity for folder paths before they are mapped into API responses.</summary>
 /// <remarks>The calculated statistics are response-only values and are not persisted with folder paths.</remarks>
-public sealed record FolderPathStorageObservation(FolderPath FolderPath, bool DirectoryExists, long? FreeBytes, long? TotalBytes);
+public sealed record FolderPathStorageObservation(
+    FolderPath FolderPath,
+    bool DirectoryExists,
+    long? FreeBytes,
+    long? TotalBytes
+);
 
 public record EnrichFolderPathDirectoryStatsCommand : ICommand<Result<List<FolderPathStorageObservation>>>
 {
@@ -15,8 +20,7 @@ public class EnrichFolderPathDirectoryStatsCommandValidator : AbstractValidator<
     public EnrichFolderPathDirectoryStatsCommandValidator()
     {
         RuleFor(x => x).NotNull();
-        RuleForEach(x => x.FolderPaths)
-            .ChildRules(folder => folder.RuleFor(x => x.DirectoryPath).NotEmpty());
+        RuleForEach(x => x.FolderPaths).ChildRules(folder => folder.RuleFor(x => x.DirectoryPath).NotEmpty());
     }
 }
 
@@ -46,7 +50,7 @@ public class EnrichFolderPathDirectoryStatsCommandHandler
             long? freeBytes = null;
             long? totalBytes = null;
             if (exists)
-                // A missing drive should not prevent returning the folder configuration.
+            // A missing drive should not prevent returning the folder configuration.
             {
                 var drivePath = _appBuildInfo.IsWindows
                     ? _directory.GetDirectoryRoot(folderPath.DirectoryPath)
@@ -65,11 +69,12 @@ public class EnrichFolderPathDirectoryStatsCommandHandler
                 }
                 else
                 {
-                    _log.Here().Debug(
-                        capacityResult.Errors.OfType<ExceptionalError>().FirstOrDefault()?.Exception,
-                        "Unable to read capacity for folder {DirectoryPath}",
-                        folderPath.DirectoryPath
-                    );
+                    _log.Here()
+                        .Debug(
+                            capacityResult.Errors.OfType<ExceptionalError>().FirstOrDefault()?.Exception,
+                            "Unable to read capacity for folder {DirectoryPath}",
+                            folderPath.DirectoryPath
+                        );
                 }
             }
 
@@ -79,4 +84,3 @@ public class EnrichFolderPathDirectoryStatsCommandHandler
         return Task.FromResult(Result.Ok(observations));
     }
 }
-

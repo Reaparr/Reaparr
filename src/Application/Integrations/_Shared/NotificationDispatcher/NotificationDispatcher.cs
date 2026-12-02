@@ -319,12 +319,13 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
                         _stopToken
                     );
                     if (!response.IsSuccessStatusCode)
-                        _log.Here().Warning(
-                            "Notification {EventType} delivery to {DestinationId} returned HTTP {StatusCode}",
-                            work.EventType,
-                            id,
-                            (int)response.StatusCode
-                        );
+                        _log.Here()
+                            .Warning(
+                                "Notification {EventType} delivery to {DestinationId} returned HTTP {StatusCode}",
+                                work.EventType,
+                                id,
+                                (int)response.StatusCode
+                            );
                 }
                 catch (OperationCanceledException) when (_stopToken.IsCancellationRequested)
                 {
@@ -332,12 +333,13 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
                 }
                 catch (Exception exception)
                 {
-                    _log.Here().Warning(
-                        "Notification {EventType} delivery to {DestinationId} failed: {ErrorType}",
-                        work.EventType,
-                        id,
-                        exception.GetType().Name
-                    );
+                    _log.Here()
+                        .Warning(
+                            "Notification {EventType} delivery to {DestinationId} failed: {ErrorType}",
+                            work.EventType,
+                            id,
+                            exception.GetType().Name
+                        );
                 }
             }
             finally
