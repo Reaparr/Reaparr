@@ -258,7 +258,7 @@ public class TelemetryUnitTests : BaseUnitTest
         properties[TelemetryProtocol.GeoIpDisable].ShouldBe(false);
         var profileProperties =
             (Dictionary<string, object>)events.Single(x => x.Name == TelemetryProtocol.ProfileEvent).Properties["$set"];
-        profileProperties[TelemetryProperty.ReleaseVersion].ShouldBe("0.40.0-dev.1");
+        ((Dictionary<string, object>)profileProperties["buildtime"])["informational_version"].ShouldBe("0.40.0-dev.1");
         profileProperties.ShouldNotContainKey(TelemetryProtocol.GeoIpDisable);
         properties[TelemetryProtocol.TraceId].ShouldBe(request.TraceId.ToHexString());
 
@@ -279,6 +279,139 @@ public class TelemetryUnitTests : BaseUnitTest
         client.Verify();
         client.Verify(x => x.FlushAsync(), Times.Never());
         client.Verify(x => x.Dispose(), Times.Never());
+    }
+
+    [Test]
+    [Arguments(
+        "https://user:secret@seq.example.test:5341/path?key=secret#secret",
+        "https://seq.example.test:5341",
+        "/data"
+    )]
+    [Arguments("not a URL with secret", "", null)]
+    [Arguments("", "", null)]
+    public async Task ShouldSetRuntimeAndBuildProfileProperties_WhenTelemetryInitializes(
+        string seqUrl,
+        string expectedSeqOrigin,
+        string? dataPath
+    )
+    {
+        // Arrange
+        SetAppBuildInfo(build =>
+        {
+            build.TelemetryHost = HOST;
+            build.TelemetryProjectToken = "phc_test";
+            build.Version = "0.40.0";
+            build.InformationalVersion = "0.40.0-dev.1";
+            build.BuildDate = new DateTimeOffset(2026, 11, 29, 12, 34, 56, TimeSpan.Zero);
+        });
+        var runtime = new Mock<IAppRuntimeInfo>();
+        runtime.SetupGet(x => x.PUID).Returns(1000);
+        runtime.SetupGet(x => x.PGID).Returns(-1);
+        runtime.SetupGet(x => x.AppPort).Returns(5000);
+        runtime.SetupGet(x => x.LogLevel).Returns(LogEventLevel.Debug);
+        runtime.SetupGet(x => x.DotnetEnvironment).Returns("Custom Environment");
+        runtime.SetupGet(x => x.IsDesktopEmbeddedDisabled).Returns(true);
+        runtime.SetupGet(x => x.DataPath).Returns(dataPath);
+        runtime.SetupGet(x => x.ConfigPath).Returns("/config");
+        runtime.SetupGet(x => x.DownloadsPath).Returns("/downloads");
+        runtime.SetupGet(x => x.MoviesPath).Returns("/movies");
+        runtime.SetupGet(x => x.TvShowsPath).Returns("/tv");
+        runtime.SetupGet(x => x.MusicPath).Returns("/music");
+        runtime.SetupGet(x => x.PhotosPath).Returns("/photos");
+        runtime.SetupGet(x => x.OtherPath).Returns("/other");
+        runtime.SetupGet(x => x.GamesPath).Returns("/games");
+        runtime.SetupGet(x => x.AppImage).Returns("/apps/Reaparr.AppImage");
+        runtime.SetupGet(x => x.HeaderAuthTokenName).Returns("X-Auth-User");
+        runtime.SetupGet(x => x.SEQ_Url).Returns(seqUrl);
+        var user = new Mock<IUserService>(MockBehavior.Strict);
+        user.Setup(x => x.GetTelemetryId()).ReturnsAsync(IDENTITY).Verifiable(Times.Once());
+        using var source = new ActivitySource(TelemetryProtocol.ActivitySourceName);
+        var client = new Mock<IPostHogClient>(MockBehavior.Strict);
+        Dictionary<string, object>? payload = null;
+        client
+            .Setup(x =>
+                x.Capture(
+                    IDENTITY,
+                    TelemetryProtocol.ProfileEvent,
+                    It.IsAny<Dictionary<string, object>>(),
+                    null,
+                    null,
+                    null
+                )
+            )
+            .Callback<string, string, Dictionary<string, object>?, GroupCollection?, object?, DateTimeOffset?>(
+                (_, _, properties, _, _, _) => payload = properties
+            )
+            .Returns(true)
+            .Verifiable(Times.Once());
+        using var telemetry = new Telemetry(
+            client.Object,
+            Mock.Container.Resolve<IAppBuildInfo>(),
+            runtime.Object,
+            user.Object,
+            source,
+            new UserSettings()
+        );
+
+        // Act
+        await telemetry.InitializeAsync();
+
+        // Assert
+        client.Verify();
+        client.Invocations.Count.ShouldBe(1);
+        user.Verify();
+        var profile = (Dictionary<string, object>)payload!["$set"];
+        var expectedRuntime = new Dictionary<string, object>
+        {
+            ["PUID"] = 1000,
+            ["PGID"] = -1,
+            ["DOTNET_HTTP_PORTS"] = 5000,
+            ["LOG_LEVEL"] = "Debug",
+            ["DOTNET_ENVIRONMENT"] = "Custom Environment",
+            ["LOG_ENV_VARS"] = false,
+            ["IntegrationTestMode"] = false,
+            ["REAPARR_DESKTOP_EMBEDDED_DISABLED"] = true,
+            ["UNMASKED"] = false,
+            ["I_AM_DUMB_SO_DISABLE_AUTHENTICATION"] = false,
+            ["REAPARR_DATA_PATH"] = dataPath ?? string.Empty,
+            ["REAPARR_CONFIG_PATH"] = "/config",
+            ["REAPARR_DOWNLOADS_PATH"] = "/downloads",
+            ["REAPARR_MOVIES_PATH"] = "/movies",
+            ["REAPARR_TVSHOWS_PATH"] = "/tv",
+            ["REAPARR_MUSIC_PATH"] = "/music",
+            ["REAPARR_PHOTOS_PATH"] = "/photos",
+            ["REAPARR_OTHER_PATH"] = "/other",
+            ["REAPARR_GAMES_PATH"] = "/games",
+            ["APPIMAGE"] = "/apps/Reaparr.AppImage",
+            ["AUTH_HEADER_TOKEN"] = "X-Auth-User",
+            ["SEQ_URL"] = expectedSeqOrigin,
+        };
+        var expectedBuildTime = new Dictionary<string, object>
+        {
+            ["version"] = "0.40.0",
+            ["informational_version"] = "0.40.0-dev.1",
+            ["build_date"] = new DateTimeOffset(2026, 11, 29, 12, 34, 56, TimeSpan.Zero),
+            ["release_channel"] = "dev",
+            ["runtime_mode"] = "docker",
+            ["runtime_identifier"] = "linux-x64",
+            ["platform"] = "Linux",
+        };
+        ((Dictionary<string, object>)profile["runtime"])
+            .OrderBy(x => x.Key, StringComparer.Ordinal)
+            .ShouldBe(expectedRuntime.OrderBy(x => x.Key, StringComparer.Ordinal));
+        ((Dictionary<string, object>)profile["buildtime"])
+            .OrderBy(x => x.Key, StringComparer.Ordinal)
+            .ShouldBe(expectedBuildTime.OrderBy(x => x.Key, StringComparer.Ordinal));
+        profile.Keys.ShouldAllBe(key =>
+            !key.StartsWith("runtime.", StringComparison.Ordinal)
+            && !key.StartsWith("buildtime.", StringComparison.Ordinal)
+        );
+        payload.ShouldNotContainKey("runtime");
+        payload.ShouldNotContainKey("buildtime");
+        runtime.VerifyGet(x => x.GitHubToken, Times.Never());
+        runtime.VerifyGet(x => x.SEQ_ApiKey, Times.Never());
+        runtime.VerifyGet(x => x.GetAllEnvironmentVariables, Times.Never());
+        runtime.VerifyGet(x => x.AppRunId, Times.Never());
     }
 
     [Test]
@@ -911,6 +1044,10 @@ public class TelemetryUnitTests : BaseUnitTest
 
         // Assert
         var firstProfile = (Dictionary<string, object>)firstCapture[TelemetryProtocol.PersonProperties];
+        firstCapture.ShouldNotContainKey("runtime");
+        firstCapture.ShouldNotContainKey("buildtime");
+        firstProfile.ShouldNotContainKey("runtime");
+        firstProfile.ShouldNotContainKey("buildtime");
         ((JsonElement)firstCapture[keepPath]).GetBoolean().ShouldBeFalse();
         ((JsonElement)firstProfile[keepPath]).GetBoolean().ShouldBeFalse();
         ((JsonElement)firstProfile[schedulePath])

@@ -340,12 +340,7 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
         var settingsResult = Result.Try(() =>
         {
             var settings = JsonSerializer.SerializeToElement(_settings.ToDTO(), _settingsJsonOptions);
-            var properties = new Dictionary<string, object>
-            {
-                [TelemetryProfileProperty.Name] = _telemetryName,
-                [TelemetryProperty.ReleaseVersion] = _appBuildInfo.InformationalVersion,
-                [TelemetryProperty.BuildDate] = _appBuildInfo.BuildDate,
-            };
+            var properties = new Dictionary<string, object> { [TelemetryProfileProperty.Name] = _telemetryName };
             foreach (var module in settings.EnumerateObject())
             foreach (var property in module.Value.EnumerateObject())
                 properties[$"{TelemetryProfileProperty.SettingsPrefix}{module.Name}.{property.Name}"] = property.Value;
@@ -363,13 +358,64 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
                 },
                 _settingsJsonOptions
             );
+            // Startup runtime details belong to the profile, not to top-level event properties.
+            var eventProperties = new Dictionary<string, object>(properties);
+            if (!changed)
+                AddStartupProfileProperties(properties);
+
             return Capture(
                 changed ? nameof(TelemetryEvent.SettingsChanged) : TelemetryProtocol.ProfileEvent,
-                new Dictionary<string, object>(properties),
+                eventProperties,
                 properties
             );
         });
         settingsResult.LogIfFailed();
+    }
+
+    private void AddStartupProfileProperties(Dictionary<string, object> properties)
+    {
+        properties[TelemetryProfileProperty.Runtime] = new Dictionary<string, object>
+        {
+            [EnvKeys.Puid] = _appRuntimeInfo.PUID,
+            [EnvKeys.Pgid] = _appRuntimeInfo.PGID,
+            [EnvKeys.DotNetHttpPorts] = _appRuntimeInfo.AppPort,
+            [EnvKeys.LogLevel] = _appRuntimeInfo.LogLevel.ToString(),
+            [EnvKeys.DotNetEnvironment] = _appRuntimeInfo.DotnetEnvironment,
+            [EnvKeys.LogEnvironmentVariables] = _appRuntimeInfo.ShouldLogEnvVars,
+            [EnvKeys.IntegrationTestMode] = _appRuntimeInfo.IsIntegrationTestMode,
+            [EnvKeys.DesktopEmbeddedDisabled] = _appRuntimeInfo.IsDesktopEmbeddedDisabled,
+            [EnvKeys.Unmasked] = _appRuntimeInfo.IsUnmasked,
+            [EnvKeys.DisableAuthentication] = _appRuntimeInfo.IsAuthenticationDisabled,
+            [EnvKeys.ReaparrDataPath] = _appRuntimeInfo.DataPath ?? string.Empty,
+            [EnvKeys.ReaparrConfigPath] = _appRuntimeInfo.ConfigPath ?? string.Empty,
+            [EnvKeys.ReaparrDownloadsPath] = _appRuntimeInfo.DownloadsPath ?? string.Empty,
+            [EnvKeys.ReaparrMoviesPath] = _appRuntimeInfo.MoviesPath ?? string.Empty,
+            [EnvKeys.ReaparrTvShowsPath] = _appRuntimeInfo.TvShowsPath ?? string.Empty,
+            [EnvKeys.ReaparrMusicPath] = _appRuntimeInfo.MusicPath ?? string.Empty,
+            [EnvKeys.ReaparrPhotosPath] = _appRuntimeInfo.PhotosPath ?? string.Empty,
+            [EnvKeys.ReaparrOtherPath] = _appRuntimeInfo.OtherPath ?? string.Empty,
+            [EnvKeys.ReaparrGamesPath] = _appRuntimeInfo.GamesPath ?? string.Empty,
+            [EnvKeys.AppImage] = _appRuntimeInfo.AppImage ?? string.Empty,
+            [EnvKeys.AuthHeaderTokenName] = _appRuntimeInfo.HeaderAuthTokenName,
+            [EnvKeys.SeqUrl] =
+                Uri.TryCreate(_appRuntimeInfo.SEQ_Url, UriKind.Absolute, out var seqUri)
+                && seqUri.Scheme is "http" or "https"
+                    ? seqUri.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped)
+                    : string.Empty,
+        };
+
+        properties[TelemetryProfileProperty.BuildTime] = new Dictionary<string, object>
+        {
+            ["version"] = _appBuildInfo.Version,
+            ["informational_version"] = _appBuildInfo.InformationalVersion,
+            [TelemetryProperty.BuildDate] = _appBuildInfo.BuildDate,
+            [TelemetryProtocol.ReleaseChannel] = _appBuildInfo.IsDevRelease
+                ? TelemetryProtocol.DevelopmentEnvironment
+                : TelemetryProtocol.StableEnvironment,
+            [TelemetryProperty.RuntimeMode] = _appBuildInfo.RuntimeMode,
+            [TelemetryProperty.RuntimeIdentifier] = _appBuildInfo.RuntimeIdentifier,
+            [TelemetryProperty.Platform] = _appBuildInfo.CurrentOS.ToString(),
+        };
     }
 
     /// <summary>
