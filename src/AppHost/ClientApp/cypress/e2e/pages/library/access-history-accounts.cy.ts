@@ -159,7 +159,7 @@ describe('Library access timeline local filters', () => {
 	for (const masked of [false, true]) {
 		it(`selects a historical server and library absent from current inventory (masked: ${masked})`, () => {
 			cy.basePageSetup({ plexAccountCount: 0, plexServerCount: 0, firstTimeSetup: false, override: { settings: (settings) => ({ ...settings, debugSettings: { ...settings.debugSettings, maskServerNames: masked, maskLibraryNames: masked } }) } });
-			const event = { id: 1, plexAccountId: 10, plexAccountName: 'Account', plexServerId: 700, plexServerName: 'Retired server', plexLibraryId: 701, plexLibraryName: 'Archived movies', createdAt: relativeTimestamp(1, 9), refreshRunId: 'historical-grant', state: PlexAccessState.Granted };
+			const event = { id: 1, plexAccountId: 10, plexAccountName: 'Account', plexServerId: 700, plexServerName: 'Retired server', plexLibraryId: 701, plexLibraryName: 'Archived movies', createdAt: relativeTimestamp(800, 9), refreshRunId: 'historical-grant', state: PlexAccessState.Granted };
 			cy.intercept('GET', PlexLibraryPaths.getPlexLibraryAccessTimelineEndpoint(), { body: generateResultDTO({ currentState: [], events: [event, { ...event, id: 2, plexLibraryId: 702, plexLibraryName: 'Archived shows' }] }), ...headers }).as('history');
 			cy.visit(route('/library/access-history'));
 			cy.wait('@history');
@@ -168,6 +168,16 @@ describe('Library access timeline local filters', () => {
 			cy.getCy('library-access-timeline-library-filter').click();
 			cy.get('[role="option"]').should('have.length', 2).first().should('contain.text', masked ? '**MASKED**' : 'Archived movies').click();
 			cy.get('[data-row-id]').should('have.length', 1).and('have.attr', 'data-row-id', 'account-10-server-700-library-701');
+			for (const [preset, maxColumns] of [['30d', 8], ['90d', 6]] as const) {
+				cy.getCy('library-access-timeline-zoom-filter').contains('button', preset).click();
+				cy.getCy('library-access-timeline-gantt').should('have.attr', 'data-zoom-preset', preset);
+				cy.get('.gchartlbl .gminorheading').should(($cells) => expect($cells.length).to.be.within(2, maxColumns));
+				taskBar(0).trigger('mouseover');
+				cy.get('.JSGanttToolTip:visible').should('contain.text', `Granted: ${displayTimestamp(event.createdAt)}`);
+				taskBar(0).trigger('mouseout');
+			}
+			cy.getCy('library-access-timeline-zoom-filter').contains('button', 'All').click();
+			cy.get('.gchartlbl .gminorheading').should(($cells) => expect($cells.length).to.be.greaterThan(20));
 			if (masked) cy.get('body').should('not.contain.text', 'Archived movies').and('not.contain.text', 'Retired server');
 			cy.get('@history.all').should('have.length', 1);
 		});
