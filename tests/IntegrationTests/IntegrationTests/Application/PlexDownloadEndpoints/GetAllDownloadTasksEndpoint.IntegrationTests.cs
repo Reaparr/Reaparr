@@ -57,6 +57,53 @@ public class GetAllDownloadTasksEndpointIntegrationTests : BaseIntegrationTests
     }
 
     [Test]
+    public async Task ShouldReturnTheSameCatalogSourceForEveryRowInATvDownload()
+    {
+        using var container = await CreateContainer(45485867, config =>
+        {
+            config.DatabaseOptions = options =>
+            {
+                options.PlexServerCount = 1;
+                options.PlexTvShowLibraryCount = 1;
+                options.TvShowCount = 1;
+                options.TvShowDownloadTasksCount = 1;
+                options.TvShowSeasonDownloadTasksCount = 1;
+                options.TvShowEpisodeDownloadTasksCount = 1;
+            };
+        });
+        using var dbContext = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+        var source = await dbContext.PlexTvShows.SingleAsync(CancellationToken);
+        var task = await dbContext.DownloadTaskTvShow.SingleAsync(CancellationToken);
+        task.PlexLibraryId.ShouldBe(source.PlexLibraryId);
+        task.PlexServerId.ShouldBe(source.PlexServerId);
+        var updated = await dbContext
+            .DownloadTaskTvShow.Where(row => row.Id == task.Id)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(row => row.PlexApiRatingKey, source.PlexApiRatingKey),
+                CancellationToken
+            );
+        updated.ShouldBe(1);
+        using var client = container.GetApiClient();
+        await client.SignIn();
+
+        var response = await client.GETAsync<GetAllDownloadTasksEndpoint, ResultDTO<DownloadSnapshotDTO>>();
+
+        response.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Result.IsSuccess.ShouldBeTrue();
+        response.Result.Errors.ShouldBeEmpty();
+        var root = response.Result.Value.ShouldNotBeNull().Downloads.Single().Downloads.Single();
+        root.Id.ShouldBe(task.Id);
+        var season = root.Children.Single();
+        var episode = season.Children.Single();
+        var file = episode.Children.Single();
+        foreach (var row in new[] { root, season, episode, file })
+        {
+            row.MediaId.ShouldBe(source.Id);
+            row.PlexLibraryId.ShouldBe(source.PlexLibraryId);
+        }
+    }
+
+    [Test]
     public async Task ShouldReturnEmptySnapshotWithoutMutatingPersistence_WhenNoTasksAreAvailable()
     {
         // Arrange
