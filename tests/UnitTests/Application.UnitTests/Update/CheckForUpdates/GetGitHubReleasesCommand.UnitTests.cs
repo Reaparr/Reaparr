@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Moq.Contrib.HttpClient;
 
@@ -7,6 +8,11 @@ namespace Reaparr.Application.UnitTests;
 
 public class GetGitHubReleasesCommandUnitTests : BaseUnitTest<GetGitHubReleasesCommandHandler>
 {
+    public GetGitHubReleasesCommandUnitTests()
+    {
+        SetupDependencies(builder => builder.Register(_ => new MemoryCache(new MemoryCacheOptions())).As<IMemoryCache>().SingleInstance());
+    }
+
     [Test]
     public async Task ShouldReturnOnlyNewerDevReleases_WhenCurrentVersionIsDevRelease()
     {
@@ -609,6 +615,58 @@ public class GetGitHubReleasesCommandUnitTests : BaseUnitTest<GetGitHubReleasesC
         result.ValueOrDefault.ShouldBeNull();
         handler.Verify();
         Mock.Mock<IHttpClientFactory>().Verify();
+    }
+
+    [Test]
+    [Arguments(HttpStatusCode.Forbidden, true)]
+    [Arguments(HttpStatusCode.Forbidden, false)]
+    [Arguments(HttpStatusCode.TooManyRequests, true)]
+    public async Task ShouldSkipSubsequentRequests_OnlyWhenGitHubRateLimits(HttpStatusCode status, bool rateLimited)
+    {
+        // Arrange
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        SetAppBuildInfo(x => x.InformationalVersion = "0.38.0");
+        var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
+        transport.SetupRequest(HttpMethod.Get, "https://api.github.com/repos/Reaparr/Reaparr/releases?per_page=100&page=1")
+            .ReturnsAsync(() =>
+            {
+                var response = new HttpResponseMessage(status);
+                if (rateLimited)
+                    response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromMinutes(2));
+                return response;
+            })
+            .Verifiable(rateLimited ? Times.Once() : Times.Exactly(2));
+        var factory = Mock.Mock<IHttpClientFactory>();
+        factory.Setup(x => x.CreateClient(HttpClientModule.GitHubClientName))
+            .Returns(() => new HttpClient(transport.Object, disposeHandler: false) { BaseAddress = new Uri("https://api.github.com/") })
+            .Verifiable(rateLimited ? Times.Once() : Times.Exactly(2));
+        var build = Mock.Container.Resolve<IAppBuildInfo>();
+        var firstHandler = new GetGitHubReleasesCommandHandler(Log, factory.Object, build, cache);
+        var secondHandler = new GetGitHubReleasesCommandHandler(Log, factory.Object, build, cache);
+
+        // Act
+        var first = await firstHandler.ExecuteAsync(new GetGitHubReleasesCommand(), CancellationToken);
+        var second = await secondHandler.ExecuteAsync(new GetGitHubReleasesCommand(), CancellationToken);
+
+        // Assert
+        foreach (var result in new[] { first, second })
+        {
+            result.IsFailed.ShouldBeTrue();
+            result.ValueOrDefault.ShouldBeNull();
+            result.Errors.Count.ShouldBe(1);
+            if (rateLimited)
+            {
+                result.HasStatusCode((int)HttpStatusCode.TooManyRequests).ShouldBeTrue();
+                result.HasError<ExceptionalError>().ShouldBeFalse();
+            }
+            else
+            {
+                result.Errors[0].ShouldBeOfType<ExceptionalError>().Exception.ShouldBeOfType<HttpRequestException>()
+                    .StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+            }
+        }
+        transport.Verify();
+        factory.Verify();
     }
 
     private static HttpResponseMessage CreateGitHubResponse(

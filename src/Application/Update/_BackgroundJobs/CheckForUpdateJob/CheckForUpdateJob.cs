@@ -62,8 +62,13 @@ public class CheckForUpdateJob : IJob
         else if (result.IsFailed)
         {
             context.SetResult(JobStatus.Failed, result);
-            result.LogError();
-            _telemetry.CaptureErrors(result, TelemetryActivity.UpdateCheck);
+            if (result.HasStatusCode(HttpCodes.Status429TooManyRequests))
+                result.LogWarning();
+            else
+            {
+                result.LogError();
+                _telemetry.CaptureErrors(result, TelemetryActivity.UpdateCheck);
+            }
         }
     }
 
