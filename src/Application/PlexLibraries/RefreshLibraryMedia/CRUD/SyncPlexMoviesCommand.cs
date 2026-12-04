@@ -314,7 +314,9 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
         var insertResult = await Result.Try(async Task () =>
         {
             await _dbContext
-                .PlexMovieActors.Where(x => x.PlexLibraryId == libraryId && movieIds.Contains(x.PlexMovieId))
+                .PlexMovieActors.Where(x =>
+                    x.PlexLibraryId == libraryId && EF.Parameter(movieIds).Contains(x.PlexMovieId)
+                )
                 .ExecuteDeleteAsync(ct);
             await _dbContext.BulkInsertAsync(list, _config, ct);
         });
@@ -368,7 +370,9 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
         var insertResult = await Result.Try(async Task () =>
         {
             await _dbContext
-                .PlexMovieGenres.Where(x => x.PlexLibraryId == libraryId && movieIds.Contains(x.PlexMovieId))
+                .PlexMovieGenres.Where(x =>
+                    x.PlexLibraryId == libraryId && EF.Parameter(movieIds).Contains(x.PlexMovieId)
+                )
                 .ExecuteDeleteAsync(ct);
             await _dbContext.BulkInsertAsync(list, _config, ct);
         });
@@ -422,7 +426,9 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
         var insertResult = await Result.Try(async Task () =>
         {
             await _dbContext
-                .PlexMovieCountries.Where(x => x.PlexLibraryId == libraryId && movieIds.Contains(x.PlexMovieId))
+                .PlexMovieCountries.Where(x =>
+                    x.PlexLibraryId == libraryId && EF.Parameter(movieIds).Contains(x.PlexMovieId)
+                )
                 .ExecuteDeleteAsync(ct);
             await _dbContext.BulkInsertAsync(list, _config, ct);
         });
