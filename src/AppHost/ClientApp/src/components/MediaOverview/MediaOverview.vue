@@ -88,9 +88,7 @@
 						align="start">
 						<QCol>
 							<template v-if="mediaOverviewStore.getMediaViewMode === ViewMode.Table">
-								<MediaTable
-									:disable-hover-click="mediaOverviewStore.getMediaType === PlexMediaType.Movie"
-									is-scrollable />
+								<MediaTable is-scrollable />
 							</template>
 
 							<!-- Poster display -->
@@ -177,7 +175,7 @@ import { useSubscription } from '@vueuse/rxjs';
 import { get, set } from '@vueuse/core';
 import { filter, finalize, switchMap, take } from 'rxjs';
 import { DialogType } from '@enums';
-import { LibrarySyncJobStatus, type DownloadMediaDTO, PlexMediaType, ViewMode } from '@dto';
+import { LibrarySyncJobStatus, type DownloadMediaDTO, ViewMode } from '@dto';
 import { toDownloadSelectionKind } from '@composables/conversion';
 import type { IMediaOverviewBarActions } from '@interfaces';
 import { useGlobalStore } from '@store';
