@@ -428,7 +428,7 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
 
         var existingAlbumQualities = await ctx
             .PlexMusicAlbumMediaQualities.Where(x =>
-                x.PlexLibraryId == libraryId && albumIds.Contains(x.PlexMusicAlbumId)
+                x.PlexLibraryId == libraryId && EF.Parameter(albumIds).Contains(x.PlexMusicAlbumId)
             )
             .Select(x => new
             {
@@ -443,7 +443,7 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
                 obsoleteAlbumQualityIds.Add(quality.Id);
         if (obsoleteAlbumQualityIds.Count > 0)
             await ctx
-                .PlexMusicAlbumMediaQualities.Where(x => obsoleteAlbumQualityIds.Contains(x.Id))
+                .PlexMusicAlbumMediaQualities.Where(x => EF.Parameter(obsoleteAlbumQualityIds).Contains(x.Id))
                 .ExecuteDeleteAsync(ct);
         if (albumQualityKeys.Count > 0)
             await ctx.BulkInsertAsync(
@@ -461,7 +461,7 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
 
         var existingArtistQualities = await ctx
             .PlexMusicArtistMediaQualities.Where(x =>
-                x.PlexLibraryId == libraryId && artistIds.Contains(x.PlexMusicArtistId)
+                x.PlexLibraryId == libraryId && EF.Parameter(artistIds).Contains(x.PlexMusicArtistId)
             )
             .Select(x => new
             {
@@ -476,7 +476,7 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
                 obsoleteArtistQualityIds.Add(quality.Id);
         if (obsoleteArtistQualityIds.Count > 0)
             await ctx
-                .PlexMusicArtistMediaQualities.Where(x => obsoleteArtistQualityIds.Contains(x.Id))
+                .PlexMusicArtistMediaQualities.Where(x => EF.Parameter(obsoleteArtistQualityIds).Contains(x.Id))
                 .ExecuteDeleteAsync(ct);
         if (artistQualityKeys.Count > 0)
             await ctx.BulkInsertAsync(
@@ -509,7 +509,9 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
                 rows.Add(new PlexMusicArtistActors(stored.Id, artist.Id));
 
         var artistIds = artists.Select(x => x.Id).ToList();
-        await ctx.PlexMusicArtistActors.Where(x => artistIds.Contains(x.PlexMusicArtistId)).ExecuteDeleteAsync(ct);
+        await ctx
+            .PlexMusicArtistActors.Where(x => EF.Parameter(artistIds).Contains(x.PlexMusicArtistId))
+            .ExecuteDeleteAsync(ct);
         if (rows.Count > 0)
             await ctx.BulkInsertAsync(rows, bulkConfig, ct);
     }
@@ -530,7 +532,9 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
                 rows.Add(new PlexMusicArtistGenres(stored.Id, artist.Id));
 
         var artistIds = artists.Select(x => x.Id).ToList();
-        await ctx.PlexMusicArtistGenres.Where(x => artistIds.Contains(x.PlexMusicArtistId)).ExecuteDeleteAsync(ct);
+        await ctx
+            .PlexMusicArtistGenres.Where(x => EF.Parameter(artistIds).Contains(x.PlexMusicArtistId))
+            .ExecuteDeleteAsync(ct);
         if (rows.Count > 0)
             await ctx.BulkInsertAsync(rows, bulkConfig, ct);
     }
@@ -551,7 +555,9 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
                 rows.Add(new PlexMusicArtistCountries(stored.Id, artist.Id));
 
         var artistIds = artists.Select(x => x.Id).ToList();
-        await ctx.PlexMusicArtistCountries.Where(x => artistIds.Contains(x.PlexMusicArtistId)).ExecuteDeleteAsync(ct);
+        await ctx
+            .PlexMusicArtistCountries.Where(x => EF.Parameter(artistIds).Contains(x.PlexMusicArtistId))
+            .ExecuteDeleteAsync(ct);
         if (rows.Count > 0)
             await ctx.BulkInsertAsync(rows, bulkConfig, ct);
     }
@@ -572,7 +578,9 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
                 rows.Add(new PlexMusicAlbumCountries(stored.Id, album.Id));
 
         var albumIds = albums.Select(x => x.Id).ToList();
-        await ctx.PlexMusicAlbumCountries.Where(x => albumIds.Contains(x.PlexMusicAlbumId)).ExecuteDeleteAsync(ct);
+        await ctx
+            .PlexMusicAlbumCountries.Where(x => EF.Parameter(albumIds).Contains(x.PlexMusicAlbumId))
+            .ExecuteDeleteAsync(ct);
         if (rows.Count > 0)
             await ctx.BulkInsertAsync(rows, bulkConfig, ct);
     }
