@@ -660,7 +660,8 @@
                 "updated": "Der Zugang wurde aktualisiert!",
                 "unknown": "Der Zugriffsstatus ist unbekannt, da der Plex-Server nicht erreicht werden konnte."
             },
-            "offline-server-message": "Die Bibliothekszugriffsliste konnte nicht von diesem Server abgerufen werden, da sie offline ist. Versuchen Sie es erneut, wenn der Server wieder online ist."
+            "offline-server-message": "Die Bibliothekszugriffsliste konnte nicht von diesem Server abgerufen werden, da sie offline ist. Versuchen Sie es erneut, wenn der Server wieder online ist.",
+            "library-refresh-failed": "Die Bibliothekszugriffsliste konnte von diesem Server nicht abgerufen werden. Einige Bibliothekszugriffsergebnisse fehlen möglicherweise."
         },
         "library-access-timeline": {
             "filters": {

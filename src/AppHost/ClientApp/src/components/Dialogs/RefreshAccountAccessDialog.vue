@@ -65,8 +65,16 @@
 											size="28px" />
 
 										<QStatus
+											v-if="!node.libraryRefreshFailed"
 											class="q-mr-sm"
 											:value="!node.isServerOffline" />
+										<QIcon
+											v-else
+											name="mdi-alert-circle-outline"
+											color="warning"
+											:data-cy="`status-indicator-library-refresh-failed-${node.plexServerId}`">
+											<q-tooltip>{{ $t('components.refresh-account-access-dialog.library-refresh-failed') }}</q-tooltip>
+										</QIcon>
 									</template>
 									<!-- Library Header  Prepend -->
 									<template v-else-if="node.isLibrary">
@@ -97,6 +105,16 @@
 										:value="$t('components.refresh-account-access-dialog.offline-server-message')" />
 								</QCol>
 							</QRow>
+							<QRow
+								v-if="node.isServer && node.libraryRefreshFailed && !node.isServerOffline"
+								:full-width="false"
+								class="q-ml-lg">
+								<QCol>
+									<QText
+										:cy="`access-dialog-library-refresh-failed-text-${node.plexServerId}`"
+										:value="$t('components.refresh-account-access-dialog.library-refresh-failed')" />
+								</QCol>
+							</QRow>
 						</template>
 					</q-tree>
 				</q-tab-panel>
@@ -118,9 +136,7 @@
 <script setup lang="ts">
 import { get, set } from '@vueuse/core';
 import { PlexAccessState } from '@dto';
-import type {	PlexLibraryAccessRapportDTO,
-	PlexServerAccessRapportDTO,
-	RefreshPlexAccountAccessRapportDTO,	PlexMediaType } from '@dto';
+import type { PlexLibraryAccessRapportDTO, PlexServerAccessRapportDTO, RefreshPlexAccountAccessRapportDTO, PlexMediaType } from '@dto';
 import { DialogType } from '@enums';
 import type { QIconTooltipData } from '@interfaces';
 import { sortBy } from 'lodash-es';
@@ -155,6 +171,7 @@ const plexAccessNodes = computed((): IPlexAccountAccessRapportNode[] => {
 			plexServerId: x.plexServerId,
 			state: x.state,
 			isServerOffline: x.isServerOffline,
+			libraryRefreshFailed: x.libraryRefreshFailed,
 			name: x.plexServerName,
 			isServer: true,
 			isLibrary: false,
@@ -172,6 +189,7 @@ const plexAccessNodes = computed((): IPlexAccountAccessRapportNode[] => {
 					isServer: false,
 					isLibrary: true,
 					isServerOffline: false,
+					libraryRefreshFailed: false,
 				};
 			}),
 			// Sort first by state and then by title

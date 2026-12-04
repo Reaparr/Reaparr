@@ -55,7 +55,7 @@ export function axiosObservable<T>(config: AxiosRequestConfig): Observable<Axios
 	});
 }
 
-export function apiCheckPipe<T extends object = BaseResultDTO>(
+export function apiCheckPipe<T = BaseResultDTO>(
 	source$: Observable<AxiosResponse<T>>,
 ): Observable<T extends BaseResultDTO ? BaseResultDTO : ResultDTO<T>> {
 	return source$.pipe(

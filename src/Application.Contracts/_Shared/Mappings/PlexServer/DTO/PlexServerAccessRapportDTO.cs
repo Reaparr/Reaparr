@@ -10,5 +10,7 @@ public record PlexServerAccessRapportDTO
 
     public required bool IsServerOffline { get; set; }
 
+    public bool LibraryRefreshFailed { get; init; }
+
     public required List<PlexLibraryAccessRapportDTO> LibraryAccess { get; set; }
 }

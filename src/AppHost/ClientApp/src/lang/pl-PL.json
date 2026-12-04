@@ -660,7 +660,8 @@
                 "updated": "Dostęp został zaktualizowany!",
                 "unknown": "Stan dostępu jest nieznany, ponieważ nie można nawiązać połączenia z serwerem Plex"
             },
-            "offline-server-message": "Nie można pobrać listy dostępu do biblioteki z tego serwera, ponieważ jest on offline. Spróbuj ponownie, gdy serwer będzie online."
+            "offline-server-message": "Nie można pobrać listy dostępu do biblioteki z tego serwera, ponieważ jest on offline. Spróbuj ponownie, gdy serwer będzie online.",
+            "library-refresh-failed": "Nie można pobrać listy dostępu do biblioteki z tego serwera. Niektóre wyniki mogą być niekompletne."
         },
         "library-access-timeline": {
             "filters": {

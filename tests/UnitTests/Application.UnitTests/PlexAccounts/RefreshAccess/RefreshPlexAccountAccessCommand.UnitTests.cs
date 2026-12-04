@@ -580,6 +580,85 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
     }
 
     [Test]
+    public async Task ShouldReportLibraryRefreshFailureSeparatelyFromOffline_WhenRefreshHasMixedServerOutcomes()
+    {
+        // Arrange
+        await SetupDatabase(77608, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexServerCount = 3;
+        });
+        var account = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
+        var servers = await IDbContext.PlexServers.OrderBy(x => x.Id).Take(3).ToListAsync(CancellationToken);
+        servers.Count.ShouldBe(3);
+        var serverRapport = new RefreshPlexServerAccessRapport(account.Id, account.DisplayName);
+        foreach (var server in servers)
+            serverRapport.AddUpdated(server.Id, server.Name);
+        Mock.SetupCommand(() => It.IsAny<ValidatePlexTokenCommand>())
+            .ReturnsAsync(
+                Result.Ok(
+                    new ValidatePlexTokenCommandResult
+                    {
+                        ClientId = account.ClientId,
+                        Username = account.Username,
+                        Email = account.Email,
+                        Title = account.Title,
+                        PlexId = account.PlexId,
+                        Uuid = account.Uuid,
+                        AuthenticationToken = account.GetAuthToken,
+                        IsValidated = true,
+                        ValidatedAt = DateTime.UtcNow,
+                        Is2Fa = account.Is2Fa,
+                    }
+                )
+            )
+            .Verifiable(Times.Once());
+        Mock.SetupCommand(() => It.IsAny<RefreshPlexServerAccessCommand>())
+            .ReturnsAsync(Result.Ok(serverRapport))
+            .Verifiable(Times.Once());
+        Mock.SetupCommand(() => It.IsAny<RefreshLibraryAccessCommand>())
+            .ReturnsAsync(
+                Result.Ok(
+                    new PlexLibraryAccessRefreshResponse
+                    {
+                        Reports = [],
+                        OfflineServers = [servers[0].Id],
+                        FailedServers = [servers[1].Id],
+                    }
+                )
+            )
+            .Verifiable(Times.Once());
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackPlexServerAccessChanged(serverRapport, It.IsAny<PlexLibraryAccessRefreshResponse>()));
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackPlexLibraryAccessChangedAsync(account.Id, It.IsAny<PlexLibraryAccessRefreshResponse>()))
+            .Returns(Task.CompletedTask);
+        Mock.Mock<INotificationHubService>()
+            .Setup(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand())
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync<List<RefreshPlexAccountAccessRapportDTO>>(
+            new RefreshPlexAccountAccessCommand(account.Id)
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var report = result.Value.ShouldHaveSingleItem();
+        report
+            .Access.Select(x => (x.PlexServerId, x.IsServerOffline, x.LibraryRefreshFailed))
+            .OrderBy(x => x.PlexServerId)
+            .ShouldBe([(servers[0].Id, true, false), (servers[1].Id, false, true), (servers[2].Id, false, false)]);
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<INotificationHubService>().Verify();
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task ShouldPreserveRevokedLibrarySync_WhenAnotherEnabledAccountRetainsAccess(bool libraryRefreshFails)

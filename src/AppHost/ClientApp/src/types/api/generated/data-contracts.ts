@@ -28,6 +28,7 @@ export interface AppUpdateDownloadProgressDTO {
   /** @format int32 */
   percentage: number;
 }
+
 export interface AppUserLoginEndpointRequest {
   /**
    * @minLength 1
@@ -41,6 +42,19 @@ export interface AppUserLoginEndpointRequest {
    * @default "ReaparrRocks"
    */
   username: string;
+}
+
+export interface AppriseIntegrationDTO {
+  configId?: null | string;
+  disabledEvents: ListOfNotificationEvent;
+  displayName: string;
+  enabled: boolean;
+  headerName?: null | string;
+  headerValue?: null | string;
+  /** @format uuid */
+  id: string;
+  tag?: null | string;
+  url: string;
 }
 
 export enum AudioQuality {
@@ -122,6 +136,7 @@ export interface BaseResultDTO {
 
 export interface BrowserTelemetryBootstrapDTO {
   apiHost: string;
+  /** @format date-time */
   buildDate: string;
   distinctId: string;
   platform: string;
@@ -135,6 +150,24 @@ export interface BrowserTelemetryBootstrapDTO {
 
 export interface CheckAllConnectionStatusUpdateDTO {
   plexServersWithConnectionIds: DictionaryOfInt32AndListOfInt32;
+}
+
+export interface CheckAppriseConnectionRequest {
+  configId: string;
+  headerName?: null | string;
+  headerValue?: null | string;
+  /**
+   * @minLength 0
+   * @maxLength 512
+   */
+  tag?: null | string;
+  url: string;
+}
+
+export interface CheckWebhookConnectionRequest {
+  headerName?: null | string;
+  headerValue?: null | string;
+  url: string;
 }
 
 export interface ConfirmationSettingsDTO {
@@ -153,6 +186,22 @@ export interface ConfirmationSettingsDTO {
 export interface CountResponseDTO {
   /** @format int32 */
   count: number;
+}
+
+export interface CreateAppriseIntegrationRequest {
+  configId: string;
+  disabledEvents: ListOfNotificationEvent;
+  /** @minLength 1 */
+  displayName: string;
+  enabled: boolean;
+  headerName?: null | string;
+  headerValue?: null | string;
+  /**
+   * @minLength 0
+   * @maxLength 512
+   */
+  tag?: null | string;
+  url: string;
 }
 
 export interface CreateDownloadTasksRequest {
@@ -235,6 +284,16 @@ export interface CreateSonarrIntegrationRequest {
   /** @minLength 1 */
   name: string;
   /** @minLength 1 */
+  url: string;
+}
+
+export interface CreateWebhookIntegrationRequest {
+  disabledEvents: ListOfNotificationEvent;
+  /** @minLength 1 */
+  displayName: string;
+  enabled: boolean;
+  headerName?: null | string;
+  headerValue?: null | string;
   url: string;
 }
 
@@ -646,22 +705,18 @@ export interface FileSystemModelDTO {
 }
 
 export interface FolderPathDTO {
+  /** @format int64 */
+  availableFreeSpace?: null | number;
   directory: string;
   displayName: string;
   folderType: FolderType;
-  /** @format int64 */
-  freeBytes?: null | number;
-  /** @format double */
-  freePercent?: null | number;
   /** @format int32 */
   id: number;
   isDefault: boolean;
   isValid: boolean;
   mediaType: PlexMediaType;
   /** @format int64 */
-  availableFreeSpace?: number | null;
-  /** @format int64 */
-  totalSize?: number | null;
+  totalSize?: null | number;
 }
 
 export enum FolderType {
@@ -675,7 +730,9 @@ export enum FolderType {
   GamesVideosFolder = "GamesVideosFolder",
   Unknown = "Unknown",
 }
+
 export interface GeneralSettingsDTO {
+  /** @format int32 */
   activeAccountId: number;
   disableAnimatedBackground: boolean;
   firstTimeSetup: boolean;
@@ -823,8 +880,6 @@ export interface LibraryComparisonCompletedDTO {
   /** @format date-time */
   completedAt: string;
   mediaType: PlexMediaType;
-  /** @format int64 */
-  totalBytes?: null | number;
 }
 
 export interface LibrarySyncJobQueueDTO {
@@ -918,9 +973,7 @@ export type ListOfInt32OpC4FD0FCD9F0B = number[];
 
 export type ListOfMediaNavigationIndexDTO = MediaNavigationIndexDTO[];
 
-export type ListOfNotificationEventDefinition = NotificationEventDefinition[];
-
-export type ListOfNotificationIntegrationDTO = NotificationIntegrationDTO[];
+export type ListOfNotificationEvent = NotificationEvent[];
 
 export type ListOfPhotoAlbumBrowseDTO = PhotoAlbumBrowseDTO[];
 
@@ -1047,28 +1100,51 @@ export interface NotificationDTO {
   message: string;
 }
 
-export interface NotificationEventDefinition {
+export enum NotificationEvent {
+  DownloadStarted = "download.started",
+  DownloadPaused = "download.paused",
+  DownloadResumed = "download.resumed",
+  DownloadFinished = "download.finished",
+  DownloadCompleted = "download.completed",
+  DownloadFailed = "download.failed",
+  LibrarySyncStarted = "library_sync.started",
+  LibrarySyncUpdate = "library_sync.update",
+  LibrarySyncCompleted = "library_sync.completed",
+  LibrarySyncFailed = "library_sync.failed",
+  PlexAccessServerGranted = "plex_access.server_granted",
+  PlexAccessServerRevoked = "plex_access.server_revoked",
+  PlexAccessLibraryGranted = "plex_access.library_granted",
+  PlexAccessLibraryRevoked = "plex_access.library_revoked",
+  PlexConnectivityServerOffline = "plex_connectivity.server_offline",
+  PlexConnectivityServerOnline = "plex_connectivity.server_online",
+  PlexAccountCredentialsRejected = "plex_account.credentials_rejected",
+  PlexAccountCredentialsRestored = "plex_account.credentials_restored",
+  LibraryInventoryChanged = "library_inventory.changed",
+  ReaparrUpdateAvailable = "reaparr_update.available",
+  SonarrUnreachable = "sonarr.unreachable",
+  SonarrReachable = "sonarr.reachable",
+  SonarrCredentialsRejected = "sonarr.credentials_rejected",
+  SonarrCredentialsRestored = "sonarr.credentials_restored",
+  RadarrUnreachable = "radarr.unreachable",
+  RadarrReachable = "radarr.reachable",
+  RadarrCredentialsRejected = "radarr.credentials_rejected",
+  RadarrCredentialsRestored = "radarr.credentials_restored",
+  StorageDestinationMissing = "storage_health.destination_missing",
+  StorageDestinationFound = "storage_health.destination_found",
+  StorageSpaceLow = "storage_health.space_low",
+  StorageSpaceRestored = "storage_health.space_restored",
+  PlexServerDiscovered = "plex_server.discovered",
+  PlexLibraryDiscovered = "plex_library.discovered",
+  InstanceReady = "instance.ready",
+  InstanceShutdownStarted = "instance.shutdown_started",
+  Test = "notification.test",
+  LibraryMediaChanged = "library_media.changed",
+}
+
+export interface NotificationEventOption {
   category: string;
-  eventType: string;
+  eventType: NotificationEvent;
   title: string;
-}
-
-export interface NotificationIntegrationDTO {
-  configId?: null | string;
-  displayName: string;
-  enabled: boolean;
-  disabledEvents: string[];
-  headerValue?: null | string;
-  headerName?: null | string;
-  /** @format uuid */
-  id: string;
-  tag?: null | string;
-  url: string;
-}
-
-export interface NotificationIntegrationListDTO {
-  events: ListOfNotificationEventDefinition;
-  integrations: ListOfNotificationIntegrationDTO;
 }
 
 export enum NotificationLevel {
@@ -1084,11 +1160,6 @@ export enum NotificationLevel {
 
 export interface NotificationTestAcknowledgment {
   message: string;
-}
-
-export enum NotificationTransport {
-  Webhook = "Webhook",
-  Apprise = "Apprise",
 }
 
 export interface PhotoAlbumBrowseDTO {
@@ -1709,6 +1780,7 @@ export interface PlexRoleDTO {
 export interface PlexServerAccessRapportDTO {
   isServerOffline: boolean;
   libraryAccess: ListOfPlexLibraryAccessRapportDTO;
+  libraryRefreshFailed: boolean;
   /** @format int32 */
   plexServerId: number;
   plexServerName: string;
@@ -1857,6 +1929,15 @@ export interface ResultDTOOfAppUpdateCheckDTO {
   statusCode: number;
   successes: IReadOnlyListOfSuccessDTO;
   value?: null | AppUpdateCheckDTO;
+}
+
+export interface ResultDTOOfAppriseIntegrationDTO {
+  errors: IReadOnlyListOfErrorDTO;
+  isSuccess: boolean;
+  /** @format int32 */
+  statusCode: number;
+  successes: IReadOnlyListOfSuccessDTO;
+  value?: null | AppriseIntegrationDTO;
 }
 
 export interface ResultDTOOfBoolean {
@@ -2022,6 +2103,15 @@ export interface ResultDTOOfListOfNotificationDTO {
   value?: null | any[];
 }
 
+export interface ResultDTOOfListOfNotificationEventOption {
+  errors: IReadOnlyListOfErrorDTO;
+  isSuccess: boolean;
+  /** @format int32 */
+  statusCode: number;
+  successes: IReadOnlyListOfSuccessDTO;
+  value?: null | any[];
+}
+
 export interface ResultDTOOfListOfPlexAccountDTO {
   errors: IReadOnlyListOfErrorDTO;
   isSuccess: boolean;
@@ -2094,22 +2184,13 @@ export interface ResultDTOOfLiveLogEventDTOArray {
   value?: null | any[];
 }
 
-export interface ResultDTOOfNotificationIntegrationDTO {
+export interface ResultDTOOfNotificationTestAcknowledgment {
   errors: IReadOnlyListOfErrorDTO;
   isSuccess: boolean;
   /** @format int32 */
   statusCode: number;
   successes: IReadOnlyListOfSuccessDTO;
-  value?: null | NotificationIntegrationDTO;
-}
-
-export interface ResultDTOOfNotificationIntegrationListDTO {
-  errors: IReadOnlyListOfErrorDTO;
-  isSuccess: boolean;
-  /** @format int32 */
-  statusCode: number;
-  successes: IReadOnlyListOfSuccessDTO;
-  value?: null | NotificationIntegrationListDTO;
+  value?: null | NotificationTestAcknowledgment;
 }
 
 export interface ResultDTOOfPhotoAlbumPageDTO {
@@ -2346,42 +2427,13 @@ export interface ResultDTOOfValidatePlexTokenEndpointResponse {
   value?: null | ValidatePlexTokenEndpointResponse;
 }
 
-export interface CheckAppriseConnectionRequest {
-	configId: string;
-	headerName?: null | string;
-	headerValue?: null | string;
-	tag?: null | string;
-	url: string;
-}
-
-export interface CheckWebhookConnectionRequest {
-	headerName?: null | string;
-	headerValue?: null | string;
-	url: string;
-}
-
-export interface SaveNotificationIntegrationRequest {
-  configId?: null | string;
-  /**
-   * @minLength 1
-   * @maxLength 100
-   */
-  displayName: string;
-  enabled: boolean;
-  events: ListOfString;
-  headerName?: null | string;
-  /**
-   * @minLength 0
-   * @maxLength 4096
-   */
-  headerValue?: null | string;
-  /**
-   * @minLength 0
-   * @maxLength 512
-   */
-  tag?: null | string;
-  transport: NotificationTransport;
-  url?: null | string;
+export interface ResultDTOOfWebhookIntegrationDTO {
+  errors: IReadOnlyListOfErrorDTO;
+  isSuccess: boolean;
+  /** @format int32 */
+  statusCode: number;
+  successes: IReadOnlyListOfSuccessDTO;
+  value?: null | WebhookIntegrationDTO;
 }
 
 export interface SendTelemetryDiagnosticRequest {
@@ -2551,6 +2603,22 @@ export interface TestConnectionToSonarrEndpointResponse {
   testedAt: string;
 }
 
+export interface UpdateAppriseIntegrationRequest {
+  configId: string;
+  disabledEvents: ListOfNotificationEvent;
+  /** @minLength 1 */
+  displayName: string;
+  enabled: boolean;
+  headerName?: null | string;
+  headerValue?: null | string;
+  /**
+   * @minLength 0
+   * @maxLength 512
+   */
+  tag?: null | string;
+  url: string;
+}
+
 export interface UpdateCredentialsEndpointRequest {
   password?: null | string;
   username?: null | string;
@@ -2609,6 +2677,16 @@ export interface UpdateSonarrIntegrationRequest {
   /** @minLength 1 */
   name: string;
   /** @minLength 1 */
+  url: string;
+}
+
+export interface UpdateWebhookIntegrationRequest {
+  disabledEvents: ListOfNotificationEvent;
+  /** @minLength 1 */
+  displayName: string;
+  enabled: boolean;
+  headerName?: null | string;
+  headerValue?: null | string;
   url: string;
 }
 
@@ -2695,4 +2773,15 @@ export enum VideoQuality {
 export enum ViewMode {
   Poster = "Poster",
   Table = "Table",
+}
+
+export interface WebhookIntegrationDTO {
+  disabledEvents: ListOfNotificationEvent;
+  displayName: string;
+  enabled: boolean;
+  headerName?: null | string;
+  headerValue?: null | string;
+  /** @format uuid */
+  id: string;
+  url: string;
 }

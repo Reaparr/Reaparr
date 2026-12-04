@@ -84,14 +84,14 @@ import { get, set } from '@vueuse/core';
 import { useSubscription } from '@vueuse/rxjs';
 import { finalize } from 'rxjs';
 import { useNotificationIntegrationsStore } from '@store';
-import { NotificationTransport, type NotificationEventDefinition, type NotificationIntegrationDTO } from '@dto';
+import { IntegrationType, type NotificationEventOption, type AppriseIntegrationDTO, type WebhookIntegrationDTO } from '@dto';
 import { groupBy, sortBy } from 'lodash-es';
 import type { QForm } from 'quasar';
 
 const props = defineProps<{
-	transport: NotificationTransport;
-	item: NotificationIntegrationDTO | null;
-	events: NotificationEventDefinition[] | null;
+	transport: IntegrationType.Apprise | IntegrationType.Webhook;
+	item: AppriseIntegrationDTO | WebhookIntegrationDTO | null;
+	events: NotificationEventOption[] | null;
 }>();
 const emit = defineEmits<{ (e: 'saved'): void }>();
 const saving = ref(false);
@@ -110,7 +110,7 @@ const draft = reactive({
 	configId: '',
 	tag: '',
 });
-const disabledEvents = reactive(new Set<NotificationEventDefinition['eventType']>());
+const disabledEvents = reactive(new Set<NotificationEventOption['eventType']>());
 watch(() => props.item, (item) => {
 	draft.displayName = item?.displayName ?? '';
 	draft.enabled = item?.enabled ?? true;
@@ -118,12 +118,12 @@ watch(() => props.item, (item) => {
 	draft.headerName = item?.headerName ?? '';
 	draft.headerValue = item?.headerValue ?? '';
 	draft.clearSecret = false;
-	draft.configId = item?.configId ?? '';
-	draft.tag = item?.tag ?? '';
+	draft.configId = item && 'configId' in item ? item.configId ?? '' : '';
+	draft.tag = item && 'tag' in item ? item.tag ?? '' : '';
 	disabledEvents.clear();
 	for (const event of item?.disabledEvents ?? []) disabledEvents.add(event);
 }, { immediate: true });
-const isApprise = computed(() => props.transport === NotificationTransport.Apprise);
+const isApprise = computed(() => props.transport === IntegrationType.Apprise);
 const categoryIcons: Record<string, string> = {
 	Downloads: 'mdi-download-outline',
 	'Plex Library': 'mdi-bookshelf',
@@ -145,11 +145,11 @@ const { t } = useI18n();
 const required = (value: string) => Boolean(value?.trim()) || t('help.settings.integrations.notifications.required');
 const notificationStore = useNotificationIntegrationsStore();
 
-function isEnabled(event: NotificationEventDefinition): boolean {
+function isEnabled(event: NotificationEventOption): boolean {
 	return !disabledEvents.has(event.eventType);
 }
 
-function setEvents(events: NotificationEventDefinition[], enabled: boolean): void {
+function setEvents(events: NotificationEventOption[], enabled: boolean): void {
 	for (const { eventType } of events) {
 		if (enabled) disabledEvents.delete(eventType);
 		else disabledEvents.add(eventType);
@@ -187,7 +187,7 @@ async function checkConnection() {
 		set(tab, 'connection');
 		return;
 	}
-	const request = notificationStore.checkConnection(props.transport, connectionPayload());
+	const request = notificationStore.checkConnection(connectionPayload());
 	useSubscription(request.pipe(finalize(() => set(checkingConnection, false))).subscribe({
 		next: (result) => {
 			if (result.isSuccess && result.value) set(connectionMessage, result.value.message);
@@ -201,7 +201,7 @@ function save() {
 	set(saving, true);
 	set(formError, '');
 	set(connectionMessage, '');
-	const request = notificationStore.saveIntegration(props.transport, props.item?.id, savePayload());
+	const request = notificationStore.saveIntegration(props.item?.id, savePayload());
 	useSubscription(request.pipe(finalize(() => set(saving, false))).subscribe({
 		next: (result) => {
 			if (!result.isSuccess || !result.value) {

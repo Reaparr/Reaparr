@@ -95,6 +95,7 @@ export function generateRefreshPlexAccountAccessRapportDTO({ plexAccounts, plexS
 				plexServerId: server.id,
 				isServerOffline,
 				plexServerName: server.name,
+				libraryRefreshFailed: false,
 				state: isServerOffline ? PlexAccessState.Unknown : rand([PlexAccessState.Granted, PlexAccessState.Updated, PlexAccessState.Revoked]),
 				libraryAccess: isServerOffline
 					? []

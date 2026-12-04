@@ -247,7 +247,7 @@
 import { get, set } from '@vueuse/core';
 import { useSubscription } from '@vueuse/rxjs';
 import { finalize, Subject, takeUntil } from 'rxjs';
-import { FolderType, IntegrationType, NotificationTransport, TestConnectionStatus, type IntegrationSummary, type NotificationIntegrationDTO } from '@dto';
+import { FolderType, IntegrationType, TestConnectionStatus, type IntegrationSummary, type AppriseIntegrationDTO, type WebhookIntegrationDTO } from '@dto';
 import { DialogType } from '@enums';
 import { useDialogStore, useFolderPathStore, useIntegrationStore, useNotificationIntegrationsStore } from '@store';
 import { formatErrorResponse } from '@composables/common';
@@ -259,8 +259,8 @@ const integrationTypes = [
 ] as const;
 const integrationChoices = [
 	...integrationTypes.map(({ type, icon }) => ({ type, icon, select: () => selectType(type) })),
-	{ type: NotificationTransport.Apprise, icon: '/img/logo/apprise.svg', select: () => selectNotification(NotificationTransport.Apprise) },
-	{ type: NotificationTransport.Webhook, icon: '/img/logo/webhook.svg', select: () => selectNotification(NotificationTransport.Webhook) },
+	{ type: IntegrationType.Apprise, icon: '/img/logo/apprise.svg', select: () => selectNotification(IntegrationType.Apprise) },
+	{ type: IntegrationType.Webhook, icon: '/img/logo/webhook.svg', select: () => selectNotification(IntegrationType.Webhook) },
 ];
 const requiredRules = [(value: string | number) => (typeof value === 'number' ? value > 0 : Boolean(value?.trim())) || 'Required'];
 const baseUrlRules = [
@@ -278,8 +278,8 @@ const categoryRules = [
 const stage = ref(1);
 const isEditMode = ref(false);
 const isSavingForSetup = ref(false);
-const notificationTransport = ref<NotificationTransport | null>(null);
-const notificationItem = shallowRef<NotificationIntegrationDTO | null>(null);
+const notificationTransport = ref<IntegrationType.Apprise | IntegrationType.Webhook | null>(null);
+const notificationItem = shallowRef<AppriseIntegrationDTO | WebhookIntegrationDTO | null>(null);
 const notificationError = ref('');
 const notificationDetailInvalidated = new Subject<void>();
 const notificationForm = useTemplateRef<{ submit: () => void; checkConnection: () => Promise<void>; saving: boolean; checkingConnection: boolean }>('notificationForm');
@@ -381,7 +381,7 @@ function open(event: unknown): void {
 	const item = event as IntegrationSummary | null;
 	set(notificationError, '');
 	if (item?.type === IntegrationType.Apprise || item?.type === IntegrationType.Webhook) {
-		const transport = item.type === IntegrationType.Apprise ? NotificationTransport.Apprise : NotificationTransport.Webhook;
+		const transport = item.type;
 		set(notificationItem, null);
 		set(isEditMode, true);
 		selectNotification(transport);
@@ -435,7 +435,7 @@ function selectType(type: IntegrationType): void {
 	store.openAdd(type);
 	set(stage, 2);
 }
-function selectNotification(transport: NotificationTransport): void {
+function selectNotification(transport: IntegrationType.Apprise | IntegrationType.Webhook): void {
 	set(notificationTransport, transport);
 	set(stage, 2);
 	if (!notificationStore.events && !notificationStore.error) loadNotificationEvents();

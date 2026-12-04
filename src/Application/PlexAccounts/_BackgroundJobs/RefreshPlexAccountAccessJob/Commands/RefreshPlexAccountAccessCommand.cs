@@ -367,6 +367,7 @@ public class RefreshPlexAccountAccessCommandHandler
                     PlexServerId = x.PlexServerId,
                     PlexServerName = x.PlexServerName,
                     IsServerOffline = libraryAccessRapport.OfflineServers.Contains(x.PlexServerId),
+                    LibraryRefreshFailed = libraryAccessRapport.FailedServers.Contains(x.PlexServerId),
                     LibraryAccess = libraryAccessRapport
                         .Reports.Where(y => y.PlexServerId == x.PlexServerId)
                         .SelectMany(y => y.Data)

@@ -81,6 +81,32 @@ describe('Refresh Account Access Dialog', () => {
 			}
 		});
 	});
+	it('Should distinguish a library-list failure from offline servers and keep other server results', () => {
+		cy.getPageData().then(({ plexAccounts, plexServers, plexLibraries }) => {
+			const [rapport] = generateRefreshPlexAccountAccessRapportDTO({ plexAccounts: [plexAccounts[0]!], plexLibraries, plexServers });
+			const [failedServer, offlineServer, healthyServer] = rapport!.access;
+			Object.assign(failedServer!, { isServerOffline: false, libraryRefreshFailed: true, libraryAccess: [] });
+			Object.assign(offlineServer!, { isServerOffline: true, libraryAccess: [] });
+			healthyServer!.isServerOffline = false;
+
+			cy.intercept('GET', PlexAccountPaths.refreshPlexAccountAccessEndpoint(plexAccounts[0]!.id), {
+				statusCode: 200,
+				body: generateResultDTO([rapport]),
+			});
+			cy.getCy('account-selector-btn').click();
+			cy.getCy(`refresh-account-${plexAccounts[0]!.id}-btn`).click();
+
+			cy.getCy(`access-row-server-${failedServer!.plexServerId}`).within(() => {
+				cy.getCy(`status-indicator-library-refresh-failed-${failedServer!.plexServerId}`).should('be.visible');
+				cy.getCy('status-indicator-online').should('not.exist');
+				cy.getCy('status-indicator-offline').should('not.exist');
+			});
+			cy.getCy(`access-dialog-library-refresh-failed-text-${failedServer!.plexServerId}`).should('be.visible');
+			cy.getCy(`access-row-server-${offlineServer!.plexServerId}`).within(() => cy.getCy('status-indicator-offline').should('be.visible'));
+			cy.getCy(`access-row-server-${healthyServer!.plexServerId}`).within(() => cy.getCy('status-indicator-online').should('be.visible'));
+			cy.getCy('refresh-account-access-dialog-hide-btn').click();
+		});
+	});
 });
 
 describe('Access report screenshot masking', () => {
@@ -100,7 +126,7 @@ describe('Access report screenshot masking', () => {
 				cy.intercept('GET', PlexAccountPaths.refreshPlexAccountAccessEndpoint(accountId), {
 					body: generateResultDTO([{
 						plexAccountId: accountId, plexAccountName: 'Report Account', access: [{
-							plexServerId, plexServerName: 'Report Server', isServerOffline: false, state: PlexAccessState.Updated,
+							plexServerId, plexServerName: 'Report Server', isServerOffline: false, libraryRefreshFailed: false, state: PlexAccessState.Updated,
 							libraryAccess: [{ plexServerId, plexLibraryId: libraryId, plexLibraryName: 'Report Library', state: PlexAccessState.Revoked }],
 						}],
 					}]),
