@@ -107,4 +107,45 @@ public class DownloadTaskExtensionsCalculateUnitTests : BaseUnitTest
         result.DownloadStatus.ShouldBe(DownloadStatus.Moving);
         result.TimeRemaining.ShouldBe(10);
     }
+
+    [Test]
+    [Arguments(1_000L, 3d, 333)]
+    [Arguments(4_294_967_295L, 2d, int.MaxValue)]
+    [Arguments(4_294_967_296L, 2d, 0)]
+    [Arguments(1_000L, 0d, 0)]
+    [Arguments(1_000L, double.NaN, 0)]
+    [Arguments(0L, 2d, 0)]
+    [Arguments(-1L, 1d, 0)]
+    public void ShouldReturnRepresentableEtaOrZero(long bytesRemaining, double speed, int expectedSeconds)
+    {
+        // Act
+        var seconds = DataFormat.GetTimeRemaining(bytesRemaining, speed);
+
+        // Assert
+        seconds.ShouldBe(expectedSeconds);
+    }
+
+    [Test]
+    public async Task ShouldKeepDownloadAndItsProgress_WhenMovingEtaExceedsInt32()
+    {
+        // Arrange
+        await SetupDatabase(72872, config => config.MovieDownloadTasksCount = 1);
+        var movie = await IDbContext.DownloadTaskMovie.IncludeAll().SingleAsync(CancellationToken);
+        var file = movie.Children.Single();
+        file.DownloadStatus = DownloadStatus.Moving;
+        file.DataTotal = 5_000_000_000;
+        file.DataReceived = 5_000_000_000;
+        file.FileDataTransferred = 1_000_000_000;
+        file.FileTransferSpeed = 1;
+
+        // Act
+        var result = movie.ToGeneric();
+        result.Calculate();
+
+        // Assert
+        result.DownloadStatus.ShouldBe(DownloadStatus.Moving);
+        result.DataTotal.ShouldBe(5_000_000_000);
+        result.FileDataTransferred.ShouldBe(1_000_000_000);
+        result.TimeRemaining.ShouldBe(0);
+    }
 }
