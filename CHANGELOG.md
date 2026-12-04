@@ -1,5 +1,83 @@
 Reaparr Changelog
 
+# [0.41.0-dev.10](https://github.com/Reaparr/Reaparr/compare/v0.41.0-dev.9...v0.41.0-dev.10) (2026-12-04)
+
+
+### Bug Fixes
+
+* **WebAPI:** Align storage notifications with folder observations ([342edc9](https://github.com/Reaparr/Reaparr/commit/342edc957d8e2169a41762dee3f9b1b0fa5fc487))
+* **Web-UI:** Bind connection test feedback to the tested address ([62727cb](https://github.com/Reaparr/Reaparr/commit/62727cb7a725c9d279dcfa8a488e9f6ebbdc0865))
+* **Web-UI:** Bound access history charts to the selected window ([2436ee7](https://github.com/Reaparr/Reaparr/commit/2436ee70b61ffe6a65befd7008a1b06ef656d1df))
+* **Web-UI:** Copy selected log entries across filters ([8903af7](https://github.com/Reaparr/Reaparr/commit/8903af7489430233e54e7a15473c44bd997f35b4))
+* **Web-UI:** Copy the complete persisted download log ([6df2789](https://github.com/Reaparr/Reaparr/commit/6df27894a9e00fa5b11c2360b9f96ed027916926))
+* **Web-UI:** Correct startup splash types ([64acb40](https://github.com/Reaparr/Reaparr/commit/64acb40a797032bc010f07b928a5f12ad9c8e55e))
+* **Web-UI:** Disable automatic API error popups ([1589c68](https://github.com/Reaparr/Reaparr/commit/1589c68061a946604e8dd2668fa5b804e685836a))
+* **Web-UI:** Discard stale download log reads after deletion ([d51b0d6](https://github.com/Reaparr/Reaparr/commit/d51b0d6dc761d47c86669bd7e06b4ce31ab24400))
+* **WebAPI:** Distinguish partial library access refresh failures ([54a75e1](https://github.com/Reaparr/Reaparr/commit/54a75e120629f362954e073b182e2e61291a8198))
+* **Web-UI:** Exclude notification credentials from session replay ([49a375d](https://github.com/Reaparr/Reaparr/commit/49a375d3b2a771e8873fda1da3b338f113b2e6f2))
+* **Web-UI:** Explain rejected credentials during token generation ([dd2e47a](https://github.com/Reaparr/Reaparr/commit/dd2e47a3618e0334c4528326d303b76158183312))
+* **Web-UI:** Honor name masking in the account access report ([c15e357](https://github.com/Reaparr/Reaparr/commit/c15e3573b671497df3863ce45fec639a33718ae8))
+* **Web-UI:** Include historical identities in access filters ([4b85104](https://github.com/Reaparr/Reaparr/commit/4b85104f6350558dff19bd0dccf9639101291ad0))
+* **Web-UI:** Inherit library destinations during download confirmation ([ff10013](https://github.com/Reaparr/Reaparr/commit/ff10013bd17220d85d52a84dc7af913f41e6f654))
+* **WebAPI:** Keep routing after a notification fails ([a5b99a3](https://github.com/Reaparr/Reaparr/commit/a5b99a329481cadd24804857831f9dc6e1125345))
+* **Web-UI:** Mask library names in server settings ([1c02c21](https://github.com/Reaparr/Reaparr/commit/1c02c21598f94b1b082759587b3e6a45e0cf6ced))
+* **Web-UI:** Merge overlapping download log reads by ID ([4d49c42](https://github.com/Reaparr/Reaparr/commit/4d49c4233bc7d3c3eb1fdc5ff41d99458f501801))
+* **WebAPI:** Notify only after the download completion write wins ([ffe2fde](https://github.com/Reaparr/Reaparr/commit/ffe2fdebe5d5bee1a752992dc55267568001111c))
+* **Web-UI:** Open movie details from table titles ([bd33696](https://github.com/Reaparr/Reaparr/commit/bd336960e5e6d2c449e084f63e55231a4cf2d98e))
+* **WebAPI:** Preserve committed move outcomes ([7d081bf](https://github.com/Reaparr/Reaparr/commit/7d081bf669e2a1cdcbbbbab77d9fb62f2c2f5177))
+* **WebAPI:** Preserve download job compatibility after rebase ([7635609](https://github.com/Reaparr/Reaparr/commit/76356092cff4192e394c1053798668e75e96d168))
+* **Web-UI:** Preserve library scope in bulk downloads ([74a7b12](https://github.com/Reaparr/Reaparr/commit/74a7b12998cc8d318e9728853f330a25166044c1))
+* **Web-UI:** Preserve log exports across tabs and stabilize race tests ([453cfbc](https://github.com/Reaparr/Reaparr/commit/453cfbc3cff1fa855d644dfb28e164a11f2dc3b2))
+* **WebAPI:** Preview only the movie version and parts that will be queued ([5edeb50](https://github.com/Reaparr/Reaparr/commit/5edeb504a1e10bfe77637bb78dd8a6b93a069bec))
+* **WebAPI:** Record library access loss confirmed by both server inventories ([d04db14](https://github.com/Reaparr/Reaparr/commit/d04db1487a742a1d2ee2b33ed6ea01e1ace745c4))
+* **WebAPI:** Reject contradictory empty Plex section responses ([b68a2cb](https://github.com/Reaparr/Reaparr/commit/b68a2cbbb406887ac8117d1a4a1dec3945aa4cdd))
+* **WebAPI:** Reject incomplete Plex media inventories ([3ee38d4](https://github.com/Reaparr/Reaparr/commit/3ee38d47c68982786458ec28bc69878036251aa2))
+* **WebAPI:** Reject overflowing media overview page offsets ([4838907](https://github.com/Reaparr/Reaparr/commit/483890774c0d58bc7520f3ee3c80cc723331a326))
+* **Web-UI:** Remove unused alert and integration translations ([5c70472](https://github.com/Reaparr/Reaparr/commit/5c70472544f8c00caea860fcf9b141026671126c))
+* **Web-UI:** Render timestamps in the configured time zone ([17a259c](https://github.com/Reaparr/Reaparr/commit/17a259cd178002abe424cbaed377e518337d6e5b))
+* **Web-UI:** Reset the code prompt for each token request ([cffe6a9](https://github.com/Reaparr/Reaparr/commit/cffe6a9600535a667310dd1677e9b3ba10b1ca61))
+* **Web-UI:** Resolve integration and frontend lint errors ([2c3a7f9](https://github.com/Reaparr/Reaparr/commit/2c3a7f931ec6659c9a60316791d1e10c708192fb))
+* **WebAPI:** Resolve notification inspections and verify paced delivery ([51967c6](https://github.com/Reaparr/Reaparr/commit/51967c660d1e9ef1f21464d18202b372aa219aec))
+* **Web-UI:** Restore setup label and align Sonarr card assertions ([1d44da6](https://github.com/Reaparr/Reaparr/commit/1d44da6c931c5a8ef6e390b0166353686ce17179))
+* **WebAPI:** Restrict SPA fallback to browser navigation ([676994e](https://github.com/Reaparr/Reaparr/commit/676994ee5d04b50c37568a2ca8d83ea143d84ddf))
+* **Web-UI:** Retry loading notification event definitions ([ad9d163](https://github.com/Reaparr/Reaparr/commit/ad9d163ccc2a5da97b2ca7febeb36ab6fae93779))
+* **Web-UI:** Return directly opened movie and TV details to the library ([659d98f](https://github.com/Reaparr/Reaparr/commit/659d98f2f38fdaf9b9c93eb7a98c78078e5c4252))
+* **Web-UI:** Save server aliases from the editable dialog title ([2f07c83](https://github.com/Reaparr/Reaparr/commit/2f07c83f4d93813a9d1fc1016e3fe6740c185f0a))
+* **Web-UI:** Select complete media ranges across pages ([6491823](https://github.com/Reaparr/Reaparr/commit/6491823100d054ccdb4ee808f25b9a2d731f629b))
+* **Web-UI:** Select one complete movie version for download ([1d9403f](https://github.com/Reaparr/Reaparr/commit/1d9403f10a711a1f847445662ef54cda21bc59dc))
+* **WebAPI:** Track committed revocations and stabilize movie selection ([3094032](https://github.com/Reaparr/Reaparr/commit/3094032db729a13bf92d08811e1f7f5b45b41d60))
+* **Web-UI:** Translate notification integration settings ([fdd64dc](https://github.com/Reaparr/Reaparr/commit/fdd64dc99b7aa23e4e0d40dc6bff95380089d925))
+
+
+### Features
+
+* **Web-UI:** Add forge preview HTML with animated logo and controls ([00d5883](https://github.com/Reaparr/Reaparr/commit/00d5883895d88989b210cb16434a0e415b6abb13))
+* **WebUI:** Add notification integration components and tests ([0686512](https://github.com/Reaparr/Reaparr/commit/068651264587f146143aaa170c60c09fcfd81012))
+* **WebAPI:** Add notification integration models and endpoints for Apprise and Webhook ([86e3692](https://github.com/Reaparr/Reaparr/commit/86e3692c7ba4ba3aaf73e0b8f14f43671d110f06))
+* **WebAPI:** Consolidate notification event categories ([386e293](https://github.com/Reaparr/Reaparr/commit/386e2939a3cd199ad56004cd4e5a7ab3902556a0))
+* **Web-UI:** Enhance loading experience with dynamic messages and improved splash screen ([65cf008](https://github.com/Reaparr/Reaparr/commit/65cf00871a02221e509cd245a38c85f0f816d2f2))
+* **WebAPI:** Implement notification for Plex account credential rejection ([576db0b](https://github.com/Reaparr/Reaparr/commit/576db0b549c5a823c6e4c2931d7ee0d93d40158f))
+* **WebAPI:** Integrate notification tracking for library sync events ([77f48a3](https://github.com/Reaparr/Reaparr/commit/77f48a31a866a03980ab0a152c132de629faa30c))
+* **WebAPI:** Notify after discovering a saved Plex server ([e639a14](https://github.com/Reaparr/Reaparr/commit/e639a145fa62d07af9a417ad84d478cad498ade7))
+* **Web-UI:** Organize notification types by category ([35774e0](https://github.com/Reaparr/Reaparr/commit/35774e0be4ba9c5b3bb9bde9cc01dfda8eed4fdc))
+* **WebAPI:** Publish download notifications from saved status transitions ([2150045](https://github.com/Reaparr/Reaparr/commit/21500458a05cc0db51ecfa912b144977b03810e4))
+* **WebAPI:** Recover notification integration and backend changes ([87ec744](https://github.com/Reaparr/Reaparr/commit/87ec744b813fd7fbdc1e5560550c90d57ffc38bc))
+* **Web-UI:** Recover notification integration and frontend changes ([2cc7b68](https://github.com/Reaparr/Reaparr/commit/2cc7b68cb8bafd0d543dfecfe57406aa77a63e10))
+* **WebAPI:** Restore notification integration backend changes ([f03cf0c](https://github.com/Reaparr/Reaparr/commit/f03cf0c101f7e41688245dff5cf8e3912c15e89f))
+* **WebAPI:** Wire instance lifecycle notifications ([17799f6](https://github.com/Reaparr/Reaparr/commit/17799f684a54d5a0b3641b194c0bc164bf663e25))
+
+
+### Performance Improvements
+
+* **WebAPI:** Bound Torznab RSS release candidates ([e02b5bd](https://github.com/Reaparr/Reaparr/commit/e02b5bdd5d79476d54ad836236e6855847522633))
+* **Web-UI:** Install only the CLI for retained source maps ([5c64d0c](https://github.com/Reaparr/Reaparr/commit/5c64d0c5e7050bb3862273d27f5a67d3b79e06d8))
+* **WebAPI:** Pool the resumable move copy buffer ([91ec89f](https://github.com/Reaparr/Reaparr/commit/91ec89fc281b03d5bf90ff45535f28667d9c672d))
+* **WebAPI:** Scope photo download logs to the requested subtree ([22b4e91](https://github.com/Reaparr/Reaparr/commit/22b4e91b3f2697f3c2b8511578c5e4917cb3cf7a))
+* **WebAPI:** Skip Qodana scans for frontend and docs changes ([ae14ebd](https://github.com/Reaparr/Reaparr/commit/ae14ebdd2bff364e3ab0d30d2f64db86d274149b))
+* **Web-UI:** Split Cypress specs across CI runners ([ad64033](https://github.com/Reaparr/Reaparr/commit/ad640337fb2401ab0a7e81e9b50ab663ede5cde9))
+* **WebAPI:** Stream movie and TV navigation rows ([81930c3](https://github.com/Reaparr/Reaparr/commit/81930c3afeb1911bb637adf27ab2b6a6d7330462))
+* **Web-UI:** Suspend download log polling while the tab is hidden ([aa60248](https://github.com/Reaparr/Reaparr/commit/aa60248ba3b2ca4fc31d9ffc0a050c5cd1d669be))
+
 # [0.41.0-dev.9](https://github.com/Reaparr/Reaparr/compare/v0.41.0-dev.8...v0.41.0-dev.9) (2026-11-30)
 
 
