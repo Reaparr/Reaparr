@@ -3,6 +3,7 @@
 		:rows="rows"
 		:columns="qTableProps.columns ?? []"
 		:selected="getSelected"
+		:single-selection="singleSelection"
 		@selection="updateSelected($event as readonly PlexMediaSlimDTO[])"
 		@row-click="emit('row-click', $event.row as PlexMediaSlimDTO)">
 		<template #item="{ row }: { row: PlexMediaSlimDTO }">
@@ -151,6 +152,7 @@ const props = defineProps<{
 	rows: PlexMediaSlimDTO[];
 	selection: ISelection | null;
 	downloadMediaFactory?: (row: PlexMediaSlimDTO) => DownloadMediaDTO[];
+	singleSelection?: boolean;
 }>();
 
 const mediaTableColumns = getMediaTableColumns();
@@ -195,6 +197,10 @@ function isRowSelected(rowId: number): boolean {
 	return (props.selection?.keys ?? []).includes(rowId);
 }
 function updateRowSelected(row: PlexMediaSlimDTO, selected: boolean): void {
+	if (props.singleSelection) {
+		updateSelected(selected ? [row] : []);
+		return;
+	}
 	const nextSelected = selected
 		? [...get(getSelected), row]
 		: get(getSelected).filter((selectedRow) => selectedRow.id !== row.id);
