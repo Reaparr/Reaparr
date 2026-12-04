@@ -20,8 +20,8 @@
             <env name="LOG_LEVEL" value="DEBUG" />
             <env name="PGID" value="1000" />
             <env name="PUID" value="1000" />
-            <env name="REAPARR_CONFIG_PATH" value="/mnt/DATA/ReaparrCache/Config/" />
-            <env name="REAPARR_DATA_PATH" value="/mnt/DATA/ReaparrCache/" />
+            <env name="REAPARR_CONFIG_PATH" value="/Reaparr-DEV/Config/" />
+            <env name="REAPARR_DATA_PATH" value="/Reaparr-DEV/" />
             <env name="REAPARR_PLATFORM" value="docker" />
             <env name="SEQ_URL" value="http://localhost:5341" />
             <env name="SEQ_API_KEY" value="" />
