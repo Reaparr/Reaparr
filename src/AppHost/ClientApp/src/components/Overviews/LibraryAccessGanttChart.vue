@@ -131,9 +131,9 @@ function renderGanttChart() {
 	const currentIntervals = get(sortedIntervals).map((interval) => interval.revokedAt === null
 		? { ...interval, end: currentTime, durationLabel: formatAccessDuration(interval.start, currentTime) }
 		: interval);
-	const sevenDayRange = props.zoomPreset === '7d' ? buildLocalSevenDayRange(currentTime) : null;
-	const visibleIntervals = sevenDayRange
-		? clampIntervalsToRange(currentIntervals, sevenDayRange.start, currentTime)
+	const range = props.zoomPreset === 'All' ? null : buildLocalRange(currentTime, Number.parseInt(props.zoomPreset, 10));
+	const visibleIntervals = range
+		? clampIntervalsToRange(currentIntervals, range.start, currentTime)
 		: currentIntervals;
 
 	const tasks = buildChartTasks(visibleIntervals);
@@ -141,10 +141,8 @@ function renderGanttChart() {
 		ganttChart.AddTaskItemObject(task);
 	}
 
-	applyVisibleRangePadding(ganttChart, visibleIntervals, displayFormat);
-	if (sevenDayRange) {
-		chartSetDateBounds(ganttChart, sevenDayRange.start, sevenDayRange.end);
-	}
+	if (range) chartSetDateBounds(ganttChart, range.start, range.end);
+	else applyVisibleRangePadding(ganttChart, visibleIntervals, displayFormat);
 	ganttChart.Draw();
 	bindHeaderScrollSync(ganttContainer);
 	bindTaskSelection();
@@ -157,10 +155,10 @@ function chartSetDateBounds(chart: ReturnType<typeof createGanttChart>, min: Dat
 	chart.setMinDate(min);
 	chart.setMaxDate(max);
 }
-function buildLocalSevenDayRange(now = new Date()) {
+function buildLocalRange(now: Date, days: number) {
 	const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
 	const start = new Date(end);
-	start.setDate(end.getDate() - 6);
+	start.setDate(end.getDate() - days + 1);
 	start.setHours(0, 0, 0, 0);
 
 	return { start, end };
