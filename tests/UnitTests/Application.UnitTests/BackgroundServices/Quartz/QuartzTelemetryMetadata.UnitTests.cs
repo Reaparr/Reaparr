@@ -12,11 +12,10 @@ public class QuartzTelemetryMetadataUnitTests : BaseUnitTest
         // Arrange
         const int serverId = 17;
         const int libraryId = 42;
-        const bool forceMediaRefresh = true;
         const string traceState = "vendor-a=original";
         const string sessionId = "0197af2c-8533-71b3-a351-80da30db084a";
         const string distinctId = "d6d3fd61-601c-4f83-999d-2e9ec6e41113";
-        var payload = new LibrarySyncJobPayload(serverId, libraryId, forceMediaRefresh);
+        var payload = new LibrarySyncJobPayload(serverId, libraryId);
         var jobKey = LibrarySyncJob.GetJobKey(serverId, libraryId);
         var scheduledAt = new DateTimeOffset(2026, 11, 5, 12, 0, 0, TimeSpan.Zero);
         using var parentActivity = new Activity("request");
@@ -122,7 +121,7 @@ public class QuartzTelemetryMetadataUnitTests : BaseUnitTest
         const string unrelatedSessionId = "0197af2c-8533-71b3-a351-80da30db084b";
         const string unrelatedDistinctId = "d6d3fd61-601c-4f83-999d-2e9ec6e41113";
         var jobKey = LibrarySyncJob.GetJobKey(serverId, libraryId);
-        var dataMap = new LibrarySyncJobPayload(serverId, libraryId, true).ToJobDataMap();
+        var dataMap = new LibrarySyncJobPayload(serverId, libraryId).ToJobDataMap();
 
         using var originalActivity = new Activity("original-request");
         originalActivity.SetIdFormat(ActivityIdFormat.W3C);
@@ -186,7 +185,7 @@ public class QuartzTelemetryMetadataUnitTests : BaseUnitTest
         restoredMap[TelemetryProtocol.SessionIdMetadata].ShouldNotBe(unrelatedSessionId);
         restoredMap.Keys.ShouldNotContain(TelemetryProtocol.DistinctIdTag);
         restoredMap.Values.Select(value => value?.ToString()).ShouldNotContain(unrelatedDistinctId);
-        restoredMap.GetPayload<LibrarySyncJobPayload>().ShouldBe(new LibrarySyncJobPayload(serverId, libraryId, true));
+        restoredMap.GetPayload<LibrarySyncJobPayload>().ShouldBe(new LibrarySyncJobPayload(serverId, libraryId));
     }
 
     [Test]

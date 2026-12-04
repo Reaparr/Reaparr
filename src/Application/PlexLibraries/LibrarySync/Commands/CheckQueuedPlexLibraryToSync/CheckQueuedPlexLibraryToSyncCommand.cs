@@ -108,22 +108,10 @@ public class CheckQueuedPlexLibraryToSyncCommandHandler : ICommandHandler<CheckQ
 
             var nextLibrary = serverGroup.OrderBy(x => x.Priority).First();
 
-            if (
-                await ScheduleLibrarySyncJob(
-                    serverId,
-                    nextLibrary.PlexLibraryId,
-                    nextLibrary.ForceMediaRefresh,
-                    cancellationToken
-                )
-            )
+            if (await ScheduleLibrarySyncJob(serverId, nextLibrary.PlexLibraryId, cancellationToken))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                await ScheduleLibrarySyncJob(
-                    serverId,
-                    nextLibrary.PlexLibraryId,
-                    nextLibrary.ForceMediaRefresh,
-                    cancellationToken
-                );
+                await ScheduleLibrarySyncJob(serverId, nextLibrary.PlexLibraryId, cancellationToken);
             }
         }
 
@@ -134,7 +122,6 @@ public class CheckQueuedPlexLibraryToSyncCommandHandler : ICommandHandler<CheckQ
     private async Task<bool> ScheduleLibrarySyncJob(
         int serverId,
         int libraryId,
-        bool forceMediaRefresh,
         CancellationToken cancellationToken
     )
     {
@@ -181,7 +168,7 @@ public class CheckQueuedPlexLibraryToSyncCommandHandler : ICommandHandler<CheckQ
         var scheduleResult = await Result.Try(() =>
             _scheduler.ExecuteJob<LibrarySyncJob, LibrarySyncJobPayload>(
                 jobKey,
-                new LibrarySyncJobPayload(serverId, libraryId, forceMediaRefresh),
+                new LibrarySyncJobPayload(serverId, libraryId),
                 cancellationToken
             )
         );

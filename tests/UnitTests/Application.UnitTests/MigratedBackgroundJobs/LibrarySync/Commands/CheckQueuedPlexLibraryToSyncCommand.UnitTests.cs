@@ -203,7 +203,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
                         It.Is<IJobDetail>(job =>
                             job.Key.Equals(jobKey)
                             && job.JobDataMap.GetPayload<LibrarySyncJobPayload>()
-                                == new LibrarySyncJobPayload(library.PlexServerId, library.Id, true)
+                                == new LibrarySyncJobPayload(library.PlexServerId, library.Id)
                         ),
                         It.Is<ITrigger>(trigger => trigger.JobKey.Equals(jobKey)),
                         It.IsAny<ScheduleJobOptions>(),

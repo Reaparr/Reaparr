@@ -27,7 +27,7 @@ public class QuartzRunningJobUpdatesUnitTests : BaseUnitTest
             JobTypes.DownloadJob => new DownloadJobPayload(downloadKey),
             JobTypes.MoveDownloadFileJob => new MoveDownloadFileJobPayload(downloadKey),
             JobTypes.InspectPlexServerJob => new InspectPlexServerJobPayload([17, 23]),
-            JobTypes.LibrarySyncJob => new LibrarySyncJobPayload(17, 41, true),
+            JobTypes.LibrarySyncJob => new LibrarySyncJobPayload(17, 41),
             JobTypes.LibraryComparisonJob => new PlexLibraryComparisonJobPayload(41, 73),
             _ => throw new ArgumentOutOfRangeException(nameof(jobType)),
         };
@@ -102,13 +102,9 @@ public class QuartzRunningJobUpdatesUnitTests : BaseUnitTest
                 root.GetProperty("plexServerIds").EnumerateArray().Select(value => value.GetInt32()).ShouldBe([17, 23]);
                 break;
             case JobTypes.LibrarySyncJob:
-                root.EnumerateObject()
-                    .Select(property => property.Name)
-                    .Order()
-                    .ShouldBe(["forceMediaRefresh", "libraryId", "serverId"]);
+                root.EnumerateObject().Select(property => property.Name).Order().ShouldBe(["libraryId", "serverId"]);
                 root.GetProperty("serverId").GetInt32().ShouldBe(17);
                 root.GetProperty("libraryId").GetInt32().ShouldBe(41);
-                root.GetProperty("forceMediaRefresh").GetBoolean().ShouldBeTrue();
                 break;
             case JobTypes.LibraryComparisonJob:
                 root.EnumerateObject()
@@ -237,7 +233,7 @@ public class QuartzRunningJobUpdatesUnitTests : BaseUnitTest
         var updates = await scheduler.Object.GetRunningJobUpdates(CancellationToken);
 
         // Assert
-        var expectedJson = "{\"serverId\":23,\"libraryId\":71,\"forceMediaRefresh\":false}";
+        var expectedJson = "{\"serverId\":23,\"libraryId\":71}";
         updates.ShouldBe([
             new JobStatusUpdate<string>(
                 JobTypes.LibrarySyncJob,

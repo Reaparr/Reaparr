@@ -1,6 +1,6 @@
 namespace Reaparr.Application;
 
-public sealed record LibrarySyncJobPayload(int ServerId, int LibraryId, bool ForceMediaRefresh = false);
+public sealed record LibrarySyncJobPayload(int ServerId, int LibraryId);
 
 /// <summary>
 /// Quartz job that syncs a single library and chains to the next library if provided.
@@ -127,7 +127,7 @@ public class LibrarySyncJob : IJob
                 await _notifications.TrackLibrarySyncStartedAsync(_libraryId);
                 return (
                     await _commandExecutor.Send(
-                        new RefreshLibraryMediaCommand(_libraryId, payloadResult.Value.ForceMediaRefresh),
+                        new RefreshLibraryMediaCommand(_libraryId, queueItem!.ForceMediaRefresh),
                         cancellationToken
                     )
                 ).ToResult();
@@ -210,7 +210,7 @@ public class LibrarySyncJob : IJob
             _telemetry.LibrarySyncFinished(
                 queueItem,
                 queueItem.PlexLibrary?.Type,
-                payloadResult.Value.ForceMediaRefresh,
+                queueItem.ForceMediaRefresh,
                 status,
                 isServerOffline
             );
