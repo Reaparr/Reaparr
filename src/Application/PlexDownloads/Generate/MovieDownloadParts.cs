@@ -6,7 +6,7 @@ internal static class MovieDownloadParts
     {
         var files = movie.MediaDataList;
         var selected = requestedDataId is { } id ? files.FirstOrDefault(x => x.Id == id) : null;
-        selected ??= files.PickMediaQuality();
+        selected ??= files.MaxBy(x => ((int)x.VideoQuality, x.Id));
         return selected is null ? [] : files.Where(x => x.PlexApiMediaId == selected.PlexApiMediaId).ToList();
     }
 }

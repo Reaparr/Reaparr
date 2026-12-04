@@ -166,7 +166,10 @@ public class RefreshPlexAccountAccessCommandHandler
                     cancellationToken
                 );
                 if (removal.IsCancelledOrFailed)
+                {
+                    await TrackCommittedServerAccessAsync(serverAccessRapport);
                     return removal.ToResult();
+                }
                 removedHere = removal.Value;
                 serverAccessRapport.RevokedLibraryAccess.AddRange(removedHere);
             }
