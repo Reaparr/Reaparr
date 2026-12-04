@@ -156,6 +156,23 @@ describe('Library access history accounts', () => {
 });
 
 describe('Library access timeline local filters', () => {
+	for (const masked of [false, true]) {
+		it(`selects a historical server and library absent from current inventory (masked: ${masked})`, () => {
+			cy.basePageSetup({ plexAccountCount: 0, plexServerCount: 0, firstTimeSetup: false, override: { settings: (settings) => ({ ...settings, debugSettings: { ...settings.debugSettings, maskServerNames: masked, maskLibraryNames: masked } }) } });
+			const event = { id: 1, plexAccountId: 10, plexAccountName: 'Account', plexServerId: 700, plexServerName: 'Retired server', plexLibraryId: 701, plexLibraryName: 'Archived movies', createdAt: relativeTimestamp(1, 9), refreshRunId: 'historical-grant', state: PlexAccessState.Granted };
+			cy.intercept('GET', PlexLibraryPaths.getPlexLibraryAccessTimelineEndpoint(), { body: generateResultDTO({ currentState: [], events: [event, { ...event, id: 2, plexLibraryId: 702, plexLibraryName: 'Archived shows' }] }), ...headers }).as('history');
+			cy.visit(route('/library/access-history'));
+			cy.wait('@history');
+			cy.getCy('library-access-timeline-server-filter').click();
+			cy.get('[role="option"]').should('have.length', 1).and('contain.text', masked ? '**MASKED**' : 'Retired server').click();
+			cy.getCy('library-access-timeline-library-filter').click();
+			cy.get('[role="option"]').should('have.length', 2).first().should('contain.text', masked ? '**MASKED**' : 'Archived movies').click();
+			cy.get('[data-row-id]').should('have.length', 1).and('have.attr', 'data-row-id', 'account-10-server-700-library-701');
+			if (masked) cy.get('body').should('not.contain.text', 'Archived movies').and('not.contain.text', 'Retired server');
+			cy.get('@history.all').should('have.length', 1);
+		});
+	}
+
 	it('filters server, library and zoom without refetching, then refreshes on page reload', () => {
 		cy.basePageSetup({
 			seed: 113,
