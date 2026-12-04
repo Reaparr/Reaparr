@@ -35,6 +35,21 @@ public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<Refre
             }
         );
         await dbContext.SaveChangesAsync(CancellationToken);
+        var discovery = new PlexServerDiscoveryResult([], null);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<AddOrUpdatePlexAccountServersCommand>(command =>
+                        command.PlexAccountId == plexAccount.Id
+                        && command.ServerAccessTokens.Count == 0
+                        && command.ObservedServerIdentifiers == null
+                    ),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ReturnsAsync(Result.Ok(new RefreshPlexServerAccessRapport(plexAccount.Id, plexAccount.DisplayName)))
+            .Verifiable(Times.Once());
+        Mock.SendRefreshNotification(isVerifiable: true);
 
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
@@ -43,8 +58,8 @@ public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<Refre
                     It.IsAny<CancellationToken>()
                 )
             )
-            .ReturnsAsync(Result.Ok(new PlexServerDiscoveryResult([], new HashSet<string>())))
-            .Verifiable(Times.Exactly(2));
+            .ReturnsAsync(() => Result.Ok(discovery))
+            .Verifiable(Times.Exactly(3));
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
                 x.Send(
@@ -59,6 +74,22 @@ public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<Refre
             .Verifiable(Times.Once());
         // Server access refresh reports changes to its caller; notification handoff belongs to the account refresh.
         // Act
+        var partial = await TestHandlerExecuteAsync<RefreshPlexServerAccessRapport>(
+            new RefreshPlexServerAccessCommand(plexAccount.Id)
+        );
+        partial.IsSuccess.ShouldBeTrue();
+        partial.Value.RevokedLibraryAccess.ShouldBeEmpty();
+        (
+            await dbContext.PlexAccountServers.AnyAsync(x => x.PlexAccountId == plexAccount.Id, CancellationToken)
+        ).ShouldBeTrue();
+        (
+            await dbContext.PlexAccountLibraries.AnyAsync(
+                x => x.PlexAccountId == plexAccount.Id && x.PlexLibraryId == libraryId,
+                CancellationToken
+            )
+        ).ShouldBeTrue();
+
+        discovery = new PlexServerDiscoveryResult([], new HashSet<string>());
         var result = await TestHandlerExecuteAsync<RefreshPlexServerAccessRapport>(
             new RefreshPlexServerAccessCommand(plexAccount.Id)
         );

@@ -7,7 +7,7 @@ public class AddOrUpdatePlexAccountServersCommandHandlerUnitTests
     public async Task ShouldRejectCommand_WhenPlexAccountIdIsInvalid()
     {
         // Arrange
-        var command = new AddOrUpdatePlexAccountServersCommand(0, []);
+        var command = new AddOrUpdatePlexAccountServersCommand(0, [], null);
 
         // Act
         var result = await TestHandlerExecuteAsync<RefreshPlexServerAccessRapport>(command);
@@ -54,7 +54,8 @@ public class AddOrUpdatePlexAccountServersCommandHandlerUnitTests
                     AccessToken = "missing-account-token",
                     IsServerOwned = true,
                 },
-            ]
+            ],
+            null
         );
 
         // Act
@@ -141,7 +142,7 @@ public class AddOrUpdatePlexAccountServersCommandHandlerUnitTests
 
         // Act
         var result = await TestHandlerExecuteAsync<RefreshPlexServerAccessRapport>(
-            new AddOrUpdatePlexAccountServersCommand(targetAccount.Id, serverAccessTokens)
+            new AddOrUpdatePlexAccountServersCommand(targetAccount.Id, serverAccessTokens, null)
         );
         var completedAt = DateTime.UtcNow;
 
@@ -211,7 +212,9 @@ public class AddOrUpdatePlexAccountServersCommandHandlerUnitTests
     }
 
     [Test]
-    public async Task ShouldUpdateRetainedAndRevokeMissingAssociations_WhenAccessSetChanges()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldUpdateRetainedAndRevokeOnlyConfirmedMissingAssociations_WhenAccessSetChanges(bool complete)
     {
         // Arrange
         await SetupDatabase(71003, config =>
@@ -270,6 +273,7 @@ public class AddOrUpdatePlexAccountServersCommandHandlerUnitTests
                     }
             )
             .ToList();
+        var observed = complete ? retainedServers.Select(x => x.MachineIdentifier).ToHashSet() : null;
         var cancellationToken = CancellationToken;
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
@@ -286,7 +290,7 @@ public class AddOrUpdatePlexAccountServersCommandHandlerUnitTests
 
         // Act
         var result = await TestHandlerExecuteAsync<RefreshPlexServerAccessRapport>(
-            new AddOrUpdatePlexAccountServersCommand(targetAccount.Id, serverAccessTokens)
+            new AddOrUpdatePlexAccountServersCommand(targetAccount.Id, serverAccessTokens, observed)
         );
         var completedAt = DateTime.UtcNow;
 
@@ -295,12 +299,13 @@ public class AddOrUpdatePlexAccountServersCommandHandlerUnitTests
         result.Errors.Count.ShouldBe(0);
         result.Value.PlexAccountId.ShouldBe(targetAccount.Id);
         result.Value.PlexAccountName.ShouldBe(targetAccount.DisplayName);
-        var expectedRapport = new[]
+        var expectedRapport = new List<RefreshPlexServerAccessRapportRow>
         {
-            new RefreshPlexServerAccessRapportRow(PlexAccessState.Updated, plexServers[0].Id, plexServers[0].Name),
-            new RefreshPlexServerAccessRapportRow(PlexAccessState.Revoked, plexServers[1].Id, plexServers[1].Name),
-            new RefreshPlexServerAccessRapportRow(PlexAccessState.Updated, plexServers[2].Id, plexServers[2].Name),
+            new(PlexAccessState.Updated, plexServers[0].Id, plexServers[0].Name),
+            new(PlexAccessState.Updated, plexServers[2].Id, plexServers[2].Name),
         };
+        if (complete)
+            expectedRapport.Insert(1, new(PlexAccessState.Revoked, plexServers[1].Id, plexServers[1].Name));
         result.Value.Access.OrderBy(x => x.PlexServerId).ToList().ShouldBe(expectedRapport);
 
         var targetAfter = await IDbContext
@@ -332,6 +337,8 @@ public class AddOrUpdatePlexAccountServersCommandHandlerUnitTests
             )
             .OrderBy(x => x.PlexServerId)
             .ToList();
+        if (!complete)
+            expectedTargetAfter.Insert(1, targetBefore[1]);
         targetAfter
             .Select(x => new
             {
@@ -342,8 +349,9 @@ public class AddOrUpdatePlexAccountServersCommandHandlerUnitTests
             })
             .ToList()
             .ShouldBe(expectedTargetAfter);
-        targetAfter.ShouldAllBe(x => x.AuthTokenCreationDate >= startedAt && x.AuthTokenCreationDate <= completedAt);
-        targetAfter.ShouldNotContain(x => x.PlexServerId == plexServers[1].Id);
+        targetAfter
+            .Where(x => x.PlexServerId != plexServers[1].Id)
+            .ShouldAllBe(x => x.AuthTokenCreationDate >= startedAt && x.AuthTokenCreationDate <= completedAt);
         var controlAfter = await IDbContext
             .PlexAccountServers.Where(x => x.PlexAccountId == controlAccount.Id)
             .OrderBy(x => x.PlexServerId)
@@ -410,7 +418,7 @@ public class AddOrUpdatePlexAccountServersCommandHandlerUnitTests
 
         // Act
         var result = await TestHandlerExecuteAsync<RefreshPlexServerAccessRapport>(
-            new AddOrUpdatePlexAccountServersCommand(plexAccount.Id, serverAccessTokens)
+            new AddOrUpdatePlexAccountServersCommand(plexAccount.Id, serverAccessTokens, null)
         );
 
         // Assert
@@ -475,7 +483,7 @@ public class AddOrUpdatePlexAccountServersCommandHandlerUnitTests
 
         // Act
         var result = await TestHandlerExecuteAsync<RefreshPlexServerAccessRapport>(
-            new AddOrUpdatePlexAccountServersCommand(plexAccount.Id, [serverAccessToken])
+            new AddOrUpdatePlexAccountServersCommand(plexAccount.Id, [serverAccessToken], null)
         );
 
         // Assert
