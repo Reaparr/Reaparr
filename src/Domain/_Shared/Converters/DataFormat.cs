@@ -107,8 +107,15 @@ public static class DataFormat
     public static int GetTransferSpeed(long bytesReceivedPerSecond, double elapsedTimeInSeconds) =>
         elapsedTimeInSeconds <= 0 ? 0 : (int)Math.Round(bytesReceivedPerSecond / elapsedTimeInSeconds, 2);
 
-    public static int GetTimeRemaining(long bytesRemaining, double downloadSpeed) =>
-        downloadSpeed <= 0 ? 0 : Convert.ToInt32(Math.Floor(bytesRemaining / downloadSpeed));
+    public static int GetTimeRemaining(long bytesRemaining, double downloadSpeed)
+    {
+        if (bytesRemaining <= 0 || downloadSpeed <= 0)
+            return 0;
+
+        var seconds = bytesRemaining / downloadSpeed;
+        // Zero is the existing unknown ETA when the estimate cannot fit in the wire field.
+        return seconds is >= 1 and < (double)int.MaxValue + 1 ? (int)seconds : 0;
+    }
 
     public static double ToMebibytes(this long bytes) => bytes / 1_048_576D;
 
