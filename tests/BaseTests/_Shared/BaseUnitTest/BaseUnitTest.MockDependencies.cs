@@ -98,7 +98,6 @@ public partial class BaseUnitTest
             {
                 var telemetry = new Mock<ITelemetry>();
                 telemetry.Setup(x => x.InitializeAsync()).Returns(Task.CompletedTask);
-                telemetry.Setup(x => x.SendDiagnostic(It.IsAny<TelemetryDiagnosticOrigin>())).Returns(Result.Ok());
                 return telemetry.Object;
             })
             .As<ITelemetry>()

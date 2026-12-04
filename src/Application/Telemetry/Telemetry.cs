@@ -94,28 +94,6 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
     }
 
     /// <summary>
-    /// Submits a diagnostic with its backend or frontend origin and reports SDK admission, not remote delivery.
-    /// </summary>
-    public Result SendDiagnostic(TelemetryDiagnosticOrigin origin)
-    {
-        if (!_appBuildInfo.HasValidTelemetry)
-            return ResultExtensions.Create503ServiceUnavailableResult("Telemetry is unconfigured or disabled");
-
-        return Capture(
-            TelemetryEvent.ReaparrDiagnostic,
-            new Dictionary<string, object>
-            {
-                [TelemetryProperty.Origin] =
-                    origin == TelemetryDiagnosticOrigin.Frontend
-                        ? TelemetryProtocol.FrontendOrigin
-                        : TelemetryProtocol.BackendOrigin,
-            }
-        )
-            ? Result.Ok().WithSuccess("Diagnostic event accepted for sending")
-            : ResultExtensions.Create503ServiceUnavailableResult("Telemetry could not accept the event");
-    }
-
-    /// <summary>
     /// Sends the original exception through native error tracking with the operation and current trace/session context.
     /// </summary>
     public void CaptureException(Exception exception, TelemetryActivity operation) =>
@@ -260,14 +238,8 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
             : TelemetryOutcome.Succeeded
         ).ToString();
 
-    /// <summary>
-    /// Converts event identifiers to wire names, retaining the native diagnostic event name.
-    /// </summary>
     private bool Capture(TelemetryEvent eventName, Dictionary<string, object> properties) =>
-        Capture(
-            eventName == TelemetryEvent.ReaparrDiagnostic ? TelemetryProtocol.DiagnosticEvent : eventName.ToString(),
-            properties
-        );
+        Capture(eventName.ToString(), properties);
 
     /// <summary>
     /// Enriches a payload and submits analytics, person properties, or an original exception through the native SDK.

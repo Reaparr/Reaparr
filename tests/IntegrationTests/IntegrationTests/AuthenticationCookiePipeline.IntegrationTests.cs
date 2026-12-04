@@ -47,6 +47,13 @@ public class AuthenticationCookiePipelineIntegrationTests : BaseIntegrationTests
         authenticatedClient.DefaultRequestHeaders.Add("Cookie", cookie);
         var protectedResponse = await authenticatedClient.GetAsync(ApiRoutes.SettingsController + "/");
         protectedResponse.IsSuccessStatusCode.ShouldBeTrue();
+
+        using var removedDiagnostic = await authenticatedClient.PostAsync(
+            ApiRoutes.DebugController + "/telemetry/diagnostic",
+            content: null,
+            CancellationToken
+        );
+        removedDiagnostic.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
 
     [Test]
