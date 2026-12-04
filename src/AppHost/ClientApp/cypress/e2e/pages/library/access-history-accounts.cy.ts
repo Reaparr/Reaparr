@@ -183,6 +183,23 @@ describe('Library access timeline local filters', () => {
 		});
 	}
 
+	it('offers retired libraries only when their access overlaps the selected window', () => {
+		cy.basePageSetup({ plexAccountCount: 0, plexServerCount: 0, firstTimeSetup: false });
+		const grant = { id: 1, plexAccountId: 10, plexAccountName: 'Account', plexServerId: 700, plexServerName: 'Retired server', plexLibraryId: 701, plexLibraryName: 'Archived movies', createdAt: relativeTimestamp(20, 9), refreshRunId: 'grant', state: PlexAccessState.Granted };
+		const revoke = { ...grant, id: 2, createdAt: relativeTimestamp(10, 9), refreshRunId: 'revoke', state: PlexAccessState.Revoked };
+		cy.intercept('GET', PlexLibraryPaths.getPlexLibraryAccessTimelineEndpoint(), { body: generateResultDTO({ currentState: [], events: [grant, revoke] }), ...headers }).as('history');
+		cy.visit(route('/library/access-history'));
+		cy.wait('@history');
+		cy.getCy('library-access-timeline-server-filter').click();
+		cy.contains('[role="option"]', 'Retired server').click();
+		cy.getCy('library-access-timeline-library-filter').click();
+		cy.contains('[role="option"]', 'Archived movies').should('not.exist');
+		cy.getCy('library-access-timeline-zoom-filter').contains('button', '30d').click();
+		cy.getCy('library-access-timeline-library-filter').click();
+		cy.contains('[role="option"]', 'Archived movies').click();
+		cy.get('[data-row-id]').should('have.attr', 'data-row-id', 'account-10-server-700-library-701');
+	});
+
 	it('filters server, library and zoom without refetching, then refreshes on page reload', () => {
 		cy.basePageSetup({
 			seed: 113,

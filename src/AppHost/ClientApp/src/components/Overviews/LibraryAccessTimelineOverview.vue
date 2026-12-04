@@ -152,13 +152,14 @@ const libraryOptions = computed(() => {
 	const names = new Map<number, string>();
 	const inWindow = new Set(timelineStore.filteredLibraryIdsForSelectedServer);
 	for (const event of timelineStore.timeline.events) {
-		if (event.plexServerId === serverId && event.plexLibraryId != null && event.plexLibraryName) {
+		if (event.plexServerId === serverId && event.plexLibraryId != null && event.plexLibraryName
+			&& (inWindow.has(event.plexLibraryId) || event.plexLibraryId === selectedLibraryId.value)) {
 			names.set(event.plexLibraryId, settingsStore.shouldMaskLibraryNames ? '**MASKED**' : event.plexLibraryName);
 		}
 	}
-	for (const library of libraryStore.getLibrariesByServerId(serverId)) names.set(library.id, libraryStore.getLibraryName(library.id));
-	if (inWindow.size) {
-		for (const id of names.keys()) if (!inWindow.has(id) && id !== selectedLibraryId.value) names.delete(id);
+	for (const library of libraryStore.getLibrariesByServerId(serverId)) {
+		if (!inWindow.size || inWindow.has(library.id) || library.id === selectedLibraryId.value)
+			names.set(library.id, libraryStore.getLibraryName(library.id));
 	}
 	return sortedOptions(names);
 });
