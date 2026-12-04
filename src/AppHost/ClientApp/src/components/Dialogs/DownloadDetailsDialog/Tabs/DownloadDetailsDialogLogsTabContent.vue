@@ -190,6 +190,7 @@ const scrollEl = ref<HTMLElement | null>(null);
 const sortAsc = ref(true);
 const activeFilters = ref<NotificationLevel[]>([...Object.values(NotificationLevel).filter((v) => v !== NotificationLevel.None)]);
 const logs = ref<DownloadTaskLogDTO[]>([]);
+const seenLogIds = new Set<number>();
 const logsLoading = ref(false);
 const highestSeenId = ref<number | undefined>(undefined);
 const freshLogIds = ref<number[]>([]);
@@ -236,14 +237,27 @@ const virtualizer = useVirtualizer(computed(() => ({
 watch(
 	() => props.initialLogs,
 	(newLogs) => {
-		if (newLogs && newLogs.length > 0 && get(logs).length === 0) {
-			set(logs, [...newLogs]);
-			const maxId = Math.max(...newLogs.map((l) => l.id));
-			set(highestSeenId, maxId);
-		}
+		if (!newLogs?.length || newLogs === get(logs)) return;
+		mergeLogRows(newLogs, false);
+		if (newLogs.length !== get(logs).length) emit('logs-refreshed', get(logs));
 	},
 	{ immediate: true },
 );
+
+function mergeLogRows(incoming: DownloadTaskLogDTO[], animate: boolean) {
+	const added: DownloadTaskLogDTO[] = [];
+	let maxId = get(highestSeenId);
+	for (const row of incoming) {
+		if (seenLogIds.has(row.id)) continue;
+		seenLogIds.add(row.id);
+		added.push(row);
+		maxId = Math.max(maxId ?? row.id, row.id);
+	}
+	if (!added.length) return;
+	set(logs, [...get(logs), ...added]);
+	set(highestSeenId, maxId);
+	if (animate) trackFreshLogs(added.map((row) => row.id));
+}
 
 function getLogAtIndex(index: number) {
 	return filteredLogs.value[index]!;
@@ -320,6 +334,7 @@ function deleteLogs() {
 				}
 
 				readGeneration++;
+				seenLogIds.clear();
 				set(logs, []);
 				set(highestSeenId, undefined);
 				emit('logs-deleted');
@@ -370,12 +385,7 @@ function refreshLogs() {
 		}).subscribe((data) => {
 			if (generation !== readGeneration) return;
 			if (data.isSuccess && data.value && data.value.length > 0) {
-				if (sinceId !== undefined) {
-					trackFreshLogs(data.value.map((l) => l.id));
-				}
-				set(logs, [...get(logs), ...data.value]);
-				const maxId = Math.max(...data.value.map((l) => l.id));
-				set(highestSeenId, Math.max(get(highestSeenId) ?? 0, maxId));
+				mergeLogRows(data.value, sinceId !== undefined);
 				emit('logs-refreshed', get(logs));
 			}
 			set(logsLoading, false);
