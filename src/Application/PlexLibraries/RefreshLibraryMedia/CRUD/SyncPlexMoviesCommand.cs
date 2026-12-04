@@ -154,12 +154,13 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
                     x.MediaDataList.Count
                 ))
                 .ToListAsync(cancellationToken);
-            var currentByKey = currentMovies.ToDictionary(x => x.PlexApiRatingKey);
+            // Full refresh replaces stored rows even when their rating keys are not unique.
+            var currentByKey = forceMediaRefresh ? null : currentMovies.ToDictionary(x => x.PlexApiRatingKey);
             var created = new List<PlexMovie>();
             var updated = new List<PlexMovie>();
             var deleted = currentMovies.Where(x => !incomingKeys.Contains(x.PlexApiRatingKey)).ToList();
 
-            if (forceMediaRefresh)
+            if (currentByKey is null)
             {
                 await _dbContext
                     .PlexMovies.Where(x => x.PlexLibraryId == plexLibraryId)
@@ -203,7 +204,7 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
             var mediaDataCount = 0;
             foreach (var movie in incomingMovies)
             {
-                if (!forceMediaRefresh && !changedMovieKeys.Contains(movie.PlexApiRatingKey))
+                if (currentByKey is not null && !changedMovieKeys.Contains(movie.PlexApiRatingKey))
                 {
                     var current = currentByKey[movie.PlexApiRatingKey];
                     mediaSize += current.MediaSize;
