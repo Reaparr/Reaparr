@@ -2,7 +2,7 @@ import { headers, route } from '@fixtures';
 import { generatePlexMediaSlims, generatePlexMediaStatisticsDTO, generateResultDTO, generateSupportedSorts } from '@mock';
 import { MediaMetaDataTypes } from '@enums';
 import { PlexMediaType, ViewMode, type PlexMediaMetadataDTO } from '@dto';
-import { SettingsPaths } from '@api-urls';
+import { PlexMediaPaths, SettingsPaths } from '@api-urls';
 
 const genres = [
 	{ id: 11, name: 'Owned-library genre' },
@@ -81,6 +81,26 @@ function setupVisibilityFixture() {
 }
 
 describe('All-media metadata visibility', () => {
+	it('opens a movie from its table title and returns to the same overview', () => {
+		setupVisibilityFixture();
+		cy.visit(route('/'));
+		cy.wait('@scopeMedia-false-false');
+		cy.getPageData().then(({ plexServers, plexLibraries, mediaData }) => {
+			const library = plexLibraries.find((item) => item.plexServerId === plexServers[0]!.id)!;
+			const movie = { ...mediaData.find((item) => item.libraryId === library.id)!.media[0]!, id: genres[0]!.id, title: `${genres[0]!.name} movie`, hasArt: false, hasThumb: false };
+			cy.intercept('GET', PlexMediaPaths.getMediaDetailByIdEndpoint(movie.id, { type: PlexMediaType.Movie }), { body: generateResultDTO(movie), ...headers }).as('movieDetail');
+			cy.contains('.media-table-row', movie.title).find('[role="checkbox"]').click();
+			cy.location('pathname').should('eq', '/');
+			cy.contains('.media-table-row--title', movie.title).click();
+			cy.location('pathname').should('eq', `/movies/${library.id}/details/${movie.id}`);
+			cy.wait('@movieDetail');
+			cy.get('.media-overview-bar button[aria-label="Back"]').click();
+			cy.location('pathname').should('eq', '/');
+			cy.location('search').should('include', 'scrollIndex=1');
+			cy.contains('.media-table-row--title', movie.title).should('be.visible');
+		});
+	});
+
 	for (const count of [1, 2]) {
 		it(`submits toolbar selections from ${count} home library scopes`, () => {
 			setupVisibilityFixture();
