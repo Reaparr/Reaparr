@@ -288,6 +288,7 @@
 				"sort-newest-first": "Newest first",
 				"filter-by-level": "Filter by log level",
 				"copied-to-clipboard": "Logs copied to clipboard",
+				"copy-failed": "Could not copy the full log history. Please retry.",
 				"entry-copied-to-clipboard": "Log entry copied to clipboard",
 				"deleted": "Logs deleted",
 				"no-logs": "No logs found for this download task.",

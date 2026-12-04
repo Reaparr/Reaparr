@@ -284,6 +284,7 @@
                 "sort-newest-first": "Plus récents d'abord",
                 "filter-by-level": "Filtrer par niveau de journal",
                 "copied-to-clipboard": "Journaux copiés dans le presse-papiers",
+                "copy-failed": "Impossible de copier tout l’historique du journal. Veuillez réessayer.",
                 "entry-copied-to-clipboard": "Entrée de journal copiée dans le presse-papiers",
                 "deleted": "Journaux supprimés",
                 "no-logs": "Aucun journal trouvé pour cette tâche de téléchargement.",

@@ -6,6 +6,7 @@
 			<!-- Log Copy -->
 			<q-btn
 				:aria-label="t('components.download-details-dialog.logs.copy-all')"
+				:loading="copying"
 				dense
 				flat
 				icon="mdi-content-copy"
@@ -172,7 +173,9 @@ import { downloadApi } from '@api';
 import type { BaseResultDTO, DownloadTaskDTO, DownloadTaskLogDTO } from '@dto';
 import { NotificationLevel } from '@dto';
 import Convert from '@class/Convert';
-import { translateDownloadStatus, showSuccessNotification } from '@composables';
+import { firstValueFrom } from 'rxjs';
+import { copyToClipboard } from 'quasar';
+import { translateDownloadStatus, showErrorNotification, showSuccessNotification } from '@composables';
 import { DialogType } from '@enums';
 import { useDialogStore } from '@store';
 
@@ -201,6 +204,7 @@ const { t } = useI18n();
 const { copy } = useClipboard({ legacy: true });
 const dialogStore = useDialogStore();
 const telemetry = useTelemetry();
+const copying = ref(false);
 const logRefreshTimer = useIntervalFn(() => refreshLogs(), 1000, { immediate: false });
 
 function resumeVisiblePolling() {
@@ -287,15 +291,31 @@ function toggleSort() {
 	// After sort flip, scroll to top so the user sees the reordered list
 	get(scrollEl)?.scrollTo({ top: 0 });
 }
-function copyLogs() {
-	const logCount = get(logs).length;
-	const text = get(logs)
-		.map((item) => formatLogCopyText(item))
-		.join('\n');
-	copy(text).then(() => {
-		telemetry.downloadLogsCopied(props.downloadTaskId, logCount);
+async function copyLogs() {
+	const task = props.downloadTask;
+	const taskId = props.downloadTaskId;
+	if (!taskId || !task || get(copying)) return;
+	const generation = readGeneration;
+	const isCurrent = () => generation === readGeneration && taskId === props.downloadTaskId;
+	set(copying, true);
+	try {
+		const result = await firstValueFrom(downloadApi.getDownloadTaskLogsByDownloadTaskIdEndpoint(taskId, {
+			type: task.downloadTaskType, plexLibraryId: task.plexLibraryId, plexServerId: task.plexServerId,
+		}));
+		if (!isCurrent()) return;
+		if (!result.isSuccess || !result.value) {
+			showErrorNotification(t('components.download-details-dialog.logs.copy-failed'));
+			return;
+		}
+		await copyToClipboard(result.value.map(formatLogCopyText).join('\n'));
+		if (!isCurrent()) return;
+		telemetry.downloadLogsCopied(taskId, result.value.length);
 		showSuccessNotification(t('components.download-details-dialog.logs.copied-to-clipboard'));
-	}).catch((error) => Log.error('Failed to copy download logs', error));
+	} catch {
+		if (isCurrent()) showErrorNotification(t('components.download-details-dialog.logs.copy-failed'));
+	} finally {
+		set(copying, false);
+	}
 }
 function copyLogEntry(item: DownloadTaskLogDTO) {
 	copy(formatLogCopyText(item)).then(() => {
