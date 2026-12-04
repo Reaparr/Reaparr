@@ -138,7 +138,6 @@ export function createTelemetry(client?: Pick<PostHog, 'capture'>): ITelemetry {
 		navigationDrawerToggled(open: boolean) { capture(Event.FrontendNavigationInteraction, { action: open ? Action.Close : Action.Open, target: 'navigation_drawer' }); },
 		githubOpened() { capture(Event.FrontendNavigationInteraction, { action: Action.Open, link_category: Link.GitHub }); },
 		externalLinkOpened(href?: string) { capture(Event.FrontendNavigationInteraction, { action: Action.Open, link_category: getLinkCategory(href) }); },
-		diagnosticsRequested() { capture(Event.FrontendDiagnosticRequested, { action: Action.Inspect }); },
 		mediaInspected(media: MediaIdentity) { capture(Event.FrontendMediaInteraction, { action: Action.Inspect, ...mediaIdentity(media) }); },
 		mediaComparisonRetryRequested(media: MediaIdentity) { capture(Event.FrontendMediaInteraction, { action: Action.Retry, ...mediaIdentity(media) }); },
 		mediaComparisonSelectionChanged(media: MediaIdentity, count: number, selected = count > 0) { capture(Event.FrontendMediaInteraction, { action: selected ? Action.Select : Action.ClearSelection, ...mediaIdentity(media), selection_count: count }); },

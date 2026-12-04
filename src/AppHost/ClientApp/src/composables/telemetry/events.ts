@@ -16,7 +16,6 @@ export enum FrontendTelemetryEvent {
 	FrontendHelpInteraction = 'FrontendHelpInteraction',
 	FrontendNavigationInteraction = 'FrontendNavigationInteraction',
 	FrontendAuthenticationInteraction = 'FrontendAuthenticationInteraction',
-	FrontendDiagnosticRequested = 'FrontendDiagnosticRequested',
 }
 
 export enum FrontendTelemetryAction {
