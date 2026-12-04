@@ -9,11 +9,10 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
     private static Mock<IJobExecutionContext> SetupJobContext(
         int serverId,
         int libraryId,
-        CancellationToken cancellationToken = default,
-        bool forceMediaRefresh = false
+        CancellationToken cancellationToken = default
     )
     {
-        var payload = new LibrarySyncJobPayload(serverId, libraryId, forceMediaRefresh).ToJobDataMap();
+        var payload = new LibrarySyncJobPayload(serverId, libraryId).ToJobDataMap();
         var jobDetail = new Mock<IJobDetail>();
         jobDetail.SetupGet(x => x.JobDataMap).Returns(payload);
         jobDetail.SetupGet(x => x.Key).Returns(LibrarySyncJob.GetJobKey(serverId, libraryId));
@@ -97,7 +96,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
             new { PlexLibraryId = library.Id, Status = LibrarySyncJobStatus.Processing },
             new { PlexLibraryId = nextLibrary.Id, Status = LibrarySyncJobStatus.Queued },
         ]);
-        var context = SetupJobContext(library.PlexServerId, library.Id, forceMediaRefresh: true);
+        var context = SetupJobContext(library.PlexServerId, library.Id);
         var refreshResult = expectedStatus switch
         {
             LibrarySyncJobStatus.Completed => Result.Ok(library),
@@ -145,6 +144,15 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
                 .Verifiable(Times.Once());
         }
         SetupBeginJob();
+        Mock.Mock<ITelemetry>()
+            .Setup(x => x.LibrarySyncFinished(
+                It.Is<LibrarySyncJobQueue>(item => item.PlexLibraryId == library.Id && item.PlexServerId == library.PlexServerId),
+                library.Type,
+                true,
+                expectedStatus,
+                false
+            ))
+            .Verifiable(Times.Once());
         // Act
         await ExecuteWithListenerAsync(context.Object);
 

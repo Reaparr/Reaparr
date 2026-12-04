@@ -12,7 +12,7 @@ public class QuartzSchedulingExtensionsUnitTests : BaseUnitTest
     {
         // Arrange
         var key = LibrarySyncJob.GetJobKey(17, 42);
-        var payload = new LibrarySyncJobPayload(17, 42, true);
+        var payload = new LibrarySyncJobPayload(17, 42);
         var before = DateTimeOffset.UtcNow;
         DateTimeOffset? executeAt = delayed ? before.AddHours(2) : null;
         var scheduledAt = before.AddMinutes(1);
@@ -88,7 +88,7 @@ public class QuartzSchedulingExtensionsUnitTests : BaseUnitTest
         // Act
         var result = await scheduler.Object.ExecuteJob<LibrarySyncJob, LibrarySyncJobPayload>(
             key,
-            new(17, 42, true),
+            new(17, 42),
             CancellationToken
         );
 
@@ -119,7 +119,7 @@ public class QuartzSchedulingExtensionsUnitTests : BaseUnitTest
         // Act
         var result = await scheduler.Object.ExecuteJob<LibrarySyncJob, LibrarySyncJobPayload>(
             key,
-            new(17, 42, true),
+            new(17, 42),
             CancellationToken
         );
 
@@ -163,7 +163,7 @@ public class QuartzSchedulingExtensionsUnitTests : BaseUnitTest
         // Act
         var result = await scheduler.Object.ExecuteJob<LibrarySyncJob, LibrarySyncJobPayload>(
             key,
-            new(17, 42, true),
+            new(17, 42),
             CancellationToken
         );
 
@@ -189,7 +189,7 @@ public class QuartzSchedulingExtensionsUnitTests : BaseUnitTest
         var firstKey = LibrarySyncJob.GetJobKey(17, 42);
         var secondKey = LibrarySyncJob.GetJobKey(18, 43);
         var existingPayload = new LibrarySyncJobPayload(17, 41);
-        var firstPayload = new LibrarySyncJobPayload(17, 42, true);
+        var firstPayload = new LibrarySyncJobPayload(17, 42);
         var secondPayload = new LibrarySyncJobPayload(18, 43);
         var before = DateTimeOffset.UtcNow;
         DateTimeOffset? executeAt = delayed ? before.AddHours(2) : null;
@@ -278,7 +278,7 @@ public class QuartzSchedulingExtensionsUnitTests : BaseUnitTest
     {
         // Arrange
         var key = LibrarySyncJob.GetJobKey(17, 42);
-        var payload = new LibrarySyncJobPayload(17, 42, true);
+        var payload = new LibrarySyncJobPayload(17, 42);
         var scheduler = Mock.Mock<IScheduler>();
         if (existing)
             scheduler.Setup(x => x.Exists(key, CancellationToken)).ReturnsAsync(true).Verifiable(Times.Once());
@@ -318,7 +318,7 @@ public class QuartzSchedulingExtensionsUnitTests : BaseUnitTest
     {
         // Arrange
         var key = LibrarySyncJob.GetJobKey(17, 42);
-        var payload = new LibrarySyncJobPayload(17, 42, true);
+        var payload = new LibrarySyncJobPayload(17, 42);
         var exception = new SchedulerException("batch rejected");
         var scheduler = Mock.Mock<IScheduler>();
         scheduler.Setup(x => x.Exists(key, CancellationToken)).ReturnsAsync(false).Verifiable(Times.Once());
@@ -360,7 +360,7 @@ public class QuartzSchedulingExtensionsUnitTests : BaseUnitTest
     {
         // Arrange
         var key = LibrarySyncJob.GetJobKey(17, 42);
-        var payload = new LibrarySyncJobPayload(17, 42, true);
+        var payload = new LibrarySyncJobPayload(17, 42);
         var exception = new SchedulerException("lookup rejected");
         var scheduler = Mock.Mock<IScheduler>();
         scheduler.Setup(x => x.Exists(key, CancellationToken)).Throws(exception).Verifiable(Times.Once());

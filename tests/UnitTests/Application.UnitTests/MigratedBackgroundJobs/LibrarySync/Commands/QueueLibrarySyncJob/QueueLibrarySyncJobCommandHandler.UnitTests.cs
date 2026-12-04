@@ -1655,7 +1655,10 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
     }
 
     [Test]
-    public async Task ShouldNotEmitAdmission_WhenAnotherHandlerWinsEveryReset()
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task ShouldUseCommittedQueueState_WhenAdmissionsOverlap(bool initiallyMissing, bool completesBeforeSecondAdmission)
     {
         // Arrange
         await SetupDatabase(3044, config =>
@@ -1666,8 +1669,9 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         using var dbContext = IDbContext;
         var library = await dbContext.PlexLibraries.SingleAsync(CancellationToken);
         var originalCreatedAt = DateTime.UtcNow.AddHours(-6);
-        await dbContext.LibrarySyncJobQueues.AddAsync(
-            new LibrarySyncJobQueue
+        if (!initiallyMissing)
+        {
+            dbContext.LibrarySyncJobQueues.Add(new LibrarySyncJobQueue
             {
                 PlexServerId = library.PlexServerId,
                 PlexLibraryId = library.Id,
@@ -1675,10 +1679,10 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
                 Status = LibrarySyncJobStatus.Completed,
                 CreatedAt = originalCreatedAt,
                 CompletedAt = originalCreatedAt,
-            },
-            CancellationToken
-        );
-        await dbContext.SaveChangesAsync(CancellationToken);
+            });
+            await dbContext.SaveChangesAsync(CancellationToken);
+        }
+        (await dbContext.LibrarySyncJobQueues.CountAsync(CancellationToken)).ShouldBe(initiallyMissing ? 0 : 1);
 
         var updateGate = new QueueResetUpdateGate();
         await using var firstContext = CreateContext(dbContext.DatabaseName, updateGate);
@@ -1703,19 +1707,33 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<CheckQueuedPlexLibraryToSyncCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Ok())
-            .Verifiable(Times.Exactly(2));
+            .Verifiable(Times.Exactly(completesBeforeSecondAdmission ? 1 : 2));
 
-        var command = new QueueLibrarySyncJobCommand([library.Id]);
+        var command = new QueueLibrarySyncJobCommand([library.Id], ForceLibrarySync: initiallyMissing);
 
         // Act
         Task<Result>? firstTask = null;
         Task<Result>? secondTask = null;
         try
         {
-            firstTask = TestHandlerExecuteAsync(command);
+            firstTask = TestHandlerExecuteAsync(command with { ForceMediaRefresh = initiallyMissing });
             await updateGate.UpdateEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken);
             secondTask = TestHandlerExecuteAsync(command);
             var secondResult = await secondTask.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken);
+            var winningAdmission = await dbContext.LibrarySyncJobQueues.AsNoTracking().SingleAsync(CancellationToken);
+            var completedAt = DateTime.UtcNow;
+            if (completesBeforeSecondAdmission)
+            {
+                await dbContext.LibrarySyncJobQueues.ExecuteUpdateAsync(
+                    setters => setters.SetProperty(x => x.Status, LibrarySyncJobStatus.Completed)
+                        .SetProperty(x => x.CompletedAt, completedAt),
+                    CancellationToken
+                );
+                await dbContext.PlexLibraries.ExecuteUpdateAsync(
+                    setters => setters.SetProperty(x => x.SyncedAt, completedAt),
+                    CancellationToken
+                );
+            }
             updateGate.ReleaseUpdate.TrySetResult();
             var firstResult = await firstTask.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken);
 
@@ -1730,9 +1748,12 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
                 x => x.PlexLibraryId == library.Id,
                 CancellationToken
             );
-            queueItem.Status.ShouldBe(LibrarySyncJobStatus.Queued);
+            queueItem.PlexServerId.ShouldBe(library.PlexServerId);
+            queueItem.Status.ShouldBe(completesBeforeSecondAdmission ? LibrarySyncJobStatus.Completed : LibrarySyncJobStatus.Queued);
+            queueItem.CreatedAt.ShouldBe(winningAdmission.CreatedAt);
             queueItem.CreatedAt.ShouldNotBe(originalCreatedAt);
-            queueItem.CompletedAt.ShouldBeNull();
+            queueItem.CompletedAt.ShouldBe(completesBeforeSecondAdmission ? completedAt : null);
+            queueItem.ForceMediaRefresh.ShouldBe(initiallyMissing);
             Mock.Mock<ITelemetry>()
                 .Verify(
                     x =>
@@ -1745,11 +1766,20 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
                                     && !admission.ForceMediaRefresh
                             ),
                             library.Type,
-                            false,
+                            initiallyMissing,
                             TelemetryTrigger.Manual
                         ),
                     Times.Once()
                 );
+            Mock.Mock<ITelemetry>().Verify(
+                x => x.LibrarySyncQueued(
+                    It.IsAny<(int PlexLibraryId, int PlexServerId, DateTime CreatedAt, bool ForceMediaRefresh)>(),
+                    It.IsAny<PlexMediaType>(),
+                    It.IsAny<bool>(),
+                    It.IsAny<TelemetryTrigger>()
+                ),
+                Times.Once()
+            );
         }
         finally
         {
