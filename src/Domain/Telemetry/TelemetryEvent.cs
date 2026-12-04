@@ -6,7 +6,6 @@ namespace Reaparr.Domain;
 /// </summary>
 public enum TelemetryEvent
 {
-    ReaparrDiagnostic,
     SettingsChanged,
     DownloadPreviewFinished,
     DownloadCreationProcessed,

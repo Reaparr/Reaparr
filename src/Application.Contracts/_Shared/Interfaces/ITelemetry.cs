@@ -15,11 +15,6 @@ public partial interface ITelemetry
     BrowserTelemetryBootstrapDTO? GetBrowserBootstrap();
 
     /// <summary>
-    /// Sends a diagnostic telemetry event.
-    /// </summary>
-    Result SendDiagnostic(TelemetryDiagnosticOrigin origin);
-
-    /// <summary>
     /// Records an exception for the specified operation.
     /// </summary>
     void CaptureException(Exception exception, TelemetryActivity operation);

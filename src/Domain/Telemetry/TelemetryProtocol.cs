@@ -14,7 +14,6 @@ public static class TelemetryProtocol
     public const string TraceParentMetadata = MetadataPrefix + "traceparent";
     public const string TraceStateMetadata = MetadataPrefix + "tracestate";
     public const string SessionIdMetadata = MetadataPrefix + SessionIdTag;
-    public const string DiagnosticEvent = "reaparr diagnostic";
     public const string ProfileEvent = "$set";
     public const string ExceptionEvent = "$exception";
     public const string PersonProperties = "$set";
@@ -25,7 +24,6 @@ public static class TelemetryProtocol
     public const string GeoIpDisable = "$geoip_disable";
     public const string DistinctId = "distinct_id";
     public const string BackendOrigin = "backend";
-    public const string FrontendOrigin = "frontend";
     public const string DevelopmentEnvironment = "dev";
     public const string StableEnvironment = "stable";
     public const string EuIngestionHost = "eu.i.posthog.com";

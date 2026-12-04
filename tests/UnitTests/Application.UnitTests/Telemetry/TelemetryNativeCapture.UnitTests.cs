@@ -146,8 +146,11 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
             .GetString()
             .ShouldBe("http://192.168.1.5:5000/reaparr?section=42");
         profile.GetRawText().ShouldNotContain("excluded-legacy-api-key");
-        profile.GetProperty(TelemetryProfileProperty.Name).GetString().ShouldNotBeNullOrWhiteSpace();
+        profile.GetProperty("$name").GetString().ShouldNotBeNullOrWhiteSpace();
         profile.GetProperty("$app_version").GetString().ShouldBe("0.41.0-dev.9");
+        profile.TryGetProperty("name", out _).ShouldBeFalse();
+        profile.TryGetProperty("email", out _).ShouldBeFalse();
+        profile.TryGetProperty("release_version", out _).ShouldBeFalse();
         profile
             .GetProperty("build_date")
             .GetDateTimeOffset()
@@ -164,6 +167,8 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
             .GetProperty("properties");
         business.GetProperty(TelemetryProperty.DeletedCount).GetInt32().ShouldBe(0);
         business.GetProperty(TelemetryProperty.Outcome).GetString().ShouldBe(nameof(TelemetryOutcome.NoOp));
+        business.GetProperty("$app_version").GetString().ShouldBe("0.41.0-dev.9");
+        business.TryGetProperty("release_version", out _).ShouldBeFalse();
         var error = events
             .Single(item => item.GetProperty("event").GetString() == TelemetryProtocol.ExceptionEvent)
             .GetProperty("properties");
@@ -179,114 +184,6 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
         error.GetRawText().ShouldContain("root-exception-text");
         error.GetRawText().ShouldContain("inner-exception-text");
         Mock.Mock<IUserService>().Verify();
-    }
-
-    [Test]
-    public async Task ShouldKeepDiagnosticAdmissionSuccessful_WhenNativeBatchDeliveryIsRejected()
-    {
-        // Arrange
-        SetAppBuildInfo(build =>
-        {
-            build.TelemetryHost = "https://telemetry.example.test";
-            build.TelemetryProjectToken = "phc_test";
-        });
-        const string identity = "a564b3b1-0bc4-4c51-8a30-bf24863b8d9c";
-        var user = new Mock<IUserService>(MockBehavior.Strict);
-        user.Setup(x => x.GetTelemetryId()).ReturnsAsync(identity).Verifiable(Times.Once());
-        using var source = new ActivitySource(TelemetryProtocol.ActivitySourceName);
-        var deliveredEvents = new ConcurrentQueue<JsonElement>();
-        var requestBodies = new ConcurrentQueue<string>();
-        var requests = new ConcurrentQueue<(HttpMethod Method, Uri? Uri, string? MediaType)>();
-        HttpHandlerMock
-            .Protected()
-            .Setup<Task<HttpResponseMessage>>(
-                "SendAsync",
-                ItExpr.IsAny<HttpRequestMessage>(),
-                ItExpr.IsAny<CancellationToken>()
-            )
-            .Returns(
-                async (HttpRequestMessage request, CancellationToken token) =>
-                {
-                    requests.Enqueue(
-                        (request.Method, request.RequestUri, request.Content?.Headers.ContentType?.MediaType)
-                    );
-                    var body = await request.Content!.ReadAsStringAsync(token);
-                    requestBodies.Enqueue(body);
-                    using var batch = JsonDocument.Parse(body);
-                    foreach (var item in batch.RootElement.GetProperty("batch").EnumerateArray())
-                        deliveredEvents.Enqueue(item.Clone());
-                    return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
-                    {
-                        Content = new StringContent("{}"),
-                    };
-                }
-            )
-            .Verifiable(Times.AtLeastOnce());
-        using var httpClient = new HttpClient(HttpHandlerMock.Object);
-        var factory = new Mock<IHttpClientFactory>(MockBehavior.Strict);
-        factory.Setup(x => x.CreateClient(It.IsAny<string>())).Returns(httpClient).Verifiable(Times.Once());
-        await using var client = new PostHogClient(
-            new PostHogOptions
-            {
-                ProjectToken = "phc_test",
-                HostUrl = new Uri("https://telemetry.example.test"),
-                EnableCompression = false,
-            },
-            httpClientFactory: factory.Object
-        );
-        using var telemetry = new Telemetry(
-            client,
-            Mock.Container.Resolve<IAppBuildInfo>(),
-            Mock.Container.Resolve<IAppRuntimeInfo>(),
-            user.Object,
-            source,
-            new UserSettings()
-        );
-        await telemetry.InitializeAsync();
-
-        // Act
-        var result = telemetry.SendDiagnostic(TelemetryDiagnosticOrigin.Backend);
-        await client.FlushAsync();
-
-        // Assert
-        result.IsSuccess.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(0);
-        result.Successes.Single().Message.ShouldBe("Diagnostic event accepted for sending");
-        deliveredEvents
-            .Where(item => item.GetProperty("event").GetString() == TelemetryProtocol.DiagnosticEvent)
-            .Select(item => item.GetProperty("properties").GetProperty(TelemetryProtocol.DistinctId).GetString())
-            .Distinct()
-            .ShouldBe([identity]);
-        deliveredEvents
-            .Where(item => item.GetProperty("event").GetString() == TelemetryProtocol.ExceptionEvent)
-            .ShouldBeEmpty();
-        requestBodies.ShouldNotBeEmpty();
-        foreach (var body in requestBodies)
-        {
-            using var batch = JsonDocument.Parse(body);
-            batch.RootElement.GetProperty("api_key").GetString().ShouldBe("phc_test");
-            batch.RootElement.GetProperty("batch").ValueKind.ShouldBe(JsonValueKind.Array);
-        }
-        requests.ShouldNotBeEmpty();
-        requests.Select(request => request.Method).ShouldAllBe(method => method == HttpMethod.Post);
-        requests
-            .Select(request => request.Uri)
-            .ShouldAllBe(uri => uri == new Uri("https://telemetry.example.test/batch"));
-        requests.Select(request => request.MediaType).ShouldAllBe(mediaType => mediaType == "application/json");
-        HttpHandlerMock
-            .Protected()
-            .Verify(
-                "SendAsync",
-                Times.AtLeastOnce(),
-                ItExpr.Is<HttpRequestMessage>(message =>
-                    message.Method == HttpMethod.Post
-                    && message.RequestUri == new Uri("https://telemetry.example.test/batch")
-                    && message.Content!.Headers.ContentType!.MediaType == "application/json"
-                ),
-                ItExpr.IsAny<CancellationToken>()
-            );
-        factory.Verify();
-        user.Verify();
     }
 
     [Test]

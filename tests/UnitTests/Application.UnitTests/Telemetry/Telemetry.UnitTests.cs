@@ -162,12 +162,7 @@ public class TelemetryUnitTests : BaseUnitTest
     }
 
     [Test]
-    [Arguments(TelemetryDiagnosticOrigin.Backend, TelemetryProtocol.BackendOrigin)]
-    [Arguments(TelemetryDiagnosticOrigin.Frontend, TelemetryProtocol.FrontendOrigin)]
-    public async Task ShouldUseExistingIdentityAndNativeContext_WhenEventsAreCaptured(
-        TelemetryDiagnosticOrigin origin,
-        string expectedOrigin
-    )
+    public async Task ShouldUseExistingIdentityAndNativeContext_WhenEventsAreCaptured()
     {
         // Arrange
         SetAppBuildInfo(build =>
@@ -186,9 +181,7 @@ public class TelemetryUnitTests : BaseUnitTest
             .Setup(x =>
                 x.Capture(
                     IDENTITY,
-                    It.Is<string>(name =>
-                        name == TelemetryProtocol.DiagnosticEvent || name == nameof(TelemetryEvent.NotificationsCleared)
-                    ),
+                    nameof(TelemetryEvent.NotificationsCleared),
                     It.IsAny<Dictionary<string, object>>(),
                     null,
                     null,
@@ -199,7 +192,7 @@ public class TelemetryUnitTests : BaseUnitTest
                 (_, name, properties, _, _, _) => events.Enqueue((name, properties!))
             )
             .Returns(true)
-            .Verifiable(Times.Exactly(3));
+            .Verifiable(Times.Exactly(2));
         client
             .Setup(x =>
                 x.Capture(
@@ -233,15 +226,11 @@ public class TelemetryUnitTests : BaseUnitTest
         var requestContext = facade.BeginRequest(session);
 
         // Act
-        var diagnostic = telemetry.SendDiagnostic(origin);
         telemetry.NotificationsCleared(3);
 
         // Assert
-        diagnostic.IsSuccess.ShouldBeTrue();
-        diagnostic.Errors.Count.ShouldBe(0);
-        diagnostic.Successes.Single().Message.ShouldBe("Diagnostic event accepted for sending");
-        var properties = events.Single(x => x.Name == TelemetryProtocol.DiagnosticEvent).Properties;
-        properties[TelemetryProperty.Origin].ShouldBe(expectedOrigin);
+        var properties = events.Single(x => x.Name == nameof(TelemetryEvent.NotificationsCleared)).Properties;
+        properties[TelemetryProperty.Origin].ShouldBe(TelemetryProtocol.BackendOrigin);
         properties[TelemetryProtocol.ReleaseChannel].ShouldBe(TelemetryProtocol.DevelopmentEnvironment);
         properties[TelemetryProtocol.RuntimeEnvironment]
             .ShouldBe(Mock.Container.Resolve<IAppRuntimeInfo>().DotnetEnvironment);
@@ -723,7 +712,6 @@ public class TelemetryUnitTests : BaseUnitTest
         var bootstrap = telemetry.GetBrowserBootstrap();
         telemetry.NotificationsCleared(3);
         telemetry.CaptureException(new IOException("ordinary transport failure"), TelemetryActivity.Download);
-        var diagnostic = telemetry.SendDiagnostic(TelemetryDiagnosticOrigin.Backend);
         using var jobScope = telemetry.BeginJob(
             TelemetryActivity.PlexAccessRefresh,
             (default, null, "unconfigured-refresh", "unconfigured-fire")
@@ -732,10 +720,6 @@ public class TelemetryUnitTests : BaseUnitTest
         // Assert
         bootstrap.ShouldBeNull();
         jobScope.ShouldBeNull();
-        diagnostic.IsFailed.ShouldBeTrue();
-        diagnostic.Errors.Count.ShouldBe(1);
-        diagnostic.FindStatusCode().ShouldBe(503);
-        diagnostic.Errors.Single().Message.ShouldBe("Telemetry is unconfigured or disabled");
         user.Verify(x => x.GetTelemetryId(), Times.Never());
         client.Invocations.ShouldBeEmpty();
         telemetry.BeginRequest("session-data").ShouldBeNull();
@@ -782,19 +766,6 @@ public class TelemetryUnitTests : BaseUnitTest
             .Setup(x =>
                 x.Capture(
                     IDENTITY,
-                    TelemetryProtocol.DiagnosticEvent,
-                    It.IsAny<Dictionary<string, object>>(),
-                    null,
-                    null,
-                    null
-                )
-            )
-            .Returns(() => throws ? throw new IOException("private SDK transport details") : false)
-            .Verifiable(Times.Once());
-        client
-            .Setup(x =>
-                x.Capture(
-                    IDENTITY,
                     TelemetryProtocol.ProfileEvent,
                     It.IsAny<Dictionary<string, object>>(),
                     null,
@@ -808,32 +779,14 @@ public class TelemetryUnitTests : BaseUnitTest
 
         // Act
         telemetry.NotificationsCleared(3);
-        var diagnostic = telemetry.SendDiagnostic(TelemetryDiagnosticOrigin.Backend);
 
         // Assert
-        diagnostic.IsFailed.ShouldBeTrue();
-        diagnostic.Errors.Count.ShouldBe(1);
-        diagnostic.FindStatusCode().ShouldBe(503);
-        diagnostic.Errors.Single().Message.ShouldBe("Telemetry could not accept the event");
-        diagnostic.Errors.OfType<ExceptionalError>().ShouldBeEmpty();
         client.Verify(
             x =>
                 x.Capture(
                     IDENTITY,
                     nameof(TelemetryEvent.NotificationsCleared),
                     It.Is<Dictionary<string, object>>(p => (int)p[TelemetryProperty.DeletedCount] == 3),
-                    null,
-                    null,
-                    null
-                ),
-            Times.Once()
-        );
-        client.Verify(
-            x =>
-                x.Capture(
-                    IDENTITY,
-                    TelemetryProtocol.DiagnosticEvent,
-                    It.IsAny<Dictionary<string, object>>(),
                     null,
                     null,
                     null
@@ -898,7 +851,6 @@ public class TelemetryUnitTests : BaseUnitTest
             .Start();
 
         // Act
-        var diagnostic = telemetry.SendDiagnostic(TelemetryDiagnosticOrigin.Backend);
         telemetry.NotificationsCleared(3);
         telemetry.CaptureException(new IOException("native telemetry probe"), TelemetryActivity.Download);
         telemetry.CaptureErrors(
@@ -917,10 +869,6 @@ public class TelemetryUnitTests : BaseUnitTest
         await settingsNotification.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken);
 
         // Assert
-        diagnostic.IsFailed.ShouldBeTrue();
-        diagnostic.Errors.Count.ShouldBe(1);
-        diagnostic.FindStatusCode().ShouldBe(503);
-        diagnostic.Errors.Single().Message.ShouldBe("Telemetry could not accept the event");
         telemetry.GetBrowserBootstrap().ShouldBeNull();
         requestScope.ShouldBeNull();
         jobScope.ShouldBeNull();
