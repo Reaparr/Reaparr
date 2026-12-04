@@ -49,6 +49,42 @@ describe('Download details opening ownership', () => {
 		}
 	});
 
+	it('copies all persisted rows rather than the opening page and leaves the clipboard alone on a failed export', () => {
+		const rows = Array.from({ length: 57 }, (_, i) => log(i + 1, `Persisted entry ${i + 1}`));
+		let attempts = 0;
+		cy.then(() => {
+			cy.intercept({ method: 'GET', pathname: `/api/Download/logs/${first.id}` }, (req) => {
+				if (req.query.take) {
+					req.alias = 'firstPage';
+					req.reply({ body: generateResultDTO(rows.slice(0, 50)), ...headers });
+				} else {
+					req.alias = 'fullExport';
+					attempts++;
+					req.reply({ body: attempts === 1 ? generateFailedResultDTO() : generateResultDTO(rows), ...headers });
+				}
+			});
+			visible(`column-actions-details-${first.id}`).click();
+		});
+		cy.wait('@firstPage');
+		visible('download-details-dialog-tab-2').click();
+		cy.window().then((win) => {
+			const clipboard = cy.stub(win.navigator.clipboard, 'writeText').resolves();
+			clipboard.onFirstCall().rejects(new Error('Clipboard denied'));
+			cy.wrap(clipboard).as('clipboard');
+		});
+		cy.findByRole('button', { name: 'Copy all logs' }).click();
+		cy.contains('Could not copy the full log history. Please retry.').should('be.visible');
+		cy.get('@clipboard').should('not.have.been.called');
+		cy.wait('@fullExport').its('request.query').should('deep.equal', { type: first.downloadTaskType, plexLibraryId: String(first.plexLibraryId), plexServerId: String(first.plexServerId) });
+		cy.findByRole('button', { name: 'Copy all logs' }).click();
+		cy.get('@clipboard').should('have.been.calledOnce');
+		cy.contains('Logs copied to clipboard').should('not.exist');
+		cy.findByRole('button', { name: 'Copy all logs' }).click();
+		cy.get('@clipboard').should('have.been.calledTwice').its('lastCall.args.0').should((text) => {
+			expect(String(text).split('\n').map((line) => line.slice(line.indexOf('Persisted entry')))).to.deep.equal(rows.map((row) => row.message));
+		});
+	});
+
 	for (const firstResponse of ['snapshot', 'poll'] as const) {
 		it(`merges overlapping initial log reads when the ${firstResponse} arrives first`, () => {
 			// Chromium serializes identical cacheable GETs. Exercise both network completions independently.

@@ -284,6 +284,7 @@
                 "sort-newest-first": "Neueste zuerst",
                 "filter-by-level": "Nach Log-Level filtern",
                 "copied-to-clipboard": "Logs in die Zwischenablage kopiert",
+                "copy-failed": "Der vollständige Protokollverlauf konnte nicht kopiert werden. Bitte erneut versuchen.",
                 "entry-copied-to-clipboard": "Log-Eintrag in die Zwischenablage kopiert",
                 "deleted": "Logs gelöscht",
                 "no-logs": "Keine Logs für diese Download-Aufgabe gefunden.",
