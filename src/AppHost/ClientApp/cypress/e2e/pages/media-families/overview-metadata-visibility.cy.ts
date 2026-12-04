@@ -81,6 +81,19 @@ function setupVisibilityFixture() {
 }
 
 describe('All-media metadata visibility', () => {
+	for (const [type, family] of [[PlexMediaType.Movie, 'movies'], [PlexMediaType.TvShow, 'tvshows']] as const) {
+		it(`returns a directly opened ${family} detail to its library without a previous in-app entry`, () => {
+			cy.basePageSetup({ plexAccountCount: 1, plexServerCount: 1, plexMovieLibraryCount: 1, plexTvShowLibraryCount: 1, movieCount: 1, tvShowCount: 1, firstTimeSetup: false }).then(({ plexLibraries, mediaData }) => {
+				const library = plexLibraries.find((item) => item.type === type)!;
+				const detail = mediaData.find((item) => item.libraryId === library.id)!.media[0]!;
+				cy.intercept('GET', PlexMediaPaths.getMediaDetailByIdEndpoint(detail.id, { type }), { body: generateResultDTO(detail), ...headers });
+				cy.visit(route(`/${family}/${library.id}/details/${detail.id}`));
+				cy.get('.media-overview-bar button[aria-label="Back"]').click();
+				cy.location('pathname').should('eq', `/${family}/${library.id}`);
+			});
+		});
+	}
+
 	it('opens a movie from its table title and returns to the same overview', () => {
 		setupVisibilityFixture();
 		cy.visit(route('/'));
