@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Net;
+using Microsoft.Extensions.Caching.Memory;
 using Semver;
 
 namespace Reaparr.Application;
@@ -19,6 +22,8 @@ public class GetGitHubReleasesCommandValidator : AbstractValidator<GetGitHubRele
 public class GetGitHubReleasesCommandHandler
     : ICommandHandler<GetGitHubReleasesCommand, Result<IReadOnlyList<ReleaseNote>>>
 {
+    private static readonly object _cooldownKey = new();
+    private readonly IMemoryCache _cache;
     private readonly ILogger _log;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IAppBuildInfo _appBuildInfo;
@@ -26,12 +31,14 @@ public class GetGitHubReleasesCommandHandler
     public GetGitHubReleasesCommandHandler(
         ILogger log,
         IHttpClientFactory httpClientFactory,
-        IAppBuildInfo appBuildInfo
+        IAppBuildInfo appBuildInfo,
+        IMemoryCache cache
     )
     {
         _log = log.ForContext<GetGitHubReleasesCommandHandler>();
         _httpClientFactory = httpClientFactory;
         _appBuildInfo = appBuildInfo;
+        _cache = cache;
     }
 
     public async Task<Result<IReadOnlyList<ReleaseNote>>> ExecuteAsync(
@@ -39,7 +46,10 @@ public class GetGitHubReleasesCommandHandler
         CancellationToken cancellationToken
     )
     {
-        try
+        if (_cache.TryGetValue(_cooldownKey, out _))
+            return RateLimited();
+
+        return await Result.Try(async Task<Result<IReadOnlyList<ReleaseNote>>> () =>
         {
             using var client = _httpClientFactory.CreateGitHubHttpClient();
 
@@ -59,10 +69,18 @@ public class GetGitHubReleasesCommandHandler
             var filteredReleases = new List<GitHubReleaseDTO>();
             for (var page = 1; ; page++)
             {
-                var releases = await client.GetFromJsonAsync<IReadOnlyList<GitHubReleaseDTO>>(
+                using var response = await client.GetAsync(
                     $"repos/Reaparr/Reaparr/releases?per_page={pageSize}&page={page}",
                     cancellationToken
                 );
+                if (TryGetRateLimitDeadline(response) is { } deadline)
+                {
+                    _cache.Set(_cooldownKey, true, deadline);
+                    return RateLimited();
+                }
+
+                response.EnsureSuccessStatusCode();
+                var releases = await response.Content.ReadFromJsonAsync<IReadOnlyList<GitHubReleaseDTO>>(cancellationToken);
                 if (releases is null or { Count: 0 })
                     break;
 
@@ -80,12 +98,36 @@ public class GetGitHubReleasesCommandHandler
             }
 
             return Result.Ok(filteredReleases.ToReleaseNotes());
-        }
-        catch (Exception ex)
+        }, static exception => new ExceptionalError(exception));
+    }
+
+    private static Result<IReadOnlyList<ReleaseNote>> RateLimited() =>
+        ResultExtensions.Create429TooManyRequestsResult("GitHub rate limited the update check").ToResult<IReadOnlyList<ReleaseNote>>();
+
+    private static DateTimeOffset? TryGetRateLimitDeadline(HttpResponseMessage response)
+    {
+        if (response.StatusCode is not (HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests))
+            return null;
+
+        var headers = response.Headers;
+        var retryAfter = headers.RetryAfter;
+        var exhausted = headers.TryGetValues("x-ratelimit-remaining", out var remaining) && remaining.Contains("0");
+        if (response.StatusCode == HttpStatusCode.Forbidden && retryAfter is null && !exhausted
+            && response.ReasonPhrase?.Contains("rate limit", StringComparison.OrdinalIgnoreCase) != true)
+            return null;
+
+        var now = DateTimeOffset.UtcNow;
+        var deadline = retryAfter?.Date ?? (retryAfter?.Delta is { } delay ? now + delay : (DateTimeOffset?)null);
+        if (exhausted && headers.TryGetValues("x-ratelimit-reset", out var reset)
+            && long.TryParse(reset.FirstOrDefault(), NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
+            && seconds <= DateTimeOffset.MaxValue.ToUnixTimeSeconds())
         {
-            _log.Here().Warning(ex, "Failed to fetch GitHub releases");
-            return Result.Fail(new ExceptionalError(ex)).LogError();
+            var resetAt = DateTimeOffset.FromUnixTimeSeconds(seconds);
+            if (deadline is null || resetAt > deadline)
+                deadline = resetAt;
         }
+
+        return deadline > now ? deadline : now.AddMinutes(1);
     }
 
     private bool TryParseReleaseVersion(string version, out SemVersion semVersion)
