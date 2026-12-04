@@ -1,7 +1,10 @@
 namespace Reaparr.Application;
 
-public record AddOrUpdatePlexAccountServersCommand(int PlexAccountId, List<ServerAccessTokenDTO> ServerAccessTokens)
-    : ICommand<Result<RefreshPlexServerAccessRapport>>;
+public record AddOrUpdatePlexAccountServersCommand(
+    int PlexAccountId,
+    List<ServerAccessTokenDTO> ServerAccessTokens,
+    IReadOnlySet<string>? ObservedServerIdentifiers
+) : ICommand<Result<RefreshPlexServerAccessRapport>>;
 
 public class AddOrUpdatePlexAccountServersCommandValidator : AbstractValidator<AddOrUpdatePlexAccountServersCommand>
 {
@@ -54,7 +57,10 @@ public class AddOrUpdatePlexAccountServersCommandHandler
         if (plexAccount is null)
             return ResultExtensions.EntityNotFound(nameof(PlexAccount), plexAccountId);
 
-        var rapport = new RefreshPlexServerAccessRapport(plexAccount.Id, plexAccount.DisplayName);
+        var rapport = new RefreshPlexServerAccessRapport(plexAccount.Id, plexAccount.DisplayName)
+        {
+            ObservedServerIdentifiers = command.ObservedServerIdentifiers,
+        };
 
         // Add or update the PlexAccount and PlexServer relationships
         _log.Here().Information("Adding or updating the PlexAccount association with PlexServers now");
@@ -134,17 +140,19 @@ public class AddOrUpdatePlexAccountServersCommandHandler
 
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        _log.Here().Information("Checking if there are any PlexServers this PlexAccount has no access to anymore");
-
-        // The list of all past and current serverId's the plexAccount has access too
-        var removalList = await _dbContext
-            .PlexAccountServers.Where(x =>
-                x.PlexAccountId == plexAccountId && !accessiblePlexServers.Contains(x.PlexServerId)
-            )
-            .Include(x => x.PlexAccount)
-            .Include(x => x.PlexServer)
-            .AsTracking()
-            .ToListAsync(cancellationToken);
+        // Only remove an association when both Plex inventories confirm the server is absent.
+        var observed = command.ObservedServerIdentifiers;
+        var removalList = observed is null
+            ? []
+            : (
+                await _dbContext
+                    .PlexAccountServers.Where(x =>
+                        x.PlexAccountId == plexAccountId && !accessiblePlexServers.Contains(x.PlexServerId)
+                    )
+                    .Include(x => x.PlexAccount)
+                    .Include(x => x.PlexServer)
+                    .ToListAsync(cancellationToken)
+            ).FindAll(x => !observed.Contains(x.PlexServer!.MachineIdentifier));
 
         if (removalList.Any())
         {

@@ -74,7 +74,7 @@ public class RefreshPlexServerAccessCommandHandler
             return result.ToResult().LogIfFailed();
 
         var discovery = result.Value;
-        if (!discovery.Servers.Any())
+        if (discovery.Servers.Count == 0 && discovery.ObservedServerIdentifiers is { Count: 0 })
         {
             _log.Here().Warning("No Plex servers found for PlexAccount: {PlexAccountName}", plexAccountName);
             return await RemovePlexAccess(
@@ -84,27 +84,30 @@ public class RefreshPlexServerAccessCommandHandler
             );
         }
 
-        var serverList = discovery.Servers.Select(x => x.PlexServer).ToList();
-        var serverAccessTokens = discovery.Servers.Select(x => x.AccessToken).ToList();
-
-        // Add PlexServers and their PlexServerConnections
-        var updateResult = await _commandExecutor.Send(
-            new AddOrUpdatePlexServersCommand(serverList),
-            cancellationToken
-        );
-        if (updateResult.IsFailed)
-            return updateResult.ToResult().LogIfFailed();
+        if (discovery.Servers.Count > 0)
+        {
+            var serverList = discovery.Servers.Select(x => x.PlexServer).ToList();
+            var updateResult = await _commandExecutor.Send(
+                new AddOrUpdatePlexServersCommand(serverList),
+                cancellationToken
+            );
+            if (updateResult.IsCancelledOrFailed)
+                return updateResult.ToResult().LogIfFailed();
+        }
 
         // Add or update the PlexAccount and PlexServer relationships
         var plexServerAccountAccessRapport = await _commandExecutor.Send(
-            new AddOrUpdatePlexAccountServersCommand(plexAccountId, serverAccessTokens),
+            new AddOrUpdatePlexAccountServersCommand(
+                plexAccountId,
+                discovery.Servers.Select(x => x.AccessToken).ToList(),
+                discovery.ObservedServerIdentifiers
+            ),
             cancellationToken
         );
 
         if (plexServerAccountAccessRapport.IsCancelledOrFailed)
             return plexServerAccountAccessRapport.LogIfFailed();
 
-        plexServerAccountAccessRapport.Value.ObservedServerIdentifiers = discovery.ObservedServerIdentifiers;
         _log.Here()
             .Information(
                 "Successfully refreshed accessible Plex servers for account {PlexAccountDisplayName}",
