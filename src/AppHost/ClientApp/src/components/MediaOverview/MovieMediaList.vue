@@ -2,14 +2,6 @@
 	<q-list v-if="mediaRows.length > 0">
 		<q-item>
 			<QRow align="center">
-				<QCol cols="auto">
-					<q-checkbox
-						class="movie-media-list-root-checkbox"
-						:aria-label="`${t('general.commands.selection')} ${mediaItem.title}`"
-						data-cy="movie-media-list-root-checkbox"
-						:model-value="rootSelected"
-						@update:model-value="rootSetSelected($event)" />
-				</QCol>
 				<QCol class="q-ml-md">
 					<QSubHeader bold>
 						{{ mediaItem?.title ?? t('general.error.unknown') }}
@@ -28,6 +20,7 @@
 		</q-item>
 		<MediaQTable
 			:rows="mediaRows"
+			single-selection
 			:selection="selection"
 			:download-media-factory="toMoviePartDownloadMedia"
 			@selection="onSelection" />
@@ -46,6 +39,7 @@
 </template>
 
 <script setup lang="ts">
+import { groupBy, sumBy } from 'lodash-es';
 import { get, set } from '@vueuse/core';
 import type { DownloadMediaDTO, PlexMediaDTO, PlexMediaQualityDTO, PlexMediaSlimDTO } from '@dto';
 import { AudioQuality, PlexMediaType } from '@dto';
@@ -66,37 +60,39 @@ const selection = ref<ISelection>({
 	allSelected: false,
 });
 const mediaRows = computed((): PlexMediaSlimDTO[] => {
-	return props.mediaItem.mediaData.map((mediaData) => ({
-		id: mediaData.id,
-		title: mediaData.fileName,
-		searchTitle: mediaData.fileName,
-		sortIndex: mediaData.plexApiPartId,
-		year: props.mediaItem.year,
-		duration: mediaData.duration,
-		mediaSize: mediaData.size,
-		childCount: 0,
-		grandChildCount: 0,
-		addedAt: props.mediaItem.addedAt,
-		updatedAt: props.mediaItem.updatedAt,
-		plexLibraryId: props.mediaItem.plexLibraryId,
-		plexServerId: props.mediaItem.plexServerId,
-		type: PlexMediaType.Movie,
-		hasThumb: false,
-		plexApiRatingKey: props.mediaItem.plexApiRatingKey,
-		plexApiMetaDataKey: props.mediaItem.plexApiMetaDataKey,
-		comparisonId: props.mediaItem.comparisonId,
-		qualities: [{
-			dataId: mediaData.id,
-			mediaDataType: PlexMediaType.Movie,
-			mediaId: props.mediaItem.id,
-			videoQuality: mediaData.videoQuality,
-			audioQuality: AudioQuality.None,
-		} satisfies PlexMediaQualityDTO,
-		],
-	}));
+	return Object.values(groupBy(props.mediaItem.mediaData, 'plexApiMediaId')).map((parts) => {
+		const mediaData = parts[0]!;
+		const title = parts.map((part) => part.fileName).join(' + ');
+		return {
+			id: mediaData.id,
+			title,
+			searchTitle: title,
+			sortIndex: mediaData.plexApiPartId,
+			year: props.mediaItem.year,
+			duration: sumBy(parts, 'duration'),
+			mediaSize: sumBy(parts, 'size'),
+			childCount: 0,
+			grandChildCount: 0,
+			addedAt: props.mediaItem.addedAt,
+			updatedAt: props.mediaItem.updatedAt,
+			plexLibraryId: props.mediaItem.plexLibraryId,
+			plexServerId: props.mediaItem.plexServerId,
+			type: PlexMediaType.Movie,
+			hasThumb: false,
+			plexApiRatingKey: props.mediaItem.plexApiRatingKey,
+			plexApiMetaDataKey: props.mediaItem.plexApiMetaDataKey,
+			comparisonId: props.mediaItem.comparisonId,
+			qualities: [{
+				dataId: mediaData.id,
+				mediaDataType: PlexMediaType.Movie,
+				mediaId: props.mediaItem.id,
+				videoQuality: mediaData.videoQuality,
+				audioQuality: AudioQuality.None,
+			} satisfies PlexMediaQualityDTO],
+		};
+	});
 });
 const selectedCount = computed((): number => get(selection).keys.length);
-const rootSelected = computed((): boolean | null => get(selection).allSelected);
 
 watch(() => props.mediaItem.id, (indexKey) => {
 	set(selection, { indexKey, keys: [], allSelected: false });
@@ -108,22 +104,10 @@ watch(selectedCount, () => {
 });
 
 useMediaOverviewBarDownloadCommandBus().on(() => {
-	const selectedRows = get(mediaRows).filter((row) => get(selection).keys.includes(row.id));
-	const downloadMedia = selectedRows.flatMap((row) => toMoviePartDownloadMedia(row));
-	if (downloadMedia.length === 0) {
-		return;
-	}
-
-	sendMediaOverviewDownloadCommand(downloadMedia);
+	const selected = get(mediaRows).find((row) => row.id === get(selection).keys[0]);
+	if (selected) sendMediaOverviewDownloadCommand(toMoviePartDownloadMedia(selected));
 });
 
-function rootSetSelected(value: boolean) {
-	set(selection, {
-		indexKey: props.mediaItem.id,
-		keys: value ? get(mediaRows).map((x) => x.id) : [],
-		allSelected: value,
-	});
-}
 function onSelection(payload: ISelection) {
 	set(selection, {
 		indexKey: props.mediaItem.id,
@@ -138,10 +122,3 @@ function toMoviePartDownloadMedia(row: PlexMediaSlimDTO): DownloadMediaDTO[] {
 	}));
 }
 </script>
-
-<style lang="scss">
-.movie-media-list-root-checkbox {
-  min-width: 44px;
-  min-height: 44px;
-}
-</style>

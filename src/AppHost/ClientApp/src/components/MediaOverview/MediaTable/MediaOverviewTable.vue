@@ -83,7 +83,7 @@
 		<QTable
 			class="media-overview-table"
 			:selected="props.selected"
-			selection="multiple"
+			:selection="props.singleSelection ? 'single' : 'multiple'"
 			:row-key="props.rowKey"
 			:columns="props.columns"
 			:rows="props.rows ?? []"
@@ -209,6 +209,7 @@ const props = withDefaults(defineProps<{
 	rows?: QTableProps['rows'];
 	columns: TableColumns;
 	selected?: TableSelected;
+	singleSelection?: boolean;
 	rowKey?: QTableProps['rowKey'];
 	rowTitle?: (row: TableRow) => string;
 	itemCount?: number;
@@ -345,6 +346,10 @@ function updateItemSelection(row: TableRow, selected: boolean): void {
 	const rowKey = getRowKey(row);
 	if (!selected) {
 		emit('selection', props.selected.filter((item) => getRowKey(item) !== rowKey));
+		return;
+	}
+	if (props.singleSelection) {
+		emit('selection', [row]);
 		return;
 	}
 	const nextSelected = props.selected.some((item) => getRowKey(item) === rowKey)
