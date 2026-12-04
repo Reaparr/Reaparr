@@ -61,16 +61,10 @@ public static class HttpClientExtensions
         {
             return Result.Fail<T>((FluentResults.Error)ResultExtensions.TaskIsCancelled(nameof(ToResponse)).Errors[0]);
         }
-        catch (TaskCanceledException taskCanceledException)
+        catch (Exception exception) when (exception is TaskCanceledException or Polly.Timeout.TimeoutRejectedException)
         {
-            return Result.Fail<T>(new ExceptionalError(taskCanceledException)).Add408RequestTimeoutError().LogWarning();
-        }
-        catch (Polly.Timeout.TimeoutRejectedException timeoutRejectedException)
-        {
-            return Result
-                .Fail<T>(new ExceptionalError(timeoutRejectedException))
-                .Add408RequestTimeoutError()
-                .LogWarning();
+            // A timed-out request has no authoritative response and is not an unexpected exception.
+            return ResultExtensions.Create408RequestTimeoutError("Plex request timed out").LogWarning();
         }
         catch (HttpRequestException httpRequestException)
         {

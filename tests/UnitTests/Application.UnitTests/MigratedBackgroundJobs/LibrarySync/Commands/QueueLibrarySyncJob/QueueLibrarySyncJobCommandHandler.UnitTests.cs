@@ -1658,7 +1658,10 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
     [Arguments(false, false)]
     [Arguments(true, false)]
     [Arguments(false, true)]
-    public async Task ShouldUseCommittedQueueState_WhenAdmissionsOverlap(bool initiallyMissing, bool completesBeforeSecondAdmission)
+    public async Task ShouldUseCommittedQueueState_WhenAdmissionsOverlap(
+        bool initiallyMissing,
+        bool completesBeforeSecondAdmission
+    )
     {
         // Arrange
         await SetupDatabase(3044, config =>
@@ -1671,15 +1674,17 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         var originalCreatedAt = DateTime.UtcNow.AddHours(-6);
         if (!initiallyMissing)
         {
-            dbContext.LibrarySyncJobQueues.Add(new LibrarySyncJobQueue
-            {
-                PlexServerId = library.PlexServerId,
-                PlexLibraryId = library.Id,
-                Priority = 1,
-                Status = LibrarySyncJobStatus.Completed,
-                CreatedAt = originalCreatedAt,
-                CompletedAt = originalCreatedAt,
-            });
+            dbContext.LibrarySyncJobQueues.Add(
+                new LibrarySyncJobQueue
+                {
+                    PlexServerId = library.PlexServerId,
+                    PlexLibraryId = library.Id,
+                    Priority = 1,
+                    Status = LibrarySyncJobStatus.Completed,
+                    CreatedAt = originalCreatedAt,
+                    CompletedAt = originalCreatedAt,
+                }
+            );
             await dbContext.SaveChangesAsync(CancellationToken);
         }
         (await dbContext.LibrarySyncJobQueues.CountAsync(CancellationToken)).ShouldBe(initiallyMissing ? 0 : 1);
@@ -1725,8 +1730,10 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
             if (completesBeforeSecondAdmission)
             {
                 await dbContext.LibrarySyncJobQueues.ExecuteUpdateAsync(
-                    setters => setters.SetProperty(x => x.Status, LibrarySyncJobStatus.Completed)
-                        .SetProperty(x => x.CompletedAt, completedAt),
+                    setters =>
+                        setters
+                            .SetProperty(x => x.Status, LibrarySyncJobStatus.Completed)
+                            .SetProperty(x => x.CompletedAt, completedAt),
                     CancellationToken
                 );
                 await dbContext.PlexLibraries.ExecuteUpdateAsync(
@@ -1749,7 +1756,9 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
                 CancellationToken
             );
             queueItem.PlexServerId.ShouldBe(library.PlexServerId);
-            queueItem.Status.ShouldBe(completesBeforeSecondAdmission ? LibrarySyncJobStatus.Completed : LibrarySyncJobStatus.Queued);
+            queueItem.Status.ShouldBe(
+                completesBeforeSecondAdmission ? LibrarySyncJobStatus.Completed : LibrarySyncJobStatus.Queued
+            );
             queueItem.CreatedAt.ShouldBe(winningAdmission.CreatedAt);
             queueItem.CreatedAt.ShouldNotBe(originalCreatedAt);
             queueItem.CompletedAt.ShouldBe(completesBeforeSecondAdmission ? completedAt : null);
@@ -1771,15 +1780,22 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
                         ),
                     Times.Once()
                 );
-            Mock.Mock<ITelemetry>().Verify(
-                x => x.LibrarySyncQueued(
-                    It.IsAny<(int PlexLibraryId, int PlexServerId, DateTime CreatedAt, bool ForceMediaRefresh)>(),
-                    It.IsAny<PlexMediaType>(),
-                    It.IsAny<bool>(),
-                    It.IsAny<TelemetryTrigger>()
-                ),
-                Times.Once()
-            );
+            Mock.Mock<ITelemetry>()
+                .Verify(
+                    x =>
+                        x.LibrarySyncQueued(
+                            It.IsAny<(
+                                int PlexLibraryId,
+                                int PlexServerId,
+                                DateTime CreatedAt,
+                                bool ForceMediaRefresh
+                            )>(),
+                            It.IsAny<PlexMediaType>(),
+                            It.IsAny<bool>(),
+                            It.IsAny<TelemetryTrigger>()
+                        ),
+                    Times.Once()
+                );
         }
         finally
         {

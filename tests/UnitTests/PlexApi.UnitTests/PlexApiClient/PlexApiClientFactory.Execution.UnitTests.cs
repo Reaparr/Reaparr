@@ -5,6 +5,8 @@ using System.Text;
 using Reaparr.Application.Contracts;
 using Reaparr.Data.Contracts;
 using Reaparr.PlexApi.Contracts;
+using Serilog.Events;
+using Serilog.Sinks.TestCorrelator;
 
 namespace Reaparr.PlexApi.UnitTests;
 
@@ -21,19 +23,30 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
     public void CleanupHttpClientFixture() => _httpClientFixture.Dispose();
 
     [Test]
-    public async Task ShouldMapPollyTimeoutTo408AndPreserveException()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldReturnWarningOnly408_WhenPlexRequestTimesOut(bool pollyTimeout)
     {
         // Arrange
-        var exception = new Polly.Timeout.TimeoutRejectedException("attempt timeout");
+        Exception exception = pollyTimeout
+            ? new Polly.Timeout.TimeoutRejectedException("attempt timeout")
+            : new TaskCanceledException("transport timeout");
+        using var logContext = TestCorrelator.CreateContext();
 
         // Act
         var result = await Task.FromException<object>(exception).ToResponse(CancellationToken.None);
+        new FluentResultLogger().Log(string.Empty, null, result, Microsoft.Extensions.Logging.LogLevel.Error);
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(2);
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.Count.ShouldBe(1);
         result.Has408RequestTimeout().ShouldBeTrue();
-        result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeSameAs(exception);
+        result.HasError<ExceptionalError>().ShouldBeFalse();
+        TestCorrelator
+            .GetLogEventsFromCurrentContext()
+            .Select(x => x.Level)
+            .ShouldBe([LogEventLevel.Warning, LogEventLevel.Warning]);
     }
 
     [Test]
@@ -221,7 +234,7 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         var result = await client.General.GetIdentityAsync().ToResponse(CancellationToken);
 
         // Assert
-        result.Errors.Count.ShouldBe(2);
+        result.Errors.Count.ShouldBe(1);
         result.IsSuccess.ShouldBeFalse();
         result.Has408RequestTimeout().ShouldBeTrue();
         handler.Requests.Count.ShouldBe(3);
