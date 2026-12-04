@@ -98,10 +98,10 @@ listenMediaOverviewDownloadCommand((command) => {
 	}
 });
 
-function onAction(event: IMediaOverviewBarActions) {
-	if (event === 'back') {
-		router.go(-1);
-	}
+async function onAction(event: IMediaOverviewBarActions) {
+	if (event !== 'back') return;
+	if (router.options.history.state.back) router.back();
+	else await router.replace(`/movies/${get(libraryId)}`);
 }
 
 onMounted(() => {
