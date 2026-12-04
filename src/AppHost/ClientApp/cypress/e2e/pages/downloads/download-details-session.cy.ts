@@ -49,7 +49,7 @@ describe('Download details opening ownership', () => {
 		}
 	});
 
-	it('copies all persisted rows rather than the opening page and leaves the clipboard alone on a failed export', () => {
+	it('copies all persisted rows after switching tabs and leaves the clipboard alone on a failed export', () => {
 		const rows = Array.from({ length: 57 }, (_, i) => log(i + 1, `Persisted entry ${i + 1}`));
 		let attempts = 0;
 		cy.then(() => {
@@ -60,6 +60,14 @@ describe('Download details opening ownership', () => {
 				} else {
 					req.alias = 'fullExport';
 					attempts++;
+					if (attempts === 3) {
+						const { promise, resolve } = Promise.withResolvers<undefined>();
+						pending.set('export', () => {
+							pending.delete('export');
+							resolve(undefined);
+						});
+						return promise.then(() => req.reply({ body: generateResultDTO(rows), ...headers }));
+					}
 					req.reply({ body: attempts === 1 ? generateFailedResultDTO() : generateResultDTO(rows), ...headers });
 				}
 			});
@@ -80,6 +88,12 @@ describe('Download details opening ownership', () => {
 		cy.get('@clipboard').should('have.been.calledOnce');
 		cy.contains('Logs copied to clipboard').should('not.exist');
 		cy.findByRole('button', { name: 'Copy all logs' }).click();
+		cy.wrap(null).should(() => expect(pending.has('export')).to.equal(true));
+		visible('download-details-dialog-tab-1').click();
+		visible('download-details-dialog-tab-content-1').should('be.visible');
+		cy.getCy('download-details-dialog-tab-content-2').should('not.exist');
+		cy.then(() => pending.get('export')!());
+		cy.contains('Logs copied to clipboard').should('be.visible');
 		cy.get('@clipboard').should('have.been.calledTwice').its('lastCall.args.0').should((text) => {
 			expect(String(text).split('\n').map((line) => line.slice(line.indexOf('Persisted entry')))).to.deep.equal(rows.map((row) => row.message));
 		});
@@ -100,9 +114,15 @@ describe('Download details opening ownership', () => {
 						req.reply({ body: generateResultDTO([]), ...headers });
 						return;
 					}
-					req.alias = index === 0 ? 'snapshot' : 'poll';
+					const key = index === 0 ? 'snapshot' : 'poll';
+					req.alias = key;
 					const ids = index === 0 ? [101, 102] : [102, 103];
-					req.reply({ delay: index === 0 ? 5000 : firstResponse === 'snapshot' ? 7000 : 0, body: generateResultDTO(ids.map((id) => log(id, `row ${id}`))), ...headers, headers: { ...headers.headers, 'cache-control': 'no-store' } });
+					const { promise, resolve } = Promise.withResolvers<undefined>();
+					pending.set(key, () => {
+						pending.delete(key);
+						resolve(undefined);
+					});
+					return promise.then(() => req.reply({ body: generateResultDTO(ids.map((id) => log(id, `row ${id}`))), ...headers, headers: { ...headers.headers, 'cache-control': 'no-store' } }));
 				});
 				visible(`column-actions-details-${first.id}`).click();
 			});
@@ -110,11 +130,14 @@ describe('Download details opening ownership', () => {
 			visible('download-details-dialog-tab-content-2').findByRole('button', { name: 'Copy all logs' }).should('be.visible');
 			cy.wrap(null).should(() => expect(reads).to.equal(1));
 			cy.tick(1000);
-			cy.wrap(null).should(() => expect(reads).to.equal(2));
+			cy.wrap(null).should(() => expect([...pending.keys()]).to.deep.equal(['snapshot', 'poll']));
+			cy.then(() => pending.get(firstResponse)!());
 			cy.wait(`@${firstResponse}`);
 			cy.contains(firstResponse === 'snapshot' ? 'row 101' : 'row 103').should('be.visible');
 			cy.contains(firstResponse === 'snapshot' ? 'row 103' : 'row 101').should('not.exist');
-			cy.wait(firstResponse === 'snapshot' ? '@poll' : '@snapshot');
+			const lastResponse = firstResponse === 'snapshot' ? 'poll' : 'snapshot';
+			cy.then(() => pending.get(lastResponse)!());
+			cy.wait(`@${lastResponse}`);
 			cy.get('.logs-panel .log-row').should('have.length', 3);
 			for (const id of [101, 102, 103]) cy.get(`[id="download-log-entry-${id}"]`).should('have.length', 1);
 			cy.tick(1000);
