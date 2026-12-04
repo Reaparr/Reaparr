@@ -16,7 +16,6 @@ import { ContentType } from "./http-client";
 import type {
   BaseResultDTO,
   PlexMediaType,
-  SendTelemetryDiagnosticRequest,
 } from "./data-contracts";
 
 import { apiCheckPipe, axiosObservable } from "@api/base";
@@ -39,26 +38,6 @@ export class Debug {
       ...params,
     }).pipe(apiCheckPipe<import("./data-contracts").LiveLogEventDTO[]>);
 
-  /**
-   * No description
-   * * @tags Debug
-   * @name SendTelemetryDiagnosticEndpoint
-   * @request POST:/api/Debug/telemetry/diagnostic
-   * @secure
-   */
-  sendTelemetryDiagnosticEndpoint = (
-    data: SendTelemetryDiagnosticRequest,
-    params: RequestParams = {},
-  ) =>
-    axiosObservable<BaseResultDTO>({
-      url: `/api/Debug/telemetry/diagnostic`,
-      method: "POST",
-      data: data,
-      secure: true,
-      type: ContentType.Json,
-      responseType: "json",
-      ...params,
-    }).pipe(apiCheckPipe<BaseResultDTO>);
 
   /**
    * No description
@@ -89,8 +68,6 @@ export class DebugPaths {
   static getAllLogsEndpoint = () =>
     queryString.stringifyUrl({ url: `/api/Debug/logs` });
 
-  static sendTelemetryDiagnosticEndpoint = () =>
-    queryString.stringifyUrl({ url: `/api/Debug/telemetry/diagnostic` });
 
   static getAllUniqueMediaTitlesEndpoint = (query: {
     /** @format int32 */

@@ -101,7 +101,6 @@ export interface ITelemetry {
 	navigationDrawerToggled(open: boolean): void;
 	githubOpened(): void;
 	externalLinkOpened(href?: string): void;
-	diagnosticsRequested(): void;
 	mediaInspected(media: MediaIdentity): void;
 	mediaComparisonRetryRequested(media: MediaIdentity): void;
 	mediaComparisonSelectionChanged(media: MediaIdentity, count: number, selected?: boolean): void;

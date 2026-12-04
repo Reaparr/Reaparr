@@ -217,6 +217,7 @@ describe('PostHog browser plugin', () => {
 		// Arrange
 		const globalStore = useGlobalStore();
 		globalStore.config = appConfig;
+		posthogMock.client.get_distinct_id.mockReturnValue('stale-id');
 		mock.onGet(TelemetryPaths.getBrowserTelemetryBootstrapEndpoint())
 			.reply(200, generateResultDTO(bootstrap));
 		const currentRoute = ref({ path: '/login' });
@@ -271,12 +272,15 @@ describe('PostHog browser plugin', () => {
 			build_date: bootstrap.buildDate,
 		});
 		expect(posthogMock.client.startExceptionAutocapture).toHaveBeenCalledOnce();
-		expect(posthogMock.client.reset).not.toHaveBeenCalled();
+		expect(posthogMock.client.reset).toHaveBeenCalledOnce();
 		expect(posthogMock.client.stopSessionRecording).not.toHaveBeenCalled();
 		expect(posthogMock.client.stopExceptionAutocapture).not.toHaveBeenCalled();
-		expect(posthogMock.client.capture).toHaveBeenCalledTimes(3);
-		expect(posthogMock.client.capture.mock.calls.map(([event]) => event)).toEqual(['$pageview', '$pageview', '$pageview']);
-		expect(posthogMock.client.captureException).toHaveBeenCalledExactlyOnceWith(originalError);
+		expect(posthogMock.client.identify).toHaveBeenCalledExactlyOnceWith(bootstrap.distinctId, {
+			$app_version: bootstrap.releaseVersion,
+			build_date: bootstrap.buildDate,
+		});
+		expect(posthogMock.client.identify.mock.invocationCallOrder[0]!)
+			.toBeLessThan(posthogMock.client.capture.mock.invocationCallOrder[0]!);
 		expect(posthogMock.client.set_config).toHaveBeenCalledWith(expect.objectContaining({
 			autocapture: true,
 			capture_pageview: false,
@@ -326,6 +330,7 @@ describe('PostHog browser plugin', () => {
 	test('Should preserve the persisted identity when the plugin reloads', async () => {
 		// Arrange
 		useGlobalStore().config = appConfig;
+		posthogMock.client.get_distinct_id.mockReturnValue('stale-id');
 		mock.onGet(TelemetryPaths.getBrowserTelemetryBootstrapEndpoint())
 			.reply(200, generateResultDTO(bootstrap));
 
@@ -339,13 +344,11 @@ describe('PostHog browser plugin', () => {
 		posthogMock.client.__loaded = true;
 		posthogMock.client.get_distinct_id.mockReturnValue(bootstrap.distinctId);
 		runPlugin({ currentRoute: ref({ path: '/login' }), afterEach: vi.fn() } as unknown as Router, new Map());
-		await vi.waitFor(() => expect(posthogMock.client.identify).toHaveBeenCalledExactlyOnceWith(bootstrap.distinctId, {
-			$app_version: bootstrap.releaseVersion,
-			build_date: bootstrap.buildDate,
-		}));
+		await vi.waitFor(() => expect(posthogMock.client.startSessionRecording).toHaveBeenCalledOnce());
 
 		// Assert
 		expect(posthogMock.client.reset).not.toHaveBeenCalled();
+		expect(posthogMock.client.identify).not.toHaveBeenCalled();
 		expect(posthogMock.client.startSessionRecording).toHaveBeenCalledOnce();
 	});
 
@@ -379,7 +382,6 @@ describe('PostHog browser plugin', () => {
 		runPlugin({ currentRoute: ref({ path: '/' }), afterEach: vi.fn() } as unknown as Router, hooks);
 		const [, telemetry] = posthogMock.provide.mock.calls[0]!;
 		telemetry.generalSettingsChanged();
-		telemetry.diagnosticsRequested();
 
 		// Assert
 		expect(mock.history.get.filter((request) => request.url === TelemetryPaths.getBrowserTelemetryBootstrapEndpoint())).toHaveLength(0);

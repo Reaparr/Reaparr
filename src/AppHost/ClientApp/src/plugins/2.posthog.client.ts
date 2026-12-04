@@ -269,7 +269,8 @@ export default defineNuxtPlugin({
 		});
 
 		function enableCapture(bootstrap: BrowserTelemetryBootstrapDTO): void {
-			if (client.get_distinct_id() !== bootstrap.distinctId) client.reset();
+			const identityChanged = client.get_distinct_id() !== bootstrap.distinctId;
+			if (identityChanged) client.reset();
 			client.unregister('environment');
 			client.unregister('release');
 			client.unregister('release_version');
@@ -285,10 +286,12 @@ export default defineNuxtPlugin({
 				$geoip_disable: false,
 			});
 			client.opt_in_capturing({ captureEventName: false });
-			client.identify(bootstrap.distinctId, {
-				$app_version: bootstrap.releaseVersion,
-				build_date: bootstrap.buildDate,
-			});
+			if (identityChanged) {
+				client.identify(bootstrap.distinctId, {
+					$app_version: bootstrap.releaseVersion,
+					build_date: bootstrap.buildDate,
+				});
+			}
 			client.set_config(collectorConfig);
 			const backendHostname = getBackendHostname(globalStore.config.baseUrl);
 			client.set_config({ tracing_headers: backendHostname ? [backendHostname] : [] });

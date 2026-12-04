@@ -2436,9 +2436,6 @@ export interface ResultDTOOfWebhookIntegrationDTO {
   value?: null | WebhookIntegrationDTO;
 }
 
-export interface SendTelemetryDiagnosticRequest {
-  origin: null | TelemetryDiagnosticOrigin;
-}
 
 export interface ServerConnectionCheckStatusProgressDTO {
   completed: boolean;
@@ -2572,10 +2569,6 @@ export interface SyncPlexServerMediaEndpointRequest {
   forceMediaRefresh: boolean;
 }
 
-export enum TelemetryDiagnosticOrigin {
-  Backend = "Backend",
-  Frontend = "Frontend",
-}
 
 export enum TestConnectionStatus {
   Unknown = "Unknown",
