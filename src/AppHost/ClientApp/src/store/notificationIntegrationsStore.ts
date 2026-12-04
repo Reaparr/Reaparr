@@ -1,14 +1,13 @@
 import { acceptHMRUpdate, defineStore } from 'pinia';
 import { reactive, toRefs } from 'vue';
-import { catchError, defer, finalize, of, tap } from 'rxjs';
+import { catchError, defer, finalize, of, tap, type Observable } from 'rxjs';
 import { cloneDeep } from 'lodash-es';
-import { integrationsApi, appriseApi, webhooksApi } from '@api/notificationIntegrations';
-import type { SaveAppriseIntegrationRequest, SaveWebhookIntegrationRequest } from '@api/notificationIntegrations';
-import { NotificationTransport, type CheckAppriseConnectionRequest, type CheckWebhookConnectionRequest, type NotificationEventDefinition } from '@dto';
-import { StoreNames } from '@interfaces';
+import { integrationApi } from '@api';
+import { IntegrationType, type AppriseIntegrationDTO, type WebhookIntegrationDTO, type CheckAppriseConnectionRequest, type CheckWebhookConnectionRequest, type CreateAppriseIntegrationRequest, type CreateWebhookIntegrationRequest, type NotificationEventOption } from '@dto';
+import { StoreNames, type ResultDTO } from '@interfaces';
 
 interface INotificationIntegrationsState {
-	events: NotificationEventDefinition[] | null;
+	events: NotificationEventOption[] | null;
 	error: string;
 	loadingEvents: boolean;
 }
@@ -23,7 +22,7 @@ export const useNotificationIntegrationsStore = defineStore(StoreNames.Notificat
 				if (state.loadingEvents) return of();
 				state.loadingEvents = true;
 				state.error = '';
-				return integrationsApi.getEvents().pipe(
+				return integrationApi.getNotificationEventsEndpoint().pipe(
 					tap((result) => {
 						if (result.isSuccess && result.value) state.events = result.value;
 						else state.error = result.errors?.map((error) => error.message).join(', ') || 'Unable to load notification events.';
@@ -36,27 +35,23 @@ export const useNotificationIntegrationsStore = defineStore(StoreNames.Notificat
 				);
 			});
 		},
-		getIntegration(transport: NotificationTransport, id: string) {
-			return transport === NotificationTransport.Apprise ? integrationsApi.getApprise(id) : integrationsApi.getWebhook(id);
+		getIntegration(transport: IntegrationType.Apprise | IntegrationType.Webhook, id: string): Observable<ResultDTO<AppriseIntegrationDTO | WebhookIntegrationDTO>> {
+			return transport === IntegrationType.Apprise ? integrationApi.getAppriseIntegrationEndpoint(id) : integrationApi.getWebhookIntegrationEndpoint(id);
 		},
-		saveIntegration(transport: NotificationTransport, id: string | undefined, data: SaveAppriseIntegrationRequest | SaveWebhookIntegrationRequest) {
-			const client = clientFor(transport);
-			return id ? client.update(id, data) : client.create(data);
+		saveIntegration(id: string | undefined, data: CreateAppriseIntegrationRequest | CreateWebhookIntegrationRequest): Observable<ResultDTO<AppriseIntegrationDTO | WebhookIntegrationDTO>> {
+			if ('configId' in data) return id ? integrationApi.updateAppriseIntegrationEndpoint(id, data) : integrationApi.createAppriseIntegrationEndpoint(data);
+			return id ? integrationApi.updateWebhookIntegrationEndpoint(id, data) : integrationApi.createWebhookIntegrationEndpoint(data);
 		},
-		checkConnection(transport: NotificationTransport, data: CheckAppriseConnectionRequest | CheckWebhookConnectionRequest) {
-			return clientFor(transport).checkConnection(data);
+		checkConnection(data: CheckAppriseConnectionRequest | CheckWebhookConnectionRequest) {
+			return 'configId' in data ? integrationApi.checkAppriseConnectionEndpoint(data) : integrationApi.checkWebhookConnectionEndpoint(data);
 		},
-		deleteIntegration(transport: NotificationTransport, id: string) {
-			return clientFor(transport).remove(id);
+		deleteIntegration(transport: IntegrationType.Apprise | IntegrationType.Webhook, id: string) {
+			return transport === IntegrationType.Apprise ? integrationApi.deleteAppriseIntegrationEndpoint(id) : integrationApi.deleteWebhookIntegrationEndpoint(id);
 		},
 		$reset() {
 			Object.assign(state, cloneDeep(defaultState));
 		},
 	};
-
-	function clientFor(transport: NotificationTransport) {
-		return transport === NotificationTransport.Apprise ? appriseApi : webhooksApi;
-	}
 
 	return { ...toRefs(state), ...actions };
 });

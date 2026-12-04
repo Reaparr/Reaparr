@@ -3,7 +3,9 @@ namespace Reaparr.Application.UnitTests;
 public class RefreshLibraryAccessCompositionUnitTests : BaseUnitTest<RefreshLibraryAccessHandler>
 {
     [Test]
-    public async Task ShouldPersistSuccessfulRefreshAndRetainOfflineServerLibraries_WhenOneServerTimesOut()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldPersistSuccessfulRefreshAndRetainFailedServerLinks_WhenSectionsCannotBeRead(bool timeout)
     {
         // Arrange
         await SetupDatabase(5002, config =>
@@ -71,7 +73,9 @@ public class RefreshLibraryAccessCompositionUnitTests : BaseUnitTest<RefreshLibr
                 )
             )
             .ReturnsAsync(
-                ResultExtensions.Create504GatewayTimeoutResult("Offline fixture").ToResult<List<PlexLibrary>>()
+                timeout
+                    ? ResultExtensions.Create504GatewayTimeoutResult("Offline fixture").ToResult<List<PlexLibrary>>()
+                    : Result.Fail<List<PlexLibrary>>("Library sections unavailable")
             )
             .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
@@ -103,7 +107,8 @@ public class RefreshLibraryAccessCompositionUnitTests : BaseUnitTest<RefreshLibr
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
-        result.Value.OfflineServers.ShouldBe([servers[1].Id]);
+        result.Value.OfflineServers.ShouldBe(timeout ? [servers[1].Id] : Array.Empty<int>());
+        result.Value.FailedServers.ShouldBe(timeout ? Array.Empty<int>() : [servers[1].Id]);
         var report = result.Value.Reports.Single();
         report.PlexServerId.ShouldBe(servers[0].Id);
         report.PlexServerName.ShouldBe(servers[0].Name);

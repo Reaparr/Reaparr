@@ -91,10 +91,18 @@ public class RefreshLibraryAccessHandler
         var successfulServerLibraries = libraryResults
             .Where(x => x.Result.IsSuccess)
             .ToDictionary(x => x.ServerId, x => x.Result.Value);
-        var failedServers = libraryResults
-            .Where(x => x.Result.Has504GatewayTimeoutError())
-            .Select(x => x.ServerId)
-            .ToList();
+        List<int> offlineServers = [];
+        List<int> failedServers = [];
+        foreach (var (serverId, result) in libraryResults)
+        {
+            if (!result.IsFailed)
+                continue;
+
+            if (result.Has504GatewayTimeoutError())
+                offlineServers.Add(serverId);
+            else
+                failedServers.Add(serverId);
+        }
 
         var updateResult = await _commandExecutor.Send(
             new AddOrUpdatePlexLibrariesCommand
@@ -108,7 +116,12 @@ public class RefreshLibraryAccessHandler
         return updateResult.IsFailed
             ? updateResult.ToResult<PlexLibraryAccessRefreshResponse>().LogIfFailed()
             : Result.Ok(
-                new PlexLibraryAccessRefreshResponse { Reports = updateResult.Value, OfflineServers = failedServers }
+                new PlexLibraryAccessRefreshResponse
+                {
+                    Reports = updateResult.Value,
+                    OfflineServers = offlineServers,
+                    FailedServers = failedServers,
+                }
             );
     }
 

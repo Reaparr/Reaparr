@@ -54,6 +54,7 @@ public class RefreshLibraryAccessAggregationUnitTests : BaseUnitTest<RefreshLibr
         result.IsSuccess.ShouldBeTrue();
         result.Errors.ShouldBeEmpty();
         result.Value.OfflineServers.ShouldBe([servers[0].Id]);
+        result.Value.FailedServers.ShouldBe([servers[3].Id]);
         Mock.Mock<ICommandExecutor>().Verify();
     }
 

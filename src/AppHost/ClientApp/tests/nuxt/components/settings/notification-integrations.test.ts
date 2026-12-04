@@ -15,12 +15,16 @@ const { appriseApi, webhooksApi, integrationsApi } = vi.hoisted(() => {
 	const client = () => ({ create: vi.fn(), update: vi.fn(), remove: vi.fn(), checkConnection: vi.fn() });
 	return { appriseApi: client(), webhooksApi: client(), integrationsApi: { getEvents: vi.fn(), getWebhook: vi.fn(), getApprise: vi.fn() } };
 });
-vi.mock('@api/notificationIntegrations', () => ({ appriseApi, webhooksApi, integrationsApi }));
 
 const { getIntegrationsEndpoint } = vi.hoisted(() => ({ getIntegrationsEndpoint: vi.fn() }));
 vi.mock('@api', async (importOriginal) => {
 	const actual = await importOriginal<typeof Api>();
-	return { ...actual, integrationApi: { ...actual.integrationApi, getIntegrationsEndpoint } };
+	return { ...actual, integrationApi: {
+		...actual.integrationApi, getIntegrationsEndpoint,
+		getNotificationEventsEndpoint: integrationsApi.getEvents, getWebhookIntegrationEndpoint: integrationsApi.getWebhook, getAppriseIntegrationEndpoint: integrationsApi.getApprise,
+		createAppriseIntegrationEndpoint: appriseApi.create, updateAppriseIntegrationEndpoint: appriseApi.update, checkAppriseConnectionEndpoint: appriseApi.checkConnection,
+		createWebhookIntegrationEndpoint: webhooksApi.create, updateWebhookIntegrationEndpoint: webhooksApi.update, checkWebhookConnectionEndpoint: webhooksApi.checkConnection,
+	} };
 });
 
 const event = { eventType: 'download.completed', category: 'Downloads', title: 'Download completed' };

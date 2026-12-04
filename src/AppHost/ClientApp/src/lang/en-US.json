@@ -666,7 +666,8 @@
 				"updated": "Access has been updated!",
 				"unknown": "Access state is unknown because the Plex server could not be reached"
 			},
-			"offline-server-message": "Could not retrieve the library access list from this server because it is offline, try again when the server is back online."
+			"offline-server-message": "Could not retrieve the library access list from this server because it is offline, try again when the server is back online.",
+			"library-refresh-failed": "The library access list could not be retrieved from this server. Some library access results may be missing."
 		},
 		"library-access-timeline": {
 			"filters": {

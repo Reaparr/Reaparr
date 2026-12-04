@@ -661,7 +661,8 @@
                 "updated": "L'accès a été mis à jour !",
                 "unknown": "L'état d'accès est inconnu car le serveur Plex n'a pas pu être atteint"
             },
-            "offline-server-message": "Impossible de récupérer la liste d'accès à la bibliothèque à partir de ce serveur car il est hors ligne, réessayez lorsque le serveur sera de nouveau en ligne."
+            "offline-server-message": "Impossible de récupérer la liste d'accès à la bibliothèque à partir de ce serveur car il est hors ligne, réessayez lorsque le serveur sera de nouveau en ligne.",
+            "library-refresh-failed": "La liste d'accès à la bibliothèque n'a pas pu être récupérée depuis ce serveur. Certains résultats peuvent manquer."
         },
         "library-access-timeline": {
             "filters": {
