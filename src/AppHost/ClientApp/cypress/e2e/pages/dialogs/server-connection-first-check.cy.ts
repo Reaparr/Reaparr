@@ -9,6 +9,7 @@ describe('First manual server connection check', () => {
 			const server = plexServers[0]!;
 			const delayed = Promise.withResolvers<undefined>();
 			const started = Promise.withResolvers<undefined>();
+			const processed = Promise.withResolvers<undefined>();
 			cy.intercept('POST', PlexServerConnectionPaths.validatePlexServerConnectionEndpoint(), (req) => {
 				const a = req.body.url === 'http://a.example';
 				req.alias = a ? 'testDraftA' : 'testDraftB';
@@ -22,6 +23,19 @@ describe('First manual server connection check', () => {
 				req.reply({ statusCode: 201, body: generateResultDTO({ ...plexServerConnections[0], ...req.body, id: 987, isCustom: true }), ...headers });
 			}).as('createDraft');
 			cy.visitEmptyPage();
+			cy.window().then((win) => {
+				const xhr = win.XMLHttpRequest.prototype;
+				const send = xhr.send;
+				cy.stub(xhr, 'send').callsFake(function (this: XMLHttpRequest, body?: Parameters<XMLHttpRequest['send']>[0]) {
+					if (body === JSON.stringify({ url: 'http://a.example' })) {
+						this.addEventListener('loadend', () => {
+							// Let Axios, RxJS, and Vue finish processing the response before inspecting the DOM.
+							win.setTimeout(() => processed.resolve(undefined), 0);
+						}, { once: true });
+					}
+					send.call(this, body);
+				});
+			});
 			cy.getCy(`server-drawer-item-${server.id}`).filter(':visible').first().closest('.q-item').find('[data-cy^="server-dialog-"]').click();
 			cy.getCy('server-dialog-tab-2').click();
 			cy.contains('button', 'Add connection').click();
@@ -33,6 +47,7 @@ describe('First manual server connection check', () => {
 			cy.getCy('draft-connection-identity').should('have.value', 'identity-b');
 			cy.then(() => delayed.resolve(undefined));
 			cy.wait('@testDraftA').its('response.body.value.machineIdentifier').should('eq', 'identity-a');
+			cy.then(() => processed.promise);
 			cy.getCy('draft-connection-identity').should('have.value', 'identity-b');
 			cy.getCy('draft-connection-url').clear().type('http://c.example');
 			cy.getCy('draft-connection-identity').should('not.exist');

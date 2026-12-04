@@ -198,6 +198,7 @@ const logsLoading = ref(false);
 const highestSeenId = ref<number | undefined>(undefined);
 const freshLogIds = ref<number[]>([]);
 let readGeneration = 0;
+let exportGeneration = 0;
 let panelActive = true;
 
 const { t } = useI18n();
@@ -206,6 +207,10 @@ const dialogStore = useDialogStore();
 const telemetry = useTelemetry();
 const copying = ref(false);
 const logRefreshTimer = useIntervalFn(() => refreshLogs(), 1000, { immediate: false });
+
+watch(() => props.downloadTaskId, () => {
+	exportGeneration++;
+}, { flush: 'sync' });
 
 function resumeVisiblePolling() {
 	if (panelActive) logRefreshTimer.resume();
@@ -295,8 +300,8 @@ async function copyLogs() {
 	const task = props.downloadTask;
 	const taskId = props.downloadTaskId;
 	if (!taskId || !task || get(copying)) return;
-	const generation = readGeneration;
-	const isCurrent = () => generation === readGeneration && taskId === props.downloadTaskId;
+	const generation = exportGeneration;
+	const isCurrent = () => generation === exportGeneration && taskId === props.downloadTaskId;
 	set(copying, true);
 	try {
 		const result = await firstValueFrom(downloadApi.getDownloadTaskLogsByDownloadTaskIdEndpoint(taskId, {
@@ -354,6 +359,7 @@ function deleteLogs() {
 				}
 
 				readGeneration++;
+				exportGeneration++;
 				seenLogIds.clear();
 				set(logs, []);
 				set(highestSeenId, undefined);
@@ -434,6 +440,7 @@ onActivated(() => {
 onUnmounted(() => {
 	panelActive = false;
 	readGeneration++;
+	exportGeneration++;
 	logRefreshTimer.pause();
 	set(logs, []);
 	set(freshLogIds, []);

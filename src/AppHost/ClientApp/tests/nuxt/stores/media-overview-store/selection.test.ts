@@ -204,24 +204,26 @@ describe('MediaOverviewStore - Selection', () => {
 	test('setSelectionRange should not commit when its page request is cancelled', async () => {
 		// Arrange
 		const store = useMediaOverviewStore();
-		await loadMovies(store, 10, 200);
+		const firstPage = await loadMovies(store, 100, 200);
+		const secondPage = { ...firstPage, page: 2, mediaList: firstPage.mediaList.map((item) => ({ ...item, id: -item.id, sortIndex: item.sortIndex + 100 })) };
 		const originalKeys = [store.getMediaItems[0]!.id];
 		store.setSelection({ indexKey: store.selection.indexKey, keys: originalKeys, allSelected: false });
 		const { promise, resolve } = Promise.withResolvers<[number, unknown]>();
-		mock.onGet(new RegExp('/api/PlexMedia')).reply(() => promise);
+		const started = Promise.withResolvers<number>();
+		mock.onGet(new RegExp('/api/PlexMedia')).reply((request) => {
+			started.resolve(Number(request.params.page));
+			return promise;
+		});
 
 		// Act
 		const result = subscribeSpyTo(store.setSelectionRange(101, 102));
-		await Promise.resolve();
+		const requestedPage = await started.promise;
 		store.cancelPendingRequests();
-		await Promise.resolve();
-		resolve([200, generateResultDTO(generatePlexMediaStatisticsDTO(generatePlexMediaSlims({
-			config: { movieCount: 100 },
-			partialData: { plexServerId: 1, plexLibraryId: 0, type: PlexMediaType.Movie },
-		})))]);
+		resolve([200, generateResultDTO(secondPage)]);
 		await result.onComplete();
 
 		// Assert
+		expect(requestedPage).toBe(2);
 		expect(result.getFirstValue()).toBe(false);
 		expect(store.selection.keys).toEqual(originalKeys);
 	});
