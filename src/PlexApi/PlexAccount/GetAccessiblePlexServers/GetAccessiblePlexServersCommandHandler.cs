@@ -152,9 +152,10 @@ public class GetAccessiblePlexServersCommandHandler
         var deviceList1 = result[0].Value.PlexDevices?.FindAll(x => x.Provides.Contains("server")) ?? [];
         var deviceList2 = result[1].Value.PlexDevices?.FindAll(x => x.Provides.Contains("server")) ?? [];
         // A server listed by either resource view is not confirmed absent, even without an access token.
-        IReadOnlySet<string>? observed = result[0].Value.PlexDevices is null || result[1].Value.PlexDevices is null
-            ? null
-            : deviceList1.Concat(deviceList2).Select(device => device.ClientIdentifier).ToHashSet();
+        IReadOnlySet<string>? observed =
+            result[0].Value.PlexDevices is null || result[1].Value.PlexDevices is null
+                ? null
+                : deviceList1.Concat(deviceList2).Select(device => device.ClientIdentifier).ToHashSet();
 
         var uniqueConnections = new HashSet<string>();
 

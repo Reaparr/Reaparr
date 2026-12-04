@@ -39,13 +39,21 @@ public class GetMovieDownloadPreviewCommandHandler
         var previews = new List<DownloadPreview>();
         foreach (var selection in downloadMedias.MergeAndGroupList())
         {
-            var movies = await _dbContext.PlexMovies
-                .Where(x => selection.MediaIds.Contains(x.Id) && x.PlexLibraryId == selection.PlexLibraryId && x.PlexServerId == selection.PlexServerId)
+            var movies = await _dbContext
+                .PlexMovies.Where(x =>
+                    selection.MediaIds.Contains(x.Id)
+                    && x.PlexLibraryId == selection.PlexLibraryId
+                    && x.PlexServerId == selection.PlexServerId
+                )
                 .Include(x => x.MediaDataList)
                 .ToListAsync(cancellationToken);
             var requested = selection.Qualities.ToLookup(x => x.MediaId);
             foreach (var movie in movies)
-                previews.Add(movie.ToMovieDownloadPreview(MovieDownloadParts.Select(movie, requested[movie.Id].FirstOrDefault()?.DataId)));
+                previews.Add(
+                    movie.ToMovieDownloadPreview(
+                        MovieDownloadParts.Select(movie, requested[movie.Id].FirstOrDefault()?.DataId)
+                    )
+                );
         }
         return Result.Ok(previews.OrderByNatural(x => x.Title));
     }
