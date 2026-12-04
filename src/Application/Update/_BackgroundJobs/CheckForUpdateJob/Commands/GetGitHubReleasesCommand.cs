@@ -49,60 +49,67 @@ public class GetGitHubReleasesCommandHandler
         if (_cache.TryGetValue(_cooldownKey, out _))
             return RateLimited();
 
-        return await Result.Try(async Task<Result<IReadOnlyList<ReleaseNote>>> () =>
-        {
-            using var client = _httpClientFactory.CreateGitHubHttpClient();
-
-            var currentVersionString = _appBuildInfo.InformationalVersion;
-            if (!TryParseSemVersion(currentVersionString, out var currentVersion))
+        return await Result.Try(
+            async Task<Result<IReadOnlyList<ReleaseNote>>> () =>
             {
-                _log.Here()
-                    .Warning(
-                        "Failed to parse current informational version {CurrentVersion}; falling back to 0.0.0 for release filtering",
-                        currentVersionString
-                    );
-                currentVersion = new SemVersion(0);
-            }
+                using var client = _httpClientFactory.CreateGitHubHttpClient();
 
-            var isDevBuild = _appBuildInfo.IsDevRelease;
-            const int pageSize = 100;
-            var filteredReleases = new List<GitHubReleaseDTO>();
-            for (var page = 1; ; page++)
-            {
-                using var response = await client.GetAsync(
-                    $"repos/Reaparr/Reaparr/releases?per_page={pageSize}&page={page}",
-                    cancellationToken
-                );
-                if (TryGetRateLimitDeadline(response) is { } deadline)
+                var currentVersionString = _appBuildInfo.InformationalVersion;
+                if (!TryParseSemVersion(currentVersionString, out var currentVersion))
                 {
-                    _cache.Set(_cooldownKey, true, deadline);
-                    return RateLimited();
+                    _log.Here()
+                        .Warning(
+                            "Failed to parse current informational version {CurrentVersion}; falling back to 0.0.0 for release filtering",
+                            currentVersionString
+                        );
+                    currentVersion = new SemVersion(0);
                 }
 
-                response.EnsureSuccessStatusCode();
-                var releases = await response.Content.ReadFromJsonAsync<IReadOnlyList<GitHubReleaseDTO>>(cancellationToken);
-                if (releases is null or { Count: 0 })
-                    break;
+                var isDevBuild = _appBuildInfo.IsDevRelease;
+                const int pageSize = 100;
+                var filteredReleases = new List<GitHubReleaseDTO>();
+                for (var page = 1; ; page++)
+                {
+                    using var response = await client.GetAsync(
+                        $"repos/Reaparr/Reaparr/releases?per_page={pageSize}&page={page}",
+                        cancellationToken
+                    );
+                    if (TryGetRateLimitDeadline(response) is { } deadline)
+                    {
+                        _cache.Set(_cooldownKey, true, deadline);
+                        return RateLimited();
+                    }
 
-                filteredReleases.AddRange(
-                    releases
-                        .Where(x => x.Prerelease == isDevBuild)
-                        .Where(x =>
-                            TryParseReleaseVersion(x.TagName, out var parsedVersion)
-                            && parsedVersion.ComparePrecedenceTo(currentVersion) > 0
-                        )
-                );
+                    response.EnsureSuccessStatusCode();
+                    var releases = await response.Content.ReadFromJsonAsync<IReadOnlyList<GitHubReleaseDTO>>(
+                        cancellationToken
+                    );
+                    if (releases is null or { Count: 0 })
+                        break;
 
-                if (releases.Count < pageSize)
-                    break;
-            }
+                    filteredReleases.AddRange(
+                        releases
+                            .Where(x => x.Prerelease == isDevBuild)
+                            .Where(x =>
+                                TryParseReleaseVersion(x.TagName, out var parsedVersion)
+                                && parsedVersion.ComparePrecedenceTo(currentVersion) > 0
+                            )
+                    );
 
-            return Result.Ok(filteredReleases.ToReleaseNotes());
-        }, static exception => new ExceptionalError(exception));
+                    if (releases.Count < pageSize)
+                        break;
+                }
+
+                return Result.Ok(filteredReleases.ToReleaseNotes());
+            },
+            static exception => new ExceptionalError(exception)
+        );
     }
 
     private static Result<IReadOnlyList<ReleaseNote>> RateLimited() =>
-        ResultExtensions.Create429TooManyRequestsResult("GitHub rate limited the update check").ToResult<IReadOnlyList<ReleaseNote>>();
+        ResultExtensions
+            .Create429TooManyRequestsResult("GitHub rate limited the update check")
+            .ToResult<IReadOnlyList<ReleaseNote>>();
 
     private static DateTimeOffset? TryGetRateLimitDeadline(HttpResponseMessage response)
     {
@@ -112,15 +119,22 @@ public class GetGitHubReleasesCommandHandler
         var headers = response.Headers;
         var retryAfter = headers.RetryAfter;
         var exhausted = headers.TryGetValues("x-ratelimit-remaining", out var remaining) && remaining.Contains("0");
-        if (response.StatusCode == HttpStatusCode.Forbidden && retryAfter is null && !exhausted
-            && response.ReasonPhrase?.Contains("rate limit", StringComparison.OrdinalIgnoreCase) != true)
+        if (
+            response.StatusCode == HttpStatusCode.Forbidden
+            && retryAfter is null
+            && !exhausted
+            && response.ReasonPhrase?.Contains("rate limit", StringComparison.OrdinalIgnoreCase) != true
+        )
             return null;
 
         var now = DateTimeOffset.UtcNow;
         var deadline = retryAfter?.Date ?? (retryAfter?.Delta is { } delay ? now + delay : (DateTimeOffset?)null);
-        if (exhausted && headers.TryGetValues("x-ratelimit-reset", out var reset)
+        if (
+            exhausted
+            && headers.TryGetValues("x-ratelimit-reset", out var reset)
             && long.TryParse(reset.FirstOrDefault(), NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
-            && seconds <= DateTimeOffset.MaxValue.ToUnixTimeSeconds())
+            && seconds <= DateTimeOffset.MaxValue.ToUnixTimeSeconds()
+        )
         {
             var resetAt = DateTimeOffset.FromUnixTimeSeconds(seconds);
             if (deadline is null || resetAt > deadline)
