@@ -159,17 +159,26 @@ public class RefreshPlexServerAccessCommandHandler
             );
         }
 
-        await _dbContext.PlexAccountServers.Where(x => x.PlexAccountId == plexAccountId).ExecuteDeleteAsync(CancellationToken.None);
+        await _dbContext
+            .PlexAccountServers.Where(x => x.PlexAccountId == plexAccountId)
+            .ExecuteDeleteAsync(CancellationToken.None);
         if (authoritative)
         {
-            var removal = await RevokeServerLibraryLinks.ExecuteAsync(_dbContextFactory, rapport, null, CancellationToken.None);
+            var removal = await RevokeServerLibraryLinks.ExecuteAsync(
+                _dbContextFactory,
+                rapport,
+                null,
+                CancellationToken.None
+            );
             if (removal.IsCancelledOrFailed)
                 return removal.ToResult();
             rapport.RevokedLibraryAccess.AddRange(removal.Value);
         }
         else
         {
-            await _dbContext.PlexAccountLibraries.Where(x => x.PlexAccountId == plexAccountId).ExecuteDeleteAsync(CancellationToken.None);
+            await _dbContext
+                .PlexAccountLibraries.Where(x => x.PlexAccountId == plexAccountId)
+                .ExecuteDeleteAsync(CancellationToken.None);
         }
 
         if (affectedLibraryIds.Count > 0)

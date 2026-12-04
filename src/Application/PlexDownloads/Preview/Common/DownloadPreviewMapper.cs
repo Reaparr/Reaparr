@@ -80,7 +80,8 @@ public static class DownloadPreviewMapper
             ArtistId = default,
             AlbumId = default,
             Children = [],
-            Qualities = parts.SortByQuality()
+            Qualities = parts
+                .SortByQuality()
                 .Select(x => new PlexMediaQuality
                 {
                     VideoQuality = x.VideoQuality,

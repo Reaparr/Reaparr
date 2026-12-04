@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Reaparr · Forge ignition</title>
+  <title>Reaparr · Torch preview</title>
   <style>
     :root { color-scheme: dark; font: 1rem/1.5 system-ui, sans-serif; }
     body {
@@ -11,42 +11,30 @@
       min-block-size: 100svh;
       display: grid;
       place-items: center;
-      background: radial-gradient(ellipse at center, #280c0b, #10090a 72%);
+      background: #10090a;
       color: #fff3df;
     }
     main { display: grid; justify-items: center; gap: 1.25rem; text-align: center; padding: 1.5rem; }
     #logo { position: relative; isolation: isolate; inline-size: min(256px, 75vw); aspect-ratio: 1; }
-    #logo::before {
-      content: '';
-      position: absolute;
-      z-index: -1;
-      inset: -20%;
-      background: radial-gradient(ellipse, #ff480080, #eb1b231c 48%, transparent 68%);
-    }
     #logo svg { display: block; inline-size: 100%; block-size: 100%; }
-    p { margin: 0; padding: .55em .75em; border: 1px solid red; border-radius: .8rem; background: #281014; box-shadow: 0 0 20px 3px red; font-weight: 700; }
+    p { margin: 0; font-weight: 600; }
     button { font: inherit; padding: .3em .85em; cursor: pointer; }
     #pause, #replay { display: none; }
+    #torch-cels { display: none; }
     @media (prefers-reduced-motion: no-preference) {
-      #logo svg { overflow: visible; }
       #pause, #replay { display: inline; }
-      #logo #layer1 { filter: url(#torch-fire); }
-      .ignite::before { animation: heat 1350ms ease-out both; }
-      .ignite.paused::before { animation-play-state: paused; }
-    }
-    @keyframes heat {
-      0% { opacity: .4; transform: scale(.86); }
-      48% { opacity: 1; transform: scale(1.12); }
-      100% { opacity: 1; transform: none; }
+      #logo svg { overflow: visible; }
+      #logo svg.torch-ready #layer1 { display: none !important; }
+      #torch-cels { display: inline; }
     }
   </style>
 </head>
 <body>
   <main>
     <div id="logo" role="img" aria-label="Reaparr logo"></div>
-    <p>Restarting the simulation...</p>
+    <p>Reaparr</p>
     <div>
-      <button id="replay" type="button" disabled>Replay ignition</button>
+      <button id="replay" type="button" disabled>Replay cycle</button>
       <button id="pause" type="button" disabled>Pause animation</button>
     </div>
     <small id="error" role="status"></small>
@@ -68,116 +56,224 @@
         for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
         return node;
       }
-      const defs = shape('defs', {});
-      // Clip the moving inner paint to the original red silhouette, inside its ink outline.
-      const clip = shape('clipPath', { id: 'flame-interior' });
-      clip.append(shape('use', { href: '#path13' }));
-      defs.append(clip);
-      const paint = shape('g', { 'clip-path': 'url(#flame-interior)' });
-      const layers = background.querySelectorAll('#g14, #g15, #g18');
-      background.insertBefore(paint, layers[0]);
-      paint.append(...layers);
-
-      // The export uses only move, line and cubic commands. Pose their original handles
-      // together so shared edges follow the same draft, even across different paths.
-      function absoluteSegments(path) {
-        const tokens = path.getAttribute('d').match(/[MLCZ]|[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:e[-+]?\d+)?/gi);
-        let i = 0, cmd, x = 0, y = 0, startX = 0, startY = 0;
-        const segments = [];
-        while (i < tokens.length) {
-          if (/^[mlcz]$/i.test(tokens[i])) cmd = tokens[i++];
-          const type = cmd.toUpperCase();
-          const points = [];
-          for (let n = 0; n < (type === 'Z' ? 0 : type === 'C' ? 3 : 1); n++) {
-            points.push([Number(tokens[i++]) + (cmd === type ? 0 : x), Number(tokens[i++]) + (cmd === type ? 0 : y)]);
+      // Sample the vector fills directly. Canvas pixel readback can vary with browser
+      // privacy settings; its output must not become the fuel for the animation.
+      const size = 160, unit = 1024 / size, stride = size + 2, cells = stride * stride;
+      const fuel = new Float32Array(cells), floor = new Int16Array(stride);
+      function sampleFuel() {
+        const point = svg.createSVGPoint();
+        for (const path of background.querySelectorAll('path')) {
+          const fill = path.style.fill || path.getAttribute('fill');
+          if (!fill || fill === 'none') continue;
+          const green = parseInt(fill.slice(3, 5), 16);
+          const value = .18 + .73 * green / 195;
+          const box = path.getBBox();
+          const lastY = Math.min(size, Math.ceil((box.y + box.height) / unit));
+          const lastX = Math.min(size, Math.ceil((box.x + box.width) / unit));
+          for (let y = Math.max(1, Math.floor(box.y / unit) + 1); y <= lastY; y++) {
+            point.y = (y - .5) * unit;
+            for (let x = Math.max(1, Math.floor(box.x / unit) + 1); x <= lastX; x++) {
+              point.x = (x - .5) * unit;
+              if (!path.isPointInFill(point)) continue;
+              fuel[y * stride + x] = value;
+              floor[x] = Math.max(floor[x], y);
+            }
           }
-          [x, y] = points.at(-1) ?? [startX, startY];
-          if (type === 'M') { startX = x; startY = y; cmd = cmd === 'M' ? 'L' : 'l'; }
-          segments.push([type, points]);
-        }
-        return segments;
-      }
-      function pose(x, y, t) {
-        // At a fixed x each lift reaches low points before high ones (SVG y grows down).
-        const phase = 2 * Math.PI * (t + y / 400 + .26 * Math.sin(x / 107));
-        const lift = ((1 + Math.cos(phase)) / 2) ** 2;
-        const lean = Math.sin(x / 84 + y / 217);
-        return `${(x + 15 * lean * lift).toFixed(1)},${(y - 48 * lift).toFixed(1)}`;
-      }
-      const motions = Array.from(paint.querySelectorAll('path'), path => {
-        const segments = absoluteSegments(path);
-        const frames = Array.from({ length: 16 }, (_, i) => segments.map(([type, points]) =>
-          type + points.map(([x, y]) => pose(x, y, i / 16)).join(' ')).join(''));
-        frames.push(frames[0]);
-        return [path, shape('animate', { attributeName: 'd', values: frames.join(';'), dur: '1.55s', repeatCount: 'indefinite' })];
-      });
-      const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-      function syncForegroundMotion() {
-        for (const [path, animation] of motions) {
-          if (reduced.matches) animation.remove();
-          else path.append(animation);
         }
       }
-      syncForegroundMotion();
-      reduced.addEventListener('change', syncForegroundMotion);
-      // Animate the heat inside the original paint, never the shape or opacity of the ink.
-      const region = { x: -32, y: -32, width: 1088, height: 1088 };
-      const fire = shape('filter', { id: 'torch-fire', filterUnits: 'userSpaceOnUse',
-        primitiveUnits: 'userSpaceOnUse', ...region, 'color-interpolation-filters': 'sRGB' });
-      fire.append(shape('feColorMatrix', { in: 'SourceGraphic', type: 'matrix',
-        values: '1 .15 0 0 0  .32 1 0 0 0  0 .16 1 0 0  0 0 0 1 0', result: 'hot-paint' }));
 
-      // Two seamless fields move in screen Y only. Broad draft carries the body;
-      // faster narrow streaks overtake it, so tongues form and burn away rather than sway.
-      function updraft(name, period, frequency, seed, seconds) {
-        // Keep the seeded tile inside the filter region; tile AFTER offsetting it so
-        // fresh fuel is always visible at the bottom, even just before the loop wraps.
-        const tileRegion = { x: -32, y: 0, width: 1088, height: period };
-        const noise = shape('feTurbulence', { ...tileRegion, type: 'fractalNoise',
-          stitchTiles: 'stitch', baseFrequency: frequency, numOctaves: 2, seed });
-        const offset = shape('feOffset', { dy: 0, ...region });
-        const lift = shape('animate', { attributeName: 'dy', from: 0, to: -period,
-          dur: `${seconds}s`, repeatCount: 'indefinite' });
-        // Hot streaks briefly accelerate past the steadier body without reversing at the seam.
-        if (name === 'licks') {
-          lift.setAttribute('calcMode', 'spline');
-          lift.setAttribute('keyTimes', '0;1');
-          lift.setAttribute('keySplines', '.32 .19 .68 .81');
+      // Semi-Lagrangian transport: look DOWN the column for the previous heat.
+      // Continually emit at the local foot, entrain cooler air and let the original
+      // brushwork sustain hotter channels. No piece of paint is sent back down.
+      const frameCount = 64, cycleSeconds = 2.4, tau = Math.PI * 2;
+      let core = new Float32Array(cells), nextCore = new Float32Array(cells);
+      let heat = fuel.slice(), next = new Float32Array(cells);
+      let vapor = new Float32Array(cells), nextVapor = new Float32Array(cells);
+      function burn(frame) {
+        const phase = tau * frame / frameCount;
+        for (let y = size; y >= 1; y--) for (let x = 1; x <= size; x++) {
+          const i = y * stride + x;
+          if (!fuel[i]) { next[i] = 0; continue; }
+          const h = Math.max(0, floor[x] - y);
+          // A hot, freshly fed tongue overtakes cooler paint; speed is not just a function of height.
+          const lift = 1.65 + 1.9 * heat[i] + .006 * h;
+          const upstream = Math.min(size, y + lift), row = Math.floor(upstream);
+          const mix = upstream - row;
+          const side = .48 * Math.sin(phase + y * .065 + x * .08)
+            + .35 * Math.tanh(5 * (heat[i + 1] - heat[i - 1]));
+          const below = row * stride + x, near = below + Math.sign(side), w = Math.abs(side);
+          const a = (1 - mix) * (1 - w), b = (1 - mix) * w, c = mix * (1 - w), d = mix * w;
+          const previous = heat[below]*a + heat[near]*b + heat[below+stride]*c + heat[near+stride]*d;
+          const previousCore = core[below]*a + core[near]*b + core[below+stride]*c + core[near+stride]*d;
+          const carriedFuel = vapor[below]*a + vapor[near]*b + vapor[below+stride]*c + vapor[near+stride]*d;
+          const intake = h < 4 || !fuel[below];
+          if (intake) {
+            // Unequal, overlapping emissions keep the base alight between surges.
+            const surge = .5 + .31 * Math.sin(x*.15 + 2*phase + .7*Math.sin(x*.09-phase))
+              + .19 * Math.sin(x*.32 - 3*phase);
+            nextVapor[i] = .42 + .58 * surge;
+            next[i] = .43 + .48 * surge;
+            nextCore[i] = .38 + .42 * surge;
+          } else {
+            // Fuel burns in transit. Fresh orange feeds from below while spent yellow
+            // narrows, separates and cools, rather than resetting along a painted track.
+            const burned = carriedFuel * (.019 + .014 * previous);
+            nextVapor[i] = carriedFuel - burned;
+            next[i] = Math.min(1, previous * .978 + burned * .99 + .008 * fuel[i]);
+            nextCore[i] = .74 * previousCore + .26 * (previous + .12 * carriedFuel - .06);
+          }
         }
-        offset.append(lift);
-        // First fill a buffer taller than the artwork. The final feTile repeats the
-        // sampled period, not the bounds of the artwork.
-        fire.append(noise, shape('feTile', region), offset,
-          shape('feColorMatrix', { ...tileRegion, type: 'matrix',
-            values: '1 0 0 0 0  1 0 0 0 0  1 0 0 0 0  0 0 0 0 1' }),
-          shape('feTile', { ...region, result: name }));
+        [heat, next] = [next, heat];
+        [core, nextCore] = [nextCore, core];
+        [vapor, nextVapor] = [nextVapor, vapor];
       }
-      updraft('body', 384, '.012 .0046', 7, 1.55);
-      updraft('licks', 320, '.023 .0055', 23, 1.0);
-      fire.append(shape('feComposite', { in: 'body', in2: 'licks', operator: 'arithmetic',
-        k2: .66, k3: .34, result: 'draft' }),
-        shape('feColorMatrix', { in: 'draft', type: 'matrix',
-          values: '0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1 0 0 0 0', result: 'heat-mask' }));
-      const contrast = shape('feComponentTransfer', { in: 'heat-mask', result: 'hot-streaks' });
-      contrast.append(shape('feFuncA', { type: 'linear', slope: 5, intercept: -2 }));
-      fire.append(contrast, shape('feComposite', { in: 'hot-paint', in2: 'hot-streaks', operator: 'in' }),
-        shape('feComposite', { in2: 'SourceGraphic', operator: 'atop' }));
-      defs.append(fire);
-      svg.prepend(defs);
+
+      // Trace a heat level into closed SVG contours. Connected hot areas naturally
+      // share one outline until a cooling neck opens a gap. The padded border is cold.
+      function contours(field, level, point) {
+        const links = new Map(), positions = new Map();
+        function connect(a, b) {
+          for (const [from, to] of [[a,b], [b,a]]) {
+            if (links.has(from)) links.get(from).push(to); else links.set(from, [to]);
+          }
+        }
+        function crossing(i, vertical) {
+          const key = i * 2 + Number(vertical);
+          if (!positions.has(key)) {
+            const f = (level - field[i]) / (field[i + (vertical ? stride : 1)] - field[i]);
+            const x = i % stride - .5 + (vertical ? 0 : f);
+            const y = Math.floor(i / stride) - .5 + (vertical ? f : 0);
+            positions.set(key, point(x * unit, y * unit));
+          }
+          return key;
+        }
+        for (let y = 0; y <= size; y++) for (let x = 0; x <= size; x++) {
+          const i = y * stride + x;
+          const a = field[i] >= level, b = field[i+1] >= level;
+          const c = field[i+stride+1] >= level, d = field[i+stride] >= level;
+          if (a === b && b === c && c === d) continue;
+          const edges = [];
+          if (a !== b) edges.push(crossing(i, false));
+          if (b !== c) edges.push(crossing(i+1, true));
+          if (c !== d) edges.push(crossing(i+stride, false));
+          if (d !== a) edges.push(crossing(i, true));
+          if (edges.length === 4) {
+            const centerHot = field[i]+field[i+1]+field[i+stride]+field[i+stride+1] >= 4*level;
+            if (centerHot !== a) edges.push(edges.shift());
+            connect(edges[2], edges[3]);
+          }
+          connect(edges[0], edges[1]);
+        }
+        let drawing = '';
+        for (const start of links.keys()) {
+          let previous = -1, p = start;
+          drawing += 'M';
+          do {
+            drawing += positions.get(p) + ' ';
+            const [a,b] = links.get(p);
+            links.delete(p);
+            [previous,p] = [p, a === previous ? b : a];
+          } while (p !== start);
+          drawing += 'Z';
+        }
+        return drawing;
+      }
+
+      const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+      let torch;
+      function buildTorch() {
+        sampleFuel();
+        // Use the original perimeter as the rest pose. Each tip has a local root;
+        // the wider valleys and the foot of the badge sit outside these patches.
+        const perimeter = background.querySelector('#path13');
+        const length = perimeter.getTotalLength(), samples = Math.ceil(length / 3);
+        const edge = Array.from({ length: samples }, (_, i) => perimeter.getPointAtLength(i * length / samples));
+        const tips = edge.filter((p, i) => p.y < 680 && [1, 3, 7].every(k =>
+          p.y <= edge[(i + samples - k) % samples].y && p.y < edge[(i + k) % samples].y));
+        function poseFor(frame) {
+          const poses = tips.map(({x, y}) => {
+            const phase = tau * (frame / frameCount * (y < 100 ? 3 : 2) + x * .0017 + y * .0009);
+            // Read the incoming plume a little below the tip; the dark edge and both
+            // colored layers share its lift, rather than rocking independently of the fire.
+            const cell = Math.round((y + 40) / unit + .5) * stride + Math.round(x / unit + .5);
+            const arrival = Math.min(1, Math.max(0, (heat[cell] - .40) / .42));
+            const flare = .58 * arrival + .42 * ((1 + Math.cos(phase)) / 2) ** 1.65;
+            return { x, y, lift: (y < 100 ? 68 : 52) * (flare - .42),
+              hook: 17 * Math.sin(phase - .85) * (.28 + .72 * flare) };
+          });
+          return (x, y) => {
+            let px = x, py = y;
+            for (const p of poses) {
+              const dy = (y - p.y) / 138, dx = (x - p.x) / 71;
+              const u = 1 - dx*dx - dy*dy;
+              if (u <= 0) continue;
+              const weight = u*u;
+              py -= p.lift * weight;
+              px += (p.hook * (1 - 1.7 * dy) - dx * Math.max(0, p.lift) * .32) * weight;
+            }
+            return `${px.toFixed(1)},${py.toFixed(1)}`;
+          };
+        }
+        // Keep the flame-shaped channels from the export. Within those channels the
+        // moving field can stretch a tongue upward, pinch it off, or let red show through.
+        const bodyPaint = new Float32Array(cells), corePaint = new Float32Array(cells);
+        for (let n = 0; n < frameCount * 3; n++) burn(n % frameCount);
+        const orange = [], yellow = [], outlines = [];
+        for (let n = 0; n < frameCount; n++) {
+          burn(n);
+          for (let y = 1; y <= size; y++) {
+            // Let the lower paint flow freely; recover the drawn points near the crown.
+            const crown = Math.max(0, 1 - y / (size * .72));
+            const guide = .10 + .37 * crown * crown;
+            for (let x = 1; x <= size; x++) {
+              const i = y * stride + x;
+              bodyPaint[i] = guide * fuel[i] + (1 - guide) * heat[i];
+              corePaint[i] = Math.min(bodyPaint[i], guide * fuel[i] + (1 - guide) * core[i]);
+            }
+          }
+          const point = poseFor(n);
+          outlines.push('M' + edge.map(p => point(p.x, p.y)).join(' ') + 'Z');
+          orange.push(contours(bodyPaint, .61, point));
+          yellow.push(contours(corePaint, .75, point));
+        }
+        const defs = shape('defs', {});
+        svg.prepend(defs);
+        torch = shape('g', { id: 'torch-cels' });
+        // Every drawing is a static path. Switch visibility, never interpolate between
+        // unrelated contours (their component counts change when a tongue splits).
+        for (let n = 0; n < frameCount; n++) {
+          const cel = shape('g', { visibility: n ? 'hidden' : 'visible', 'fill-rule': 'evenodd' });
+          const id = `flame-edge-${n}`, clipId = `flame-clip-${n}`;
+          const clip = shape('clipPath', { id: clipId });
+          clip.append(shape('use', { href: `#${id}` }));
+          defs.append(shape('path', { id, d: outlines[n] }), clip);
+          const colors = shape('g', { 'clip-path': `url(#${clipId})` });
+          colors.append(shape('path', { fill: '#fb9305', d: orange[n] }),
+            shape('path', { fill: '#fcc308', d: yellow[n] }));
+          cel.append(shape('use', { href: `#${id}`, fill: '#de2a15', stroke: '#000',
+            'stroke-width': 16.5, 'stroke-linejoin': 'round', 'paint-order': 'stroke fill' }), colors,
+            shape('animate', { attributeName: 'visibility', values: 'visible;hidden',
+              keyTimes: `0;${1 / frameCount}`, calcMode: 'discrete', dur: `${cycleSeconds}s`,
+              begin: `${(n - frameCount) * cycleSeconds / frameCount}s`, repeatCount: 'indefinite' }));
+          torch.append(cel);
+        }
+        background.after(torch);
+        svg.classList.add('torch-ready');
+      }
+      logo.append(svg);
+      function syncMotion() { if (!reduced.matches && !torch) buildTorch(); }
+      syncMotion();
+      reduced.addEventListener('change', syncMotion);
 
       const play = () => {
-        logo.classList.remove('ignite', 'paused');
         svg.setCurrentTime(0);
         svg.unpauseAnimations();
         pause.textContent = 'Pause animation';
-        void logo.offsetWidth;
-        logo.classList.add('ignite');
       };
-      logo.append(svg);
       replay.disabled = false;
       pause.disabled = false;
       pause.addEventListener('click', () => {
-        const paused = logo.classList.toggle('paused');
+        const paused = !svg.animationsPaused();
         if (paused) svg.pauseAnimations();
         else svg.unpauseAnimations();
         pause.textContent = paused ? 'Resume animation' : 'Pause animation';

@@ -65,7 +65,8 @@ public class GetMovieDownloadPreviewCommandUnitTests : BaseCommandUnitTest<GetMo
         var movie = await db.PlexMovies.Include(x => x.MediaDataList).SingleAsync(CancellationToken);
         var original = movie.MediaDataList.OrderBy(x => x.Id).ToArray();
         original.Length.ShouldBe(2);
-        var alternative = FakeData.GetPlexMovieMediaData(new Seed(9021))
+        var alternative = FakeData
+            .GetPlexMovieMediaData(new Seed(9021))
             .RuleFor(x => x.PlexMovieId, movie.Id)
             .RuleFor(x => x.PlexLibraryId, movie.PlexLibraryId)
             .RuleFor(x => x.PlexServerId, movie.PlexServerId)
@@ -76,17 +77,31 @@ public class GetMovieDownloadPreviewCommandUnitTests : BaseCommandUnitTest<GetMo
         await db.SaveChangesAsync(CancellationToken);
         var selection = new DownloadMediaDTO
         {
-            Type = PlexMediaType.Movie, SelectionKind = null, MediaIds = [movie.Id],
-            PlexServerId = movie.PlexServerId, PlexLibraryId = movie.PlexLibraryId,
-            Qualities = explicitVersion ? [new PlexMediaQualityDTO
-            {
-                MediaId = movie.Id, DataId = original[1].Id, MediaDataType = PlexMediaType.Movie, VideoQuality = original[1].VideoQuality,
-            }] : [],
+            Type = PlexMediaType.Movie,
+            SelectionKind = null,
+            MediaIds = [movie.Id],
+            PlexServerId = movie.PlexServerId,
+            PlexLibraryId = movie.PlexLibraryId,
+            Qualities = explicitVersion
+                ?
+                [
+                    new PlexMediaQualityDTO
+                    {
+                        MediaId = movie.Id,
+                        DataId = original[1].Id,
+                        MediaDataType = PlexMediaType.Movie,
+                        VideoQuality = original[1].VideoQuality,
+                    },
+                ]
+                : [],
         };
 
         // Act
-        var preview = await TestHandlerExecuteAsync<IEnumerable<DownloadPreview>>(new GetMovieDownloadPreviewCommand([selection]));
-        var created = await Mock.Create<GenerateDownloadTaskMoviesCommandHandler>().ExecuteAsync(new GenerateDownloadTaskMoviesCommand([selection]), CancellationToken);
+        var preview = await TestHandlerExecuteAsync<IEnumerable<DownloadPreview>>(
+            new GetMovieDownloadPreviewCommand([selection])
+        );
+        var created = await Mock.Create<GenerateDownloadTaskMoviesCommandHandler>()
+            .ExecuteAsync(new GenerateDownloadTaskMoviesCommand([selection]), CancellationToken);
 
         // Assert
         created.IsSuccess.ShouldBeTrue();

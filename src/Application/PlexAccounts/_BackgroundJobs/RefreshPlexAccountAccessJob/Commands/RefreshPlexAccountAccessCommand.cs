@@ -152,11 +152,19 @@ public class RefreshPlexAccountAccessCommandHandler
             }
 
             var serverAccessRapport = serverAccessResult.Value;
-            var lostServers = serverAccessRapport.Access.Where(x => x.State == PlexAccessState.Revoked).Select(x => x.PlexServerId).ToArray();
+            var lostServers = serverAccessRapport
+                .Access.Where(x => x.State == PlexAccessState.Revoked)
+                .Select(x => x.PlexServerId)
+                .ToArray();
             List<PlexLibraryAccessRapport> removedHere = [];
             if (lostServers.Length > 0)
             {
-                var removal = await RevokeServerLibraryLinks.ExecuteAsync(_dbContextFactory, serverAccessRapport, lostServers, cancellationToken);
+                var removal = await RevokeServerLibraryLinks.ExecuteAsync(
+                    _dbContextFactory,
+                    serverAccessRapport,
+                    lostServers,
+                    cancellationToken
+                );
                 if (removal.IsCancelledOrFailed)
                     return removal.ToResult();
                 removedHere = removal.Value;
