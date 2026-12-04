@@ -85,7 +85,7 @@
 import { get } from '@vueuse/core';
 import { useSubscription } from '@vueuse/rxjs';
 import { orderBy } from 'lodash-es';
-import { useLibraryAccessTimelineStore, useLibraryStore, useServerStore } from '@store';
+import { useLibraryAccessTimelineStore, useLibraryStore, useServerStore, useSettingsStore } from '@store';
 import type { LibraryAccessTimelineZoomPreset } from '@store';
 import { SortDirection } from '@dto';
 import { getSortOrder } from '@composables';
@@ -101,6 +101,7 @@ const { t } = useI18n();
 const serverStore = useServerStore();
 const libraryStore = useLibraryStore();
 const timelineStore = useLibraryAccessTimelineStore();
+const settingsStore = useSettingsStore();
 const telemetry = useTelemetry();
 
 const selectedServerId = computed({
@@ -127,33 +128,39 @@ const selectedZoomPreset = computed({
 	},
 });
 const hasSelectedServer = computed(() => timelineStore.filters.plexServerId !== null);
-const serverOptions = computed(() => orderBy(
-	get(serverStore.getVisibleServers).map((server) => ({
-		label: serverStore.getServerName(server.id),
-		value: server.id,
-	})),
-	[(option) => option.label.toLocaleLowerCase(), (option) => option.value],
-	[getSortOrder(SortDirection.Asc), getSortOrder(SortDirection.Asc)],
-));
+function sortedOptions(names: Map<number, string>) {
+	return orderBy(Array.from(names, ([value, label]) => ({ value, label })),
+		[(option) => option.label.toLocaleLowerCase(), (option) => option.value],
+		[getSortOrder(SortDirection.Asc), getSortOrder(SortDirection.Asc)]);
+}
+const serverOptions = computed(() => {
+	const names = new Map<number, string>();
+	for (const event of timelineStore.timeline.events) {
+		if (event.plexServerId != null && event.plexServerName) {
+			names.set(event.plexServerId, settingsStore.shouldMaskServerNames ? '**MASKED**' : event.plexServerName);
+		}
+	}
+	for (const server of get(serverStore.getVisibleServers)) names.set(server.id, serverStore.getServerName(server.id));
+	return sortedOptions(names);
+});
 const libraryOptions = computed(() => {
 	if (!timelineStore.filters.plexServerId) {
 		return [];
 	}
 
-	const allLibrariesForServer = libraryStore.getLibrariesByServerId(timelineStore.filters.plexServerId);
-	const filteredLibraryIds = new Set(timelineStore.filteredLibraryIdsForSelectedServer);
-	const libraries = filteredLibraryIds.size === 0
-		? allLibrariesForServer
-		: allLibrariesForServer.filter((library) => filteredLibraryIds.has(library.id));
-
-	return orderBy(
-		libraries.map((library) => ({
-			label: libraryStore.getLibraryName(library.id),
-			value: library.id,
-		})),
-		[(option) => option.label.toLocaleLowerCase(), (option) => option.value],
-		[getSortOrder(SortDirection.Asc), getSortOrder(SortDirection.Asc)],
-	);
+	const serverId = timelineStore.filters.plexServerId;
+	const names = new Map<number, string>();
+	const inWindow = new Set(timelineStore.filteredLibraryIdsForSelectedServer);
+	for (const event of timelineStore.timeline.events) {
+		if (event.plexServerId === serverId && event.plexLibraryId != null && event.plexLibraryName) {
+			names.set(event.plexLibraryId, settingsStore.shouldMaskLibraryNames ? '**MASKED**' : event.plexLibraryName);
+		}
+	}
+	for (const library of libraryStore.getLibrariesByServerId(serverId)) names.set(library.id, libraryStore.getLibraryName(library.id));
+	if (inWindow.size) {
+		for (const id of names.keys()) if (!inWindow.has(id) && id !== selectedLibraryId.value) names.delete(id);
+	}
+	return sortedOptions(names);
 });
 
 function selectRow(rowId: string): void {
