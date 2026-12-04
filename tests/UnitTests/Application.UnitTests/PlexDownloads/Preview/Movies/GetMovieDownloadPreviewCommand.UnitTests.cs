@@ -115,6 +115,32 @@ public class GetMovieDownloadPreviewCommandUnitTests : BaseCommandUnitTest<GetMo
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public void ShouldSelectTheSameMultipartVersion_WhenTopQualityTiesInEitherOrder(bool reverse)
+    {
+        // Arrange
+        var seed = new Seed(53420);
+        var movie = FakeData.GetPlexMovies(seed).Generate();
+        var faker = FakeData.GetPlexMovieMediaData(seed).RuleFor(x => x.VideoQuality, VideoQuality.FullHD);
+        var single = faker.RuleFor(x => x.PlexApiMediaId, 1).Generate();
+        var multipart = faker.RuleFor(x => x.PlexApiMediaId, 2).Generate(2);
+        single.Id = 10;
+        multipart[0].Id = 11;
+        multipart[1].Id = 12;
+        PlexMovieMediaData[] parts = [single, multipart[0], multipart[1]];
+        movie.MediaDataList.Clear();
+        foreach (var part in reverse ? parts.AsEnumerable().Reverse() : parts)
+            movie.MediaDataList.Add(part);
+
+        // Act
+        var selected = MovieDownloadParts.Select(movie, null);
+
+        // Assert
+        selected.Select(x => x.Id).Order().ShouldBe([11, 12]);
+    }
+
+    [Test]
     [Arguments(DownloadStatus.Queued)]
     [Arguments(DownloadStatus.Completed)]
     public async Task ShouldReturnSelectedMoviesWithExactSizes_WhenMatchingTaskHasStatus(DownloadStatus status)

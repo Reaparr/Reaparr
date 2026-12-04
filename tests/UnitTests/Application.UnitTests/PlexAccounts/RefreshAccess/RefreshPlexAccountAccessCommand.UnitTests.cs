@@ -133,6 +133,112 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
     }
 
     [Test]
+    public async Task ShouldTrackOnlyCommittedServerRevocation_WhenLibraryLinkRemovalFails()
+    {
+        // Arrange
+        await SetupDatabase(77607, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+        });
+        var dbContext = IDbContext;
+        var account = await dbContext.PlexAccounts.SingleAsync(CancellationToken);
+        var server = await dbContext.PlexServers.SingleAsync(CancellationToken);
+        var serverLinks = dbContext.PlexAccountServers.Where(x => x.PlexAccountId == account.Id);
+        (await serverLinks.Select(x => x.PlexServerId).ToListAsync(CancellationToken)).ShouldBe([server.Id]);
+        var libraryLinks = dbContext
+            .PlexAccountLibraries.IgnoreQueryFilters()
+            .Select(x => new
+            {
+                x.PlexAccountId,
+                x.PlexServerId,
+                x.PlexLibraryId,
+            });
+        var before = await libraryLinks.SingleAsync(CancellationToken);
+        before.PlexAccountId.ShouldBe(account.Id);
+        before.PlexServerId.ShouldBe(server.Id);
+
+        // The server command has already committed its removal when it returns the report.
+        await serverLinks.ExecuteDeleteAsync(CancellationToken);
+        await ((DbContext)dbContext).Database.ExecuteSqlRawAsync(
+            "CREATE TRIGGER RejectLibraryUnlink BEFORE DELETE ON PlexAccountLibraries "
+                + "BEGIN SELECT RAISE(ABORT, 'Injected library unlink failure'); END;",
+            CancellationToken
+        );
+        var report = new RefreshPlexServerAccessRapport(account.Id, account.DisplayName);
+        report.AddRevoked(server.Id, server.Name);
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x =>
+                x.Send(
+                    It.Is<ValidatePlexTokenCommand>(c => c.AuthenticationToken == account.GetAuthToken),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(
+                Result.Ok(
+                    new ValidatePlexTokenCommandResult
+                    {
+                        ClientId = account.ClientId,
+                        Username = account.Username,
+                        Email = account.Email,
+                        Title = account.Title,
+                        PlexId = account.PlexId,
+                        Uuid = account.Uuid,
+                        AuthenticationToken = account.GetAuthToken,
+                        IsValidated = true,
+                        ValidatedAt = DateTime.UtcNow,
+                        Is2Fa = account.Is2Fa,
+                    }
+                )
+            )
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x =>
+                x.Send(It.Is<RefreshPlexServerAccessCommand>(c => c.PlexAccountId == account.Id), CancellationToken)
+            )
+            .ReturnsAsync(Result.Ok(report))
+            .Verifiable(Times.Once());
+        var notifications = Mock.Mock<INotificationIntegration>();
+        notifications
+            .Setup(x =>
+                x.TrackPlexServerAccessChanged(
+                    It.Is<RefreshPlexServerAccessRapport>(r =>
+                        r.PlexAccountId == account.Id
+                        && r.Access.Count == 1
+                        && r.Access[0].PlexServerId == server.Id
+                        && r.Access[0].State == PlexAccessState.Revoked
+                    ),
+                    It.Is<PlexLibraryAccessRefreshResponse>(r => r.Reports.Count == 0 && r.OfflineServers.Count == 0)
+                )
+            )
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync<List<RefreshPlexAccountAccessRapportDTO>>(
+            new RefreshPlexAccountAccessCommand(account.Id)
+        );
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.Single().ShouldBeOfType<ExceptionalError>();
+        (await serverLinks.Select(x => x.PlexServerId).ToListAsync(CancellationToken)).ShouldBeEmpty();
+        (await libraryLinks.ToListAsync(CancellationToken)).ShouldBe([before]);
+        executor.Verify();
+        notifications.Verify();
+        notifications.Verify(
+            x => x.TrackPlexLibraryAccessChangedAsync(It.IsAny<int>(), It.IsAny<PlexLibraryAccessRefreshResponse>()),
+            Times.Never()
+        );
+        executor.Verify(
+            x => x.Send(It.IsAny<RefreshLibraryAccessCommand>(), It.IsAny<CancellationToken>()),
+            Times.Never()
+        );
+    }
+
+    [Test]
     [Arguments("validation", false, false)]
     [Arguments("server", false, false)]
     [Arguments("library", false, false)]
