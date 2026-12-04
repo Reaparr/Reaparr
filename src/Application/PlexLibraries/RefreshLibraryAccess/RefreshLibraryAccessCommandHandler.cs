@@ -147,7 +147,7 @@ public class RefreshLibraryAccessHandler
                 cancellationToken
             );
 
-            if (libraries.IsCancelled)
+            if (libraries.IsCancelled || libraries.HasStatusCode(HttpCodes.Status408RequestTimeout))
                 return libraries.ToResult();
 
             if (libraries.IsFailed)

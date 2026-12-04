@@ -119,11 +119,7 @@ public class CheckQueuedPlexLibraryToSyncCommandHandler : ICommandHandler<CheckQ
     }
 
     // True means scheduling failed and the claim was released, so a fresh claim can be attempted.
-    private async Task<bool> ScheduleLibrarySyncJob(
-        int serverId,
-        int libraryId,
-        CancellationToken cancellationToken
-    )
+    private async Task<bool> ScheduleLibrarySyncJob(int serverId, int libraryId, CancellationToken cancellationToken)
     {
         var jobKey = LibrarySyncJob.GetJobKey(serverId, libraryId);
 

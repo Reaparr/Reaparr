@@ -145,13 +145,17 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         }
         SetupBeginJob();
         Mock.Mock<ITelemetry>()
-            .Setup(x => x.LibrarySyncFinished(
-                It.Is<LibrarySyncJobQueue>(item => item.PlexLibraryId == library.Id && item.PlexServerId == library.PlexServerId),
-                library.Type,
-                true,
-                expectedStatus,
-                false
-            ))
+            .Setup(x =>
+                x.LibrarySyncFinished(
+                    It.Is<LibrarySyncJobQueue>(item =>
+                        item.PlexLibraryId == library.Id && item.PlexServerId == library.PlexServerId
+                    ),
+                    library.Type,
+                    true,
+                    expectedStatus,
+                    false
+                )
+            )
             .Verifiable(Times.Once());
         // Act
         await ExecuteWithListenerAsync(context.Object);

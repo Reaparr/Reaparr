@@ -55,7 +55,12 @@ public class QueueLibrarySyncJobCommandHandler : ICommandHandler<QueueLibrarySyn
         foreach (var (item, type) in admissions)
         {
             _telemetry.LibrarySyncQueued(
-                (item.PlexLibraryId, item.PlexServerId, item.CreatedAt, item.ForceMediaRefresh || command.ForceMediaRefresh),
+                (
+                    item.PlexLibraryId,
+                    item.PlexServerId,
+                    item.CreatedAt,
+                    item.ForceMediaRefresh || command.ForceMediaRefresh
+                ),
                 type,
                 command.ForceLibrarySync,
                 command.Trigger
@@ -73,31 +78,42 @@ public class QueueLibrarySyncJobCommandHandler : ICommandHandler<QueueLibrarySyn
 
         if (shouldDispatch)
         {
-            var dispatchResult = await _commandExecutor.Send(new CheckQueuedPlexLibraryToSyncCommand(), cancellationToken);
+            var dispatchResult = await _commandExecutor.Send(
+                new CheckQueuedPlexLibraryToSyncCommand(),
+                cancellationToken
+            );
             dispatchResult.LogIfFailed();
         }
 
         return Result.Ok();
     }
 
-    private static async Task<(List<(LibrarySyncJobQueue Item, PlexMediaType Type)> Admissions, bool ShouldDispatch)> AdmitAsync(
-        IReaparrDbContext dbContext,
-        QueueLibrarySyncJobCommand command,
-        CancellationToken cancellationToken
-    )
+    private static async Task<(
+        List<(LibrarySyncJobQueue Item, PlexMediaType Type)> Admissions,
+        bool ShouldDispatch
+    )> AdmitAsync(IReaparrDbContext dbContext, QueueLibrarySyncJobCommand command, CancellationToken cancellationToken)
     {
         // Read eligibility only after entering the SQLite write transaction that owns the queue changes.
-        var libraries = await dbContext.PlexLibraries
-            .Where(x => command.PlexLibraryIds.Contains(x.Id))
-            .Select(x => new { x.Id, x.PlexServerId, x.Type, x.SyncedAt })
+        var libraries = await dbContext
+            .PlexLibraries.Where(x => command.PlexLibraryIds.Contains(x.Id))
+            .Select(x => new
+            {
+                x.Id,
+                x.PlexServerId,
+                x.Type,
+                x.SyncedAt,
+            })
             .ToListAsync(cancellationToken);
         if (libraries.Count == 0)
             return ([], false);
 
         var libraryIds = libraries.Select(x => x.Id).ToList();
-        var queue = (await dbContext.LibrarySyncJobQueues.IgnoreIsEnabledFilter()
-            .Where(x => libraryIds.Contains(x.PlexLibraryId))
-            .ToListAsync(cancellationToken)).ToDictionary(x => (x.PlexServerId, x.PlexLibraryId));
+        var queue = (
+            await dbContext
+                .LibrarySyncJobQueues.IgnoreIsEnabledFilter()
+                .Where(x => libraryIds.Contains(x.PlexLibraryId))
+                .ToListAsync(cancellationToken)
+        ).ToDictionary(x => (x.PlexServerId, x.PlexLibraryId));
 
         var now = DateTime.UtcNow;
         var cutoff = now.AddHours(-3);
@@ -111,15 +127,17 @@ public class QueueLibrarySyncJobCommandHandler : ICommandHandler<QueueLibrarySyn
             {
                 if (command.ForceLibrarySync || library.SyncedAt is null || library.SyncedAt <= cutoff)
                 {
-                    itemsToAdd.Add(new LibrarySyncJobQueue
-                    {
-                        PlexLibraryId = library.Id,
-                        PlexServerId = library.PlexServerId,
-                        Priority = GetPriority(library.Type),
-                        Status = LibrarySyncJobStatus.Queued,
-                        CreatedAt = now,
-                        ForceMediaRefresh = command.ForceMediaRefresh,
-                    });
+                    itemsToAdd.Add(
+                        new LibrarySyncJobQueue
+                        {
+                            PlexLibraryId = library.Id,
+                            PlexServerId = library.PlexServerId,
+                            Priority = GetPriority(library.Type),
+                            Status = LibrarySyncJobStatus.Queued,
+                            CreatedAt = now,
+                            ForceMediaRefresh = command.ForceMediaRefresh,
+                        }
+                    );
                 }
                 continue;
             }
@@ -127,22 +145,32 @@ public class QueueLibrarySyncJobCommandHandler : ICommandHandler<QueueLibrarySyn
             if (item.Status is LibrarySyncJobStatus.Queued or LibrarySyncJobStatus.Processing)
                 shouldDispatch = true;
 
-            var reset = item.Status is LibrarySyncJobStatus.Failed or LibrarySyncJobStatus.Cancelled
-                || (item.Status == LibrarySyncJobStatus.Completed
-                    && (command.ForceLibrarySync || item.CompletedAt <= cutoff || library.SyncedAt is null));
+            var reset =
+                item.Status is LibrarySyncJobStatus.Failed or LibrarySyncJobStatus.Cancelled
+                || (
+                    item.Status == LibrarySyncJobStatus.Completed
+                    && (command.ForceLibrarySync || item.CompletedAt <= cutoff || library.SyncedAt is null)
+                );
             if (reset)
                 itemsToReset.Add(library.Id);
-            if (command.ForceMediaRefresh && !item.ForceMediaRefresh && (reset || item.Status == LibrarySyncJobStatus.Queued))
+            if (
+                command.ForceMediaRefresh
+                && !item.ForceMediaRefresh
+                && (reset || item.Status == LibrarySyncJobStatus.Queued)
+            )
                 itemsToPromote.Add(library.Id);
         }
 
-        var resetAdmissions = itemsToReset.Count == 0
-            ? []
-            : await dbContext.LibrarySyncJobQueues.ResetLibrarySyncJobQueue(itemsToReset, cancellationToken);
+        var resetAdmissions =
+            itemsToReset.Count == 0
+                ? []
+                : await dbContext.LibrarySyncJobQueues.ResetLibrarySyncJobQueue(itemsToReset, cancellationToken);
         if (itemsToPromote.Count > 0)
         {
-            await dbContext.LibrarySyncJobQueues
-                .Where(x => itemsToPromote.Contains(x.PlexLibraryId) && x.Status == LibrarySyncJobStatus.Queued)
+            await dbContext
+                .LibrarySyncJobQueues.Where(x =>
+                    itemsToPromote.Contains(x.PlexLibraryId) && x.Status == LibrarySyncJobStatus.Queued
+                )
                 .ExecuteUpdateAsync(x => x.SetProperty(y => y.ForceMediaRefresh, true), cancellationToken);
         }
 
@@ -156,12 +184,16 @@ public class QueueLibrarySyncJobCommandHandler : ICommandHandler<QueueLibrarySyn
         if (command.ForceLibrarySync && itemsToAdd.Count > 0)
         {
             var admittedIds = itemsToAdd.Select(x => x.PlexLibraryId).ToList();
-            await dbContext.PlexLibraries.Where(x => admittedIds.Contains(x.Id))
+            await dbContext
+                .PlexLibraries.Where(x => admittedIds.Contains(x.Id))
                 .ExecuteUpdateAsync(x => x.SetProperty(y => y.Outdated, true), cancellationToken);
         }
 
         var mediaTypes = libraries.ToDictionary(x => x.Id, x => x.Type);
-        return (itemsToAdd.Select(x => (x, mediaTypes[x.PlexLibraryId])).ToList(), shouldDispatch || itemsToAdd.Count > 0);
+        return (
+            itemsToAdd.Select(x => (x, mediaTypes[x.PlexLibraryId])).ToList(),
+            shouldDispatch || itemsToAdd.Count > 0
+        );
     }
 
     private static int GetPriority(PlexMediaType type)

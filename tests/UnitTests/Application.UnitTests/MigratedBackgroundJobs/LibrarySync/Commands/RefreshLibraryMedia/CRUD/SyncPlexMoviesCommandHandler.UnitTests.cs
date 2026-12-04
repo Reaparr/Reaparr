@@ -1,3 +1,6 @@
+using Microsoft.Data.Sqlite;
+using SQLitePCL;
+
 namespace Reaparr.Application.UnitTests;
 
 [NotInParallel]
@@ -1036,6 +1039,80 @@ public class SyncPlexMoviesCommandHandlerUnitTests : BaseCommandUnitTest<SyncPle
             })
             .Single()
             .ShouldBe(before);
+    }
+
+    [Test]
+    public async Task ShouldStoreCountriesForAllNewMovies_WhenMovieIdsExceedSqliteBindLimit()
+    {
+        // Arrange
+        const int changedCount = 150;
+        var seed = await SetupDatabase(713461, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 1;
+        });
+        var db = IDbContext;
+        var library = await db.PlexLibraries.SingleAsync(CancellationToken);
+        var control = await db.PlexMovies.SingleAsync(CancellationToken);
+        var controlId = control.Id;
+        var incoming = FakeData.GetPlexMovies(seed).Generate(changedCount);
+        var oldCountry = new PlexCountry { Key = "old-country", Name = "Old country" };
+        var newCountry = new PlexCountry { Key = "new-country", Name = "New country" };
+        db.PlexCountries.AddRange(oldCountry, newCountry);
+        await db.SaveChangesAsync(CancellationToken);
+        db.PlexMovieCountries.Add(new PlexMovieCountries(oldCountry.Id, library.Id, controlId));
+        await db.SaveChangesAsync(CancellationToken);
+        for (var i = 0; i < incoming.Count; i++)
+        {
+            var movie = incoming[i];
+            movie.PlexApiRatingKey = 100_000 + i;
+            movie.Countries.Clear();
+            movie.Countries.Add(newCountry);
+            movie.MediaDataList.Clear();
+        }
+        SetIds(library, incoming);
+        library.Movies.AddRange(incoming);
+        control.Id = 0;
+        library.Movies.Add(control);
+        var metadata = new InsertMediaMetaDataCommandResponse(library)
+        {
+            PlexCountries = new Dictionary<string, PlexCountry> { [newCountry.Key] = newCountry },
+        };
+
+        var database = ((DbContext)db).Database;
+        var connection = (SqliteConnection)database.GetDbConnection();
+        await database.OpenConnectionAsync(CancellationToken);
+        var handle = connection.Handle.ShouldNotBeNull();
+        var originalLimit = raw.sqlite3_limit(handle, raw.SQLITE_LIMIT_VARIABLE_NUMBER, 128);
+        try
+        {
+            // Act
+            var result = await TestHandlerExecuteAsync<CrudMoviesReport>(new SyncPlexMoviesCommand(metadata));
+
+            // Assert
+            result.IsSuccess.ShouldBeTrue();
+            result.Errors.Count.ShouldBe(0);
+            result.Value.CreatedMovies.ShouldBe(changedCount);
+            result.Value.UnchangedMovies.ShouldBe(1);
+        }
+        finally
+        {
+            raw.sqlite3_limit(handle, raw.SQLITE_LIMIT_VARIABLE_NUMBER, originalLimit);
+            await database.CloseConnectionAsync();
+        }
+        var countries = await db
+            .PlexMovieCountries.OrderBy(x => x.PlexMovieId)
+            .Select(x => new { x.PlexMovieId, x.CountryId })
+            .ToListAsync(CancellationToken);
+        countries
+            .Select(x => (x.PlexMovieId, x.CountryId))
+            .ShouldBe(
+                incoming
+                    .Select(x => (PlexMovieId: x.Id, CountryId: newCountry.Id))
+                    .Append((PlexMovieId: controlId, CountryId: oldCountry.Id))
+                    .OrderBy(x => x.PlexMovieId)
+            );
     }
 
     private void SetIds(PlexLibrary library, List<PlexMovie> newPlexMovies)
