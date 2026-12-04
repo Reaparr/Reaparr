@@ -44,7 +44,47 @@ describe('Download details opening ownership', () => {
 	afterEach(() => {
 		pending.forEach((release) => release());
 		pending.clear();
+		if (Cypress.isBrowser({ family: 'chromium' })) {
+			cy.then(() => Cypress.automation('remote:debugger:protocol', { command: 'Network.setCacheDisabled', params: { cacheDisabled: false } }));
+		}
 	});
+
+	for (const firstResponse of ['snapshot', 'poll'] as const) {
+		it(`merges overlapping initial log reads when the ${firstResponse} arrives first`, () => {
+			// Chromium serializes identical cacheable GETs. Exercise both network completions independently.
+			if (Cypress.isBrowser({ family: 'chromium' })) {
+				cy.then(() => Cypress.automation('remote:debugger:protocol', { command: 'Network.setCacheDisabled', params: { cacheDisabled: true } }));
+			}
+			let reads = 0;
+			cy.then(() => {
+				cy.intercept({ method: 'GET', pathname: `/api/Download/logs/${first.id}` }, (req) => {
+					const index = reads++;
+					if (index > 1) {
+						req.alias = 'afterMerge';
+						req.reply({ body: generateResultDTO([]), ...headers });
+						return;
+					}
+					req.alias = index === 0 ? 'snapshot' : 'poll';
+					const ids = index === 0 ? [101, 102] : [102, 103];
+					req.reply({ delay: index === 0 ? 5000 : firstResponse === 'snapshot' ? 7000 : 0, body: generateResultDTO(ids.map((id) => log(id, `row ${id}`))), ...headers, headers: { ...headers.headers, 'cache-control': 'no-store' } });
+				});
+				visible(`column-actions-details-${first.id}`).click();
+			});
+			visible('download-details-dialog-tab-2').click();
+			visible('download-details-dialog-tab-content-2').findByRole('button', { name: 'Copy all logs' }).should('be.visible');
+			cy.wrap(null).should(() => expect(reads).to.equal(1));
+			cy.tick(1000);
+			cy.wrap(null).should(() => expect(reads).to.equal(2));
+			cy.wait(`@${firstResponse}`);
+			cy.contains(firstResponse === 'snapshot' ? 'row 101' : 'row 103').should('be.visible');
+			cy.contains(firstResponse === 'snapshot' ? 'row 103' : 'row 101').should('not.exist');
+			cy.wait(firstResponse === 'snapshot' ? '@poll' : '@snapshot');
+			cy.get('.logs-panel .log-row').should('have.length', 3);
+			for (const id of [101, 102, 103]) cy.get(`[id="download-log-entry-${id}"]`).should('have.length', 1);
+			cy.tick(1000);
+			cy.wait('@afterMerge').its('request.query.sinceId').should('equal', '103');
+		});
+	}
 
 	it('does not poll the kept-alive hidden tab, even after a pending response, and catches up on return', () => {
 		let reads = 0;
