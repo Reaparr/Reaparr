@@ -5,6 +5,7 @@ namespace Reaparr.Domain;
 /// </summary>
 public static class TelemetryProfileProperty
 {
+    // Keep Reaparr's established PostHog nickname key, even though the default display lookup uses "name".
     public const string Name = "$name";
     public const string SettingsPrefix = "settings.";
     public const string HeaderAuthentication = SettingsPrefix + "authenticationSettings.headerAuthentication";

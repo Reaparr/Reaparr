@@ -133,7 +133,7 @@ public class CheckForUpdatesCommandHandler : ICommandHandler<CheckForUpdatesComm
                 );
 
             var desktopReleasesResult = await _commandExecutor.Send(new GetGitHubReleasesCommand(), cancellationToken);
-
+            LogConsumedReleaseFetchFailure(desktopReleasesResult);
             return Result.Ok(
                 new AppUpdateCheckResult
                 {
@@ -153,6 +153,7 @@ public class CheckForUpdatesCommandHandler : ICommandHandler<CheckForUpdatesComm
         var nonDesktopUpdateResult = await Result.Try(() => _velopackManager.CheckForUpdatesAsync());
         if (nonDesktopUpdateResult.IsSuccess && nonDesktopUpdateResult.Value is not null)
         {
+            LogConsumedReleaseFetchFailure(releasesResult);
             var targetVersion = nonDesktopUpdateResult.Value.TargetFullRelease.Version.ToString();
             _log.Here().Information("Update available: {Version}", targetVersion);
 
@@ -192,5 +193,15 @@ public class CheckForUpdatesCommandHandler : ICommandHandler<CheckForUpdatesComm
                 ReleaseNotes = releases,
             }
         );
+    }
+
+    private void LogConsumedReleaseFetchFailure(Result<IReadOnlyList<ReleaseNote>> result)
+    {
+        if (result.IsFailed && !result.IsCancelled && !result.HasStatusCode(HttpCodes.Status429TooManyRequests))
+            _log.Here()
+                .Warning(
+                    "GitHub release notes fetch failed while a Velopack update was available: {Errors}",
+                    string.Join("; ", result.Errors.Select(x => x.Message))
+                );
     }
 }

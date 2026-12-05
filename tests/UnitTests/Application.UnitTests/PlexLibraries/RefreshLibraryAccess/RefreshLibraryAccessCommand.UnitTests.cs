@@ -1,3 +1,6 @@
+using Serilog.Core;
+using Serilog.Events;
+
 namespace Reaparr.Application.UnitTests;
 
 public class RefreshLibraryAccessCommandUnitTests : BaseUnitTest<RefreshLibraryAccessHandler>
@@ -112,5 +115,52 @@ public class RefreshLibraryAccessCommandUnitTests : BaseUnitTest<RefreshLibraryA
         // Assert
         result.IsFailed.ShouldBeTrue();
         Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldLogServerAndAccountOnly_WhenLibraryRefreshTimesOut(bool cancelled)
+    {
+        // Arrange
+        var sink = new Mock<ILogEventSink>();
+        await using var logger = new LoggerConfiguration().MinimumLevel.Warning().WriteTo.Sink(sink.Object).CreateLogger();
+        await SetupDatabase(4602, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexServerCount = 1;
+        });
+        var db = IDbContext;
+        var server = await db.PlexServers.SingleAsync(CancellationToken);
+        var account = await db.PlexAccounts.SingleAsync(CancellationToken);
+        var failure = cancelled
+            ? ResultExtensions.TaskIsCancelled("Library refresh").ToResult<List<PlexLibrary>>()
+            : ResultExtensions.Create408RequestTimeoutError("Plex request timed out").ToResult<List<PlexLibrary>>();
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(new GetLibrarySectionsCommand(server.Id, account.Id), CancellationToken))
+            .ReturnsAsync(failure)
+            .Verifiable(Times.Once());
+
+        // Act
+        var handler = new RefreshLibraryAccessHandler(logger, executor.Object, db, executor.Object);
+        var result = await handler.ExecuteAsync(new RefreshLibraryAccessCommand(account.Id, server.Id), CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBe(cancelled);
+        result.Errors.Count.ShouldBe(1);
+        result.HasStatusCode(HttpCodes.Status408RequestTimeout).ShouldBe(!cancelled);
+        sink.Verify(x => x.Emit(It.IsAny<LogEvent>()), cancelled ? Times.Never() : Times.Once());
+        if (!cancelled)
+            sink.Verify(
+                x => x.Emit(It.Is<LogEvent>(e =>
+                    e.Level == LogEventLevel.Warning
+                    && e.Properties["PlexServerName"].Equals(new ScalarValue(server.Name))
+                    && e.Properties["PlexAccountName"].Equals(new ScalarValue(account.DisplayName))
+                )),
+                Times.Once()
+            );
+        executor.Verify();
     }
 }

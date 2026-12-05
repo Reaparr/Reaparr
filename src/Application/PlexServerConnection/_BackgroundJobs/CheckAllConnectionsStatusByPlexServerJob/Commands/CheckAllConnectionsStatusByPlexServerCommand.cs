@@ -91,53 +91,77 @@ public class CheckAllConnectionsStatusByPlexServerHandler
             return Result.Merge(connectionResults.Select(x => x.Result).ToArray()).ToResult();
 
         var snapshottedConnectionIds = connections.Select(x => x.Id).ToHashSet();
-        var currentConnections = await _dbContext
-            .PlexServerConnections.AsTracking()
-            .Include(x => x.LatestConnectionStatus)
-            .Where(x => x.PlexServerId == plexServerId)
-            .ToDictionaryAsync(x => x.Id, cancellationToken);
-
-        var statuses = new List<PlexServerStatus>(currentConnections.Count);
-        var failures = new List<Result<PlexServerStatus>>();
-        foreach (var (connectionId, probe) in connectionResults)
-        {
-            if (!currentConnections.TryGetValue(connectionId, out var connection))
-                continue;
-
-            if (probe.IsFailed)
+        var reconciliationResult = await _dbContext.ExecuteTransactionAsync(
+            async (dbContext, transactionToken) =>
             {
-                failures.Add(probe);
-                continue;
-            }
+                var currentConnections = await dbContext
+                    .PlexServerConnections.AsTracking()
+                    .Include(x => x.LatestConnectionStatus)
+                    .Where(x => x.PlexServerId == plexServerId)
+                    .ToDictionaryAsync(x => x.Id, transactionToken);
 
-            var status = probe.Value;
-            if (connection.LatestConnectionStatus is { } existing)
-            {
-                existing.IsSuccessful = status.IsSuccessful;
-                existing.StatusCode = status.StatusCode;
-                existing.StatusMessage = status.StatusMessage;
-                existing.LastChecked = status.LastChecked;
-            }
-            else
-                _dbContext.PlexServerStatuses.Add(status);
+                var statuses = new List<PlexServerStatus>(currentConnections.Count);
+                var failures = new List<Result<PlexServerStatus>>();
+                var hasCurrentProbeResult = false;
+                foreach (var (connectionId, probe) in connectionResults)
+                {
+                    if (!currentConnections.TryGetValue(connectionId, out var connection))
+                        continue;
 
-            statuses.Add(status);
-        }
+                    if (probe.IsFailed)
+                    {
+                        failures.Add(probe);
+                        continue;
+                    }
 
-        var hasCurrentProbeResult = statuses.Count > 0;
-        if (hasCurrentProbeResult)
-        {
-            var saved = await Result.Try(() => _dbContext.SaveChangesAsync(cancellationToken));
-            if (saved.IsCancelledOrFailed)
-                return saved.ToResult<List<PlexServerStatus>>().LogIfFailed();
-        }
+                    hasCurrentProbeResult = true;
+                    var status = probe.Value;
+                    if (connection.LatestConnectionStatus is { } existing)
+                    {
+                        if (existing.LastChecked <= status.LastChecked)
+                        {
+                            existing.IsSuccessful = status.IsSuccessful;
+                            existing.StatusCode = status.StatusCode;
+                            existing.StatusMessage = status.StatusMessage;
+                            existing.LastChecked = status.LastChecked;
+                        }
+                        status = existing;
+                    }
+                    else
+                    {
+                        // Keep the probe detached so a transaction retry never reuses a generated ID.
+                        status = new PlexServerStatus
+                        {
+                            PlexServerId = status.PlexServerId,
+                            PlexServerConnectionId = status.PlexServerConnectionId,
+                            IsSuccessful = status.IsSuccessful,
+                            StatusCode = status.StatusCode,
+                            StatusMessage = status.StatusMessage,
+                            LastChecked = status.LastChecked,
+                        };
+                        dbContext.PlexServerStatuses.Add(status);
+                    }
 
-        foreach (var (connectionId, connection) in currentConnections)
-        {
-            if (!snapshottedConnectionIds.Contains(connectionId) && connection.LatestConnectionStatus is { } status)
-                statuses.Add(status);
-        }
+                    statuses.Add(status);
+                }
 
+                foreach (var (connectionId, connection) in currentConnections)
+                {
+                    if (!snapshottedConnectionIds.Contains(connectionId) && connection.LatestConnectionStatus is { } status)
+                        statuses.Add(status);
+                }
+
+                if (hasCurrentProbeResult)
+                    await dbContext.SaveChangesAsync(transactionToken);
+
+                return (Statuses: statuses, Failures: failures, HasCurrentProbeResult: hasCurrentProbeResult);
+            },
+            cancellationToken
+        );
+        if (reconciliationResult.IsCancelledOrFailed)
+            return reconciliationResult.ToResult<List<PlexServerStatus>>().LogIfFailed();
+
+        var (statuses, failures, hasCurrentProbeResult) = reconciliationResult.Value;
         if (failures.Count > 0)
             return Result.Merge(failures.ToArray()).ToResult().LogError();
 

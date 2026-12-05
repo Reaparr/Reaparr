@@ -286,12 +286,9 @@ export default defineNuxtPlugin({
 				$geoip_disable: false,
 			});
 			client.opt_in_capturing({ captureEventName: false });
-			if (identityChanged) {
-				client.identify(bootstrap.distinctId, {
-					$app_version: bootstrap.releaseVersion,
-					build_date: bootstrap.buildDate,
-				});
-			}
+			const releaseProperties = { $app_version: bootstrap.releaseVersion, build_date: bootstrap.buildDate };
+			if (identityChanged) client.identify(bootstrap.distinctId, releaseProperties);
+			else client.setPersonProperties(releaseProperties);
 			client.set_config(collectorConfig);
 			const backendHostname = getBackendHostname(globalStore.config.baseUrl);
 			client.set_config({ tracing_headers: backendHostname ? [backendHostname] : [] });

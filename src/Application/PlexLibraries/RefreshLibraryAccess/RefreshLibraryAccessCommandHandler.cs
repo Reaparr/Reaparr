@@ -147,8 +147,19 @@ public class RefreshLibraryAccessHandler
                 cancellationToken
             );
 
-            if (libraries.IsCancelled || libraries.HasStatusCode(HttpCodes.Status408RequestTimeout))
+            if (libraries.IsCancelled)
                 return libraries.ToResult();
+
+            if (libraries.HasStatusCode(HttpCodes.Status408RequestTimeout))
+            {
+                _log.Here()
+                    .Warning(
+                        "Timed out retrieving libraries for PlexServer {PlexServerName} and PlexAccount {PlexAccountName}",
+                        plexServerName,
+                        plexAccountName
+                    );
+                return libraries.ToResult();
+            }
 
             if (libraries.IsFailed)
             {
