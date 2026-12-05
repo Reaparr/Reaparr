@@ -328,7 +328,7 @@ dotnet run --project tools/Build -- desktop ci-package \
 
 ### GitHub release download notes
 
-The shared desktop release workflow generates the **Download Reaparr** section after uploading assets and before publishing the draft. It checks that all six desktop installers are uploaded, lists portable archives only when present, and preserves the draft’s changelog. The links target the exact stable or development tag being published.
+The stable and dev release workflows add **Download Reaparr** to the GitHub release description when publishing the draft, after verifying that all six desktop installers uploaded. Optional portable archives appear only when uploaded. Semantic-release still generates the changelog; the download table is not written to `CHANGELOG.md`.
 
 Run the release-note fixtures without publishing: `node --test .github/scripts/release-notes.test.mjs`.
 

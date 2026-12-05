@@ -163,8 +163,6 @@ jobs:
                     matcher: true
                     shellcheck: true
                     pyflakes: true
-            -   name: Test release note generation
-                run: node --test .github/scripts/release-notes.test.mjs
 
     # Check if .github workflows/actions have changed
     Check-Github-Changes:

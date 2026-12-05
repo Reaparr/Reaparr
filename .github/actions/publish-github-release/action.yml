@@ -1,0 +1,25 @@
+name: Publish GitHub Release
+description: Verify uploaded installers, add download links, and publish the draft.
+inputs:
+    tag:
+        description: Exact tag of the draft release
+        required: true
+    channel:
+        description: Velopack channel (stable or dev)
+        required: true
+runs:
+    using: composite
+    steps:
+        -   name: Verify installers and publish the draft
+            shell: bash
+            env:
+                RELEASE_TAG: ${{ inputs.tag }}
+                VELOPACK_CHANNEL: ${{ inputs.channel }}
+            run: |
+                notes_file="$RUNNER_TEMP/release-notes.md"
+                gh release view "$RELEASE_TAG" \
+                    --repo "$GITHUB_REPOSITORY" \
+                    --json tagName,isDraft,body,assets \
+                    | node .github/scripts/release-notes.mjs "$GITHUB_REPOSITORY" "$RELEASE_TAG" "$VELOPACK_CHANNEL" \
+                        > "$notes_file"
+                gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$notes_file" --draft=false

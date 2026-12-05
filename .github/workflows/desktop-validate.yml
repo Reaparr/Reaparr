@@ -53,11 +53,6 @@ on:
                 required: false
                 type: boolean
                 default: false
-            publish_release:
-                description: 'Publish/finalize the GitHub Release after all desktop assets are uploaded'
-                required: false
-                type: boolean
-                default: false
             velopack_channel:
                 description: 'Velopack update channel (dev or stable)'
                 required: true
@@ -89,11 +84,11 @@ jobs:
                     NUXT_PUBLIC_RP_HOST: ${{ inputs.telemetry_host }}
                     NUXT_PUBLIC_RP_KEY: ${{ inputs.telemetry_project_token }}
                     NUXT_PUBLIC_VERSION: ${{ inputs.version }}
-                    NUXT_SOURCEMAP_CLIENT: ${{ (inputs.upload_artifacts || inputs.upload_source_maps || inputs.push || inputs.publish_release) && 'hidden' || '' }}
+                    NUXT_SOURCEMAP_CLIENT: ${{ (inputs.upload_artifacts || inputs.upload_source_maps || inputs.push) && 'hidden' || '' }}
                 run: bun run generate --fail-on-error
 
             -   name: Inject metadata for deferred source maps
-                if: inputs.upload_artifacts && !(inputs.upload_source_maps || inputs.push || inputs.publish_release)
+                if: inputs.upload_artifacts && !(inputs.upload_source_maps || inputs.push)
                 working-directory: src/AppHost/ClientApp/
                 env:
                     POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_CLI_API_KEY }}
@@ -108,11 +103,11 @@ jobs:
                     bunx --no-install posthog-cli sourcemap inject --directory .output/public --release-name reaparr --release-version "$RELEASE_VERSION"
 
             -   name: Archive deferred source maps
-                if: inputs.upload_artifacts && !(inputs.upload_source_maps || inputs.push || inputs.publish_release)
+                if: inputs.upload_artifacts && !(inputs.upload_source_maps || inputs.push)
                 run: tar -cf "${{ runner.temp }}/frontend-source-maps-desktop.tar" -C src/AppHost/ClientApp/.output/public .
 
             -   name: Retain deferred source maps
-                if: inputs.upload_artifacts && !(inputs.upload_source_maps || inputs.push || inputs.publish_release)
+                if: inputs.upload_artifacts && !(inputs.upload_source_maps || inputs.push)
                 uses: actions/upload-artifact@v7
                 with:
                     name: frontend-source-maps-desktop
@@ -121,7 +116,7 @@ jobs:
                     retention-days: 1
 
             -   name: Upload private source maps
-                if: inputs.upload_source_maps || inputs.push || inputs.publish_release
+                if: inputs.upload_source_maps || inputs.push
                 uses: ./.github/actions/posthog-source-maps/
                 with:
                     directory: .output/public

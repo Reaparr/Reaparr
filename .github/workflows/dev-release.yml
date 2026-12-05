@@ -81,7 +81,6 @@ jobs:
             download_previous_release: true
             upload_source_maps: false
             push: false
-            publish_release: false
             version: ${{ needs.release-plan.outputs.new-release-version }}
             informational_version: ${{ needs.release-plan.outputs.new-release-version }}
             telemetry_host: ${{ vars.TELEMETRY_HOST }}
@@ -189,7 +188,6 @@ jobs:
             download_previous_release: false
             upload_source_maps: false
             push: true
-            publish_release: true
             version: ${{ needs.release-plan.outputs.new-release-version }}
             informational_version: ${{ needs.release-plan.outputs.new-release-version }}
             telemetry_host: ${{ vars.TELEMETRY_HOST }}
@@ -221,9 +219,29 @@ jobs:
             posthog_cli_host: ${{ vars.POSTHOG_CLI_HOST }}
             tags: "dev"
 
+    publish-release:
+        name: Publish GitHub Release (DEV)
+        needs: [ release-plan, publish-desktop ]
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        steps:
+            -   name: Checkout source code
+                uses: actions/checkout@v7
+                with:
+                    persist-credentials: false
+                    ref: ${{ github.sha }}
+
+            -   uses: ./.github/actions/publish-github-release/
+                env:
+                    GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                with:
+                    tag: v${{ needs.release-plan.outputs.new-release-version }}
+                    channel: dev
+
     notify-discord:
         name: Notify Discord
-        needs: [ release-plan, finalize-release, publish-docker, publish-desktop ]
+        needs: [ release-plan, publish-docker, publish-release ]
         if: needs.release-plan.outputs.new-release-published == 'true'
         runs-on: ubuntu-latest
         steps:

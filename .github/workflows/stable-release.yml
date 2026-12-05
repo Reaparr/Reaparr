@@ -80,7 +80,6 @@ jobs:
             POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_CLI_API_KEY }}
         with:
             push: true
-            publish_release: true
             version: ${{ needs.semantic-release.outputs.new-release-version }}
             informational_version: ${{ needs.semantic-release.outputs.new-release-version }}
             telemetry_host: ${{ vars.TELEMETRY_HOST }}
@@ -109,10 +108,29 @@ jobs:
             posthog_cli_host: ${{ vars.POSTHOG_CLI_HOST }}
             tags: "latest"
 
-    # Notifications (depends on build-and-publish and build-desktop)
+    publish-release:
+        name: Publish GitHub Release (Stable)
+        needs: [ semantic-release, build-desktop ]
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        steps:
+            -   name: Checkout source code
+                uses: actions/checkout@v7
+                with:
+                    persist-credentials: false
+                    ref: ${{ github.sha }}
+
+            -   uses: ./.github/actions/publish-github-release/
+                env:
+                    GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                with:
+                    tag: v${{ needs.semantic-release.outputs.new-release-version }}
+                    channel: stable
+
     notify-discord:
         name: Notify Discord
-        needs: [ semantic-release, build-and-publish, build-desktop ]
+        needs: [ semantic-release, build-and-publish, publish-release ]
         if: needs.semantic-release.outputs.new-release-published == 'true'
         runs-on: ubuntu-latest
         steps:
