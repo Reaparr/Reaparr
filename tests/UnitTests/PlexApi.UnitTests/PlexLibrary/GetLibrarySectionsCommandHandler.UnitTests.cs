@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using LukeHagar.PlexAPI.SDK;
 using LukeHagar.PlexAPI.SDK.Models.Components;
+using LukeHagar.PlexAPI.SDK.Models.Errors;
 using LukeHagar.PlexAPI.SDK.Models.Requests;
 using Reaparr.PlexApi.Contracts;
 
@@ -102,6 +103,48 @@ public class GetLibrarySectionsCommandHandlerUnitTests : BaseUnitTest<GetLibrary
         }
         else
             result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeSameAs(exception);
+        sdk.Verify();
+        factory.Verify();
+    }
+
+    [Test]
+    [Arguments(HttpStatusCode.Unauthorized)]
+    [Arguments(HttpStatusCode.InternalServerError)]
+    public async Task ShouldFailSectionFetchAndKeepOnlyUnexpectedSdkExceptions(HttpStatusCode status)
+    {
+        // Arrange
+        await SetupDatabase(9302, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+        });
+        var serverId = await IDbContext.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
+        using var response = new HttpResponseMessage(status);
+        var exception = new SDKException("API error occurred", response, string.Empty);
+        var sdk = new Mock<IPlexAPI>();
+        sdk.Setup(x => x.Library.GetSectionsAsync()).ThrowsAsync(exception).Verifiable(Times.Once());
+        var factory = Mock.Mock<IPlexApiClientFactory>();
+        factory
+            .Setup(x => x.CreateClient(It.IsAny<string>(), It.IsAny<PlexApiClientOptions>(), CancellationToken))
+            .Returns(sdk.Object)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.ExecuteAsync(new GetLibrarySectionsCommand(serverId), CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.ValueOrDefault.ShouldBeNull();
+        if (status == HttpStatusCode.Unauthorized)
+        {
+            result.HasPlex401UnauthorizedError().ShouldBeTrue();
+            result.HasError<ExceptionalError>(out _).ShouldBeFalse();
+        }
+        else
+        {
+            result.GetStatusCodeReason()!.Metadata[ResultExtensions.StatusCodeName].ShouldBe(500);
+            result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeSameAs(exception);
+        }
         sdk.Verify();
         factory.Verify();
     }
