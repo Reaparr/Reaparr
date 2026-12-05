@@ -59,11 +59,6 @@ on:
                 required: false
                 type: boolean
                 default: false
-            publish_release:
-                description: 'Publish/finalize the GitHub Release after all desktop assets are uploaded'
-                required: false
-                type: boolean
-                default: false
             velopack_channel:
                 description: 'Velopack update channel (dev or stable)'
                 required: true
@@ -92,7 +87,6 @@ jobs:
             download_previous_release: ${{ inputs.download_previous_release }}
             upload_source_maps: ${{ inputs.upload_source_maps }}
             push: ${{ inputs.push }}
-            publish_release: ${{ inputs.publish_release }}
             velopack_channel: ${{ inputs.velopack_channel }}
         secrets:
             RELEASE_GITHUB_TOKEN: ${{ secrets.RELEASE_GITHUB_TOKEN }}
@@ -175,55 +169,3 @@ jobs:
                         --token "$GITHUB_TOKEN"
                     )
                     "${upload_args[@]}"
-    verify-release:
-        name: Verify GitHub Release exists
-        needs: [ upload-artifacts ]
-        if: ${{ !cancelled() && inputs.push && needs.upload-artifacts.result == 'success' }}
-        runs-on: ubuntu-latest
-
-        steps:
-            -   name: Verify release exists before parallel uploads
-                shell: bash
-                env:
-                    GH_TOKEN: ${{ secrets.RELEASE_GITHUB_TOKEN }}
-                    RELEASE_TAG: v${{ inputs.version }}
-                run: |
-                    gh release view "$RELEASE_TAG" \
-                        --repo "$GITHUB_REPOSITORY" \
-                        --json tagName \
-                        --jq '.tagName'
-
-
-    publish-release:
-        name: Publish GitHub Release
-        needs: [ verify-release ]
-        if: ${{ !cancelled() && inputs.push && inputs.publish_release && needs.verify-release.result == 'success' }}
-        runs-on: ubuntu-latest
-
-        steps:
-            -   name: Checkout source code
-                uses: actions/checkout@v7
-                with:
-                    persist-credentials: false
-                    ref: ${{ github.sha }}
-
-            -   name: Verify uploaded installers and generate release notes
-                shell: bash
-                env:
-                    GH_TOKEN: ${{ secrets.RELEASE_GITHUB_TOKEN }}
-                    RELEASE_TAG: v${{ inputs.version }}
-                    VELOPACK_CHANNEL: ${{ inputs.velopack_channel }}
-                run: |
-                    set -euo pipefail
-
-                    gh release view "$RELEASE_TAG" \
-                        --repo "$GITHUB_REPOSITORY" \
-                        --json tagName,isDraft,body,assets \
-                        | node .github/scripts/release-notes.mjs "$GITHUB_REPOSITORY" "$RELEASE_TAG" "$VELOPACK_CHANNEL" \
-                            > release-notes.md
-            -   name: Publish GitHub Release after asset verification
-                shell: bash
-                env:
-                    GH_TOKEN: ${{ secrets.RELEASE_GITHUB_TOKEN }}
-                    RELEASE_TAG: v${{ inputs.version }}
-                run: gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md --draft=false
