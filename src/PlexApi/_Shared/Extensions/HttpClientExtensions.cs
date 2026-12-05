@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Text.Json;
 using LukeHagar.PlexAPI.SDK.Models.Errors;
 using LukeHagar.PlexAPI.SDK.Models.Requests;
@@ -65,6 +66,11 @@ public static class HttpClientExtensions
         {
             // A timed-out request has no authoritative response and is not an unexpected exception.
             return ResultExtensions.Create408RequestTimeoutError("Plex request timed out").LogWarning();
+        }
+        catch (HttpRequestException exception)
+            when (exception.InnerException is SocketException { SocketErrorCode: SocketError.ConnectionRefused })
+        {
+            return Result.Fail<T>("Plex server refused the connection").Add502BadGatewayError().LogWarning();
         }
         catch (HttpRequestException httpRequestException)
         {
