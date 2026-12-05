@@ -627,6 +627,28 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
             if (args.Error is TaskCanceledException)
                 return errorResult;
 
+            if (
+                package is { IsSupportDownloadInRange: true, TotalFileSize: > 0, Chunks.Length: > 0 }
+                && (args.Error is HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded }
+                    || args.Error.InnerException is HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded })
+            )
+            {
+                // The completion callback can advance beyond the last sampled progress update.
+                var receivedBytes = package.ReceivedBytesSize;
+                var progressResult = await _downloadTaskUpdateDispatcher.PersistProgressAsync(
+                    key,
+                    new DownloadTaskProgress
+                    {
+                        DataTotal = package.TotalFileSize,
+                        DataReceived = receivedBytes,
+                        Percentage = receivedBytes * 100m / package.TotalFileSize,
+                    },
+                    package.ToSnapshot(),
+                    CancellationToken.None
+                );
+                progressResult.LogIfFailed();
+            }
+
             errorResult.LogError();
             await SetDownloadStatusAsync(GetFailureStatus(errorResult), errorResult);
             return errorResult;
