@@ -325,7 +325,9 @@ public class SyncPlexMoviesCommandHandlerUnitTests : BaseCommandUnitTest<SyncPle
     }
 
     [Test]
-    public async Task ShouldReplaceAllMovies_WhenForceMediaRefreshIsTrue()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldReplaceMovies_WhenRefreshIsForcedOrCachedKeysAreDuplicated(bool force)
     {
         // Arrange
         await SetupDatabase(713459, config =>
@@ -337,11 +339,22 @@ public class SyncPlexMoviesCommandHandlerUnitTests : BaseCommandUnitTest<SyncPle
         var library = IDbContext.PlexLibraries.First();
         var movies = IDbContext.PlexMovies.AsNoTracking().OrderBy(x => x.Id).ToList();
         var originalIds = movies.Select(x => x.Id).ToList();
+        var expectedKeys = movies.Select(x => x.PlexApiRatingKey).Order().ToArray();
+        if (!force)
+        {
+            var updated = await IDbContext
+                .PlexMovies.Where(x => x.Id == movies[1].Id)
+                .ExecuteUpdateAsync(
+                    setters => setters.SetProperty(x => x.PlexApiRatingKey, movies[0].PlexApiRatingKey),
+                    CancellationToken
+                );
+            updated.ShouldBe(1);
+        }
         SetIds(library, movies);
         library.Movies.AddRange(movies);
         var command = new SyncPlexMoviesCommand(
             new InsertMediaMetaDataCommandResponse(library),
-            ForceMediaRefresh: true
+            ForceMediaRefresh: force
         );
 
         // Act
@@ -352,6 +365,9 @@ public class SyncPlexMoviesCommandHandlerUnitTests : BaseCommandUnitTest<SyncPle
         var replacedMovies = IDbContext.PlexMovies.AsNoTracking().OrderBy(x => x.Id).ToList();
         replacedMovies.Count.ShouldBe(2);
         replacedMovies.Select(x => x.Id).ShouldAllBe(id => !originalIds.Contains(id));
+        replacedMovies.Select(x => x.PlexApiRatingKey).Order().ShouldBe(expectedKeys);
+        result.Value.CreatedMovies.ShouldBe(2);
+        result.Value.DeletedMovies.ShouldBe(2);
     }
 
     [Test]

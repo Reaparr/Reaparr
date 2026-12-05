@@ -50,7 +50,9 @@ public class SyncPlexOtherVideosCommandHandler
         var library = command.LibraryMetadata.PlexLibrary;
         var incoming = library.OtherVideos.ToList();
 
-        var incomingKeys = incoming.Select(video => video.PlexApiRatingKey).ToHashSet();
+        var incomingKeys = new HashSet<int>(incoming.Count);
+        incoming.RemoveAll(video => !incomingKeys.Add(video.PlexApiRatingKey));
+
         var changedVideos = new List<PlexOtherVideo>();
         var report = new CrudOtherVideosReport();
 

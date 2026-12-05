@@ -140,7 +140,8 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
         CancellationToken cancellationToken
     )
     {
-        var incomingKeys = incomingMovies.Select(movie => movie.PlexApiRatingKey).ToHashSet();
+        var incomingKeys = new HashSet<int>(incomingMovies.Count);
+        incomingMovies.RemoveAll(movie => !incomingKeys.Add(movie.PlexApiRatingKey));
 
         return await Result.Try(async Task () =>
         {
@@ -154,7 +155,19 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
                     x.MediaDataList.Count
                 ))
                 .ToListAsync(cancellationToken);
-            // Full refresh replaces stored rows even when their rating keys are not unique.
+            if (
+                !forceMediaRefresh
+                && currentMovies.Select(x => x.PlexApiRatingKey).ToHashSet().Count != currentMovies.Count
+            )
+            {
+                _log.Here()
+                    .Warning(
+                        "Rebuilding movie library {PlexLibraryId} because cached rating keys are duplicated",
+                        plexLibraryId
+                    );
+                forceMediaRefresh = true;
+            }
+
             var currentByKey = forceMediaRefresh ? null : currentMovies.ToDictionary(x => x.PlexApiRatingKey);
             var created = new List<PlexMovie>();
             var updated = new List<PlexMovie>();
