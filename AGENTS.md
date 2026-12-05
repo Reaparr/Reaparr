@@ -59,6 +59,8 @@ On Linux, `trash` resolves to `gio trash` or `trash-cli`.
 
 If working on the backend, load the relevant available skills for project-specific conventions and .NET development best practices, prioritizing Reaparr-specific guidance. Use native repository tools (`read`, `edit`, `write`, `glob`, `lsp`, and short `bash` commands) for backend file reads, edits, searches, refactors, and diagnostics.
 
+**SQLite startup recovery is settled policy.** If the existing database is corrupt, cannot open, or cannot migrate, preserve the current `ReaparrDbContextManager` behavior: back up the database and available WAL/SHM files to the configured backup location, reset only after backup succeeds, and continue startup with a fresh database. Do not recommend or implement replacing this flow with a fail-stop/manual-restore requirement or in-place repair.
+
 Backend tests should use the repository's native test tooling, preferably `dotnet-test-mcp` when available. Do not use IDE run configurations for test execution:
 
 - `dotnet-test-mcp:list_test_projects`
