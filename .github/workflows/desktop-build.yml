@@ -201,33 +201,29 @@ jobs:
         runs-on: ubuntu-latest
 
         steps:
-            -   name: Verify all desktop assets uploaded
+            -   name: Checkout source code
+                uses: actions/checkout@v7
+                with:
+                    persist-credentials: false
+                    ref: ${{ github.sha }}
+
+            -   name: Verify uploaded installers and generate release notes
                 shell: bash
                 env:
                     GH_TOKEN: ${{ secrets.RELEASE_GITHUB_TOKEN }}
                     RELEASE_TAG: v${{ inputs.version }}
+                    VELOPACK_CHANNEL: ${{ inputs.velopack_channel }}
                 run: |
                     set -euo pipefail
 
-                    asset_names="$(gh release view "$RELEASE_TAG" \
+                    gh release view "$RELEASE_TAG" \
                         --repo "$GITHUB_REPOSITORY" \
-                        --json assets \
-                        --jq '.assets[].name')"
-
-                    if [[ -z "$asset_names" ]]; then
-                        echo "::error::Release $RELEASE_TAG has no uploaded desktop assets." >&2
-                        exit 1
-                    fi
-
-                    for rid in win-x64 win-arm64 linux-x64 linux-arm64 osx-x64 osx-arm64; do
-                        if ! grep -F -- "$rid" <<< "$asset_names" >/dev/null; then
-                            echo "::error::Release $RELEASE_TAG is missing desktop assets for $rid." >&2
-                            exit 1
-                        fi
-                    done
+                        --json tagName,isDraft,body,assets \
+                        | node .github/scripts/release-notes.mjs "$GITHUB_REPOSITORY" "$RELEASE_TAG" "$VELOPACK_CHANNEL" \
+                            > release-notes.md
             -   name: Publish GitHub Release after asset verification
                 shell: bash
                 env:
                     GH_TOKEN: ${{ secrets.RELEASE_GITHUB_TOKEN }}
                     RELEASE_TAG: v${{ inputs.version }}
-                run: gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+                run: gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md --draft=false

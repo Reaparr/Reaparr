@@ -326,6 +326,12 @@ dotnet run --project tools/Build -- desktop ci-package \
   --artifact-dir Releases
 ```
 
+### GitHub release download notes
+
+The shared desktop release workflow generates the **Download Reaparr** section after uploading assets and before publishing the draft. It checks that all six desktop installers are uploaded, lists portable archives only when present, and preserves the draft’s changelog. The links target the exact stable or development tag being published.
+
+Run the release-note fixtures without publishing: `node --test .github/scripts/release-notes.test.mjs`.
+
 ### Run workflow
 
 `desktop run` performs publish/package work and then launches the output unless `--dry-run` is set.
