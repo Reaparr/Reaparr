@@ -1,0 +1,13 @@
+diff --git a/src/components/header/QHeader.js b/src/components/header/QHeader.js
+--- a/src/components/header/QHeader.js
++++ b/src/components/header/QHeader.js
+@@ -167,7 +167,8 @@ export default createComponent({
+ 
+       child.push(
+         h(QResizeObserver, {
+-          debounce: 0,
++          // Updating page padding during observer delivery can resize other observed layout nodes.
++          debounce: 16,
+           onResize
+         })
+       )

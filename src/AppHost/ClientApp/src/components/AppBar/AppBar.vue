@@ -212,35 +212,36 @@ const emit = defineEmits<{
   .app-bar {
     z-index: 4000;
   }
+}
 
-  .app-bar__toolbar {
-    min-width: 0;
-    gap: 0.25rem;
-  }
+// Keep the mounted mobile toolbar sized until Quasar switches to the desktop toolbar.
+.app-bar__toolbar {
+  min-width: 0;
+  gap: 0.25rem;
+}
 
-  .app-bar__toolbar .q-btn {
-    min-width: 44px !important;
-    min-height: 44px !important;
-  }
+.app-bar__toolbar .q-btn {
+  min-width: 44px !important;
+  min-height: 44px !important;
+}
 
-  .app-bar__brand {
-    min-width: 0;
-  }
+.app-bar__brand {
+  min-width: 0;
+}
 
-  .app-bar__logo {
-    height: 2.5rem;
-    width: auto;
-  }
+.app-bar__logo {
+  height: 2.5rem;
+  width: auto;
+}
 
-  .app-bar__title-logo {
-    height: 2rem;
-    width: auto;
-    margin-left: 0.5rem;
-  }
+.app-bar__title-logo {
+  height: 2rem;
+  width: auto;
+  margin-left: 0.5rem;
+}
 
-  .app-bar__overflow {
-    display: inline-flex;
-  }
+.app-bar__overflow {
+  display: inline-flex;
 }
 
 @media (max-width: $breakpoint-xs-max) {
