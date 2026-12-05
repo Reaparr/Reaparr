@@ -268,6 +268,17 @@ public interface IReaparrDbContext : IDisposable
     );
 
     /// <summary>
+    /// Executes an operation in an immediate write transaction without retrying it.
+    /// </summary>
+    /// <param name="operation">The operation to execute using this database context.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A result indicating whether the transaction succeeded or failed.</returns>
+    Task<Result> ExecuteTransactionOnceAsync(
+        Func<IReaparrDbContext, CancellationToken, Task> operation,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
     /// Gets the change-tracking entry for the supplied entity.
     /// </summary>
     /// <param name="entity">The entity whose tracking information should be retrieved.</param>

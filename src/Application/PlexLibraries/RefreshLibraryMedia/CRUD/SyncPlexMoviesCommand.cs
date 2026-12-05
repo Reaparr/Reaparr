@@ -143,7 +143,7 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
         var incomingKeys = new HashSet<int>(incomingMovies.Count);
         incomingMovies.RemoveAll(movie => !incomingKeys.Add(movie.PlexApiRatingKey));
 
-        return await Result.Try(async Task () =>
+        return await Result.Try(async Task<Result> () =>
         {
             var currentMovies = await _dbContext
                 .PlexMovies.Where(x => x.PlexLibraryId == plexLibraryId)
@@ -175,9 +175,6 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
 
             if (currentByKey is null)
             {
-                await _dbContext
-                    .PlexMovies.Where(x => x.PlexLibraryId == plexLibraryId)
-                    .ExecuteDeleteAsync(cancellationToken);
                 created = incomingMovies;
                 deleted = currentMovies;
                 report.CreatedMovies = created.Count;
@@ -231,39 +228,51 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
             incomingMovies.SetRelationshipIds(plexServerId, plexLibraryId);
 
             var updatedIds = updated.Select(x => x.Id).ToList();
-            await _dbContext.BulkDeleteByIdsAsync(
-                updatedIds,
-                (db, ids) => db.PlexMovieData.Where(x => ids.Contains(x.PlexMovieId)),
-                cancellationToken
-            );
-
             var deletedIds = deleted.Select(x => x.Id).ToList();
-            await _dbContext.BulkDeleteByIdsAsync(
-                deletedIds,
-                (db, ids) => db.PlexMovies.Where(x => ids.Contains(x.Id)),
-                cancellationToken
-            );
+            if (currentByKey is null)
+                return await _dbContext.ExecuteTransactionOnceAsync(PersistMoviesAsync, cancellationToken);
 
-            if (updated.Count > 0)
-                await _dbContext.BulkUpdateAsync(updated, BulkConfigPreset.Default, cancellationToken);
+            await PersistMoviesAsync(_dbContext, cancellationToken);
+            return Result.Ok();
 
-            if (created.Count > 0)
-                await _dbContext.BulkInsertAsync(created, BulkConfigPreset.Default, cancellationToken);
+            async Task PersistMoviesAsync(IReaparrDbContext dbContext, CancellationToken ct)
+            {
+                if (currentByKey is null)
+                    await dbContext.PlexMovies.Where(x => x.PlexLibraryId == plexLibraryId).ExecuteDeleteAsync(ct);
 
-            var mediaData = created
-                .Concat(updated)
-                .SelectMany(movie =>
-                {
-                    movie.MediaDataList.SetRelationshipIds(movie.PlexServerId, movie.PlexLibraryId, movie.Id);
-                    return movie.MediaDataList;
-                })
-                .ToList();
-            if (mediaData.Count > 0)
-                await _dbContext.BulkInsertAsync(mediaData, BulkConfigPreset.Default, cancellationToken);
-            await ReconcileMovieStreamsAsync(_dbContext, mediaData, cancellationToken);
+                await dbContext.BulkDeleteByIdsAsync(
+                    updatedIds,
+                    (db, ids) => db.PlexMovieData.Where(x => ids.Contains(x.PlexMovieId)),
+                    ct
+                );
+                if (currentByKey is not null)
+                    await dbContext.BulkDeleteByIdsAsync(
+                        deletedIds,
+                        (db, ids) => db.PlexMovies.Where(x => ids.Contains(x.Id)),
+                        ct
+                    );
 
-            if (report.CreatedMovies > 0 || report.UpdatedMovies > 0 || report.DeletedMovies > 0)
-                await _dbContext.SetMovieMediaMetrics(plexLibraryId, incomingMovies.Count, mediaDataCount, mediaSize);
+                if (updated.Count > 0)
+                    await dbContext.BulkUpdateAsync(updated, BulkConfigPreset.Default, ct);
+
+                if (created.Count > 0)
+                    await dbContext.BulkInsertAsync(created, BulkConfigPreset.Default, ct);
+
+                var mediaData = created
+                    .Concat(updated)
+                    .SelectMany(movie =>
+                    {
+                        movie.MediaDataList.SetRelationshipIds(movie.PlexServerId, movie.PlexLibraryId, movie.Id);
+                        return movie.MediaDataList;
+                    })
+                    .ToList();
+                if (mediaData.Count > 0)
+                    await dbContext.BulkInsertAsync(mediaData, BulkConfigPreset.Default, ct);
+                await ReconcileMovieStreamsAsync(dbContext, mediaData, ct);
+
+                if (report.CreatedMovies > 0 || report.UpdatedMovies > 0 || report.DeletedMovies > 0)
+                    await dbContext.SetMovieMediaMetrics(plexLibraryId, incomingMovies.Count, mediaDataCount, mediaSize);
+            }
         });
     }
 

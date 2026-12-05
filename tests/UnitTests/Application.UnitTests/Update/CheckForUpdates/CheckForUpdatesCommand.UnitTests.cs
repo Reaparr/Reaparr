@@ -1,3 +1,5 @@
+using Serilog.Core;
+using Serilog.Events;
 using Velopack;
 using Velopack.Locators;
 using Velopack.Sources;
@@ -7,9 +9,17 @@ namespace Reaparr.Application.UnitTests;
 public class CheckForUpdatesCommandUnitTests : BaseUnitTest<CheckForUpdatesCommandHandler>
 {
     [Test]
-    [Arguments(true)]
-    [Arguments(false)]
-    public async Task ShouldReturnUpdateAvailable_WhenVelopackFindsUpdateAndReleaseNotesFetchFails(bool desktop)
+    [Arguments(true, false, false)]
+    [Arguments(false, false, false)]
+    [Arguments(true, true, false)]
+    [Arguments(false, true, false)]
+    [Arguments(true, false, true)]
+    [Arguments(false, false, true)]
+    public async Task ShouldReturnUpdateAvailable_WhenVelopackFindsUpdateAndReleaseNotesFetchFails(
+        bool desktop,
+        bool rateLimited,
+        bool cancelled
+    )
     {
         // Arrange
         SetAppBuildInfo(x =>
@@ -28,9 +38,14 @@ public class CheckForUpdatesCommandUnitTests : BaseUnitTest<CheckForUpdatesComma
         appBuildInfo.SetupGet(x => x.InformationalVersion).Returns("0.36.0-dev.1");
         appBuildInfo.SetupGet(x => x.IsDevRelease).Returns(true);
 
+        var sink = new Mock<ILogEventSink>();
+        await using var logger = new LoggerConfiguration().MinimumLevel.Warning().WriteTo.Sink(sink.Object).CreateLogger();
+        var failure = rateLimited
+            ? ResultExtensions.Create429TooManyRequestsResult("GitHub rate limited the update check")
+            : cancelled ? ResultExtensions.TaskIsCancelled("GitHub update check") : Result.Fail("GitHub unavailable");
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<GetGitHubReleasesCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Fail<IReadOnlyList<ReleaseNote>>("GitHub unavailable"))
+            .ReturnsAsync(failure.ToResult<IReadOnlyList<ReleaseNote>>())
             .Verifiable(Times.Once());
         mockManager.Setup(m => m.IsInstalled).Returns(true).Verifiable(desktop ? Times.Once() : Times.Never());
         mockManager.Setup(m => m.AppId).Returns("Reaparr").Verifiable(desktop ? Times.Once() : Times.Never());
@@ -41,7 +56,7 @@ public class CheckForUpdatesCommandUnitTests : BaseUnitTest<CheckForUpdatesComma
         mockManager.Setup(m => m.CheckForUpdatesAsync()).ReturnsAsync(updateInfo).Verifiable(Times.Once());
         // Act
         var sut = new CheckForUpdatesCommandHandler(
-            Log,
+            logger,
             Mock.Mock<ICommandExecutor>().Object,
             appBuildInfo.Object,
             mockManager.Object
@@ -55,6 +70,11 @@ public class CheckForUpdatesCommandUnitTests : BaseUnitTest<CheckForUpdatesComma
         result.Value.NewestVersion.ShouldBe("0.38.0-dev.10");
         result.Value.CurrentVersion.ShouldBe("0.36.0-dev.1");
         result.Value.ReleaseNotes.ShouldBeEmpty();
+        sink.Verify(x => x.Emit(It.IsAny<LogEvent>()), rateLimited || cancelled ? Times.Never() : Times.Once());
+        if (!rateLimited && !cancelled)
+            sink.Verify(x => x.Emit(It.Is<LogEvent>(e =>
+                e.Level == LogEventLevel.Warning && e.Properties["Errors"].Equals(new ScalarValue("GitHub unavailable"))
+            )), Times.Once());
         Mock.Mock<ICommandExecutor>().Verify();
         mockManager.Verify();
         mockSource.VerifyNoOtherCalls();

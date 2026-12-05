@@ -232,6 +232,12 @@ public sealed class ReaparrDbContext : DbContext, IReaparrDbContext, IReaparrDbC
     ) => Result.Try(() => ExecuteTransactionWithRetryAsync(operation, cancellationToken));
 
     /// <inheritdoc/>
+    public Task<Result> ExecuteTransactionOnceAsync(
+        Func<IReaparrDbContext, CancellationToken, Task> operation,
+        CancellationToken cancellationToken = default
+    ) => Result.Try(() => ExecuteTransactionWithRetryAsync(operation, cancellationToken, maxAttempts: 1));
+
+    /// <inheritdoc/>
     public Task<int> ExecuteSqlInterpolatedAsync(
         FormattableString sql,
         CancellationToken cancellationToken = default
@@ -243,6 +249,7 @@ public sealed class ReaparrDbContext : DbContext, IReaparrDbContext, IReaparrDbC
     private async Task<T> ExecuteTransactionWithRetryAsync<T>(
         Func<IReaparrDbContext, CancellationToken, Task<T>> operation,
         CancellationToken cancellationToken,
+        int maxAttempts = MAX_TRANSACTION_ATTEMPTS,
         string? operationName = null
     )
     {
@@ -306,7 +313,7 @@ public sealed class ReaparrDbContext : DbContext, IReaparrDbContext, IReaparrDbC
                     ChangeTracker.Clear();
                 }
             }
-            catch (SqliteException ex) when (IsRetryableLockFailure(ex) && attempt < MAX_TRANSACTION_ATTEMPTS)
+            catch (SqliteException ex) when (IsRetryableLockFailure(ex) && attempt < maxAttempts)
             {
                 if (logTiming)
                     _log.Debug(
@@ -341,7 +348,8 @@ public sealed class ReaparrDbContext : DbContext, IReaparrDbContext, IReaparrDbC
 
     private Task ExecuteTransactionWithRetryAsync(
         Func<IReaparrDbContext, CancellationToken, Task> operation,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        int maxAttempts = MAX_TRANSACTION_ATTEMPTS
     ) =>
         ExecuteTransactionWithRetryAsync(
             async (context, ct) =>
@@ -350,6 +358,7 @@ public sealed class ReaparrDbContext : DbContext, IReaparrDbContext, IReaparrDbC
                 return 0;
             },
             cancellationToken,
+            maxAttempts,
             $"{operation.Method.DeclaringType?.FullName}.{operation.Method.Name}"
         );
 

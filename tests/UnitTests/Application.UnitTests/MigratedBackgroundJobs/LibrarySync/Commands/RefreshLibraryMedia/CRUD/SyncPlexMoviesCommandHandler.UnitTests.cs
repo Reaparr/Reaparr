@@ -371,6 +371,51 @@ public class SyncPlexMoviesCommandHandlerUnitTests : BaseCommandUnitTest<SyncPle
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldPreserveOriginalMovies_WhenFullReplacementFailsWritingMetrics(bool force)
+    {
+        // Arrange
+        var seed = await SetupDatabase(713462, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 2;
+        });
+        var db = IDbContext;
+        var library = await db.PlexLibraries.SingleAsync(CancellationToken);
+        var firstKey = await db.PlexMovies.OrderBy(x => x.Id).Select(x => x.PlexApiRatingKey).FirstAsync(CancellationToken);
+        if (!force)
+            await db.PlexMovies.ExecuteUpdateAsync(x => x.SetProperty(m => m.PlexApiRatingKey, firstKey), CancellationToken);
+        var originals = await db.PlexMovies.OrderBy(x => x.Id)
+            .Select(x => new { x.Id, x.PlexApiRatingKey, x.Title }).ToListAsync(CancellationToken);
+        var originalMedia = await db.PlexMovieData.OrderBy(x => x.Id)
+            .Select(x => new { x.Id, x.PlexMovieId }).ToListAsync(CancellationToken);
+        var replacement = FakeData.GetPlexMovies(seed).Generate();
+        replacement.PlexApiRatingKey = 100_001;
+        SetIds(library, [replacement]);
+        library.Movies.Add(replacement);
+        await ((DbContext)db).Database.ExecuteSqlRawAsync(
+            "CREATE TRIGGER FailMovieMetrics BEFORE UPDATE OF MovieCount ON PlexLibraries BEGIN SELECT RAISE(ABORT, 'movie metrics test failure'); END;",
+            CancellationToken
+        );
+
+        // Act
+        var result = await TestHandlerExecuteAsync<CrudMoviesReport>(
+            new SyncPlexMoviesCommand(new InsertMediaMetaDataCommandResponse(library), ForceMediaRefresh: force)
+        );
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        result.Errors[0].ShouldBeOfType<ExceptionalError>().Exception.Message.ShouldContain("movie metrics test failure");
+        (await db.PlexMovies.OrderBy(x => x.Id).Select(x => new { x.Id, x.PlexApiRatingKey, x.Title })
+            .ToListAsync(CancellationToken)).ShouldBe(originals);
+        (await db.PlexMovieData.OrderBy(x => x.Id).Select(x => new { x.Id, x.PlexMovieId })
+            .ToListAsync(CancellationToken)).ShouldBe(originalMedia);
+    }
+
+    [Test]
     public async Task ShouldDeleteTwentyMovies_WhenSomeExist()
     {
         // Arrange
@@ -1087,7 +1132,7 @@ public class SyncPlexMoviesCommandHandlerUnitTests : BaseCommandUnitTest<SyncPle
             movie.Countries.Add(newCountry);
             movie.MediaDataList.Clear();
         }
-        SetIds(library, incoming);
+        SetupDependencies(builder => builder.RegisterInstance(db).As<IReaparrDbContext>().ExternallyOwned());
         library.Movies.AddRange(incoming);
         control.Id = 0;
         library.Movies.Add(control);

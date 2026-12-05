@@ -23,6 +23,7 @@ const posthogMock = vi.hoisted(() => {
 		__loaded: true,
 		get_distinct_id: vi.fn<() => string>(),
 		identify: vi.fn<(id: string, properties?: Record<string, unknown>) => void>(),
+		setPersonProperties: vi.fn(),
 		capture: vi.fn(),
 		captureException: vi.fn(),
 		opt_in_capturing: vi.fn(),
@@ -343,12 +344,19 @@ describe('PostHog browser plugin', () => {
 		vi.clearAllMocks();
 		posthogMock.client.__loaded = true;
 		posthogMock.client.get_distinct_id.mockReturnValue(bootstrap.distinctId);
+		const upgraded = { ...bootstrap, releaseVersion: '0.41.0-dev.2', buildDate: '2026-11-30T12:34:56Z' };
+		mock.onGet(TelemetryPaths.getBrowserTelemetryBootstrapEndpoint())
+			.reply(200, generateResultDTO(upgraded));
 		runPlugin({ currentRoute: ref({ path: '/login' }), afterEach: vi.fn() } as unknown as Router, new Map());
 		await vi.waitFor(() => expect(posthogMock.client.startSessionRecording).toHaveBeenCalledOnce());
 
 		// Assert
 		expect(posthogMock.client.reset).not.toHaveBeenCalled();
 		expect(posthogMock.client.identify).not.toHaveBeenCalled();
+		expect(posthogMock.client.setPersonProperties).toHaveBeenCalledExactlyOnceWith({
+			$app_version: upgraded.releaseVersion,
+			build_date: upgraded.buildDate,
+		});
 		expect(posthogMock.client.startSessionRecording).toHaveBeenCalledOnce();
 	});
 
