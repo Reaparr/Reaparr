@@ -4,18 +4,29 @@ public class CheckConnectionStatusByIdEndpointUnitTests
     : BaseEndpointUnitTest<CheckConnectionStatusByIdEndpoint, CheckConnectionStatusByIdRequest, PlexServerStatusDTO>
 {
     [Test]
-    public async Task ShouldEmitConnectionTelemetryOnce_WhenManualCheckSucceeds()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldPersistStatusAndEmitTelemetryOnce_WhenManualCheckSucceeds(bool hasExistingStatus)
     {
         // Arrange
-        const int connectionId = 41;
+        await SetupDatabase(57233, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexServerConnectionPerServerCount = 1;
+        });
+        var db = IDbContext;
+        var connection = await db.PlexServerConnections.SingleAsync(CancellationToken);
+        var connectionId = connection.Id;
+        var original = await db.PlexServerStatuses.SingleAsync(CancellationToken);
+        if (!hasExistingStatus)
+            await db.PlexServerStatuses.ExecuteDeleteAsync(CancellationToken);
         var status = new PlexServerStatus
         {
-            Id = 501,
             IsSuccessful = true,
             StatusCode = 200,
             StatusMessage = "OK",
             LastChecked = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-            PlexServerId = 7,
+            PlexServerId = connection.PlexServerId,
             PlexServerConnectionId = connectionId,
         };
         var result = Result.Ok(status);
@@ -50,7 +61,14 @@ public class CheckConnectionStatusByIdEndpointUnitTests
         response.IsSuccess.ShouldBeTrue();
         response.Errors.Count.ShouldBe(0);
         response.Value.ShouldNotBeNull();
-        response.Value!.Id.ShouldBe(status.Id);
+        var persisted = await db.PlexServerStatuses.SingleAsync(CancellationToken);
+        persisted.PlexServerConnectionId.ShouldBe(connectionId);
+        persisted.IsSuccessful.ShouldBeTrue();
+        persisted.StatusCode.ShouldBe(200);
+        persisted.StatusMessage.ShouldBe("OK");
+        persisted.LastChecked.ShouldBe(status.LastChecked);
+        if (hasExistingStatus)
+            persisted.Id.ShouldBe(original.Id);
         response.Value.PlexServerConnectionId.ShouldBe(connectionId);
         Mock.Mock<ICommandExecutor>()
             .Verify(
@@ -116,5 +134,49 @@ public class CheckConnectionStatusByIdEndpointUnitTests
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<ITelemetry>().Verify();
         Mock.Mock<ITelemetry>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ShouldReturnNotFoundWithoutSaving_WhenConnectionDisappearsDuringProbe()
+    {
+        // Arrange
+        await SetupDatabase(57234, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexServerConnectionPerServerCount = 1;
+        });
+        var db = IDbContext;
+        var connection = await db.PlexServerConnections.SingleAsync(CancellationToken);
+        Mock.SetupCommand(It.IsAny<CheckConnectionStatusByIdCommand>)
+            .Returns(
+                async (CheckConnectionStatusByIdCommand _, CancellationToken token) =>
+                {
+                    await db.PlexServerConnections.Where(x => x.Id == connection.Id).ExecuteDeleteAsync(token);
+                    return Result.Ok(
+                        new PlexServerStatus
+                        {
+                            IsSuccessful = true,
+                            StatusCode = 200,
+                            StatusMessage = "OK",
+                            LastChecked = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+                            PlexServerId = connection.PlexServerId,
+                            PlexServerConnectionId = connection.Id,
+                        }
+                    );
+                }
+            )
+            .Verifiable(Times.Once());
+        Mock.Mock<ITelemetry>()
+            .Setup(x => x.ConnectionCheckFinished(connection.Id, It.Is<Result<PlexServerStatus>>(r => r.IsFailed)))
+            .Verifiable(Times.Once());
+
+        // Act
+        var response = await TestEndpointHandleAsync(new CheckConnectionStatusByIdRequest(connection.Id));
+
+        // Assert
+        response.StatusCode.ShouldBe(StatusCodes.Status404NotFound);
+        (await db.PlexServerStatuses.CountAsync(CancellationToken)).ShouldBe(0);
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ITelemetry>().Verify();
     }
 }
