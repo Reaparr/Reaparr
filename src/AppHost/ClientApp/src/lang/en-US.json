@@ -346,8 +346,7 @@
 			"ui": "UI",
 			"buttons": "Buttons",
 			"scratchpad": "Scratchpad",
-			"integrations": "Integrations",
-			"telemetry": "Telemetry"
+			"integrations": "Integrations"
 		},
 		"notifications-drawer": {
 			"clear-notifications": "Clear All Notifications",
