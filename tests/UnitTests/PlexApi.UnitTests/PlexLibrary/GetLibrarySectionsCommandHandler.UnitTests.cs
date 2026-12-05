@@ -1,4 +1,6 @@
 using System.Net;
+using System.Net.Sockets;
+using System.Security.Authentication;
 using LukeHagar.PlexAPI.SDK;
 using LukeHagar.PlexAPI.SDK.Models.Components;
 using LukeHagar.PlexAPI.SDK.Models.Requests;
@@ -60,6 +62,48 @@ public class GetLibrarySectionsCommandHandlerUnitTests : BaseUnitTest<GetLibrary
         result.Errors.Count.ShouldBe(authoritative ? 0 : 1);
         if (authoritative)
             result.Value.ShouldBeEmpty();
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldFailWithoutInventoryAndOnlyPreserveUnexpectedTransportExceptions(bool refused)
+    {
+        // Arrange
+        await SetupDatabase(9302, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+        });
+        var serverId = await IDbContext.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
+        var exception = refused
+            ? new HttpRequestException("Connection refused", new SocketException((int)SocketError.ConnectionRefused))
+            : new HttpRequestException("TLS handshake failed", new AuthenticationException());
+        var sdk = new Mock<IPlexAPI>();
+        sdk.Setup(x => x.Library.GetSectionsAsync()).ThrowsAsync(exception).Verifiable(Times.Once());
+        var factory = Mock.Mock<IPlexApiClientFactory>();
+        factory
+            .Setup(x => x.CreateClient(It.IsAny<string>(), It.IsAny<PlexApiClientOptions>(), CancellationToken))
+            .Returns(sdk.Object)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.ExecuteAsync(new GetLibrarySectionsCommand(serverId), CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.ValueOrDefault.ShouldBeNull();
+        result.GetStatusCodeReason()!.Metadata[ResultExtensions.StatusCodeName].ShouldBe(502);
+        if (refused)
+        {
+            result.Errors.Select(x => x.Message).ShouldContain("Plex server refused the connection");
+            result.Errors.OfType<ExceptionalError>().ShouldBeEmpty();
+        }
+        else
+            result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeSameAs(exception);
+        sdk.Verify();
+        factory.Verify();
     }
 
     [Test]
