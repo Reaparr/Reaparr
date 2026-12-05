@@ -163,11 +163,43 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
         CancellationToken cancellationToken
     )
     {
-        var incomingShowKeys = incomingShows.Select(show => show.PlexApiRatingKey).ToHashSet();
+        var incomingShowKeys = new HashSet<int>(incomingShows.Count);
+        incomingShows.RemoveAll(show => !incomingShowKeys.Add(show.PlexApiRatingKey));
+        var incomingSeasonKeys = new HashSet<int>();
+        var incomingEpisodeKeys = new HashSet<int>();
+        var filteredShowKeys = new HashSet<int>();
+        var filteredSeasonKeys = new HashSet<int>();
+        foreach (var show in incomingShows)
+        {
+            var seasons = show.Seasons.Where(season => incomingSeasonKeys.Add(season.PlexApiRatingKey)).ToList();
+            var filtered = seasons.Count != show.Seasons.Count;
+            show.Seasons = seasons;
+            foreach (var season in seasons)
+            {
+                var episodes = season
+                    .Episodes.Where(episode => incomingEpisodeKeys.Add(episode.PlexApiRatingKey))
+                    .ToList();
+                if (episodes.Count == season.Episodes.Count)
+                    continue;
+
+                filtered = true;
+                filteredSeasonKeys.Add(season.PlexApiRatingKey);
+                season.Episodes = episodes;
+                season.ChildCount = episodes.Count;
+                season.MediaSize = episodes.Sum(episode => episode.MediaSize);
+                season.Duration = episodes.Sum(episode => episode.Duration);
+            }
+            if (filtered)
+            {
+                filteredShowKeys.Add(show.PlexApiRatingKey);
+                show.ChildCount = seasons.Count;
+                show.GrandChildCount = seasons.Sum(season => season.ChildCount);
+                show.MediaSize = seasons.Sum(season => season.MediaSize);
+                show.Duration = seasons.Sum(season => season.Duration);
+            }
+        }
         var incomingSeasons = incomingShows.SelectMany(show => show.Seasons).ToList();
-        var incomingSeasonKeys = incomingSeasons.Select(season => season.PlexApiRatingKey).ToHashSet();
         var incomingEpisodes = incomingSeasons.SelectMany(season => season.Episodes).ToList();
-        var incomingEpisodeKeys = incomingEpisodes.Select(episode => episode.PlexApiRatingKey).ToHashSet();
 
         return await Result.Try(async Task () =>
         {
@@ -203,6 +235,23 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
                 .Where(x => !incomingEpisodeKeys.Contains(x.PlexApiRatingKey))
                 .ToList();
 
+            if (
+                !forceMediaRefresh
+                && (
+                    currentShows.Select(x => x.PlexApiRatingKey).ToHashSet().Count != currentShows.Count
+                    || currentSeasons.Select(x => x.PlexApiRatingKey).ToHashSet().Count != currentSeasons.Count
+                    || currentEpisodes.Select(x => x.PlexApiRatingKey).ToHashSet().Count != currentEpisodes.Count
+                )
+            )
+            {
+                _log.Here()
+                    .Warning(
+                        "Rebuilding TV library {PlexLibraryId} because cached rating keys are duplicated",
+                        plexLibraryId
+                    );
+                forceMediaRefresh = true;
+            }
+
             if (forceMediaRefresh)
             {
                 await _dbContext
@@ -217,7 +266,6 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
             }
             else
             {
-                // A forced refresh replaces rows without matching their cached rating keys.
                 var currentShowByKey = currentShows.ToDictionary(x => x.PlexApiRatingKey);
                 var currentSeasonByKey = currentSeasons.ToDictionary(x => x.PlexApiRatingKey);
                 currentEpisodeByKey = currentEpisodes.ToDictionary(x => x.PlexApiRatingKey);
@@ -231,7 +279,7 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
                     }
 
                     show.Id = current.Id;
-                    if (show.UpdatedAt != current.UpdatedAt)
+                    if (show.UpdatedAt != current.UpdatedAt || filteredShowKeys.Contains(show.PlexApiRatingKey))
                         updatedShows.Add(show);
                 }
 
@@ -244,7 +292,7 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
                     }
 
                     season.Id = current.Id;
-                    if (season.UpdatedAt != current.UpdatedAt)
+                    if (season.UpdatedAt != current.UpdatedAt || filteredSeasonKeys.Contains(season.PlexApiRatingKey))
                         updatedSeasons.Add(season);
                 }
 

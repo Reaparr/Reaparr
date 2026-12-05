@@ -52,8 +52,8 @@ public class SyncPlexPhotosCommandHandler : ICommandHandler<SyncPlexPhotosComman
         CancellationToken ct
     )
     {
-        var incomingAlbums = library.PhotoAlbums.ToList();
-        var incomingFiles = library.PhotoMediaData.ToList();
+        var incomingAlbums = library.PhotoAlbums.DistinctBy(x => x.PlexApiRatingKey).ToList();
+        var incomingFiles = library.PhotoMediaData.DistinctBy(x => x.PlexApiRatingKey).ToList();
         var incomingAlbumByKey = incomingAlbums.ToDictionary(x => x.PlexApiRatingKey);
         var incomingFileByKey = incomingFiles.ToDictionary(x => x.PlexApiRatingKey);
 

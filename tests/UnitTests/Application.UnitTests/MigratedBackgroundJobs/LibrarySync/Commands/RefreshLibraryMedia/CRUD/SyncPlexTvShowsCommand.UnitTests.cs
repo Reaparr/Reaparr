@@ -616,7 +616,10 @@ public class SyncPlexTvShowsCommandUnitTests : BaseCommandUnitTest<SyncPlexTvSho
     }
 
     [Test]
-    public async Task ShouldReplaceCacheWithDuplicateRatingKeys_WhenForceMediaRefreshIsTrue()
+    [Arguments(true, false)]
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    public async Task ShouldRepairDuplicateCachedRatingKeys(bool force, bool duplicateShows)
     {
         // Arrange
         await SetupDatabase(11873, config =>
@@ -642,28 +645,39 @@ public class SyncPlexTvShowsCommandUnitTests : BaseCommandUnitTest<SyncPlexTvSho
         var expectedEpisodeKeys = episodes.Select(x => x.PlexApiRatingKey).Order().ToArray();
         using (var db = IDbContext)
         {
-            (
-                await db
+            if (duplicateShows)
+            {
+                var updated = await db
+                    .PlexTvShows.Where(x => x.Id == shows[1].Id)
+                    .ExecuteUpdateAsync(
+                        x => x.SetProperty(y => y.PlexApiRatingKey, shows[0].PlexApiRatingKey),
+                        CancellationToken
+                    );
+                updated.ShouldBe(1);
+            }
+            else
+            {
+                var updatedSeasons = await db
                     .PlexTvShowSeason.Where(x => x.Id == seasons[1].Id)
                     .ExecuteUpdateAsync(
                         x => x.SetProperty(y => y.PlexApiRatingKey, seasons[0].PlexApiRatingKey),
                         CancellationToken
-                    )
-            ).ShouldBe(1);
-            (
-                await db
+                    );
+                updatedSeasons.ShouldBe(1);
+                var updatedEpisodes = await db
                     .PlexTvShowEpisodes.Where(x => x.Id == episodes[1].Id)
                     .ExecuteUpdateAsync(
                         x => x.SetProperty(y => y.PlexApiRatingKey, episodes[0].PlexApiRatingKey),
                         CancellationToken
-                    )
-            ).ShouldBe(1);
+                    );
+                updatedEpisodes.ShouldBe(1);
+            }
         }
         SetIds(library, shows);
         library.TvShows.AddRange(shows);
         var command = new SyncPlexTvShowsCommand(
             new InsertMediaMetaDataCommandResponse(library),
-            ForceMediaRefresh: true
+            ForceMediaRefresh: force
         );
 
         // Act
@@ -675,8 +689,64 @@ public class SyncPlexTvShowsCommandUnitTests : BaseCommandUnitTest<SyncPlexTvSho
         var replacedShows = IDbContext.PlexTvShows.AsNoTracking().OrderBy(x => x.Id).ToList();
         replacedShows.Count.ShouldBe(2);
         replacedShows.Select(x => x.Id).ShouldAllBe(id => !originalIds.Contains(id));
+        result.Value.CreatedTvShows.ShouldBe(2);
+        result.Value.DeletedTvShows.ShouldBe(2);
+        result.Value.CreatedSeasons.ShouldBe(2);
+        result.Value.DeletedSeasons.ShouldBe(2);
+        result.Value.CreatedEpisodes.ShouldBe(2);
+        result.Value.DeletedEpisodes.ShouldBe(2);
         IDbContext.PlexTvShowSeason.Select(x => x.PlexApiRatingKey).Order().ToArray().ShouldBe(expectedSeasonKeys);
         IDbContext.PlexTvShowEpisodes.Select(x => x.PlexApiRatingKey).Order().ToArray().ShouldBe(expectedEpisodeKeys);
+        var persistedSeasons = IDbContext.PlexTvShowSeason.ToList();
+        var persistedEpisodes = IDbContext.PlexTvShowEpisodes.ToList();
+        foreach (var show in shows)
+        {
+            var persistedShow = replacedShows.Single(x => x.PlexApiRatingKey == show.PlexApiRatingKey);
+            var sourceSeason = show.Seasons.Single();
+            var season = persistedSeasons.Single(x => x.PlexApiRatingKey == sourceSeason.PlexApiRatingKey);
+            season.TvShowId.ShouldBe(persistedShow.Id);
+            var episode = persistedEpisodes.Single(x =>
+                x.PlexApiRatingKey == sourceSeason.Episodes.Single().PlexApiRatingKey
+            );
+            episode.TvShowId.ShouldBe(persistedShow.Id);
+            episode.TvShowSeasonId.ShouldBe(season.Id);
+        }
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldSyncFirstEpisode_WhenPlexReturnsDuplicateEpisodeKeys(bool force)
+    {
+        await SetupDatabase(11874, config =>
+        {
+            config.PlexTvShowLibraryCount = 1;
+            config.TvShowCount = 1;
+            config.TvShowSeasonCount = 1;
+            config.TvShowEpisodeCount = 3;
+        });
+        var library = IDbContext.PlexLibraries.Single();
+        var show = IDbContext.PlexTvShows.Include(x => x.Seasons).ThenInclude(x => x.Episodes).Single();
+        var episodes = show.Seasons.Single().Episodes.OrderBy(x => x.Id).ToArray();
+        var expected = new[] { episodes[0], episodes[2] }.Select(x => (x.PlexApiRatingKey, x.Title)).ToArray();
+        episodes[1].UpdateInitProperty(nameof(BasePlexMedia.PlexApiRatingKey), episodes[0].PlexApiRatingKey);
+        SetIds(library, [show]);
+        library.TvShows.Add(show);
+
+        var result = await TestHandlerExecuteAsync<BulkInsertTvShowsRapport>(
+            new SyncPlexTvShowsCommand(new InsertMediaMetaDataCommandResponse(library), ForceMediaRefresh: force)
+        );
+
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.ShouldBeEmpty();
+        var persisted = IDbContext.PlexTvShowEpisodes.OrderBy(x => x.Id).ToList();
+        persisted.Select(x => (x.PlexApiRatingKey, x.Title)).ShouldBe(expected);
+        var season = IDbContext.PlexTvShowSeason.Single();
+        persisted.Select(x => x.TvShowSeasonId).Distinct().ShouldBe([season.Id]);
+        season.ChildCount.ShouldBe(2);
+        IDbContext.PlexTvShows.Single().GrandChildCount.ShouldBe(2);
+        result.Value.CreatedEpisodes.ShouldBe(force ? 2 : 0);
+        result.Value.DeletedEpisodes.ShouldBe(force ? 3 : 1);
     }
 
     [Test]
@@ -949,7 +1019,7 @@ public class SyncPlexTvShowsCommandUnitTests : BaseCommandUnitTest<SyncPlexTvSho
         await SetupDatabase(16344, config =>
         {
             config.PlexServerCount = 1;
-            config.PlexMovieLibraryCount = 1;
+            config.PlexTvShowLibraryCount = 1;
             config.PlexAccountCount = 1;
             config.TvShowCount = 10;
             config.TvShowSeasonCount = 2;
@@ -964,6 +1034,7 @@ public class SyncPlexTvShowsCommandUnitTests : BaseCommandUnitTest<SyncPlexTvSho
                 .ThenInclude(x => x.Episodes)
             .ToList();
 
+        newTvShows.Count.ShouldBe(10);
         SetIds(library, newTvShows);
         library.TvShows.AddRange(newTvShows);
 
@@ -986,6 +1057,9 @@ public class SyncPlexTvShowsCommandUnitTests : BaseCommandUnitTest<SyncPlexTvSho
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result2.IsSuccess.ShouldBeTrue();
+        result2.Value.CreatedTvShows.ShouldBe(0);
+        result2.Value.CreatedSeasons.ShouldBe(0);
+        result2.Value.CreatedEpisodes.ShouldBe(0);
 
         VerifyKeys(newTvShows);
     }

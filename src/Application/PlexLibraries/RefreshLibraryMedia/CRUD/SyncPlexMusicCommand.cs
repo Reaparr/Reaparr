@@ -48,6 +48,17 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
 
         var library = command.LibraryMetadata.PlexLibrary;
         var incomingArtists = library.Music.ToList();
+        var incomingArtistKeys = new HashSet<int>(incomingArtists.Count);
+        incomingArtists.RemoveAll(artist => !incomingArtistKeys.Add(artist.PlexApiRatingKey));
+        var incomingAlbumKeys = new HashSet<int>();
+        var incomingTrackKeys = new HashSet<int>();
+        foreach (var artist in incomingArtists)
+        {
+            artist.Albums = artist.Albums.Where(album => incomingAlbumKeys.Add(album.PlexApiRatingKey)).ToList();
+            foreach (var album in artist.Albums)
+                album.Tracks = album.Tracks.Where(track => incomingTrackKeys.Add(track.PlexApiRatingKey)).ToList();
+        }
+
         var artists = new List<PlexMusicArtist>();
         var albums = new List<PlexMusicAlbum>();
         var tracks = new List<PlexMusicTrack>();
