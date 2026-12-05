@@ -78,6 +78,7 @@
   },
   "patchedDependencies": {
     "posthog-js@1.455.4": "patches/posthog-js@1.455.4.patch",
+    "quasar@2.18.5": "patches/quasar@2.18.5.patch",
   },
   "packages": {
     "@actions/core": ["@actions/core@2.0.3", "", { "dependencies": { "@actions/exec": "^2.0.0", "@actions/http-client": "^3.0.2" } }, "sha512-Od9Thc3T1mQJYddvVPM4QGiLUewdh+3txmDYHHxoNdkqysR1MbCT+rFOtNUxYAz+7+6RIsqipVahY2GJqGPyxA=="],
