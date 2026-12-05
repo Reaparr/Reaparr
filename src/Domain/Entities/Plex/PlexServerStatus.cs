@@ -5,16 +5,16 @@ public class PlexServerStatus : BaseEntity
     #region Properties
 
     [Column(Order = 1)]
-    public required bool IsSuccessful { get; init; }
+    public required bool IsSuccessful { get; set; }
 
     [Column(Order = 2)]
-    public required int StatusCode { get; init; }
+    public required int StatusCode { get; set; }
 
     [Column(Order = 3)]
-    public required string StatusMessage { get; init; }
+    public required string StatusMessage { get; set; }
 
     [Column(Order = 4)]
-    public required DateTime LastChecked { get; init; }
+    public required DateTime LastChecked { get; set; }
 
     #endregion
 

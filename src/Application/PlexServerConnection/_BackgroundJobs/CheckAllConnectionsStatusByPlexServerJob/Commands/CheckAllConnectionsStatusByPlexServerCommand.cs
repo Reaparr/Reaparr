@@ -87,55 +87,65 @@ public class CheckAllConnectionsStatusByPlexServerHandler
         );
 
         var connectionResults = await Task.WhenAll(connectionTasks);
-        var tasksResult = connectionResults.Select(x => x.Result).ToArray();
-        var combinedResults = Result.Merge(tasksResult);
+        if (connectionResults.Any(x => x.Result.IsCancelled))
+            return Result.Merge(connectionResults.Select(x => x.Result).ToArray()).ToResult();
 
-        if (tasksResult.Any(x => x.IsCancelled))
-            return combinedResults.ToResult();
+        var snapshottedConnectionIds = connections.Select(x => x.Id).ToHashSet();
+        var currentConnections = await _dbContext
+            .PlexServerConnections.AsTracking()
+            .Include(x => x.LatestConnectionStatus)
+            .Where(x => x.PlexServerId == plexServerId)
+            .ToDictionaryAsync(x => x.Id, cancellationToken);
 
-        var notFoundResults = connectionResults
-            .Where(x => x.Result.IsFailed && x.Result.Errors.Count == 1 && x.Result.Has404NotFoundError())
-            .ToArray();
-        List<PlexServerConnection>? reconciledConnections = null;
-        if (notFoundResults.Length > 0)
+        var statuses = new List<PlexServerStatus>(currentConnections.Count);
+        var failures = new List<Result<PlexServerStatus>>();
+        foreach (var (connectionId, probe) in connectionResults)
         {
-            reconciledConnections = await _dbContext
-                .PlexServerConnections.AsNoTracking()
-                .Include(x => x.LatestConnectionStatus)
-                .Where(x => x.PlexServerId == plexServerId)
-                .ToListAsync(cancellationToken);
+            if (!currentConnections.TryGetValue(connectionId, out var connection))
+                continue;
 
-            var currentConnectionIds = reconciledConnections.Select(x => x.Id).ToHashSet();
-            var removedConnectionIds = connectionResults
-                .Where(x => !currentConnectionIds.Contains(x.ConnectionId))
-                .Select(x => x.ConnectionId)
-                .ToHashSet();
-            connectionResults = connectionResults.Where(x => !removedConnectionIds.Contains(x.ConnectionId)).ToArray();
-            combinedResults = Result.Merge(connectionResults.Select(x => x.Result).ToArray());
+            if (probe.IsFailed)
+            {
+                failures.Add(probe);
+                continue;
+            }
+
+            var status = probe.Value;
+            if (connection.LatestConnectionStatus is { } existing)
+            {
+                existing.IsSuccessful = status.IsSuccessful;
+                existing.StatusCode = status.StatusCode;
+                existing.StatusMessage = status.StatusMessage;
+                existing.LastChecked = status.LastChecked;
+            }
+            else
+                _dbContext.PlexServerStatuses.Add(status);
+
+            statuses.Add(status);
         }
 
-        if (combinedResults.IsFailed)
-            return combinedResults.ToResult().LogError();
-
-        var statuses = connectionResults.Select(x => x.Result.ValueOrDefault).OfType<PlexServerStatus>().ToList();
-
-        if (reconciledConnections is not null)
+        var hasCurrentProbeResult = statuses.Count > 0;
+        if (hasCurrentProbeResult)
         {
-            var snapshottedConnectionIds = connections.Select(x => x.Id).ToHashSet();
-            statuses.AddRange(
-                reconciledConnections
-                    .Where(x => !snapshottedConnectionIds.Contains(x.Id))
-                    .Select(x => x.LatestConnectionStatus)
-                    .OfType<PlexServerStatus>()
-            );
+            var saved = await Result.Try(() => _dbContext.SaveChangesAsync(cancellationToken));
+            if (saved.IsCancelledOrFailed)
+                return saved.ToResult<List<PlexServerStatus>>().LogIfFailed();
         }
+
+        foreach (var (connectionId, connection) in currentConnections)
+        {
+            if (!snapshottedConnectionIds.Contains(connectionId) && connection.LatestConnectionStatus is { } status)
+                statuses.Add(status);
+        }
+
+        if (failures.Count > 0)
+            return Result.Merge(failures.ToArray()).ToResult().LogError();
 
         await _notificationHubService.SendRefreshNotificationAsync([RefreshDataType.PlexServerConnection]);
 
         // Compare previous and current online status. If every snapshotted connection was
         // removed, there was no current probe to justify publishing an offline transition.
         var currentOnlineStatus = statuses.Any(status => status.IsSuccessful);
-        var hasCurrentProbeResult = connectionResults.Any(x => x.Result.IsSuccess);
 
         if (hasCurrentProbeResult && previousResult != currentOnlineStatus)
         {

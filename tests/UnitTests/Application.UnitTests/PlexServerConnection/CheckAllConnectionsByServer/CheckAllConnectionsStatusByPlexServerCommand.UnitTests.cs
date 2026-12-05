@@ -90,6 +90,10 @@ public class CheckAllConnectionsStatusByPlexServerCommandUnitTests
         }
 
         await dbContext.SaveChangesAsync(CancellationToken);
+        var insertConnectionId = connections[0].Id;
+        await dbContext
+            .PlexServerStatuses.Where(x => x.PlexServerConnectionId == insertConnectionId)
+            .ExecuteDeleteAsync(CancellationToken);
 
         Mock.Mock<INotificationHubService>()
             .Setup(m => m.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()))
@@ -130,6 +134,11 @@ public class CheckAllConnectionsStatusByPlexServerCommandUnitTests
         var execution = Sut.ExecuteAsync(request, CancellationToken);
         var firstCompletedTask = await Task.WhenAny(publishStarted.Task, execution);
         firstCompletedTask.ShouldBe(publishStarted.Task);
+        var persisted = await dbContext
+            .PlexServerStatuses.Where(x => x.PlexServerId == 1)
+            .ToListAsync(CancellationToken);
+        persisted.Select(x => x.PlexServerConnectionId).Order().ShouldBe(connections.Select(x => x.Id).Order());
+        persisted.ShouldAllBe(x => x.IsSuccessful);
         execution.IsCompleted.ShouldBeFalse();
         publishCompleted.SetResult(true);
         var result = await execution;
@@ -705,6 +714,7 @@ public class CheckAllConnectionsStatusByPlexServerCommandUnitTests
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
         result.Value.ShouldBeEmpty();
+        (await dbContext.PlexServerStatuses.CountAsync(CancellationToken)).ShouldBe(0);
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<INotificationHubService>()
             .Verify(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()), Times.Once);
