@@ -35,7 +35,14 @@ public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<Refre
             }
         );
         await dbContext.SaveChangesAsync(CancellationToken);
-        var discovery = new PlexServerDiscoveryResult([], null);
+        var discoveries = new Queue<PlexServerDiscoveryResult>(
+            new PlexServerDiscoveryResult[]
+            {
+                new([], null),
+                new([], new HashSet<string>()),
+                new([], new HashSet<string>()),
+            }
+        );
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
                 x.Send(
@@ -58,7 +65,7 @@ public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<Refre
                     It.IsAny<CancellationToken>()
                 )
             )
-            .ReturnsAsync(() => Result.Ok(discovery))
+            .ReturnsAsync(() => Result.Ok(discoveries.Dequeue()))
             .Verifiable(Times.Exactly(3));
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
@@ -89,7 +96,6 @@ public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<Refre
             )
         ).ShouldBeTrue();
 
-        discovery = new PlexServerDiscoveryResult([], new HashSet<string>());
         var result = await TestHandlerExecuteAsync<RefreshPlexServerAccessRapport>(
             new RefreshPlexServerAccessCommand(plexAccount.Id)
         );

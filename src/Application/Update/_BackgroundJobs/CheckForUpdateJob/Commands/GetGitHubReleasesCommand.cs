@@ -128,7 +128,7 @@ public class GetGitHubReleasesCommandHandler
             return null;
 
         var now = DateTimeOffset.UtcNow;
-        var deadline = retryAfter?.Date ?? (retryAfter?.Delta is { } delay ? now + delay : (DateTimeOffset?)null);
+        var deadline = retryAfter?.Date ?? (retryAfter?.Delta is { } delay ? now + delay : null);
         if (
             exhausted
             && headers.TryGetValues("x-ratelimit-reset", out var reset)

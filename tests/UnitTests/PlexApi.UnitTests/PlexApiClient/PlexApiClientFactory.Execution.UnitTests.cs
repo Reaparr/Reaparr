@@ -25,7 +25,7 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
     [Test]
     [Arguments(true)]
     [Arguments(false)]
-    public async Task ShouldReturnWarningOnly408_WhenPlexRequestTimesOut(bool pollyTimeout)
+    public async Task ShouldReturn408AndLogRequestedLevel_WhenPlexRequestTimesOut(bool pollyTimeout)
     {
         // Arrange
         Exception exception = pollyTimeout
@@ -46,7 +46,7 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         TestCorrelator
             .GetLogEventsFromCurrentContext()
             .Select(x => x.Level)
-            .ShouldBe([LogEventLevel.Warning, LogEventLevel.Warning]);
+            .ShouldBe([LogEventLevel.Warning, LogEventLevel.Error]);
     }
 
     [Test]
