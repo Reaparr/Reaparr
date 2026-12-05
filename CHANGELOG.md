@@ -1,5 +1,36 @@
 Reaparr Changelog
 
+# [0.41.0-dev.11](https://github.com/Reaparr/Reaparr/compare/v0.41.0-dev.10...v0.41.0-dev.11) (2026-12-05)
+
+
+### Bug Fixes
+
+* **WebAPI:** Address CodeRabbit review findings ([6211c83](https://github.com/Reaparr/Reaparr/commit/6211c83c50632ff10b57568f7cdb592b41dfa47e))
+* **WebAPI:** Adjust handling of media refresh to prevent overwriting non-unique rating keys ([0025bb6](https://github.com/Reaparr/Reaparr/commit/0025bb6607d9d325560b30c4bd20d901bfe37d73))
+* **WebAPI:** Align tests with updated result contracts ([f741cd5](https://github.com/Reaparr/Reaparr/commit/f741cd59b5b755038ea58322ae0ca5938c840482))
+* **WebAPI:** Avoid shadowing connection reconciliation locals ([bd2671c](https://github.com/Reaparr/Reaparr/commit/bd2671c63314f83070505bee5beb2275a60ee431))
+* **WebAPI:** Bound SQLite parameters in Plex metadata sync ([eddc54d](https://github.com/Reaparr/Reaparr/commit/eddc54d4a36b4f7271a46026ff5eac0998fcdb8a))
+* **WebUI:** Ensure retired libraries are only offered when access overlaps the selected time window ([eb43438](https://github.com/Reaparr/Reaparr/commit/eb434380a4b27b192e7306ebb1f655fde44a1e16))
+* **WebAPI:** Fixed timeout exceptions showing up as exceptions even when they are expected ([f4feb15](https://github.com/Reaparr/Reaparr/commit/f4feb15be45eb078c4d0069930a00ef0a460243a))
+* **WebAPI:** Generate download notes only when publishing releases ([6b4c3da](https://github.com/Reaparr/Reaparr/commit/6b4c3da291dce602fee7548601c70c69f02821de)), closes [#601](https://github.com/Reaparr/Reaparr/issues/601)
+* **WebAPI:** Honor GitHub update check rate limits ([1725f7b](https://github.com/Reaparr/Reaparr/commit/1725f7b4a65344e7da4bced2c783cdffd27ee926))
+* **WebAPI:** Make library sync queue admission atomic ([af099f3](https://github.com/Reaparr/Reaparr/commit/af099f3ad5823054c4752dcf8fefc2afed7031b6))
+* **WebAPI:** Move connection status persistence to callers ([b0ff30d](https://github.com/Reaparr/Reaparr/commit/b0ff30d1d27753907e96690d7c15bca516c6551e))
+* **WebAPI:** Preserve progress when direct downloads are interrupted ([5bf46a2](https://github.com/Reaparr/Reaparr/commit/5bf46a22b88f3543b8af32069fb25fdd8e35c1a2))
+* **WebAPI:** Prevent download ETA overflow ([4373275](https://github.com/Reaparr/Reaparr/commit/4373275fcb8c9f6a1235e539f276c0582a02b87e))
+* **Web-UI:** Prevent header resize observer feedback ([6536c2b](https://github.com/Reaparr/Reaparr/commit/6536c2b3623c3f93620a70a9e6d94a77e2450085))
+* **WebAPI:** Recover from duplicate Plex rating keys ([6d2ea9a](https://github.com/Reaparr/Reaparr/commit/6d2ea9a85b05c5addea3bd0f3e03b549bacb47d7))
+* **Web-UI:** Remove shipped telemetry diagnostics and preserve identity ([c2dcf8a](https://github.com/Reaparr/Reaparr/commit/c2dcf8a984275bc4b6782a2812fca044cb3962b1))
+* **Web-UI:** Remove unused telemetry translation keys ([4660093](https://github.com/Reaparr/Reaparr/commit/4660093d04ebecf35051ecf66629443ee075336b))
+* **WebAPI:** Simplify error handling for SDK and Plex API exceptions ([ed93852](https://github.com/Reaparr/Reaparr/commit/ed938523471fe3f550541fedd1a602d5de961efc))
+* **WebAPI:** Treat refused Plex connections as expected failures ([9c0f225](https://github.com/Reaparr/Reaparr/commit/9c0f2256726490ce83f224529c40669ad53f4548))
+
+
+### Features
+
+* **WebAPI:** Add download tables to GitHub releases ([6a01189](https://github.com/Reaparr/Reaparr/commit/6a011898b25c89fb91d8e36e3a326aded2f67eb3)), closes [#601](https://github.com/Reaparr/Reaparr/issues/601)
+* **WebAPI:** Publish startup runtime and build profiles ([5a4ac8a](https://github.com/Reaparr/Reaparr/commit/5a4ac8a140bcf1d2d6d5243e96ab889910bc3fb9))
+
 # [0.41.0-dev.10](https://github.com/Reaparr/Reaparr/compare/v0.41.0-dev.9...v0.41.0-dev.10) (2026-12-04)
 
 
