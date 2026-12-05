@@ -42,13 +42,13 @@ public class HttpClientExtensionsSdkErrorsUnitTests : BaseUnitTest
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(4);
+        result.Errors.Count.ShouldBe(3);
         result.HasPlex401UnauthorizedError().ShouldBeTrue();
         var error = result.Errors.OfType<PlexError>().Single();
         error.Code.ShouldBe(code);
         error.Status.ShouldBe(401);
         error.Message.ShouldBe("Authentication rejected");
-        result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeSameAs(exception);
+        result.HasError<ExceptionalError>(out _).ShouldBeFalse();
     }
 
     [Test]
@@ -92,7 +92,7 @@ public class HttpClientExtensionsSdkErrorsUnitTests : BaseUnitTest
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(status == HttpStatusCode.Unauthorized ? 4 : 3);
+        result.Errors.Count.ShouldBe(3);
         if (status == HttpStatusCode.Unauthorized)
         {
             result.HasPlex401UnauthorizedError().ShouldBeTrue();
@@ -100,21 +100,24 @@ public class HttpClientExtensionsSdkErrorsUnitTests : BaseUnitTest
             error.Code.ShouldBe(401);
             error.Status.ShouldBe(401);
             error.Message.ShouldBe("HTML upstream error");
+            result.HasError<ExceptionalError>(out _).ShouldBeFalse();
         }
         else
+        {
             result.GetStatusCodeReason()!.Metadata[ResultExtensions.StatusCodeName].ShouldBe((int)status);
-        var exception = result.Errors.OfType<ExceptionalError>().Single().Exception;
-        var sdkError = (LukeHagar.PlexAPI.SDK.Models.Errors.PlexAPIError)exception;
-        sdkError.RawResponse.ShouldBeSameAs(terminal.Response);
-        sdkError.RawResponse.StatusCode.ShouldBe(status);
-        sdkError.RawResponse.ReasonPhrase.ShouldBe("HTML upstream error");
-        using var body = JsonDocument.Parse(sdkError.Body);
-        body.RootElement.GetProperty("errors")
-            .EnumerateArray()
-            .Single()
-            .GetProperty("status")
-            .GetInt32()
-            .ShouldBe((int)status);
+            var sdkError = (LukeHagar.PlexAPI.SDK.Models.Errors.PlexAPIError)
+                result.Errors.OfType<ExceptionalError>().Single().Exception;
+            sdkError.RawResponse.ShouldBeSameAs(terminal.Response);
+            sdkError.RawResponse.StatusCode.ShouldBe(status);
+            sdkError.RawResponse.ReasonPhrase.ShouldBe("HTML upstream error");
+            using var body = JsonDocument.Parse(sdkError.Body);
+            body.RootElement.GetProperty("errors")
+                .EnumerateArray()
+                .Single()
+                .GetProperty("status")
+                .GetInt32()
+                .ShouldBe((int)status);
+        }
         terminal.RequestCount.ShouldBe(1);
         progress.Count.ShouldBe(1);
         progress.Single().Completed.ShouldBeTrue();

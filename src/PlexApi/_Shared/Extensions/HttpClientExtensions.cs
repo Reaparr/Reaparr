@@ -34,7 +34,7 @@ public static class HttpClientExtensions
         }
         catch (SDKException sdkException)
         {
-            return sdkException.RawResponse.FromSdkExceptionToResult<T>().WithError(new ExceptionalError(sdkException));
+            return FromSdkFailure<T>(sdkException.RawResponse, sdkException);
         }
         catch (ResponseValidationException responseValidationException)
         {
@@ -49,10 +49,7 @@ public static class HttpClientExtensions
         }
         catch (PlexAPIError plexApiError)
         {
-            var errors = GetPlexErrors(plexApiError);
-            return plexApiError
-                .RawResponse.FromSdkExceptionToResult<T>(errors)
-                .WithError(new ExceptionalError(plexApiError));
+            return FromSdkFailure<T>(plexApiError.RawResponse, plexApiError, GetPlexErrors(plexApiError));
         }
         catch (JsonSerializationException jsonSerializationException)
         {
@@ -87,11 +84,24 @@ public static class HttpClientExtensions
                 var errors = errorsValue is null
                     ? null
                     : JsonSerializer.Deserialize<List<PlexError>>(JsonSerializer.Serialize(errorsValue));
-                return rawResponse.FromSdkExceptionToResult<T>(errors).WithError(new ExceptionalError(exception));
+                return FromSdkFailure<T>(rawResponse, exception, errors);
             }
 
             return Result.Fail<T>(new ExceptionalError(exception)).LogError();
         }
+    }
+
+    private static Result<T> FromSdkFailure<T>(
+        HttpResponseMessage response,
+        Exception exception,
+        List<PlexError>? errors = null
+    )
+        where T : class
+    {
+        var result = response.FromSdkExceptionToResult<T>(errors);
+        return response.StatusCode == HttpStatusCode.Unauthorized
+            ? result
+            : result.WithError(new ExceptionalError(exception));
     }
 
     private static List<PlexError>? GetPlexErrors(PlexAPIError exception)
@@ -128,7 +138,11 @@ public static class HttpClientExtensions
         {
             // In case of unauthorized
             case HttpStatusCode.Unauthorized:
-                return Result.Fail<TResult>("Unauthorized").AddPlex401UnauthorizedError().WithErrors(errors ?? []);
+                return Result
+                    .Fail<TResult>("Unauthorized")
+                    .AddPlex401UnauthorizedError()
+                    .WithErrors(errors ?? [])
+                    .LogWarning();
 
             // In case of timeout
             case HttpStatusCode.RequestTimeout:
