@@ -222,12 +222,14 @@ public class AddOrUpdatePlexAccountServersCommandHandlerUnitTests
             config.PlexAccountCount = 2;
             config.PlexServerCount = 3;
         });
-        var plexAccounts = await IDbContext.PlexAccounts.OrderBy(x => x.Id).ToListAsync();
-        var plexServers = await IDbContext.PlexServers.OrderBy(x => x.Id).ToListAsync();
+        var dbContext = IDbContext;
+        var plexAccounts = await dbContext.PlexAccounts.OrderBy(x => x.Id).ToListAsync();
+        var plexServers = await dbContext.PlexServers.OrderBy(x => x.Id).ToListAsync();
         var targetAccount = plexAccounts[0];
         var controlAccount = plexAccounts[1];
-        var targetLinks = await IDbContext
-            .PlexAccountServers.Where(x => x.PlexAccountId == targetAccount.Id)
+        var targetLinks = await dbContext
+            .PlexAccountServers.AsTracking()
+            .Where(x => x.PlexAccountId == targetAccount.Id)
             .OrderBy(x => x.PlexServerId)
             .ToListAsync();
         targetLinks.Count.ShouldBe(plexServers.Count);
@@ -237,8 +239,11 @@ public class AddOrUpdatePlexAccountServersCommandHandlerUnitTests
             link.AuthTokenCreationDate = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             link.IsServerOwned = true;
         }
-        await IDbContext.SaveChangesAsync();
-        var targetBefore = targetLinks
+        await dbContext.SaveChangesAsync();
+        var targetBefore = await dbContext
+            .PlexAccountServers.AsNoTracking()
+            .Where(x => x.PlexAccountId == targetAccount.Id)
+            .OrderBy(x => x.PlexServerId)
             .Select(x => new
             {
                 x.PlexAccountId,
@@ -246,9 +251,9 @@ public class AddOrUpdatePlexAccountServersCommandHandlerUnitTests
                 x.AuthToken,
                 x.IsServerOwned,
             })
-            .ToList();
+            .ToListAsync();
         targetBefore.Select(x => x.PlexServerId).ShouldBe(plexServers.Select(x => x.Id));
-        var controlBefore = await IDbContext
+        var controlBefore = await dbContext
             .PlexAccountServers.Where(x => x.PlexAccountId == controlAccount.Id)
             .OrderBy(x => x.PlexServerId)
             .Select(x => new
@@ -308,7 +313,7 @@ public class AddOrUpdatePlexAccountServersCommandHandlerUnitTests
             expectedRapport.Insert(1, new(PlexAccessState.Revoked, plexServers[1].Id, plexServers[1].Name));
         result.Value.Access.OrderBy(x => x.PlexServerId).ToList().ShouldBe(expectedRapport);
 
-        var targetAfter = await IDbContext
+        var targetAfter = await dbContext
             .PlexAccountServers.AsNoTracking()
             .Where(x => x.PlexAccountId == targetAccount.Id)
             .OrderBy(x => x.PlexServerId)
@@ -352,7 +357,7 @@ public class AddOrUpdatePlexAccountServersCommandHandlerUnitTests
         targetAfter
             .Where(x => x.PlexServerId != plexServers[1].Id)
             .ShouldAllBe(x => x.AuthTokenCreationDate >= startedAt && x.AuthTokenCreationDate <= completedAt);
-        var controlAfter = await IDbContext
+        var controlAfter = await dbContext
             .PlexAccountServers.Where(x => x.PlexAccountId == controlAccount.Id)
             .OrderBy(x => x.PlexServerId)
             .Select(x => new

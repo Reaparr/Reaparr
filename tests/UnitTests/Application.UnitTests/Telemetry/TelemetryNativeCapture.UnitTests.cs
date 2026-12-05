@@ -147,19 +147,25 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
             .ShouldBe("http://192.168.1.5:5000/reaparr?section=42");
         profile.GetRawText().ShouldNotContain("excluded-legacy-api-key");
         profile.GetProperty("$name").GetString().ShouldNotBeNullOrWhiteSpace();
-        profile.GetProperty("$app_version").GetString().ShouldBe("0.41.0-dev.9");
+        profile
+            .GetProperty(TelemetryProfileProperty.BuildTime)
+            .GetProperty("informational_version")
+            .GetString()
+            .ShouldBe("0.41.0-dev.9");
         profile.TryGetProperty("name", out _).ShouldBeFalse();
         profile.TryGetProperty("email", out _).ShouldBeFalse();
         profile.TryGetProperty("release_version", out _).ShouldBeFalse();
         profile
-            .GetProperty("build_date")
+            .GetProperty(TelemetryProfileProperty.BuildTime)
+            .GetProperty(TelemetryProperty.BuildDate)
             .GetDateTimeOffset()
             .ShouldBe(new DateTimeOffset(2026, 11, 30, 11, 11, 52, TimeSpan.Zero));
         profile
             .EnumerateObject()
-            .Where(property => property.Name is not (TelemetryProfileProperty.Name or "$app_version" or "build_date"))
+            .Where(property => property.Name != TelemetryProfileProperty.Name)
             .All(property =>
                 property.Name.StartsWith(TelemetryProfileProperty.SettingsPrefix, StringComparison.Ordinal)
+                || property.Name is TelemetryProfileProperty.Runtime or TelemetryProfileProperty.BuildTime
             )
             .ShouldBeTrue();
         var business = events
