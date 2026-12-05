@@ -342,8 +342,7 @@
             "ui": "UI",
             "buttons": "Tasten",
             "scratchpad": "Notizblock",
-            "integrations": "Integrationen",
-            "telemetry": "Telemetrie"
+            "integrations": "Integrationen"
         },
         "notifications-drawer": {
             "clear-notifications": "Alle Benachrichtigungen löschen",

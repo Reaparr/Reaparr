@@ -342,8 +342,7 @@
             "ui": "UI",
             "buttons": "Przyciski",
             "scratchpad": "Notatnik",
-            "integrations": "Integracje",
-            "telemetry": "Telemetria"
+            "integrations": "Integracje"
         },
         "notifications-drawer": {
             "clear-notifications": "Wyczyść wszystkie powiadomienia",

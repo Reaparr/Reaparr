@@ -342,8 +342,7 @@
             "ui": "Interface utilisateur",
             "buttons": "Boutons",
             "scratchpad": "Bloc-notes",
-            "integrations": "Intégrations",
-            "telemetry": "Télémétrie"
+            "integrations": "Intégrations"
         },
         "notifications-drawer": {
             "clear-notifications": "Effacer tout les notifications",
