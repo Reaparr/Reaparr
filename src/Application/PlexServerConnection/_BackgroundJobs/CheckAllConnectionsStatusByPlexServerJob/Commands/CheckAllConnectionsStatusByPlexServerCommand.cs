@@ -100,9 +100,9 @@ public class CheckAllConnectionsStatusByPlexServerHandler
                     .Where(x => x.PlexServerId == plexServerId)
                     .ToDictionaryAsync(x => x.Id, transactionToken);
 
-                var statuses = new List<PlexServerStatus>(currentConnections.Count);
-                var failures = new List<Result<PlexServerStatus>>();
-                var hasCurrentProbeResult = false;
+                var reconciledStatuses = new List<PlexServerStatus>(currentConnections.Count);
+                var currentProbeFailures = new List<Result<PlexServerStatus>>();
+                var hasSuccessfulCurrentProbe = false;
                 foreach (var (connectionId, probe) in connectionResults)
                 {
                     if (!currentConnections.TryGetValue(connectionId, out var connection))
@@ -110,11 +110,11 @@ public class CheckAllConnectionsStatusByPlexServerHandler
 
                     if (probe.IsFailed)
                     {
-                        failures.Add(probe);
+                        currentProbeFailures.Add(probe);
                         continue;
                     }
 
-                    hasCurrentProbeResult = true;
+                    hasSuccessfulCurrentProbe = true;
                     var status = probe.Value;
                     if (connection.LatestConnectionStatus is { } existing)
                     {
@@ -142,19 +142,23 @@ public class CheckAllConnectionsStatusByPlexServerHandler
                         dbContext.PlexServerStatuses.Add(status);
                     }
 
-                    statuses.Add(status);
+                    reconciledStatuses.Add(status);
                 }
 
                 foreach (var (connectionId, connection) in currentConnections)
                 {
                     if (!snapshottedConnectionIds.Contains(connectionId) && connection.LatestConnectionStatus is { } status)
-                        statuses.Add(status);
+                        reconciledStatuses.Add(status);
                 }
 
-                if (hasCurrentProbeResult)
+                if (hasSuccessfulCurrentProbe)
                     await dbContext.SaveChangesAsync(transactionToken);
 
-                return (Statuses: statuses, Failures: failures, HasCurrentProbeResult: hasCurrentProbeResult);
+                return (
+                    Statuses: reconciledStatuses,
+                    Failures: currentProbeFailures,
+                    HasCurrentProbeResult: hasSuccessfulCurrentProbe
+                );
             },
             cancellationToken
         );
