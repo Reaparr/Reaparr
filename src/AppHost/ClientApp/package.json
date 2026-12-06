@@ -51,7 +51,7 @@
     "html-to-image": "^1.11.13",
     "jsgantt-improved": "^3.0.0",
     "pinia": "^3.0.4",
-    "posthog-js": "1.455.4",
+    "posthog-js": "1.457.11",
     "pretty-bytes": "^7.1.0",
     "primevue": "^4.5.4",
     "quasar": "^2.18.5",
@@ -105,7 +105,7 @@
     "vue-tsc": "^3.2.7"
   },
   "patchedDependencies": {
-    "posthog-js@1.455.4": "patches/posthog-js@1.455.4.patch",
+    "posthog-js@1.457.11": "patches/posthog-js@1.457.11.patch",
     "quasar@2.18.5": "patches/quasar@2.18.5.patch"
   }
 }
