@@ -888,8 +888,8 @@
       },
       "PostHog": {
         "type": "Transitive",
-        "resolved": "2.26.7",
-        "contentHash": "cLnJaQ4lR54JeElK8Tr/7d391hSI2dgm8V3jWra9mRYGBOrz4XdaHR3zt0tXx62pSUxT6YfnRv9/ZcNC0/Sywg==",
+        "resolved": "2.33.0",
+        "contentHash": "q3v/qsp8aITQ2klVq3y4JlpeWatMFF0lh6II3IPfIPQBOFJR3xThBhDKh1jVk1dnrroLzEcRh43YCzSIhJkbpw==",
         "dependencies": {
           "Microsoft.Extensions.Caching.Memory": "10.0.13",
           "Microsoft.Extensions.Http": "10.0.13",
@@ -1251,7 +1251,7 @@
           "FastEndpoints.Security": "[9.0.0, )",
           "Polly": "[8.9.1, )",
           "Polly.Core": "[8.9.1, )",
-          "PostHog": "[2.26.7, )",
+          "PostHog": "[2.33.0, )",
           "Quartz": "[4.9.0-preview-20261123-1315, )",
           "Reaparr.Application.Contracts": "[1.0.0, )",
           "Reaparr.Data.Contracts": "[1.0.0, )",
