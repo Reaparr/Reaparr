@@ -12,6 +12,7 @@
         </PackageReference>
         <PackageReference Include="FastEndpoints" Version="9.0.0" />
         <PackageReference Include="HttpClientToCurl" Version="2.2.0" />
+        <PackageReference Include="OpenPlexApi" Version="0.2.1-preview" />
         <PackageReference Include="Polly.Core" Version="8.9.1" />
         <PackageReference Update="Meziantou.Analyzer" Version="3.0.342">
             <PrivateAssets>all</PrivateAssets>
