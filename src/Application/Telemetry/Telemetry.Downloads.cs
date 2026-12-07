@@ -185,10 +185,12 @@ public sealed partial class Telemetry
         var properties = ToTaskKeyProperties(rootTaskKey);
         properties[TelemetryProperty.Status] = status.ToString();
         properties[TelemetryProperty.CreatedAt] = createdAt;
+        var downloadSource = integrationIdentity?.Type.ToString() ?? "Manual";
+        properties[TelemetryProperty.Downloads.DownloadSource] = downloadSource;
         if (integrationIdentity is not null)
         {
             properties[TelemetryProperty.IntegrationId] = integrationIdentity.Id;
-            properties[TelemetryProperty.Provider] = integrationIdentity.Type.ToString();
+            properties[TelemetryProperty.Provider] = downloadSource;
         }
         if (status == DownloadStatus.Completed)
         {
@@ -197,6 +199,22 @@ public sealed partial class Telemetry
             properties[TelemetryProperty.Downloads.CompletionElapsedMilliseconds] = (
                 observedAt - createdAt
             ).TotalMilliseconds;
+        }
+        else if (
+            status
+            is DownloadStatus.Error
+                or DownloadStatus.ServerUnreachable
+                or DownloadStatus.AuthError
+                or DownloadStatus.StorageError
+                or DownloadStatus.SourceUnavailable
+                or DownloadStatus.DownloadClientError
+                or DownloadStatus.IntegrityError
+                or DownloadStatus.MoveError
+        )
+        {
+            // This labels the transition, not the eventual outcome of a root that can be retried.
+            properties[TelemetryProperty.Outcome] = nameof(TelemetryOutcome.Failed);
+            properties[TelemetryProperty.Downloads.FailureReason] = properties[TelemetryProperty.Status];
         }
         _ = Capture(TelemetryEvent.DownloadLifecycleChanged, properties);
     }
