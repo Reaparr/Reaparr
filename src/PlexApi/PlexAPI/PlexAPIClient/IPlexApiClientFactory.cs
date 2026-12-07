@@ -1,4 +1,5 @@
 using LukeHagar.PlexAPI.SDK;
+using OpenPlexApi;
 
 namespace Reaparr.PlexApi;
 
@@ -7,6 +8,8 @@ namespace Reaparr.PlexApi;
 /// </summary>
 public interface IPlexApiClientFactory
 {
+    OpenPlexClient CreatePlexTvClient();
+
     /// <summary>
     /// Creates a Plex API client authenticated with the supplied token.
     /// </summary>

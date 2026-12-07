@@ -1,5 +1,8 @@
 using LukeHagar.PlexAPI.SDK;
 using LukeHagar.PlexAPI.SDK.Utils.Retries;
+using Microsoft.Kiota.Abstractions.Authentication;
+using Microsoft.Kiota.Http.HttpClientLibrary;
+using OpenPlexApi;
 
 namespace Reaparr.PlexApi;
 
@@ -12,15 +15,29 @@ public class PlexApiClientFactory : IPlexApiClientFactory
 
     private readonly Func<PlexApiClientOptions?, IPlexApiClient> _clientFactory;
     private readonly IReaparrDbContextFactory _dbContextFactory;
+    private readonly IHttpClientFactory _httpClientFactory;
 
     public PlexApiClientFactory(
         Func<PlexApiClientOptions?, IPlexApiClient> clientFactory,
-        IReaparrDbContextFactory dbContextFactory
+        IReaparrDbContextFactory dbContextFactory,
+        IHttpClientFactory httpClientFactory
     )
     {
         _clientFactory = clientFactory;
         _dbContextFactory = dbContextFactory;
+        _httpClientFactory = httpClientFactory;
     }
+
+    public OpenPlexClient CreatePlexTvClient() =>
+        new(
+            new HttpClientRequestAdapter(
+                new AnonymousAuthenticationProvider(),
+                httpClient: _httpClientFactory.CreateClient()
+            )
+            {
+                BaseUrl = "https://plex.tv/api/v2",
+            }
+        );
 
     public IPlexAPI CreateClient(
         string authToken,
