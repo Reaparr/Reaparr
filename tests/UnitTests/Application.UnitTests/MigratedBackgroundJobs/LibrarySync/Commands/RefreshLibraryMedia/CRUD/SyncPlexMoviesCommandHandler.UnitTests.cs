@@ -384,13 +384,28 @@ public class SyncPlexMoviesCommandHandlerUnitTests : BaseCommandUnitTest<SyncPle
         });
         var db = IDbContext;
         var library = await db.PlexLibraries.SingleAsync(CancellationToken);
-        var firstKey = await db.PlexMovies.OrderBy(x => x.Id).Select(x => x.PlexApiRatingKey).FirstAsync(CancellationToken);
+        var firstKey = await db
+            .PlexMovies.OrderBy(x => x.Id)
+            .Select(x => x.PlexApiRatingKey)
+            .FirstAsync(CancellationToken);
         if (!force)
-            await db.PlexMovies.ExecuteUpdateAsync(x => x.SetProperty(m => m.PlexApiRatingKey, firstKey), CancellationToken);
-        var originals = await db.PlexMovies.OrderBy(x => x.Id)
-            .Select(x => new { x.Id, x.PlexApiRatingKey, x.Title }).ToListAsync(CancellationToken);
-        var originalMedia = await db.PlexMovieData.OrderBy(x => x.Id)
-            .Select(x => new { x.Id, x.PlexMovieId }).ToListAsync(CancellationToken);
+            await db.PlexMovies.ExecuteUpdateAsync(
+                x => x.SetProperty(m => m.PlexApiRatingKey, firstKey),
+                CancellationToken
+            );
+        var originals = await db
+            .PlexMovies.OrderBy(x => x.Id)
+            .Select(x => new
+            {
+                x.Id,
+                x.PlexApiRatingKey,
+                x.Title,
+            })
+            .ToListAsync(CancellationToken);
+        var originalMedia = await db
+            .PlexMovieData.OrderBy(x => x.Id)
+            .Select(x => new { x.Id, x.PlexMovieId })
+            .ToListAsync(CancellationToken);
         var replacement = FakeData.GetPlexMovies(seed).Generate();
         replacement.PlexApiRatingKey = 100_001;
         SetIds(library, [replacement]);
@@ -408,11 +423,27 @@ public class SyncPlexMoviesCommandHandlerUnitTests : BaseCommandUnitTest<SyncPle
         // Assert
         result.IsFailed.ShouldBeTrue();
         result.Errors.Count.ShouldBe(1);
-        result.Errors[0].ShouldBeOfType<ExceptionalError>().Exception.Message.ShouldContain("movie metrics test failure");
-        (await db.PlexMovies.OrderBy(x => x.Id).Select(x => new { x.Id, x.PlexApiRatingKey, x.Title })
-            .ToListAsync(CancellationToken)).ShouldBe(originals);
-        (await db.PlexMovieData.OrderBy(x => x.Id).Select(x => new { x.Id, x.PlexMovieId })
-            .ToListAsync(CancellationToken)).ShouldBe(originalMedia);
+        result
+            .Errors[0]
+            .ShouldBeOfType<ExceptionalError>()
+            .Exception.Message.ShouldContain("movie metrics test failure");
+        (
+            await db
+                .PlexMovies.OrderBy(x => x.Id)
+                .Select(x => new
+                {
+                    x.Id,
+                    x.PlexApiRatingKey,
+                    x.Title,
+                })
+                .ToListAsync(CancellationToken)
+        ).ShouldBe(originals);
+        (
+            await db
+                .PlexMovieData.OrderBy(x => x.Id)
+                .Select(x => new { x.Id, x.PlexMovieId })
+                .ToListAsync(CancellationToken)
+        ).ShouldBe(originalMedia);
     }
 
     [Test]

@@ -629,8 +629,10 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
 
             if (
                 package is { IsSupportDownloadInRange: true, TotalFileSize: > 0, Chunks.Length: > 0 }
-                && (args.Error is HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded }
-                    || args.Error.InnerException is HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded })
+                && (
+                    args.Error is HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded }
+                    || args.Error.InnerException is HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded }
+                )
             )
             {
                 // The completion callback can advance beyond the last sampled progress update.

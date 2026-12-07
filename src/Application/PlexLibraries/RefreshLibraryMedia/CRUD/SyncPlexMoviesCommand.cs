@@ -271,7 +271,12 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
                 await ReconcileMovieStreamsAsync(dbContext, mediaData, ct);
 
                 if (report.CreatedMovies > 0 || report.UpdatedMovies > 0 || report.DeletedMovies > 0)
-                    await dbContext.SetMovieMediaMetrics(plexLibraryId, incomingMovies.Count, mediaDataCount, mediaSize);
+                    await dbContext.SetMovieMediaMetrics(
+                        plexLibraryId,
+                        incomingMovies.Count,
+                        mediaDataCount,
+                        mediaSize
+                    );
             }
         });
     }

@@ -124,7 +124,10 @@ public class RefreshLibraryAccessCommandUnitTests : BaseUnitTest<RefreshLibraryA
     {
         // Arrange
         var sink = new Mock<ILogEventSink>();
-        await using var logger = new LoggerConfiguration().MinimumLevel.Warning().WriteTo.Sink(sink.Object).CreateLogger();
+        await using var logger = new LoggerConfiguration()
+            .MinimumLevel.Warning()
+            .WriteTo.Sink(sink.Object)
+            .CreateLogger();
         await SetupDatabase(4602, config =>
         {
             config.PlexAccountCount = 1;
@@ -144,7 +147,10 @@ public class RefreshLibraryAccessCommandUnitTests : BaseUnitTest<RefreshLibraryA
 
         // Act
         var handler = new RefreshLibraryAccessHandler(logger, executor.Object, db, executor.Object);
-        var result = await handler.ExecuteAsync(new RefreshLibraryAccessCommand(account.Id, server.Id), CancellationToken);
+        var result = await handler.ExecuteAsync(
+            new RefreshLibraryAccessCommand(account.Id, server.Id),
+            CancellationToken
+        );
 
         // Assert
         result.IsFailed.ShouldBeTrue();
@@ -154,11 +160,14 @@ public class RefreshLibraryAccessCommandUnitTests : BaseUnitTest<RefreshLibraryA
         sink.Verify(x => x.Emit(It.IsAny<LogEvent>()), cancelled ? Times.Never() : Times.Once());
         if (!cancelled)
             sink.Verify(
-                x => x.Emit(It.Is<LogEvent>(e =>
-                    e.Level == LogEventLevel.Warning
-                    && e.Properties["PlexServerName"].Equals(new ScalarValue(server.Name))
-                    && e.Properties["PlexAccountName"].Equals(new ScalarValue(account.DisplayName))
-                )),
+                x =>
+                    x.Emit(
+                        It.Is<LogEvent>(e =>
+                            e.Level == LogEventLevel.Warning
+                            && e.Properties["PlexServerName"].Equals(new ScalarValue(server.Name))
+                            && e.Properties["PlexAccountName"].Equals(new ScalarValue(account.DisplayName))
+                        )
+                    ),
                 Times.Once()
             );
         executor.Verify();
