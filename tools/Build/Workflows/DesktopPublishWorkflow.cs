@@ -168,6 +168,7 @@ internal sealed class DesktopPublishBuildCommandHandler : ICommandHandler<Deskto
                 _paths.ClientAppDirectory,
                 new Dictionary<string, string?>
                 {
+                    ["NUXT_PUBLIC_PLATFORM"] = "desktop",
                     [EnvKeys.NuxtPublicRpHost] = settings.TelemetryHost ?? string.Empty,
                     [EnvKeys.NuxtPublicRpKey] = settings.TelemetryProjectToken ?? string.Empty,
                 }
