@@ -1,4 +1,4 @@
-using LukeHagar.PlexAPI.SDK.Models.Requests;
+using OpenPlexApi.Models;
 
 namespace Reaparr.PlexApi;
 
@@ -30,52 +30,42 @@ public class PlexSignInCommandHandler : ICommandHandler<PlexSignInCommand, Resul
     public async Task<Result<PlexSignInCommandResult>> ExecuteAsync(PlexSignInCommand command, CancellationToken ct)
     {
         _log.Here().Debug("Requesting PlexToken for account {UserName}", command.Username);
-        var plexTvClient = _plexApiClientFactory.CreateTvClient(cancellationToken: ct);
-        var response = await plexTvClient
-            .Authentication.PostUsersSignInDataAsync(
-                new PostUsersSignInDataRequest
-                {
-                    ClientIdentifier = command.ClientId,
-                    RequestBody = new PostUsersSignInDataRequestBody
-                    {
-                        Login = command.Username,
-                        Password = command.Password,
-                        RememberMe = false,
-                        VerificationCode = command.VerificationCode,
-                    },
-                }
-            )
-            .ToResponse(ct);
 
+        var client = _plexApiClientFactory.CreatePlexTvClient();
+        var credentials = new SigninRequest
+        {
+            Login = command.Username,
+            Password = command.Password,
+            VerificationCode = command.VerificationCode,
+        };
+        var response = await OpenPlexApiExtensions.ToResponse(client
+                .Users.Signin.PostAsync(
+                    credentials,
+                    options => options.Headers.Add("X-Plex-Client-Identifier", command.ClientId),
+                    ct
+                ), ct);
         if (response.IsCancelledOrFailed)
-            return response.ToResult().LogIfFailed();
+            return response.ToResult<PlexSignInCommandResult>().LogIfFailed();
 
-        var isValid = response.Value.RawResponse.IsSuccessStatusCode;
-        var result = response.ToApiResult(x => new PlexSignInCommandResult
+        var result = response.Map(account => new PlexSignInCommandResult
         {
             ClientId = command.ClientId,
             Username = command.Username,
             Password = command.Password,
-
-            PlexId = x.UserPlexAccount!.Id,
-            Uuid = x.UserPlexAccount!.Uuid,
-            IsValidated = isValid,
-            ValidatedAt = isValid ? DateTime.UtcNow : null,
-
-            Title = x.UserPlexAccount!.Title,
-            Email = x.UserPlexAccount!.Email,
-            AuthenticationToken = x.UserPlexAccount!.AuthToken,
-            Is2Fa = x.UserPlexAccount!.TwoFactorEnabled.GetValueOrDefault(),
+            PlexId = account.Id!.Value,
+            Uuid = account.Uuid!,
+            IsValidated = true,
+            ValidatedAt = DateTime.UtcNow,
+            Title = account.Title!,
+            Email = account.Email!,
+            AuthenticationToken = account.AuthToken!,
+            Is2Fa = account.TwoFactorEnabled.GetValueOrDefault(),
         });
-
-        if (result.IsSuccess)
-        {
-            _log.Here()
-                .Information(
-                    "Successfully retrieved the PlexAccount data for user {UserName} from the PlexApi",
-                    command.Username
-                );
-        }
+        _log.Here()
+            .Information(
+                "Successfully retrieved the PlexAccount data for user {UserName} from the PlexApi",
+                command.Username
+            );
 
         return result;
     }
