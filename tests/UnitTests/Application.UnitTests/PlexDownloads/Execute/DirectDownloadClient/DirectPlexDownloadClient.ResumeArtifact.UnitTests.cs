@@ -173,22 +173,30 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
             var terminalUpdates = new MockSequence();
             Mock.Mock<IDownloadTaskUpdateDispatcher>()
                 .InSequence(terminalUpdates)
-                .Setup(x => x.PersistProgressAsync(
-                    key,
-                    It.Is<DownloadTaskProgress>(p => p.DataTotal == 32 && p.DataReceived == 16 && p.Percentage == 50),
-                    It.Is<DirectDownloadSnapshot>(s =>
-                        s.FileName == snapshot.FileName && s.Chunks[0].Position == 12 && s.Chunks[1].Position == 4),
-                    CancellationToken.None
-                ))
+                .Setup(x =>
+                    x.PersistProgressAsync(
+                        key,
+                        It.Is<DownloadTaskProgress>(p =>
+                            p.DataTotal == 32 && p.DataReceived == 16 && p.Percentage == 50
+                        ),
+                        It.Is<DirectDownloadSnapshot>(s =>
+                            s.FileName == snapshot.FileName && s.Chunks[0].Position == 12 && s.Chunks[1].Position == 4
+                        ),
+                        CancellationToken.None
+                    )
+                )
                 .ReturnsAsync(Result.Ok())
                 .Verifiable(Times.Once());
             Mock.Mock<IDownloadTaskUpdateDispatcher>()
                 .InSequence(terminalUpdates)
-                .Setup(x => x.OnStatusChangedAsync(
-                    key, DownloadStatus.Error,
-                    It.Is<Result>(r => r.Errors.OfType<ExceptionalError>().Single().Exception == interruption),
-                    CancellationToken.None
-                ))
+                .Setup(x =>
+                    x.OnStatusChangedAsync(
+                        key,
+                        DownloadStatus.Error,
+                        It.Is<Result>(r => r.Errors.OfType<ExceptionalError>().Single().Exception == interruption),
+                        CancellationToken.None
+                    )
+                )
                 .Returns(Task.CompletedTask)
                 .Verifiable(Times.Once());
         }
@@ -266,18 +274,25 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
             result.Errors.Count.ShouldBe(1);
             result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeSameAs(interruption);
             fileSystem.File.Exists(snapshot.FileName).ShouldBeFalse();
-            (await fileSystem.File.ReadAllBytesAsync(task.DownloadFilePath, CancellationToken))
-                .ShouldBe(Enumerable.Repeat((byte)7, 32).ToArray());
+            (await fileSystem.File.ReadAllBytesAsync(task.DownloadFilePath, CancellationToken)).ShouldBe(
+                Enumerable.Repeat((byte)7, 32).ToArray()
+            );
             Mock.Mock<IDownloadTaskUpdateDispatcher>()
-                .Verify(x => x.OnStatusChangedAsync(key, DownloadStatus.DownloadFinished, CancellationToken.None), Times.Never());
+                .Verify(
+                    x => x.OnStatusChangedAsync(key, DownloadStatus.DownloadFinished, CancellationToken.None),
+                    Times.Never()
+                );
         }
         else
         {
             result.IsSuccess.ShouldBeTrue();
             result.Errors.Count.ShouldBe(0);
-            (await fileSystem.File.ReadAllBytesAsync(
-                renamed ? snapshot.FileName : task.DownloadFilePath, CancellationToken
-            )).ShouldBe(output);
+            (
+                await fileSystem.File.ReadAllBytesAsync(
+                    renamed ? snapshot.FileName : task.DownloadFilePath,
+                    CancellationToken
+                )
+            ).ShouldBe(output);
         }
         if (renamed)
             fileSystem.File.Exists(snapshot.FileName + snapshot.DownloadingFileExtension).ShouldBeFalse();

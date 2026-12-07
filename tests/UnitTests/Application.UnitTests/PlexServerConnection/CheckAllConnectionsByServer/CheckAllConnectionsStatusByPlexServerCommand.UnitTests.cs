@@ -751,9 +751,12 @@ public class CheckAllConnectionsStatusByPlexServerCommandUnitTests
             CancellationToken
         );
         if (insert)
-            await manualDb.PlexServerStatuses.Where(x => x.PlexServerConnectionId == target.Id)
+            await manualDb
+                .PlexServerStatuses.Where(x => x.PlexServerConnectionId == target.Id)
                 .ExecuteDeleteAsync(CancellationToken);
-        var delayed = new TaskCompletionSource<Result<PlexServerStatus>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delayed = new TaskCompletionSource<Result<PlexServerStatus>>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var targetProbe = new PlexServerStatus
         {
@@ -765,53 +768,82 @@ public class CheckAllConnectionsStatusByPlexServerCommandUnitTests
             StatusMessage = "Older bulk result",
         };
         var executor = Mock.Mock<ICommandExecutor>();
-        executor.Setup(x => x.Send(new CheckConnectionStatusByIdCommand(target.Id, 10), CancellationToken))
-            .ReturnsAsync(Result.Ok(targetProbe)).Verifiable(Times.Once());
-        executor.Setup(x => x.Send(new CheckConnectionStatusByIdCommand(other.Id, 10), CancellationToken))
+        executor
+            .Setup(x => x.Send(new CheckConnectionStatusByIdCommand(target.Id, 10), CancellationToken))
+            .ReturnsAsync(Result.Ok(targetProbe))
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x => x.Send(new CheckConnectionStatusByIdCommand(other.Id, 10), CancellationToken))
             .Returns(() =>
             {
                 started.SetResult();
                 return delayed.Task;
-            }).Verifiable(Times.Once());
+            })
+            .Verifiable(Times.Once());
         var hub = Mock.Mock<INotificationHubService>();
-        hub.Setup(x => x.SendRefreshNotificationAsync(It.Is<List<RefreshDataType>>(types =>
-            types.SequenceEqual(new[] { RefreshDataType.PlexServerConnection }))))
-            .Returns(Task.CompletedTask).Verifiable(Times.Once());
+        hub.Setup(x =>
+                x.SendRefreshNotificationAsync(
+                    It.Is<List<RefreshDataType>>(types =>
+                        types.SequenceEqual(new[] { RefreshDataType.PlexServerConnection })
+                    )
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
         var handler = Sut;
 
         // Act
-        var execution = handler.ExecuteAsync(new CheckAllConnectionsStatusByPlexServerCommand(target.PlexServerId), CancellationToken);
+        var execution = handler.ExecuteAsync(
+            new CheckAllConnectionsStatusByPlexServerCommand(target.PlexServerId),
+            CancellationToken
+        );
         await started.Task.WaitAsync(CancellationToken);
         var newer = old.AddMinutes(2);
-        var written = await manualDb.ExecuteTransactionAsync(async (db, token) =>
-        {
-            var count = await db.PlexServerStatuses.Where(x => x.PlexServerConnectionId == target.Id)
-                .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.IsSuccessful, true)
-                    .SetProperty(x => x.StatusCode, 200).SetProperty(x => x.StatusMessage, "Newer manual result")
-                    .SetProperty(x => x.LastChecked, newer), token);
-            if (count == 0)
+        var written = await manualDb.ExecuteTransactionAsync(
+            async (db, token) =>
             {
-                db.PlexServerStatuses.Add(new PlexServerStatus
+                var count = await db
+                    .PlexServerStatuses.Where(x => x.PlexServerConnectionId == target.Id)
+                    .ExecuteUpdateAsync(
+                        setters =>
+                            setters
+                                .SetProperty(x => x.IsSuccessful, true)
+                                .SetProperty(x => x.StatusCode, 200)
+                                .SetProperty(x => x.StatusMessage, "Newer manual result")
+                                .SetProperty(x => x.LastChecked, newer),
+                        token
+                    );
+                if (count == 0)
                 {
-                    PlexServerId = target.PlexServerId,
-                    PlexServerConnectionId = target.Id,
-                    LastChecked = newer,
-                    IsSuccessful = true,
-                    StatusCode = 200,
-                    StatusMessage = "Newer manual result",
-                });
-                await db.SaveChangesAsync(token);
-            }
-        }, CancellationToken);
-        delayed.SetResult(Result.Ok(new PlexServerStatus
-        {
-            PlexServerId = other.PlexServerId,
-            PlexServerConnectionId = other.Id,
-            LastChecked = old.AddMinutes(1),
-            IsSuccessful = false,
-            StatusCode = 503,
-            StatusMessage = "Other connection offline",
-        }));
+                    db.PlexServerStatuses.Add(
+                        new PlexServerStatus
+                        {
+                            PlexServerId = target.PlexServerId,
+                            PlexServerConnectionId = target.Id,
+                            LastChecked = newer,
+                            IsSuccessful = true,
+                            StatusCode = 200,
+                            StatusMessage = "Newer manual result",
+                        }
+                    );
+                    await db.SaveChangesAsync(token);
+                }
+            },
+            CancellationToken
+        );
+        delayed.SetResult(
+            Result.Ok(
+                new PlexServerStatus
+                {
+                    PlexServerId = other.PlexServerId,
+                    PlexServerConnectionId = other.Id,
+                    LastChecked = old.AddMinutes(1),
+                    IsSuccessful = false,
+                    StatusCode = 503,
+                    StatusMessage = "Other connection offline",
+                }
+            )
+        );
         var result = await execution;
 
         // Assert
@@ -823,13 +855,27 @@ public class CheckAllConnectionsStatusByPlexServerCommandUnitTests
             (target.Id, true, 200, "Newer manual result", newer),
             (other.Id, false, 503, "Other connection offline", old.AddMinutes(1)),
         };
-        var persisted = await manualDb.PlexServerStatuses.OrderBy(x => x.PlexServerConnectionId).ToListAsync(CancellationToken);
-        persisted.Select(x => (x.PlexServerConnectionId, x.IsSuccessful, x.StatusCode, x.StatusMessage, x.LastChecked)).ShouldBe(expected);
-        result.Value.OrderBy(x => x.PlexServerConnectionId)
-            .Select(x => (x.PlexServerConnectionId, x.IsSuccessful, x.StatusCode, x.StatusMessage, x.LastChecked)).ShouldBe(expected);
+        var persisted = await manualDb
+            .PlexServerStatuses.OrderBy(x => x.PlexServerConnectionId)
+            .ToListAsync(CancellationToken);
+        persisted
+            .Select(x => (x.PlexServerConnectionId, x.IsSuccessful, x.StatusCode, x.StatusMessage, x.LastChecked))
+            .ShouldBe(expected);
+        result
+            .Value.OrderBy(x => x.PlexServerConnectionId)
+            .Select(x => (x.PlexServerConnectionId, x.IsSuccessful, x.StatusCode, x.StatusMessage, x.LastChecked))
+            .ShouldBe(expected);
         executor.Verify();
         hub.Verify();
-        Mock.Mock<IEventPublisher>().Verify(x => x.PublishAsync(
-            It.IsAny<ServerOnlineStatusChangedNotification>(), Mode.WaitForAll, It.IsAny<CancellationToken>()), Times.Never());
+        Mock.Mock<IEventPublisher>()
+            .Verify(
+                x =>
+                    x.PublishAsync(
+                        It.IsAny<ServerOnlineStatusChangedNotification>(),
+                        Mode.WaitForAll,
+                        It.IsAny<CancellationToken>()
+                    ),
+                Times.Never()
+            );
     }
 }

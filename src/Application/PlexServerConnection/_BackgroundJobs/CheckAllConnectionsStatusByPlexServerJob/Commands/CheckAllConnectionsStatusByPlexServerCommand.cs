@@ -147,7 +147,10 @@ public class CheckAllConnectionsStatusByPlexServerHandler
 
                 foreach (var (connectionId, connection) in currentConnections)
                 {
-                    if (!snapshottedConnectionIds.Contains(connectionId) && connection.LatestConnectionStatus is { } status)
+                    if (
+                        !snapshottedConnectionIds.Contains(connectionId)
+                        && connection.LatestConnectionStatus is { } status
+                    )
                         reconciledStatuses.Add(status);
                 }
 

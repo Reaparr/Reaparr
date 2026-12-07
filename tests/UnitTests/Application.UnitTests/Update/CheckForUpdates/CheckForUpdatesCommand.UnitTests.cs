@@ -39,10 +39,14 @@ public class CheckForUpdatesCommandUnitTests : BaseUnitTest<CheckForUpdatesComma
         appBuildInfo.SetupGet(x => x.IsDevRelease).Returns(true);
 
         var sink = new Mock<ILogEventSink>();
-        await using var logger = new LoggerConfiguration().MinimumLevel.Warning().WriteTo.Sink(sink.Object).CreateLogger();
-        var failure = rateLimited
-            ? ResultExtensions.Create429TooManyRequestsResult("GitHub rate limited the update check")
-            : cancelled ? ResultExtensions.TaskIsCancelled("GitHub update check") : Result.Fail("GitHub unavailable");
+        await using var logger = new LoggerConfiguration()
+            .MinimumLevel.Warning()
+            .WriteTo.Sink(sink.Object)
+            .CreateLogger();
+        var failure =
+            rateLimited ? ResultExtensions.Create429TooManyRequestsResult("GitHub rate limited the update check")
+            : cancelled ? ResultExtensions.TaskIsCancelled("GitHub update check")
+            : Result.Fail("GitHub unavailable");
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<GetGitHubReleasesCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(failure.ToResult<IReadOnlyList<ReleaseNote>>())
@@ -72,9 +76,16 @@ public class CheckForUpdatesCommandUnitTests : BaseUnitTest<CheckForUpdatesComma
         result.Value.ReleaseNotes.ShouldBeEmpty();
         sink.Verify(x => x.Emit(It.IsAny<LogEvent>()), rateLimited || cancelled ? Times.Never() : Times.Once());
         if (!rateLimited && !cancelled)
-            sink.Verify(x => x.Emit(It.Is<LogEvent>(e =>
-                e.Level == LogEventLevel.Warning && e.Properties["Errors"].Equals(new ScalarValue("GitHub unavailable"))
-            )), Times.Once());
+            sink.Verify(
+                x =>
+                    x.Emit(
+                        It.Is<LogEvent>(e =>
+                            e.Level == LogEventLevel.Warning
+                            && e.Properties["Errors"].Equals(new ScalarValue("GitHub unavailable"))
+                        )
+                    ),
+                Times.Once()
+            );
         Mock.Mock<ICommandExecutor>().Verify();
         mockManager.Verify();
         mockSource.VerifyNoOtherCalls();
