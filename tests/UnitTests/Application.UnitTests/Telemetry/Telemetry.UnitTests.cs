@@ -72,14 +72,23 @@ public class TelemetryUnitTests : BaseUnitTest
     }
 
     [Test]
-    [Arguments(DownloadStatus.Completed, true)]
-    [Arguments(DownloadStatus.Downloading, false)]
-    [Arguments(DownloadStatus.DownloadFinished, true)]
-    [Arguments(DownloadStatus.ServerUnreachable, false)]
-    [Arguments(DownloadStatus.Stopped, true)]
-    public async Task ShouldDescribePersistedRootWithoutInventingTerminalFailures_WhenLifecycleChanges(
+    [Arguments(DownloadStatus.Completed, IntegrationType.Radarr, "Radarr", TelemetryOutcome.Succeeded)]
+    [Arguments(DownloadStatus.Downloading, null, "Manual", null)]
+    [Arguments(DownloadStatus.DownloadFinished, IntegrationType.Sonarr, "Sonarr", null)]
+    [Arguments(DownloadStatus.Stopped, IntegrationType.Radarr, "Radarr", null)]
+    [Arguments(DownloadStatus.Error, null, "Manual", TelemetryOutcome.Failed)]
+    [Arguments(DownloadStatus.ServerUnreachable, null, "Manual", TelemetryOutcome.Failed)]
+    [Arguments(DownloadStatus.AuthError, null, "Manual", TelemetryOutcome.Failed)]
+    [Arguments(DownloadStatus.StorageError, null, "Manual", TelemetryOutcome.Failed)]
+    [Arguments(DownloadStatus.SourceUnavailable, null, "Manual", TelemetryOutcome.Failed)]
+    [Arguments(DownloadStatus.DownloadClientError, IntegrationType.Radarr, "Radarr", TelemetryOutcome.Failed)]
+    [Arguments(DownloadStatus.IntegrityError, null, "Manual", TelemetryOutcome.Failed)]
+    [Arguments(DownloadStatus.MoveError, null, "Manual", TelemetryOutcome.Failed)]
+    public async Task ShouldClassifyPersistedRootTransitionsWithoutTreatingProgressAsAnOutcome(
         DownloadStatus status,
-        bool attributed
+        IntegrationType? integrationType,
+        string expectedSource,
+        TelemetryOutcome? expectedOutcome
     )
     {
         // Arrange
@@ -97,8 +106,8 @@ public class TelemetryUnitTests : BaseUnitTest
         };
         var createdAt = new DateTime(2026, 11, 20, 10, 0, 0, DateTimeKind.Utc);
         var observedAt = createdAt.AddMinutes(12);
-        var integration = attributed
-            ? new IntegrationIdentity(IntegrationType.Radarr, Guid.Parse("06fdf6ef-e3fc-457d-b35f-e3619e498d47"))
+        var integration = integrationType is { } provider
+            ? new IntegrationIdentity(provider, Guid.Parse("06fdf6ef-e3fc-457d-b35f-e3619e498d47"))
             : null;
         var events = new List<(string Name, Dictionary<string, object> Properties)>();
         var user = new Mock<IUserService>(MockBehavior.Strict);
@@ -137,26 +146,31 @@ public class TelemetryUnitTests : BaseUnitTest
         captured.Properties[TelemetryProperty.LibraryId].ShouldBe(22);
         captured.Properties[TelemetryProperty.Status].ShouldBe(status.ToString());
         captured.Properties[TelemetryProperty.CreatedAt].ShouldBe(createdAt);
-        if (attributed)
+        captured.Properties["download_source"].ShouldBe(expectedSource);
+        if (integration is not null)
         {
-            captured.Properties[TelemetryProperty.IntegrationId].ShouldBe(integration!.Id);
-            captured.Properties[TelemetryProperty.Provider].ShouldBe(nameof(IntegrationType.Radarr));
+            captured.Properties[TelemetryProperty.IntegrationId].ShouldBe(integration.Id);
+            captured.Properties[TelemetryProperty.Provider].ShouldBe(expectedSource);
         }
         else
         {
             captured.Properties.ShouldNotContainKey(TelemetryProperty.IntegrationId);
             captured.Properties.ShouldNotContainKey(TelemetryProperty.Provider);
         }
-        if (status == DownloadStatus.Completed)
-        {
-            captured.Properties[TelemetryProperty.Outcome].ShouldBe(nameof(TelemetryOutcome.Succeeded));
-            captured.Properties[TelemetryProperty.Downloads.CompletionElapsedMilliseconds].ShouldBe(720000d);
-        }
+        if (expectedOutcome is { } outcome)
+            captured.Properties[TelemetryProperty.Outcome].ShouldBe(outcome.ToString());
         else
-        {
             captured.Properties.ShouldNotContainKey(TelemetryProperty.Outcome);
+
+        if (expectedOutcome == TelemetryOutcome.Failed)
+            captured.Properties["failure_reason"].ShouldBe(status.ToString());
+        else
+            captured.Properties.ShouldNotContainKey("failure_reason");
+
+        if (status == DownloadStatus.Completed)
+            captured.Properties[TelemetryProperty.Downloads.CompletionElapsedMilliseconds].ShouldBe(720000d);
+        else
             captured.Properties.ShouldNotContainKey(TelemetryProperty.Downloads.CompletionElapsedMilliseconds);
-        }
         user.Verify();
         client.Verify();
     }

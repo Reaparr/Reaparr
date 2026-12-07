@@ -11,6 +11,8 @@ public static partial class TelemetryProperty
         public const string TaskType = "task_type";
         public const string Client = "client";
         public const string Source = "source";
+        public const string DownloadSource = "download_source";
+        public const string FailureReason = "failure_reason";
         public const string PlexSource = "plex";
         public const string ConfiguredSegments = "configured_segments";
         public const string Segments = "segments";
