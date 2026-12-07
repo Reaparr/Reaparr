@@ -1,50 +1,117 @@
 using System.Net;
-using LukeHagar.PlexAPI.SDK;
+using System.Text;
+using Moq.Protected;
+using Reaparr.Application;
+using Reaparr.Application.Contracts;
+using Reaparr.FluentResultExtensions;
 using Reaparr.PlexApi.Contracts;
 
 namespace Reaparr.PlexApi.UnitTests;
 
-public class ValidatePlexTvTokenCommandHandlerUnitTests : BaseUnitTest<ValidatePlexTvTokenCommandHandler>
+public class ValidatePlexTvTokenCommandHandlerUnitTests : BaseUnitTest
 {
     [Test]
-    public async Task ShouldUseConfiguredAbsoluteServerUrl_WhenGettingTokenDetailsThroughGeneratedSdk()
+    public async Task ShouldReturnCancelledWithoutCreatingHttpClient_WhenAlreadyCancelled()
+    {
+        var http = new Mock<IHttpClientFactory>(MockBehavior.Strict);
+        var factory = new PlexApiClientFactory(
+            _ => throw new InvalidOperationException("Legacy client is not used"),
+            Moq.Mock.Of<Reaparr.Data.Contracts.IReaparrDbContextFactory>(),
+            http.Object
+        );
+        var result = await new ValidatePlexTvTokenCommandHandler(Log, factory).ExecuteAsync(
+            new ValidatePlexTokenCommand("auth-token"),
+            new CancellationToken(canceled: true)
+        );
+
+        result.IsCancelled.ShouldBeTrue();
+        http.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments(HttpStatusCode.OK, "")]
+    [Arguments(HttpStatusCode.OK, "{")]
+    [Arguments(HttpStatusCode.Unauthorized, "{")]
+    public async Task ShouldPreserveFailureClassification_WhenBodyCannotBeRead(HttpStatusCode status, string body)
+    {
+        using var fixture = new PlexApiHttpClientFixture(Log);
+        var factory = fixture.CreateAccountFactory(status, body);
+
+        var result = await new ValidatePlexTvTokenCommandHandler(Log, factory).ExecuteAsync(
+            new ValidatePlexTokenCommand("auth-token"),
+            CancellationToken
+        );
+
+        result.IsFailed.ShouldBeTrue();
+        if (status == HttpStatusCode.Unauthorized)
+        {
+            result.HasPlex401UnauthorizedError().ShouldBeTrue();
+            result.HasPlexErrorEnterVerificationCode().ShouldBeFalse();
+        }
+        else
+            result.HasStatusCode(502).ShouldBeTrue();
+    }
+
+    [Test]
+    public async Task ShouldValidateAndMapAccount_WhenPlexReturnsTheUser()
     {
         // Arrange
         using var cancellation = new CancellationTokenSource();
         var cancellationToken = cancellation.Token;
-        HttpRequestMessage? capturedRequest = null;
-        var transport = new Mock<IPlexApiClient>(MockBehavior.Strict);
+        var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
         transport
-            .Setup(x => x.CloneAsync(It.IsAny<HttpRequestMessage>()))
-            .ReturnsAsync((HttpRequestMessage request) => request);
-        transport
-            .Setup(x => x.SendAsync(It.IsAny<HttpRequestMessage>()))
-            .Callback<HttpRequestMessage>(request => capturedRequest = request)
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>()
+            )
             .ReturnsAsync(
-                (HttpRequestMessage request) =>
-                    new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                (HttpRequestMessage request, CancellationToken _) =>
+                {
+                    request.Method.ShouldBe(HttpMethod.Get);
+                    request.RequestUri.ShouldBe(new Uri("https://plex.tv/api/v2/user"));
+                    request.Headers.GetValues("X-Plex-Token").Single().ShouldBe("auth-token");
+                    return new HttpResponseMessage(HttpStatusCode.Accepted)
                     {
-                        RequestMessage = request,
-                        Content = new StringContent("{\"error\":\"offline\"}"),
-                    }
-            );
-        var sdk = new PlexAPI(client: transport.Object, serverUrl: "https://plex.tv/api/v2", token: "auth-token");
-
-        Mock.Mock<IPlexApiClientFactory>()
-            .Setup(x => x.CreateTvClient("auth-token", null, cancellationToken))
-            .Returns<string, PlexApiClientOptions?, CancellationToken>((_, _, _) => sdk)
+                        Content = new StringContent(
+                            """{"id":42,"uuid":"plex-account","username":"sample-user","title":"Sample account","email":"user@example.com","authToken":"returned-token","twoFactorEnabled":true}""",
+                            Encoding.UTF8,
+                            "application/json"
+                        ),
+                    };
+                }
+            )
             .Verifiable(Times.Once());
+        using var fixture = new PlexApiHttpClientFixture(Log);
+        Mock.Mock<IHttpClientFactory>()
+            .Setup(x => x.CreateClient(HttpClientModule.DefaultClientName))
+            .Returns(() => fixture.Create(transport.Object))
+            .Verifiable(Times.Once());
+        var factory = new PlexApiClientFactory(
+            _ => throw new InvalidOperationException("Legacy client is not used"),
+            Moq.Mock.Of<Reaparr.Data.Contracts.IReaparrDbContextFactory>(),
+            Mock.Mock<IHttpClientFactory>().Object
+        );
 
         // Act
-        var result = await Sut.ExecuteAsync(new ValidatePlexTokenCommand("auth-token"), cancellationToken);
+        var result = await new ValidatePlexTvTokenCommandHandler(Log, factory).ExecuteAsync(
+            new ValidatePlexTokenCommand("auth-token"),
+            cancellationToken
+        );
 
         // Assert
-        result.IsFailed.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(3);
-        capturedRequest.ShouldNotBeNull();
-        capturedRequest!.Method.ShouldBe(HttpMethod.Get);
-        capturedRequest.RequestUri.ShouldBe(new Uri("https://plex.tv/api/v2/user"));
-        capturedRequest.Headers.GetValues("X-Plex-Token").Single().ShouldBe("auth-token");
-        Mock.Mock<IPlexApiClientFactory>().Verify();
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.Value.PlexId.ShouldBe(42);
+        result.Value.Uuid.ShouldBe("plex-account");
+        result.Value.Username.ShouldBe("sample-user");
+        result.Value.Title.ShouldBe("Sample account");
+        result.Value.Email.ShouldBe("user@example.com");
+        result.Value.AuthenticationToken.ShouldBe("returned-token");
+        result.Value.Is2Fa.ShouldBeTrue();
+        result.Value.IsValidated.ShouldBeTrue();
+        transport.Verify();
+        Mock.Mock<IHttpClientFactory>().Verify();
     }
 }

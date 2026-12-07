@@ -14,9 +14,10 @@ public class ValidateCredentialsIntegrationTests : BaseIntegrationTests
             config.HttpClientOptions = (x, _) =>
             {
                 x.SetupRequest(HttpMethod.Post, "https://plex.tv/api/v2/users/signin")
-                    .ReturnsAsync(
-                        (HttpRequestMessage req, CancellationToken _) =>
-                            FakePlexApiData.PostUsersSignInDataResponse(HttpStatusCode.Created, seed, req).RawResponse
+                    .ReturnsResponse(
+                        HttpStatusCode.Created,
+                        """{"id":42,"uuid":"example-account-42","username":"alex","title":"Alex","email":"alex@example.test","authToken":"example-account-token"}""",
+                        "application/json"
                     );
             };
         });
@@ -42,11 +43,18 @@ public class ValidateCredentialsIntegrationTests : BaseIntegrationTests
                 VerificationCode = plexAccountDTO.VerificationCode,
             }
         );
-        response.Response.IsSuccessStatusCode.ShouldBeTrue();
+        response.Response.StatusCode.ShouldBe(
+            HttpStatusCode.OK,
+            string.Join("; ", response.Result.Errors.Select(x => x.Message))
+        );
         var result = response.Result;
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
+        result.Value.ShouldNotBeNull();
+        result.Value.IsValidated.ShouldBeTrue();
+        result.Value.IsUnAuthorized.ShouldBeFalse();
+        result.Value.AuthenticationToken.ShouldBe("example-account-token");
     }
 
     [Test]

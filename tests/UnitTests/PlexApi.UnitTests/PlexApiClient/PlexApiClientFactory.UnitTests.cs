@@ -18,7 +18,11 @@ public class PlexApiClientFactoryUnitTests : BaseUnitTest
         var expectedTokenResult = await IDbContext.GetPlexServerTokenAsync(serverId, CancellationToken);
         var dbContextFactory = new Mock<IReaparrDbContextFactory>(MockBehavior.Strict);
         dbContextFactory.Setup(x => x.CreateAsync()).ReturnsAsync(IDbContext).Verifiable(Times.Once());
-        var clientFactory = new PlexApiClientFactory(_ => Moq.Mock.Of<IPlexApiClient>(), dbContextFactory.Object);
+        var clientFactory = new PlexApiClientFactory(
+            _ => Moq.Mock.Of<IPlexApiClient>(),
+            dbContextFactory.Object,
+            Moq.Mock.Of<IHttpClientFactory>()
+        );
 
         // Act
         var result = await clientFactory.CreateClientAsync(serverId, cancellationToken: CancellationToken);
@@ -50,7 +54,11 @@ public class PlexApiClientFactoryUnitTests : BaseUnitTest
         var expectedConnectionResult = await IDbContext.ChoosePlexServerConnection(serverId, CancellationToken);
         var dbContextFactory = new Mock<IReaparrDbContextFactory>(MockBehavior.Strict);
         dbContextFactory.Setup(x => x.CreateAsync()).ReturnsAsync(IDbContext).Verifiable(Times.Once());
-        var clientFactory = new PlexApiClientFactory(_ => Moq.Mock.Of<IPlexApiClient>(), dbContextFactory.Object);
+        var clientFactory = new PlexApiClientFactory(
+            _ => Moq.Mock.Of<IPlexApiClient>(),
+            dbContextFactory.Object,
+            Moq.Mock.Of<IHttpClientFactory>()
+        );
 
         // Act
         var result = await clientFactory.CreateClientAsync(serverId, cancellationToken: CancellationToken);
@@ -84,7 +92,8 @@ public class PlexApiClientFactoryUnitTests : BaseUnitTest
                 capturedOptions = options;
                 return Moq.Mock.Of<IPlexApiClient>();
             },
-            dbContextFactory.Object
+            dbContextFactory.Object,
+            Moq.Mock.Of<IHttpClientFactory>()
         );
 
         // Act

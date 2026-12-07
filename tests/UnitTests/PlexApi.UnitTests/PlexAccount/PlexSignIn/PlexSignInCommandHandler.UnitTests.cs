@@ -1,48 +1,99 @@
 using System.Net;
-using LukeHagar.PlexAPI.SDK;
+using System.Text;
+using Moq.Protected;
+using Reaparr.Application;
+using Reaparr.Application.Contracts;
+using Reaparr.FluentResultExtensions;
 using Reaparr.PlexApi.Contracts;
 
 namespace Reaparr.PlexApi.UnitTests;
 
-public class PlexSignInCommandHandlerUnitTests : BaseUnitTest<PlexSignInCommandHandler>
+public class PlexSignInCommandHandlerUnitTests : BaseUnitTest
 {
     [Test]
-    public async Task ShouldUseConfiguredAbsoluteServerUrl_WhenSigningInThroughGeneratedSdk()
+    public async Task ShouldReturnTokenAndCommandUsername_WhenPlexCreatesSession()
+    {
+        using var fixture = new PlexApiHttpClientFixture(Log);
+        var factory = fixture.CreateAccountFactory(
+            HttpStatusCode.Created,
+            """{"id":42,"uuid":"user-42","title":"Sample","email":"user@example.test","authToken":"returned-token"}"""
+        );
+        var command = new PlexSignInCommand
+        {
+            ClientId = "sample-client",
+            Username = "login@example.test",
+            Password = "fixture",
+            VerificationCode = "",
+        };
+
+        var result = await new PlexSignInCommandHandler(Log, factory).ExecuteAsync(command, CancellationToken);
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Value.Username.ShouldBe(command.Username);
+        result.Value.ClientId.ShouldBe(command.ClientId);
+        result.Value.Password.ShouldBe(command.Password);
+        result.Value.AuthenticationToken.ShouldBe("returned-token");
+        result.Value.Is2Fa.ShouldBeFalse();
+    }
+
+    [Test]
+    public async Task ShouldPreserveVerificationChallenge_WhenSigningInWithoutAnAccountToken()
     {
         // Arrange
         using var cancellation = new CancellationTokenSource();
         var cancellationToken = cancellation.Token;
-        HttpRequestMessage? capturedRequest = null;
-        var transport = new Mock<IPlexApiClient>(MockBehavior.Strict);
+        var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
         transport
-            .Setup(x => x.CloneAsync(It.IsAny<HttpRequestMessage>()))
-            .ReturnsAsync((HttpRequestMessage request) => request);
-        transport
-            .Setup(x => x.SendAsync(It.IsAny<HttpRequestMessage>()))
-            .Callback<HttpRequestMessage>(request => capturedRequest = request)
-            .ReturnsAsync(
-                (HttpRequestMessage request) =>
-                    new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>()
+            )
+            .Returns(
+                async (HttpRequestMessage request, CancellationToken token) =>
+                {
+                    request.Method.ShouldBe(HttpMethod.Post);
+                    request.RequestUri.ShouldBe(new Uri("https://plex.tv/api/v2/users/signin"));
+                    request.Headers.Contains("X-Plex-Token").ShouldBeFalse();
+                    request.Headers.GetValues("X-Plex-Client-Identifier").Single().ShouldBe("client-id");
+                    var content = request.Content!;
+                    content.Headers.ContentType!.MediaType.ShouldBe("application/x-www-form-urlencoded");
+                    var form = System.Web.HttpUtility.ParseQueryString(await content.ReadAsStringAsync(token));
+                    form["login"].ShouldBe("user@example.com");
+                    form["password"].ShouldBe("test+password&value");
+                    form["rememberMe"].ShouldBe("false");
+                    form["verificationCode"].ShouldBe("123456");
+                    return new HttpResponseMessage(HttpStatusCode.Unauthorized)
                     {
-                        RequestMessage = request,
-                        Content = new StringContent("{\"error\":\"offline\"}"),
-                    }
-            );
-        var sdk = new PlexAPI(client: transport.Object, serverUrl: "https://plex.tv/api/v2", token: string.Empty);
-
-        Mock.Mock<IPlexApiClientFactory>()
-            .Setup(x => x.CreateTvClient(string.Empty, null, cancellationToken))
-            .Returns<string, PlexApiClientOptions?, CancellationToken>((_, _, _) => sdk)
+                        Content = new StringContent(
+                            """{"errors":[{"code":1029,"status":401,"message":"Verification required"}]}""",
+                            Encoding.UTF8,
+                            "application/json"
+                        ),
+                    };
+                }
+            )
             .Verifiable(Times.Once());
+        using var fixture = new PlexApiHttpClientFixture(Log);
+        Mock.Mock<IHttpClientFactory>()
+            .Setup(x => x.CreateClient(HttpClientModule.DefaultClientName))
+            .Returns(() => fixture.Create(transport.Object))
+            .Verifiable(Times.Once());
+        var factory = new PlexApiClientFactory(
+            _ => throw new InvalidOperationException("Legacy client is not used"),
+            Moq.Mock.Of<Reaparr.Data.Contracts.IReaparrDbContextFactory>(),
+            Mock.Mock<IHttpClientFactory>().Object
+        );
 
         // Act
-        var result = await Sut.ExecuteAsync(
+        var result = await new PlexSignInCommandHandler(Log, factory).ExecuteAsync(
             new PlexSignInCommand
             {
                 ClientId = "client-id",
                 Username = "user@example.com",
-                Password = "password",
-                VerificationCode = string.Empty,
+                Password = "test+password&value",
+                VerificationCode = "123456",
             },
             cancellationToken
         );
@@ -50,10 +101,9 @@ public class PlexSignInCommandHandlerUnitTests : BaseUnitTest<PlexSignInCommandH
         // Assert
         result.IsFailed.ShouldBeTrue();
         result.Errors.Count.ShouldBe(3);
-        capturedRequest.ShouldNotBeNull();
-        capturedRequest!.Method.ShouldBe(HttpMethod.Post);
-        capturedRequest.RequestUri.ShouldBe(new Uri("https://plex.tv/api/v2/users/signin"));
-        capturedRequest.Headers.Contains("X-Plex-Token").ShouldBeFalse();
-        Mock.Mock<IPlexApiClientFactory>().Verify();
+        result.HasPlex401UnauthorizedError().ShouldBeTrue();
+        result.HasPlexErrorEnterVerificationCode().ShouldBeTrue();
+        transport.Verify();
+        Mock.Mock<IHttpClientFactory>().Verify();
     }
 }

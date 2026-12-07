@@ -1,5 +1,3 @@
-using LukeHagar.PlexAPI.SDK.Models.Requests;
-
 namespace Reaparr.PlexApi;
 
 public class ValidatePlexTokenCommandValidator : Validator<ValidatePlexTokenCommand>
@@ -29,36 +27,37 @@ public class ValidatePlexTvTokenCommandHandler
     )
     {
         var clientId = Guid.NewGuid().ToString();
-        var client = _plexApiClientFactory.CreateTvClient(command.AuthenticationToken, cancellationToken: ct);
-        var response = await client.Authentication.GetTokenDetailsAsync(new GetTokenDetailsRequest()).ToResponse(ct);
+        var client = _plexApiClientFactory.CreatePlexTvClient();
+        var response = await OpenPlexApiExtensions.ToResponse(client
+                .User.GetAsync(
+                    options =>
+                    {
+                        options.Headers.Add("X-Plex-Client-Identifier", clientId);
+                        options.Headers.Add("X-Plex-Token", command.AuthenticationToken);
+                    },
+                    ct
+                ), ct);
         if (response.IsCancelledOrFailed)
-            return response.ToResult();
+            return response.ToResult<ValidatePlexTokenCommandResult>();
 
-        var isValid = response.Value.RawResponse.IsSuccessStatusCode;
-        var result = response.ToApiResult(x => new ValidatePlexTokenCommandResult
+        var result = response.Map(account => new ValidatePlexTokenCommandResult
         {
             ClientId = clientId,
-            Username = x.UserPlexAccount!.Username,
-            PlexId = x.UserPlexAccount!.Id,
-            Uuid = x.UserPlexAccount!.Uuid,
-            IsValidated = isValid,
-            ValidatedAt = isValid ? DateTime.UtcNow : null,
-
-            Title = x.UserPlexAccount!.Title,
-            Email = x.UserPlexAccount!.Email,
-            AuthenticationToken = x.UserPlexAccount!.AuthToken,
-            Is2Fa = x.UserPlexAccount!.TwoFactorEnabled.GetValueOrDefault(),
+            Username = account.Username!,
+            PlexId = account.Id!.Value,
+            Uuid = account.Uuid!,
+            IsValidated = true,
+            ValidatedAt = DateTime.UtcNow,
+            Title = account.Title!,
+            Email = account.Email!,
+            AuthenticationToken = account.AuthToken!,
+            Is2Fa = account.TwoFactorEnabled.GetValueOrDefault(),
         });
-
-        if (result.IsSuccess)
-        {
-            var username = response.Value.UserPlexAccount!.Username;
-            _log.Here()
-                .Information(
-                    "Successfully retrieved the PlexAccount data for user {UserName} from the PlexApi",
-                    username
-                );
-        }
+        _log.Here()
+            .Information(
+                "Successfully retrieved the PlexAccount data for user {UserName} from the PlexApi",
+                result.Value.Username
+            );
 
         return result;
     }

@@ -25,6 +25,41 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
     [Test]
     [Arguments(true)]
     [Arguments(false)]
+    public async Task ShouldReportFinalAccountOutcome_WhenFirstAttemptReturns503(bool retryTimesOut)
+    {
+        var transport = new SequenceHandler(attempt =>
+            attempt switch
+            {
+                0 => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable),
+                _ when retryTimesOut => throw new Polly.Timeout.TimeoutRejectedException("attempt timeout"),
+                _ => new HttpResponseMessage(HttpStatusCode.Accepted)
+                {
+                    Content = new StringContent(
+                        """{"id":42,"uuid":"user-42","username":"alex","title":"Alex","email":"alex@example.test","authToken":"returned-token"}""",
+                        Encoding.UTF8,
+                        "application/json"
+                    ),
+                },
+            }
+        );
+        var factory = _httpClientFixture.CreateAccountFactory(transport);
+        var result = await new ValidatePlexTvTokenCommandHandler(Log, factory).ExecuteAsync(
+            new ValidatePlexTokenCommand("auth-token"),
+            CancellationToken
+        );
+
+        transport.Requests.Count.ShouldBe(2);
+        result.IsSuccess.ShouldBe(!retryTimesOut);
+        if (retryTimesOut)
+            result.HasStatusCode(408).ShouldBeTrue();
+        else
+            result.Value.AuthenticationToken.ShouldBe("returned-token");
+        result.HasStatusCode(503).ShouldBeFalse();
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
     public async Task ShouldReturn408AndLogRequestedLevel_WhenPlexRequestTimesOut(bool pollyTimeout)
     {
         // Arrange
@@ -372,7 +407,8 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
     {
         return new PlexApiClientFactory(
             options => new PlexApiClient(_httpClientFixture.Create(handler), options!),
-            Moq.Mock.Of<IReaparrDbContextFactory>()
+            Moq.Mock.Of<IReaparrDbContextFactory>(),
+            Moq.Mock.Of<IHttpClientFactory>()
         );
     }
 

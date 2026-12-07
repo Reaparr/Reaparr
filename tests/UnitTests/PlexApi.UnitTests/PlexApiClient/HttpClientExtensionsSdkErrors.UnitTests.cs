@@ -64,7 +64,8 @@ public class HttpClientExtensionsSdkErrorsUnitTests : BaseUnitTest
         var httpClient = fixture.Create(terminal);
         var factory = new PlexApiClientFactory(
             options => new PlexApiClient(httpClient, options!),
-            Moq.Mock.Of<Reaparr.Data.Contracts.IReaparrDbContextFactory>()
+            Moq.Mock.Of<Reaparr.Data.Contracts.IReaparrDbContextFactory>(),
+            Moq.Mock.Of<IHttpClientFactory>()
         );
         var client = factory.CreateTvClient(
             options: new PlexApiClientOptions
