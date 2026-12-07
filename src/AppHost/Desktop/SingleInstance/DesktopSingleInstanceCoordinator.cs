@@ -19,10 +19,9 @@ public sealed class DesktopSingleInstanceCoordinator : IDesktopSingleInstanceCoo
     private readonly string _instanceName;
     private readonly SemaphoreSlim _listenerStartLock = new(1, 1);
 
-    private Mutex? _mutex;
+    private Mutex? _primaryMarker;
     private CancellationTokenSource? _listenerCancellationTokenSource;
     private Task? _listenerTask;
-    private bool _ownsMutex;
 
     /// <summary>Initializes a new instance of <see cref="DesktopSingleInstanceCoordinator"/>.</summary>
     public DesktopSingleInstanceCoordinator(
@@ -42,14 +41,15 @@ public sealed class DesktopSingleInstanceCoordinator : IDesktopSingleInstanceCoo
     /// <inheritdoc />
     public bool TryAcquirePrimaryOwnership()
     {
-        if (_ownsMutex)
+        if (_primaryMarker is not null)
             return true;
 
-        if (_mutex is not null)
-            return false;
-
-        _mutex = new Mutex(initiallyOwned: true, _instanceName, out var createdNew);
-        _ownsMutex = createdNew;
+        // Elect by creation, not thread ownership: shutdown can run on a different thread.
+        var marker = new Mutex(initiallyOwned: false, _instanceName, out var createdNew);
+        if (createdNew)
+            _primaryMarker = marker;
+        else
+            marker.Dispose();
         return createdNew;
     }
 
@@ -102,18 +102,7 @@ public sealed class DesktopSingleInstanceCoordinator : IDesktopSingleInstanceCoo
         _listenerCancellationTokenSource?.Cancel();
         _listenerCancellationTokenSource?.Dispose();
         _listenerStartLock.Dispose();
-
-        try
-        {
-            if (_ownsMutex)
-                _mutex?.ReleaseMutex();
-        }
-        catch (ObjectDisposedException e)
-        {
-            _log.Here().Debug(e, "The desktop single-instance mutex was already disposed before release");
-        }
-
-        _mutex?.Dispose();
+        _primaryMarker?.Dispose();
     }
 
     private static string BuildScopedInstanceName(

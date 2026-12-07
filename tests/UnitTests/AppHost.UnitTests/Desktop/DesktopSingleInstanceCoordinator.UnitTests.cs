@@ -54,6 +54,30 @@ public class DesktopSingleInstanceCoordinatorUnitTests : BaseUnitTest<DesktopSin
     }
 
     [Test]
+    public async Task ShouldReleasePrimaryOwnership_WhenDisposedOnAnotherThreadWhileSecondaryIsRejected()
+    {
+        // Arrange
+        var instanceName = CreateInstanceName();
+        var primary = CreateSut(instanceName);
+        using var secondary = CreateSut(instanceName);
+        using var reacquired = CreateSut(instanceName);
+
+        // Act
+        primary.TryAcquirePrimaryOwnership().ShouldBeTrue();
+        secondary.TryAcquirePrimaryOwnership().ShouldBeFalse();
+        await Task.Factory.StartNew(
+            primary.Dispose,
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default
+        );
+
+        // Assert
+        reacquired.TryAcquirePrimaryOwnership().ShouldBeTrue();
+        secondary.TryAcquirePrimaryOwnership().ShouldBeFalse();
+    }
+
+    [Test]
     [Arguments("/tmp/Reaparr-dev.AppImage", "/opt/reaparr/dev")]
     [Arguments(null, "/opt/reaparr/dev")]
     public void ShouldUseSameDerivedInstanceName_WhenExecutionIdentityMatches(
