@@ -904,7 +904,7 @@
             "warning": "Reaparr spróbuje usunąć z {type} zarządzane przez siebie zasoby indeksatora i klienta pobierania. Jeśli {type} jest offline lub czyszczenie się nie powiedzie, lokalna integracja i tak zostanie usunięta. Pozostałe zasoby musisz usunąć samodzielnie."
         },
         "delete-account": {
-            "text": "Spowoduje to usunięcie tego konta Plex z Reaparr!\n\nSpowoduje to również usunięcie wszystkich niedostępnych serwerów współdzielonych Plex, bibliotek Plex i wszystkich zawartych w nich multimediów. Wszelkie aktywne pliki do pobrania, które zostały rozpoczęte lub ustawione w kolejce na tym koncie, zostaną anulowane i usunięte. Zakończone pobieranie pozostanie nietknięte.",
+            "text": "Usunąć to konto Plex z Reaparr?\n\nReaparr usunie także serwery i biblioteki, do których żadne z pozostałych kont nie ma dostępu. Ich wpisy znikną z listy pobierania, również te dotyczące ukończonych pobrań. Pobrane pliki pozostaną na dysku.",
             "title": "Jesteś pewny?",
             "warning": "Może to potrwać około 5 minut lub dłużej, po czym okno zamknie się automatycznie!"
         },

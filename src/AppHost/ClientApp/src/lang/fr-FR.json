@@ -905,7 +905,7 @@
             "warning": "Reaparr tentera de supprimer de {type} les ressources d'indexeur et de client de téléchargement qu'il gère. Si {type} est hors ligne ou si le nettoyage échoue, l'intégration locale sera tout de même supprimée. Vous devrez supprimer vous-même les ressources restantes."
         },
         "delete-account": {
-            "text": "Cela supprimera ce compte Plex de Reaparr !\n\nCela supprimera également tous les serveurs partagés Plex inaccessibles, les bibliothèques Plex et tous les médias qu'ils contiennent. Tous les téléchargements actifs démarrés ou mis en file d'attente avec ce compte seront annulés et supprimés. Les téléchargements terminés resteront intacts.",
+            "text": "Supprimer ce compte Plex de Reaparr ?\n\nReaparr supprime aussi les serveurs et bibliothèques auxquels aucun autre compte n’a accès. Les entrées correspondantes disparaissent de la liste des téléchargements, y compris les téléchargements terminés. Les fichiers déjà téléchargés restent sur le disque.",
             "title": "Êtes vous sûr ?",
             "warning": "Cela peut prendre environ 5 minutes ou plus, puis cette fenêtre se fermera d'elle-même!"
         },

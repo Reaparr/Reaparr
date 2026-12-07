@@ -909,7 +909,7 @@
 			"warning": "Reaparr will attempt to remove its indexer and download client resources from {type}. If {type} is offline or cleanup fails, the local integration will still be deleted and you must remove any remaining resources yourself."
 		},
 		"delete-account": {
-			"text": "This will delete this Plex account from Reaparr! \n\nThis will also delete all inaccessible Plex shared servers, Plex libraries and all media that is contained within. Any active downloads that are started or queued with this account will be canceled and deleted. Completed downloads will remain untouched.",
+			"text": "Remove this Plex account from Reaparr?\n\nReaparr also removes servers and libraries that no remaining account can access. Their entries in Downloads are removed, including completed downloads. Files already downloaded stay on disk.",
 			"title": "Are you sure?",
 			"warning": "This might take around 5 minutes or longer and then this window will close on its own!"
 		},
