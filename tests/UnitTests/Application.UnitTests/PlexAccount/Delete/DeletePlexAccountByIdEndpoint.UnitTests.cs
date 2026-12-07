@@ -144,6 +144,18 @@ public class DeletePlexAccountByIdEndpointUnitTests
             CancellationToken
         );
 
+        var removedTasks = FakeData.GetMovieDownloadTask(new Seed(147)).Generate(1);
+        var retainedTasks = FakeData.GetMovieDownloadTask(new Seed(148)).Generate(1);
+        removedTasks.SetRelationshipIds(deleteOnlyServerId, deleteOnlyLibraryId);
+        retainedTasks.SetRelationshipIds(sharedServerId, sharedLibraryId);
+        foreach (var task in removedTasks.Concat(retainedTasks))
+        {
+            task.DownloadStatus = DownloadStatus.Completed;
+            foreach (var file in task.Children)
+                file.DownloadStatus = DownloadStatus.Completed;
+            dbContext.DownloadTaskMovie.Add(task);
+        }
+
         await dbContext.SaveChangesAsync(CancellationToken);
 
         Mock.SendRefreshNotification();
@@ -169,6 +181,12 @@ public class DeletePlexAccountByIdEndpointUnitTests
         var remainingLibraries = await dbContext.PlexLibraries.Select(x => x.Id).ToListAsync(CancellationToken);
         remainingLibraries.ShouldContain(sharedLibraryId);
         remainingLibraries.ShouldNotContain(deleteOnlyLibraryId);
+        var completedIds = await dbContext
+            .DownloadTaskMovie.Where(task => task.DownloadStatus == DownloadStatus.Completed)
+            .Select(task => task.Id)
+            .ToListAsync(CancellationToken);
+        completedIds.ShouldContain(retainedTasks.Single().Id);
+        completedIds.ShouldNotContain(removedTasks.Single().Id);
 
         var remainingAccountServerLinks = await dbContext
             .PlexAccountServers.Where(x => x.PlexAccountId == keepAccountId)

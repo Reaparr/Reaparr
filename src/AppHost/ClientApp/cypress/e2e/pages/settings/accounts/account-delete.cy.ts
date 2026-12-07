@@ -23,7 +23,9 @@ describe('Remove Plex account from Reaparr', () => {
 
 			cy.getCy('account-dialog-delete-button').click();
 
-			cy.getCy('confirmation-dialog').should('be.visible');
+			cy.getCy('confirmation-dialog').should('be.visible')
+				.and('contain.text', 'including completed downloads')
+				.and('contain.text', 'Files already downloaded stay on disk');
 
 			// Delete Action
 			cy.intercept('DELETE', PlexAccountPaths.deletePlexAccountByIdEndpoint(plexAccount.id), {
