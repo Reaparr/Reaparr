@@ -2,6 +2,20 @@ namespace Reaparr.Application;
 
 public sealed partial class NotificationDispatcher
 {
+    // Only the router owns this map. Only the destination's serial send lane writes its receipt.
+    private Dictionary<NotificationDestination, UpdateReceipt> _updateReceipts = [];
+
+    private sealed record UpdateNotice(
+        string CurrentVersion,
+        string AvailableVersion,
+        IReadOnlyList<string> ReleaseUrls
+    );
+
+    private sealed class UpdateReceipt
+    {
+        public UpdateNotice? Delivered { get; set; }
+    }
+
     public bool TrackReaparrUpdateAvailable(AppUpdateCheckResult checkResult)
     {
         var releaseUrls = checkResult
@@ -12,12 +26,7 @@ public sealed partial class NotificationDispatcher
 
         return TryPublish(
             NotificationEvent.ReaparrUpdateAvailable,
-            new
-            {
-                CurrentVersion = checkResult.CurrentVersion,
-                AvailableVersion = checkResult.NewestVersion,
-                ReleaseUrls = releaseUrls,
-            }
+            new UpdateNotice(checkResult.CurrentVersion, checkResult.NewestVersion, releaseUrls)
         );
     }
 }

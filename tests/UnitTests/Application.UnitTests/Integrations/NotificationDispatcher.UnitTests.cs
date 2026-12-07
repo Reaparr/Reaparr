@@ -309,6 +309,72 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
     }
 
     [Test]
+    public async Task ShouldAnnounceUpdateUntilDeliveredPerDestinationAndVersion()
+    {
+        await SetupDatabase(68721);
+        var db = IDbContext;
+        WebhookIntegration Destination(string name) =>
+            new()
+            {
+                Id = Guid.NewGuid(),
+                DisplayName = name,
+                Enabled = true,
+                Url = $"https://receiver.test/{name}",
+                HeaderName = "X-Integration-Secret",
+                HeaderValue = "test",
+                DisabledEvents = [],
+            };
+        var first = Destination("first");
+        db.WebhookNotificationIntegrations.Add(first);
+        await db.SaveChangesAsync(CancellationToken);
+        using var receiver = new Receiver { FailNextRequest = true };
+        using var dispatcher = CreateDispatcher(TimeProvider.System, receiver);
+        await dispatcher.SetupAsync(CancellationToken);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
+        var update = new AppUpdateCheckResult
+        {
+            CurrentVersion = "1.0.0",
+            NewestVersion = "2.0.0",
+            IsUpdateAvailable = true,
+            ReleaseNotes = [],
+        };
+
+        async Task ExpectUpdate(string path, string version)
+        {
+            var request = await receiver.Requests.Reader.ReadAsync(deadline.Token);
+            request.Path.ShouldBe(path);
+            using var document = JsonDocument.Parse(request.Body);
+            document.RootElement.GetProperty("data").GetProperty("availableVersion").GetString().ShouldBe(version);
+        }
+
+        dispatcher.TrackReaparrUpdateAvailable(update);
+        await ExpectUpdate("/first", "2.0.0"); // first attempt returns 503
+        dispatcher.TrackReaparrUpdateAvailable(update);
+        await ExpectUpdate("/first", "2.0.0");
+        var second = Destination("second");
+        db.WebhookNotificationIntegrations.Add(second);
+        await db.SaveChangesAsync(CancellationToken);
+        dispatcher.TrackReaparrUpdateAvailable(update);
+        await ExpectUpdate("/second", "2.0.0");
+        first.Url = "https://receiver.test/changed";
+        await db.SaveChangesAsync(CancellationToken);
+        dispatcher.TrackReaparrUpdateAvailable(update);
+        await ExpectUpdate("/changed", "2.0.0");
+        dispatcher.TrackReaparrUpdateAvailable(update);
+        dispatcher.TrackReaparrUpdateAvailable(update with { NewestVersion = "3.0.0" });
+        var paths = new List<string>();
+        for (var i = 0; i < 2; i++)
+        {
+            var request = await receiver.Requests.Reader.ReadAsync(deadline.Token);
+            using var document = JsonDocument.Parse(request.Body);
+            document.RootElement.GetProperty("data").GetProperty("availableVersion").GetString().ShouldBe("3.0.0");
+            paths.Add(request.Path);
+        }
+        paths.Order().ShouldBe(["/changed", "/second"]);
+    }
+
+    [Test]
     [Arguments(DownloadStatus.SourceUnavailable, "source_unavailable")]
     public async Task ShouldAdmitFailureOnlyWhenTheFileHasThatStatus(DownloadStatus status, string reason)
     {
@@ -1234,6 +1300,8 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
 
     private sealed class Receiver : HttpMessageHandler
     {
+        public bool FailNextRequest { get; set; }
+
         public Channel<(string Path, string Secret, string Body, long? ContentLength)> Requests { get; } =
             Channel.CreateUnbounded<(string, string, string, long?)>();
 
@@ -1252,6 +1320,11 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
                 ),
                 cancellationToken
             );
+            if (FailNextRequest)
+            {
+                FailNextRequest = false;
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            }
             return new HttpResponseMessage(HttpStatusCode.NoContent);
         }
     }
