@@ -131,6 +131,15 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
                 {
                     var definition = NotificationEventDefinition.ByEvent[occurrence.EventType];
                     var destinations = await ResolveDestinationsAsync(occurrence.EventType);
+                    var update = occurrence.Data as UpdateNotice;
+                    if (update is not null)
+                    {
+                        var previous = _updateReceipts;
+                        _updateReceipts = destinations.ToDictionary(
+                            destination => destination,
+                            destination => previous.GetValueOrDefault(destination) ?? new UpdateReceipt()
+                        );
+                    }
                     if (destinations.Count == 0)
                         return;
 
@@ -146,7 +155,9 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
                                 destination,
                                 occurrence.EventType,
                                 occurrence.Severity ?? definition.Severity,
-                                json
+                                json,
+                                update,
+                                update is null ? null : _updateReceipts[destination]
                             )
                         );
                 },
@@ -307,6 +318,14 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
 
                 try
                 {
+                    if (
+                        work.Receipt?.Delivered is { } delivered
+                        && work.Update is { } update
+                        && delivered.CurrentVersion == update.CurrentVersion
+                        && delivered.AvailableVersion == update.AvailableVersion
+                    )
+                        continue;
+
                     using var request = await PrepareAsync(work);
                     if (request is null || _stopToken.IsCancellationRequested)
                         continue;
@@ -326,6 +345,8 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
                                 id,
                                 (int)response.StatusCode
                             );
+                    else if (work.Receipt is { } receipt)
+                        receipt.Delivered = work.Update;
                 }
                 catch (OperationCanceledException) when (_stopToken.IsCancellationRequested)
                 {
@@ -410,7 +431,9 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
         NotificationDestination Destination,
         NotificationEvent EventType,
         LogLevel Severity,
-        string Json
+        string Json,
+        UpdateNotice? Update,
+        UpdateReceipt? Receipt
     );
 
     private sealed record NotificationDestination(
