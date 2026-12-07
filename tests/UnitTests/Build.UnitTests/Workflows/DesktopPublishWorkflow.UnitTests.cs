@@ -272,7 +272,8 @@ internal class DesktopPublishWorkflowUnitTests : BaseUnitTest<DesktopPublishBuil
                     "/repo/src/AppHost/ClientApp",
                     It.Is<IReadOnlyDictionary<string, string?>?>(environment =>
                         environment != null
-                        && environment.Count == 2
+                        && environment.Count == 3
+                        && environment["NUXT_PUBLIC_PLATFORM"] == "desktop"
                         && environment[EnvKeys.NuxtPublicRpHost] == host
                         && environment[EnvKeys.NuxtPublicRpKey] == token
                     )

@@ -81,6 +81,7 @@ jobs:
                 shell: bash
                 working-directory: src/AppHost/ClientApp/
                 env:
+                    NUXT_PUBLIC_PLATFORM: desktop
                     NUXT_PUBLIC_RP_HOST: ${{ inputs.telemetry_host }}
                     NUXT_PUBLIC_RP_KEY: ${{ inputs.telemetry_project_token }}
                     NUXT_PUBLIC_VERSION: ${{ inputs.version }}
@@ -245,6 +246,15 @@ jobs:
                         --frontend-public-dir .tmp/frontend-public \
                         --artifact-dir Releases \
                         --preserve-existing-artifacts
+
+            -   name: Verify the packaged Windows frontend can report desktop readiness
+                if: runner.os == 'Windows'
+                shell: bash
+                env:
+                    VERSION: ${{ inputs.version }}
+                run: |
+                    unzip -p "Releases/Reaparr-$VERSION-$VELOPACK_CHANNEL-full.nupkg" '*/wwwroot/index.html' > "$RUNNER_TEMP/desktop-index.html"
+                    grep -Eq '"?platform"?[[:space:]]*:[[:space:]]*"desktop"' "$RUNNER_TEMP/desktop-index.html"
 
             -   name: Upload packed installer artifact
                 if: inputs.upload_artifacts || inputs.push
