@@ -2,6 +2,7 @@
     <PropertyGroup>
         <TargetFramework>net11.0</TargetFramework>
         <LangVersion>15</LangVersion>
+        <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
         <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
         <!-- Keep initial IDE restores consistent with the pruned .NET lock files. -->
         <RestoreEnablePackagePruning>true</RestoreEnablePackagePruning>
