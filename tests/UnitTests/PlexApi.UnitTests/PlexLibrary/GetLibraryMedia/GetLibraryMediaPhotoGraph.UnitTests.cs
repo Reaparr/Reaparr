@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Net;
-using LukeHagar.PlexAPI.SDK;
 using LukeHagar.PlexAPI.SDK.Models.Components;
+using Moq.Protected;
 using Reaparr.Application.Contracts;
 using Reaparr.PlexApi.Contracts;
 
@@ -9,6 +9,44 @@ namespace Reaparr.PlexApi.UnitTests;
 
 public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseUnitTest<GetLibraryMediaFromPlexApiCommandHandler>
 {
+    private void SetupPhotoFactory(int serverId, HttpMessageHandler transport)
+    {
+        var factory = PlexApiHttpClientFixture.CreateDirectFactory(transport);
+        Mock.Mock<IPlexApiClientFactory>()
+            .Setup(x =>
+                x.CreateClientAsync(
+                    serverId,
+                    It.IsAny<int>(),
+                    It.IsAny<int>(),
+                    It.IsAny<Action<HttpRequestRetryProgress>?>(),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ReturnsAsync(
+                Result.Ok(
+                    factory.CreateClient("test-token", new PlexApiClientOptions { ConnectionUrl = "http://plex.test" })
+                )
+            )
+            .Verifiable(Times.Once());
+        Mock.Mock<IPlexApiClientFactory>()
+            .Setup(x => x.CreateClientAsync(serverId, It.IsAny<PlexApiClientOptions>(), It.IsAny<CancellationToken>()))
+            .Returns(
+                (int _, PlexApiClientOptions options, CancellationToken _) =>
+                    Task.FromResult(
+                        Result.Ok(
+                            factory.CreateClient(
+                                "test-token",
+                                new PlexApiClientOptions
+                                {
+                                    ConnectionUrl = "http://plex.test",
+                                    AdditionalQuery = options.AdditionalQuery,
+                                }
+                            )
+                        )
+                    )
+            );
+    }
+
     [Test]
     [Arguments(PhotoResponseMode.Normal)]
     [Arguments(PhotoResponseMode.NoTotalChildren)]
@@ -29,8 +67,7 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseUnitTest<GetLibrary
         var section = CreateLibrary(original);
         var requests = new List<(string Path, int Offset, string? Type)>();
         var preservedQueries = new List<string>();
-        var transport = new Mock<IPlexApiClient>(MockBehavior.Strict);
-        var sdk = new PlexAPI(client: transport.Object, serverUrl: "http://plex.test", token: "test-token");
+        var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
         var expectedRequestCount = mode switch
         {
             PhotoResponseMode.NoTotalChildren => 11,
@@ -49,24 +86,18 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseUnitTest<GetLibrary
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
         transport
-            .Setup(x => x.CloneAsync(It.IsAny<HttpRequestMessage>()))
-            .ReturnsAsync((HttpRequestMessage request) => request);
-        transport
-            .Setup(x =>
-                x.SendAsync(
-                    It.Is<HttpRequestMessage>(r => r.Method == HttpMethod.Get && r.RequestUri!.Host == "plex.test")
-                )
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.Is<HttpRequestMessage>(r => r.Method == HttpMethod.Get && r.RequestUri!.Host == "plex.test"),
+                ItExpr.IsAny<CancellationToken>()
             )
             .ReturnsAsync(
-                (HttpRequestMessage request) => CreateResponse(request, original.Key, mode, requests, preservedQueries)
+                (HttpRequestMessage request, CancellationToken _) =>
+                    CreateResponse(request, original.Key, mode, requests, preservedQueries)
             )
             .Verifiable(Times.Exactly(expectedRequestCount));
-        Mock.Mock<IPlexApiClientFactory>()
-            .Setup(x => x.CreateClientAsync(original.PlexServerId, 30, 3, null, It.IsAny<CancellationToken>()))
-            .Returns<int, int, int, Action<HttpRequestRetryProgress>?, CancellationToken>(
-                (_, _, _, _, _) => Task.FromResult(Result.Ok<IPlexAPI>(sdk))
-            )
-            .Verifiable(Times.Once());
+        SetupPhotoFactory(original.PlexServerId, transport.Object);
 
         // Act
         var result = await Sut.ExecuteAsync(new GetLibraryMediaFromPlexApiCommand(original), CancellationToken);
@@ -242,8 +273,7 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseUnitTest<GetLibrary
         var original = await IDbContext.PlexLibraries.SingleAsync(CancellationToken);
         var section = CreateLibrary(original);
         var requests = new List<(string Path, int Offset, string? Type)>();
-        var transport = new Mock<IPlexApiClient>(MockBehavior.Strict);
-        var sdk = new PlexAPI(client: transport.Object, serverUrl: "http://plex.test", token: "test-token");
+        var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
 
         Mock.SetupCommand(() => It.Is<GetLibrarySectionsCommand>(x => x.PlexServerId == original.PlexServerId))
             .ReturnsAsync(Result.Ok(new List<PlexLibrary> { section }))
@@ -256,24 +286,18 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseUnitTest<GetLibrary
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
         transport
-            .Setup(x => x.CloneAsync(It.IsAny<HttpRequestMessage>()))
-            .ReturnsAsync((HttpRequestMessage request) => request);
-        transport
-            .Setup(x =>
-                x.SendAsync(
-                    It.Is<HttpRequestMessage>(r => r.Method == HttpMethod.Get && r.RequestUri!.Host == "plex.test")
-                )
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.Is<HttpRequestMessage>(r => r.Method == HttpMethod.Get && r.RequestUri!.Host == "plex.test"),
+                ItExpr.IsAny<CancellationToken>()
             )
             .ReturnsAsync(
-                (HttpRequestMessage request) => CreateHistoricalResponse(request, original.Key, mode, requests)
+                (HttpRequestMessage request, CancellationToken _) =>
+                    CreateHistoricalResponse(request, original.Key, mode, requests)
             )
             .Verifiable(Times.Exactly(expectedRequestCount));
-        Mock.Mock<IPlexApiClientFactory>()
-            .Setup(x => x.CreateClientAsync(original.PlexServerId, 30, 3, null, It.IsAny<CancellationToken>()))
-            .Returns<int, int, int, Action<HttpRequestRetryProgress>?, CancellationToken>(
-                (_, _, _, _, _) => Task.FromResult(Result.Ok<IPlexAPI>(sdk))
-            )
-            .Verifiable(Times.Once());
+        SetupPhotoFactory(original.PlexServerId, transport.Object);
 
         // Act
         var result = await Sut.ExecuteAsync(new GetLibraryMediaFromPlexApiCommand(original), CancellationToken);
@@ -334,8 +358,7 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseUnitTest<GetLibrary
         original.PhotoMediaData.Count.ShouldBe(0);
         original.PhotoAlbums.Count.ShouldBe(0);
         var requests = new List<(string Path, int Offset, string? Type)>();
-        var transport = new Mock<IPlexApiClient>(MockBehavior.Strict);
-        var sdk = new PlexAPI(client: transport.Object, serverUrl: "http://plex.test", token: "test-token");
+        var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
 
         Mock.SetupCommand(() => It.Is<GetLibrarySectionsCommand>(x => x.PlexServerId == original.PlexServerId))
             .ReturnsAsync(Result.Ok(new List<PlexLibrary> { section }))
@@ -352,22 +375,18 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseUnitTest<GetLibrary
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
         transport
-            .Setup(x => x.CloneAsync(It.IsAny<HttpRequestMessage>()))
-            .ReturnsAsync((HttpRequestMessage request) => request);
-        transport
-            .Setup(x =>
-                x.SendAsync(
-                    It.Is<HttpRequestMessage>(r => r.Method == HttpMethod.Get && r.RequestUri!.Host == "plex.test")
-                )
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.Is<HttpRequestMessage>(r => r.Method == HttpMethod.Get && r.RequestUri!.Host == "plex.test"),
+                ItExpr.IsAny<CancellationToken>()
             )
-            .ReturnsAsync((HttpRequestMessage request) => CreateResponse(request, original.Key, mode, requests))
+            .ReturnsAsync(
+                (HttpRequestMessage request, CancellationToken _) =>
+                    CreateResponse(request, original.Key, mode, requests)
+            )
             .Verifiable(Times.Exactly(expectedRequestCount));
-        Mock.Mock<IPlexApiClientFactory>()
-            .Setup(x => x.CreateClientAsync(original.PlexServerId, 30, 3, null, It.IsAny<CancellationToken>()))
-            .Returns<int, int, int, Action<HttpRequestRetryProgress>?, CancellationToken>(
-                (_, _, _, _, _) => Task.FromResult(Result.Ok<IPlexAPI>(sdk))
-            )
-            .Verifiable(Times.Once());
+        SetupPhotoFactory(original.PlexServerId, transport.Object);
 
         // Act
         var result = await Sut.ExecuteAsync(new GetLibraryMediaFromPlexApiCommand(original), CancellationToken);

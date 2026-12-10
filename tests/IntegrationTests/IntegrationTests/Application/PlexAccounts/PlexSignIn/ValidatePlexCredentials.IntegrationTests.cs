@@ -16,7 +16,7 @@ public class ValidateCredentialsIntegrationTests : BaseIntegrationTests
                 x.SetupRequest(HttpMethod.Post, "https://plex.tv/api/v2/users/signin")
                     .ReturnsResponse(
                         HttpStatusCode.Created,
-                        """{"id":42,"uuid":"example-account-42","username":"alex","title":"Alex","email":"alex@example.test","authToken":"example-account-token"}""",
+                        """{"id":42,"uuid":"example-account-42","username":"alex","title":"Alex","friendlyName":"Alex","email":"alex@example.test","authToken":"example-account-token","joinedAt":1577836800,"hasPassword":true,"twoFactorEnabled":false,"pastSubscriptions":[],"trials":[]}""",
                         "application/json"
                     );
             };

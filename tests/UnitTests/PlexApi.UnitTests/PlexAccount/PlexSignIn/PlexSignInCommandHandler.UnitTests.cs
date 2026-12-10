@@ -2,8 +2,6 @@ using System.Net;
 using System.Text;
 using Moq.Protected;
 using Reaparr.Application;
-using Reaparr.Application.Contracts;
-using Reaparr.FluentResultExtensions;
 using Reaparr.PlexApi.Contracts;
 
 namespace Reaparr.PlexApi.UnitTests;
@@ -14,9 +12,9 @@ public class PlexSignInCommandHandlerUnitTests : BaseUnitTest
     public async Task ShouldReturnTokenAndCommandUsername_WhenPlexCreatesSession()
     {
         using var fixture = new PlexApiHttpClientFixture(Log);
-        var factory = fixture.CreateAccountFactory(
+        var factory = fixture.CreateFactory(
             HttpStatusCode.Created,
-            """{"id":42,"uuid":"user-42","title":"Sample","email":"user@example.test","authToken":"returned-token"}"""
+            """{"id":42,"uuid":"user-42","username":"sample-user","title":"Sample","friendlyName":"Sample","email":"user@example.test","authToken":"returned-token","joinedAt":1577836800,"hasPassword":true,"twoFactorEnabled":false,"pastSubscriptions":[],"trials":[]}"""
         );
         var command = new PlexSignInCommand
         {
@@ -34,6 +32,30 @@ public class PlexSignInCommandHandlerUnitTests : BaseUnitTest
         result.Value.Password.ShouldBe(command.Password);
         result.Value.AuthenticationToken.ShouldBe("returned-token");
         result.Value.Is2Fa.ShouldBeFalse();
+    }
+
+    [Test]
+    [Arguments("null", true)]
+    [Arguments(
+        """{"uuid":"user-42","username":"sample-user","title":"Sample","friendlyName":"Sample","email":"user@example.test","authToken":"returned-token","joinedAt":1577836800,"hasPassword":true,"twoFactorEnabled":false,"pastSubscriptions":[],"trials":[]}""",
+        false
+    )]
+    public async Task ShouldFail_WhenCreatedResponseHasNullOrMissingAccountId(string body, bool expectBadGateway)
+    {
+        using var fixture = new PlexApiHttpClientFixture(Log);
+        var factory = fixture.CreateFactory(HttpStatusCode.Created, body);
+        var command = new PlexSignInCommand
+        {
+            ClientId = "sample-client",
+            Username = "login@example.test",
+            Password = "fixture",
+            VerificationCode = "",
+        };
+
+        var result = await new PlexSignInCommandHandler(Log, factory).ExecuteAsync(command, CancellationToken);
+
+        result.IsFailed.ShouldBeTrue();
+        result.HasStatusCode(502).ShouldBe(expectBadGateway);
     }
 
     [Test]
@@ -76,12 +98,12 @@ public class PlexSignInCommandHandlerUnitTests : BaseUnitTest
             )
             .Verifiable(Times.Once());
         using var fixture = new PlexApiHttpClientFixture(Log);
+        var httpClient = fixture.Create(transport.Object);
         Mock.Mock<IHttpClientFactory>()
             .Setup(x => x.CreateClient(HttpClientModule.DefaultClientName))
-            .Returns(() => fixture.Create(transport.Object))
+            .Returns(httpClient)
             .Verifiable(Times.Once());
         var factory = new PlexApiClientFactory(
-            _ => throw new InvalidOperationException("Legacy client is not used"),
             Moq.Mock.Of<Reaparr.Data.Contracts.IReaparrDbContextFactory>(),
             Mock.Mock<IHttpClientFactory>().Object
         );

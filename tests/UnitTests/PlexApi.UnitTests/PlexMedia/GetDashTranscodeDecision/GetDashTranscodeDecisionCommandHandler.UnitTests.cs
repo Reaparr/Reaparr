@@ -1,7 +1,6 @@
 using System.Net;
-using LukeHagar.PlexAPI.SDK;
 using LukeHagar.PlexAPI.SDK.Models.Components;
-using LukeHagar.PlexAPI.SDK.Models.Requests;
+using Moq.Protected;
 using Reaparr.Application.Contracts;
 using Reaparr.Data.Contracts;
 using Reaparr.PlexApi.Contracts;
@@ -13,14 +12,34 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
     private static GetDashTranscodeDecisionCommand CreateCommand(int plexServerId) =>
         new(plexServerId, new TranscodeDecisionRequest("/library/metadata/56828"));
 
-    private void SetupFactory(Mock<IPlexAPI> plexApiMock)
+    private IDisposable SetupFactory(
+        HttpStatusCode status,
+        MediaContainerWithDecision? body = null,
+        Action<HttpRequestMessage>? inspect = null
+    )
     {
-        Mock.Mock<IPlexApiClientFactory>()
-            .Setup(x =>
-                x.CreateClient(It.IsAny<string>(), It.IsAny<PlexApiClientOptions>(), It.IsAny<CancellationToken>())
+        var fixture = new PlexApiHttpClientFixture(Log);
+        var transport = new Mock<HttpMessageHandler>();
+        transport
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>()
             )
-            .Returns<string, PlexApiClientOptions, CancellationToken>((_, _, _) => plexApiMock.Object)
+            .ReturnsAsync(
+                (HttpRequestMessage request, CancellationToken _) =>
+                {
+                    inspect?.Invoke(request);
+                    return body.ToJsonHttpResponse(request, status);
+                }
+            );
+        var factory = fixture.CreateFactory(transport.Object);
+        Mock.Mock<IPlexApiClientFactory>()
+            .Setup(x => x.CreateClient(It.IsAny<string>(), It.IsAny<PlexApiClientOptions>()))
+            .Returns((string token, PlexApiClientOptions options) => factory.CreateClient(token, options))
             .Verifiable(Times.Once());
+        return fixture;
     }
 
     [Test]
@@ -34,13 +53,6 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         plexServer.ShouldNotBeNull();
 
         var command = CreateCommand(plexServer.Id);
-
-        Mock.Mock<IPlexApiClientFactory>()
-            .Setup(x =>
-                x.CreateClient(It.IsAny<string>(), It.IsAny<PlexApiClientOptions>(), It.IsAny<CancellationToken>())
-            )
-            .Returns(new Mock<IPlexAPI>().Object)
-            .Verifiable(Times.Never);
 
         // Act
         var result = await Sut.ExecuteAsync(command, CancellationToken);
@@ -60,11 +72,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
             );
 
         Mock.Mock<IPlexApiClientFactory>()
-            .Verify(
-                x =>
-                    x.CreateClient(It.IsAny<string>(), It.IsAny<PlexApiClientOptions>(), It.IsAny<CancellationToken>()),
-                Times.Never()
-            );
+            .Verify(x => x.CreateClient(It.IsAny<string>(), It.IsAny<PlexApiClientOptions>()), Times.Never());
     }
 
     [Test]
@@ -111,13 +119,10 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
                 x.IsEnabled,
             })
             .ToListAsync(CancellationToken);
-        var response = FakePlexApiData.GetMakeDecisionResponse(HttpStatusCode.Unauthorized, new Seed(4103));
-        var plexApiMock = new Mock<IPlexAPI>();
-        plexApiMock
-            .Setup(x => x.Transcoder.MakeDecisionAsync(It.IsAny<MakeDecisionRequest>()))
-            .ReturnsAsync(response)
-            .Verifiable(Times.Once());
-        SetupFactory(plexApiMock);
+        string? actualToken = null;
+        using var fixture = SetupFactory(HttpStatusCode.Unauthorized, inspect: request =>
+            actualToken = request.Headers.GetValues("X-Plex-Token").Single()
+        );
         Mock.Mock<IEventPublisher>()
             .Setup(x =>
                 x.PublishAsync(
@@ -163,17 +168,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
                     ),
                 Times.Never()
             );
-        Mock.Mock<IPlexApiClientFactory>()
-            .Verify(
-                x =>
-                    x.CreateClient(
-                        selectedAccountServer.AuthToken,
-                        It.IsAny<PlexApiClientOptions>(),
-                        CancellationToken
-                    ),
-                Times.Once()
-            );
-        plexApiMock.Verify();
+        actualToken.ShouldBe(selectedAccountServer.AuthToken);
     }
 
     [Test]
@@ -191,13 +186,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         });
         var dbContext = IDbContext;
         var plexServer = await dbContext.PlexServers.SingleAsync(CancellationToken);
-        var response = FakePlexApiData.GetMakeDecisionResponse(statusCode, new Seed(4104));
-        var plexApiMock = new Mock<IPlexAPI>();
-        plexApiMock
-            .Setup(x => x.Transcoder.MakeDecisionAsync(It.IsAny<MakeDecisionRequest>()))
-            .ReturnsAsync(response)
-            .Verifiable(Times.Once());
-        SetupFactory(plexApiMock);
+        using var fixture = SetupFactory(statusCode);
 
         // Act
         var result = await Sut.ExecuteAsync(CreateCommand(plexServer.Id), CancellationToken);
@@ -216,7 +205,6 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
                     ),
                 Times.Never()
             );
-        plexApiMock.Verify();
     }
 
     [Test]
@@ -230,15 +218,11 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         });
         var dbContext = IDbContext;
         var plexServer = await dbContext.PlexServers.SingleAsync(CancellationToken);
-        var plexApiMock = new Mock<IPlexAPI>();
-        plexApiMock
-            .Setup(x => x.Transcoder.MakeDecisionAsync(It.IsAny<MakeDecisionRequest>()))
-            .ThrowsAsync(new OperationCanceledException(CancellationToken))
-            .Verifiable(Times.Once());
-        SetupFactory(plexApiMock);
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        using var fixture = SetupFactory(HttpStatusCode.OK, inspect: CancelOnInspect(cancellation));
 
         // Act
-        var result = await Sut.ExecuteAsync(CreateCommand(plexServer.Id), CancellationToken);
+        var result = await Sut.ExecuteAsync(CreateCommand(plexServer.Id), cancellation.Token);
 
         // Assert
         result.IsCancelled.ShouldBeTrue();
@@ -252,8 +236,14 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
                     ),
                 Times.Never()
             );
-        plexApiMock.Verify();
     }
+
+    private static Action<HttpRequestMessage> CancelOnInspect(CancellationTokenSource cancellation) =>
+        _ =>
+        {
+            cancellation.Cancel();
+            cancellation.Token.ThrowIfCancellationRequested();
+        };
 
     [Test]
     public async Task ShouldReturnFailedResult_WhenDecisionResponseIsMissingMediaContainer()
@@ -269,19 +259,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         var plexServer = await dbContext.PlexServers.FirstOrDefaultAsync(CancellationToken);
         plexServer.ShouldNotBeNull();
 
-        var decisionResponse = FakePlexApiData.GetMakeDecisionResponse(
-            HttpStatusCode.OK,
-            new Seed(4102),
-            new MediaContainerWithDecision { MediaContainer = null }
-        );
-
-        var plexApiMock = new Mock<IPlexAPI>();
-        plexApiMock
-            .Setup(x => x.Transcoder.MakeDecisionAsync(It.IsAny<MakeDecisionRequest>()))
-            .ReturnsAsync(decisionResponse)
-            .Verifiable(Times.Once);
-
-        SetupFactory(plexApiMock);
+        using var fixture = SetupFactory(HttpStatusCode.OK, new MediaContainerWithDecision { MediaContainer = null });
 
         var command = CreateCommand(plexServer.Id);
 
@@ -293,7 +271,6 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         result.Errors.ShouldContain(x => x.Message.Contains("missing MediaContainer"));
 
         Mock.Mock<IPlexApiClientFactory>().Verify();
-        plexApiMock.Verify();
     }
 
     [Test]
@@ -310,15 +287,15 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         var plexServer = await dbContext.PlexServers.FirstOrDefaultAsync(CancellationToken);
         plexServer.ShouldNotBeNull();
 
-        var decisionResponse = FakePlexApiData.GetMakeDecisionResponse(HttpStatusCode.OK, new Seed(4103));
-
-        var plexApiMock = new Mock<IPlexAPI>();
-        plexApiMock
-            .Setup(x => x.Transcoder.MakeDecisionAsync(It.IsAny<MakeDecisionRequest>()))
-            .ReturnsAsync(decisionResponse)
-            .Verifiable(Times.Once);
-
-        SetupFactory(plexApiMock);
+        var response = FakePlexApiData.GetMakeDecisionResponse(HttpStatusCode.OK, new Seed(4103));
+        using var fixture = SetupFactory(HttpStatusCode.OK, response.MediaContainerWithDecision, request =>
+        {
+            request.RequestUri!.AbsolutePath.ShouldBe("/video/:/transcode/universal/decision");
+            var query = System.Web.HttpUtility.ParseQueryString(request.RequestUri.Query);
+            query["protocol"].ShouldBe("dash");
+            query["directPlay"].ShouldBe("1");
+            query["path"].ShouldBe("/library/metadata/56828");
+        });
 
         var command = CreateCommand(plexServer.Id);
 
@@ -326,7 +303,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         var result = await Sut.ExecuteAsync(command, CancellationToken);
 
         // Assert
-        result.IsSuccess.ShouldBeTrue();
+        result.IsSuccess.ShouldBeTrue(result.ToString());
         result.Value.GeneralDecisionCode.ShouldBe("1001");
         result.Value.GeneralDecisionText.ShouldBe("Direct play not available; Conversion OK.");
         result.Value.TranscodeDecisionCode.ShouldBe("1001");
@@ -336,7 +313,6 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         result.Value.TranscodedQuality.ShouldBe(VideoQuality.FullHD);
 
         Mock.Mock<IPlexApiClientFactory>().Verify();
-        plexApiMock.Verify();
     }
 
     [Test]
@@ -354,19 +330,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         plexServer.ShouldNotBeNull();
 
         var mediaContainer = FakePlexApiData.GetMakeDecisionMediaContainerWithWidthFallback();
-        var decisionResponse = FakePlexApiData.GetMakeDecisionResponse(
-            HttpStatusCode.OK,
-            new Seed(4104),
-            mediaContainer
-        );
-
-        var plexApiMock = new Mock<IPlexAPI>();
-        plexApiMock
-            .Setup(x => x.Transcoder.MakeDecisionAsync(It.IsAny<MakeDecisionRequest>()))
-            .ReturnsAsync(decisionResponse)
-            .Verifiable(Times.Once);
-
-        SetupFactory(plexApiMock);
+        using var fixture = SetupFactory(HttpStatusCode.OK, mediaContainer);
 
         var command = CreateCommand(plexServer.Id);
 
@@ -378,7 +342,6 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         result.Value.TranscodedQuality.ShouldBe(VideoQuality.UHD_4K);
 
         Mock.Mock<IPlexApiClientFactory>().Verify();
-        plexApiMock.Verify();
     }
 
     public static IEnumerable<Func<(Action<MakeDecisionMediaContainerConfig>, VideoQuality)>> QualityCases()
@@ -496,19 +459,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         plexServer.ShouldNotBeNull();
 
         var mediaContainer = FakePlexApiData.GetMakeDecisionMediaContainer(options);
-        var decisionResponse = FakePlexApiData.GetMakeDecisionResponse(
-            HttpStatusCode.OK,
-            new Seed(4105),
-            mediaContainer
-        );
-
-        var plexApiMock = new Mock<IPlexAPI>();
-        plexApiMock
-            .Setup(x => x.Transcoder.MakeDecisionAsync(It.IsAny<MakeDecisionRequest>()))
-            .ReturnsAsync(decisionResponse)
-            .Verifiable(Times.Once);
-
-        SetupFactory(plexApiMock);
+        using var fixture = SetupFactory(HttpStatusCode.OK, mediaContainer);
 
         var command = CreateCommand(plexServer.Id);
 
@@ -520,7 +471,6 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         result.Value.TranscodedQuality.ShouldBe(expectedQuality);
 
         Mock.Mock<IPlexApiClientFactory>().Verify();
-        plexApiMock.Verify();
     }
 
     [Test]
@@ -569,19 +519,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
                 }
             );
         });
-        var decisionResponse = FakePlexApiData.GetMakeDecisionResponse(
-            HttpStatusCode.OK,
-            new Seed(4106),
-            mediaContainer
-        );
-
-        var plexApiMock = new Mock<IPlexAPI>();
-        plexApiMock
-            .Setup(x => x.Transcoder.MakeDecisionAsync(It.IsAny<MakeDecisionRequest>()))
-            .ReturnsAsync(decisionResponse)
-            .Verifiable(Times.Once);
-
-        SetupFactory(plexApiMock);
+        using var fixture = SetupFactory(HttpStatusCode.OK, mediaContainer);
 
         var command = CreateCommand(plexServer.Id);
 
@@ -593,7 +531,6 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         result.Value.TranscodedQuality.ShouldBe(VideoQuality.UHD_4K);
 
         Mock.Mock<IPlexApiClientFactory>().Verify();
-        plexApiMock.Verify();
     }
 
     [Test]
@@ -611,19 +548,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         plexServer.ShouldNotBeNull();
 
         var mediaContainer = FakePlexApiData.GetMakeDecisionDirectPlayMediaContainer();
-        var decisionResponse = FakePlexApiData.GetMakeDecisionResponse(
-            HttpStatusCode.OK,
-            new Seed(4108),
-            mediaContainer
-        );
-
-        var plexApiMock = new Mock<IPlexAPI>();
-        plexApiMock
-            .Setup(x => x.Transcoder.MakeDecisionAsync(It.IsAny<MakeDecisionRequest>()))
-            .ReturnsAsync(decisionResponse)
-            .Verifiable(Times.Once);
-
-        SetupFactory(plexApiMock);
+        using var fixture = SetupFactory(HttpStatusCode.OK, mediaContainer);
 
         var command = CreateCommand(plexServer.Id);
 
@@ -639,7 +564,6 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         result.Value.TranscodedQuality.ShouldBe(VideoQuality.SD);
 
         Mock.Mock<IPlexApiClientFactory>().Verify();
-        plexApiMock.Verify();
     }
 
     [Test]
@@ -657,19 +581,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         plexServer.ShouldNotBeNull();
 
         var mediaContainer = FakePlexApiData.GetMakeDecisionMediaContainerWithMismatchedDisplayTitle();
-        var decisionResponse = FakePlexApiData.GetMakeDecisionResponse(
-            HttpStatusCode.OK,
-            new Seed(4107),
-            mediaContainer
-        );
-
-        var plexApiMock = new Mock<IPlexAPI>();
-        plexApiMock
-            .Setup(x => x.Transcoder.MakeDecisionAsync(It.IsAny<MakeDecisionRequest>()))
-            .ReturnsAsync(decisionResponse)
-            .Verifiable(Times.Once);
-
-        SetupFactory(plexApiMock);
+        using var fixture = SetupFactory(HttpStatusCode.OK, mediaContainer);
 
         var command = CreateCommand(plexServer.Id);
 
@@ -685,6 +597,5 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         result.Value.TranscodedQuality.ShouldBe(VideoQuality.SD);
 
         Mock.Mock<IPlexApiClientFactory>().Verify();
-        plexApiMock.Verify();
     }
 }

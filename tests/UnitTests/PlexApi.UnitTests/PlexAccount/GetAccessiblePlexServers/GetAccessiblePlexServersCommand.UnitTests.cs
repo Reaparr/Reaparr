@@ -1,8 +1,8 @@
 using System.Net;
-using LukeHagar.PlexAPI.SDK;
+using System.Text;
 using LukeHagar.PlexAPI.SDK.Models.Components;
-using LukeHagar.PlexAPI.SDK.Models.Errors;
 using LukeHagar.PlexAPI.SDK.Models.Requests;
+using Moq.Protected;
 using Newtonsoft.Json;
 using Reaparr.PlexApi.Contracts;
 
@@ -10,31 +10,76 @@ namespace Reaparr.PlexApi.UnitTests;
 
 public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexServersCommandHandler>
 {
-    private void SetCallMock(GetServerResourcesResponse response1, GetServerResourcesResponse response2)
+    private PlexApiHttpClientFixture SetCallMock(
+        PlexAccount account,
+        GetServerResourcesResponse first,
+        GetServerResourcesResponse expanded
+    ) =>
+        SetCallMock(
+            account,
+            ((HttpStatusCode)first.StatusCode, SerializeDevices(first)),
+            ((HttpStatusCode)expanded.StatusCode, SerializeDevices(expanded))
+        );
+
+    private static string SerializeDevices(GetServerResourcesResponse response)
     {
-        Mock.Mock<IPlexApiClientFactory>()
-            .Setup(x =>
-                x.CreateTvClient(It.IsAny<string>(), It.IsAny<PlexApiClientOptions?>(), It.IsAny<CancellationToken>())
+        var devices = Newtonsoft.Json.Linq.JArray.Parse(
+            JsonConvert.SerializeObject(response.PlexDevices ?? [], MockPlexApiJsonSerializer.Settings)
+        );
+        foreach (var device in devices.OfType<Newtonsoft.Json.Linq.JObject>())
+        {
+            device["ownerId"] ??= Newtonsoft.Json.Linq.JValue.CreateNull();
+            device["sourceTitle"] ??= Newtonsoft.Json.Linq.JValue.CreateNull();
+        }
+        return devices.ToString(Formatting.None);
+    }
+
+    private PlexApiHttpClientFixture SetCallMock(
+        PlexAccount account,
+        (HttpStatusCode Status, string? Body) first,
+        (HttpStatusCode Status, string? Body) expanded
+    )
+    {
+        var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
+        transport
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>()
             )
-            .Returns<string, PlexApiClientOptions?, CancellationToken>(
-                (_, _, _) =>
+            .ReturnsAsync(
+                (HttpRequestMessage request, CancellationToken _) =>
                 {
-                    var plexApiMock = new Mock<IPlexAPI>();
-                    var plexApiMockIPlex = new Mock<IPlex>();
-
-                    plexApiMockIPlex
-                        .SetupSequence(x =>
-                            x.GetServerResourcesAsync(It.IsAny<GetServerResourcesRequest>(), It.IsAny<string>())
-                        )
-                        .ReturnsAsync(response1)
-                        .ReturnsAsync(response2);
-
-                    plexApiMock.SetupGet(x => x.Plex).Returns(plexApiMockIPlex.Object);
-
-                    return plexApiMock.Object;
+                    request.Method.ShouldBe(HttpMethod.Get);
+                    request.RequestUri!.GetLeftPart(UriPartial.Path).ShouldBe("https://plex.tv/api/v2/resources");
+                    request.Headers.GetValues("X-Plex-Token").Single().ShouldBe(account.GetAuthToken);
+                    request.Headers.GetValues("X-Plex-Client-Identifier").Single().ShouldBe(account.ClientId);
+                    var query = request.ParseQueryToDictionary();
+                    var extended = query.Count != 0;
+                    if (extended)
+                    {
+                        query.Count.ShouldBe(3);
+                        query["includeHttps"].ShouldBe("1");
+                        query["includeRelay"].ShouldBe("1");
+                        query["includeIPv6"].ShouldBe("1");
+                    }
+                    var source = extended ? expanded : first;
+                    var response = new HttpResponseMessage(source.Status);
+                    if (source.Body is not null)
+                        response.Content = new StringContent(source.Body, Encoding.UTF8, "application/json");
+                    return response;
                 }
-            )
-            .Verifiable(Times.AtLeastOnce);
+            );
+        var fixture = new PlexApiHttpClientFixture(Log);
+        var factory = fixture.CreateFactory(transport.Object);
+        Mock.Mock<IPlexApiClientFactory>()
+            .Setup(x => x.CreateTvClient(account.GetAuthToken, account.ClientId, null))
+            .Returns(
+                (string token, string? cid, PlexApiClientOptions? options) =>
+                    factory.CreateTvClient(token, cid, options)
+            );
+        return fixture;
     }
 
     [Test]
@@ -65,35 +110,12 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
         var plexAccount = await IDbContext.PlexAccounts.FirstOrDefaultAsync(CancellationToken);
         plexAccount.ShouldNotBeNull();
 
-        Mock.Mock<IPlexApiClientFactory>()
-            .Setup(x =>
-                x.CreateTvClient(It.IsAny<string>(), It.IsAny<PlexApiClientOptions?>(), It.IsAny<CancellationToken>())
-            )
-            .Returns<string, PlexApiClientOptions?, CancellationToken>(
-                (_, _, _) =>
-                {
-                    var plexApiMock = new Mock<IPlexAPI>();
-                    var plexApiMockIPlex = new Mock<IPlex>();
-
-                    var response = FakePlexApiData.GetServerResourcesResponse(
-                        HttpStatusCode.Unauthorized,
-                        new Seed(939)
-                    );
-
-                    plexApiMockIPlex
-                        .Setup(x =>
-                            x.GetServerResourcesAsync(It.IsAny<GetServerResourcesRequest>(), It.IsAny<string>())
-                        )
-                        .ThrowsAsync(
-                            new SDKException("Not authorized to access Plex server", response.RawResponse, string.Empty)
-                        );
-
-                    plexApiMock.SetupGet(x => x.Plex).Returns(plexApiMockIPlex.Object);
-
-                    return plexApiMock.Object;
-                }
-            )
-            .Verifiable(Times.AtLeastOnce);
+        const string body = """{"errors":[{"code":1001,"message":"Not authorized","status":401}]}""";
+        using var fixture = SetCallMock(
+            plexAccount,
+            (HttpStatusCode.Unauthorized, body),
+            (HttpStatusCode.Unauthorized, body)
+        );
 
         // Act
         var command = new GetAccessiblePlexServersCommand(plexAccount.Id);
@@ -101,7 +123,7 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.ShouldNotBeEmpty();
+        result.HasPlex401UnauthorizedError().ShouldBeTrue();
     }
 
     [Test]
@@ -134,7 +156,7 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
             plexDevice.Connections.Add(testConnection);
         }
 
-        SetCallMock(response1, response2);
+        using var fixture = SetCallMock(plexAccount, response1, response2);
 
         // Act
         var command = new GetAccessiblePlexServersCommand(plexAccount.Id);
@@ -157,35 +179,11 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
         var plexAccount = await IDbContext.PlexAccounts.FirstOrDefaultAsync(CancellationToken);
         plexAccount.ShouldNotBeNull();
 
-        var response1 = new GetServerResourcesResponse
-        {
-            PlexDevices = JsonConvert.DeserializeObject<List<PlexDevice>>(PlexApiWrapperTestData.Response1),
-            StatusCode = (int)HttpStatusCode.OK,
-            RawResponse = new HttpResponseMessage
-            {
-                Content = PlexApiWrapperTestData.Response1.ToStringContent(),
-                ReasonPhrase = nameof(HttpStatusCode.OK),
-                RequestMessage = null,
-                StatusCode = HttpStatusCode.OK,
-                Version = new Version(1, 1),
-            },
-        };
-
-        var response2 = new GetServerResourcesResponse
-        {
-            PlexDevices = JsonConvert.DeserializeObject<List<PlexDevice>>(PlexApiWrapperTestData.Response2),
-            StatusCode = (int)HttpStatusCode.OK,
-            RawResponse = new HttpResponseMessage
-            {
-                Content = PlexApiWrapperTestData.Response2.ToStringContent(),
-                ReasonPhrase = nameof(HttpStatusCode.OK),
-                RequestMessage = null,
-                StatusCode = HttpStatusCode.OK,
-                Version = new Version(1, 1),
-            },
-        };
-
-        SetCallMock(response1, response2);
+        using var fixture = SetCallMock(
+            plexAccount,
+            (HttpStatusCode.OK, PlexApiWrapperTestData.Response1),
+            (HttpStatusCode.OK, PlexApiWrapperTestData.Response2)
+        );
 
         // Act
         var command = new GetAccessiblePlexServersCommand(plexAccount.Id);
@@ -194,6 +192,10 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
         // Assert
         result.IsSuccess.ShouldBeTrue();
 
+        var server = result.Value.Servers.Single(x => x.PlexServer.MachineIdentifier == "client-1-anon");
+        server.AccessToken.AccessToken.ShouldBe("token-1-anon");
+        server.PlexServer.PlexServerConnections.Count.ShouldBe(6);
+        server.PlexServer.PlexServerConnections.Count(x => x.IsHttps).ShouldBe(3);
         var connections = result.Value.Servers.SelectMany(x => x.PlexServer.PlexServerConnections).ToList();
 
         connections.Select(connection => connection.Url).ShouldBeUnique();
@@ -226,7 +228,7 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
             config.PlexServerAccessConnectionsIncludeHttps = true;
         });
 
-        SetCallMock(response1, response2);
+        using var fixture = SetCallMock(plexAccount, response1, response2);
 
         // Act
         var command = new GetAccessiblePlexServersCommand(plexAccount.Id);
@@ -261,7 +263,7 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
         var secondOnly = response2.PlexDevices!.First(x => x.Provides.Contains("server"));
         secondOnly.ClientIdentifier = "second-view-only";
         secondOnly.AccessToken = string.Empty;
-        SetCallMock(response1, response2);
+        using var fixture = SetCallMock(plexAccount, response1, response2);
 
         // Act
         var command = new GetAccessiblePlexServersCommand(plexAccount.Id);
@@ -279,27 +281,27 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
     }
 
     [Test]
-    [Arguments(true, true)]
-    [Arguments(true, false)]
-    [Arguments(false, true)]
-    public async Task ShouldConfirmEmptyInventoryOnlyWhenBothDeviceListsExist(bool firstPresent, bool secondPresent)
+    [Arguments("[]", "[]", true)]
+    [Arguments("[]", null, false)]
+    [Arguments(null, "[]", false)]
+    public async Task ShouldDistinguishEmptyInventoryFromMissingResponseBody(
+        string? first,
+        string? second,
+        bool authoritative
+    )
     {
         // Arrange
         await SetupDatabase(1234, config => config.PlexAccountCount = 1);
-        var accountId = await IDbContext.PlexAccounts.Select(x => x.Id).SingleAsync(CancellationToken);
-        var first = FakePlexApiData.GetServerResourcesResponse(HttpStatusCode.OK, new Seed(939));
-        var second = FakePlexApiData.GetServerResourcesResponse(HttpStatusCode.OK, new Seed(940));
-        first.PlexDevices = firstPresent ? [] : null;
-        second.PlexDevices = secondPresent ? [] : null;
-        SetCallMock(first, second);
+        var account = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
+        using var fixture = SetCallMock(account, (HttpStatusCode.OK, first), (HttpStatusCode.OK, second));
 
         // Act
-        var result = await Sut.ExecuteAsync(new GetAccessiblePlexServersCommand(accountId), CancellationToken);
+        var result = await Sut.ExecuteAsync(new GetAccessiblePlexServersCommand(account.Id), CancellationToken);
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Value.Servers.ShouldBeEmpty();
-        if (firstPresent && secondPresent)
+        if (authoritative)
             result.Value.ObservedServerIdentifiers.ShouldNotBeNull().ShouldBeEmpty();
         else
             result.Value.ObservedServerIdentifiers.ShouldBeNull();
@@ -477,7 +479,7 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
 
         var response2 = FakePlexApiData.GetServerResourcesResponse(HttpStatusCode.OK, new Seed(939), serverResource2);
 
-        SetCallMock(response1, response2);
+        using var fixture = SetCallMock(plexAccount, response1, response2);
 
         // Act
         var command = new GetAccessiblePlexServersCommand(plexAccount.Id);

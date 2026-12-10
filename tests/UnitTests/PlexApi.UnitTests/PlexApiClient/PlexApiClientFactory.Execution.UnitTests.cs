@@ -1,10 +1,10 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Net;
 using System.Text;
 using Reaparr.Application.Contracts;
-using Reaparr.Data.Contracts;
 using Reaparr.PlexApi.Contracts;
+using Reaparr.PlexSdkPilot.Client;
+using Reaparr.PlexSdkPilot.Model;
 using Serilog.Events;
 using Serilog.Sinks.TestCorrelator;
 
@@ -27,27 +27,31 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
     [Arguments(false)]
     public async Task ShouldReportFinalAccountOutcome_WhenFirstAttemptReturns503(bool retryTimesOut)
     {
+        // Arrange
         var transport = new SequenceHandler(attempt =>
             attempt switch
             {
                 0 => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable),
                 _ when retryTimesOut => throw new Polly.Timeout.TimeoutRejectedException("attempt timeout"),
-                _ => new HttpResponseMessage(HttpStatusCode.Accepted)
+                _ => new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = new StringContent(
-                        """{"id":42,"uuid":"user-42","username":"alex","title":"Alex","email":"alex@example.test","authToken":"returned-token"}""",
+                        """{"id":42,"uuid":"user-42","username":"alex","title":"Alex","friendlyName":"Alex","email":"alex@example.test","authToken":"returned-token","joinedAt":1577836800,"hasPassword":true,"twoFactorEnabled":false}""",
                         Encoding.UTF8,
                         "application/json"
                     ),
                 },
             }
         );
-        var factory = _httpClientFixture.CreateAccountFactory(transport);
+        var factory = _httpClientFixture.CreateFactory(transport);
+
+        // Act
         var result = await new ValidatePlexTvTokenCommandHandler(Log, factory).ExecuteAsync(
             new ValidatePlexTokenCommand("auth-token"),
             CancellationToken
         );
 
+        // Assert
         transport.Requests.Count.ShouldBe(2);
         result.IsSuccess.ShouldBe(!retryTimesOut);
         if (retryTimesOut)
@@ -55,6 +59,71 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         else
             result.Value.AuthenticationToken.ShouldBe("returned-token");
         result.HasStatusCode(503).ShouldBeFalse();
+    }
+
+    [Test]
+    public async Task ShouldRetryTokenValidationUsingDefaultPollyPolicy_WhenServiceUnavailablePersists()
+    {
+        // Arrange
+        var transport = new SequenceHandler(_ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        var factory = _httpClientFixture.CreateFactory(transport);
+
+        // Act
+        var result = await new ValidatePlexTvTokenCommandHandler(Log, factory).ExecuteAsync(
+            new ValidatePlexTokenCommand("auth-token"),
+            CancellationToken
+        );
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.HasStatusCode(503).ShouldBeTrue();
+        transport.Requests.Count.ShouldBe(4);
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldNotReplaySignInPost_WhenServiceUnavailableOrTransportFails(bool throwTransportError)
+    {
+        // Arrange
+        var transport = new SequenceHandler(_ =>
+            throwTransportError
+                ? throw new HttpRequestException("transient network failure")
+                : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                {
+                    Content = new StringContent("""{"errors":[{"code":503,"status":503,"message":"Unavailable"}]}"""),
+                }
+        );
+        var factory = _httpClientFixture.CreateFactory(transport);
+
+        // Act
+        var result = await new PlexSignInCommandHandler(Log, factory).ExecuteAsync(
+            new PlexSignInCommand
+            {
+                ClientId = "sample-client",
+                Username = "login@example.test",
+                Password = "fixture-password",
+                VerificationCode = string.Empty,
+            },
+            CancellationToken
+        );
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        transport.Requests.Count.ShouldBe(1);
+        transport.Requests.Single().Method.ShouldBe(HttpMethod.Post);
+        if (throwTransportError)
+        {
+            result.HasStatusCode(502).ShouldBeTrue();
+            result
+                .Errors.OfType<ExceptionalError>()
+                .Single()
+                .Exception.Message.ShouldContain("transient network failure");
+        }
+        else
+        {
+            result.HasStatusCode(503).ShouldBeTrue();
+        }
     }
 
     [Test]
@@ -69,7 +138,7 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         using var logContext = TestCorrelator.CreateContext();
 
         // Act
-        var result = await Task.FromException<object>(exception).ToResponse(CancellationToken.None);
+        var result = await Task.FromException<IApiResponse<IdentityResponse>>(exception).ToResponse();
         new FluentResultLogger().Log(string.Empty, null, result, Microsoft.Extensions.Logging.LogLevel.Error);
 
         // Assert
@@ -89,74 +158,43 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
     {
         // Arrange
         var handler = new SequenceHandler(_ => CreateIdentityResponse(HttpStatusCode.OK));
-        var factory = CreateFactory(handler);
+        var factory = _httpClientFixture.CreateFactory(handler);
 
         // Act
-        var client = factory.CreateClient(
-            "token-a",
-            new PlexApiClientOptions { ConnectionUrl = "http://plex.test", RetryCount = 0 },
-            CancellationToken
-        );
-        var result = await client.General.GetIdentityAsync().ToResponse(CancellationToken);
+        using var client = factory.CreateClient(new PlexApiClientOptions { ConnectionUrl = "http://plex.test" });
+        var result = await client.General.GetIdentityAsync(CancellationToken).ToResponse();
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
         result.Value.ShouldNotBeNull();
-        result.Value.StatusCode.ShouldBe((int)HttpStatusCode.OK);
-        result.Value.Object.ShouldNotBeNull();
+        result.GetStatusCodeReason()!.GetStatusCode().ShouldBe((int)HttpStatusCode.OK);
         handler.Requests.Count.ShouldBe(1);
-        handler.Requests.Single().RequestUri!.AbsolutePath.ShouldBe("/identity");
+        var sentRequest = handler.Requests.Single();
+        sentRequest.RequestUri!.AbsolutePath.ShouldBe("/identity");
+        sentRequest.Headers.Contains("X-Plex-Token").ShouldBeFalse();
     }
 
     [Test]
-    public async Task ShouldReplaySafeGet_WhenSdkBodyIsTruncated()
-    {
-        // Arrange
-        var handler = new SequenceHandler(index =>
-            index == 0
-                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new TruncatedJsonContent() }
-                : CreateIdentityResponse(HttpStatusCode.OK)
-        );
-        var factory = CreateFactory(handler);
-
-        // Act
-        var client = factory.CreateClient(
-            "token-a",
-            new PlexApiClientOptions { ConnectionUrl = "http://plex.test", RetryCount = 1 },
-            CancellationToken
-        );
-        var result = await client.General.GetIdentityAsync().ToResponse(CancellationToken);
-
-        // Assert
-        result.IsSuccess.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(0);
-        result.Value.StatusCode.ShouldBe((int)HttpStatusCode.OK);
-        handler.Requests.Count.ShouldBe(2);
-    }
-
-    [Test]
-    public async Task ShouldNotReplayUnsafeOperation_WhenOperationFails()
+    public async Task ShouldNotReplayUnsafeOperation_WhenAuthenticatedPostFails()
     {
         // Arrange
         var handler = new SequenceHandler(_ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
         {
             Content = new StringContent("{\"error\":\"offline\"}", Encoding.UTF8, "application/json"),
         });
-        var factory = CreateFactory(handler);
+        var factory = _httpClientFixture.CreateFactory(handler);
 
         // Act
-        var client = factory.CreateClient(
-            "token-a",
-            new PlexApiClientOptions { ConnectionUrl = "http://plex.test", RetryCount = 0 },
-            CancellationToken
-        );
-        var result = await client.Authentication.CreateLegacyPinAsync("http://plex.test").ToResponse(CancellationToken);
+        using var client = factory.CreateTvClient("token-a", "client-id");
+        var result = await client
+            .PlexTvV2Authentication.PostUsersSignInDataAsync("user", "pass", cancellationToken: CancellationToken)
+            .ToResponse();
 
         // Assert
         result.IsFailed.ShouldBeTrue();
         result.IsSuccess.ShouldBeFalse();
-        result.Errors.Count.ShouldBe(3);
+        result.Errors.Count.ShouldBe(2);
         result
             .GetStatusCodeReason()!
             .Metadata[ResultExtensions.StatusCodeName]
@@ -166,119 +204,26 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
     }
 
     [Test]
-    public async Task ShouldRetrySlowBodyAttempt_ThenReturnSuccess()
-    {
-        // Arrange
-        var bodyCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var handler = new SequenceHandler(index =>
-            index == 0
-                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new SlowBodyContent(bodyCancelled) }
-                : CreateIdentityResponse(HttpStatusCode.OK)
-        );
-        var factory = CreateFactory(handler);
-
-        // Act
-        var client = factory.CreateClient(
-            "token-a",
-            new PlexApiClientOptions
-            {
-                ConnectionUrl = "http://plex.test",
-                Timeout = 1,
-                RetryCount = 1,
-            },
-            CancellationToken
-        );
-        var result = await client.General.GetIdentityAsync().ToResponse(CancellationToken);
-
-        // Assert
-        result.IsSuccess.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(0);
-        handler.Requests.Count.ShouldBe(2);
-        await bodyCancelled.Task.WaitAsync(TimeSpan.FromSeconds(2));
-    }
-
-    [Test]
-    public async Task ShouldNotReplayGet_WhenRetryCountIsZero()
-    {
-        // Arrange
-        var handler = new SequenceHandler(_ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
-        {
-            Content = new StringContent("offline", Encoding.UTF8, "text/plain"),
-        });
-        var factory = CreateFactory(handler);
-
-        // Act
-        var client = factory.CreateClient(
-            "token-a",
-            new PlexApiClientOptions { ConnectionUrl = "http://plex.test", RetryCount = 0 },
-            CancellationToken
-        );
-        var result = await client.General.GetIdentityAsync().ToResponse(CancellationToken);
-
-        // Assert
-        result.IsFailed.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(3);
-        handler.Requests.Count.ShouldBe(1);
-    }
-
-    [Test]
-    public async Task ShouldPreserveOriginalException_WhenRetryBudgetIsExhausted()
+    public async Task ShouldPreserveOriginalException_WhenDefaultRetryBudgetIsExhausted()
     {
         // Arrange
         var handler = new SequenceHandler(_ => throw new HttpRequestException("sentinel transport failure"));
-        var factory = CreateFactory(handler);
+        var factory = _httpClientFixture.CreateFactory(handler);
 
         // Act
-        var client = factory.CreateClient(
-            "token-a",
-            new PlexApiClientOptions { ConnectionUrl = "http://plex.test", RetryCount = 2 },
-            CancellationToken
-        );
-        var result = await client.General.GetIdentityAsync().ToResponse(CancellationToken);
+        using var client = factory.CreateClient(new PlexApiClientOptions { ConnectionUrl = "http://plex.test" });
+        var result = await client.General.GetIdentityAsync(CancellationToken).ToResponse();
 
         // Assert
         result.IsFailed.ShouldBeTrue();
         result.Errors.Count.ShouldBe(2);
+        result.HasStatusCode(502).ShouldBeTrue();
         result.Errors.OfType<ExceptionalError>().Single().Exception.Message.ShouldContain("sentinel transport failure");
-        handler.Requests.Count.ShouldBe(3);
+        handler.Requests.Count.ShouldBe(4);
     }
 
     [Test]
-    public async Task ShouldStopAtTotalBudget_WhenSlowAttemptsConsumeTheBudget()
-    {
-        // Arrange
-        var bodyCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var handler = new SequenceHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = new SlowBodyContent(bodyCancelled),
-        });
-        var factory = CreateFactory(handler);
-        var started = Stopwatch.GetTimestamp();
-
-        // Act
-        var client = factory.CreateClient(
-            "token-a",
-            new PlexApiClientOptions
-            {
-                ConnectionUrl = "http://plex.test",
-                Timeout = 1,
-                RetryCount = 2,
-            },
-            CancellationToken
-        );
-        var result = await client.General.GetIdentityAsync().ToResponse(CancellationToken);
-
-        // Assert
-        result.Errors.Count.ShouldBe(1);
-        result.IsSuccess.ShouldBeFalse();
-        result.Has408RequestTimeout().ShouldBeTrue();
-        handler.Requests.Count.ShouldBe(3);
-        Stopwatch.GetElapsedTime(started).ShouldBeGreaterThan(TimeSpan.FromSeconds(3));
-        await bodyCancelled.Task.WaitAsync(TimeSpan.FromSeconds(2));
-    }
-
-    [Test]
-    public async Task ShouldObserveOperationCancellationDuringBodyRead()
+    public async Task ShouldObserveCallerCancellationDuringBodyRead()
     {
         // Arrange
         using var cancellation = new CancellationTokenSource();
@@ -287,23 +232,17 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         {
             Content = new CancellationObservingContent(bodyCancelled),
         });
-        var factory = CreateFactory(handler);
-        var client = factory.CreateClient(
-            "token-a",
-            new PlexApiClientOptions
-            {
-                ConnectionUrl = "http://plex.test",
-                Timeout = 30,
-                RetryCount = 0,
-            },
-            cancellation.Token
+        var factory = _httpClientFixture.CreateFactory(handler);
+        using var client = factory.CreateClient(
+            new PlexApiClientOptions { ConnectionUrl = "http://plex.test", Timeout = 30 }
         );
-        var operation = client.General.GetIdentityAsync().ToResponse(cancellation.Token);
+        var operation = client.General.GetIdentityAsync(cancellation.Token).ToResponse();
 
         // Act
         await cancellation.CancelAsync();
-        var result = await operation;
+        var result = await operation.WaitAsync(TimeSpan.FromSeconds(2));
 
+        // Assert
         result.IsCancelled.ShouldBeTrue();
         result.IsFailed.ShouldBeTrue();
         result.Errors.Count.ShouldBe(1);
@@ -313,82 +252,76 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ShouldHonorEffectiveCancellationToken_WhenOptionsAndFactoryTokensDiffer(bool overrideToken)
+    public async Task ShouldNotAllowAdditionalQueryToOverrideProtectedCredentialsOrPagingKeys()
     {
         // Arrange
-        using var optionsCancellation = new CancellationTokenSource();
-        using var argumentCancellation = new CancellationTokenSource();
-        var bodyCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var handler = new SequenceHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new CancellationObservingContent(bodyCancelled),
+            Content = new StringContent("""{"MediaContainer":{"size":0}}""", Encoding.UTF8, "application/json"),
         });
-        var options = new PlexApiClientOptions
-        {
-            ConnectionUrl = "http://plex.test",
-            Timeout = 30,
-            RetryCount = 0,
-            CancellationToken = optionsCancellation.Token,
-        };
-        var factory = CreateFactory(handler);
-        var client = overrideToken
-            ? factory.CreateClient("token-a", options, argumentCancellation.Token)
-            : factory.CreateClient("token-a", options);
-        var effectiveCancellation = overrideToken ? argumentCancellation : optionsCancellation;
-        var operation = client.General.GetIdentityAsync().ToResponse(effectiveCancellation.Token);
+        var factory = _httpClientFixture.CreateFactory(handler);
+        using var client = factory.CreateClient(
+            "real-token",
+            new PlexApiClientOptions
+            {
+                ConnectionUrl = "http://plex.test",
+                AdditionalQuery =
+                [
+                    new("X-Plex-Token", "injected-token"),
+                    new("token", "injected-token"),
+                    new("authToken", "injected-token"),
+                    new("X-Plex-Container-Start", "999"),
+                    new("X-Plex-Container-Size", "5"),
+                    new("view", "full"),
+                    new("view", "thumb"),
+                ],
+            }
+        );
 
         // Act
-        await effectiveCancellation.CancelAsync();
-        var result = await operation.WaitAsync(TimeSpan.FromSeconds(2));
+        var response = await client.Library.GetSectionFolderAsync(
+            7,
+            xPlexContainerStart: 10,
+            xPlexContainerSize: 100,
+            parent: new Option<string>("3706"),
+            cancellationToken: CancellationToken
+        );
 
         // Assert
-        result.IsCancelled.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(1);
-        await bodyCancelled.Task.WaitAsync(TimeSpan.FromSeconds(2));
-        handler.Requests.Count.ShouldBe(1);
-        handler.CancellationTokens.Single().IsCancellationRequested.ShouldBeTrue();
-        options.CancellationToken.ShouldBe(optionsCancellation.Token);
-        if (overrideToken)
-            optionsCancellation.IsCancellationRequested.ShouldBeFalse();
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var sentRequest = handler.Requests.Single();
+        sentRequest.Headers.GetValues("X-Plex-Token").Single().ShouldBe("real-token");
+        var query = System.Web.HttpUtility.ParseQueryString(sentRequest.RequestUri!.Query);
+        query["X-Plex-Token"].ShouldBeNull();
+        query["token"].ShouldBeNull();
+        query["authToken"].ShouldBeNull();
+        query["X-Plex-Container-Start"].ShouldBe("10");
+        query["X-Plex-Container-Size"].ShouldBe("100");
+        query["parent"].ShouldBe("3706");
+        query.GetValues("view").ShouldBe(["full", "thumb"]);
     }
 
     [Test]
     public async Task ShouldKeepServerUrlsIsolated_WhenOperationsRunConcurrently()
     {
+        // Arrange
         var handler = new SequenceHandler(_ => CreateIdentityResponse(HttpStatusCode.OK));
-        var factory = CreateFactory(handler);
+        var factory = _httpClientFixture.CreateFactory(handler);
         var progressA = new List<HttpRequestRetryProgress>();
         var progressB = new List<HttpRequestRetryProgress>();
+
+        async Task<Result<IdentityResponse>> SendAsync(string url, Action<HttpRequestRetryProgress> onProgress)
+        {
+            using var client = factory.CreateClient(
+                new PlexApiClientOptions { ConnectionUrl = url, RetryProgressAction = onProgress }
+            );
+            return await client.General.GetIdentityAsync(CancellationToken).ToResponse();
+        }
+
         // Act
         var results = await Task.WhenAll(
-            factory
-                .CreateClient(
-                    "token-a",
-                    new PlexApiClientOptions
-                    {
-                        ConnectionUrl = "http://plex-a.test",
-                        RetryCount = 0,
-                        RetryProgressAction = progressA.Add,
-                    },
-                    CancellationToken
-                )
-                .General.GetIdentityAsync()
-                .ToResponse(CancellationToken),
-            factory
-                .CreateClient(
-                    "token-b",
-                    new PlexApiClientOptions
-                    {
-                        ConnectionUrl = "http://plex-b.test",
-                        RetryCount = 0,
-                        RetryProgressAction = progressB.Add,
-                    },
-                    CancellationToken
-                )
-                .General.GetIdentityAsync()
-                .ToResponse(CancellationToken)
+            SendAsync("http://plex-a.test", progressA.Add),
+            SendAsync("http://plex-b.test", progressB.Add)
         );
 
         // Assert
@@ -403,13 +336,120 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         progressB.Single().RequestUri.ShouldBe("http://plex-b.test/identity");
     }
 
-    private PlexApiClientFactory CreateFactory(HttpMessageHandler handler)
+    [Test]
+    public async Task ShouldHonorCustomRetryCountAndRetryProgressAction_WhenConfiguredOnClient()
     {
-        return new PlexApiClientFactory(
-            options => new PlexApiClient(_httpClientFixture.Create(handler), options!),
-            Moq.Mock.Of<IReaparrDbContextFactory>(),
-            Moq.Mock.Of<IHttpClientFactory>()
+        // Arrange
+        var handler = new SequenceHandler(_ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        var factory = _httpClientFixture.CreateFactory(handler);
+        var progressEvents = new List<HttpRequestRetryProgress>();
+
+        using var client = factory.CreateClient(
+            new PlexApiClientOptions
+            {
+                ConnectionUrl = "http://plex.test",
+                RetryCount = 1,
+                RetryProgressAction = progressEvents.Add,
+            }
         );
+
+        // Act
+        var result = await client.General.GetIdentityAsync(CancellationToken).ToResponse();
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.HasStatusCode(503).ShouldBeTrue();
+        handler.Requests.Count.ShouldBe(2);
+        progressEvents.Count.ShouldBe(2);
+        progressEvents[0].Completed.ShouldBeFalse();
+        progressEvents[0].RetryAttemptIndex.ShouldBe(1);
+        progressEvents[0].RetryAttemptCount.ShouldBe(1);
+        progressEvents[1].Completed.ShouldBeTrue();
+    }
+
+    [Test]
+    public async Task ShouldMapHttpClientTimeoutTo408_WithoutPassingCancellationTokenToToResponse()
+    {
+        // Arrange
+        using var internalTimeoutCts = new CancellationTokenSource();
+        await internalTimeoutCts.CancelAsync();
+        var innerTimeout = new TimeoutException("The request timed out.");
+        var timeoutException = new TaskCanceledException(
+            "The request was canceled due to the configured HttpClient.Timeout.",
+            innerTimeout,
+            internalTimeoutCts.Token
+        );
+
+        // Act
+        var result = await Task.FromException<IApiResponse<IdentityResponse>>(timeoutException).ToResponse();
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Has408RequestTimeout().ShouldBeTrue();
+        result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeSameAs(innerTimeout);
+    }
+
+    [Test]
+    public async Task ShouldMapCallerCancellationToCancelled_WithoutPassingCancellationTokenToToResponse()
+    {
+        // Arrange
+        using var callerCts = new CancellationTokenSource();
+        await callerCts.CancelAsync();
+        var cancelException = new TaskCanceledException("Cancelled by caller", null, callerCts.Token);
+
+        // Act
+        var result = await Task.FromException<IApiResponse<IdentityResponse>>(cancelException).ToResponse();
+
+        // Assert
+        result.IsCancelled.ShouldBeTrue();
+        result.IsFailed.ShouldBeTrue();
+        result.Has408RequestTimeout().ShouldBeFalse();
+    }
+
+    [Test]
+    public async Task ShouldReturnPlainFailedResultWithout502_WhenResponseJsonIsMalformed()
+    {
+        // Arrange
+        var handler = new SequenceHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("{not valid json", Encoding.UTF8, "application/json"),
+        });
+        var factory = _httpClientFixture.CreateFactory(handler);
+        using var client = factory.CreateClient(new PlexApiClientOptions { ConnectionUrl = "http://plex.test" });
+
+        // Act
+        var result = await client.General.GetIdentityAsync(CancellationToken).ToResponse();
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.HasStatusCode(502).ShouldBeFalse();
+        result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeOfType<System.Text.Json.JsonException>();
+    }
+
+    [Test]
+    public async Task ShouldConvertBodylessApiResponseToNonGenericResultWithStatusCode()
+    {
+        // Arrange
+        using var request = new HttpRequestMessage(HttpMethod.Delete, "http://plex.test/library/metadata/42");
+        using var httpResponse = new HttpResponseMessage(HttpStatusCode.NoContent);
+        httpResponse.RequestMessage = request;
+        IApiResponse apiResponse = new ApiResponse(
+            request,
+            httpResponse,
+            string.Empty,
+            "/library/metadata/42",
+            DateTime.UtcNow,
+            HostConfiguration.CreateDefaultJsonSerializerOptions()
+        );
+
+        // Act
+        var result = await Task.FromResult(apiResponse).ToResponse();
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.GetStatusCodeReason()!.GetStatusCode().ShouldBe((int)HttpStatusCode.NoContent);
     }
 
     private static HttpResponseMessage CreateIdentityResponse(HttpStatusCode statusCode) =>
@@ -437,74 +477,10 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
     private sealed class CancellationObservingContent(TaskCompletionSource cancelled) : HttpContent
     {
         protected override Task<Stream> CreateContentReadStreamAsync() =>
-            Task.FromResult<Stream>(new CancellationStream(cancelled));
+            Task.FromResult<Stream>(new BlockingReadStream(cancelled));
 
-        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
-            Task.Delay(Timeout.InfiniteTimeSpan);
-
-        protected override async Task SerializeToStreamAsync(
-            Stream stream,
-            TransportContext? context,
-            CancellationToken cancellationToken
-        )
-        {
-            try
-            {
-                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-                cancelled.TrySetResult();
-                throw;
-            }
-        }
-
-        protected override bool TryComputeLength(out long length)
-        {
-            length = -1;
-            return false;
-        }
-    }
-
-    private sealed class TruncatedJsonContent : HttpContent
-    {
-        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
-        {
-            await stream.WriteAsync("{\"MediaContainer\":"u8.ToArray());
-            throw new HttpIOException(HttpRequestError.ResponseEnded, "The response ended prematurely.");
-        }
-
-        protected override async Task SerializeToStreamAsync(
-            Stream stream,
-            TransportContext? context,
-            CancellationToken cancellationToken
-        )
-        {
-            await stream.WriteAsync("{\"MediaContainer\":"u8.ToArray(), cancellationToken);
-            throw new HttpIOException(HttpRequestError.ResponseEnded, "The response ended prematurely.");
-        }
-
-        protected override bool TryComputeLength(out long length)
-        {
-            length = -1;
-            return false;
-        }
-    }
-
-    private sealed class SlowBodyContent(TaskCompletionSource cancelled) : HttpContent
-    {
-        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
-        {
-            try
-            {
-                await Task.Delay(Timeout.InfiniteTimeSpan);
-            }
-            catch (OperationCanceledException)
-            {
-                cancelled.TrySetResult();
-                throw;
-            }
-        }
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            await Task.Delay(Timeout.InfiniteTimeSpan);
 
         protected override async Task SerializeToStreamAsync(
             Stream stream,
@@ -530,8 +506,22 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         }
     }
 
-    private sealed class CancellationStream(TaskCompletionSource cancelled) : MemoryStream
+    private sealed class BlockingReadStream(TaskCompletionSource cancelled) : Stream
     {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush() { }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
         public override async ValueTask<int> ReadAsync(
             Memory<byte> buffer,
             CancellationToken cancellationToken = default
@@ -548,5 +538,11 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
                 throw;
             }
         }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }

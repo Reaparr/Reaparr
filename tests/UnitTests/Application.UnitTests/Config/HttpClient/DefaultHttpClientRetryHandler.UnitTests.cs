@@ -7,18 +7,15 @@ namespace Reaparr.Application.UnitTests;
 public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
 {
     [Test]
-    public async Task ShouldRetryTruncatedBufferedGetAndReturnExactPayload()
+    public async Task ShouldRetryTransientGetAndReturnSuccess()
     {
         // Arrange
-        var truncatedContent = new TruncatedContent();
         var terminal = new SequenceTerminalHandler(
-            () => new HttpResponseMessage(HttpStatusCode.OK) { Content = truncatedContent },
+            () => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("busy") },
             () => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("exact payload") }
         );
         using var client = CreateClient(terminal);
         using var request = new HttpRequestMessage(HttpMethod.Get, "http://plex.test/library");
-        request.SetRetryCount(1);
-        request.SetResponseBufferingTimeout(TimeSpan.FromSeconds(1));
 
         // Act
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
@@ -28,67 +25,46 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         payload.ShouldBe("exact payload");
         terminal.RequestCount.ShouldBe(2);
-        truncatedContent.IsDisposed.ShouldBeTrue();
     }
 
     [Test]
-    public async Task ShouldTimeoutSlowBufferedBody_WhenBufferingTimeoutExpires()
+    public async Task ShouldStopRetryingAfterDefaultLimit_WhenServiceUnavailablePersists()
     {
         // Arrange
-        var bufferingStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var bufferingCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var terminal = new SequenceTerminalHandler(() =>
-            new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new SlowContent(bufferingStarted, bufferingCancelled),
-            }
+            new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("busy") }
         );
         using var client = CreateClient(terminal);
-        using var request = new HttpRequestMessage(HttpMethod.Get, "http://plex.test/slow");
-        request.SetRetryCount(0);
-        request.SetResponseBufferingTimeout(TimeSpan.FromSeconds(1));
+        using var request = new HttpRequestMessage(HttpMethod.Get, "http://plex.test/offline");
 
         // Act
-        var sendTask = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
-        await bufferingStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
-        await Should.ThrowAsync<Polly.Timeout.TimeoutRejectedException>(() => sendTask);
-        await bufferingCancelled.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
 
         // Assert
-        terminal.RequestCount.ShouldBe(1);
+        response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+        terminal.RequestCount.ShouldBe(4);
     }
 
     [Test]
-    public async Task ShouldStopBufferingWhenCallerCancels()
+    public async Task ShouldStopImmediately_WhenCallerCancels()
     {
         // Arrange
-        var bufferingStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var bufferingCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var terminal = new SequenceTerminalHandler(() =>
-            new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new SlowContent(bufferingStarted, bufferingCancelled),
-            }
-        );
+        using var cancellation = new CancellationTokenSource();
+        var terminal = new CancellingTerminalHandler(cancellation);
         using var client = CreateClient(terminal);
         using var request = new HttpRequestMessage(HttpMethod.Get, "http://plex.test/cancel");
-        request.SetRetryCount(0);
-        request.SetResponseBufferingTimeout(TimeSpan.FromSeconds(1));
-        using var cancellation = new CancellationTokenSource();
 
         // Act
-        var sendTask = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation.Token);
-        await bufferingStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
-        await cancellation.CancelAsync();
-        await Should.ThrowAsync<OperationCanceledException>(() => sendTask);
-        await bufferingCancelled.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await Should.ThrowAsync<OperationCanceledException>(() =>
+            client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation.Token)
+        );
 
         // Assert
         terminal.RequestCount.ShouldBe(1);
     }
 
     [Test]
-    public async Task ShouldNotRetryUnsafePost_WhenBufferedSdkRequestFails()
+    public async Task ShouldNotRetryUnsafePost_WhenRequestFails()
     {
         // Arrange
         var terminal = new SequenceTerminalHandler(
@@ -102,8 +78,6 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
         using var client = CreateClient(terminal);
         using var request = new HttpRequestMessage(HttpMethod.Post, "http://plex.test/unsafe");
         request.Content = new StringContent("request body");
-        request.SetRetryCount(2);
-        request.SetResponseBufferingTimeout(TimeSpan.FromSeconds(1));
 
         // Act
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
@@ -116,7 +90,7 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
     }
 
     [Test]
-    public async Task ShouldLeaveDefaultResponseBodyUnbuffered_WhenNoBufferingTimeoutIsConfigured()
+    public async Task ShouldLeaveResponseBodyUnbuffered_WhenResponseHeadersReadIsUsed()
     {
         // Arrange
         var content = new TrackingContent("streamed payload");
@@ -140,7 +114,7 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
     }
 
     [Test]
-    public async Task ShouldIsolateProgressCallbacks_WhenCachedPipelineIsReusedByTwoClients()
+    public async Task ShouldIsolateProgressCallbacks_WhenPipelineIsReusedConcurrently()
     {
         // Arrange
         var terminal = new PerHostTransientTerminalHandler();
@@ -148,13 +122,22 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
         using var clientB = CreateClient(terminal);
         var progressA = new ConcurrentQueue<HttpRequestRetryProgress>();
         var progressB = new ConcurrentQueue<HttpRequestRetryProgress>();
-        using var requestA = CreateBufferedRequest("http://plex-a.test/identity", progressA.Enqueue);
-        using var requestB = CreateBufferedRequest("http://plex-b.test/identity", progressB.Enqueue);
+
+        async Task<HttpResponseMessage> SendWithCallbackAsync(
+            HttpClient client,
+            string uri,
+            Action<HttpRequestRetryProgress> callback
+        )
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+            request.SetRetryProgressCallback(callback);
+            return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        }
 
         // Act
         var responses = await Task.WhenAll(
-            clientA.SendAsync(requestA, HttpCompletionOption.ResponseHeadersRead),
-            clientB.SendAsync(requestB, HttpCompletionOption.ResponseHeadersRead)
+            SendWithCallbackAsync(clientA, "http://plex-a.test/identity", progressA.Enqueue),
+            SendWithCallbackAsync(clientB, "http://plex-b.test/identity", progressB.Enqueue)
         );
         foreach (var response in responses)
             response.Dispose();
@@ -181,18 +164,6 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
         return new HttpClient(retryHandler);
     }
 
-    private static HttpRequestMessage CreateBufferedRequest(
-        string uri,
-        Action<HttpRequestRetryProgress> progressCallback
-    )
-    {
-        var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        request.SetRetryCount(1);
-        request.SetResponseBufferingTimeout(TimeSpan.FromSeconds(1));
-        request.SetRetryProgressCallback(progressCallback);
-        return request;
-    }
-
     private sealed class SequenceTerminalHandler(params Func<HttpResponseMessage>[] responses) : HttpMessageHandler
     {
         private int _requestCount;
@@ -207,6 +178,23 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
             var response = responses[Math.Min(index, responses.Length - 1)]();
             response.RequestMessage = request;
             return Task.FromResult(response);
+        }
+    }
+
+    private sealed class CancellingTerminalHandler(CancellationTokenSource cancellation) : HttpMessageHandler
+    {
+        private int _requestCount;
+        public int RequestCount => Volatile.Read(ref _requestCount);
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
+        {
+            Interlocked.Increment(ref _requestCount);
+            await cancellation.CancelAsync();
+            cancellationToken.ThrowIfCancellationRequested();
+            return new HttpResponseMessage(HttpStatusCode.OK);
         }
     }
 
@@ -233,36 +221,6 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
         }
     }
 
-    private sealed class TruncatedContent : HttpContent
-    {
-        public bool IsDisposed { get; private set; }
-
-        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
-            SerializeToStreamAsync(stream, context, CancellationToken.None);
-
-        protected override async Task SerializeToStreamAsync(
-            Stream stream,
-            TransportContext? context,
-            CancellationToken cancellationToken
-        )
-        {
-            await stream.WriteAsync("partial payload"u8.ToArray(), cancellationToken);
-            throw new HttpIOException(HttpRequestError.ResponseEnded, "The response ended prematurely.");
-        }
-
-        protected override bool TryComputeLength(out long length)
-        {
-            length = -1;
-            return false;
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            IsDisposed = disposing;
-            base.Dispose(disposing);
-        }
-    }
-
     private sealed class TrackingContent(string payload) : HttpContent
     {
         private readonly byte[] _payload = Encoding.UTF8.GetBytes(payload);
@@ -286,37 +244,6 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
         {
             length = _payload.Length;
             return true;
-        }
-    }
-
-    private sealed class SlowContent(TaskCompletionSource bufferingStarted, TaskCompletionSource bufferingCancelled)
-        : HttpContent
-    {
-        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
-            SerializeToStreamAsync(stream, context, CancellationToken.None);
-
-        protected override async Task SerializeToStreamAsync(
-            Stream stream,
-            TransportContext? context,
-            CancellationToken cancellationToken
-        )
-        {
-            bufferingStarted.TrySetResult();
-            try
-            {
-                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-                bufferingCancelled.TrySetResult();
-                throw;
-            }
-        }
-
-        protected override bool TryComputeLength(out long length)
-        {
-            length = -1;
-            return false;
         }
     }
 }

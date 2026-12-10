@@ -1,3 +1,4 @@
+using Reaparr.Application;
 using Reaparr.Data.Contracts;
 using Reaparr.PlexApi.Contracts;
 
@@ -18,11 +19,7 @@ public class PlexApiClientFactoryUnitTests : BaseUnitTest
         var expectedTokenResult = await IDbContext.GetPlexServerTokenAsync(serverId, CancellationToken);
         var dbContextFactory = new Mock<IReaparrDbContextFactory>(MockBehavior.Strict);
         dbContextFactory.Setup(x => x.CreateAsync()).ReturnsAsync(IDbContext).Verifiable(Times.Once());
-        var clientFactory = new PlexApiClientFactory(
-            _ => Moq.Mock.Of<IPlexApiClient>(),
-            dbContextFactory.Object,
-            Moq.Mock.Of<IHttpClientFactory>()
-        );
+        var clientFactory = new PlexApiClientFactory(dbContextFactory.Object, Moq.Mock.Of<IHttpClientFactory>());
 
         // Act
         var result = await clientFactory.CreateClientAsync(serverId, cancellationToken: CancellationToken);
@@ -54,11 +51,7 @@ public class PlexApiClientFactoryUnitTests : BaseUnitTest
         var expectedConnectionResult = await IDbContext.ChoosePlexServerConnection(serverId, CancellationToken);
         var dbContextFactory = new Mock<IReaparrDbContextFactory>(MockBehavior.Strict);
         dbContextFactory.Setup(x => x.CreateAsync()).ReturnsAsync(IDbContext).Verifiable(Times.Once());
-        var clientFactory = new PlexApiClientFactory(
-            _ => Moq.Mock.Of<IPlexApiClient>(),
-            dbContextFactory.Object,
-            Moq.Mock.Of<IHttpClientFactory>()
-        );
+        var clientFactory = new PlexApiClientFactory(dbContextFactory.Object, Moq.Mock.Of<IHttpClientFactory>());
 
         // Act
         var result = await clientFactory.CreateClientAsync(serverId, cancellationToken: CancellationToken);
@@ -82,36 +75,33 @@ public class PlexApiClientFactoryUnitTests : BaseUnitTest
             config.PlexServerConnectionPerServerCount = 1;
         });
         var serverId = IDbContext.PlexServers.Single().Id;
+        var expectedAccountClientId = IDbContext.PlexAccounts.Single().ClientId;
         var expectedConnectionResult = await IDbContext.ChoosePlexServerConnection(serverId, CancellationToken);
-        PlexApiClientOptions? capturedOptions = null;
         var dbContextFactory = new Mock<IReaparrDbContextFactory>(MockBehavior.Strict);
         dbContextFactory.Setup(x => x.CreateAsync()).ReturnsAsync(IDbContext).Verifiable(Times.Once());
-        var clientFactory = new PlexApiClientFactory(
-            options =>
-            {
-                capturedOptions = options;
-                return Moq.Mock.Of<IPlexApiClient>();
-            },
-            dbContextFactory.Object,
-            Moq.Mock.Of<IHttpClientFactory>()
-        );
+        var httpClientFactory = new Mock<IHttpClientFactory>(MockBehavior.Strict);
+        httpClientFactory
+            .Setup(x => x.CreateClient(HttpClientModule.DefaultClientName))
+            .Returns(() => new HttpClient())
+            .Verifiable(Times.Once());
+        var clientFactory = new PlexApiClientFactory(dbContextFactory.Object, httpClientFactory.Object);
 
         // Act
         var result = await clientFactory.CreateClientAsync(
             serverId,
-            timeout: 27,
-            retryCount: 4,
-            cancellationToken: CancellationToken
+            new PlexApiClientOptions { Timeout = 27 },
+            CancellationToken
         );
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
         result.Value.ShouldNotBeNull();
-        capturedOptions.ShouldNotBeNull();
-        capturedOptions!.ConnectionUrl.ShouldBe(expectedConnectionResult.Value.Url);
-        capturedOptions.Timeout.ShouldBe(27);
-        capturedOptions.RetryCount.ShouldBe(4);
+        using var client = result.Value;
+        client.HttpClient.BaseAddress.ShouldBe(new Uri(expectedConnectionResult.Value.Url));
+        client.HttpClient.Timeout.ShouldBe(TimeSpan.FromSeconds(27));
+        client.ClientIdentifier.ShouldBe(expectedAccountClientId);
         dbContextFactory.Verify();
+        httpClientFactory.Verify();
     }
 }

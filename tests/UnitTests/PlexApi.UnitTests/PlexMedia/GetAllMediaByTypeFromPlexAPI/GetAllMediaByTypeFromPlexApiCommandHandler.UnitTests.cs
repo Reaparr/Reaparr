@@ -1,7 +1,7 @@
 using System.Net;
-using LukeHagar.PlexAPI.SDK;
 using LukeHagar.PlexAPI.SDK.Models.Components;
 using LukeHagar.PlexAPI.SDK.Models.Requests;
+using Moq.Protected;
 using Reaparr.Application.Contracts;
 using Reaparr.PlexApi.Contracts;
 using Metadata = LukeHagar.PlexAPI.SDK.Models.Components.Metadata;
@@ -13,6 +13,30 @@ namespace Reaparr.PlexApi.UnitTests;
 public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
     : BaseCommandUnitTest<GetAllMediaByTypeFromPlexApiCommand>
 {
+    private void SetupFactory(int serverId, HttpMessageHandler transport)
+    {
+        var factory = PlexApiHttpClientFixture.CreateDirectFactory(transport);
+        Mock.Mock<IPlexApiClientFactory>()
+            .Setup(x =>
+                x.CreateClientAsync(
+                    serverId,
+                    30,
+                    It.IsAny<int>(),
+                    It.IsAny<Action<HttpRequestRetryProgress>?>(),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ReturnsAsync(
+                Result.Ok(
+                    factory.CreateClient(
+                        "test-token",
+                        new PlexApiClientOptions { ConnectionUrl = "http://plex.test", Timeout = 30 }
+                    )
+                )
+            )
+            .Verifiable(Times.Once());
+    }
+
     [Test]
     [Arguments(0L)]
     [Arguments(null)]
@@ -30,29 +54,31 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
         var dbContext = IDbContext;
         var library = await dbContext.PlexLibraries.SingleAsync(CancellationToken);
         var sectionId = long.Parse(library.Key);
-        var sdk = new Mock<IPlexAPI>();
-        sdk.Setup(x =>
-                x.Content.ListContentAsync(
-                    It.Is<ListContentRequest>(q =>
-                        q.SectionId == sectionId
-                        && q.XPlexContainerStart == 0
-                        && q.XPlexContainerSize == 0
-                        && q.MediaQuery != null
-                        && q.MediaQuery.Type == MediaType.Movie
-                        && q.MediaQuery.Sort == "titleSort:asc"
-                        && q.IncludeOptionalElements == null
-                        && q.PmsApiVersion == null
-                    )
-                )
+        var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
+        transport
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>()
             )
-            .ReturnsAsync(CreateResponse(total, 0))
-            .Verifiable(Times.Once());
-        Mock.Mock<IPlexApiClientFactory>()
-            .Setup(x => x.CreateClientAsync(library.PlexServerId, 30, 3, null, It.IsAny<CancellationToken>()))
-            .Returns<int, int, int, Action<HttpRequestRetryProgress>?, CancellationToken>(
-                (_, _, _, _, _) => Task.FromResult(Result.Ok(sdk.Object))
+            .ReturnsAsync(
+                (HttpRequestMessage request, CancellationToken _) =>
+                {
+                    request.RequestUri!.AbsolutePath.ShouldBe($"/library/sections/{sectionId}/all");
+                    var query = request.ParseQueryToDictionary();
+                    query["X-Plex-Container-Start"].ShouldBe("0");
+                    query["X-Plex-Container-Size"].ShouldBe("0");
+                    query["type"].ShouldBe("1");
+                    query["sort"].ShouldBe("titleSort:asc");
+                    query.ContainsKey("includeOptionalElements").ShouldBeFalse();
+                    request.Headers.Contains("X-Plex-Pms-Api-Version").ShouldBeFalse();
+                    return CreateResponse(total, 0)
+                        .MediaContainerWithMetadata.ToJsonHttpResponse(request, HttpStatusCode.OK);
+                }
             )
             .Verifiable(Times.Once());
+        SetupFactory(library.PlexServerId, transport.Object);
         Mock.Mock<ILibrarySyncProgressStore>()
             .Setup(x =>
                 x.UpdateItemAsync(
@@ -81,12 +107,8 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
             result.IsFailed.ShouldBeTrue();
             result.IsCancelled.ShouldBeFalse();
         }
-        sdk.Verify();
+        transport.Verify();
         Mock.Mock<IPlexApiClientFactory>().Verify();
-        sdk.Verify(
-            x => x.Content.ListContentAsync(It.Is<ListContentRequest>(q => q.XPlexContainerSize > 0)),
-            Times.Never()
-        );
         Mock.Mock<ILibrarySyncProgressStore>().Verify();
     }
 
@@ -114,31 +136,18 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
             CreateItem(4, "movie"),
         };
         var requests = new List<IDictionary<string, string>>();
-        var transport = new Mock<IPlexApiClient>(MockBehavior.Strict);
-        var sdk = new PlexAPI(client: transport.Object, serverUrl: "http://plex.test", token: "test-token");
-
+        var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
         transport
-            .Setup(x =>
-                x.CloneAsync(
-                    It.Is<HttpRequestMessage>(r =>
-                        r.Method == HttpMethod.Get
-                        && r.RequestUri!.AbsolutePath == $"/library/sections/{library.Key}/all"
-                    )
-                )
-            )
-            .ReturnsAsync((HttpRequestMessage request) => request)
-            .Verifiable(Times.Exactly(3));
-        transport
-            .Setup(x =>
-                x.SendAsync(
-                    It.Is<HttpRequestMessage>(r =>
-                        r.Method == HttpMethod.Get
-                        && r.RequestUri!.AbsolutePath == $"/library/sections/{library.Key}/all"
-                    )
-                )
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.Is<HttpRequestMessage>(r =>
+                    r.Method == HttpMethod.Get && r.RequestUri!.AbsolutePath == $"/library/sections/{library.Key}/all"
+                ),
+                ItExpr.IsAny<CancellationToken>()
             )
             .ReturnsAsync(
-                (HttpRequestMessage request) =>
+                (HttpRequestMessage request, CancellationToken _) =>
                 {
                     var query = request.ParseQueryToDictionary();
                     requests.Add(query);
@@ -154,12 +163,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
                 }
             )
             .Verifiable(Times.Exactly(3));
-        Mock.Mock<IPlexApiClientFactory>()
-            .Setup(x => x.CreateClientAsync(library.PlexServerId, 30, 3, null, It.IsAny<CancellationToken>()))
-            .Returns<int, int, int, Action<HttpRequestRetryProgress>?, CancellationToken>(
-                (_, _, _, _, _) => Task.FromResult(Result.Ok<IPlexAPI>(sdk))
-            )
-            .Verifiable(Times.Once());
+        SetupFactory(library.PlexServerId, transport.Object);
         var progress = new LibraryProgress
         {
             PlexLibraryId = library.Id,
@@ -233,31 +237,18 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
         var items = new[] { CreateItem(1, itemType), CreateItem(2, itemType), CreateItem(3, itemType) };
         var requests = new List<IDictionary<string, string>>();
         var apiVersions = new List<string?>();
-        var transport = new Mock<IPlexApiClient>(MockBehavior.Strict);
-        var sdk = new PlexAPI(client: transport.Object, serverUrl: "http://plex.test", token: "test-token");
-
+        var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
         transport
-            .Setup(x =>
-                x.CloneAsync(
-                    It.Is<HttpRequestMessage>(r =>
-                        r.Method == HttpMethod.Get
-                        && r.RequestUri!.AbsolutePath == $"/library/sections/{library.Key}/all"
-                    )
-                )
-            )
-            .ReturnsAsync((HttpRequestMessage request) => request)
-            .Verifiable(Times.Exactly(3));
-        transport
-            .Setup(x =>
-                x.SendAsync(
-                    It.Is<HttpRequestMessage>(r =>
-                        r.Method == HttpMethod.Get
-                        && r.RequestUri!.AbsolutePath == $"/library/sections/{library.Key}/all"
-                    )
-                )
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.Is<HttpRequestMessage>(r =>
+                    r.Method == HttpMethod.Get && r.RequestUri!.AbsolutePath == $"/library/sections/{library.Key}/all"
+                ),
+                ItExpr.IsAny<CancellationToken>()
             )
             .ReturnsAsync(
-                (HttpRequestMessage request) =>
+                (HttpRequestMessage request, CancellationToken _) =>
                 {
                     var query = request.ParseQueryToDictionary();
                     requests.Add(query);
@@ -275,12 +266,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
                 }
             )
             .Verifiable(Times.Exactly(3));
-        Mock.Mock<IPlexApiClientFactory>()
-            .Setup(x => x.CreateClientAsync(library.PlexServerId, 30, 3, null, It.IsAny<CancellationToken>()))
-            .Returns<int, int, int, Action<HttpRequestRetryProgress>?, CancellationToken>(
-                (_, _, _, _, _) => Task.FromResult(Result.Ok<IPlexAPI>(sdk))
-            )
-            .Verifiable(Times.Once());
+        SetupFactory(library.PlexServerId, transport.Object);
         Mock.Mock<ILibrarySyncProgressStore>()
             .Setup(x =>
                 x.UpdateItemAsync(
