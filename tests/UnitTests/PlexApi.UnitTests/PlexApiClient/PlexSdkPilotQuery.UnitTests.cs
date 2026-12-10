@@ -1,9 +1,9 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Moq.Protected;
-using Reaparr.PlexSdkPilot.Api;
-using Reaparr.PlexSdkPilot.Client;
-using Reaparr.PlexSdkPilot.Extensions;
+using OpenPlexApi.Api;
+using OpenPlexApi.Client;
+using OpenPlexApi.Extensions;
 
 namespace Reaparr.PlexApi.UnitTests;
 

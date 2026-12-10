@@ -1,5 +1,5 @@
-using Reaparr.PlexSdkPilot.Client;
-using Reaparr.PlexSdkPilot.Model;
+using OpenPlexApi.Client;
+using OpenPlexApi.Model;
 
 namespace Reaparr.PlexApi;
 

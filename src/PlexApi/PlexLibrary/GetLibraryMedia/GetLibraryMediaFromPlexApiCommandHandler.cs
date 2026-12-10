@@ -1,6 +1,6 @@
 using System.Globalization;
-using Reaparr.PlexSdkPilot.Client;
-using Reaparr.PlexSdkPilot.Model;
+using OpenPlexApi.Client;
+using OpenPlexApi.Model;
 using PhotoItem = Reaparr.PlexApi.PlexLibraryMediaApi.PlexLibraryMediaItem;
 using PhotoItemShape = Reaparr.PlexApi.PlexLibraryMediaApi.PlexLibraryMediaItemShape;
 using PhotoMetadata = Reaparr.PlexApi.PlexLibraryMediaApi.PhotoMetadataItem;
@@ -197,7 +197,7 @@ public class GetLibraryMediaFromPlexApiCommandHandler
                             xPlexContainerStart: offset,
                             xPlexContainerSize: 100,
                             type: mediaType == PlexMediaType.OtherVideos
-                                ? MediaType.NUMBER_12
+                                ? MediaType.Clip
                                 : (MediaType)mediaType.ToPlexMetadataTypeId(),
                             sort: "titleSort:asc",
                             includeMeta: BoolInt.True,

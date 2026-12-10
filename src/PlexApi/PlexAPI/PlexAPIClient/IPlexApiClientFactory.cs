@@ -1,4 +1,4 @@
-using Reaparr.PlexSdkPilot.Client;
+using OpenPlexApi.Client;
 
 namespace Reaparr.PlexApi;
 

@@ -1,10 +1,10 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
+using OpenPlexApi.Client;
+using OpenPlexApi.Model;
 using Reaparr.Application.Contracts;
 using Reaparr.PlexApi.Contracts;
-using Reaparr.PlexSdkPilot.Client;
-using Reaparr.PlexSdkPilot.Model;
 using Serilog.Events;
 using Serilog.Sinks.TestCorrelator;
 
