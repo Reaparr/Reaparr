@@ -37,8 +37,11 @@ public class CustomContractResolver : DefaultContractResolver
                 property.ValueProvider = new NullSkippingValueProvider(property.ValueProvider);
         }
 
-        // If the property type is an enum and doesn't already have a converter, assign our custom converter.
-        if (property is { PropertyType.IsEnum: true, Converter: null })
+        // If the property type (or its nullable underlying type) is an enum and doesn't already have a converter, assign our custom converter.
+        var effectiveType = property.PropertyType is not null
+            ? Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType
+            : null;
+        if (effectiveType is { IsEnum: true } && property.Converter is null)
         {
             property.Converter = new JsonPropertyEnumConverter();
         }
@@ -70,7 +73,7 @@ public class NullSkippingValueProvider : IValueProvider
 
 public class JsonPropertyEnumConverter : JsonConverter
 {
-    public override bool CanConvert(Type objectType) => objectType.IsEnum;
+    public override bool CanConvert(Type objectType) => (Nullable.GetUnderlyingType(objectType) ?? objectType).IsEnum;
 
     // We only implement serialization.
     public override bool CanRead => false;

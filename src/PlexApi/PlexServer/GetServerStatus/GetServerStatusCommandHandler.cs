@@ -31,7 +31,7 @@ public class GetServerStatusCommandHandler : ICommandHandler<GetServerStatusComm
         if (responseResult.IsCancelled)
             return responseResult.ToResult();
 
-        var statusCode = responseResult.GetStatusCode();
+        var statusCode = responseResult.HasPlex401UnauthorizedError() ? 401 : responseResult.GetStatusCode();
         var statusMessage = statusCode switch
         {
             200 => "The Plex server is online!",

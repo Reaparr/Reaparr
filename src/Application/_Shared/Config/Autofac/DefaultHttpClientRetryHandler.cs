@@ -10,20 +10,16 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
 {
     private const int MAX_RETRY_ATTEMPTS = 3;
 
-    private static readonly ConcurrentDictionary<
-        (int RetryCount, TimeSpan? BufferTimeout),
-        ResiliencePipeline<HttpResponseMessage>
-    > _pipelines = new();
-
     private static readonly ResiliencePropertyKey<Action<HttpRequestRetryProgress>?> _progressCallbackKey = new(
         "RetryProgressCallback"
     );
     private static readonly ResiliencePropertyKey<string> _requestUriKey = new("RequestUri");
     private static readonly ResiliencePropertyKey<string> _requestMethodKey = new("RequestMethod");
-    private static readonly ResiliencePropertyKey<int> _retryCountKey = new("RetryCount");
-    private static readonly ResiliencePropertyKey<bool> _bufferingEnabledKey = new("BufferingEnabled");
     private static readonly ResiliencePropertyKey<int> _latestRetryAttemptKey = new("LatestRetryAttempt");
+    private static readonly ResiliencePropertyKey<int> _retryCountKey = new("RetryCount");
     private static readonly ResiliencePropertyKey<ILogger?> _loggerKey = new("Logger");
+
+    private static readonly ConcurrentDictionary<int, ResiliencePipeline<HttpResponseMessage>> _retryPipelines = new();
 
     private readonly ILogger _log = log.ForContext<DefaultHttpClientRetryHandler>();
 
@@ -33,26 +29,24 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
     )
     {
         var requestUri = request.RequestUri?.ToString() ?? "unknown";
-        var retryCount = Math.Max(request.GetRetryCount() ?? MAX_RETRY_ATTEMPTS, 0);
-        var bufferTimeout = request.GetResponseBufferingTimeout();
         var progressCallback = request.GetRetryProgressCallback();
-        var pipeline = _pipelines.GetOrAdd((retryCount, bufferTimeout), static key =>
-            CreateRetryPipeline(key.RetryCount, key.BufferTimeout)
-        );
+        var retryCount = Math.Max(request.GetRetryCount() ?? MAX_RETRY_ATTEMPTS, 0);
+
+        var pipeline = _retryPipelines.GetOrAdd(retryCount, CreateRetryPipeline);
         var context = ResilienceContextPool.Shared.Get(cancellationToken);
         context.Properties.Set(_progressCallbackKey, progressCallback);
         context.Properties.Set(_requestUriKey, requestUri);
         context.Properties.Set(_requestMethodKey, request.Method.Method);
-        context.Properties.Set(_retryCountKey, retryCount);
-        context.Properties.Set(_bufferingEnabledKey, bufferTimeout is not null);
         context.Properties.Set(_latestRetryAttemptKey, 0);
+        context.Properties.Set(_retryCountKey, retryCount);
         context.Properties.Set(_loggerKey, _log);
 
         try
         {
             var response = await pipeline
                 .ExecuteAsync(
-                    static (executionContext, state) => ExecuteAttemptAsync(executionContext, state),
+                    static (executionContext, state) =>
+                        state.Handler.SendAttemptAsync(state.Request, executionContext.CancellationToken),
                     context,
                     (Handler: this, Request: request)
                 )
@@ -90,83 +84,35 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
         }
     }
 
-    private static async ValueTask<HttpResponseMessage> ExecuteAttemptAsync(
-        ResilienceContext context,
-        (DefaultHttpClientRetryHandler Handler, HttpRequestMessage Request) state
-    )
-    {
-        var response = await state
-            .Handler.SendAttemptAsync(state.Request, context.CancellationToken)
-            .ConfigureAwait(false);
-
-        if (!context.Properties.GetValue(_bufferingEnabledKey, false))
-            return response;
-
-        try
-        {
-            await response.Content.LoadIntoBufferAsync(context.CancellationToken).ConfigureAwait(false);
-            return response;
-        }
-        catch
-        {
-            response.Dispose();
-            throw;
-        }
-    }
-
-    private static ResiliencePipeline<HttpResponseMessage> CreateRetryPipeline(int retryCount, TimeSpan? bufferTimeout)
+    private static ResiliencePipeline<HttpResponseMessage> CreateRetryPipeline(int retryCount)
     {
         var builder = new ResiliencePipelineBuilder<HttpResponseMessage>();
+        if (retryCount <= 0)
+            return builder.Build();
 
-        if (bufferTimeout is { } timeout)
-        {
-            var retryDelay = TimeSpan.FromMilliseconds(200);
-            var totalTimeout = timeout * (retryCount + 1);
-            for (var retryIndex = 1; retryIndex <= retryCount; retryIndex++)
-                totalTimeout += TimeSpan.FromMilliseconds(retryDelay.TotalMilliseconds * Math.Pow(2, retryIndex - 1));
-
-            builder.AddTimeout(new TimeoutStrategyOptions { Timeout = totalTimeout });
-        }
-
-        if (retryCount > 0)
-        {
-            builder.AddRetry(
+        return builder
+            .AddRetry(
                 new RetryStrategyOptions<HttpResponseMessage>
                 {
                     ShouldHandle = static args =>
                     {
-                        var sdkBuffering = args.Context.Properties.GetValue(_bufferingEnabledKey, false);
-                        var requestMethod = args.Context.Properties.GetValue(_requestMethodKey, string.Empty);
-                        if (sdkBuffering && requestMethod is not ("GET" or "HEAD"))
+                        if (args.Context.Properties.GetValue(_requestMethodKey, string.Empty) is not ("GET" or "HEAD"))
                             return ValueTask.FromResult(false);
 
                         if (args.Outcome.Result is { } response)
                         {
-                            var statusCode = (int)response.StatusCode;
-                            var shouldRetry = sdkBuffering
-                                ? statusCode is 408 or 429 or >= 500 and <= 599
-                                : response.StatusCode
+                            return ValueTask.FromResult(
+                                response.StatusCode
                                     is HttpStatusCode.RequestTimeout
                                         or HttpStatusCode.InternalServerError
                                         or HttpStatusCode.BadGateway
                                         or HttpStatusCode.ServiceUnavailable
-                                        or HttpStatusCode.GatewayTimeout;
-                            return ValueTask.FromResult(shouldRetry);
-                        }
-
-                        if (sdkBuffering)
-                        {
-                            if (args.Context.CancellationToken.IsCancellationRequested)
-                                return ValueTask.FromResult(false);
-
-                            return ValueTask.FromResult(
-                                args.Outcome.Exception
-                                    is HttpRequestException
-                                        or IOException
-                                        or TimeoutRejectedException
-                                        or TaskCanceledException
+                                        or HttpStatusCode.GatewayTimeout
                             );
                         }
+
+                        if (args.Context.CancellationToken.IsCancellationRequested)
+                            return ValueTask.FromResult(false);
 
                         return ValueTask.FromResult(
                             args.Outcome.Exception
@@ -186,39 +132,34 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
                         args.Outcome.Result?.Dispose();
 
                         var requestUri = args.Context.Properties.GetValue(_requestUriKey, "unknown");
-                        var retryCountValue = args.Context.Properties.GetValue(_retryCountKey, 0);
+                        var configuredRetryCount = args.Context.Properties.GetValue(_retryCountKey, MAX_RETRY_ATTEMPTS);
                         var progressCallback = args.Context.Properties.GetValue(_progressCallbackKey, null);
                         progressCallback?.Invoke(
                             CreateRetryProgress(
                                 args.Outcome,
                                 requestUri,
                                 args.AttemptNumber + 1,
-                                retryCountValue,
+                                configuredRetryCount,
                                 args.RetryDelay
                             )
                         );
 
                         var logger = args.Context.Properties.GetValue(_loggerKey, null);
-                        if (logger is not null)
-                            logger
-                                .Here()
-                                .Warning(
-                                    "HTTP request to {RequestUri} failed, retrying attempt {RetryAttempt} of {RetryCount} in {RetryDelay}",
-                                    requestUri,
-                                    args.AttemptNumber + 1,
-                                    retryCountValue,
-                                    args.RetryDelay
-                                );
+                        logger
+                            ?.Here()
+                            .Warning(
+                                "HTTP request to {RequestUri} failed, retrying attempt {RetryAttempt} of {RetryCount} in {RetryDelay}",
+                                requestUri,
+                                args.AttemptNumber + 1,
+                                configuredRetryCount,
+                                args.RetryDelay
+                            );
 
                         return default;
                     },
                 }
-            );
-        }
-        if (bufferTimeout is { } timeoutValue)
-            builder.AddTimeout(new TimeoutStrategyOptions { Timeout = timeoutValue });
-
-        return builder.Build();
+            )
+            .Build();
     }
 
     private async ValueTask<HttpResponseMessage> SendAttemptAsync(
@@ -236,20 +177,10 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
         int retryAttempt,
         int retryCount,
         TimeSpan retryDelay
-    )
-    {
-        if (outcome.Exception is not null)
-            return CreateProgressFromException(
-                outcome.Exception,
-                requestUri,
-                retryAttempt,
-                retryCount,
-                retryDelay,
-                false
-            );
-
-        return CreateProgressFromResponse(outcome.Result!, requestUri, retryAttempt, retryCount, retryDelay, false);
-    }
+    ) =>
+        outcome.Exception is not null
+            ? CreateProgressFromException(outcome.Exception, requestUri, retryAttempt, retryCount, retryDelay, false)
+            : CreateProgressFromResponse(outcome.Result!, requestUri, retryAttempt, retryCount, retryDelay, false);
 
     private static HttpRequestRetryProgress CreateCompletedProgress(
         HttpResponseMessage response,
@@ -362,7 +293,11 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
         CancellationToken cancellationToken
     )
     {
-        var clone = new HttpRequestMessage(request.Method, request.RequestUri);
+        var clone = new HttpRequestMessage(request.Method, request.RequestUri)
+        {
+            Version = request.Version,
+            VersionPolicy = request.VersionPolicy,
+        };
 
         if (request.Content is not null)
         {
@@ -374,9 +309,6 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
             foreach (var header in request.Content.Headers)
                 clone.Content.Headers.Add(header.Key, header.Value);
         }
-
-        clone.Version = request.Version;
-        clone.VersionPolicy = request.VersionPolicy;
 
         foreach (var option in request.Options)
             clone.Options.Set(new HttpRequestOptionsKey<object?>(option.Key), option.Value);

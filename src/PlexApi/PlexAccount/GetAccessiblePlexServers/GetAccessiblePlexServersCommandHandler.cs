@@ -1,5 +1,4 @@
-using LukeHagar.PlexAPI.SDK.Models.Components;
-using LukeHagar.PlexAPI.SDK.Models.Requests;
+using Reaparr.PlexSdkPilot.Model;
 
 namespace Reaparr.PlexApi;
 
@@ -37,7 +36,7 @@ public class GetAccessiblePlexServersCommandHandler
         var clientId = plexAccount.ClientId;
 
         var plexDevicesResult = await GetDevices(plexAccountToken, clientId, ct);
-        if (plexDevicesResult.IsFailed)
+        if (plexDevicesResult.IsCancelledOrFailed)
             return plexDevicesResult.ToResult();
 
         var plexServers = plexDevicesResult
@@ -65,8 +64,8 @@ public class GetAccessiblePlexServersCommandHandler
                     Product = x.Product,
                     ProductVersion = x.ProductVersion,
                     Provides = x.Provides,
-                    CreatedAt = x.CreatedAt,
-                    LastSeenAt = x.LastSeenAt,
+                    CreatedAt = x.CreatedAt.UtcDateTime,
+                    LastSeenAt = x.LastSeenAt.UtcDateTime,
                     MachineIdentifier = x.ClientIdentifier,
                     PublicAddress = x.PublicAddress,
                     PreferredConnectionId = 0,
@@ -88,7 +87,7 @@ public class GetAccessiblePlexServersCommandHandler
                         .. x.Connections.Select(y => new PlexServerConnection
                         {
                             Id = 0,
-                            Protocol = y.Protocol.ToString().ToLowerInvariant(),
+                            Protocol = y.Protocol == PlexDeviceConnectionProtocol.Https ? "https" : "http",
                             Address = y.Address,
                             Port = y.Port,
                             Local = y.Local,
@@ -109,32 +108,17 @@ public class GetAccessiblePlexServersCommandHandler
         return Result.Ok(new PlexServerDiscoveryResult(plexServers, plexDevicesResult.Value.ObservedServerIdentifiers));
     }
 
-    private async Task<Result<(List<PlexDevice> Devices, IReadOnlySet<string>? ObservedServerIdentifiers)>> GetDevices(
+    private async Task<Result<PlexDevicesDiscovery>> GetDevices(
         string plexToken,
         string clientId,
         CancellationToken cancellationToken
     )
     {
-        var plexTvClient = _plexApiClientFactory.CreateTvClient(
-            plexToken,
-            new PlexApiClientOptions { ConnectionUrl = string.Empty, Timeout = 15 },
-            cancellationToken: cancellationToken
-        );
+        using var client = _plexApiClientFactory.CreateTvClient(plexToken, clientId);
+
         var result = await Task.WhenAll(
-            plexTvClient
-                .Plex.GetServerResourcesAsync(new GetServerResourcesRequest { ClientIdentifier = clientId })
-                .ToResponse(cancellationToken),
-            plexTvClient
-                .Plex.GetServerResourcesAsync(
-                    new GetServerResourcesRequest
-                    {
-                        ClientIdentifier = clientId,
-                        IncludeHttps = IncludeHttps.True,
-                        IncludeRelay = IncludeRelay.True,
-                        IncludeIPv6 = IncludeIPv6.True,
-                    }
-                )
-                .ToResponse(cancellationToken)
+            client.PlexTvV2Plex.GetServerResourcesAsync(cancellationToken: cancellationToken).ToResponse(),
+            client.PlexTvV2Plex.GetServerResourcesAsync(1, 1, 1, cancellationToken).ToResponse()
         );
 
         if (result.Any(x => x.IsCancelled))
@@ -143,39 +127,35 @@ public class GetAccessiblePlexServersCommandHandler
         if (result[0].IsFailed && result[1].IsFailed)
             return Result.Merge(result[0].ToResult(), result[1].ToResult());
 
-        if (result[0].IsFailed && result[1].IsSuccess)
-            return result[1].ToApiResult(x => (x.PlexDevices ?? [], (IReadOnlySet<string>?)null));
+        if (result[0].IsFailed || result[1].IsFailed)
+            return Result.Ok(
+                new PlexDevicesDiscovery(result[0].ValueOrDefault ?? result[1].ValueOrDefault ?? [], null)
+            );
 
-        if (result[0].IsSuccess && result[1].IsFailed)
-            return result[0].ToApiResult(x => (x.PlexDevices ?? [], (IReadOnlySet<string>?)null));
-
-        var deviceList1 = result[0].Value.PlexDevices?.FindAll(x => x.Provides.Contains("server")) ?? [];
-        var deviceList2 = result[1].Value.PlexDevices?.FindAll(x => x.Provides.Contains("server")) ?? [];
+        var deviceList1 = result[0].Value.FindAll(x => x.Provides.Contains("server"));
+        var deviceList2 = result[1].Value.FindAll(x => x.Provides.Contains("server"));
         // A server listed by either resource view is not confirmed absent, even without an access token.
-        IReadOnlySet<string>? observed =
-            result[0].Value.PlexDevices is null || result[1].Value.PlexDevices is null
-                ? null
-                : deviceList1.Concat(deviceList2).Select(device => device.ClientIdentifier).ToHashSet();
+        var observed = deviceList1.Concat(deviceList2).Select(device => device.ClientIdentifier).ToHashSet();
 
         var uniqueConnections = new HashSet<string>();
 
         foreach (var device1 in deviceList1)
         {
             var device2 = deviceList2.FirstOrDefault(x => x.ClientIdentifier == device1.ClientIdentifier);
-            if (device2 is null || !device2.Connections.Any())
+            if (device2?.Connections is not { Count: > 0 } otherConnections)
                 continue;
 
-            var serverConnections = device1.Connections.Concat(device2.Connections).ToList();
-
-            device1.Connections.Clear();
-
-            serverConnections.ForEach(connection =>
-            {
-                if (uniqueConnections.Add(connection.Uri))
-                    device1.Connections.Add(connection);
-            });
+            device1.Connections = device1
+                .Connections.Concat(otherConnections)
+                .Where(connection => uniqueConnections.Add(connection.Uri))
+                .ToList();
         }
 
-        return Result.Ok((deviceList1, observed));
+        return Result.Ok(new PlexDevicesDiscovery(deviceList1, observed));
     }
+
+    private sealed record PlexDevicesDiscovery(
+        List<PlexDevice> Devices,
+        IReadOnlySet<string>? ObservedServerIdentifiers
+    );
 }

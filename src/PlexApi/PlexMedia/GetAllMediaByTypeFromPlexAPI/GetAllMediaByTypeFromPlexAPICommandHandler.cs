@@ -1,3 +1,6 @@
+using Reaparr.PlexSdkPilot.Client;
+using Reaparr.PlexSdkPilot.Model;
+
 namespace Reaparr.PlexApi;
 
 public class GetAllMediaByTypeFromPlexApiCommandValidator : Validator<GetAllMediaByTypeFromPlexApiCommand>
@@ -38,22 +41,34 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
 
         var clientResult = await _plexApiClientFactory.CreateClientAsync(
             plexLibrary.PlexServerId,
-            30,
-            3,
+            timeout: 30,
+            retryCount: 3,
             cancellationToken: ct
         );
         if (clientResult.IsCancelledOrFailed)
             return clientResult.ToResult().LogIfFailed();
-        var client = clientResult.Value;
+
+        using var client = clientResult.Value;
         var mediaList = new List<LibraryMediaItemDTO>();
-        var libraryKey = long.Parse(plexLibrary.Key);
+        var libraryKey = int.Parse(plexLibrary.Key);
+
         // Get the total size of the library
-        var totalSizeResult = await client.GetLibraryMediaTotalCountAsync(libraryKey, mediaType, ct);
+        var totalResponse = await client
+            .Content.ListContentAsync(
+                libraryKey,
+                xPlexContainerStart: 0,
+                xPlexContainerSize: 0,
+                type: (MediaType)mediaType.ToPlexMetadataTypeId(),
+                sort: "titleSort:asc",
+                cancellationToken: ct
+            )
+            .ToResponse();
+        if (totalResponse.IsCancelledOrFailed)
+            return totalResponse.ToResult().LogIfFailed();
 
-        if (totalSizeResult.IsCancelledOrFailed)
-            return totalSizeResult.ToResult().LogIfFailed();
+        if (totalResponse.Value.MediaContainer?.TotalSize is not (>= 0 and var totalSize))
+            return Result.Fail<List<LibraryMediaItemDTO>>("Plex returned no valid library media total").LogError();
 
-        var totalSize = totalSizeResult.Value;
         if (totalSize == 0)
         {
             _log.Here()
@@ -65,22 +80,51 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
         // Retrieve the media for this library
         var startTime = DateTime.UtcNow; // Start time for estimation
         var ratingKeys = new HashSet<int>();
+        var includeStreams =
+            mediaType
+            is PlexMediaType.Movie
+                or PlexMediaType.Episode
+                or PlexMediaType.MusicTrack
+                or PlexMediaType.OtherVideos;
+
         for (var index = 0; index < totalSize; )
         {
             var pageSize = Math.Min(batchSize, totalSize - index);
-            var mediaPageResult = await client.GetMetadataForLibraryAsync(libraryKey, mediaType, index, pageSize, ct);
-            if (mediaPageResult.IsCancelledOrFailed)
-                return mediaPageResult.ToResult().LogIfFailed();
+            var pageResponse = await client
+                .Content.ListContentAsync(
+                    libraryKey,
+                    xPlexPmsApiVersion: includeStreams ? "1.0" : default(Option<string>),
+                    xPlexContainerStart: index,
+                    xPlexContainerSize: pageSize,
+                    type: (MediaType)mediaType.ToPlexMetadataTypeId(),
+                    sort: "titleSort:asc",
+                    includeMeta: BoolInt.True,
+                    includeGuids: BoolInt.True,
+                    includeOptionalElements: includeStreams ? "Stream" : default(Option<string>),
+                    cancellationToken: ct
+                )
+                .ToResponse();
+            if (pageResponse.IsCancelledOrFailed)
+                return pageResponse.ToResult().LogIfFailed();
 
-            var mediaPage = mediaPageResult.Value;
-            if (mediaPage.Total.HasValue)
-                totalSize = mediaPage.Total.Value;
-            if (mediaPage.Items.Count != Math.Min(pageSize, totalSize - index))
+            var page = pageResponse.Value.MediaContainer;
+            if (page is null || page.TotalSize is < 0)
+                return Result.Fail<List<LibraryMediaItemDTO>>("Plex returned an invalid library media page").LogError();
+
+            if (page.Offset is { } offset && offset != index)
+                return Result
+                    .Fail<List<LibraryMediaItemDTO>>("Plex returned a library media page at an unexpected offset")
+                    .LogError();
+
+            var items = (page.Metadata ?? []).Select(static item => item.ToMediaItemDTO()).ToList();
+            if (page.TotalSize.HasValue)
+                totalSize = page.TotalSize.Value;
+            if (items.Count != Math.Min(pageSize, totalSize - index))
                 return Result
                     .Fail<List<LibraryMediaItemDTO>>("Plex returned an incomplete library media page")
                     .LogError();
 
-            foreach (var item in mediaPage.Items)
+            foreach (var item in items)
             {
                 if (!ratingKeys.Add(item.RatingKey))
                     return Result
