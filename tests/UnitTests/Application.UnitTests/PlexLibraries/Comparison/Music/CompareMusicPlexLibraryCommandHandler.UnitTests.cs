@@ -611,6 +611,18 @@ public class CompareMusicPlexLibraryCommandHandlerUnitTests : BaseCommandUnitTes
         // Arrange
         var (remote, owned) = await SetupPairAsync();
         var dbContext = IDbContext;
+        var initial = await TestHandlerExecuteAsync(new CompareMusicPlexLibraryCommand(owned.Id, remote.Id));
+        initial.IsSuccess.ShouldBeTrue();
+        initial.Errors.Count.ShouldBe(0);
+        var beforeArtists = await dbContext
+            .PlexMusicArtistComparisons.OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        var beforeAlbums = await dbContext.PlexMusicAlbumComparisons.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var beforeTracks = await dbContext.PlexMusicTrackComparisons.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var beforeScope = await dbContext.PlexComparisonScopes.SingleAsync(CancellationToken);
+        beforeArtists.Count.ShouldBe(1);
+        beforeAlbums.Count.ShouldBe(1);
+        beforeTracks.Count.ShouldBe(2);
         switch (invalid)
         {
             case "owned-role":
@@ -648,10 +660,30 @@ public class CompareMusicPlexLibraryCommandHandlerUnitTests : BaseCommandUnitTes
         // Assert
         result.IsFailed.ShouldBeTrue();
         result.Errors.Count.ShouldBe(1);
-        (await dbContext.PlexComparisonScopes.ToListAsync(CancellationToken)).ShouldBeEmpty();
-        (await dbContext.PlexMusicArtistComparisons.ToListAsync(CancellationToken)).ShouldBeEmpty();
-        (await dbContext.PlexMusicAlbumComparisons.ToListAsync(CancellationToken)).ShouldBeEmpty();
-        (await dbContext.PlexMusicTrackComparisons.ToListAsync(CancellationToken)).ShouldBeEmpty();
+        result.Errors.Single().ShouldBeOfType<Error>();
+        var afterArtists = await dbContext
+            .PlexMusicArtistComparisons.IgnoreQueryFilters()
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        afterArtists
+            .Select(x => (x.Id, x.RemotePlexMediaId, x.OwnedPlexMediaId, x.ComparedAt))
+            .ShouldBe(beforeArtists.Select(x => (x.Id, x.RemotePlexMediaId, x.OwnedPlexMediaId, x.ComparedAt)));
+        var afterAlbums = await dbContext
+            .PlexMusicAlbumComparisons.IgnoreQueryFilters()
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        afterAlbums
+            .Select(x => (x.Id, x.RemotePlexMediaId, x.OwnedPlexMediaId, x.ComparedAt))
+            .ShouldBe(beforeAlbums.Select(x => (x.Id, x.RemotePlexMediaId, x.OwnedPlexMediaId, x.ComparedAt)));
+        var afterTracks = await dbContext
+            .PlexMusicTrackComparisons.IgnoreQueryFilters()
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        afterTracks
+            .Select(x => (x.Id, x.RemotePlexMediaId, x.OwnedPlexMediaId, x.ComparedAt))
+            .ShouldBe(beforeTracks.Select(x => (x.Id, x.RemotePlexMediaId, x.OwnedPlexMediaId, x.ComparedAt)));
+        var afterScope = await dbContext.PlexComparisonScopes.IgnoreQueryFilters().SingleAsync(CancellationToken);
+        (afterScope.Id, afterScope.CompletedAt).ShouldBe((beforeScope.Id, beforeScope.CompletedAt));
     }
 
     [Test]

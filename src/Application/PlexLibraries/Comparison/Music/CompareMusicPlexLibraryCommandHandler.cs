@@ -45,9 +45,7 @@ public class CompareMusicPlexLibraryCommandHandler : ICommandHandler<CompareMusi
                     .AnyAsync(x => x.Id == command.OwnedPlexLibraryId, CancellationToken.None);
 
                 if (!remoteEligible || !ownedEligible)
-                    throw new InvalidOperationException(
-                        "Music comparison requires current enabled remote and owned Music libraries."
-                    );
+                    return false;
 
                 var comparedAt = DateTime.UtcNow;
                 await ctx
@@ -111,12 +109,16 @@ public class CompareMusicPlexLibraryCommandHandler : ICommandHandler<CompareMusi
                 else
                     scope.CompletedAt = comparedAt;
                 await ctx.SaveChangesAsync(ct);
+                return true;
             },
             cancellationToken
         );
 
-        if (result.IsFailed)
-            return result.LogIfFailed();
+        if (result.IsCancelledOrFailed)
+            return result.ToResult().LogIfFailed();
+
+        if (!result.Value)
+            return Result.Fail("Music comparison requires current enabled remote and owned Music libraries.");
 
         _log.Here()
             .Information(
@@ -124,7 +126,7 @@ public class CompareMusicPlexLibraryCommandHandler : ICommandHandler<CompareMusi
                 command.RemotePlexLibraryId,
                 command.OwnedPlexLibraryId
             );
-        return result;
+        return Result.Ok();
     }
 
     private static async Task WriteBatchAsync(
