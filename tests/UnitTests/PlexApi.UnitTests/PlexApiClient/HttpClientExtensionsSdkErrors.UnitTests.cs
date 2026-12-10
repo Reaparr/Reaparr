@@ -1,9 +1,5 @@
 using System.Net;
 using System.Text;
-using System.Text.Json;
-using LukeHagar.PlexAPI.SDK;
-using LukeHagar.PlexAPI.SDK.Models.Requests;
-using Reaparr.Application.Contracts;
 using Reaparr.PlexApi.Contracts;
 
 namespace Reaparr.PlexApi.UnitTests;
@@ -16,29 +12,19 @@ public class HttpClientExtensionsSdkErrorsUnitTests : BaseUnitTest
     [Arguments(PlexErrorCodes.InvalidVerificationCode)]
     public async Task ShouldPreserveUnauthorizedAndPlexErrorCode_WhenGeneratedAuthenticationFails(int code)
     {
+        // Arrange
         using var httpClientFixture = new PlexApiHttpClientFixture(Log);
-        using var httpClient = httpClientFixture.Create(new UnauthorizedHandler(code));
-        var transport = new PlexApiClient(
-            httpClient,
-            new PlexApiClientOptions { ConnectionUrl = "http://plex.test/api/v2" }
-        );
-        var sdk = new PlexAPI(client: transport, serverUrl: "http://plex.test/api/v2");
+        var factory = httpClientFixture.CreateFactory(new UnauthorizedHandler(code));
+        using var client = factory.CreateTvClient(clientId: "test-client");
 
         // Act
-        var exception = await Should.ThrowAsync<Exception>(() =>
-            sdk.Authentication.PostUsersSignInDataAsync(
-                new PostUsersSignInDataRequest
-                {
-                    ClientIdentifier = "test-client",
-                    RequestBody = new PostUsersSignInDataRequestBody
-                    {
-                        Login = "test-user",
-                        Password = "test-password",
-                    },
-                }
+        var result = await client
+            .PlexTvV2Authentication.PostUsersSignInDataAsync(
+                "test-user",
+                "test-password",
+                cancellationToken: CancellationToken
             )
-        );
-        var result = await Task.FromException<object>(exception).ToResponse(CancellationToken.None);
+            .ToResponse();
 
         // Assert
         result.IsFailed.ShouldBeTrue();
@@ -59,37 +45,18 @@ public class HttpClientExtensionsSdkErrorsUnitTests : BaseUnitTest
     {
         // Arrange
         var terminal = new HtmlResponseHandler(status);
-        var progress = new List<HttpRequestRetryProgress>();
         using var fixture = new PlexApiHttpClientFixture(Log);
-        var httpClient = fixture.Create(terminal);
-        var factory = new PlexApiClientFactory(
-            options => new PlexApiClient(httpClient, options!),
-            Moq.Mock.Of<Reaparr.Data.Contracts.IReaparrDbContextFactory>(),
-            Moq.Mock.Of<IHttpClientFactory>()
-        );
-        var client = factory.CreateTvClient(
-            options: new PlexApiClientOptions
-            {
-                ConnectionUrl = "https://plex.tv/api/v2",
-                RetryCount = 1,
-                RetryProgressAction = progress.Add,
-            }
-        );
+        var factory = fixture.CreateFactory(terminal);
+        using var client = factory.CreateTvClient(clientId: "html-regression");
 
         // Act
         var result = await client
-            .Authentication.PostUsersSignInDataAsync(
-                new PostUsersSignInDataRequest
-                {
-                    ClientIdentifier = "html-regression",
-                    RequestBody = new PostUsersSignInDataRequestBody
-                    {
-                        Login = "test-user",
-                        Password = "test-password",
-                    },
-                }
+            .PlexTvV2Authentication.PostUsersSignInDataAsync(
+                "test-user",
+                "test-password",
+                cancellationToken: CancellationToken
             )
-            .ToResponse(CancellationToken);
+            .ToResponse();
 
         // Assert
         result.IsFailed.ShouldBeTrue();
@@ -97,32 +64,18 @@ public class HttpClientExtensionsSdkErrorsUnitTests : BaseUnitTest
         if (status == HttpStatusCode.Unauthorized)
         {
             result.HasPlex401UnauthorizedError().ShouldBeTrue();
-            var error = result.Errors.OfType<PlexError>().Single();
-            error.Code.ShouldBe(401);
-            error.Status.ShouldBe(401);
-            error.Message.ShouldBe("HTML upstream error");
             result.HasError<ExceptionalError>(out _).ShouldBeFalse();
         }
         else
         {
             result.GetStatusCodeReason()!.Metadata[ResultExtensions.StatusCodeName].ShouldBe((int)status);
-            var sdkError = (LukeHagar.PlexAPI.SDK.Models.Errors.PlexAPIError)
-                result.Errors.OfType<ExceptionalError>().Single().Exception;
-            sdkError.RawResponse.ShouldBeSameAs(terminal.Response);
-            sdkError.RawResponse.StatusCode.ShouldBe(status);
-            sdkError.RawResponse.ReasonPhrase.ShouldBe("HTML upstream error");
-            using var body = JsonDocument.Parse(sdkError.Body);
-            body.RootElement.GetProperty("errors")
-                .EnumerateArray()
-                .Single()
-                .GetProperty("status")
-                .GetInt32()
-                .ShouldBe((int)status);
         }
+
+        var error = result.Errors.OfType<PlexError>().Single();
+        error.Code.ShouldBe((int)status);
+        error.Status.ShouldBe((int)status);
+        error.Message.ShouldBe("HTML upstream error");
         terminal.RequestCount.ShouldBe(1);
-        progress.Count.ShouldBe(1);
-        progress.Single().Completed.ShouldBeTrue();
-        progress.Single().StatusCode.ShouldBe((int)status);
     }
 
     [Test]
@@ -130,23 +83,19 @@ public class HttpClientExtensionsSdkErrorsUnitTests : BaseUnitTest
     {
         // Arrange
         using var fixture = new PlexApiHttpClientFixture(Log);
-        var transport = new PlexApiClient(
-            fixture.Create(new HtmlResponseHandler(HttpStatusCode.OK)),
-            new PlexApiClientOptions { ConnectionUrl = "http://plex.test", RetryCount = 0 }
-        );
-        var client = new PlexAPI(client: transport, serverUrl: "http://plex.test");
+        var factory = fixture.CreateFactory(new HtmlResponseHandler(HttpStatusCode.OK));
+        using var client = factory.CreateClient(new PlexApiClientOptions { ConnectionUrl = "http://plex.test" });
 
         // Act
-        var result = await client.General.GetIdentityAsync().ToResponse(CancellationToken);
+        var result = await client.General.GetIdentityAsync(CancellationToken).ToResponse();
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.OfType<ExceptionalError>().Count().ShouldBe(1);
+        result.HasStatusCode(502).ShouldBeTrue();
     }
 
     private sealed class HtmlResponseHandler(HttpStatusCode status) : HttpMessageHandler
     {
-        public HttpResponseMessage? Response { get; private set; }
         public int RequestCount { get; private set; }
 
         protected override Task<HttpResponseMessage> SendAsync(
@@ -155,13 +104,13 @@ public class HttpClientExtensionsSdkErrorsUnitTests : BaseUnitTest
         )
         {
             RequestCount++;
-            Response = new HttpResponseMessage(status)
+            var response = new HttpResponseMessage(status)
             {
                 RequestMessage = request,
                 ReasonPhrase = "HTML upstream error",
                 Content = new StringContent("<html>upstream error</html>", Encoding.UTF8, "text/html"),
             };
-            return Task.FromResult(Response);
+            return Task.FromResult(response);
         }
     }
 

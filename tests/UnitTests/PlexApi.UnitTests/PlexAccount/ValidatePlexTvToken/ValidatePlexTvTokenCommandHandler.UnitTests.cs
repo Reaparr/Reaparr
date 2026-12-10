@@ -2,8 +2,6 @@ using System.Net;
 using System.Text;
 using Moq.Protected;
 using Reaparr.Application;
-using Reaparr.Application.Contracts;
-using Reaparr.FluentResultExtensions;
 using Reaparr.PlexApi.Contracts;
 
 namespace Reaparr.PlexApi.UnitTests;
@@ -15,7 +13,6 @@ public class ValidatePlexTvTokenCommandHandlerUnitTests : BaseUnitTest
     {
         var http = new Mock<IHttpClientFactory>(MockBehavior.Strict);
         var factory = new PlexApiClientFactory(
-            _ => throw new InvalidOperationException("Legacy client is not used"),
             Moq.Mock.Of<Reaparr.Data.Contracts.IReaparrDbContextFactory>(),
             http.Object
         );
@@ -29,13 +26,23 @@ public class ValidatePlexTvTokenCommandHandlerUnitTests : BaseUnitTest
     }
 
     [Test]
-    [Arguments(HttpStatusCode.OK, "")]
-    [Arguments(HttpStatusCode.OK, "{")]
-    [Arguments(HttpStatusCode.Unauthorized, "{")]
-    public async Task ShouldPreserveFailureClassification_WhenBodyCannotBeRead(HttpStatusCode status, string body)
+    [Arguments(HttpStatusCode.OK, "", true)]
+    [Arguments(HttpStatusCode.OK, "{", false)]
+    [Arguments(HttpStatusCode.OK, "null", true)]
+    [Arguments(
+        HttpStatusCode.OK,
+        """{"uuid":"plex-account","username":"sample-user","title":"Sample account","friendlyName":"Sample account","email":"user@example.com","authToken":"returned-token","joinedAt":1577836800,"hasPassword":true,"twoFactorEnabled":true}""",
+        false
+    )]
+    [Arguments(HttpStatusCode.Unauthorized, "{", false)]
+    public async Task ShouldPreserveFailureClassification_WhenBodyCannotBeRead(
+        HttpStatusCode status,
+        string body,
+        bool expectBadGateway
+    )
     {
         using var fixture = new PlexApiHttpClientFixture(Log);
-        var factory = fixture.CreateAccountFactory(status, body);
+        var factory = fixture.CreateFactory(status, body);
 
         var result = await new ValidatePlexTvTokenCommandHandler(Log, factory).ExecuteAsync(
             new ValidatePlexTokenCommand("auth-token"),
@@ -49,7 +56,9 @@ public class ValidatePlexTvTokenCommandHandlerUnitTests : BaseUnitTest
             result.HasPlexErrorEnterVerificationCode().ShouldBeFalse();
         }
         else
-            result.HasStatusCode(502).ShouldBeTrue();
+        {
+            result.HasStatusCode(502).ShouldBe(expectBadGateway);
+        }
     }
 
     [Test]
@@ -72,10 +81,10 @@ public class ValidatePlexTvTokenCommandHandlerUnitTests : BaseUnitTest
                     request.Method.ShouldBe(HttpMethod.Get);
                     request.RequestUri.ShouldBe(new Uri("https://plex.tv/api/v2/user"));
                     request.Headers.GetValues("X-Plex-Token").Single().ShouldBe("auth-token");
-                    return new HttpResponseMessage(HttpStatusCode.Accepted)
+                    return new HttpResponseMessage(HttpStatusCode.OK)
                     {
                         Content = new StringContent(
-                            """{"id":42,"uuid":"plex-account","username":"sample-user","title":"Sample account","email":"user@example.com","authToken":"returned-token","twoFactorEnabled":true}""",
+                            """{"id":42,"uuid":"plex-account","username":"sample-user","title":"Sample account","friendlyName":"Sample account","email":"user@example.com","authToken":"returned-token","joinedAt":1577836800,"hasPassword":true,"twoFactorEnabled":true}""",
                             Encoding.UTF8,
                             "application/json"
                         ),
@@ -84,12 +93,12 @@ public class ValidatePlexTvTokenCommandHandlerUnitTests : BaseUnitTest
             )
             .Verifiable(Times.Once());
         using var fixture = new PlexApiHttpClientFixture(Log);
+        var httpClient = fixture.Create(transport.Object);
         Mock.Mock<IHttpClientFactory>()
             .Setup(x => x.CreateClient(HttpClientModule.DefaultClientName))
-            .Returns(() => fixture.Create(transport.Object))
+            .Returns(httpClient)
             .Verifiable(Times.Once());
         var factory = new PlexApiClientFactory(
-            _ => throw new InvalidOperationException("Legacy client is not used"),
             Moq.Mock.Of<Reaparr.Data.Contracts.IReaparrDbContextFactory>(),
             Mock.Mock<IHttpClientFactory>().Object
         );

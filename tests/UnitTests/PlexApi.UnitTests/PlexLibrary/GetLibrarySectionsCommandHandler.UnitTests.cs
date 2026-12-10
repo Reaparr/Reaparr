@@ -1,10 +1,8 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Security.Authentication;
-using LukeHagar.PlexAPI.SDK;
-using LukeHagar.PlexAPI.SDK.Models.Components;
-using LukeHagar.PlexAPI.SDK.Models.Errors;
-using LukeHagar.PlexAPI.SDK.Models.Requests;
+using Moq.Protected;
 using Reaparr.PlexApi.Contracts;
 
 namespace Reaparr.PlexApi.UnitTests;
@@ -31,29 +29,14 @@ public class GetLibrarySectionsCommandHandlerUnitTests : BaseUnitTest<GetLibrary
             config.PlexAccountCount = 1;
         });
         var serverId = await IDbContext.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
-        var sdk = new Mock<IPlexAPI>();
-        sdk.Setup(x => x.Library.GetSectionsAsync())
-            .ReturnsAsync(
-                new GetSectionsResponse
-                {
-                    StatusCode = 200,
-                    RawResponse = new HttpResponseMessage(HttpStatusCode.OK),
-                    Object = new GetSectionsResponseBody
-                    {
-                        MediaContainer = new GetSectionsMediaContainer
-                        {
-                            Directory = hasDirectory ? [] : null,
-                            Size = size,
-                            TotalSize = total,
-                        },
-                    },
-                }
-            );
-        Mock.Mock<IPlexApiClientFactory>()
-            .Setup(x =>
-                x.CreateClient(It.IsAny<string>(), It.IsAny<PlexApiClientOptions>(), It.IsAny<CancellationToken>())
-            )
-            .Returns(sdk.Object);
+        var container = new Dictionary<string, object?>();
+        if (hasDirectory)
+            container["Directory"] = Array.Empty<object>();
+        if (size.HasValue)
+            container["size"] = size.Value;
+        if (total.HasValue)
+            container["totalSize"] = total.Value;
+        using var fixture = SetSectionsResponse(new { MediaContainer = container });
 
         // Act
         var result = await Sut.ExecuteAsync(new GetLibrarySectionsCommand(serverId), CancellationToken);
@@ -80,13 +63,16 @@ public class GetLibrarySectionsCommandHandlerUnitTests : BaseUnitTest<GetLibrary
         var exception = refused
             ? new HttpRequestException("Connection refused", new SocketException((int)SocketError.ConnectionRefused))
             : new HttpRequestException("TLS handshake failed", new AuthenticationException());
-        var sdk = new Mock<IPlexAPI>();
-        sdk.Setup(x => x.Library.GetSectionsAsync()).ThrowsAsync(exception).Verifiable(Times.Once());
-        var factory = Mock.Mock<IPlexApiClientFactory>();
-        factory
-            .Setup(x => x.CreateClient(It.IsAny<string>(), It.IsAny<PlexApiClientOptions>(), CancellationToken))
-            .Returns(sdk.Object)
-            .Verifiable(Times.Once());
+        var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
+        transport
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>()
+            )
+            .ThrowsAsync(exception);
+        using var fixture = SetupTransport(transport.Object);
 
         // Act
         var result = await Sut.ExecuteAsync(new GetLibrarySectionsCommand(serverId), CancellationToken);
@@ -103,14 +89,12 @@ public class GetLibrarySectionsCommandHandlerUnitTests : BaseUnitTest<GetLibrary
         }
         else
             result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeSameAs(exception);
-        sdk.Verify();
-        factory.Verify();
     }
 
     [Test]
     [Arguments(HttpStatusCode.Unauthorized)]
     [Arguments(HttpStatusCode.InternalServerError)]
-    public async Task ShouldFailSectionFetchAndKeepOnlyUnexpectedSdkExceptions(HttpStatusCode status)
+    public async Task ShouldFailSectionFetchAndPreserveExpectedHttpStatus(HttpStatusCode status)
     {
         // Arrange
         await SetupDatabase(9302, config =>
@@ -119,15 +103,16 @@ public class GetLibrarySectionsCommandHandlerUnitTests : BaseUnitTest<GetLibrary
             config.PlexAccountCount = 1;
         });
         var serverId = await IDbContext.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
-        using var response = new HttpResponseMessage(status);
-        var exception = new SDKException("API error occurred", response, string.Empty);
-        var sdk = new Mock<IPlexAPI>();
-        sdk.Setup(x => x.Library.GetSectionsAsync()).ThrowsAsync(exception).Verifiable(Times.Once());
-        var factory = Mock.Mock<IPlexApiClientFactory>();
-        factory
-            .Setup(x => x.CreateClient(It.IsAny<string>(), It.IsAny<PlexApiClientOptions>(), CancellationToken))
-            .Returns(sdk.Object)
-            .Verifiable(Times.Once());
+        var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
+        transport
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>()
+            )
+            .ReturnsAsync(() => new HttpResponseMessage(status));
+        using var fixture = SetupTransport(transport.Object);
 
         // Act
         var result = await Sut.ExecuteAsync(new GetLibrarySectionsCommand(serverId), CancellationToken);
@@ -143,10 +128,7 @@ public class GetLibrarySectionsCommandHandlerUnitTests : BaseUnitTest<GetLibrary
         else
         {
             result.GetStatusCodeReason()!.Metadata[ResultExtensions.StatusCodeName].ShouldBe(500);
-            result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeSameAs(exception);
         }
-        sdk.Verify();
-        factory.Verify();
     }
 
     [Test]
@@ -161,99 +143,30 @@ public class GetLibrarySectionsCommandHandlerUnitTests : BaseUnitTest<GetLibrary
             config.PlexTvShowLibraryCount = 0;
         });
         var serverId = await IDbContext.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
-        var sections = new List<LibrarySection>
+        var sections = new[]
         {
-            new()
-            {
-                Key = "1",
-                Title = "Music",
-                Type = MediaTypeString.Artist,
-                Language = "en",
-                Uuid = "music",
-            },
-            new()
-            {
-                Key = "2",
-                Title = "Photos",
-                Type = MediaTypeString.Photo,
-                Language = "en",
-                Uuid = "photos",
-            },
-            new()
-            {
-                Key = "3",
-                Title = "Albums",
-                Type = MediaTypeString.PhotoAlbum,
-                Language = "en",
-                Uuid = "albums",
-            },
-            new()
-            {
-                Key = "4",
-                Title = "Movies",
-                Type = MediaTypeString.Movie,
-                Language = "en",
-                Uuid = "movies",
-            },
-            new()
-            {
-                Key = "5",
-                Title = "TV",
-                Type = MediaTypeString.TvShow,
-                Language = "en",
-                Uuid = "tv",
-            },
-            new()
-            {
-                Key = "6",
-                Title = "Videos",
-                Type = MediaTypeString.Movie,
-                Language = "en",
-                Uuid = "videos",
-                Agent = "com.plexapp.agents.none",
-                Scanner = "Plex Video Files Scanner",
-            },
-            new()
-            {
-                Key = "7",
-                Title = "Videos 2",
-                Type = MediaTypeString.Movie,
-                Language = "en",
-                Uuid = "videos2",
-                Agent = "tv.plex.agents.none",
-                Scanner = "Plex Video Files",
-            },
-            new()
-            {
-                Key = "8",
-                Title = "Movies 2",
-                Type = MediaTypeString.Movie,
-                Language = "en",
-                Uuid = "movies2",
-                Agent = "com.plexapp.agents.none",
-                Scanner = "Plex Movie Scanner",
-            },
+            Section("1", "artist"),
+            Section("2", "photo"),
+            Section("3", "photoalbum"),
+            Section("4", "movie"),
+            Section("5", "show"),
+            Section("6", "movie", "com.plexapp.agents.none", "Plex Video Files Scanner"),
+            Section("7", "movie", "tv.plex.agents.none", "Plex Video Files"),
+            Section("8", "movie", "com.plexapp.agents.none", "Plex Movie Scanner"),
         };
-        var sdk = new Mock<IPlexAPI>();
-        sdk.Setup(x => x.Library.GetSectionsAsync())
-            .ReturnsAsync(
-                new GetSectionsResponse
-                {
-                    StatusCode = 200,
-                    RawResponse = new HttpResponseMessage(HttpStatusCode.OK),
-                    Object = new GetSectionsResponseBody
-                    {
-                        MediaContainer = new GetSectionsMediaContainer { Directory = sections },
-                    },
-                }
-            )
-            .Verifiable(Times.Once());
-        Mock.Mock<IPlexApiClientFactory>()
-            .Setup(x =>
-                x.CreateClient(It.IsAny<string>(), It.IsAny<PlexApiClientOptions>(), It.IsAny<CancellationToken>())
-            )
-            .Returns<string, PlexApiClientOptions, CancellationToken>((_, _, _) => sdk.Object)
-            .Verifiable(Times.Once());
+        using var fixture = SetSectionsResponse(new { MediaContainer = new { Directory = sections } });
+
+        static object Section(string key, string type, string agent = "", string scanner = "") =>
+            new
+            {
+                key,
+                title = $"Library {key}",
+                type,
+                language = "en",
+                uuid = key,
+                agent,
+                scanner,
+            };
 
         // Act
         var result = await Sut.ExecuteAsync(new GetLibrarySectionsCommand(serverId), CancellationToken);
@@ -273,11 +186,40 @@ public class GetLibrarySectionsCommandHandlerUnitTests : BaseUnitTest<GetLibrary
                 ("7", PlexMediaType.OtherVideos, serverId),
                 ("8", PlexMediaType.Movie, serverId),
             ]);
-        MediaTypeString.Artist.ToPlexMediaType().ShouldBe(PlexMediaType.MusicArtist);
-        MediaTypeString.Movie.ToPlexMediaType().ShouldBe(PlexMediaType.Movie);
-        MediaTypeString.Photo.ToPlexMediaType().ShouldBe(PlexMediaType.PhotoImage);
-        MediaTypeString.PhotoAlbum.ToPlexMediaType().ShouldBe(PlexMediaType.PhotoAlbum);
-        sdk.Verify();
-        Mock.Mock<IPlexApiClientFactory>().Verify();
+    }
+
+    private PlexApiHttpClientFixture SetSectionsResponse(object body)
+    {
+        var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
+        transport
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>()
+            )
+            .ReturnsAsync(
+                (HttpRequestMessage request, CancellationToken _) =>
+                {
+                    request.Method.ShouldBe(HttpMethod.Get);
+                    request.RequestUri!.AbsolutePath.ShouldEndWith("/library/sections/all");
+                    request.Headers.GetValues("X-Plex-Token").Single().ShouldNotBeNullOrWhiteSpace();
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = JsonContent.Create(body, options: System.Text.Json.JsonSerializerOptions.Default),
+                    };
+                }
+            );
+        return SetupTransport(transport.Object);
+    }
+
+    private PlexApiHttpClientFixture SetupTransport(HttpMessageHandler transport)
+    {
+        var fixture = new PlexApiHttpClientFixture(Log);
+        var factory = fixture.CreateFactory(transport);
+        Mock.Mock<IPlexApiClientFactory>()
+            .Setup(x => x.CreateClient(It.IsAny<string>(), It.IsAny<PlexApiClientOptions>()))
+            .Returns((string token, PlexApiClientOptions options) => factory.CreateClient(token, options));
+        return fixture;
     }
 }

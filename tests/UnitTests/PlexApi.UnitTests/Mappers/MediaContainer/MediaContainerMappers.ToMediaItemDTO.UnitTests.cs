@@ -1,10 +1,4 @@
-using LukeHagar.PlexAPI.SDK.Models.Components;
-using Guids = LukeHagar.PlexAPI.SDK.Models.Components.Guids;
-using Media = LukeHagar.PlexAPI.SDK.Models.Components.Media;
-using Metadata = LukeHagar.PlexAPI.SDK.Models.Components.Metadata;
-using Part = LukeHagar.PlexAPI.SDK.Models.Components.Part;
-using Stream = LukeHagar.PlexAPI.SDK.Models.Components.Stream;
-using Tag = LukeHagar.PlexAPI.SDK.Models.Components.Tag;
+using Reaparr.PlexSdkPilot.Model;
 
 namespace Reaparr.PlexApi.UnitTests;
 
@@ -18,7 +12,7 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
         var addedAtUnixTime = now.ToUnixTimeSeconds();
         var updatedAtUnixTime = now.AddDays(1).ToUnixTimeSeconds();
 
-        var sourceData = new Metadata
+        var sourceData = new ListedMetadata
         {
             RatingKey = "123",
             Key = "/library/metadata/123",
@@ -48,7 +42,7 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
             // Collections of nested objects
             Media =
             [
-                new Media
+                new MetadataMedia
                 {
                     Id = 789,
                     Duration = 5400000,
@@ -64,11 +58,10 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
                     VideoFrameRate = "24p",
                     VideoProfile = "high",
                     AudioProfile = "lc",
-                    HasVoiceActivity = HasVoiceActivity.CreateBoolean(true),
-                    OptimizedForStreaming = OptimizedForStreaming.One,
+                    OptimizedForStreaming = MediaOptimizedForStreaming.NUMBER_1,
                     Part =
                     [
-                        new Part
+                        new MetadataPart
                         {
                             Id = 101,
                             Accessible = true,
@@ -83,7 +76,7 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
                             AudioProfile = "lc",
                             Stream =
                             [
-                                new Stream
+                                new MetadataStream(id: 0, streamType: (int)StreamType.Video)
                                 {
                                     Default = true,
                                     Codec = "h264",
@@ -99,10 +92,10 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
                     ],
                 },
             ],
-            Genre = [new Tag { TagValue = "Action" }, new Tag { TagValue = "Sci-Fi" }],
-            Country = [new Tag { TagValue = "USA" }],
-            Role = [new Tag { TagValue = "Actor Name" }],
-            Guids = [new Guids { Id = "imdb://tt1234567" }],
+            Genre = [new MetadataTag { Tag = "Action" }, new MetadataTag { Tag = "Sci-Fi" }],
+            Country = [new MetadataTag { Tag = "USA" }],
+            Role = [new MetadataTag { Tag = "Actor Name" }],
+            ExternalGuids = [new ExternalGuid("imdb://tt1234567")],
         };
 
         // Act
@@ -144,16 +137,16 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
 
         // Collections
         result.Genre.Count.ShouldBe(sourceData.Genre.Count);
-        result.Genre.First().Name.ShouldBe(sourceData.Genre.First().TagValue);
+        result.Genre.First().Name.ShouldBe(sourceData.Genre.First().Tag);
 
         result.Country.Count.ShouldBe(sourceData.Country.Count);
-        result.Country.First().Name.ShouldBe(sourceData.Country.First().TagValue);
+        result.Country.First().Name.ShouldBe(sourceData.Country.First().Tag);
 
         result.Role.Count.ShouldBe(sourceData.Role.Count);
-        result.Role.First().Name.ShouldBe(sourceData.Role.First().TagValue);
+        result.Role.First().Name.ShouldBe(sourceData.Role.First().Tag);
 
-        result.Guids.Count.ShouldBe(sourceData.Guids.Count);
-        result.Guids.First().Id.ShouldBe(sourceData.Guids.First().Id);
+        result.Guids.Count.ShouldBe(sourceData.ExternalGuids.Count);
+        result.Guids.First().Id.ShouldBe(sourceData.ExternalGuids.First().Id);
 
         // Media
         result.Media.Count.ShouldBe(1);
@@ -190,7 +183,7 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
     public void ShouldMapMissingMetadataDefaults_WhenApiResponseOmitsOptionalFields()
     {
         // Arrange
-        var sourceData = new Metadata
+        var sourceData = new ListedMetadata
         {
             RatingKey = "456",
             Key = "/library/metadata/456",
@@ -212,7 +205,7 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
     public void ShouldPreserveZeroIndexes_WhenApiResponseContainsZeroIndexes()
     {
         // Arrange
-        var sourceData = new Metadata
+        var sourceData = new ListedMetadata
         {
             RatingKey = "456",
             Key = "/library/metadata/456",
@@ -238,7 +231,7 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
         var addedAtUnixTime = now.ToUnixTimeSeconds();
         var updatedAtUnixTime = now.AddDays(1).ToUnixTimeSeconds();
 
-        var sourceData = new Metadata
+        var sourceData = new ListedMetadata
         {
             RatingKey = "456",
             Key = "/library/metadata/456",
@@ -264,10 +257,10 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
 
             // Collections of nested objects
             Media = [], // TV Shows typically don't have direct media, episodes do
-            Genre = [new Tag { TagValue = "Drama" }, new Tag { TagValue = "Mystery" }],
-            Country = [new Tag { TagValue = "United Kingdom" }],
-            Role = [new Tag { TagValue = "Lead Actor" }, new Tag { TagValue = "Supporting Actor" }],
-            Guids = [new Guids { Id = "imdb://tt7654321" }, new Guids { Id = "tmdb://12345" }],
+            Genre = [new MetadataTag { Tag = "Drama" }, new MetadataTag { Tag = "Mystery" }],
+            Country = [new MetadataTag { Tag = "United Kingdom" }],
+            Role = [new MetadataTag { Tag = "Lead Actor" }, new MetadataTag { Tag = "Supporting Actor" }],
+            ExternalGuids = [new ExternalGuid("imdb://tt7654321"), new ExternalGuid("tmdb://12345")],
         };
 
         // Act
@@ -305,19 +298,19 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
 
         // Collections
         result.Genre.Count.ShouldBe(sourceData.Genre.Count);
-        result.Genre.First().Name.ShouldBe(sourceData.Genre.First().TagValue);
-        result.Genre.Last().Name.ShouldBe(sourceData.Genre.Last().TagValue);
+        result.Genre.First().Name.ShouldBe(sourceData.Genre.First().Tag);
+        result.Genre.Last().Name.ShouldBe(sourceData.Genre.Last().Tag);
 
         result.Country.Count.ShouldBe(sourceData.Country.Count);
-        result.Country.First().Name.ShouldBe(sourceData.Country.First().TagValue);
+        result.Country.First().Name.ShouldBe(sourceData.Country.First().Tag);
 
         result.Role.Count.ShouldBe(sourceData.Role.Count);
-        result.Role.First().Name.ShouldBe(sourceData.Role.First().TagValue);
-        result.Role.Last().Name.ShouldBe(sourceData.Role.Last().TagValue);
+        result.Role.First().Name.ShouldBe(sourceData.Role.First().Tag);
+        result.Role.Last().Name.ShouldBe(sourceData.Role.Last().Tag);
 
-        result.Guids.Count.ShouldBe(sourceData.Guids.Count);
-        result.Guids.First().Id.ShouldBe(sourceData.Guids.First().Id);
-        result.Guids.Last().Id.ShouldBe(sourceData.Guids.Last().Id);
+        result.Guids.Count.ShouldBe(sourceData.ExternalGuids.Count);
+        result.Guids.First().Id.ShouldBe(sourceData.ExternalGuids.First().Id);
+        result.Guids.Last().Id.ShouldBe(sourceData.ExternalGuids.Last().Id);
 
         // Media list should be empty for TV show at show level
         result.Media.Count.ShouldBe(0);
@@ -327,13 +320,13 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
     public void ShouldInferFullHdQuality_WhenMetadataIsNonPhotoClip()
     {
         // Arrange
-        var sourceData = new Metadata
+        var sourceData = new ListedMetadata
         {
             RatingKey = "789",
             Type = "clip",
             Subtype = "video",
             Title = "Other video",
-            Media = [new Media { Id = 1, VideoResolution = "1080" }],
+            Media = [new MetadataMedia { Id = 1, VideoResolution = "1080" }],
         };
 
         // Act
@@ -347,13 +340,13 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
     public void ShouldKeepQualityUnknown_WhenMetadataIsPhotoClip()
     {
         // Arrange
-        var sourceData = new Metadata
+        var sourceData = new ListedMetadata
         {
             RatingKey = "790",
             Type = "clip",
             Subtype = "photo",
             Title = "Photo clip",
-            Media = [new Media { Id = 2, VideoResolution = "1080" }],
+            Media = [new MetadataMedia { Id = 2, VideoResolution = "1080" }],
         };
 
         // Act
@@ -367,7 +360,7 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
     public void ShouldPreserveEnrichedAudioAndSubtitleStreams_WhenTrackResponseContainsOptionalStreams()
     {
         // Arrange
-        var source = new Metadata
+        var source = new ListedMetadata
         {
             RatingKey = "78658",
             Key = "/library/metadata/78658",
@@ -375,7 +368,7 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
             Title = "Strangers By Nature",
             Media =
             [
-                new Media
+                new MetadataMedia
                 {
                     Id = 9001,
                     AudioCodec = "flac",
@@ -383,7 +376,7 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
                     AudioChannels = 2,
                     Part =
                     [
-                        new Part
+                        new MetadataPart
                         {
                             Id = 9101,
                             Key = "/library/parts/9101/file.flac",
@@ -391,10 +384,8 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
                             Container = "flac",
                             Stream =
                             [
-                                new Stream
+                                new MetadataStream(id: 1, streamType: (int)StreamType.Audio)
                                 {
-                                    Id = 1,
-                                    StreamType = LukeHagar.PlexAPI.SDK.Models.Components.StreamType.Audio,
                                     Selected = true,
                                     Default = true,
                                     Codec = "flac",
@@ -404,10 +395,8 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
                                     Channels = 2,
                                     AudioChannelLayout = "stereo",
                                 },
-                                new Stream
+                                new MetadataStream(id: 2, streamType: (int)StreamType.Subtitle)
                                 {
-                                    Id = 2,
-                                    StreamType = LukeHagar.PlexAPI.SDK.Models.Components.StreamType.Subtitle,
                                     Codec = "lrc",
                                     Title = "Lyrics",
                                 },
@@ -423,7 +412,7 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
 
         // Assert
         var streams = result.Media.ShouldHaveSingleItem().Parts.ShouldHaveSingleItem().Stream;
-        streams.Select(x => x.StreamType).ShouldBe([Domain.StreamType.Audio, Domain.StreamType.Subtitle]);
+        streams.Select(x => x.StreamType).ShouldBe([StreamType.Audio, StreamType.Subtitle]);
         var audio = streams[0];
         (
             audio.Codec,
@@ -441,7 +430,7 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
     public void ShouldMapNumericFourToLyrics_WhilePreservingRawLocatorAndFormat()
     {
         // Arrange
-        var source = new Metadata
+        var source = new ListedMetadata
         {
             RatingKey = "78659",
             Key = "/library/metadata/78659",
@@ -449,23 +438,21 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
             Title = "Lyrics track",
             Media =
             [
-                new Media
+                new MetadataMedia
                 {
                     Id = 9002,
                     Part =
                     [
-                        new Part
+                        new MetadataPart
                         {
                             Id = 9102,
                             Key = "/library/parts/9102/file.flac",
                             Stream =
                             [
-                                new Stream
+                                new MetadataStream(id: 4, streamType: 4)
                                 {
-                                    Id = 4,
-                                    Key = null!,
+                                    Key = null,
                                     Format = "  LRC ",
-                                    StreamType = (LukeHagar.PlexAPI.SDK.Models.Components.StreamType)4,
                                     Codec = "lrc",
                                     LanguageCode = null,
                                     LanguageTag = "ENG",
@@ -482,7 +469,7 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
 
         // Assert
         var stream = result.Media.ShouldHaveSingleItem().Parts.ShouldHaveSingleItem().Stream.ShouldHaveSingleItem();
-        stream.StreamType.ShouldBe(Domain.StreamType.Lyrics);
+        stream.StreamType.ShouldBe(StreamType.Lyrics);
         stream.Key.ShouldBeNull();
         stream.Format.ShouldBe("  LRC ");
         stream.LanguageCode.ShouldBe(string.Empty);
@@ -493,7 +480,7 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
     public void ShouldRetainStreamsForContainersAndPhotoClips_WhileKeepingMediaMetadata()
     {
         // Arrange
-        var container = new Metadata
+        var container = new ListedMetadata
         {
             RatingKey = "78660",
             Key = "/library/metadata/78660",
@@ -501,7 +488,7 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
             Title = "Container",
             Media = [CreateMediaWithStream(9003, 9103)],
         };
-        var photoClip = new Metadata
+        var photoClip = new ListedMetadata
         {
             RatingKey = "78661",
             Key = "/library/metadata/78661",
@@ -524,29 +511,27 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
             .Media.ShouldHaveSingleItem()
             .Parts.ShouldHaveSingleItem()
             .Stream.ShouldHaveSingleItem();
-        containerStream.StreamType.ShouldBe(Domain.StreamType.Subtitle);
-        photoStream.StreamType.ShouldBe(Domain.StreamType.Subtitle);
+        containerStream.StreamType.ShouldBe(StreamType.Subtitle);
+        photoStream.StreamType.ShouldBe(StreamType.Subtitle);
         containerResult.Media.ShouldHaveSingleItem().Id.ShouldBe(9003);
         photoResult.Media.ShouldHaveSingleItem().Id.ShouldBe(9004);
     }
 
-    private static Media CreateMediaWithStream(int mediaId, int partId) =>
+    private static MetadataMedia CreateMediaWithStream(int mediaId, int partId) =>
         new()
         {
             Id = mediaId,
             Part =
             [
-                new Part
+                new MetadataPart
                 {
                     Id = partId,
                     Key = $"/library/parts/{partId}",
                     Stream =
                     [
-                        new Stream
+                        new MetadataStream(id: 1, streamType: (int)StreamType.Subtitle)
                         {
-                            Id = 1,
                             Key = "/library/streams/1",
-                            StreamType = LukeHagar.PlexAPI.SDK.Models.Components.StreamType.Subtitle,
                             Codec = "srt",
                         },
                     ],
