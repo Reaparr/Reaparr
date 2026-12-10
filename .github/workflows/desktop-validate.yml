@@ -254,9 +254,7 @@ jobs:
                     VERSION: ${{ inputs.version }}
                 run: |
                     archive="Releases/Reaparr-$VERSION-$VELOPACK_CHANNEL-full.nupkg"
-                    unzip -v
-                    unzip -Z -1 "$archive"
-                    unzip -p "$archive" '*/wwwroot/index.html' > "$RUNNER_TEMP/desktop-index.html"
+                    unzip -p "$archive" 'lib/app/wwwroot/index.html' > "$RUNNER_TEMP/desktop-index.html"
                     grep -Eq '"?platform"?[[:space:]]*:[[:space:]]*"desktop"' "$RUNNER_TEMP/desktop-index.html"
 
             -   name: Upload packed installer artifact
