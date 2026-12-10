@@ -310,11 +310,6 @@
           "Grpc.Core.Api": "2.70.0"
         }
       },
-      "HttpClientToCurl": {
-        "type": "Transitive",
-        "resolved": "2.2.0",
-        "contentHash": "BJgUB/maikLkz5rZTCRBm58do3G9X7LrKwZI69EOhCY4D2BUZsBvJK3mMkVENQiOFYNzkvsHU/Auygu8lxoq0A=="
-      },
       "JetBrains.Annotations": {
         "type": "Transitive",
         "resolved": "2026.2.0",
@@ -513,76 +508,6 @@
           "Microsoft.IdentityModel.Logging": "8.19.2"
         }
       },
-      "Microsoft.IO.RecyclableMemoryStream": {
-        "type": "Transitive",
-        "resolved": "3.0.1",
-        "contentHash": "s/s20YTVY9r9TPfTrN5g8zPF1YhwxyqO6PxUkrYTGI2B+OGPe9AdajWZrLhFqXIvqIW23fnUE4+ztrUWNU1+9g=="
-      },
-      "Microsoft.Kiota.Abstractions": {
-        "type": "Transitive",
-        "resolved": "2.2.0",
-        "contentHash": "+vjSqwrskOyNlCbgdLKf4YZGObP4I7e3lVNN1hXnl+B0T2jEThi4tqIJWUaiN4QBywwTwH7L8HBrX/Mw5YQfPg==",
-        "dependencies": {
-          "Std.UriTemplate": "2.0.13"
-        }
-      },
-      "Microsoft.Kiota.Bundle": {
-        "type": "Transitive",
-        "resolved": "2.2.0",
-        "contentHash": "9VCDmWlhHHWxqZL59OYRop4ZF/ZUfTu0rPQEZWxV982wtZoxRrBEQ0II0fSe86grWqvjsyv+3d9RS8kIZk+Dcw==",
-        "dependencies": {
-          "Microsoft.Kiota.Abstractions": "2.2.0",
-          "Microsoft.Kiota.Http.HttpClientLibrary": "2.2.0",
-          "Microsoft.Kiota.Serialization.Form": "2.2.0",
-          "Microsoft.Kiota.Serialization.Json": "2.2.0",
-          "Microsoft.Kiota.Serialization.Multipart": "2.2.0",
-          "Microsoft.Kiota.Serialization.Text": "2.2.0"
-        }
-      },
-      "Microsoft.Kiota.Http.HttpClientLibrary": {
-        "type": "Transitive",
-        "resolved": "2.2.0",
-        "contentHash": "/WvzIPiD6rfpQpjmzMqhyeiYQNmQiruUV+xmF7ituG/3EKtVpFNEqysbotnI8wZrnm5qOuUmQ5fyuk0OD2JSXg==",
-        "dependencies": {
-          "Microsoft.Kiota.Abstractions": "2.2.0"
-        }
-      },
-      "Microsoft.Kiota.Serialization.Form": {
-        "type": "Transitive",
-        "resolved": "2.2.0",
-        "contentHash": "ONzPnnDEifa3crVyjyvQjnE8y3tvMQ57PSKvWIg7npncfYNFgc5W6a+iwU+jLYpqzu/OCQHKbFq44LpwvxK3IA==",
-        "dependencies": {
-          "Microsoft.IO.RecyclableMemoryStream": "3.0.1",
-          "Microsoft.Kiota.Abstractions": "2.2.0"
-        }
-      },
-      "Microsoft.Kiota.Serialization.Json": {
-        "type": "Transitive",
-        "resolved": "2.2.0",
-        "contentHash": "KZ081LY3Wm4SxNRO6YhXDIpNo944iIMfAAGsViEASQrEPLq7LXS0F2Adw85RUPbF5Hv2yEplwchJYnf2xXC7VA==",
-        "dependencies": {
-          "Microsoft.IO.RecyclableMemoryStream": "3.0.1",
-          "Microsoft.Kiota.Abstractions": "2.2.0"
-        }
-      },
-      "Microsoft.Kiota.Serialization.Multipart": {
-        "type": "Transitive",
-        "resolved": "2.2.0",
-        "contentHash": "YaJhIrf1GQVPh4wE4AHJM+UL+DOAA7ACD63uDWyT7ub8pChAXMofZfZBONR5pZ564E6ydCONW0Q8P+i0A2g9HQ==",
-        "dependencies": {
-          "Microsoft.IO.RecyclableMemoryStream": "3.0.1",
-          "Microsoft.Kiota.Abstractions": "2.2.0"
-        }
-      },
-      "Microsoft.Kiota.Serialization.Text": {
-        "type": "Transitive",
-        "resolved": "2.2.0",
-        "contentHash": "6Db4hFJv/Qe7ujDw8Dfk+blzd8D6gtrU2Wq9i+tAz1VUFKrFLUETXu6FgRm0I3CvIu+jAWIfR1x1iVS24bsYbw==",
-        "dependencies": {
-          "Microsoft.IO.RecyclableMemoryStream": "3.0.1",
-          "Microsoft.Kiota.Abstractions": "2.2.0"
-        }
-      },
       "Microsoft.NET.ILLink.Tasks": {
         "type": "Transitive",
         "resolved": "10.0.10",
@@ -628,11 +553,8 @@
       },
       "OpenPlexApi": {
         "type": "Transitive",
-        "resolved": "0.2.1-preview",
-        "contentHash": "RlXrxB/D64nfxUKGOOoIA9+r5l7+Rt+/waef6YeVpYhZuJZn7oWKNVcn7L9OReybFx5iJ+uGBC0FMddMXLmyFw==",
-        "dependencies": {
-          "Microsoft.Kiota.Bundle": "2.2.0"
-        }
+        "resolved": "0.3.0-preview",
+        "contentHash": "atRrPrTOXpqI/K5OxjjoWC4X0FTOkR+0HPgdwfZF72xDtUWRJd4p24JgUs9g/3vfmo2J0Dz07tI2fVA8hoBZZw=="
       },
       "OpenTelemetry": {
         "type": "Transitive",
@@ -860,11 +782,6 @@
         "dependencies": {
           "SQLitePCLRaw.core": "3.0.5"
         }
-      },
-      "Std.UriTemplate": {
-        "type": "Transitive",
-        "resolved": "2.0.13",
-        "contentHash": "nEqle0VabSdmxlxQzyAYwqAs4hwGVdIu2G6xk1fA77QcqsTBlXV/2K8IwH+nPfx0ePmv8yQre05ObUdT/kGhIA=="
       },
       "System.IdentityModel.Tokens.Jwt": {
         "type": "Transitive",
@@ -1096,8 +1013,7 @@
         "dependencies": {
           "Autofac": "[9.3.4, )",
           "FastEndpoints": "[9.0.0, )",
-          "HttpClientToCurl": "[2.2.0, )",
-          "OpenPlexApi": "[0.2.1-preview, )",
+          "OpenPlexApi": "[0.3.0-preview, )",
           "Polly.Core": "[8.9.1, )",
           "Reaparr.Application.Contracts": "[1.0.0, )",
           "Reaparr.Data.Contracts": "[1.0.0, )",
