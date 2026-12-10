@@ -249,13 +249,28 @@ jobs:
 
             -   name: Verify the packaged Windows frontend can report desktop readiness
                 if: runner.os == 'Windows'
-                shell: bash
+                shell: pwsh
                 env:
                     VERSION: ${{ inputs.version }}
                 run: |
-                    archive="Releases/Reaparr-$VERSION-$VELOPACK_CHANNEL-full.nupkg"
-                    unzip -p "$archive" 'lib/app/wwwroot/index.html' > "$RUNNER_TEMP/desktop-index.html"
-                    grep -Eq '"?platform"?[[:space:]]*:[[:space:]]*"desktop"' "$RUNNER_TEMP/desktop-index.html"
+                    $archive = [System.IO.Compression.ZipFile]::OpenRead("Releases/Reaparr-$env:VERSION-$env:VELOPACK_CHANNEL-full.nupkg")
+                    try {
+                        $entry = $archive.GetEntry('lib/app/wwwroot/index.html')
+                        if ($null -eq $entry) {
+                            throw 'Packaged Windows frontend index.html is missing.'
+                        }
+                        $reader = [System.IO.StreamReader]::new($entry.Open())
+                        try {
+                            $html = $reader.ReadToEnd()
+                        } finally {
+                            $reader.Dispose()
+                        }
+                        if ($html -cnotmatch '"?platform"?\s*:\s*"desktop"') {
+                            throw 'Packaged Windows frontend is not configured for desktop.'
+                        }
+                    } finally {
+                        $archive.Dispose()
+                    }
 
             -   name: Upload packed installer artifact
                 if: inputs.upload_artifacts || inputs.push
