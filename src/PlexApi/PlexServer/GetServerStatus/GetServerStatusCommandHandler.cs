@@ -18,25 +18,20 @@ public class GetServerStatusCommandHandler : ICommandHandler<GetServerStatusComm
         if (connection is null)
             return ResultExtensions.EntityNotFound(nameof(PlexServerConnection), command.PlexServerConnectionId);
 
-        var client = _plexApiClientFactory.CreateClient(
-            string.Empty, // No need for auth token here
+        using var client = _plexApiClientFactory.CreateClient(
             new PlexApiClientOptions
             {
                 ConnectionUrl = connection.Url,
-                RetryProgressAction = command.ProgressAction,
                 Timeout = command.Timeout,
-                RetryCount = 0,
-            },
-            cancellationToken: ct
+                RetryProgressAction = command.ProgressAction,
+            }
         );
-        var responseResult = await client.General.GetIdentityAsync().ToResponse(ct);
+        var responseResult = await client.General.GetIdentityAsync(ct).ToResponse();
 
         if (responseResult.IsCancelled)
             return responseResult.ToResult();
 
-        var statusCode = responseResult.IsSuccess
-            ? responseResult.Value.StatusCode
-            : responseResult.GetStatusCodeReason()?.GetStatusCode();
+        var statusCode = responseResult.GetStatusCode();
         var statusMessage = statusCode switch
         {
             200 => "The Plex server is online!",
@@ -47,7 +42,7 @@ public class GetServerStatusCommandHandler : ICommandHandler<GetServerStatusComm
         return Result.Ok(
             new PlexServerStatus
             {
-                StatusCode = statusCode ?? -1,
+                StatusCode = statusCode,
                 StatusMessage = statusMessage,
                 LastChecked = DateTime.UtcNow,
                 IsSuccessful = responseResult.IsSuccess,

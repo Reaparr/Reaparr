@@ -27,31 +27,23 @@ public class ValidatePlexTvTokenCommandHandler
     )
     {
         var clientId = Guid.NewGuid().ToString();
-        var client = _plexApiClientFactory.CreatePlexTvClient();
-        var response = await OpenPlexApiExtensions.ToResponse(client
-                .User.GetAsync(
-                    options =>
-                    {
-                        options.Headers.Add("X-Plex-Client-Identifier", clientId);
-                        options.Headers.Add("X-Plex-Token", command.AuthenticationToken);
-                    },
-                    ct
-                ), ct);
+        using var client = _plexApiClientFactory.CreateTvClient(command.AuthenticationToken, clientId);
+        var response = await client.PlexTvV2Authentication.GetTokenDetailsAsync(cancellationToken: ct).ToResponse();
         if (response.IsCancelledOrFailed)
             return response.ToResult<ValidatePlexTokenCommandResult>();
 
         var result = response.Map(account => new ValidatePlexTokenCommandResult
         {
             ClientId = clientId,
-            Username = account.Username!,
-            PlexId = account.Id!.Value,
-            Uuid = account.Uuid!,
+            Username = account.Username,
+            PlexId = account.Id,
+            Uuid = account.Uuid,
             IsValidated = true,
             ValidatedAt = DateTime.UtcNow,
-            Title = account.Title!,
-            Email = account.Email!,
-            AuthenticationToken = account.AuthToken!,
-            Is2Fa = account.TwoFactorEnabled.GetValueOrDefault(),
+            Title = account.Title,
+            Email = account.Email,
+            AuthenticationToken = account.AuthToken,
+            Is2Fa = account.TwoFactorEnabled,
         });
         _log.Here()
             .Information(

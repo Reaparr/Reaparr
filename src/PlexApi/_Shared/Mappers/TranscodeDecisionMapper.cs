@@ -42,6 +42,8 @@ public static class TranscodeDecisionMapper
             TranscodeSessionId = source.TranscodeSessionId,
         };
 
+    internal static string DashClientProfileExtra { get; } = ClientProfileExtra(Protocol.Dash);
+
     private static string ClientProfileExtra(Protocol protocol) =>
         "add-direct-play-profile(type=videoProfile&videoCodec=*&audioCodec=*&container=*)"
         + "+append-transcode-target-codec(type=videoProfile&context=streaming"
