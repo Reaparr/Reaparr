@@ -257,6 +257,20 @@ Deferred proposals, requests for details, and unanswered questions do not belong
 - **Affected code:** `tools/Build/Workflows/DesktopPublishWorkflow.cs`; desktop publish regression tests.
 - **Reason:** Not provided.
 
+## I168 — 2026-12-06 — Reject desktop frontend input without a root entry page
+
+- **Problem:** An existing prebuilt frontend directory with only a nested `index.html` passes the directory check. Desktop publish clears the previous `wwwroot` and reports success without a usable root page.
+- **Proposed fix:** Require `index.html` at the input root before replacing published assets, leaving valid inputs, dry runs, and absent-directory handling unchanged.
+- **Affected code:** `tools/Build/Workflows/DesktopPublishWorkflow.cs`; `tests/UnitTests/Build.UnitTests/Workflows/DesktopPublishWorkflow.UnitTests.cs`.
+- **Reason:** Not provided.
+
+## I169 — 2026-12-06 — Reconcile installed frontend dependencies before local desktop generation
+
+- **Problem:** After a lockfile update, desktop publish skips installation when `node_modules` already exists, so a regenerated UI can still bundle the previously installed SDK.
+- **Proposed fix:** Run the existing frozen Bun install before local frontend generation even for a warm dependency tree. Leave explicit prebuilt inputs and CI packaging unchanged.
+- **Affected code:** `tools/Build/Workflows/DesktopPublishWorkflow.cs`, especially `PrepareFrontendAsync` and `ShouldInstallFrontendDependencies`; desktop publish regression tests.
+- **Reason:** Not provided.
+
 ## Record format
 
 For each denial, record:
