@@ -25,11 +25,11 @@ public class GetLibrarySectionsCommandHandler : ICommandHandler<GetLibrarySectio
         var plexAccountId = command.PlexAccountId;
 
         var tokenResult = await _dbContext.GetPlexServerTokenAsync(plexServerId, plexAccountId, ct);
-        if (tokenResult.IsFailed)
+        if (tokenResult.IsCancelledOrFailed)
             return tokenResult.ToResult();
 
         var plexServerConnectionResult = await _dbContext.ChoosePlexServerConnection(plexServerId, ct);
-        if (plexServerConnectionResult.IsFailed)
+        if (plexServerConnectionResult.IsCancelledOrFailed)
             return plexServerConnectionResult.ToResult();
 
         var connection = plexServerConnectionResult.Value;
@@ -37,16 +37,15 @@ public class GetLibrarySectionsCommandHandler : ICommandHandler<GetLibrarySectio
         if (plexServer is null)
             return ResultExtensions.EntityNotFound(nameof(PlexServer), plexServerId);
 
-        var client = _plexApiClientFactory.CreateClient(
+        using var client = _plexApiClientFactory.CreateClient(
             tokenResult.Value.AuthToken,
-            new PlexApiClientOptions { ConnectionUrl = connection.Url },
-            cancellationToken: ct
+            new PlexApiClientOptions { ConnectionUrl = connection.Url }
         );
-        var response = await client.Library.GetSectionsAsync().ToResponse(ct);
-        if (response.IsFailed)
+        var response = await client.Library.GetSectionsAsync(ct).ToResponse();
+        if (response.IsCancelledOrFailed)
             return response.ToResult();
 
-        var container = response.Value.Object?.MediaContainer;
+        var container = response.Value.MediaContainer;
         if (container?.Directory is not { } directories)
         {
             _log.Here()

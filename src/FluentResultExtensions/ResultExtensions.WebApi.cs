@@ -28,6 +28,16 @@ public static partial class ResultExtensions
 
         return false;
     }
+
+    public static int GetStatusCode(this ResultBase result, int statusCode = 0)
+    {
+        foreach (var reason in result.Reasons)
+        foreach (var (key, metaData) in reason.Metadata)
+            if (key == StatusCodeName && (statusCode == 0 || (int)metaData == statusCode))
+                return (int)metaData;
+
+        return -1;
+    }
     #endregion
 
     #region GetStatusCodeError

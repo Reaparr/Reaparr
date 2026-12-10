@@ -1,22 +1,14 @@
-using LukeHagar.PlexAPI.SDK.Models.Requests;
-
 namespace Reaparr.PlexApi;
 
 public class GetDetailMetadataByRatingKeysCommandHandler
     : ICommandHandler<GetDetailMetadataByRatingKeysCommand, Result<List<LibraryMediaItemDTO>>>
 {
     private readonly ILogger _log;
-    private readonly IReaparrDbContext _dbContext;
     private readonly IPlexApiClientFactory _plexApiClientFactory;
 
-    public GetDetailMetadataByRatingKeysCommandHandler(
-        ILogger log,
-        IReaparrDbContext dbContext,
-        IPlexApiClientFactory plexApiClientFactory
-    )
+    public GetDetailMetadataByRatingKeysCommandHandler(ILogger log, IPlexApiClientFactory plexApiClientFactory)
     {
         _log = log.ForContext<GetDetailMetadataByRatingKeysCommandHandler>();
-        _dbContext = dbContext;
         _plexApiClientFactory = plexApiClientFactory;
     }
 
@@ -28,30 +20,31 @@ public class GetDetailMetadataByRatingKeysCommandHandler
         if (command.RatingKeys.Length == 0)
             return ResultExtensions.IsEmpty(nameof(command.RatingKeys)).LogError();
 
-        // Get server token
-        var tokenResult = await _dbContext.GetPlexServerTokenAsync(command.PlexServerId, ct);
-        if (tokenResult.IsFailed)
-            return tokenResult.ToResult();
-
-        // Get server connection
-        var connectionResult = await _dbContext.ChoosePlexServerConnection(command.PlexServerId, ct);
-        if (connectionResult.IsFailed)
-            return connectionResult.ToResult();
-
-        var client = _plexApiClientFactory.CreateClient(
-            tokenResult.Value.AuthToken,
-            new PlexApiClientOptions
-            {
-                ConnectionUrl = connectionResult.Value.Url,
-                Timeout = 30,
-                RetryCount = 3,
-            },
-            ct
+        var clientResult = await _plexApiClientFactory.CreateClientAsync(
+            command.PlexServerId,
+            timeout: 30,
+            cancellationToken: ct
         );
-        // Fetch detailed metadata
+        if (clientResult.IsCancelledOrFailed)
+            return clientResult.ToResult();
+
+        using var client = clientResult.Value;
         var response = await client
-            .Content.GetMetadataItemAsync(new GetMetadataItemRequest { Ids = command.RatingKeys.ToList() })
-            .ToResponse(ct);
+            .Content.GetMetadataItemAsync(
+                string.Join(",", command.RatingKeys),
+                includeMarkers: true,
+                includeGuids: true,
+                includeChapters: true,
+                includeExternalMedia: true,
+                includeExtras: true,
+                includeRelated: true,
+                includeOnDeck: true,
+                includePopularLeaves: true,
+                includeReviews: true,
+                includeStations: true,
+                cancellationToken: ct
+            )
+            .ToResponse();
 
         if (response.IsCancelledOrFailed)
         {
@@ -61,15 +54,10 @@ public class GetDetailMetadataByRatingKeysCommandHandler
                     string.Join(",", command.RatingKeys),
                     response.Errors
                 );
-            return response.ToResult().LogError();
+            return response.ToResult();
         }
 
-        var metaDataListResult = Result.Try(() =>
-            response.Value.MediaContainerWithMetadata?.MediaContainer?.Metadata ?? []
-        );
-        if (metaDataListResult.IsFailed)
-            return metaDataListResult.LogError();
-
-        return Result.Ok(metaDataListResult.Value.Select(x => x.ToMediaItemDTO()).ToList());
+        var metadata = response.Value.MediaContainer?.Metadata ?? [];
+        return Result.Ok(metadata.Select(static item => item.ToMediaItemDTO()).ToList());
     }
 }

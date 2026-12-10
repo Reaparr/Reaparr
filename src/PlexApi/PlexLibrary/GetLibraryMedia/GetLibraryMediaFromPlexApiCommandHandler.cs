@@ -1,10 +1,13 @@
 using System.Globalization;
-using LukeHagar.PlexAPI.SDK;
-using Metadata = LukeHagar.PlexAPI.SDK.Models.Components.Metadata;
+using Reaparr.PlexSdkPilot.Client;
+using Reaparr.PlexSdkPilot.Model;
 using PhotoItem = Reaparr.PlexApi.PlexLibraryMediaApi.PlexLibraryMediaItem;
 using PhotoItemShape = Reaparr.PlexApi.PlexLibraryMediaApi.PlexLibraryMediaItemShape;
+using PhotoMetadata = Reaparr.PlexApi.PlexLibraryMediaApi.PhotoMetadataItem;
 
 namespace Reaparr.PlexApi;
+
+//TODO Clean up and do audit
 
 /// <summary>
 /// Retrieves all media metadata from the PlexApi for a given <see cref="PlexLibrary"/> and returns it as a <see cref="LibraryMetadata"/>.
@@ -79,17 +82,8 @@ public class GetLibraryMediaFromPlexApiCommandHandler
             var mediaType = command.MediaType ?? library.Type;
             if (command.MediaType is null && mediaType == PlexMediaType.PhotoAlbum)
             {
-                var clientResult = await _plexApiClientFactory.CreateClientAsync(
-                    library.PlexServerId,
-                    30,
-                    3,
-                    cancellationToken: ct
-                );
-                if (clientResult.IsFailed)
-                    return clientResult.ToResult().LogIfFailed();
-
-                var populateResult = await PopulatePhotoLibraryAsync(clientResult.Value, library, _log, ct);
-                if (populateResult.IsFailed)
+                var populateResult = await PopulatePhotoLibraryAsync(library, ct);
+                if (populateResult.IsCancelledOrFailed)
                     return populateResult.LogIfFailed();
 
                 return Result.Ok(
@@ -174,30 +168,54 @@ public class GetLibraryMediaFromPlexApiCommandHandler
         return result;
     }
 
-    private static async Task<Result> PopulatePhotoLibraryAsync(
-        IPlexAPI client,
-        PlexLibrary library,
-        ILogger log,
-        CancellationToken ct
-    )
+    private async Task<Result> PopulatePhotoLibraryAsync(PlexLibrary library, CancellationToken ct)
     {
         var roots = library.PhotoFolders.Where(x => x.ParentId is null).ToList();
         var sectionIdResult = ParsePhotoSectionId(library.Key);
         if (sectionIdResult.IsFailed)
             return sectionIdResult.ToResult().LogIfFailed();
 
-        var state = new PhotoCatalogState(sectionIdResult.Value);
+        using var state = new PhotoCatalogState(sectionIdResult.Value);
+        var clientResult = await _plexApiClientFactory.CreateClientAsync(
+            library.PlexServerId,
+            timeout: 30,
+            cancellationToken: ct
+        );
+        if (clientResult.IsCancelledOrFailed)
+            return clientResult.ToResult().LogIfFailed();
+        state.Client = clientResult.Value;
         foreach (
             var mediaType in new[] { PlexMediaType.PhotoImage, PlexMediaType.PhotoAlbum, PlexMediaType.OtherVideos }
         )
         {
-            var pageResult = await client.GetPhotoLibraryItemsAsync(sectionIdResult.Value, mediaType, ct);
+            var pageResult = await PlexLibraryMediaApi.ReadPhotoPagesAsync(
+                async offset =>
+                {
+                    var response = await state
+                        .Client.Content.ListContentAsync(
+                            sectionIdResult.Value,
+                            xPlexContainerStart: offset,
+                            xPlexContainerSize: 100,
+                            type: mediaType == PlexMediaType.OtherVideos
+                                ? MediaType.NUMBER_12
+                                : (MediaType)mediaType.ToPlexMetadataTypeId(),
+                            sort: "titleSort:asc",
+                            includeMeta: BoolInt.True,
+                            includeGuids: BoolInt.True,
+                            cancellationToken: ct
+                        )
+                        .ToResponse();
+                    return response.Map(static value => value.MediaContainer.ToPhotoPage());
+                },
+                mediaType,
+                "photo media"
+            );
             if (pageResult.IsCancelledOrFailed)
                 return pageResult.ToResult().LogIfFailed();
 
             foreach (var item in pageResult.Value)
             {
-                var itemResult = await ProcessPhotoItemAsync(client, library, item, state, ct);
+                var itemResult = await ProcessPhotoItemAsync(library, item, state, ct);
                 if (itemResult.IsCancelledOrFailed)
                     return itemResult.LogIfFailed();
             }
@@ -208,7 +226,7 @@ public class GetLibraryMediaFromPlexApiCommandHandler
             var pendingFolder = state.PendingFolderParents.First();
             state.PendingFolderParents.Remove(pendingFolder.Key);
             var folderResult = await ReadPhotoFolderTreeAsync(
-                client,
+                library,
                 sectionIdResult.Value,
                 pendingFolder.Value,
                 state,
@@ -230,7 +248,7 @@ public class GetLibraryMediaFromPlexApiCommandHandler
             asset.Entity.PlexServerId = library.PlexServerId;
         }
 
-        var folders = BuildPhotoFolders(roots, state.Assets.Values.Select(x => x.Entity).ToList(), library, log);
+        var folders = BuildPhotoFolders(roots, state.Assets.Values.Select(x => x.Entity).ToList(), library, _log);
         foreach (var asset in state.Assets.Values)
         {
             foreach (var albumKey in asset.AlbumKeys)
@@ -257,8 +275,7 @@ public class GetLibraryMediaFromPlexApiCommandHandler
         return Result.Ok();
     }
 
-    private static async Task<Result> ProcessPhotoItemAsync(
-        IPlexAPI client,
+    private async Task<Result> ProcessPhotoItemAsync(
         PlexLibrary library,
         PhotoItem item,
         PhotoCatalogState state,
@@ -297,9 +314,28 @@ public class GetLibraryMediaFromPlexApiCommandHandler
                     state.Albums.Add(albumId, album);
                 }
 
-                var childrenResult = await client.GetPhotoAlbumChildrenAsync(
-                    albumNavigation.RequestId,
+                var childrenResult = await WithPhotoLibraryClientAsync(
+                    library.PlexServerId,
                     albumNavigation.AdditionalQuery,
+                    state,
+                    client =>
+                        PlexLibraryMediaApi.ReadPhotoPagesAsync(
+                            async offset =>
+                            {
+                                var response = await client
+                                    .Library.GetMetadataChildrenAsync(
+                                        albumNavigation.RequestId,
+                                        xPlexContainerStart: offset,
+                                        xPlexContainerSize: 100,
+                                        includeMeta: BoolInt.True,
+                                        cancellationToken: ct
+                                    )
+                                    .ToResponse();
+                                return response.Map(static value => value.MediaContainer.ToPhotoPage());
+                            },
+                            PlexMediaType.PhotoImage,
+                            "photo album children"
+                        ),
                     ct
                 );
                 if (childrenResult.IsCancelledOrFailed)
@@ -324,8 +360,8 @@ public class GetLibraryMediaFromPlexApiCommandHandler
         }
     }
 
-    private static async Task<Result> ReadPhotoFolderTreeAsync(
-        IPlexAPI client,
+    private async Task<Result> ReadPhotoFolderTreeAsync(
+        PlexLibrary library,
         long sectionId,
         PhotoFolderNavigation navigation,
         PhotoCatalogState state,
@@ -340,10 +376,32 @@ public class GetLibraryMediaFromPlexApiCommandHandler
                 .Fail("Plex returned a cyclic photo folder navigation path at '{Identity}'", identity)
                 .LogError();
 
-        var pageResult = await client.GetPhotoFolderItemsAsync(
-            sectionId,
-            navigation.Parent,
+        var pageResult = await WithPhotoLibraryClientAsync(
+            library.PlexServerId,
             navigation.AdditionalQuery,
+            state,
+            client =>
+            {
+                var libraryKey = (int)sectionId;
+                return PlexLibraryMediaApi.ReadPhotoPagesAsync(
+                    async offset =>
+                    {
+                        var response = await client
+                            .Library.GetSectionFolderAsync(
+                                libraryKey,
+                                offset,
+                                100,
+                                navigation.Parent is null ? default : new Option<string>(navigation.Parent),
+                                BoolInt.True,
+                                ct
+                            )
+                            .ToResponse();
+                        return response.Map(static value => value.MediaContainer.ToPhotoPage());
+                    },
+                    PlexMediaType.PhotoImage,
+                    "photo folder"
+                );
+            },
             ct
         );
         if (pageResult.IsCancelledOrFailed)
@@ -368,7 +426,7 @@ public class GetLibraryMediaFromPlexApiCommandHandler
             if (!TryGetPhotoFolderNavigation(item.Metadata.Key, sectionId, out var childNavigation))
                 return Result.Fail("Plex returned a photo folder without a valid parent token").LogError();
 
-            var childResult = await ReadPhotoFolderTreeAsync(client, sectionId, childNavigation, state, ct);
+            var childResult = await ReadPhotoFolderTreeAsync(library, sectionId, childNavigation, state, ct);
             if (childResult.IsCancelledOrFailed)
                 return childResult.LogIfFailed();
         }
@@ -404,7 +462,7 @@ public class GetLibraryMediaFromPlexApiCommandHandler
     private static Result ValidatePhotoItem(PhotoItem item, bool allowFolder, long sectionId)
     {
         var metadata = item.Metadata;
-        if (metadata.LibrarySectionID is { } owner && owner != sectionId)
+        if (metadata.LibrarySectionId is { } owner && owner != sectionId)
             return Result.Fail("Plex returned photo metadata belonging to another library").LogError();
 
         switch (item.Shape)
@@ -422,13 +480,13 @@ public class GetLibraryMediaFromPlexApiCommandHandler
                 var media = metadata.Media;
                 if (!IsPositivePhotoRatingKey(metadata.RatingKey))
                     return Result.Fail("Plex returned a photo asset without a positive rating key").LogError();
-                if (media is not { Count: 1 } || media[0].Part?.Count != 1)
+                if (media is not { Count: 1 } || media[0].Parts.Count != 1)
                     return Result
                         .Fail("Plex photo assets must contain exactly one Media item with exactly one Part")
                         .LogError();
 
                 var mediaItem = media[0];
-                var part = mediaItem.Part![0];
+                var part = mediaItem.Parts[0];
                 if (
                     Convert.ToInt32(mediaItem.Id) <= 0
                     || Convert.ToInt32(part.Id) <= 0
@@ -457,7 +515,7 @@ public class GetLibraryMediaFromPlexApiCommandHandler
     private static bool AreEquivalentPhotoAssets(PlexPhotoMediaData existing, PhotoItem observation)
     {
         var media = observation.Metadata.Media![0];
-        var part = media.Part![0];
+        var part = media.Parts[0];
         var sourcePath = string.IsNullOrWhiteSpace(part.File) ? null : part.File;
         var duration = (part.Duration, media.Duration) switch
         {
@@ -573,12 +631,12 @@ public class GetLibraryMediaFromPlexApiCommandHandler
         return allFolders;
     }
 
-    private static Result<long> ParsePhotoSectionId(string key) =>
-        long.TryParse(key, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) && value > 0
+    private static Result<int> ParsePhotoSectionId(string key) =>
+        int.TryParse(key, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) && value > 0
             ? Result.Ok(value)
-            : Result.Fail<long>($"Photo library key '{key}' is not numeric").LogError();
+            : Result.Fail<int>($"Photo library key '{key}' is not numeric").LogError();
 
-    private static int ParsePhotoRatingKey(Metadata metadata) =>
+    private static int ParsePhotoRatingKey(PhotoMetadata metadata) =>
         int.TryParse(metadata.RatingKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) && value > 0
             ? value
             : throw new InvalidOperationException("Validated photo metadata has no positive rating key");
@@ -730,9 +788,48 @@ public class GetLibraryMediaFromPlexApiCommandHandler
         string Identity
     );
 
-    private sealed class PhotoCatalogState(long sectionId)
+    private async Task<Result<T>> WithPhotoLibraryClientAsync<T>(
+        int plexServerId,
+        IReadOnlyList<KeyValuePair<string, string>> additionalQuery,
+        PhotoCatalogState state,
+        Func<IPlexClient, Task<Result<T>>> operation,
+        CancellationToken ct
+    )
+    {
+        if (additionalQuery.Count > 0)
+        {
+            var scopedResult = await _plexApiClientFactory.CreateClientAsync(
+                plexServerId,
+                new PlexApiClientOptions { Timeout = 30, AdditionalQuery = additionalQuery },
+                ct
+            );
+            if (scopedResult.IsCancelledOrFailed)
+                return scopedResult.ToResult();
+
+            using var scopedClient = scopedResult.Value;
+            return await operation(scopedClient);
+        }
+
+        if (state.Client is null)
+        {
+            var sharedResult = await _plexApiClientFactory.CreateClientAsync(
+                plexServerId,
+                timeout: 30,
+                cancellationToken: ct
+            );
+            if (sharedResult.IsCancelledOrFailed)
+                return sharedResult.ToResult();
+
+            state.Client = sharedResult.Value;
+        }
+
+        return await operation(state.Client);
+    }
+
+    private sealed class PhotoCatalogState(long sectionId) : IDisposable
     {
         public long SectionId { get; } = sectionId;
+        public IPlexClient? Client { get; set; }
         public Dictionary<int, PlexPhotoAlbum> Albums { get; } = [];
         public Dictionary<int, PhotoAssetState> Assets { get; } = [];
         public Dictionary<string, PhotoFolderNavigation> PendingFolderParents { get; } =
@@ -740,6 +837,8 @@ public class GetLibraryMediaFromPlexApiCommandHandler
         public HashSet<string> AlbumNavigationKeys { get; } = [];
         public HashSet<string> ActiveFolderParents { get; } = [];
         public HashSet<string> CompletedFolderParents { get; } = [];
+
+        public void Dispose() => Client?.Dispose();
     }
 
     private sealed class PhotoAssetState(PlexPhotoMediaData entity)

@@ -26,6 +26,9 @@ public class ValidatePlexTvTokenCommandHandler
         CancellationToken ct
     )
     {
+        if (ct.IsCancellationRequested)
+            return ResultExtensions.TaskIsCancelled(nameof(ValidatePlexTokenCommand));
+
         var clientId = Guid.NewGuid().ToString();
         using var client = _plexApiClientFactory.CreateTvClient(command.AuthenticationToken, clientId);
         var response = await client.PlexTvV2Authentication.GetTokenDetailsAsync(cancellationToken: ct).ToResponse();

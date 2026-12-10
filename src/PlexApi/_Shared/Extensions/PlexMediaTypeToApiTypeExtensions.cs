@@ -1,4 +1,6 @@
 using LukeHagar.PlexAPI.SDK.Models.Components;
+using SdkMediaTypeString = Reaparr.PlexSdkPilot.Model.MediaTypeString;
+using SdkMediaTypeStringValueConverter = Reaparr.PlexSdkPilot.Model.MediaTypeStringValueConverter;
 
 namespace Reaparr.PlexApi;
 
@@ -137,4 +139,34 @@ public static class PlexMediaTypeToApiTypeExtensions
             _ => throw new ArgumentOutOfRangeException(nameof(value), value, null),
         };
     }
+
+    /// <summary>
+    /// Classifies library sections from the generated Plex SDK using their agent and scanner,
+    /// independently of item type mapping.
+    /// </summary>
+    public static PlexMediaType ToPlexMediaType(this SdkMediaTypeString value, string? agent, string? scanner) =>
+        value switch
+        {
+            SdkMediaTypeString.Artist => PlexMediaType.MusicArtist,
+            SdkMediaTypeString.Photo or SdkMediaTypeString.Photoalbum => PlexMediaType.PhotoAlbum,
+            SdkMediaTypeString.Movie
+                when agent is "com.plexapp.agents.none" or "tv.plex.agents.none"
+                    && scanner is "Plex Video Files Scanner" or "Plex Video Files" => PlexMediaType.OtherVideos,
+            _ => value.ToPlexMediaType(),
+        };
+
+    public static PlexMediaType ToPlexMediaType(this SdkMediaTypeString value) =>
+        value switch
+        {
+            SdkMediaTypeString.Movie => PlexMediaType.Movie,
+            SdkMediaTypeString.Show => PlexMediaType.TvShow,
+            SdkMediaTypeString.Season => PlexMediaType.Season,
+            SdkMediaTypeString.Episode => PlexMediaType.Episode,
+            SdkMediaTypeString.Artist => PlexMediaType.MusicArtist,
+            SdkMediaTypeString.Album => PlexMediaType.MusicAlbum,
+            SdkMediaTypeString.Track => PlexMediaType.MusicTrack,
+            SdkMediaTypeString.Photoalbum => PlexMediaType.PhotoAlbum,
+            SdkMediaTypeString.Photo => PlexMediaType.PhotoImage,
+            _ => SdkMediaTypeStringValueConverter.ToJsonValue(value).ToPlexMediaType(),
+        };
 }

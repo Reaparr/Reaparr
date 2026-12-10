@@ -2,16 +2,21 @@ namespace Reaparr.PlexApi.Contracts;
 
 public record PlexApiClientOptions
 {
-    public required string ConnectionUrl { get; set; }
+    public string ConnectionUrl { get; init; } = string.Empty;
+
+    public string? ClientId { get; init; }
 
     /// <summary>
     /// Request timeout in seconds.
     /// </summary>
     public int Timeout { get; init; } = 10;
 
-    public int RetryCount { get; init; } = 1;
+    /// <summary>
+    /// Optional override for the maximum retry count on idempotent HTTP requests.
+    /// </summary>
+    public int? RetryCount { get; init; }
 
     public Action<HttpRequestRetryProgress>? RetryProgressAction { get; init; }
 
-    public CancellationToken CancellationToken { get; init; }
+    public IReadOnlyList<KeyValuePair<string, string>>? AdditionalQuery { get; init; }
 }

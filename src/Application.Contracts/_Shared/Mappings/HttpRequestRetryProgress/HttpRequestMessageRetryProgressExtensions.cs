@@ -2,6 +2,11 @@ namespace Reaparr.Application.Contracts;
 
 public static class HttpRequestMessageRetryProgressExtensions
 {
+    private static readonly HttpRequestOptionsKey<Action<HttpRequestRetryProgress>> _retryProgressCallbackKey = new(
+        "RetryProgressCallbackKey"
+    );
+    private static readonly HttpRequestOptionsKey<int> _retryCountKey = new("RetryCountKey");
+
     public static void SetRetryProgressCallback(
         this HttpRequestMessage request,
         Action<HttpRequestRetryProgress>? callback
@@ -12,51 +17,27 @@ public static class HttpRequestMessageRetryProgressExtensions
         if (callback is null)
             return;
 
-        request.Options.Set(new("RetryProgressCallbackKey"), callback);
+        request.Options.Set(_retryProgressCallbackKey, callback);
     }
 
     public static Action<HttpRequestRetryProgress>? GetRetryProgressCallback(this HttpRequestMessage request)
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        return request.Options.TryGetValue(
-            (HttpRequestOptionsKey<Action<HttpRequestRetryProgress>>)new("RetryProgressCallbackKey"),
-            out var callback
-        )
-            ? callback
-            : null;
+        return request.Options.TryGetValue(_retryProgressCallbackKey, out var callback) ? callback : null;
     }
 
     public static void SetRetryCount(this HttpRequestMessage request, int retryCount)
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        request.Options.Set(new("RetryCountKey"), retryCount);
+        request.Options.Set(_retryCountKey, Math.Max(retryCount, 0));
     }
 
     public static int? GetRetryCount(this HttpRequestMessage request)
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        return request.Options.TryGetValue(new("RetryCountKey"), out int retryCount) ? retryCount : null;
-    }
-
-    public static void SetResponseBufferingTimeout(this HttpRequestMessage request, TimeSpan timeout)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-
-        request.Options.Set(new("ResponseBufferingTimeoutKey"), timeout);
-    }
-
-    public static TimeSpan? GetResponseBufferingTimeout(this HttpRequestMessage request)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-
-        return request.Options.TryGetValue(
-            new HttpRequestOptionsKey<TimeSpan>("ResponseBufferingTimeoutKey"),
-            out var timeout
-        )
-            ? timeout
-            : null;
+        return request.Options.TryGetValue(_retryCountKey, out var retryCount) ? retryCount : null;
     }
 }

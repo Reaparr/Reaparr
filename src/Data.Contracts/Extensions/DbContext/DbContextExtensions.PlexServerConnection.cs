@@ -167,7 +167,12 @@ public static partial class DbContextExtensions
                     x.PlexServerId == plexServerId && x.PlexAccount!.IsValidated && x.PlexAccount.IsEnabled
                 )
                 .OrderBy(x => x.PlexAccount!.IsMain)
-                .Select(x => new PlexServerToken(x.AuthToken, x.PlexAccountId, x.PlexAccount!.DisplayName))
+                .Select(x => new PlexServerToken(
+                    x.AuthToken,
+                    x.PlexAccountId,
+                    x.PlexAccount!.DisplayName,
+                    x.PlexAccount.ClientId
+                ))
                 .FirstOrDefaultAsync(cancellationToken);
 
             if (token is not null)
@@ -189,7 +194,12 @@ public static partial class DbContextExtensions
 
         var accountToken = await dbContext
             .PlexAccountServers.Where(x => x.PlexAccountId == plexAccountId && x.PlexServerId == plexServerId)
-            .Select(x => new PlexServerToken(x.AuthToken, x.PlexAccountId, x.PlexAccount!.DisplayName))
+            .Select(x => new PlexServerToken(
+                x.AuthToken,
+                x.PlexAccountId,
+                x.PlexAccount!.DisplayName,
+                x.PlexAccount.ClientId
+            ))
             .FirstOrDefaultAsync(cancellationToken);
 
         if (accountToken is not null)
