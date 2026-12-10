@@ -5,11 +5,11 @@ public sealed partial class NotificationDispatcher
     // Only the router owns this map. Only the destination's serial send lane writes its receipt.
     private Dictionary<NotificationDestination, UpdateReceipt> _updateReceipts = [];
 
-    private sealed record UpdateNotice(
-        string CurrentVersion,
-        string AvailableVersion,
-        IReadOnlyList<string> ReleaseUrls
-    );
+    private sealed record UpdateNotice(string CurrentVersion, string AvailableVersion)
+    {
+        [JsonPropertyName("releaseUrls")]
+        public required IReadOnlyList<string> ReleaseUrls { get; init; }
+    }
 
     private sealed class UpdateReceipt
     {
@@ -26,7 +26,7 @@ public sealed partial class NotificationDispatcher
 
         return TryPublish(
             NotificationEvent.ReaparrUpdateAvailable,
-            new UpdateNotice(checkResult.CurrentVersion, checkResult.NewestVersion, releaseUrls)
+            new UpdateNotice(checkResult.CurrentVersion, checkResult.NewestVersion) { ReleaseUrls = releaseUrls }
         );
     }
 }

@@ -340,27 +340,27 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
             ReleaseNotes = [],
         };
 
-        async Task ExpectUpdate(string path, string version)
+        static async Task ExpectUpdate(Receiver receiver, CancellationToken cancellationToken, string path, string version)
         {
-            var request = await receiver.Requests.Reader.ReadAsync(deadline.Token);
+            var request = await receiver.Requests.Reader.ReadAsync(cancellationToken);
             request.Path.ShouldBe(path);
             using var document = JsonDocument.Parse(request.Body);
             document.RootElement.GetProperty("data").GetProperty("availableVersion").GetString().ShouldBe(version);
         }
 
         dispatcher.TrackReaparrUpdateAvailable(update);
-        await ExpectUpdate("/first", "2.0.0"); // first attempt returns 503
+        await ExpectUpdate(receiver, deadline.Token, "/first", "2.0.0"); // first attempt returns 503
         dispatcher.TrackReaparrUpdateAvailable(update);
-        await ExpectUpdate("/first", "2.0.0");
+        await ExpectUpdate(receiver, deadline.Token, "/first", "2.0.0");
         var second = Destination("second");
         db.WebhookNotificationIntegrations.Add(second);
         await db.SaveChangesAsync(CancellationToken);
         dispatcher.TrackReaparrUpdateAvailable(update);
-        await ExpectUpdate("/second", "2.0.0");
+        await ExpectUpdate(receiver, deadline.Token, "/second", "2.0.0");
         first.Url = "https://receiver.test/changed";
         await db.SaveChangesAsync(CancellationToken);
         dispatcher.TrackReaparrUpdateAvailable(update);
-        await ExpectUpdate("/changed", "2.0.0");
+        await ExpectUpdate(receiver, deadline.Token, "/changed", "2.0.0");
         dispatcher.TrackReaparrUpdateAvailable(update);
         dispatcher.TrackReaparrUpdateAvailable(update with { NewestVersion = "3.0.0" });
         var paths = new List<string>();
