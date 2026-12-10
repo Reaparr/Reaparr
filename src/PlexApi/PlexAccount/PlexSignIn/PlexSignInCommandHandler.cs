@@ -1,5 +1,3 @@
-using OpenPlexApi.Models;
-
 namespace Reaparr.PlexApi;
 
 public class ValidatePlexAccountEndpointRequestValidator : Validator<PlexSignInCommand>
@@ -31,19 +29,16 @@ public class PlexSignInCommandHandler : ICommandHandler<PlexSignInCommand, Resul
     {
         _log.Here().Debug("Requesting PlexToken for account {UserName}", command.Username);
 
-        var client = _plexApiClientFactory.CreatePlexTvClient();
-        var credentials = new SigninRequest
-        {
-            Login = command.Username,
-            Password = command.Password,
-            VerificationCode = command.VerificationCode,
-        };
-        var response = await OpenPlexApiExtensions.ToResponse(client
-                .Users.Signin.PostAsync(
-                    credentials,
-                    options => options.Headers.Add("X-Plex-Client-Identifier", command.ClientId),
-                    ct
-                ), ct);
+        using var client = _plexApiClientFactory.CreateTvClient(clientId: command.ClientId);
+        var response = await client
+            .PlexTvV2Authentication.PostUsersSignInDataAsync(
+                login: command.Username,
+                password: command.Password,
+                rememberMe: false,
+                verificationCode: command.VerificationCode,
+                cancellationToken: ct
+            )
+            .ToResponse();
         if (response.IsCancelledOrFailed)
             return response.ToResult<PlexSignInCommandResult>().LogIfFailed();
 
@@ -52,14 +47,14 @@ public class PlexSignInCommandHandler : ICommandHandler<PlexSignInCommand, Resul
             ClientId = command.ClientId,
             Username = command.Username,
             Password = command.Password,
-            PlexId = account.Id!.Value,
-            Uuid = account.Uuid!,
+            PlexId = account.Id,
+            Uuid = account.Uuid,
             IsValidated = true,
             ValidatedAt = DateTime.UtcNow,
-            Title = account.Title!,
-            Email = account.Email!,
-            AuthenticationToken = account.AuthToken!,
-            Is2Fa = account.TwoFactorEnabled.GetValueOrDefault(),
+            Title = account.Title,
+            Email = account.Email,
+            AuthenticationToken = account.AuthToken,
+            Is2Fa = account.TwoFactorEnabled,
         });
         _log.Here()
             .Information(

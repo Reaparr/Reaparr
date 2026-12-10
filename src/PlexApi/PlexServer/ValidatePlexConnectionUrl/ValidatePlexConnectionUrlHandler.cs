@@ -18,31 +18,23 @@ public class ValidatePlexConnectionUrlHandler
         CancellationToken ct
     )
     {
-        var client = _plexApiClientFactory.CreateClient(
-            new PlexApiClientOptions
-            {
-                ConnectionUrl = command.PlexConnectionUrl,
-                Timeout = 5,
-                RetryCount = 0,
-            },
-            cancellationToken: ct
+        using var client = _plexApiClientFactory.CreateClient(
+            new PlexApiClientOptions { ConnectionUrl = command.PlexConnectionUrl, Timeout = 5 }
         );
-        var response = await client.General.GetIdentityAsync().ToResponse(ct);
-        if (response.IsFailed)
+        var response = await client.General.GetIdentityAsync(ct).ToResponse();
+        if (response.IsCancelledOrFailed)
             return response.ToResult();
 
-        var mediaContainer = response.Value.Object?.MediaContainer ?? null;
+        var mediaContainer = response.Value.MediaContainer;
         if (mediaContainer is null)
-        {
             return ResultExtensions.IsNull(nameof(mediaContainer));
-        }
 
         return Result.Ok(
             new ServerIdentityDTO
             {
                 Claimed = mediaContainer.Claimed ?? false,
                 MachineIdentifier = mediaContainer.MachineIdentifier ?? string.Empty,
-                Version = mediaContainer.Version ?? string.Empty,
+                Version = mediaContainer.VarVersion ?? string.Empty,
             }
         );
     }
