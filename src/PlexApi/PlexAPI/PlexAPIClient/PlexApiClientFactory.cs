@@ -1,98 +1,49 @@
-using LukeHagar.PlexAPI.SDK;
-using LukeHagar.PlexAPI.SDK.Utils.Retries;
-using Microsoft.Kiota.Abstractions.Authentication;
-using Microsoft.Kiota.Http.HttpClientLibrary;
-using OpenPlexApi;
+using Flurl;
+using OpenPlexApi.Client;
 
 namespace Reaparr.PlexApi;
 
 public class PlexApiClientFactory : IPlexApiClientFactory
 {
-    private static readonly RetryConfig _disabledSdkRetry = new(
-        RetryConfig.RetryStrategy.NONE,
-        new BackoffStrategy(1, 1, 1, 1, 0)
-    );
+    private static readonly Uri _plexTvBaseUri = new("https://plex.tv/api/v2");
 
-    private readonly Func<PlexApiClientOptions?, IPlexApiClient> _clientFactory;
     private readonly IReaparrDbContextFactory _dbContextFactory;
     private readonly IHttpClientFactory _httpClientFactory;
 
-    public PlexApiClientFactory(
-        Func<PlexApiClientOptions?, IPlexApiClient> clientFactory,
-        IReaparrDbContextFactory dbContextFactory,
-        IHttpClientFactory httpClientFactory
-    )
+    public PlexApiClientFactory(IReaparrDbContextFactory dbContextFactory, IHttpClientFactory httpClientFactory)
     {
-        _clientFactory = clientFactory;
         _dbContextFactory = dbContextFactory;
         _httpClientFactory = httpClientFactory;
     }
 
-    public OpenPlexClient CreatePlexTvClient() =>
-        new(
-            new HttpClientRequestAdapter(
-                new AnonymousAuthenticationProvider(),
-                httpClient: _httpClientFactory.CreateClient()
-            )
-            {
-                BaseUrl = "https://plex.tv/api/v2",
-            }
-        );
+    public IPlexClient CreateClient(string authToken, PlexApiClientOptions options) =>
+        CreateClientCore(authToken, options.ClientId, options, defaultBaseAddress: null);
 
-    public IPlexAPI CreateClient(
-        string authToken,
-        PlexApiClientOptions options,
-        CancellationToken cancellationToken = default
-    )
-    {
-        var resolvedOptions = options with
-        {
-            CancellationToken = cancellationToken.CanBeCanceled ? cancellationToken : options.CancellationToken,
-        };
-        return new PlexAPI(
-            client: _clientFactory(resolvedOptions),
-            serverUrl: resolvedOptions.ConnectionUrl,
-            token: authToken,
-            retryConfig: _disabledSdkRetry
-        );
-    }
+    public IPlexClient CreateClient(PlexApiClientOptions options) =>
+        CreateClientCore(null, options.ClientId, options, defaultBaseAddress: null);
 
-    public IPlexAPI CreateClient(PlexApiClientOptions options, CancellationToken cancellationToken = default) =>
-        CreateClient(string.Empty, options, cancellationToken);
-
-    public IPlexAPI CreateTvClient(
+    public IPlexClient CreateTvClient(
         string authToken = "",
-        PlexApiClientOptions? options = null,
-        CancellationToken cancellationToken = default
+        string? clientId = null,
+        PlexApiClientOptions? options = null
     )
     {
-        options ??= new PlexApiClientOptions { ConnectionUrl = "https://plex.tv/api/v2" };
-        return CreateClient(authToken, options, cancellationToken);
+        var effectiveToken = string.IsNullOrEmpty(authToken) ? null : authToken;
+        var effectiveClientId = string.IsNullOrEmpty(clientId) ? options?.ClientId : clientId;
+        return CreateClientCore(effectiveToken, effectiveClientId, options, defaultBaseAddress: _plexTvBaseUri);
     }
 
-    public async Task<Result<IPlexAPI>> CreateClientAsync(
+    public Task<Result<IPlexClient>> CreateClientAsync(
         int plexServerId,
         int timeout = 10,
         int retryCount = 1,
         Action<HttpRequestRetryProgress>? retryProgressAction = null,
         CancellationToken cancellationToken = default
-    )
-    {
-        using var dbContext = await _dbContextFactory.CreateAsync();
-
-        var authTokenResult = await dbContext.GetPlexServerTokenAsync(plexServerId, cancellationToken);
-        if (authTokenResult.IsCancelledOrFailed)
-            return authTokenResult.ToResult().LogIfFailed();
-
-        var connectionResult = await dbContext.ChoosePlexServerConnection(plexServerId, cancellationToken);
-        if (connectionResult.IsCancelledOrFailed)
-            return connectionResult.ToResult().LogIfFailed();
-
-        var client = CreateClient(
-            authTokenResult.Value.AuthToken,
+    ) =>
+        CreateClientAsync(
+            plexServerId,
             new PlexApiClientOptions
             {
-                ConnectionUrl = connectionResult.Value.Url,
                 Timeout = timeout,
                 RetryCount = retryCount,
                 RetryProgressAction = retryProgressAction,
@@ -100,6 +51,91 @@ public class PlexApiClientFactory : IPlexApiClientFactory
             cancellationToken
         );
 
-        return Result.Ok(client);
+    public async Task<Result<IPlexClient>> CreateClientAsync(
+        int plexServerId,
+        PlexApiClientOptions options,
+        CancellationToken cancellationToken = default
+    )
+    {
+        using var dbContext = await _dbContextFactory.CreateAsync();
+        var token = await dbContext.GetPlexServerTokenAsync(plexServerId, cancellationToken);
+        if (token.IsCancelledOrFailed)
+            return token.ToResult().LogIfFailed();
+
+        var connection = await dbContext.ChoosePlexServerConnection(plexServerId, cancellationToken);
+        if (connection.IsCancelledOrFailed)
+            return connection.ToResult().LogIfFailed();
+
+        var effectiveOptions = options with
+        {
+            ConnectionUrl = connection.Value.Url,
+            ClientId = string.IsNullOrEmpty(options.ClientId) ? token.Value.ClientId : options.ClientId,
+        };
+        return Result.Ok(CreateClient(token.Value.AuthToken, effectiveOptions));
     }
+
+    private IPlexClient CreateClientCore(
+        string? authToken,
+        string? clientId,
+        PlexApiClientOptions? options,
+        Uri? defaultBaseAddress
+    )
+    {
+        var httpClient = _httpClientFactory.CreateClient();
+        if (!string.IsNullOrEmpty(options?.ConnectionUrl))
+            httpClient.BaseAddress = new Uri(options.ConnectionUrl);
+        else if (defaultBaseAddress is not null)
+            httpClient.BaseAddress = defaultBaseAddress;
+
+        httpClient.Timeout = TimeSpan.FromSeconds(Math.Max(options?.Timeout ?? 15, 1));
+        httpClient.DefaultRequestHeaders.Accept.Add(ContentType.ApplicationJsonHeaderValue);
+
+        var allowedQuery = options?.AdditionalQuery?.Where(static pair => !IsProtectedQueryKey(pair.Key)).ToList();
+        var retryCount = options?.RetryCount;
+        var retryProgressAction = options?.RetryProgressAction;
+
+        Action<HttpRequestMessage>? configureRequest =
+            retryCount.HasValue || retryProgressAction is not null || allowedQuery is { Count: > 0 }
+                ? request =>
+                {
+                    if (retryCount.HasValue)
+                        request.SetRetryCount(retryCount.Value);
+
+                    if (retryProgressAction is not null)
+                        request.SetRetryProgressCallback(retryProgressAction);
+
+                    if (allowedQuery is { Count: > 0 } && request.RequestUri is { } uri)
+                    {
+                        var url = new Url(uri);
+                        var overrideKeys = new HashSet<string>(
+                            allowedQuery.Select(static p => p.Key),
+                            StringComparer.OrdinalIgnoreCase
+                        );
+                        foreach (
+                            var existing in url
+                                .QueryParams.Where(p => overrideKeys.Contains(p.Name))
+                                .Select(p => p.Name)
+                                .Distinct()
+                                .ToList()
+                        )
+                            url.RemoveQueryParam(existing);
+
+                        foreach (var (key, value) in allowedQuery)
+                            url.AppendQueryParam(key, value);
+
+                        request.RequestUri = url.ToUri();
+                    }
+                }
+                : null;
+
+        var effectiveClientId = string.IsNullOrEmpty(clientId) ? null : clientId;
+        return new PlexClient(httpClient, authToken, effectiveClientId, configureRequest);
+    }
+
+    private static bool IsProtectedQueryKey(string key) =>
+        key.Equals("X-Plex-Token", StringComparison.OrdinalIgnoreCase)
+        || key.Equals("token", StringComparison.OrdinalIgnoreCase)
+        || key.Equals("authToken", StringComparison.OrdinalIgnoreCase)
+        || key.Equals("X-Plex-Container-Start", StringComparison.OrdinalIgnoreCase)
+        || key.Equals("X-Plex-Container-Size", StringComparison.OrdinalIgnoreCase);
 }
