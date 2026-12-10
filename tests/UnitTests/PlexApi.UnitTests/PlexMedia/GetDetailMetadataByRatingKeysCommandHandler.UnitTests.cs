@@ -21,7 +21,7 @@ public class GetDetailMetadataByRatingKeysCommandHandlerUnitTests
                     new HttpResponseMessage(HttpStatusCode.OK)
                     {
                         Content = new StringContent(
-                            """{"MediaContainer":{"Metadata":[{"title":"Example Movie","type":"movie","ratingKey":"123","key":"/library/metadata/123","summary":"A plot","year":2024,"Media":[{"id":10,"duration":5400000,"Part":[{"id":11,"key":"/library/parts/11/file.mkv","file":"/media/movie.mkv","size":1200,"Stream":[{"id":12,"streamType":1,"codec":"h264","language":"English"}]}]}]}]}}""",
+                            """{"MediaContainer":{"Metadata":[{"title":"Bad Gateway","type":"movie","ratingKey":"123","key":"/library/metadata/123","summary":"A Bad Gateway plot","year":2024,"Media":[{"id":10,"duration":5400000,"Part":[{"id":11,"key":"/library/parts/11/file.mkv","file":"/media/movie.mkv","size":1200,"Stream":[{"id":12,"streamType":1,"codec":"h264","language":"English"}]}]}]}]}}""",
                             Encoding.UTF8,
                             "application/json"
                         ),
@@ -31,15 +31,7 @@ public class GetDetailMetadataByRatingKeysCommandHandlerUnitTests
         );
         var factory = PlexApiHttpClientFixture.CreateDirectFactory(transport.Object);
         Mock.Mock<IPlexApiClientFactory>()
-            .Setup(x =>
-                x.CreateClientAsync(
-                    7,
-                    30,
-                    It.IsAny<int>(),
-                    It.IsAny<Action<HttpRequestRetryProgress>?>(),
-                    CancellationToken
-                )
-            )
+            .Setup(x => x.CreateClientAsync(7, 30, 3, It.IsAny<Action<HttpRequestRetryProgress>?>(), CancellationToken))
             .ReturnsAsync(
                 Result.Ok(
                     factory.CreateClient(
@@ -66,7 +58,7 @@ public class GetDetailMetadataByRatingKeysCommandHandlerUnitTests
         result.Errors.Count.ShouldBe(0);
         result
             .Value.Select(x => (x.RatingKey, x.Type, x.Title, x.Summary, x.Year))
-            .ShouldBe([(123, PlexMediaType.Movie, "Example Movie", "A plot", 2024)]);
+            .ShouldBe([(123, PlexMediaType.Movie, "Bad Gateway", "A Bad Gateway plot", 2024)]);
         result
             .Value.Single()
             .Media.Single()

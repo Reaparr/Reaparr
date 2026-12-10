@@ -23,6 +23,7 @@ public class GetDetailMetadataByRatingKeysCommandHandler
         var clientResult = await _plexApiClientFactory.CreateClientAsync(
             command.PlexServerId,
             timeout: 30,
+            retryCount: 3,
             cancellationToken: ct
         );
         if (clientResult.IsCancelledOrFailed)

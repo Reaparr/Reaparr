@@ -1289,6 +1289,7 @@
           "Bogus": "[35.6.5, )",
           "Bogus.Hollywood": "[35.6.5, )",
           "FastEndpoints.Testing": "[9.0.0, )",
+          "Microsoft.Bcl.Cryptography": "[10.0.16, )",
           "Moq": "[4.21.0, )",
           "Moq.Contrib.HttpClient": "[1.4.0, )",
           "Reaparr.Application": "[1.0.0, )",

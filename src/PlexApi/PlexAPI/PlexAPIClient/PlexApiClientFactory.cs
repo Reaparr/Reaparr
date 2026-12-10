@@ -94,39 +94,37 @@ public class PlexApiClientFactory : IPlexApiClientFactory
         var retryCount = options?.RetryCount;
         var retryProgressAction = options?.RetryProgressAction;
 
-        Action<HttpRequestMessage>? configureRequest =
-            retryCount.HasValue || retryProgressAction is not null || allowedQuery is { Count: > 0 }
-                ? request =>
-                {
-                    if (retryCount.HasValue)
-                        request.SetRetryCount(retryCount.Value);
+        Action<HttpRequestMessage> configureRequest = request =>
+        {
+            request.SetBufferJsonResponse();
+            if (retryCount.HasValue)
+                request.SetRetryCount(retryCount.Value);
 
-                    if (retryProgressAction is not null)
-                        request.SetRetryProgressCallback(retryProgressAction);
+            if (retryProgressAction is not null)
+                request.SetRetryProgressCallback(retryProgressAction);
 
-                    if (allowedQuery is { Count: > 0 } && request.RequestUri is { } uri)
-                    {
-                        var url = new Url(uri);
-                        var overrideKeys = new HashSet<string>(
-                            allowedQuery.Select(static p => p.Key),
-                            StringComparer.OrdinalIgnoreCase
-                        );
-                        foreach (
-                            var existing in url
-                                .QueryParams.Where(p => overrideKeys.Contains(p.Name))
-                                .Select(p => p.Name)
-                                .Distinct()
-                                .ToList()
-                        )
-                            url.RemoveQueryParam(existing);
+            if (allowedQuery is { Count: > 0 } && request.RequestUri is { } uri)
+            {
+                var url = new Url(uri);
+                var overrideKeys = new HashSet<string>(
+                    allowedQuery.Select(static p => p.Key),
+                    StringComparer.OrdinalIgnoreCase
+                );
+                foreach (
+                    var existing in url
+                        .QueryParams.Where(p => overrideKeys.Contains(p.Name))
+                        .Select(p => p.Name)
+                        .Distinct()
+                        .ToList()
+                )
+                    url.RemoveQueryParam(existing);
 
-                        foreach (var (key, value) in allowedQuery)
-                            url.AppendQueryParam(key, value);
+                foreach (var (key, value) in allowedQuery)
+                    url.AppendQueryParam(key, value);
 
-                        request.RequestUri = url.ToUri();
-                    }
-                }
-                : null;
+                request.RequestUri = url.ToUri();
+            }
+        };
 
         var effectiveClientId = string.IsNullOrEmpty(clientId) ? null : clientId;
         return new PlexClient(httpClient, authToken, effectiveClientId, configureRequest);

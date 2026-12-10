@@ -18,19 +18,16 @@ public class CheckConnectionStatusByIdCommandHandler
     private readonly IProgressHubService _progressHubService;
     private readonly ICommandExecutor _commandDispatcher;
     private readonly IReaparrDbContextFactory _dbContextFactory;
-    private readonly ILogger _log;
 
     public CheckConnectionStatusByIdCommandHandler(
         IReaparrDbContextFactory dbContextFactory,
         IProgressHubService progressHubService,
-        ICommandExecutor commandDispatcher,
-        ILogger log
+        ICommandExecutor commandDispatcher
     )
     {
         _dbContextFactory = dbContextFactory;
         _progressHubService = progressHubService;
         _commandDispatcher = commandDispatcher;
-        _log = log.ForContext<CheckConnectionStatusByIdCommandHandler>();
     }
 
     public async Task<Result<PlexServerStatus>> ExecuteAsync(
@@ -53,7 +50,9 @@ public class CheckConnectionStatusByIdCommandHandler
                 .LogError();
         }
 
-        // Request status
+        // Progress callbacks are synchronous, so append sends to a per-invocation chain.
+        var progressSendLock = new Lock();
+        var pendingProgressSend = Task.CompletedTask;
         var serverStatusResult = await _commandDispatcher.Send(
             new GetServerStatusCommand
             {
@@ -61,26 +60,30 @@ public class CheckConnectionStatusByIdCommandHandler
                 Timeout = command.Timeout,
                 ProgressAction = progress =>
                 {
-                    _ = Task.Run(
-                        async () =>
-                        {
-                            try
-                            {
-                                var update = progress.ToServerConnectionCheckStatusProgress(plexServerConnection);
-                                await _progressHubService.SendServerConnectionCheckStatusProgressAsync(update);
-                            }
-                            catch (Exception ex)
-                            {
-                                _log.Here()
-                                    .ErrorResult(ex, "Error sending server connection check status progress update");
-                            }
-                        },
-                        CancellationToken.None
-                    );
+                    lock (progressSendLock)
+                    {
+                        pendingProgressSend = pendingProgressSend
+                            .ContinueWith(
+                                async _ =>
+                                {
+                                    var update = progress.ToServerConnectionCheckStatusProgress(plexServerConnection);
+                                    var sendResult = await Result.Try(() =>
+                                        _progressHubService.SendServerConnectionCheckStatusProgressAsync(update)
+                                    );
+                                    sendResult.LogIfFailed();
+                                },
+                                CancellationToken.None,
+                                TaskContinuationOptions.None,
+                                TaskScheduler.Default
+                            )
+                            .Unwrap();
+                    }
                 },
             },
             cancellationToken
         );
+
+        await pendingProgressSend;
 
         return serverStatusResult.LogIfFailed();
     }

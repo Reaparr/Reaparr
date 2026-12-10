@@ -104,6 +104,7 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
                             return ValueTask.FromResult(
                                 response.StatusCode
                                     is HttpStatusCode.RequestTimeout
+                                        or HttpStatusCode.TooManyRequests
                                         or HttpStatusCode.InternalServerError
                                         or HttpStatusCode.BadGateway
                                         or HttpStatusCode.ServiceUnavailable
@@ -168,7 +169,24 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
     )
     {
         var requestClone = await CloneAsync(request, cancellationToken).ConfigureAwait(false);
-        return await base.SendAsync(requestClone, cancellationToken).ConfigureAwait(false);
+        var response = await base.SendAsync(requestClone, cancellationToken).ConfigureAwait(false);
+        var completed = false;
+        try
+        {
+            if (
+                request.GetBufferJsonResponse()
+                && response.Content.Headers.ContentType?.MediaType == "application/json"
+            )
+                await response.Content.LoadIntoBufferAsync(int.MaxValue, cancellationToken).ConfigureAwait(false);
+
+            completed = true;
+            return response;
+        }
+        finally
+        {
+            if (!completed)
+                response.Dispose();
+        }
     }
 
     private static HttpRequestRetryProgress CreateRetryProgress(

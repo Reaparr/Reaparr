@@ -228,10 +228,9 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         // Arrange
         using var cancellation = new CancellationTokenSource();
         var bodyCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var handler = new SequenceHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = new CancellationObservingContent(bodyCancelled),
-        });
+        var content = new CancellationObservingContent(bodyCancelled);
+        content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+        var handler = new SequenceHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
         var factory = _httpClientFixture.CreateFactory(handler);
         using var client = factory.CreateClient(
             new PlexApiClientOptions { ConnectionUrl = "http://plex.test", Timeout = 30 }
@@ -387,7 +386,7 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         result.IsFailed.ShouldBeTrue();
         result.IsCancelled.ShouldBeFalse();
         result.Has408RequestTimeout().ShouldBeTrue();
-        result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeSameAs(innerTimeout);
+        result.HasError<ExceptionalError>().ShouldBeFalse();
     }
 
     [Test]
@@ -450,6 +449,98 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
         result.GetStatusCodeReason()!.GetStatusCode().ShouldBe((int)HttpStatusCode.NoContent);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldPreserveFinalSdkOutcome_WhenRateLimited(bool exhausted)
+    {
+        // Arrange
+        var handler = new SequenceHandler(attempt =>
+            attempt == 0 || exhausted
+                ? new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+                : CreateIdentityResponse(HttpStatusCode.OK)
+        );
+        var factory = _httpClientFixture.CreateFactory(handler);
+        using var client = factory.CreateClient(
+            new PlexApiClientOptions { ConnectionUrl = "http://plex.test", RetryCount = 1 }
+        );
+
+        // Act
+        var result = await client.General.GetIdentityAsync(CancellationToken).ToResponse();
+
+        // Assert
+        result.IsSuccess.ShouldBe(!exhausted);
+        result.Errors.Count.ShouldBe(exhausted ? 2 : 0);
+        result.GetStatusCode().ShouldBe(exhausted ? 429 : 200);
+        handler.Requests.Count.ShouldBe(2);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldRetryBodyReadAndDisposeFailedResponse_WhenJsonTransferIsTruncated(bool exhausted)
+    {
+        // Arrange
+        var failedBodies = new List<TruncatedJsonContent>();
+        var handler = new SequenceHandler(attempt =>
+        {
+            if (attempt > 0 && !exhausted)
+                return CreateIdentityResponse(HttpStatusCode.OK);
+
+            var body = new TruncatedJsonContent();
+            failedBodies.Add(body);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = body };
+        });
+        var factory = _httpClientFixture.CreateFactory(handler);
+        using var client = factory.CreateClient(
+            new PlexApiClientOptions { ConnectionUrl = "http://plex.test", RetryCount = 1 }
+        );
+
+        // Act
+        var result = await client.General.GetIdentityAsync(CancellationToken).ToResponse();
+
+        // Assert
+        handler.Requests.Count.ShouldBe(2);
+        failedBodies.Count.ShouldBe(exhausted ? 2 : 1);
+        failedBodies.ShouldAllBe(body => body.WasDisposed);
+        result.IsSuccess.ShouldBe(!exhausted);
+        result.Errors.Count.ShouldBe(exhausted ? 2 : 0);
+        result.GetStatusCode().ShouldBe(exhausted ? 502 : 200);
+        if (!exhausted)
+            result.Value.ShouldNotBeNull();
+    }
+
+    private sealed class TruncatedJsonContent : HttpContent
+    {
+        public TruncatedJsonContent()
+        {
+            Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+        }
+
+        public bool WasDisposed { get; private set; }
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            Task.FromException(new IOException("Truncated JSON transfer"));
+
+        protected override Task SerializeToStreamAsync(
+            Stream stream,
+            TransportContext? context,
+            CancellationToken cancellationToken
+        ) => Task.FromException(new IOException("Truncated JSON transfer"));
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            WasDisposed = true;
+            base.Dispose(disposing);
+        }
     }
 
     private static HttpResponseMessage CreateIdentityResponse(HttpStatusCode statusCode) =>

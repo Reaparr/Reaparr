@@ -35,6 +35,7 @@ public class ValidatePlexTvTokenCommandHandlerUnitTests : BaseUnitTest
         false
     )]
     [Arguments(HttpStatusCode.Unauthorized, "{", false)]
+    [Arguments(HttpStatusCode.Unauthorized, """{"errors":[null]}""", false)]
     public async Task ShouldPreserveFailureClassification_WhenBodyCannotBeRead(
         HttpStatusCode status,
         string body,

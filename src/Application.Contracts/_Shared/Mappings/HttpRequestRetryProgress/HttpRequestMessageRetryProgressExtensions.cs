@@ -6,6 +6,13 @@ public static class HttpRequestMessageRetryProgressExtensions
         "RetryProgressCallbackKey"
     );
     private static readonly HttpRequestOptionsKey<int> _retryCountKey = new("RetryCountKey");
+    private static readonly HttpRequestOptionsKey<bool> _bufferJsonResponseKey = new("BufferJsonResponseKey");
+
+    public static void SetBufferJsonResponse(this HttpRequestMessage request) =>
+        request.Options.Set(_bufferJsonResponseKey, true);
+
+    public static bool GetBufferJsonResponse(this HttpRequestMessage request) =>
+        request.Options.TryGetValue(_bufferJsonResponseKey, out var buffer) && buffer;
 
     public static void SetRetryProgressCallback(
         this HttpRequestMessage request,
