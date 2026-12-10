@@ -1,28 +1,28 @@
 using Flurl;
-using LukeHagar.PlexAPI.SDK.Models.Requests;
+using OpenPlexApi.Client;
 
 namespace Reaparr.PlexApi;
 
 public static class DashTranscodeUrlExtensions
 {
     public static Url ApplyDashTranscodeQueryParams(this Url url, MakeDecisionRequest request, string token) =>
-        url.SetQueryParam("hasMDE", request.HasMDE)
+        url.SetQueryParam("hasMDE", ClientUtils.ParameterToString(request.HasMDE))
             .SetQueryParam("path", request.Path)
             .SetQueryParam("mediaIndex", request.MediaIndex)
             .SetQueryParam("partIndex", request.PartIndex)
-            .SetQueryParam("protocol", request.Protocol)
-            .SetQueryParam("directPlay", request.DirectPlay)
-            .SetQueryParam("directStream", request.DirectStream)
-            .SetQueryParam("directStreamAudio", request.DirectStreamAudio)
+            .SetQueryParam("protocol", ClientUtils.ParameterToString(request.Protocol))
+            .SetQueryParam("directPlay", ClientUtils.ParameterToString(request.DirectPlay))
+            .SetQueryParam("directStream", ClientUtils.ParameterToString(request.DirectStream))
+            .SetQueryParam("directStreamAudio", ClientUtils.ParameterToString(request.DirectStreamAudio))
             .SetQueryParam("subtitleSize", request.SubtitleSize)
             .SetQueryParam("audioBoost", request.AudioBoost)
-            .SetQueryParam("location", request.Location)
-            .SetQueryParam("autoAdjustQuality", request.AutoAdjustQuality)
-            .SetQueryParam("autoAdjustSubtitle", request.AutoAdjustSubtitle)
+            .SetQueryParam("location", ClientUtils.ParameterToString(request.Location))
+            .SetQueryParam("autoAdjustQuality", ClientUtils.ParameterToString(request.AutoAdjustQuality))
+            .SetQueryParam("autoAdjustSubtitle", ClientUtils.ParameterToString(request.AutoAdjustSubtitle))
             .SetQueryParam("maxVideoBitrate", request.PeakBitrate)
             .SetQueryParam("mediaBufferSize", request.MediaBufferSize)
             .SetQueryParam("session", request.TranscodeSessionId)
-            .SetQueryParam("subtitles", request.Subtitles)
+            .SetQueryParam("subtitles", ClientUtils.ParameterToString(request.Subtitles))
             .SetQueryParam("videoResolution", request.VideoResolution)
             .SetQueryParam("videoQuality", request.VideoQuality)
             .SetQueryParam("X-Plex-Session-Identifier", request.XPlexSessionIdentifier)

@@ -1,5 +1,5 @@
 using Flurl;
-using LukeHagar.PlexAPI.SDK.Models.Components;
+using OpenPlexApi.Model;
 
 namespace Reaparr.PlexApi;
 
@@ -48,29 +48,62 @@ public class GetDashTranscodeDecisionCommandHandler
         var token = tokenResult.Value;
 
         var connectionResult = await _dbContext.ChoosePlexServerConnection(command.PlexServerId, cancellationToken);
-        if (connectionResult.IsFailed)
+        if (connectionResult.IsCancelledOrFailed)
             return connectionResult.ToResult();
-        var options = new PlexApiClientOptions
-        {
-            ConnectionUrl = connectionResult.Value.Url,
-            Timeout = 30,
-            RetryCount = 0,
-        };
-
         var decisionRequest = command.DecisionRequest;
+        var makeDecisionRequest = decisionRequest.ToMakeDecisionRequest();
 
         var debugDecisionUrl = new Url(connectionResult.Value.Url)
             .AppendPathSegment("video/:/transcode/universal/decision")
-            .ApplyDashTranscodeQueryParams(decisionRequest.ToMakeDecisionRequest(), token.AuthToken)
+            .ApplyDashTranscodeQueryParams(makeDecisionRequest, token.AuthToken)
             .ToString();
 
         _log.Here().Information("Requesting Plex transcode decision URL: {Url}", debugDecisionUrl);
 
-        var client = _plexApiClientFactory.CreateClient(token.AuthToken, options, cancellationToken);
+        using var client = _plexApiClientFactory.CreateClient(
+            token.AuthToken,
+            new PlexApiClientOptions
+            {
+                ConnectionUrl = connectionResult.Value.Url,
+                Timeout = 30,
+                RetryCount = 0,
+                ClientId = makeDecisionRequest.ClientIdentifier,
+            }
+        );
         var decisionResponse = await client
-            .Transcoder.MakeDecisionAsync(decisionRequest.ToMakeDecisionRequest())
-            .ToResponse(cancellationToken);
-
+            .Transcoder.MakeDecisionAsync(
+                makeDecisionRequest.TranscodeType,
+                xPlexProduct: makeDecisionRequest.Product,
+                xPlexVersion: makeDecisionRequest.Version,
+                xPlexPlatform: makeDecisionRequest.Platform,
+                xPlexPlatformVersion: makeDecisionRequest.PlatformVersion,
+                xPlexDevice: makeDecisionRequest.Device,
+                xPlexModel: makeDecisionRequest.Model,
+                xPlexDeviceName: makeDecisionRequest.DeviceName,
+                transcodeSessionId: makeDecisionRequest.TranscodeSessionId,
+                audioBoost: makeDecisionRequest.AudioBoost,
+                autoAdjustQuality: makeDecisionRequest.AutoAdjustQuality,
+                autoAdjustSubtitle: makeDecisionRequest.AutoAdjustSubtitle,
+                directPlay: makeDecisionRequest.DirectPlay,
+                directStream: makeDecisionRequest.DirectStream,
+                directStreamAudio: makeDecisionRequest.DirectStreamAudio,
+                hasMDE: makeDecisionRequest.HasMDE,
+                location: makeDecisionRequest.Location,
+                mediaBufferSize: makeDecisionRequest.MediaBufferSize,
+                mediaIndex: makeDecisionRequest.MediaIndex,
+                partIndex: makeDecisionRequest.PartIndex,
+                path: makeDecisionRequest.Path,
+                peakBitrate: makeDecisionRequest.PeakBitrate,
+                protocol: makeDecisionRequest.Protocol,
+                subtitleSize: makeDecisionRequest.SubtitleSize,
+                subtitles: makeDecisionRequest.Subtitles,
+                videoResolution: makeDecisionRequest.VideoResolution,
+                videoQuality: makeDecisionRequest.VideoQuality,
+                xPlexClientProfileExtra: makeDecisionRequest.XPlexClientProfileExtra,
+                xPlexSessionIdentifier: makeDecisionRequest.XPlexSessionIdentifier,
+                cancellationToken: cancellationToken
+            )
+            .ToResponse();
         if (decisionResponse.IsCancelledOrFailed)
         {
             if (decisionResponse.HasPlex401UnauthorizedError())
@@ -88,10 +121,9 @@ public class GetDashTranscodeDecisionCommandHandler
             return decisionResponse.ToResult();
         }
 
-        var mediaContainer = decisionResponse.Value.MediaContainerWithDecision?.MediaContainer;
+        var mediaContainer = decisionResponse.Value.MediaContainer;
         if (mediaContainer is null)
             return Result.Fail("Invalid decision response: missing MediaContainer").LogError();
-
         var summary = new GetDashTranscodeDecisionResult
         {
             GeneralDecisionCode = mediaContainer.GeneralDecisionCode?.ToString() ?? "unknown",
@@ -224,16 +256,11 @@ public class GetDashTranscodeDecisionCommandHandler
         return Result.Ok(summary);
     }
 
-    private static bool IsVideoStream(MediaContainerWithDecisionStreamType streamType) =>
-        streamType.ToString() is "Video" or "1";
+    private static bool IsVideoStream(int? streamType) => streamType == (int)StreamType.Video;
 
-    private static bool IsAudioStream(MediaContainerWithDecisionStreamType streamType) =>
-        streamType.ToString() is "Audio" or "2";
+    private static bool IsAudioStream(int? streamType) => streamType == (int)StreamType.Audio;
 
-    private static VideoQuality ResolveStreamQuality(
-        MediaContainerWithDecisionStream stream,
-        MediaContainerWithDecisionMedia media
-    )
+    private static VideoQuality ResolveStreamQuality(DecisionStream stream, DecisionMedia media)
     {
         if (stream.Width is { } streamWidth)
             return ToVideoQualityByWidth(Convert.ToInt32(streamWidth));
@@ -242,23 +269,20 @@ public class GetDashTranscodeDecisionCommandHandler
             return ToVideoQuality(Convert.ToInt32(streamHeight));
 
         var mediaResolutionQuality = media.VideoResolution?.ToVideoQuality() ?? VideoQuality.Unknown;
-        if (mediaResolutionQuality is not VideoQuality.Unknown)
-            return mediaResolutionQuality;
-
-        return VideoQuality.None;
+        return mediaResolutionQuality is not VideoQuality.Unknown ? mediaResolutionQuality : VideoQuality.None;
     }
 
-    private static VideoQuality ResolveMediaQuality(MediaContainerWithDecisionMedia media)
+    private static VideoQuality ResolveMediaQuality(DecisionMedia media)
     {
         var mediaResolutionQuality = media.VideoResolution?.ToVideoQuality() ?? VideoQuality.Unknown;
         if (mediaResolutionQuality is not VideoQuality.Unknown)
             return mediaResolutionQuality;
 
-        if (media.Width is { } mediaWidth)
-            return ToVideoQualityByWidth(Convert.ToInt32(mediaWidth));
+        if (media.Width is { } width)
+            return ToVideoQualityByWidth(Convert.ToInt32(width));
 
-        if (media.Height is { } mediaHeight)
-            return ToVideoQuality(Convert.ToInt32(mediaHeight));
+        if (media.Height is { } height)
+            return ToVideoQuality(Convert.ToInt32(height));
 
         return VideoQuality.None;
     }
