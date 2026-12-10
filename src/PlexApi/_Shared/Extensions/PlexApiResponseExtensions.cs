@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Text.Json;
 using OpenPlexApi.Client;
 
@@ -64,7 +65,7 @@ public static class PlexApiResponseExtensions
 
     private static bool IsBadGatewayOrHtmlSuccess(IApiResponse response) =>
         response.ContentHeaders.ContentType?.MediaType == ContentType.TextHtml
-        || (!string.IsNullOrEmpty(response.RawContent) && response.RawContent.Contains("Bad Gateway"));
+        || response.RawContent.Trim() is "Bad Gateway" or "502 Bad Gateway";
 
     private static Result<T> ClassifyException<T>(Result<T> result)
     {
@@ -73,18 +74,20 @@ public static class PlexApiResponseExtensions
 
         return error.Exception switch
         {
-            Polly.Timeout.TimeoutRejectedException => result.Add408RequestTimeoutError().LogWarning(),
-            TaskCanceledException { InnerException: TimeoutException timeoutException } => Result
-                .Fail<T>(new ExceptionalError(timeoutException))
-                .Add408RequestTimeoutError()
-                .LogWarning(),
+            // A timed-out request has no authoritative response and is not an unexpected exception.
+            Polly.Timeout.TimeoutRejectedException or TaskCanceledException { InnerException: TimeoutException } =>
+                ResultExtensions.Create408RequestTimeoutError("Plex request timed out").ToResult<T>().LogWarning(),
             OperationCanceledException oce when oce.CancellationToken.IsCancellationRequested => ResultExtensions
                 .TaskIsCancelled(nameof(ToResponse))
                 .ToResult<T>(),
-            OperationCanceledException oce => Result
-                .Fail<T>(new ExceptionalError(new TimeoutException(oce.Message, oce)))
-                .Add408RequestTimeoutError()
+            OperationCanceledException => ResultExtensions
+                .Create408RequestTimeoutError("Plex request timed out")
+                .ToResult<T>()
                 .LogWarning(),
+            HttpRequestException
+            {
+                InnerException: SocketException { SocketErrorCode: SocketError.ConnectionRefused },
+            } => Result.Fail<T>("Plex server refused the connection").Add502BadGatewayError().LogWarning(),
             HttpRequestException => result.Add502BadGatewayError().LogWarning(),
             // JsonException and unexpected failures stay unmapped (non-502) and are logged as errors.
             _ => result.LogError(),
@@ -98,17 +101,18 @@ public static class PlexApiResponseExtensions
 
         return error.Exception switch
         {
-            Polly.Timeout.TimeoutRejectedException => result.Add408RequestTimeoutError().LogWarning(),
-            TaskCanceledException { InnerException: TimeoutException timeoutException } => Result
-                .Fail(new ExceptionalError(timeoutException))
-                .Add408RequestTimeoutError()
-                .LogWarning(),
+            // A timed-out request has no authoritative response and is not an unexpected exception.
+            Polly.Timeout.TimeoutRejectedException or TaskCanceledException { InnerException: TimeoutException } =>
+                ResultExtensions.Create408RequestTimeoutError("Plex request timed out").LogWarning(),
             OperationCanceledException oce when oce.CancellationToken.IsCancellationRequested =>
                 ResultExtensions.TaskIsCancelled(nameof(ToResponse)),
-            OperationCanceledException oce => Result
-                .Fail(new ExceptionalError(new TimeoutException(oce.Message, oce)))
-                .Add408RequestTimeoutError()
+            OperationCanceledException => ResultExtensions
+                .Create408RequestTimeoutError("Plex request timed out")
                 .LogWarning(),
+            HttpRequestException
+            {
+                InnerException: SocketException { SocketErrorCode: SocketError.ConnectionRefused },
+            } => Result.Fail("Plex server refused the connection").Add502BadGatewayError().LogWarning(),
             HttpRequestException => result.Add502BadGatewayError().LogWarning(),
             // JsonException and unexpected failures stay unmapped (non-502) and are logged as errors.
             _ => result.LogError(),
@@ -158,7 +162,8 @@ public static class PlexApiResponseExtensions
         {
             var errors = JsonSerializer.Deserialize<PlexErrorsResponseDTO>(response.RawContent)?.Errors;
             return errors
-                ?.Select(error => new PlexError(error.Message) { Code = error.Code, Status = error.Status })
+                ?.OfType<PlexErrorDTO>()
+                .Select(error => new PlexError(error.Message) { Code = error.Code, Status = error.Status })
                 .ToList()
                 ?? [];
         }

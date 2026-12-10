@@ -90,15 +90,22 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
     }
 
     [Test]
-    public async Task ShouldLeaveResponseBodyUnbuffered_WhenResponseHeadersReadIsUsed()
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    public async Task ShouldLeaveResponseBodyUnbuffered_WhenResponseHeadersReadIsUsed(bool bufferJson, bool jsonContent)
     {
         // Arrange
         var content = new TrackingContent("streamed payload");
+        content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(
+            jsonContent ? "application/json" : "application/octet-stream"
+        );
         var terminal = new SequenceTerminalHandler(() =>
             new HttpResponseMessage(HttpStatusCode.OK) { Content = content }
         );
         using var client = CreateClient(terminal);
         using var request = new HttpRequestMessage(HttpMethod.Get, "http://plex.test/stream");
+        if (bufferJson)
+            request.SetBufferJsonResponse();
 
         // Act
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
@@ -156,6 +163,30 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
         progressA.ShouldContain(progress => !progress.Completed);
         progressB.ShouldContain(progress => progress.Completed);
         progressB.ShouldContain(progress => !progress.Completed);
+    }
+
+    [Test]
+    [Arguments("GET", false, 2)]
+    [Arguments("HEAD", false, 2)]
+    [Arguments("GET", true, 2)]
+    [Arguments("POST", false, 1)]
+    public async Task ShouldRespectRetryBudgetAndMethod_WhenRateLimited(string method, bool exhausted, int expectedRequests)
+    {
+        // Arrange
+        var terminal = new SequenceTerminalHandler(
+            () => new HttpResponseMessage(HttpStatusCode.TooManyRequests),
+            () => new HttpResponseMessage(exhausted ? HttpStatusCode.TooManyRequests : HttpStatusCode.OK)
+        );
+        using var client = CreateClient(terminal);
+        using var request = new HttpRequestMessage(new HttpMethod(method), "http://plex.test/rate-limited");
+        request.SetRetryCount(1);
+
+        // Act
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, CancellationToken);
+
+        // Assert
+        response.StatusCode.ShouldBe(exhausted || method == "POST" ? HttpStatusCode.TooManyRequests : HttpStatusCode.OK);
+        terminal.RequestCount.ShouldBe(expectedRequests);
     }
 
     private HttpClient CreateClient(HttpMessageHandler terminal)

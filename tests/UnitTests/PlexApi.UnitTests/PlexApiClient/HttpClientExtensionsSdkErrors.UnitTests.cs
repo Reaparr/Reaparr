@@ -94,6 +94,55 @@ public class HttpClientExtensionsSdkErrorsUnitTests : BaseUnitTest
         result.HasStatusCode(502).ShouldBeTrue();
     }
 
+    [Test]
+    [Arguments("Bad Gateway")]
+    [Arguments("  502 Bad Gateway  ")]
+    public async Task ShouldReturn502_WhenSuccessfulResponseContainsPlainProxyError(string body)
+    {
+        // Arrange
+        using var fixture = new PlexApiHttpClientFixture(Log);
+        var factory = fixture.CreateFactory(HttpStatusCode.OK, body);
+        using var client = factory.CreateClient(new PlexApiClientOptions { ConnectionUrl = "http://plex.test" });
+
+        // Act
+        var result = await client.General.GetIdentityAsync(CancellationToken).ToResponse();
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(2);
+        result.Has502BadGatewayError().ShouldBeTrue();
+        result.HasError<ExceptionalError>().ShouldBeFalse();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldPreserveUnauthorizedAndValidDetails_WhenErrorEntriesContainNull(bool includeValidError)
+    {
+        // Arrange
+        var body = includeValidError
+            ? """{"errors":[null,{"code":1001,"status":401,"message":"Authentication rejected"},null]}"""
+            : """{"errors":[null]}""";
+        using var fixture = new PlexApiHttpClientFixture(Log);
+        var factory = fixture.CreateFactory(HttpStatusCode.Unauthorized, body);
+        using var client = factory.CreateTvClient("test-token", "test-client");
+
+        // Act
+        var result = await client
+            .PlexTvV2Authentication.GetTokenDetailsAsync(cancellationToken: CancellationToken)
+            .ToResponse();
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(includeValidError ? 3 : 2);
+        result.HasPlex401UnauthorizedError().ShouldBeTrue();
+        result.HasError<ExceptionalError>().ShouldBeFalse();
+        result
+            .Errors.OfType<PlexError>()
+            .Select(error => (error.Code, error.Status, error.Message))
+            .ShouldBe(includeValidError ? [(1001, 401, "Authentication rejected")] : []);
+    }
+
     private sealed class HtmlResponseHandler(HttpStatusCode status) : HttpMessageHandler
     {
         public int RequestCount { get; private set; }
