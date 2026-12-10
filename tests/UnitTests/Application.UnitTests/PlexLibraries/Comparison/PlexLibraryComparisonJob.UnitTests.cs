@@ -165,6 +165,7 @@ public class PlexLibraryComparisonJobUnitTests : BaseUnitTest<PlexLibraryCompari
     [Arguments(PlexMediaType.MusicArtist, JobStatus.Completed)]
     [Arguments(PlexMediaType.Movie, JobStatus.Failed)]
     [Arguments(PlexMediaType.Movie, JobStatus.Cancelled)]
+    [Arguments(PlexMediaType.MusicArtist, JobStatus.Failed)]
     public async Task ShouldPublishConsumableCompletionOnlyAfterSuccess_WhenComparisonLifecycleIsDelivered(
         PlexMediaType mediaType,
         JobStatus outcome
