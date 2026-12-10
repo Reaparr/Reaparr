@@ -1,6 +1,6 @@
 using System.Net;
 using System.Text.Json;
-using Reaparr.PlexSdkPilot.Client;
+using OpenPlexApi.Client;
 
 namespace Reaparr.PlexApi;
 

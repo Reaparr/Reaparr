@@ -1,4 +1,4 @@
-using Reaparr.PlexSdkPilot.Model;
+using OpenPlexApi.Model;
 
 namespace Reaparr.PlexApi.UnitTests;
 
@@ -58,7 +58,7 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
                     VideoFrameRate = "24p",
                     VideoProfile = "high",
                     AudioProfile = "lc",
-                    OptimizedForStreaming = MediaOptimizedForStreaming.NUMBER_1,
+                    OptimizedForStreaming = MediaOptimizedForStreaming.Enabled,
                     Part =
                     [
                         new MetadataPart

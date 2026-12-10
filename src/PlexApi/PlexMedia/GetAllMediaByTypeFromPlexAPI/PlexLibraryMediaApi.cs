@@ -1,5 +1,5 @@
 using System.Globalization;
-using Reaparr.PlexSdkPilot.Model;
+using OpenPlexApi.Model;
 
 namespace Reaparr.PlexApi;
 

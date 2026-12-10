@@ -1,6 +1,6 @@
 using LukeHagar.PlexAPI.SDK.Models.Components;
-using SdkMediaTypeString = Reaparr.PlexSdkPilot.Model.MediaTypeString;
-using SdkMediaTypeStringValueConverter = Reaparr.PlexSdkPilot.Model.MediaTypeStringValueConverter;
+using SdkMediaTypeString = OpenPlexApi.Model.MediaTypeString;
+using SdkMediaTypeStringValueConverter = OpenPlexApi.Model.MediaTypeStringValueConverter;
 
 namespace Reaparr.PlexApi;
 
@@ -148,7 +148,7 @@ public static class PlexMediaTypeToApiTypeExtensions
         value switch
         {
             SdkMediaTypeString.Artist => PlexMediaType.MusicArtist,
-            SdkMediaTypeString.Photo or SdkMediaTypeString.Photoalbum => PlexMediaType.PhotoAlbum,
+            SdkMediaTypeString.Photo or SdkMediaTypeString.PhotoAlbum => PlexMediaType.PhotoAlbum,
             SdkMediaTypeString.Movie
                 when agent is "com.plexapp.agents.none" or "tv.plex.agents.none"
                     && scanner is "Plex Video Files Scanner" or "Plex Video Files" => PlexMediaType.OtherVideos,
@@ -159,13 +159,13 @@ public static class PlexMediaTypeToApiTypeExtensions
         value switch
         {
             SdkMediaTypeString.Movie => PlexMediaType.Movie,
-            SdkMediaTypeString.Show => PlexMediaType.TvShow,
+            SdkMediaTypeString.TvShow => PlexMediaType.TvShow,
             SdkMediaTypeString.Season => PlexMediaType.Season,
             SdkMediaTypeString.Episode => PlexMediaType.Episode,
             SdkMediaTypeString.Artist => PlexMediaType.MusicArtist,
             SdkMediaTypeString.Album => PlexMediaType.MusicAlbum,
             SdkMediaTypeString.Track => PlexMediaType.MusicTrack,
-            SdkMediaTypeString.Photoalbum => PlexMediaType.PhotoAlbum,
+            SdkMediaTypeString.PhotoAlbum => PlexMediaType.PhotoAlbum,
             SdkMediaTypeString.Photo => PlexMediaType.PhotoImage,
             _ => SdkMediaTypeStringValueConverter.ToJsonValue(value).ToPlexMediaType(),
         };

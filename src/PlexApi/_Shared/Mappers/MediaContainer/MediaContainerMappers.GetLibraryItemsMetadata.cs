@@ -1,4 +1,4 @@
-using Reaparr.PlexSdkPilot.Model;
+using OpenPlexApi.Model;
 
 namespace Reaparr.PlexApi;
 
@@ -181,7 +181,7 @@ public static class MediaContainerMappers
             VideoProfile = media.VideoProfile ?? string.Empty,
             AudioProfile = media.AudioProfile ?? string.Empty,
             Parts = media.Part?.Select(x => x.ToItemPartDTO()).ToList() ?? [],
-            OptimizedForStreaming = media.OptimizedForStreaming == MediaOptimizedForStreaming.NUMBER_1,
+            OptimizedForStreaming = media.OptimizedForStreaming == MediaOptimizedForStreaming.Enabled,
         };
 
     public static LibraryMediaItemMediaDTO ToItemMediaDTO(this DetailMedia media, bool inferVideoQuality = true) =>
@@ -208,7 +208,7 @@ public static class MediaContainerMappers
             VideoProfile = media.VideoProfile ?? string.Empty,
             AudioProfile = media.AudioProfile ?? string.Empty,
             Parts = media.Part?.Select(x => x.ToItemPartDTO()).ToList() ?? [],
-            OptimizedForStreaming = media.OptimizedForStreaming == MediaOptimizedForStreaming.NUMBER_1,
+            OptimizedForStreaming = media.OptimizedForStreaming == MediaOptimizedForStreaming.Enabled,
         };
 
     public static LibraryMediaItemMediaDTO ToItemMediaDTO(this Media media, bool inferVideoQuality = true) =>
@@ -235,7 +235,7 @@ public static class MediaContainerMappers
             VideoProfile = media.VideoProfile ?? string.Empty,
             AudioProfile = media.AudioProfile ?? string.Empty,
             Parts = media.Part?.Select(x => x.ToItemPartDTO()).ToList() ?? [],
-            OptimizedForStreaming = media.OptimizedForStreaming == MediaOptimizedForStreaming.NUMBER_1,
+            OptimizedForStreaming = media.OptimizedForStreaming == MediaOptimizedForStreaming.Enabled,
         };
 
     public static LibraryMediaItemPartDTO ToItemPartDTO(this MetadataPart part) =>
@@ -321,7 +321,7 @@ public static class MediaContainerMappers
             Channels = source.Channels,
             AudioChannelLayout = source.AudioChannelLayout,
             SamplingRate = source.SamplingRate,
-            CanAutoSync = source.CanAutoSync?.Bool ?? (source.CanAutoSync?.AllowSyncOneOf == AllowSyncOneOf._1),
+            CanAutoSync = source.CanAutoSync?.Bool ?? (source.CanAutoSync?.AllowSyncOneOf == AllowSyncOneOf.Enabled),
             HearingImpaired = source.HearingImpaired,
             Dub = source.Dub,
             Title = source.Title,
@@ -374,7 +374,7 @@ public static class MediaContainerMappers
             Channels = source.Channels,
             AudioChannelLayout = source.AudioChannelLayout,
             SamplingRate = source.SamplingRate,
-            CanAutoSync = source.CanAutoSync?.Bool ?? (source.CanAutoSync?.AllowSyncOneOf == AllowSyncOneOf._1),
+            CanAutoSync = source.CanAutoSync?.Bool ?? (source.CanAutoSync?.AllowSyncOneOf == AllowSyncOneOf.Enabled),
             HearingImpaired = source.HearingImpaired,
             Dub = source.Dub,
             Title = source.Title,
