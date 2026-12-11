@@ -535,8 +535,8 @@
       },
       "OpenPlexApi": {
         "type": "Transitive",
-        "resolved": "0.3.0-preview",
-        "contentHash": "atRrPrTOXpqI/K5OxjjoWC4X0FTOkR+0HPgdwfZF72xDtUWRJd4p24JgUs9g/3vfmo2J0Dz07tI2fVA8hoBZZw=="
+        "resolved": "0.3.2-preview",
+        "contentHash": "s6CZi6th1hF7Z9bqV1tUI/GkspeXmctHAc++9T8zXMRIg2CvxdqHiIasE2CvJ+lD/Xe9DvyHh8VfDRpxBm5wEA=="
       },
       "OpenTelemetry": {
         "type": "Transitive",
@@ -1000,7 +1000,7 @@
         "dependencies": {
           "Autofac": "[9.3.5, )",
           "FastEndpoints": "[9.0.0, )",
-          "OpenPlexApi": "[0.3.0-preview, )",
+          "OpenPlexApi": "[0.3.2-preview, )",
           "Polly.Core": "[8.9.1, )",
           "Reaparr.Application.Contracts": "[1.0.0, )",
           "Reaparr.Data.Contracts": "[1.0.0, )",
