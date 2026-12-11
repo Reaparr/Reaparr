@@ -4,22 +4,22 @@
         <AssemblyName>Reaparr.Application</AssemblyName>
     </PropertyGroup>
     <ItemGroup>
-        <PackageReference Include="Quartz" Version="4.9.0-preview-20261123-1315" />
-        <PackageReference Include="CSharpier.MsBuild" Version="1.4.1">
+        <PackageReference Include="Quartz" Version="4.9.2" />
+        <PackageReference Include="CSharpier.MsBuild" Version="1.4.2">
             <PrivateAssets>all</PrivateAssets>
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
         <PackageReference Include="Downloader" Version="7.1.0" />
         <PackageReference Include="FastEndpoints" Version="9.0.0" />
         <PackageReference Include="FastEndpoints.Security" Version="9.0.0" />
-        <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+        <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
         <PackageReference Include="Polly" Version="8.9.1" />
         <PackageReference Include="Polly.Core" Version="8.9.1" />
-        <PackageReference Include="PostHog" Version="2.33.0" />
+        <PackageReference Include="PostHog" Version="2.33.1" />
         <PackageReference Include="RestSharp" Version="114.1.0" />
         <PackageReference Include="Semver" Version="3.0.0" />
         <PackageReference Include="Velopack" Version="1.2.161" />
-        <PackageReference Update="Meziantou.Analyzer" Version="3.0.342">
+        <PackageReference Update="Meziantou.Analyzer" Version="3.0.353">
             <PrivateAssets>all</PrivateAssets>
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
