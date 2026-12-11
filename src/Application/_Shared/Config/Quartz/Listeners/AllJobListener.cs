@@ -29,7 +29,7 @@ public sealed class AllJobListener : IJobListener
     {
         var exception = jobException?.InnerException ?? jobException;
         if (
-            exception is not null
+            exception is not null and not JobReportedFailureException
             && (exception is not OperationCanceledException || !context.CancellationToken.IsCancellationRequested)
         )
         {

@@ -112,7 +112,11 @@ public class AllJobListenerUnitTests : BaseUnitTest<AllJobListener>
     }
 
     [Test]
-    public async Task ShouldPreserveAnAlreadyReportedBusinessOutcome_WithoutCapturingItAgain_WhenJobProvidedTerminalResult()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldPreserveAnAlreadyReportedBusinessOutcome_WithoutCapturingItAgain_WhenJobProvidedTerminalResult(
+        bool reportedException
+    )
     {
         // Arrange
         var fireTimeUtc = new DateTimeOffset(2026, 11, 5, 12, 0, 0, TimeSpan.Zero);
@@ -129,6 +133,18 @@ public class AllJobListenerUnitTests : BaseUnitTest<AllJobListener>
         context
             .SetupGet(x => x.Result)
             .Returns(new BackgroundJobResult(JobStatus.Failed, "Handled at the job boundary"));
+        var exception = reportedException
+            ? new JobExecutionException(
+                (Exception)
+                    Activator.CreateInstance(
+                        typeof(JobReportedFailureException),
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
+                        binder: null,
+                        args: new object[] { new BackgroundJobResult(JobStatus.Failed, "Handled at the job boundary") },
+                        culture: null
+                    )!
+            )
+            : null;
         JobStatusUpdate<string>? update = null;
         Mock.Mock<IProgressHubService>()
             .Setup(x =>
@@ -147,7 +163,7 @@ public class AllJobListenerUnitTests : BaseUnitTest<AllJobListener>
             .Verifiable(Times.Once());
 
         // Act
-        await Sut.JobWasExecuted(context.Object, null);
+        await Sut.JobWasExecuted(context.Object, exception);
 
         // Assert
         update.ShouldNotBeNull();

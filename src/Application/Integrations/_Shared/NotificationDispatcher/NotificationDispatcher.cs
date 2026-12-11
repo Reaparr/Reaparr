@@ -149,7 +149,12 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
                         occurrence.OccurredAt,
                         update is null
                             ? occurrence.Data
-                            : new { update.CurrentVersion, update.AvailableVersion, update.ReleaseUrls }
+                            : new
+                            {
+                                update.CurrentVersion,
+                                update.AvailableVersion,
+                                update.ReleaseUrls,
+                            }
                     );
                     foreach (var destination in destinations)
                         Enqueue(

@@ -20,7 +20,10 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
     private static readonly ResiliencePropertyKey<ILogger?> _loggerKey = new("Logger");
     private static readonly ResiliencePropertyKey<bool> _plexRequestKey = new("PlexRequest");
 
-    private static readonly ConcurrentDictionary<(int RetryCount, TimeSpan? Timeout), ResiliencePipeline<HttpResponseMessage>> _retryPipelines = new();
+    private static readonly ConcurrentDictionary<
+        (int RetryCount, TimeSpan? Timeout),
+        ResiliencePipeline<HttpResponseMessage>
+    > _retryPipelines = new();
 
     private readonly ILogger _log = log.ForContext<DefaultHttpClientRetryHandler>();
 
@@ -33,7 +36,9 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
         var progressCallback = request.GetRetryProgressCallback();
         var retryCount = Math.Max(request.GetRetryCount() ?? MAX_RETRY_ATTEMPTS, 0);
 
-        var pipeline = _retryPipelines.GetOrAdd((retryCount, request.GetPlexAttemptTimeout()), static key => CreateRetryPipeline(key.RetryCount, key.Timeout));
+        var pipeline = _retryPipelines.GetOrAdd((retryCount, request.GetPlexAttemptTimeout()), static key =>
+            CreateRetryPipeline(key.RetryCount, key.Timeout)
+        );
         var context = ResilienceContextPool.Shared.Get(cancellationToken);
         context.Properties.Set(_progressCallbackKey, progressCallback);
         context.Properties.Set(_requestUriKey, requestUri);
@@ -104,19 +109,26 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
                     ShouldHandle = static args =>
                     {
                         var plexRequest = args.Context.Properties.GetValue(_plexRequestKey, false);
-                        if (plexRequest && args.Context.Properties.GetValue(_requestMethodKey, string.Empty) is not ("GET" or "HEAD"))
+                        if (
+                            plexRequest
+                            && args.Context.Properties.GetValue(_requestMethodKey, string.Empty)
+                                is not ("GET" or "HEAD")
+                        )
                             return ValueTask.FromResult(false);
 
                         if (args.Outcome.Result is { } response)
                         {
                             var statusCode = (int)response.StatusCode;
-                            return ValueTask.FromResult(plexRequest
-                                ? statusCode is 408 or 429 or >= 500 and <= 599
-                                : response.StatusCode is HttpStatusCode.RequestTimeout
-                                    or HttpStatusCode.InternalServerError
-                                    or HttpStatusCode.BadGateway
-                                    or HttpStatusCode.ServiceUnavailable
-                                    or HttpStatusCode.GatewayTimeout);
+                            return ValueTask.FromResult(
+                                plexRequest
+                                    ? statusCode is 408 or 429 or >= 500 and <= 599
+                                    : response.StatusCode
+                                        is HttpStatusCode.RequestTimeout
+                                            or HttpStatusCode.InternalServerError
+                                            or HttpStatusCode.BadGateway
+                                            or HttpStatusCode.ServiceUnavailable
+                                            or HttpStatusCode.GatewayTimeout
+                            );
                         }
 
                         if (args.Context.CancellationToken.IsCancellationRequested)
@@ -185,7 +197,11 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
         {
             if (
                 request.GetBufferJsonResponse()
-                && string.Equals(response.Content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(
+                    response.Content.Headers.ContentType?.MediaType,
+                    "application/json",
+                    StringComparison.OrdinalIgnoreCase
+                )
             )
                 await response.Content.LoadIntoBufferAsync(int.MaxValue, cancellationToken).ConfigureAwait(false);
 
