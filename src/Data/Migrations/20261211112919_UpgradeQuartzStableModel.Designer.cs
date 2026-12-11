@@ -11,8 +11,8 @@ using Reaparr.Data;
 namespace Reaparr.Data.Migrations;
 
 [DbContext(typeof(ReaparrDbContext))]
-[Migration("20261211013220_UpgradeQuartzStableModel")]
-partial class _20261211013220_UpgradeQuartzStableModel
+[Migration("20261211112919_UpgradeQuartzStableModel")]
+partial class _20261211112919_UpgradeQuartzStableModel
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -119,6 +119,10 @@ partial class _20261211013220_UpgradeQuartzStableModel
                     .HasColumnType("TEXT")
                     .HasColumnName("EXECUTION_LOG");
 
+                b.Property<long?>("FAILED_ITEM_COUNT")
+                    .HasColumnType("INTEGER")
+                    .HasColumnName("FAILED_ITEM_COUNT");
+
                 b.Property<long>("FIRED_TIME")
                     .HasColumnType("BIGINT")
                     .HasColumnName("FIRED_TIME");
@@ -131,6 +135,14 @@ partial class _20261211013220_UpgradeQuartzStableModel
                     .IsRequired()
                     .HasColumnType("NVARCHAR(200)")
                     .HasColumnName("INSTANCE_NAME");
+
+                b.Property<string>("ITEMS")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("ITEMS");
+
+                b.Property<long?>("ITEM_COUNT")
+                    .HasColumnType("INTEGER")
+                    .HasColumnName("ITEM_COUNT");
 
                 b.Property<string>("JOB_GROUP")
                     .IsRequired()
@@ -161,6 +173,10 @@ partial class _20261211013220_UpgradeQuartzStableModel
                 b.Property<long?>("ORIGIN")
                     .HasColumnType("INTEGER")
                     .HasColumnName("ORIGIN");
+
+                b.Property<string>("REQUESTED_BY")
+                    .HasColumnType("NVARCHAR(200)")
+                    .HasColumnName("REQUESTED_BY");
 
                 b.Property<long?>("RESULT")
                     .HasColumnType("INTEGER")

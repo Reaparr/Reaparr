@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Reaparr.Data.Migrations;
 
 /// <inheritdoc />
-public partial class _20261211013220_UpgradeQuartzStableModel : Migration
+public partial class _20261211112919_UpgradeQuartzStableModel : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -35,9 +35,33 @@ public partial class _20261211013220_UpgradeQuartzStableModel : Migration
             nullable: true);
 
         migrationBuilder.AddColumn<long>(
+            name: "FAILED_ITEM_COUNT",
+            table: "QRTZ_EXECUTION_HISTORY",
+            type: "INTEGER",
+            nullable: true);
+
+        migrationBuilder.AddColumn<string>(
+            name: "ITEMS",
+            table: "QRTZ_EXECUTION_HISTORY",
+            type: "TEXT",
+            nullable: true);
+
+        migrationBuilder.AddColumn<long>(
+            name: "ITEM_COUNT",
+            table: "QRTZ_EXECUTION_HISTORY",
+            type: "INTEGER",
+            nullable: true);
+
+        migrationBuilder.AddColumn<long>(
             name: "ORIGIN",
             table: "QRTZ_EXECUTION_HISTORY",
             type: "INTEGER",
+            nullable: true);
+
+        migrationBuilder.AddColumn<string>(
+            name: "REQUESTED_BY",
+            table: "QRTZ_EXECUTION_HISTORY",
+            type: "NVARCHAR(200)",
             nullable: true);
 
         migrationBuilder.AddColumn<long>(
@@ -105,7 +129,23 @@ public partial class _20261211013220_UpgradeQuartzStableModel : Migration
             table: "QRTZ_EXECUTION_HISTORY");
 
         migrationBuilder.DropColumn(
+            name: "FAILED_ITEM_COUNT",
+            table: "QRTZ_EXECUTION_HISTORY");
+
+        migrationBuilder.DropColumn(
+            name: "ITEMS",
+            table: "QRTZ_EXECUTION_HISTORY");
+
+        migrationBuilder.DropColumn(
+            name: "ITEM_COUNT",
+            table: "QRTZ_EXECUTION_HISTORY");
+
+        migrationBuilder.DropColumn(
             name: "ORIGIN",
+            table: "QRTZ_EXECUTION_HISTORY");
+
+        migrationBuilder.DropColumn(
+            name: "REQUESTED_BY",
             table: "QRTZ_EXECUTION_HISTORY");
 
         migrationBuilder.DropColumn(
