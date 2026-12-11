@@ -7,8 +7,6 @@ namespace Reaparr.AppHost.UnitTests;
 
 public class MessagePackWireUnitTests
 {
-    public MessagePackWireUnitTests() { }
-
     [Test]
     public void ShouldPreservePatchEnumNamesAndFieldPositions_WhenSerializingForBrowser()
     {
