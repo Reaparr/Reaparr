@@ -407,12 +407,90 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
     }
 
     [Test]
+    [Arguments("\"9511\"", 9511)]
+    [Arguments("\"14719\"", 14719)]
+    [Arguments("\"54567\"", 54567)]
+    [Arguments("95.5", 95.5)]
+    public void ShouldPreserveSubtitleScoreValue_WhenPlexReturnsQuotedOrNumericScore(string score, double expected)
+    {
+        // Arrange
+        var json = "{\"id\":10867633,\"streamType\":3,\"codec\":\"srt\",\"providerTitle\":\"OpenSubtitles\",\"score\":" + score + "}";
+
+        // Act
+        var stream = System.Text.Json.JsonSerializer.Deserialize<MetadataStream>(json, HostConfiguration.CreateDefaultJsonSerializerOptions());
+
+        // Assert
+        stream.ShouldNotBeNull();
+        var encoded = System.Text.Json.JsonSerializer.SerializeToElement(stream, HostConfiguration.CreateDefaultJsonSerializerOptions()).GetProperty("score");
+        var actual = encoded.ValueKind == System.Text.Json.JsonValueKind.String
+            ? decimal.Parse(encoded.GetString()!, System.Globalization.CultureInfo.InvariantCulture)
+            : encoded.GetDecimal();
+        actual.ShouldBe((decimal)expected);
+        stream.Id.ShouldBe(10867633);
+    }
+
+    [Test]
+    [Arguments("userID", "\"119239044\"", "119239044")]
+    [Arguments("userID", "119239044", "119239044")]
+    [Arguments("albumGain", "\"-12.20\"", "-12.20")]
+    [Arguments("albumGain", "-12.20", "-12.20")]
+    [Arguments("albumPeak", "\"2.004918\"", "2.004918")]
+    [Arguments("albumPeak", "2.004918", "2.004918")]
+    [Arguments("albumRange", "\"7.571787\"", "7.571787")]
+    [Arguments("albumRange", "7.571787", "7.571787")]
+    [Arguments("gain", "\"-12.20\"", "-12.20")]
+    [Arguments("gain", "-12.20", "-12.20")]
+    [Arguments("minLines", "\"3\"", "3")]
+    [Arguments("minLines", "3", "3")]
+    [Arguments("loudness", "\"-7.54\"", "-7.54")]
+    [Arguments("lra", "\"7.29\"", "7.29")]
+    [Arguments("peak", "\"1.000000\"", "1.000000")]
+    public void ShouldPreserveNumericStreamValue_WhenPlexReturnsQuotedOrNumericEncoding(string property, string value, string expected)
+    {
+        // Arrange
+        var json = "{\"id\":82136,\"" + property + "\":" + value + "}";
+        var options = HostConfiguration.CreateDefaultJsonSerializerOptions();
+
+        // Act
+        var stream = System.Text.Json.JsonSerializer.Deserialize<MetadataStream>(json, options);
+
+        // Assert
+        stream.ShouldNotBeNull();
+        var encoded = System.Text.Json.JsonSerializer.SerializeToElement(stream, options).GetProperty(property);
+        var actual = encoded.ValueKind == System.Text.Json.JsonValueKind.String
+            ? decimal.Parse(encoded.GetString()!, System.Globalization.CultureInfo.InvariantCulture)
+            : encoded.GetDecimal();
+        actual.ShouldBe(decimal.Parse(expected, System.Globalization.CultureInfo.InvariantCulture));
+        stream.Id.ShouldBe(82136);
+    }
+
+    [Test]
+    public void ShouldDecodeEntireAudioAndLyricStreams_WhenPlexQuotesReplayGainAndLyricFields()
+    {
+        // Arrange
+        const string json = """[{"id":1,"streamType":2,"codec":"mp3","albumGain":"-12.20","albumPeak":"1.000000","albumRange":"7.571787","gain":"-12.20","loudness":"-7.54","lra":"7.29","peak":"1.000000","samplingRate":44100},{"id":2,"streamType":4,"codec":"lrc","minLines":"3","timed":"1"}]""";
+        var options = HostConfiguration.CreateDefaultJsonSerializerOptions();
+
+        // Act
+        var streams = System.Text.Json.JsonSerializer.Deserialize<List<MetadataStream>>(json, options);
+
+        // Assert
+        streams.ShouldNotBeNull();
+        streams.Select(x => x.Id).ShouldBe([1, 2]);
+        var encoded = System.Text.Json.JsonSerializer.SerializeToElement(streams, options);
+        encoded[0].GetProperty("albumPeak").ToString().ShouldBe("1.000000");
+        encoded[0].GetProperty("gain").ToString().ShouldBe("-12.20");
+        encoded[1].GetProperty("minLines").ToString().ShouldBe("3");
+    }
+
+    [Test]
     public async Task ShouldReturnPlainFailedResultWithout502_WhenResponseJsonIsMalformed()
     {
         // Arrange
+        using var logContext = TestCorrelator.CreateContext();
         var handler = new SequenceHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new StringContent("{not valid json", Encoding.UTF8, "application/json"),
+            Content = new StringContent("{\"authToken\":\"secret-token\",\"machineIdentifier\":", Encoding.UTF8, "application/json"),
         });
         var factory = _httpClientFixture.CreateFactory(handler);
         using var client = factory.CreateClient(new PlexApiClientOptions { ConnectionUrl = "http://plex.test" });
@@ -424,6 +502,15 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         result.IsFailed.ShouldBeTrue();
         result.HasStatusCode(502).ShouldBeFalse();
         result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeOfType<System.Text.Json.JsonException>();
+        var diagnostic = TestCorrelator.GetLogEventsFromCurrentContext()
+            .Single(x => x.Properties.ContainsKey("JsonExcerpt"));
+        diagnostic.Properties["OperationPath"].ToString().ShouldBe("\"/identity\"");
+        diagnostic.Properties["ResponseType"].ToString().ShouldContain(nameof(IdentityResponse));
+        diagnostic.Properties["JsonBytePosition"].ShouldBeOfType<ScalarValue>().Value.ShouldBeOfType<long>().ShouldBeGreaterThan(0);
+        var excerpt = diagnostic.Properties["JsonExcerpt"].ShouldBeOfType<ScalarValue>().Value.ShouldBeOfType<string>();
+        excerpt.ShouldContain("machineIdentifier");
+        excerpt.ShouldBe("{\"authToken\":\"secret-token\",\"machineIdentifier\":");
+        excerpt.Length.ShouldBeLessThanOrEqualTo(1024);
     }
 
     [Test]
@@ -481,7 +568,10 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
     [Arguments(false, "application/json")]
     [Arguments(true, "application/json")]
     [Arguments(false, "Application/JSON")]
-    public async Task ShouldRetryBodyReadAndDisposeFailedResponse_WhenJsonTransferIsTruncated(bool exhausted, string mediaType)
+    public async Task ShouldRetryBodyReadAndDisposeFailedResponse_WhenJsonTransferIsTruncated(
+        bool exhausted,
+        string mediaType
+    )
     {
         // Arrange
         var failedBodies = new List<TruncatedJsonContent>();
@@ -519,20 +609,24 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
     {
         // Arrange
         var attempts = 0;
-        var factory = _httpClientFixture.CreateFactory(async (_, token) =>
-        {
-            if (Interlocked.Increment(ref attempts) == 1)
-                await Task.Delay(Timeout.InfiniteTimeSpan, token);
-            return CreateIdentityResponse(HttpStatusCode.OK);
-        });
+        var factory = _httpClientFixture.CreateFactory(
+            async (_, token) =>
+            {
+                if (Interlocked.Increment(ref attempts) == 1)
+                    await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return CreateIdentityResponse(HttpStatusCode.OK);
+            }
+        );
         var progress = new List<HttpRequestRetryProgress>();
-        using var client = factory.CreateClient(new PlexApiClientOptions
-        {
-            ConnectionUrl = "http://plex.test",
-            Timeout = 1,
-            RetryCount = 1,
-            RetryProgressAction = progress.Add,
-        });
+        using var client = factory.CreateClient(
+            new PlexApiClientOptions
+            {
+                ConnectionUrl = "http://plex.test",
+                Timeout = 1,
+                RetryCount = 1,
+                RetryProgressAction = progress.Add,
+            }
+        );
 
         // Act
         var result = await client.General.GetIdentityAsync(CancellationToken).ToResponse();

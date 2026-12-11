@@ -19,9 +19,11 @@ public class PlexApiClientFactoryUnitTests : BaseUnitTest
         var expectedTokenResult = await IDbContext.GetPlexServerTokenAsync(serverId, CancellationToken);
         var dbContextFactory = new Mock<IReaparrDbContextFactory>(MockBehavior.Strict);
         dbContextFactory.Setup(x => x.CreateAsync()).ReturnsAsync(IDbContext).Verifiable(Times.Once());
-        var clientFactory = new PlexApiClientFactory(dbContextFactory.Object, Moq.Mock.Of<IHttpClientFactory>());
+        var httpClientFactory = new Mock<IHttpClientFactory>(MockBehavior.Strict);
+        var clientFactory = new PlexApiClientFactory(dbContextFactory.Object, httpClientFactory.Object);
 
         // Act
+        using var logContext = Serilog.Sinks.TestCorrelator.TestCorrelator.CreateContext();
         var result = await clientFactory.CreateClientAsync(serverId, cancellationToken: CancellationToken);
 
         // Assert
@@ -34,6 +36,9 @@ public class PlexApiClientFactoryUnitTests : BaseUnitTest
             .GetStatusCodeReason()!
             .Metadata[ResultExtensions.StatusCodeName]
             .ShouldBe(expectedTokenResult.GetStatusCodeReason()!.Metadata[ResultExtensions.StatusCodeName]);
+        Serilog.Sinks.TestCorrelator.TestCorrelator.GetLogEventsFromCurrentContext()
+            .Count(x => x.Level == Serilog.Events.LogEventLevel.Error).ShouldBe(1);
+        httpClientFactory.Verify(x => x.CreateClient(It.IsAny<string>()), Times.Never);
         dbContextFactory.Verify();
     }
 

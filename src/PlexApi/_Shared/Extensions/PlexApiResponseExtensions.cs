@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using System.Text.Json;
 using OpenPlexApi.Client;
 
@@ -16,10 +17,12 @@ public static class PlexApiResponseExtensions
     public static async Task<Result<T>> ToResponse<T>(this Task<IApiResponse<T>> operation)
         where T : class
     {
+        IApiResponse<T>? receivedResponse = null;
         var result = await Result
             .Try(async Task<Result<T>> () =>
             {
                 var response = await operation.ConfigureAwait(false);
+                receivedResponse = response;
                 if (!response.IsSuccessStatusCode)
                     return ToFailureResult<T>(response);
 
@@ -28,7 +31,6 @@ public static class PlexApiResponseExtensions
 
                 if (typeof(T) != typeof(Stream) && string.IsNullOrWhiteSpace(response.RawContent))
                     return Result.Fail<T>("Plex returned an empty response").Add502BadGatewayError().LogError();
-
                 var value = response.Deserialize();
                 if (value is null)
                     return Result.Fail<T>("Plex returned an empty response").Add502BadGatewayError().LogError();
@@ -36,6 +38,13 @@ public static class PlexApiResponseExtensions
                 return Result.Ok(value).AddStatusCode(response.StatusCode);
             })
             .ConfigureAwait(false);
+
+        if (
+            receivedResponse is not null
+            && result.IsFailed
+            && result.Errors[0] is ExceptionalError { Exception: JsonException exception }
+        )
+            Result.Try(() => LogJsonFailure(receivedResponse, exception, typeof(T))).LogIfFailed();
 
         return ClassifyException(result);
     }
@@ -61,6 +70,37 @@ public static class PlexApiResponseExtensions
             .ConfigureAwait(false);
 
         return ClassifyException(result);
+    }
+
+    private static void LogJsonFailure(IApiResponse response, JsonException exception, Type responseType)
+    {
+        var json = response.RawContent;
+        var lineStart = 0;
+        for (long line = 0; line < exception.LineNumber.GetValueOrDefault(); line++)
+        {
+            var newline = json.IndexOf('\n', lineStart);
+            if (newline < 0)
+                break;
+            lineStart = newline + 1;
+        }
+
+        var remaining = Encoding.UTF8.GetBytes(json.AsSpan(lineStart).ToString());
+        var bytePosition = (int)Math.Min(exception.BytePositionInLine.GetValueOrDefault(), remaining.Length);
+        var position = lineStart + Encoding.UTF8.GetCharCount(remaining.AsSpan(0, bytePosition));
+        var start = Math.Max(0, position - 512);
+        var excerpt = json.Substring(start, Math.Min(1024, json.Length - start));
+        _log.Here()
+            .Error(
+                "Plex JSON deserialization failed for {ResponseType} at {OperationPath}: JSON path {JsonPath}, line {JsonLine}, byte {JsonBytePosition}. Response length {ResponseLength}; excerpt starts at character {ExcerptStart}: {JsonExcerpt}",
+                responseType.FullName,
+                response.RequestUri?.AbsolutePath ?? response.Path,
+                exception.Path,
+                exception.LineNumber,
+                exception.BytePositionInLine,
+                json.Length,
+                start,
+                excerpt
+            );
     }
 
     private static bool IsBadGatewayOrHtmlSuccess(IApiResponse response) =>
