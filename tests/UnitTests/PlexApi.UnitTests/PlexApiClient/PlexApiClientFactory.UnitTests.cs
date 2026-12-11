@@ -36,8 +36,10 @@ public class PlexApiClientFactoryUnitTests : BaseUnitTest
             .GetStatusCodeReason()!
             .Metadata[ResultExtensions.StatusCodeName]
             .ShouldBe(expectedTokenResult.GetStatusCodeReason()!.Metadata[ResultExtensions.StatusCodeName]);
-        Serilog.Sinks.TestCorrelator.TestCorrelator.GetLogEventsFromCurrentContext()
-            .Count(x => x.Level == Serilog.Events.LogEventLevel.Error).ShouldBe(1);
+        Serilog
+            .Sinks.TestCorrelator.TestCorrelator.GetLogEventsFromCurrentContext()
+            .Count(x => x.Level == Serilog.Events.LogEventLevel.Error)
+            .ShouldBe(1);
         httpClientFactory.Verify(x => x.CreateClient(It.IsAny<string>()), Times.Never);
         dbContextFactory.Verify();
     }
