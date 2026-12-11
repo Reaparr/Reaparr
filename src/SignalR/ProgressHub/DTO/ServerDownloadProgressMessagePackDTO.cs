@@ -1,5 +1,4 @@
 ﻿using MessagePack;
-using MessagePack.Formatters;
 
 namespace Reaparr.SignalR;
 
@@ -19,7 +18,7 @@ public record ServerDownloadProgressMessagePackDTO
     public required List<DownloadProgressMessagePackDTO> Downloads { get; init; }
 }
 
-[MessagePackObject]
+[MessagePackObject(EnumAsString = true)]
 public record DownloadProgressMessagePackDTO
 {
     [MessagePack.Key(0)]
@@ -29,11 +28,9 @@ public record DownloadProgressMessagePackDTO
     public required string Title { get; init; }
 
     [MessagePack.Key(2)]
-    [MessagePackFormatter(typeof(EnumAsStringFormatter<PlexMediaType>))]
     public required PlexMediaType MediaType { get; init; }
 
     [MessagePack.Key(3)]
-    [MessagePackFormatter(typeof(EnumAsStringFormatter<DownloadStatus>))]
     public required DownloadStatus Status { get; init; }
 
     [MessagePack.Key(4)]

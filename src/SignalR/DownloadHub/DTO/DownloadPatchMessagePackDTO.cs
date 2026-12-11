@@ -1,5 +1,4 @@
 using MessagePack;
-using MessagePack.Formatters;
 
 namespace Reaparr.SignalR;
 
@@ -19,7 +18,7 @@ public record DownloadPatchMessagePackDTO
     public required List<Guid> DeletedIds { get; init; }
 }
 
-[MessagePackObject]
+[MessagePackObject(EnumAsString = true)]
 public record DownloadPatchEntryMessagePackDTO
 {
     [MessagePack.Key(0)]
@@ -29,7 +28,6 @@ public record DownloadPatchEntryMessagePackDTO
     public required Guid ParentId { get; init; }
 
     [MessagePack.Key(2)]
-    [MessagePackFormatter(typeof(EnumAsStringFormatter<DownloadStatus>))]
     public required DownloadStatus Status { get; init; }
 
     [MessagePack.Key(3)]

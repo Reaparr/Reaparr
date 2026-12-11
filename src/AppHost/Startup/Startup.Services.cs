@@ -2,6 +2,7 @@ using System.Reflection;
 using FastEndpoints.OpenApi;
 using FastEndpoints.Security;
 using MessagePack;
+using MessagePack.SignalR;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
@@ -135,12 +136,7 @@ public static partial class Startup
                 .AddJsonProtocol(options =>
                     options.PayloadSerializerOptions = DefaultJsonSerializerOptions.ConfigStandard
                 )
-                .AddMessagePackProtocol(options =>
-                {
-                    options.SerializerOptions = MessagePackSerializerOptions.Standard.WithSecurity(
-                        MessagePackSecurity.UntrustedData
-                    );
-                });
+                .AddMessagePackProtocol(options => options.SerializerOptions = MessagePackSerializerOptions.Default);
 
             services.AddSerilogHub<LogHub>();
 
