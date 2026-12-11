@@ -1,5 +1,5 @@
-import { PlexServerPaths, SettingsPaths } from '@api-urls';
-import { headers } from '@fixtures';
+import { PlexLibraryPaths, PlexServerPaths, SettingsPaths } from '@api-urls';
+import { headers, type IBasePageSetupResult } from '@fixtures';
 import { generateFailedResultDTO, generateResultDTO } from '@mock';
 
 describe('Reaparr Server Dialog', () => {
@@ -8,7 +8,7 @@ describe('Reaparr Server Dialog', () => {
 			plexAccountCount: 1,
 			plexServerCount: 5,
 			plexMovieLibraryCount: 5,
-		});
+		}).as('serverSetup');
 
 		cy.visitEmptyPage();
 		cy.getCy('page-load-completed', { timeout: 20000 }).should('be.visible');
@@ -25,13 +25,6 @@ describe('Reaparr Server Dialog', () => {
 		}
 
 		cy.getCy('server-stats-export-image').should('be.visible');
-		cy.getCy('server-stats-summary-tab').then(($tab) => {
-			const top = $tab[0]!.getBoundingClientRect().top;
-			cy.getCy('server-stats-content').scrollTo('bottom');
-			cy.getCy('server-stats-summary-tab').should(($scrolledTab) => {
-				expect($scrolledTab[0]!.getBoundingClientRect().top, 'stats tabs stay fixed').to.equal(top);
-			});
-		});
 		cy.getCy('server-dialog-tab-6').should('be.visible');
 		cy.getCy('server-stats-export-image').should('be.visible');
 		cy.getCy('server-dialog-tab-1').click();
@@ -47,6 +40,68 @@ describe('Reaparr Server Dialog', () => {
 		cy.getCy('server-stats-export-image').should('be.visible');
 		cy.getCy('server-dialog-close-btn').click();
 		cy.getCy('server-dialog-cy').should('not.exist');
+	});
+
+	it('Should keep many detailed library rows width-scaled and reachable while summary still fits', () => {
+		// Arrange
+		cy.get<IBasePageSetupResult>('@serverSetup').then((setup) => {
+			const libraries = setup.plexServers.flatMap((server, serverIndex) => {
+				const library = setup.plexLibraries.find((item) => item.plexServerId === server.id)!;
+				return Array.from({ length: 30 }, (_, index) => ({
+					...library,
+					id: 10000 + serverIndex * 30 + index,
+					title: `Statistics library ${String(index + 1).padStart(2, '0')}`,
+				}));
+			});
+			cy.intercept('GET', PlexLibraryPaths.getAllPlexLibrariesEndpoint(), {
+				statusCode: 200,
+				body: generateResultDTO(libraries),
+				...headers,
+			});
+		});
+		cy.reload();
+		cy.getCy('page-load-completed', { timeout: 20000 }).should('be.visible');
+		cy.getCy('server-dialog-2').filter(':visible').first().click();
+		cy.getCy('server-dialog-tab-6').click();
+
+		for (const height of [800, 500]) {
+			// Act
+			cy.viewport(1280, height);
+			cy.getCy('server-stats-detailed-tab').click();
+			cy.getCy('server-stats-library-grid').find('[data-library-id]').should('have.length', 30);
+
+			// Assert
+			cy.getCy('server-stats-content').should(($content) => {
+				const content = $content[0]!;
+				const artwork = content.querySelector<HTMLElement>('[data-cy="server-stats-artwork"]')!;
+				expect(artwork.getBoundingClientRect().width, 'detailed artwork scales by width only')
+					.to.be.closeTo(Math.min(content.clientWidth, 1200), 2);
+				expect(content.scrollHeight, 'many libraries require scrolling').to.be.greaterThan(content.clientHeight);
+			});
+			cy.getCy('server-stats-detailed-tab').then(($tab) => {
+				const tabTop = $tab[0]!.getBoundingClientRect().top;
+				cy.getCy('server-stats-content').scrollTo('bottom');
+				cy.getCy('server-stats-content').should(($content) => {
+					const content = $content[0]!;
+					const lastRow = content.querySelector<HTMLElement>('[data-library-id]:last-child')!;
+					const bounds = content.getBoundingClientRect();
+					const rowBounds = lastRow.getBoundingClientRect();
+					expect(rowBounds.top, 'last row starts inside scroll region').to.be.gte(bounds.top - 1);
+					expect(rowBounds.bottom, 'last row ends inside scroll region').to.be.lte(bounds.bottom + 1);
+				});
+				cy.getCy('server-stats-detailed-tab').should(($fixedTab) => {
+					expect($fixedTab[0]!.getBoundingClientRect().top, 'mode tabs remain fixed').to.equal(tabTop);
+				});
+			});
+			cy.getCy('server-stats-summary-tab').click();
+			cy.getCy('server-stats-content').should(($content) => {
+				const content = $content[0]!;
+				const artwork = content.querySelector<HTMLElement>('[data-cy="server-stats-artwork"]')!;
+				const bounds = artwork.getBoundingClientRect();
+				expect(bounds.width, 'summary fits width').to.be.lte(content.clientWidth + 1);
+				expect(bounds.height, 'summary fits height').to.be.lte(content.clientHeight + 1);
+			});
+		}
 	});
 
 	it('masks library control labels without changing which library they address', () => {

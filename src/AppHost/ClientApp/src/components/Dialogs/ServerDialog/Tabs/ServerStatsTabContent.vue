@@ -20,6 +20,7 @@
 		<div
 			ref="previewContainer"
 			class="server-stats-content"
+			:class="{ 'server-stats-content--detailed': mode === 'detailed' }"
 			data-cy="server-stats-content">
 			<div
 				class="server-stats-preview-frame"
@@ -98,7 +99,7 @@ const { width: previewWidth, height: previewHeight } = useElementSize(previewCon
 const { height: artworkHeight } = useElementSize(previewArtwork, { width: 1200, height: 1200 });
 const previewScale = computed(() => Math.min(
 	get(previewWidth) / 1200,
-	get(previewHeight) / (get(artworkHeight) || 1200),
+	get(mode) === 'summary' ? get(previewHeight) / (get(artworkHeight) || 1200) : 1,
 	1,
 ));
 
@@ -159,6 +160,12 @@ async function exportImage(): Promise<void> {
 	display: grid;
 	place-items: center;
 	contain: size;
+
+	&--detailed {
+		overflow-y: auto;
+		align-items: start;
+		overscroll-behavior: contain;
+	}
 }
 
 .server-stats-preview-frame {
