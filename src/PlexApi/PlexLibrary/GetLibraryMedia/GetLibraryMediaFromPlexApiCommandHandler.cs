@@ -61,7 +61,7 @@ public class GetLibraryMediaFromPlexApiCommandHandler
                 if (library is null)
                 {
                     await _librarySyncProgressStore.StartAsync(plexLibrary.Id, plexLibrary.Type);
-                    return ResultExtensions.EntityNotFound(nameof(PlexLibrary), plexLibrary.Id);
+                    return ResultExtensions.Create404NotFoundResult($"Plex library {plexLibrary.Name} with id {plexLibrary.Id} and section key {plexLibrary.Key} could not be found on server with id {plexLibrary.PlexServerId}");
                 }
 
                 library.Id = plexLibrary.Id;
@@ -161,7 +161,7 @@ public class GetLibraryMediaFromPlexApiCommandHandler
             );
         });
 
-        result.LogIfFailed();
+            result.LogIfFailed();
 
         if (result.IsFailed && command.MediaType is null)
             await _librarySyncProgressStore.UpdateErrorAsync(plexLibrary.Id, result.ToResult());

@@ -641,6 +641,8 @@ public class DbContextExtensionsPlexServerConnectionUnitTests : BaseUnitTest
         // Assert
         result.IsFailed.ShouldBeTrue();
         result.HasPlex401UnauthorizedError().ShouldBeTrue();
+        result.Errors[0].Message.ShouldContain(server.Name);
+        result.Errors[0].Message.ShouldContain(server.Id.ToString());
     }
 
     [Test]

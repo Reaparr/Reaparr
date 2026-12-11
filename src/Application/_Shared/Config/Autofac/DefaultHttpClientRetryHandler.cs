@@ -119,6 +119,8 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
                         if (args.Outcome.Result is { } response)
                         {
                             var statusCode = (int)response.StatusCode;
+                            if (statusCode is 401 or 601)
+                                return ValueTask.FromResult(false);
                             return ValueTask.FromResult(
                                 plexRequest
                                     ? statusCode is 408 or 429 or >= 500 and <= 599

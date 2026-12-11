@@ -178,8 +178,9 @@ public static partial class DbContextExtensions
             if (token is not null)
                 return Result.Ok(token);
 
+            var serverName = await dbContext.GetPlexServerNameById(plexServerId);
             return Result
-                .Fail("Could not find any authenticationToken for PlexServer with id: {PlexServerId}", plexServerId)
+                .Fail("Could not find any authenticationToken for PlexServer {PlexServerName} with id: {PlexServerId}", serverName, plexServerId)
                 .AddPlex401UnauthorizedError()
                 .LogError();
         }
@@ -205,10 +206,12 @@ public static partial class DbContextExtensions
         if (accountToken is not null)
             return Result.Ok(accountToken);
 
+        var accountName = await dbContext.GetPlexAccountDisplayName(plexAccountId, cancellationToken);
+        var plexServerName = await dbContext.GetPlexServerNameById(plexServerId);
         return Result
             .Fail(
                 new Error(
-                    $"Could not find an authenticationToken for PlexAccount with id: {plexAccountId} and PlexServer with id: {plexServerId}"
+                    $"Could not find an authenticationToken for PlexAccount {accountName} with id: {plexAccountId} and PlexServer {plexServerName} with id: {plexServerId}"
                 )
             )
             .LogError();

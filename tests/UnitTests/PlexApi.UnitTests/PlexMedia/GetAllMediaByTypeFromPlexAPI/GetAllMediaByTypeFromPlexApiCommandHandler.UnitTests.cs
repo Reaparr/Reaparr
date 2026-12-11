@@ -196,6 +196,11 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
         {
             result.IsFailed.ShouldBeTrue();
             result.Errors.Count.ShouldBe(1);
+            if (scenario == "overlapping")
+            {
+                result.Errors[0].Message.ShouldContain(library.Name);
+                result.Errors[0].Message.ShouldContain(library.Id.ToString());
+            }
             result.IsCancelled.ShouldBeFalse();
         }
         else

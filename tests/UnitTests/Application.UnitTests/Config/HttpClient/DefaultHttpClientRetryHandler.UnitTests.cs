@@ -207,6 +207,9 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
     [Arguments("GET", true, 522, 2)]
     [Arguments("POST", true, 522, 1)]
     [Arguments("GET", false, 522, 1)]
+    [Arguments("GET", true, 401, 1)]
+    [Arguments("GET", false, 401, 1)]
+    [Arguments("GET", true, 601, 1)]
     public async Task ShouldPreserveClientSpecificRetryPolicy(
         string method,
         bool plexRequest,
