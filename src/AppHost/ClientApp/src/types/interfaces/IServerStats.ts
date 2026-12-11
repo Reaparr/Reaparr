@@ -13,6 +13,9 @@ export interface IServerStats {
 	tvShowCount: number;
 	seasonCount: number;
 	episodeCount: number;
+	photoCount: number;
+	musicTrackCount: number;
+	otherVideoCount: number;
 	hasIndexedData: boolean;
 	status: ServerStatsStatus;
 }

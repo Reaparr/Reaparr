@@ -18,13 +18,24 @@
 				data-cy="server-stats-detailed-tab" />
 		</q-tabs>
 		<div
+			ref="previewContainer"
 			class="server-stats-content"
 			data-cy="server-stats-content">
-			<ServerStatsArtwork
-				:server-name="serverName"
-				:server-enabled="serverEnabled"
-				:stats="stats"
-				:mode="mode" />
+			<div
+				class="server-stats-preview-frame"
+				:style="{ width: `${1200 * previewScale}px`, height: `${artworkHeight * previewScale}px` }">
+				<div
+					ref="previewArtwork"
+					class="server-stats-preview-artwork"
+					:style="{ transform: `scale(${previewScale})` }">
+					<ServerStatsArtwork
+						:server-name="serverName"
+						:server-enabled="serverEnabled"
+						:stats="stats"
+						:mode="mode"
+						export-mode />
+				</div>
+			</div>
 		</div>
 		<Teleport
 			v-if="actionsTarget"
@@ -81,6 +92,15 @@ const $q = useQuasar();
 const libraryStore = useLibraryStore();
 const serverStore = useServerStore();
 const exportContainer = useTemplateRef<HTMLElement>('exportContainer');
+const previewContainer = useTemplateRef<HTMLElement>('previewContainer');
+const previewArtwork = useTemplateRef<HTMLElement>('previewArtwork');
+const { width: previewWidth, height: previewHeight } = useElementSize(previewContainer);
+const { height: artworkHeight } = useElementSize(previewArtwork, { width: 1200, height: 1200 });
+const previewScale = computed(() => Math.min(
+	get(previewWidth) / 1200,
+	get(previewHeight) / (get(artworkHeight) || 1200),
+	1,
+));
 
 const serverName = computed(() => serverStore.getServerName(props.plexServerId) || t('general.error.unknown'));
 const serverEnabled = computed(() => serverStore.getServer(props.plexServerId)?.isEnabled ?? false);
@@ -135,8 +155,22 @@ async function exportImage(): Promise<void> {
 .server-stats-content {
 	flex: 1 1 auto;
 	min-height: 0;
-	overflow: auto;
-	overscroll-behavior: contain;
+	min-width: 0;
+	display: grid;
+	place-items: center;
+	contain: size;
+}
+
+.server-stats-preview-frame {
+	position: relative;
+}
+
+.server-stats-preview-artwork {
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 1200px;
+	transform-origin: top left;
 }
 
 .server-stats-export-container {

@@ -90,6 +90,9 @@ const metrics = computed(() => [
 	{ mediaType: PlexMediaType.TvShow, count: props.stats.hasIndexedData ? props.stats.tvShowCount : null },
 	{ mediaType: PlexMediaType.Season, count: props.stats.hasIndexedData ? props.stats.seasonCount : null },
 	{ mediaType: PlexMediaType.Episode, count: props.stats.hasIndexedData ? props.stats.episodeCount : null },
+	{ mediaType: PlexMediaType.PhotoImage, count: props.stats.hasIndexedData ? props.stats.photoCount : null },
+	{ mediaType: PlexMediaType.MusicTrack, count: props.stats.hasIndexedData ? props.stats.musicTrackCount : null },
+	{ mediaType: PlexMediaType.OtherVideos, count: props.stats.hasIndexedData ? props.stats.otherVideoCount : null },
 ] as const);
 </script>
 
@@ -101,7 +104,7 @@ const metrics = computed(() => [
 	--server-stats-text: #fff;
 	--server-stats-muted: #bdbdbd;
 	--server-stats-line: rgb(255 255 255 / 12%);
-	--server-stats-columns: minmax(0, 1.4fr) repeat(4, minmax(0, 1fr));
+	--server-stats-columns: repeat(4, minmax(0, 1fr));
 	--server-stats-library-columns: minmax(0, 2.4fr) repeat(3, minmax(0, 1fr));
 	--server-stats-row-padding: 16px;
 	container: server-stats / inline-size;
@@ -317,7 +320,7 @@ const metrics = computed(() => [
 	.server-stats-artwork__metrics:not(.server-stats-artwork__metrics--summary) {
 		.server-stats-artwork__compact-size {
 			grid-column: 1;
-			grid-row: 1 / span 4;
+			grid-row: 1 / span 7;
 		}
 
 		:deep(.server-stats-count) {
