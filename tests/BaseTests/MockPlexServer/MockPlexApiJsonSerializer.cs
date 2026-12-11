@@ -127,7 +127,7 @@ public class JsonPropertyEnumConverter : JsonConverter
 
 public sealed class PlexBooleanIntegerConverter : JsonConverter
 {
-    public PlexBooleanIntegerConverter() { }
+    internal PlexBooleanIntegerConverter() { }
 
     public override bool CanRead => false;
 
