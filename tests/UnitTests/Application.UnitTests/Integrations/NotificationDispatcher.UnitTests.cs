@@ -340,7 +340,12 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
             ReleaseNotes = [],
         };
 
-        static async Task ExpectUpdate(Receiver receiver, CancellationToken cancellationToken, string path, string version)
+        static async Task ExpectUpdate(
+            Receiver receiver,
+            CancellationToken cancellationToken,
+            string path,
+            string version
+        )
         {
             var request = await receiver.Requests.Reader.ReadAsync(cancellationToken);
             request.Path.ShouldBe(path);
