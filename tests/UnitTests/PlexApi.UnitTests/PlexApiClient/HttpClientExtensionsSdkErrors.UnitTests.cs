@@ -102,10 +102,9 @@ public class HttpClientExtensionsSdkErrorsUnitTests : BaseUnitTest
     {
         // Arrange
         using var request = new HttpRequestMessage(HttpMethod.Delete, "http://plex.test/item");
-        using var response = new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = new StringContent("<html>proxy failure</html>", Encoding.UTF8, "TeXt/HtMl"),
-        };
+        using var content = new StringContent("<html>proxy failure</html>", Encoding.UTF8, "TeXt/HtMl");
+        using var response = new HttpResponseMessage(HttpStatusCode.OK);
+        response.Content = content;
         OpenPlexApi.Client.IApiResponse apiResponse = new OpenPlexApi.Client.ApiResponse(
             request, response, "<html>proxy failure</html>", "/item", DateTime.UtcNow,
             OpenPlexApi.Client.HostConfiguration.CreateDefaultJsonSerializerOptions());

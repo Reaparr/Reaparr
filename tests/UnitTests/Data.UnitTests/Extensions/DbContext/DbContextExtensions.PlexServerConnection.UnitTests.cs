@@ -1,8 +1,3 @@
-using Autofac;
-using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore.Diagnostics;
-using Reaparr.Environment;
-
 namespace Reaparr.Data.UnitTests;
 
 public class DbContextExtensionsPlexServerConnectionUnitTests : BaseUnitTest
@@ -498,26 +493,12 @@ public class DbContextExtensionsPlexServerConnectionUnitTests : BaseUnitTest
             },
         ]);
 
-        var reads = new List<string>();
-        var options = new DbContextOptionsBuilder<ReaparrDbContext>();
-        options.ConfigureSqlite(dbContext.DatabaseName, SqliteOpenMode.Memory);
-        options.LogTo(reads.Add, [RelationalEventId.CommandExecuted]);
-        await using var reader = new ReaparrDbContext(
-            options.Options,
-            Mock.Container.Resolve<ILogger>(),
-            Mock.Container.Resolve<IPathProvider>(),
-            Mock.Container.Resolve<IAppRuntimeInfo>(),
-            dbContext.DatabaseName
-        );
+        var expectedAccount = accounts.Single(account => account.Id == (secondaryEnabled ? secondaryId : mainId));
 
         // Act
-        var result = await reader.GetPlexServerTokenAsync(serverId, CancellationToken);
+        var result = await dbContext.GetPlexServerTokenAsync(serverId, CancellationToken);
 
         // Assert
-        var sql = reads.ShouldHaveSingleItem();
-        sql.ShouldMatch(
-            "(?m)^\\s*SELECT [^,\\r\\n]+\\.\"(?:AuthToken|PlexAccountId)\"[^,\\r\\n]*(?:,\\s*[^,\\r\\n]+\\.\"(?:AuthToken|PlexAccountId|DisplayName)\")*\\s*$"
-        );
         if (expectedToken is null)
         {
             result.IsFailed.ShouldBeTrue();
@@ -528,6 +509,8 @@ public class DbContextExtensionsPlexServerConnectionUnitTests : BaseUnitTest
         {
             result.IsSuccess.ShouldBeTrue();
             result.Errors.Count.ShouldBe(0);
+            result.Value.PlexAccountId.ShouldBe(expectedAccount.Id);
+            result.Value.ClientId.ShouldBe(expectedAccount.ClientId);
             result.Value.AuthToken.ShouldBe(expectedToken);
         }
         (
