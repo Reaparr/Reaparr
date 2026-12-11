@@ -9,7 +9,7 @@
             <PrivateAssets>all</PrivateAssets>
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
-        <PackageReference Include="TUnit" Version="1.91.0" />
+        <PackageReference Include="TUnit" Version="1.91.1" />
         <PackageReference Include="Serilog.Sinks.TestCorrelator" Version="4.0.2" />
         <PackageReference Update="Meziantou.Analyzer" Version="3.0.353">
             <PrivateAssets>all</PrivateAssets>
