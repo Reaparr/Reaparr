@@ -15,7 +15,7 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261211013220_UpgradeQuartzStableModel";
+    public override string LastMigrationId => "20261211112919_UpgradeQuartzStableModel";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -121,6 +121,10 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT")
                     .HasColumnName("EXECUTION_LOG");
 
+                b.Property<long?>("FAILED_ITEM_COUNT")
+                    .HasColumnType("INTEGER")
+                    .HasColumnName("FAILED_ITEM_COUNT");
+
                 b.Property<long>("FIRED_TIME")
                     .HasColumnType("BIGINT")
                     .HasColumnName("FIRED_TIME");
@@ -133,6 +137,14 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("NVARCHAR(200)")
                     .HasColumnName("INSTANCE_NAME");
+
+                b.Property<string>("ITEMS")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("ITEMS");
+
+                b.Property<long?>("ITEM_COUNT")
+                    .HasColumnType("INTEGER")
+                    .HasColumnName("ITEM_COUNT");
 
                 b.Property<string>("JOB_GROUP")
                     .IsRequired()
@@ -163,6 +175,10 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                 b.Property<long?>("ORIGIN")
                     .HasColumnType("INTEGER")
                     .HasColumnName("ORIGIN");
+
+                b.Property<string>("REQUESTED_BY")
+                    .HasColumnType("NVARCHAR(200)")
+                    .HasColumnName("REQUESTED_BY");
 
                 b.Property<long?>("RESULT")
                     .HasColumnType("INTEGER")
