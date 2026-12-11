@@ -874,8 +874,8 @@
       },
       "Quartz": {
         "type": "Transitive",
-        "resolved": "4.9.2",
-        "contentHash": "Rv0P5tFLHQH1TL6EVrdGUh2gWrv8A1HRPMHJaip9qBypjDqvTm7OfQ622i1FisOber/O9R81sN5dLNyKc4uKJg==",
+        "resolved": "4.10.0",
+        "contentHash": "mKpAkGzaC4s5GpzWb4l4byCcM6EL5HATPtiywtkOqXe/s2dpXzeDsXUIcp/ooufIefPeCvHS2q1fpxVNK4n/9w==",
         "dependencies": {
           "Microsoft.Extensions.Configuration.Binder": "10.0.0",
           "Microsoft.Extensions.DependencyInjection": "10.0.0",
@@ -885,8 +885,8 @@
       },
       "Quartz.EntityFrameworkCore": {
         "type": "Transitive",
-        "resolved": "4.9.2",
-        "contentHash": "b2k/CyR6oLSpcrF6jW2jyd4EC++UjxcuPci790Nj+RMS3RDmaS4tbzvE/8NY1/4eHQ+w3oGHwaAojIyYg6bGfw==",
+        "resolved": "4.10.0",
+        "contentHash": "U4oC0JThYpgOzPJzgdnPwVfOuCGY3eRDtkIvohyZPO6KBbpQEqsxZJHwv4Ir8ZPGVVLAfodpGlhl668NLbBOqw==",
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Relational": "10.0.0"
         }
@@ -1167,7 +1167,7 @@
           "Polly": "[8.9.1, )",
           "Polly.Core": "[8.9.1, )",
           "PostHog": "[2.33.1, )",
-          "Quartz": "[4.9.2, )",
+          "Quartz": "[4.10.0, )",
           "Reaparr.Application.Contracts": "[1.0.0, )",
           "Reaparr.Data.Contracts": "[1.0.0, )",
           "Reaparr.Domain": "[1.0.0, )",
@@ -1222,7 +1222,7 @@
           "Microsoft.Data.Sqlite": "[11.0.1, )",
           "Microsoft.EntityFrameworkCore.InMemory": "[11.0.1, )",
           "Microsoft.EntityFrameworkCore.Sqlite": "[11.0.1, )",
-          "Quartz.EntityFrameworkCore": "[4.9.2, )",
+          "Quartz.EntityFrameworkCore": "[4.10.0, )",
           "Reaparr.Data.Contracts": "[1.0.0, )",
           "Reaparr.FileSystem.Contracts": "[1.0.0, )",
           "Reaparr.Identity.Contracts": "[1.0.0, )",

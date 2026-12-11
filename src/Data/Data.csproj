@@ -20,7 +20,7 @@
             <PrivateAssets>all</PrivateAssets>
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
-        <PackageReference Include="Quartz.EntityFrameworkCore" Version="4.9.2" />
+        <PackageReference Include="Quartz.EntityFrameworkCore" Version="4.10.0" />
         <PackageReference Update="Meziantou.Analyzer" Version="3.0.353">
             <PrivateAssets>all</PrivateAssets>
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
