@@ -20,10 +20,13 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
     private readonly IUserService _userService;
     private readonly ActivitySource _activitySource;
     private readonly IUserSettings _settings;
-    private string _telemetryId = string.Empty;
+    private volatile string _telemetryId = string.Empty;
     private string _telemetryName = string.Empty;
     private IDisposable? _settingsSubscription;
     private bool IsAdmitted => _appBuildInfo.HasValidTelemetry && !string.IsNullOrEmpty(_telemetryId);
+
+    /// <inheritdoc/>
+    public string? DistinctId => IsAdmitted ? _telemetryId : null;
 
     /// <summary>
     /// Creates the native telemetry facade; identity loading and settings publication wait until initialization.
@@ -192,6 +195,26 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
             new PropertyEnricher(TelemetryProtocol.SessionIdTag, context.SessionId),
             new PropertyEnricher(TelemetryProperty.JobName, context.JobKey),
             new PropertyEnricher(TelemetryProperty.FireInstanceId, context.FireInstanceId)
+        );
+        return new JobTelemetryScope(activity, previous, logContext);
+    }
+
+    /// <inheritdoc/>
+    public IDisposable? BeginDownloadQueueCheck(ActivityContext parent, string? sessionId, int serverId)
+    {
+        if (!IsAdmitted)
+            return null;
+
+        var previous = Activity.Current;
+        Activity.Current = null;
+        var activity = StartActivityCore(TelemetryActivity.DownloadQueueCheck, parent, kind: ActivityKind.Consumer);
+        activity?.SetTag(TelemetryProperty.ServerId, serverId);
+        activity?.SetTag(TelemetryProtocol.SessionIdTag, sessionId);
+        var logContext = LogContext.Push(
+            new PropertyEnricher(TelemetryProtocol.DistinctIdTag, _telemetryId),
+            new PropertyEnricher(TelemetryProperty.TelemetryName, _telemetryName),
+            new PropertyEnricher(TelemetryProtocol.SessionIdTag, sessionId),
+            new PropertyEnricher(TelemetryProperty.ServerId, serverId)
         );
         return new JobTelemetryScope(activity, previous, logContext);
     }

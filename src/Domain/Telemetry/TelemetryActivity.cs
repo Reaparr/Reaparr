@@ -38,4 +38,6 @@ public enum TelemetryActivity
     UpdateCheck,
     MediaQuery,
     DownloadPreview,
+    Startup,
+    DownloadQueueCheck,
 }

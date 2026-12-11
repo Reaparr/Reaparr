@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using OpenTelemetry.Instrumentation.AspNetCore;
@@ -16,14 +17,16 @@ using PostHog;
 using PostHog.Config;
 using Reaparr.Application;
 using Reaparr.Application.Contracts;
+using Reaparr.Data.Contracts;
 using Reaparr.Environment;
 using Reaparr.Identity.Contracts;
 using Reaparr.Settings.Contracts;
 using Serilog.Events;
+using Serilog.Sinks.TestCorrelator;
 
 namespace Reaparr.AppHost.UnitTests;
 
-// Native OTel instrumentation is process-wide; isolate this fixture's two collector/provider pairs.
+// Native OTel instrumentation is process-wide; isolate the collector/provider pairs.
 [NotInParallel(nameof(TelemetryLogConfigUnitTests))]
 public class TelemetryLogConfigUnitTests : BaseUnitTest
 {
@@ -66,6 +69,83 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
             x => x.CreateLogger(It.Is<string>(category => category.StartsWith("PostHog", StringComparison.Ordinal))),
             Times.Never()
         );
+    }
+
+    [Test]
+    public async Task ShouldExportStartupTraceWithFatalResult_WhenDatabaseRecoveryFailsBeforeHostStarts()
+    {
+        // Arrange
+        var traces = new ConcurrentQueue<byte[]>();
+        var receiverBuilder = WebApplication.CreateSlimBuilder();
+        receiverBuilder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var receiver = receiverBuilder.Build();
+        receiver.MapPost(TelemetryProtocol.TracesPath, async context =>
+        {
+            using var body = new MemoryStream();
+            await context.Request.Body.CopyToAsync(body, context.RequestAborted);
+            traces.Enqueue(body.ToArray());
+            context.Response.ContentType = "application/x-protobuf";
+        });
+        await receiver.StartAsync(CancellationToken);
+        var build = new MockAppBuildInfo
+        {
+            TelemetryHost = receiver.Urls.Single(),
+            TelemetryProjectToken = PROJECT_TOKEN,
+        };
+        var runtime = new MockAppRuntimeInfo();
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Host.UseServiceProviderFactory(new AutofacServiceProviderFactory());
+        builder.Services.ConfigureTelemetry(build, runtime);
+        builder.Services.Configure<AspNetCoreTraceInstrumentationOptions>(options => options.Filter = _ => false);
+        builder.Services.AddSingleton(_ => new ActivitySource(TelemetryProtocol.ActivitySourceName));
+        var config = new Mock<IConfigManager>(MockBehavior.Strict);
+        var database = new Mock<IReaparrDbContextManager>(MockBehavior.Strict);
+        builder.Services.AddSingleton(config.Object);
+        builder.Services.AddSingleton(database.Object);
+        await using var app = builder.Build();
+        using var capture = TestCorrelator.CreateContext();
+        var failure = new UnauthorizedAccessException("recovery denied");
+        Activity? startup = null;
+        config
+            .Setup(x => x.Setup())
+            .Returns(() =>
+            {
+                startup = Activity.Current;
+                return Result.Ok();
+            })
+            .Verifiable(Times.Once());
+        database
+            .Setup(x => x.SetupAsync())
+            .Returns(async () =>
+            {
+                await Task.Yield();
+                return Result.Fail(new ExceptionalError(failure));
+            })
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Program.RunApplicationAsync(app, build, runtime, CancellationToken);
+
+        // Assert before disposing the host: a fatal process exit cannot rely on its shutdown hooks.
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Single().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(failure);
+        var span = startup.ShouldNotBeNull();
+        span.OperationName.ShouldBe(nameof(TelemetryActivity.Startup));
+        span.Status.ShouldBe(ActivityStatusCode.Error);
+        Activity.Current.ShouldNotBeSameAs(span);
+        var fatal = TestCorrelator.GetLogEventsFromContextId(capture.Id).Single(entry => entry.Exception == failure);
+        fatal.Level.ShouldBe(LogEventLevel.Fatal);
+        fatal.TraceId.ShouldBe(span.TraceId);
+        fatal.SpanId.ShouldBe(span.SpanId);
+        fatal.Properties.ShouldNotContainKey(TelemetryProtocol.SessionIdTag);
+        fatal.Properties.ShouldNotContainKey(TelemetryProtocol.DistinctIdTag);
+        var payload = traces.Single(body =>
+            body.AsSpan().IndexOf(Convert.FromHexString(span.SpanId.ToHexString())) >= 0
+        );
+        payload.AsSpan().IndexOf(Convert.FromHexString(span.TraceId.ToHexString())).ShouldBeGreaterThanOrEqualTo(0);
+        config.Verify();
+        database.Verify();
+        await receiver.StopAsync(CancellationToken);
     }
 
     [Test]
@@ -160,16 +240,28 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                 options.Filter = context => context.Request.Host.Value != ingestionAuthority
             );
             await using var app = builder.Build();
+            var applicationTelemetry = app.Services.GetRequiredService<ITelemetry>();
+            logConfig.AttachTelemetry(applicationTelemetry);
+            using var identityCapture = TestCorrelator.CreateContext();
+            await using var backgroundLogger = new LoggerConfiguration()
+                .Enrich.With(logConfig)
+                .WriteTo.TestCorrelator()
+                .CreateLogger();
+            backgroundLogger.Information("Before initialization");
             app.UseRouting();
             app.UseMiddleware<TelemetryContextMiddleware>();
             ActivityTraceId operationTrace = default;
             ActivitySpanId operationSpan = default;
+            IReadOnlyCollection<LogEvent> requestLogs = [];
             app.MapGet(PROBE_PATH, (ITelemetry telemetry, Serilog.ILogger operationLogger) =>
             {
                 using var operation = telemetry.StartActivity(TelemetryActivity.LibrarySync);
                 operation.ShouldNotBeNull();
                 operationTrace = operation.TraceId;
                 operationSpan = operation.SpanId;
+                using var capture = TestCorrelator.CreateContext();
+                ResultExtensions.LogIfFailed(Result.Fail("Request probe"));
+                requestLogs = TestCorrelator.GetLogEventsFromContextId(capture.Id).ToArray();
                 operationLogger.Verbose("Below the configured log threshold");
                 operationLogger.Information("Native telemetry operation {ApiKey}", LOG_SECRET);
                 telemetry.NotificationsCleared(17);
@@ -179,7 +271,8 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                 Task.FromException(new InvalidOperationException($"Native failure token={EXCEPTION_SECRET}"))
             );
             await app.StartAsync();
-            await app.Services.GetRequiredService<ITelemetry>().InitializeAsync();
+            await applicationTelemetry.InitializeAsync();
+            backgroundLogger.Information("Background operation");
 
             try
             {
@@ -193,6 +286,7 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                 using var http = app.Services.GetRequiredService<IHttpClientFactory>().CreateClient();
                 using var request = new HttpRequestMessage(HttpMethod.Get, app.Urls.Single() + PROBE_PATH);
                 request.Headers.Add(TelemetryProtocol.SessionIdHeader, SESSION);
+                request.Headers.Add("X-POSTHOG-DISTINCT-ID", "untrusted-id");
                 using var response = await http.SendAsync(request, CancellationToken);
                 response.StatusCode.ShouldBe(System.Net.HttpStatusCode.Accepted);
                 using var failedRequest = new HttpRequestMessage(HttpMethod.Get, app.Urls.Single() + FAILURE_PATH);
@@ -205,6 +299,19 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
 
                 // Assert native wire identities, not a mock echo of a dictionary passed to a sink.
                 operationTrace.ShouldBe(initiatingActivity.TraceId);
+                var entries = TestCorrelator.GetLogEventsFromContextId(identityCapture.Id);
+                entries
+                    .Single(x => x.MessageTemplate.Text == "Before initialization")
+                    .Properties.ShouldNotContainKey(TelemetryProtocol.DistinctIdTag);
+                var background = entries.Single(x => x.MessageTemplate.Text == "Background operation");
+                background.GetStringProperty(TelemetryProtocol.DistinctIdTag).ShouldBe(IDENTITY);
+                background.Properties.ShouldNotContainKey(TelemetryProtocol.SessionIdTag);
+                var error = requestLogs.Single(entry => entry.MessageTemplate.Text == "Request probe");
+                error.Level.ShouldBe(LogEventLevel.Error);
+                error.TraceId.ShouldBe(operationTrace);
+                error.SpanId.ShouldBe(operationSpan);
+                error.GetStringProperty(TelemetryProtocol.DistinctIdTag).ShouldBe(IDENTITY);
+                error.GetStringProperty(TelemetryProtocol.SessionIdTag).ShouldBe(SESSION);
                 var batches = received
                     .Where(item => item.Path != TelemetryProtocol.TracesPath && item.Path != TelemetryProtocol.LogsPath)
                     .ToArray();
@@ -263,6 +370,11 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                     attributes.ShouldContain("1.0.0-test");
                     if (endpoint == TelemetryProtocol.LogsPath)
                     {
+                        attributes.ShouldContain("telemetry.sdk.name");
+                        attributes.ShouldContain("serilog");
+                        attributes.ShouldContain("telemetry.sdk.language");
+                        attributes.ShouldContain("dotnet");
+                        attributes.ShouldContain("telemetry.sdk.version");
                         attributes.ShouldNotContain("build_date");
                         attributes.Contains(LOG_SECRET, StringComparison.Ordinal).ShouldBe(unmasked);
                         attributes.ShouldNotContain("Below the configured log threshold");

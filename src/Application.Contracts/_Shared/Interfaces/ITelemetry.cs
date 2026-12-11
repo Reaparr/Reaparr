@@ -4,6 +4,9 @@ namespace Reaparr.Application.Contracts;
 
 public partial interface ITelemetry
 {
+    /// <summary>The account UUID used for PostHog capture, unavailable until identity initialization succeeds.</summary>
+    string? DistinctId { get; }
+
     /// <summary>
     /// Initializes telemetry for the current application.
     /// </summary>
@@ -41,6 +44,9 @@ public partial interface ITelemetry
         TelemetryActivity operation,
         (ActivityContext Parent, string? SessionId, string JobKey, string FireInstanceId) context
     );
+
+    /// <summary>Restores the context of one queued server check, independent of the worker's lifetime.</summary>
+    IDisposable? BeginDownloadQueueCheck(ActivityContext parent, string? sessionId, int serverId);
 
     /// <summary>
     /// Starts a telemetry activity with an optional parent.

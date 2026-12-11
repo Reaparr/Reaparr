@@ -95,7 +95,8 @@ public class LogConfig : SlimLogConfig
                     options.IncludedData =
                         IncludedData.MessageTemplateTextAttribute
                         | IncludedData.TraceIdField
-                        | IncludedData.SpanIdField;
+                        | IncludedData.SpanIdField
+                        | IncludedData.SpecRequiredResourceAttributes;
                     options.ResourceAttributes = new Dictionary<string, object>
                     {
                         ["service.name"] = "reaparr",
