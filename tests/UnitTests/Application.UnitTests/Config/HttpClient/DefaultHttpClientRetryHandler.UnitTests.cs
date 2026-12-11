@@ -78,6 +78,7 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
         using var client = CreateClient(terminal);
         using var request = new HttpRequestMessage(HttpMethod.Post, "http://plex.test/unsafe");
         request.Content = new StringContent("request body");
+        request.SetBufferJsonResponse();
 
         // Act
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
@@ -180,6 +181,7 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
         using var client = CreateClient(terminal);
         using var request = new HttpRequestMessage(new HttpMethod(method), "http://plex.test/rate-limited");
         request.SetRetryCount(1);
+        request.SetBufferJsonResponse();
 
         // Act
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, CancellationToken);
@@ -187,6 +189,85 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
         // Assert
         response.StatusCode.ShouldBe(exhausted || method == "POST" ? HttpStatusCode.TooManyRequests : HttpStatusCode.OK);
         terminal.RequestCount.ShouldBe(expectedRequests);
+    }
+
+    [Test]
+    [Arguments("PUT", false, 503, 2)]
+    [Arguments("POST", false, 503, 2)]
+    [Arguments("GET", true, 522, 2)]
+    [Arguments("POST", true, 522, 1)]
+    [Arguments("GET", false, 522, 1)]
+    public async Task ShouldPreserveClientSpecificRetryPolicy(string method, bool plexRequest, int statusCode, int expectedRequests)
+    {
+        // Arrange
+        var terminal = new SequenceTerminalHandler(
+            () => new HttpResponseMessage((HttpStatusCode)statusCode),
+            () => new HttpResponseMessage(HttpStatusCode.OK)
+        );
+        using var client = CreateClient(terminal);
+        using var request = new HttpRequestMessage(new HttpMethod(method), "http://service.test/update");
+        request.SetRetryCount(1);
+        if (plexRequest)
+            request.SetBufferJsonResponse();
+
+        // Act
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, CancellationToken);
+
+        // Assert
+        response.StatusCode.ShouldBe(expectedRequests == 2 ? HttpStatusCode.OK : (HttpStatusCode)statusCode);
+        terminal.RequestCount.ShouldBe(expectedRequests);
+    }
+
+    [Test]
+    [Arguments("GET", 1, false, 2)]
+    [Arguments("GET", 1, true, 2)]
+    [Arguments("GET", 0, true, 1)]
+    [Arguments("POST", 1, true, 1)]
+    public async Task ShouldApplyAttemptTimeoutAndPublishCompletion(string method, int retries, bool alwaysStalls, int expectedRequests)
+    {
+        // Arrange
+        var terminal = new StallingTerminalHandler(alwaysStalls);
+        using var client = CreateClient(terminal);
+        using var request = new HttpRequestMessage(new HttpMethod(method), "http://plex.test/identity");
+        request.SetBufferJsonResponse();
+        request.SetPlexAttemptTimeout(TimeSpan.FromMilliseconds(100));
+        request.SetRetryCount(retries);
+        var progress = new List<HttpRequestRetryProgress>();
+        request.SetRetryProgressCallback(progress.Add);
+
+        // Act
+        if (alwaysStalls)
+            await Should.ThrowAsync<Polly.Timeout.TimeoutRejectedException>(() => client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, CancellationToken));
+        else
+        {
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, CancellationToken);
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
+
+        // Assert
+        terminal.RequestCount.ShouldBe(expectedRequests);
+        progress.Count(item => item.Completed).ShouldBe(1);
+        progress.Last().Completed.ShouldBeTrue();
+        progress.Last().ConnectionSuccessful.ShouldBe(!alwaysStalls);
+    }
+
+    private sealed class StallingTerminalHandler : HttpMessageHandler
+    {
+        private readonly bool _alwaysStalls;
+        public int RequestCount { get; private set; }
+
+        public StallingTerminalHandler(bool alwaysStalls)
+        {
+            _alwaysStalls = alwaysStalls;
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            RequestCount++;
+            if (RequestCount == 1 || _alwaysStalls)
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }
     }
 
     private HttpClient CreateClient(HttpMessageHandler terminal)

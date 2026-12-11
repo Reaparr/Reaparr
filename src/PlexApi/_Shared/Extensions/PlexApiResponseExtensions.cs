@@ -64,7 +64,7 @@ public static class PlexApiResponseExtensions
     }
 
     private static bool IsBadGatewayOrHtmlSuccess(IApiResponse response) =>
-        response.ContentHeaders.ContentType?.MediaType == ContentType.TextHtml
+        string.Equals(response.ContentHeaders.ContentType?.MediaType, ContentType.TextHtml, StringComparison.OrdinalIgnoreCase)
         || response.RawContent.Trim() is "Bad Gateway" or "502 Bad Gateway";
 
     private static Result<T> ClassifyException<T>(Result<T> result)
@@ -145,7 +145,7 @@ public static class PlexApiResponseExtensions
 
     private static List<PlexError> ParsePlexErrors(IApiResponse response)
     {
-        if (response.ContentHeaders.ContentType?.MediaType == ContentType.TextHtml)
+        if (string.Equals(response.ContentHeaders.ContentType?.MediaType, ContentType.TextHtml, StringComparison.OrdinalIgnoreCase))
             return
             [
                 new PlexError(response.ReasonPhrase ?? "Unknown Reason")

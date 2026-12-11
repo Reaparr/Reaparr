@@ -18,8 +18,9 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
     private static readonly ResiliencePropertyKey<int> _latestRetryAttemptKey = new("LatestRetryAttempt");
     private static readonly ResiliencePropertyKey<int> _retryCountKey = new("RetryCount");
     private static readonly ResiliencePropertyKey<ILogger?> _loggerKey = new("Logger");
+    private static readonly ResiliencePropertyKey<bool> _plexRequestKey = new("PlexRequest");
 
-    private static readonly ConcurrentDictionary<int, ResiliencePipeline<HttpResponseMessage>> _retryPipelines = new();
+    private static readonly ConcurrentDictionary<(int RetryCount, TimeSpan? Timeout), ResiliencePipeline<HttpResponseMessage>> _retryPipelines = new();
 
     private readonly ILogger _log = log.ForContext<DefaultHttpClientRetryHandler>();
 
@@ -32,7 +33,7 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
         var progressCallback = request.GetRetryProgressCallback();
         var retryCount = Math.Max(request.GetRetryCount() ?? MAX_RETRY_ATTEMPTS, 0);
 
-        var pipeline = _retryPipelines.GetOrAdd(retryCount, CreateRetryPipeline);
+        var pipeline = _retryPipelines.GetOrAdd((retryCount, request.GetPlexAttemptTimeout()), static key => CreateRetryPipeline(key.RetryCount, key.Timeout));
         var context = ResilienceContextPool.Shared.Get(cancellationToken);
         context.Properties.Set(_progressCallbackKey, progressCallback);
         context.Properties.Set(_requestUriKey, requestUri);
@@ -40,6 +41,7 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
         context.Properties.Set(_latestRetryAttemptKey, 0);
         context.Properties.Set(_retryCountKey, retryCount);
         context.Properties.Set(_loggerKey, _log);
+        context.Properties.Set(_plexRequestKey, request.GetBufferJsonResponse());
 
         try
         {
@@ -84,32 +86,37 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
         }
     }
 
-    private static ResiliencePipeline<HttpResponseMessage> CreateRetryPipeline(int retryCount)
+    private static ResiliencePipeline<HttpResponseMessage> CreateRetryPipeline(int retryCount, TimeSpan? attemptTimeout)
     {
         var builder = new ResiliencePipelineBuilder<HttpResponseMessage>();
-        if (retryCount <= 0)
-            return builder.Build();
+        if (attemptTimeout is { } timeout)
+        {
+            var totalTimeout = timeout * (retryCount + 1);
+            for (var index = 0; index < retryCount; index++)
+                totalTimeout += TimeSpan.FromMilliseconds(200 * Math.Pow(2, index));
+            builder.AddTimeout(totalTimeout);
+        }
 
-        return builder
-            .AddRetry(
+        if (retryCount > 0)
+            builder.AddRetry(
                 new RetryStrategyOptions<HttpResponseMessage>
                 {
                     ShouldHandle = static args =>
                     {
-                        if (args.Context.Properties.GetValue(_requestMethodKey, string.Empty) is not ("GET" or "HEAD"))
+                        var plexRequest = args.Context.Properties.GetValue(_plexRequestKey, false);
+                        if (plexRequest && args.Context.Properties.GetValue(_requestMethodKey, string.Empty) is not ("GET" or "HEAD"))
                             return ValueTask.FromResult(false);
 
                         if (args.Outcome.Result is { } response)
                         {
-                            return ValueTask.FromResult(
-                                response.StatusCode
-                                    is HttpStatusCode.RequestTimeout
-                                        or HttpStatusCode.TooManyRequests
-                                        or HttpStatusCode.InternalServerError
-                                        or HttpStatusCode.BadGateway
-                                        or HttpStatusCode.ServiceUnavailable
-                                        or HttpStatusCode.GatewayTimeout
-                            );
+                            var statusCode = (int)response.StatusCode;
+                            return ValueTask.FromResult(plexRequest
+                                ? statusCode is 408 or 429 or >= 500 and <= 599
+                                : response.StatusCode is HttpStatusCode.RequestTimeout
+                                    or HttpStatusCode.InternalServerError
+                                    or HttpStatusCode.BadGateway
+                                    or HttpStatusCode.ServiceUnavailable
+                                    or HttpStatusCode.GatewayTimeout);
                         }
 
                         if (args.Context.CancellationToken.IsCancellationRequested)
@@ -119,6 +126,7 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
                             args.Outcome.Exception
                                 is HttpRequestException
                                     or TimeoutException
+                                    or TimeoutRejectedException
                                     or IOException
                                     or TaskCanceledException
                         );
@@ -159,8 +167,10 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
                         return default;
                     },
                 }
-            )
-            .Build();
+            );
+        if (attemptTimeout is { } perAttemptTimeout)
+            builder.AddTimeout(perAttemptTimeout);
+        return builder.Build();
     }
 
     private async ValueTask<HttpResponseMessage> SendAttemptAsync(
@@ -175,7 +185,7 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
         {
             if (
                 request.GetBufferJsonResponse()
-                && response.Content.Headers.ContentType?.MediaType == "application/json"
+                && string.Equals(response.Content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase)
             )
                 await response.Content.LoadIntoBufferAsync(int.MaxValue, cancellationToken).ConfigureAwait(false);
 

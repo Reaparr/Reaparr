@@ -87,7 +87,8 @@ public class PlexApiClientFactory : IPlexApiClientFactory
         else if (defaultBaseAddress is not null)
             httpClient.BaseAddress = defaultBaseAddress;
 
-        httpClient.Timeout = TimeSpan.FromSeconds(Math.Max(options?.Timeout ?? 15, 1));
+        var attemptTimeout = TimeSpan.FromSeconds(Math.Max(options?.Timeout ?? 15, 1));
+        httpClient.Timeout = Timeout.InfiniteTimeSpan;
         httpClient.DefaultRequestHeaders.Accept.Add(ContentType.ApplicationJsonHeaderValue);
 
         var allowedQuery = options?.AdditionalQuery?.Where(static pair => !IsProtectedQueryKey(pair.Key)).ToList();
@@ -97,6 +98,7 @@ public class PlexApiClientFactory : IPlexApiClientFactory
         Action<HttpRequestMessage> configureRequest = request =>
         {
             request.SetBufferJsonResponse();
+            request.SetPlexAttemptTimeout(attemptTimeout);
             if (retryCount.HasValue)
                 request.SetRetryCount(retryCount.Value);
 

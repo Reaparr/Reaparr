@@ -246,4 +246,80 @@ public class CheckConnectionStatusByIdCommandUnitTests : BaseCommandUnitTest<Che
         progressHub.Verify();
         Mock.Mock<ICommandExecutor>().Verify();
     }
+    [Test]
+    public async Task ShouldReturnCancelled_WhenProgressSendIsStillPending()
+    {
+        // Arrange
+        await SetupDatabase(57235, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexServerConnectionPerServerCount = 1;
+        });
+
+        var plexServerConnection = await IDbContext.PlexServerConnections.SingleAsync(CancellationToken);
+        using var cancellationSource = new CancellationTokenSource();
+        var sendStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSend = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sendCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var progressHub = Mock.Mock<IProgressHubService>();
+        progressHub
+            .Setup(x => x.SendServerConnectionCheckStatusProgressAsync(
+                It.Is<ServerConnectionCheckStatusProgress>(p => !p.Completed)
+            ))
+            .Returns(async () =>
+            {
+                sendStarted.SetResult();
+                await releaseSend.Task;
+                sendCompleted.SetResult();
+            })
+            .Verifiable(Times.Once);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(
+                It.Is<GetServerStatusCommand>(command => command.PlexServerConnectionId == plexServerConnection.Id),
+                It.Is<CancellationToken>(token => token == cancellationSource.Token)
+            ))
+            .ReturnsAsync((GetServerStatusCommand command, CancellationToken _) =>
+            {
+                command.ProgressAction!(new HttpRequestRetryProgress
+                {
+                    RetryAttemptIndex = 0,
+                    RetryAttemptCount = 1,
+                    TimeToNextRetry = 0,
+                    StatusCode = 200,
+                    ConnectionSuccessful = true,
+                    Completed = false,
+                    Message = "checking",
+                    ErrorMessage = "",
+                    RequestUri = "http://localhost",
+                });
+                return Result.Ok(new PlexServerStatus
+                {
+                    IsSuccessful = true,
+                    StatusCode = 200,
+                    StatusMessage = "online",
+                    LastChecked = DateTime.UtcNow,
+                    PlexServerId = plexServerConnection.PlexServerId,
+                    PlexServerConnectionId = plexServerConnection.Id,
+                });
+            })
+            .Verifiable(Times.Once);
+
+        // Act
+        var executeTask = Mock.Create<CheckConnectionStatusByIdCommandHandler>().ExecuteAsync(
+            new CheckConnectionStatusByIdCommand(plexServerConnection.Id), cancellationSource.Token);
+        await sendStarted.Task;
+        await cancellationSource.CancelAsync();
+        var result = await executeTask;
+
+        // Assert
+        result.IsCancelled.ShouldBeTrue();
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        sendCompleted.Task.IsCompleted.ShouldBeFalse();
+        progressHub.Verify();
+        Mock.Mock<ICommandExecutor>().Verify();
+
+        releaseSend.SetResult();
+        await sendCompleted.Task;
+    }
 }

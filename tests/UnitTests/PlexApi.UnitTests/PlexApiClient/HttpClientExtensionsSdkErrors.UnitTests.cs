@@ -41,10 +41,11 @@ public class HttpClientExtensionsSdkErrorsUnitTests : BaseUnitTest
     [Arguments(HttpStatusCode.Unauthorized)]
     [Arguments(HttpStatusCode.InternalServerError)]
     [Arguments(HttpStatusCode.BadGateway)]
+    [Arguments(HttpStatusCode.Forbidden)]
     public async Task ShouldPreserveStatusAndCompletion_WhenGeneratedSdkReceivesHtmlError(HttpStatusCode status)
     {
         // Arrange
-        var terminal = new HtmlResponseHandler(status);
+        var terminal = new HtmlResponseHandler(status, "TeXt/HtMl");
         using var fixture = new PlexApiHttpClientFixture(Log);
         var factory = fixture.CreateFactory(terminal);
         using var client = factory.CreateTvClient(clientId: "html-regression");
@@ -79,15 +80,38 @@ public class HttpClientExtensionsSdkErrorsUnitTests : BaseUnitTest
     }
 
     [Test]
-    public async Task ShouldNotFabricateSuccess_WhenSuccessfulHttpResponseContainsHtml()
+    [Arguments("text/html")]
+    [Arguments("TeXt/HtMl")]
+    public async Task ShouldNotFabricateSuccess_WhenSuccessfulHttpResponseContainsHtml(string mediaType)
     {
         // Arrange
         using var fixture = new PlexApiHttpClientFixture(Log);
-        var factory = fixture.CreateFactory(new HtmlResponseHandler(HttpStatusCode.OK));
+        var factory = fixture.CreateFactory(new HtmlResponseHandler(HttpStatusCode.OK, mediaType));
         using var client = factory.CreateClient(new PlexApiClientOptions { ConnectionUrl = "http://plex.test" });
 
         // Act
         var result = await client.General.GetIdentityAsync(CancellationToken).ToResponse();
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.HasStatusCode(502).ShouldBeTrue();
+    }
+
+    [Test]
+    public async Task ShouldReturn502_WhenBodylessSuccessfulResponseContainsMixedCaseHtml()
+    {
+        // Arrange
+        using var request = new HttpRequestMessage(HttpMethod.Delete, "http://plex.test/item");
+        using var response = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("<html>proxy failure</html>", Encoding.UTF8, "TeXt/HtMl"),
+        };
+        OpenPlexApi.Client.IApiResponse apiResponse = new OpenPlexApi.Client.ApiResponse(
+            request, response, "<html>proxy failure</html>", "/item", DateTime.UtcNow,
+            OpenPlexApi.Client.HostConfiguration.CreateDefaultJsonSerializerOptions());
+
+        // Act
+        var result = await Task.FromResult(apiResponse).ToResponse();
 
         // Assert
         result.IsFailed.ShouldBeTrue();
@@ -143,7 +167,7 @@ public class HttpClientExtensionsSdkErrorsUnitTests : BaseUnitTest
             .ShouldBe(includeValidError ? [(1001, 401, "Authentication rejected")] : []);
     }
 
-    private sealed class HtmlResponseHandler(HttpStatusCode status) : HttpMessageHandler
+    private sealed class HtmlResponseHandler(HttpStatusCode status, string mediaType = "text/html") : HttpMessageHandler
     {
         public int RequestCount { get; private set; }
 
@@ -157,7 +181,7 @@ public class HttpClientExtensionsSdkErrorsUnitTests : BaseUnitTest
             {
                 RequestMessage = request,
                 ReasonPhrase = "HTML upstream error",
-                Content = new StringContent("<html>upstream error</html>", Encoding.UTF8, "text/html"),
+                Content = new StringContent("<html>upstream error</html>", Encoding.UTF8, mediaType),
             };
             return Task.FromResult(response);
         }
