@@ -225,7 +225,7 @@ const metrics = computed(() => [
 			padding: 0;
 			border: none;
 			background: transparent;
-			font-size: clamp(18px, 5.5cqi, 64px);
+			font-size: clamp(18px, 4cqi, 48px);
 
 			:deep(.server-stats-count) {
 				gap: 8px;

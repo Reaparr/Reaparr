@@ -59,6 +59,7 @@ const accessibleName = computed(() => t('components.server-dialog.tabs.server-st
 	justify-content: flex-start;
 	gap: 6px;
 	min-width: 0;
+	white-space: nowrap;
 	color: var(--server-stats-accent);
 
 	&:focus-visible {
@@ -69,6 +70,8 @@ const accessibleName = computed(() => t('components.server-dialog.tabs.server-st
 
 	&__label {
 		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
 		color: var(--server-stats-muted);
 		font-size: 0.6em;
 		font-weight: 400;
@@ -76,8 +79,7 @@ const accessibleName = computed(() => t('components.server-dialog.tabs.server-st
 	}
 
 	&__value {
-		min-width: 0;
-		overflow-wrap: anywhere;
+		flex-shrink: 0;
 		color: var(--server-stats-text);
 		font-weight: 800;
 		font-variant-numeric: tabular-nums;
