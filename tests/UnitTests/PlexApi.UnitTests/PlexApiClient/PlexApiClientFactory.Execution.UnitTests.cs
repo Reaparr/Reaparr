@@ -414,17 +414,26 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
     public void ShouldPreserveSubtitleScoreValue_WhenPlexReturnsQuotedOrNumericScore(string score, double expected)
     {
         // Arrange
-        var json = "{\"id\":10867633,\"streamType\":3,\"codec\":\"srt\",\"providerTitle\":\"OpenSubtitles\",\"score\":" + score + "}";
+        var json =
+            "{\"id\":10867633,\"streamType\":3,\"codec\":\"srt\",\"providerTitle\":\"OpenSubtitles\",\"score\":"
+            + score
+            + "}";
 
         // Act
-        var stream = System.Text.Json.JsonSerializer.Deserialize<MetadataStream>(json, HostConfiguration.CreateDefaultJsonSerializerOptions());
+        var stream = System.Text.Json.JsonSerializer.Deserialize<MetadataStream>(
+            json,
+            HostConfiguration.CreateDefaultJsonSerializerOptions()
+        );
 
         // Assert
         stream.ShouldNotBeNull();
-        var encoded = System.Text.Json.JsonSerializer.SerializeToElement(stream, HostConfiguration.CreateDefaultJsonSerializerOptions()).GetProperty("score");
-        var actual = encoded.ValueKind == System.Text.Json.JsonValueKind.String
-            ? decimal.Parse(encoded.GetString()!, System.Globalization.CultureInfo.InvariantCulture)
-            : encoded.GetDecimal();
+        var encoded = System
+            .Text.Json.JsonSerializer.SerializeToElement(stream, HostConfiguration.CreateDefaultJsonSerializerOptions())
+            .GetProperty("score");
+        var actual =
+            encoded.ValueKind == System.Text.Json.JsonValueKind.String
+                ? decimal.Parse(encoded.GetString()!, System.Globalization.CultureInfo.InvariantCulture)
+                : encoded.GetDecimal();
         actual.ShouldBe((decimal)expected);
         stream.Id.ShouldBe(10867633);
     }
@@ -445,7 +454,11 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
     [Arguments("loudness", "\"-7.54\"", "-7.54")]
     [Arguments("lra", "\"7.29\"", "7.29")]
     [Arguments("peak", "\"1.000000\"", "1.000000")]
-    public void ShouldPreserveNumericStreamValue_WhenPlexReturnsQuotedOrNumericEncoding(string property, string value, string expected)
+    public void ShouldPreserveNumericStreamValue_WhenPlexReturnsQuotedOrNumericEncoding(
+        string property,
+        string value,
+        string expected
+    )
     {
         // Arrange
         var json = "{\"id\":82136,\"" + property + "\":" + value + "}";
@@ -457,9 +470,10 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         // Assert
         stream.ShouldNotBeNull();
         var encoded = System.Text.Json.JsonSerializer.SerializeToElement(stream, options).GetProperty(property);
-        var actual = encoded.ValueKind == System.Text.Json.JsonValueKind.String
-            ? decimal.Parse(encoded.GetString()!, System.Globalization.CultureInfo.InvariantCulture)
-            : encoded.GetDecimal();
+        var actual =
+            encoded.ValueKind == System.Text.Json.JsonValueKind.String
+                ? decimal.Parse(encoded.GetString()!, System.Globalization.CultureInfo.InvariantCulture)
+                : encoded.GetDecimal();
         actual.ShouldBe(decimal.Parse(expected, System.Globalization.CultureInfo.InvariantCulture));
         stream.Id.ShouldBe(82136);
     }
@@ -468,7 +482,8 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
     public void ShouldDecodeEntireAudioAndLyricStreams_WhenPlexQuotesReplayGainAndLyricFields()
     {
         // Arrange
-        const string json = """[{"id":1,"streamType":2,"codec":"mp3","albumGain":"-12.20","albumPeak":"1.000000","albumRange":"7.571787","gain":"-12.20","loudness":"-7.54","lra":"7.29","peak":"1.000000","samplingRate":44100},{"id":2,"streamType":4,"codec":"lrc","minLines":"3","timed":"1"}]""";
+        const string json =
+            """[{"id":1,"streamType":2,"codec":"mp3","albumGain":"-12.20","albumPeak":"1.000000","albumRange":"7.571787","gain":"-12.20","loudness":"-7.54","lra":"7.29","peak":"1.000000","samplingRate":44100},{"id":2,"streamType":4,"codec":"lrc","minLines":"3","timed":"1"}]""";
         var options = HostConfiguration.CreateDefaultJsonSerializerOptions();
 
         // Act
@@ -490,7 +505,11 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         using var logContext = TestCorrelator.CreateContext();
         var handler = new SequenceHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new StringContent("{\"authToken\":\"secret-token\",\"machineIdentifier\":", Encoding.UTF8, "application/json"),
+            Content = new StringContent(
+                "{\"authToken\":\"secret-token\",\"machineIdentifier\":",
+                Encoding.UTF8,
+                "application/json"
+            ),
         });
         var factory = _httpClientFixture.CreateFactory(handler);
         using var client = factory.CreateClient(new PlexApiClientOptions { ConnectionUrl = "http://plex.test" });
@@ -502,11 +521,16 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         result.IsFailed.ShouldBeTrue();
         result.HasStatusCode(502).ShouldBeFalse();
         result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeOfType<System.Text.Json.JsonException>();
-        var diagnostic = TestCorrelator.GetLogEventsFromCurrentContext()
+        var diagnostic = TestCorrelator
+            .GetLogEventsFromCurrentContext()
             .Single(x => x.Properties.ContainsKey("JsonExcerpt"));
         diagnostic.Properties["OperationPath"].ToString().ShouldBe("\"/identity\"");
         diagnostic.Properties["ResponseType"].ToString().ShouldContain(nameof(IdentityResponse));
-        diagnostic.Properties["JsonBytePosition"].ShouldBeOfType<ScalarValue>().Value.ShouldBeOfType<long>().ShouldBeGreaterThan(0);
+        diagnostic
+            .Properties["JsonBytePosition"]
+            .ShouldBeOfType<ScalarValue>()
+            .Value.ShouldBeOfType<long>()
+            .ShouldBeGreaterThan(0);
         var excerpt = diagnostic.Properties["JsonExcerpt"].ShouldBeOfType<ScalarValue>().Value.ShouldBeOfType<string>();
         excerpt.ShouldContain("machineIdentifier");
         excerpt.ShouldBe("{\"authToken\":\"secret-token\",\"machineIdentifier\":");

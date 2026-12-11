@@ -180,7 +180,11 @@ public static partial class DbContextExtensions
 
             var serverName = await dbContext.GetPlexServerNameById(plexServerId);
             return Result
-                .Fail("Could not find any authenticationToken for PlexServer {PlexServerName} with id: {PlexServerId}", serverName, plexServerId)
+                .Fail(
+                    "Could not find any authenticationToken for PlexServer {PlexServerName} with id: {PlexServerId}",
+                    serverName,
+                    plexServerId
+                )
                 .AddPlex401UnauthorizedError()
                 .LogError();
         }
