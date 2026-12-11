@@ -47,7 +47,7 @@ describe('LibraryStore.getServerStats()', () => {
 			library({ type: PlexMediaType.Movie, count: -1, mediaSize: -1 }),
 			library({ type: PlexMediaType.TvShow, count: 3, seasonCount: 6, episodeCount: 24, mediaSize: 600 }),
 			library({ type: PlexMediaType.TvShow, count: -1, seasonCount: -1, episodeCount: -1, mediaSize: -1 }),
-			library({ type: PlexMediaType.MusicArtist, count: 999, seasonCount: 999, episodeCount: 999, mediaSize: 999 }),
+			library({ type: PlexMediaType.Games, count: 999, seasonCount: 999, episodeCount: 999, mediaSize: 999 }),
 			library({ plexServerId: 2, type: PlexMediaType.Movie, count: 50, mediaSize: 5000 }),
 		];
 
@@ -57,7 +57,7 @@ describe('LibraryStore.getServerStats()', () => {
 		// Assert
 		expect(result.libraries).toHaveLength(4);
 		expect(result.libraries.every(({ plexServerId }) => plexServerId === 1)).toBe(true);
-		expect(result.libraries.map(({ type }) => type)).not.toContain(PlexMediaType.MusicArtist);
+		expect(result.libraries.map(({ type }) => type)).not.toContain(PlexMediaType.Games);
 		expect(result).toMatchObject({
 			mediaSize: 1000,
 			movieCount: 4,
@@ -66,6 +66,63 @@ describe('LibraryStore.getServerStats()', () => {
 			episodeCount: 24,
 		});
 	});
+
+	test('Should aggregate photos, music tracks and other videos without adding their storage or hierarchy counts', () => {
+		// Arrange
+		const libraryStore = useLibraryStore();
+		libraryStore.libraries = [
+			library({ type: PlexMediaType.PhotoAlbum, count: 3, photoAlbumCount: 3, photoImageCount: 40, photoClipCount: 5, mediaSize: 900 }),
+			library({ type: PlexMediaType.MusicArtist, count: 2, musicArtistCount: 2, musicAlbumCount: 6, musicTrackCount: 70, seasonCount: 99, episodeCount: 99, mediaSize: 800 }),
+			library({ type: PlexMediaType.OtherVideos, count: 4, otherVideoCount: 12, mediaSize: 700 }),
+			library({ type: PlexMediaType.PhotoAlbum, photoImageCount: -1 }),
+			library({ type: PlexMediaType.MusicArtist, musicTrackCount: -1 }),
+			library({ type: PlexMediaType.OtherVideos, otherVideoCount: -1 }),
+			library({ plexServerId: 2, type: PlexMediaType.PhotoAlbum, photoImageCount: 1000 }),
+			library({ plexServerId: 2, type: PlexMediaType.MusicArtist, musicTrackCount: 1000 }),
+			library({ plexServerId: 2, type: PlexMediaType.OtherVideos, otherVideoCount: 1000 }),
+		];
+
+		// Act
+		const result = libraryStore.getServerStats(1);
+
+		// Assert
+		expect(result).toMatchObject({
+			photoCount: 40, musicTrackCount: 70, otherVideoCount: 12,
+			movieCount: 0, tvShowCount: 0, seasonCount: 0, episodeCount: 0, mediaSize: 0,
+			hasIndexedData: true, status: 'complete',
+		});
+		expect(result.libraries.map(({ type }) => type)).toEqual([
+			PlexMediaType.PhotoAlbum, PlexMediaType.PhotoAlbum,
+			PlexMediaType.MusicArtist, PlexMediaType.MusicArtist,
+			PlexMediaType.OtherVideos, PlexMediaType.OtherVideos,
+		]);
+	});
+
+	test.each([PlexMediaType.PhotoAlbum, PlexMediaType.MusicArtist, PlexMediaType.OtherVideos])(
+		'Should update indexing status and counts for a %s-only server', (type) => {
+			// Arrange
+			const libraryStore = useLibraryStore();
+			const unindexed = library({ type, syncedAt: null });
+			libraryStore.libraries = [unindexed];
+			const stats = computed(() => libraryStore.getServerStats(1));
+
+			// Act
+			const before = stats.value;
+			libraryStore.updateLibrary({ ...unindexed, syncedAt: '2026-12-11T09:00:00.000Z', photoImageCount: 8, musicTrackCount: 9, otherVideoCount: 10 });
+			const after = stats.value;
+			libraryStore.updateLibrary({ ...libraryStore.libraries[0]!, isEnabled: false });
+
+			// Assert
+			expect(before).toMatchObject({ hasIndexedData: false, status: 'not-indexed' });
+			expect(after).toMatchObject({
+				hasIndexedData: true, status: 'complete',
+				photoCount: type === PlexMediaType.PhotoAlbum ? 8 : 0,
+				musicTrackCount: type === PlexMediaType.MusicArtist ? 9 : 0,
+				otherVideoCount: type === PlexMediaType.OtherVideos ? 10 : 0,
+			});
+			expect(stats.value.status).toBe('no-enabled-libraries');
+		},
+	);
 
 	test('Should include disabled metadata without treating disabled libraries as incomplete', () => {
 		// Arrange

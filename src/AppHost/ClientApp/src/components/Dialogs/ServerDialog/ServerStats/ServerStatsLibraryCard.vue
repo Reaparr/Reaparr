@@ -12,13 +12,13 @@
 			</span>
 		</header>
 		<span
-			v-if="library.syncedAt || (serverEnabled && library.isEnabled)"
+			v-if="(library.type === PlexMediaType.Movie || library.type === PlexMediaType.TvShow) && (library.syncedAt || (serverEnabled && library.isEnabled))"
 			class="server-stats-library__size">
 			{{ library.syncedAt ? formattedSize : t('components.server-dialog.tabs.server-stats.not-indexed') }}
 		</span>
 		<div class="server-stats-library__counts">
 			<div
-				v-for="metric in metrics"
+				v-for="metric in metrics.filter((metric) => metric.count !== 0)"
 				:key="metric.mediaType"
 				class="server-stats-library__metric">
 				<ServerStatsCount
@@ -49,6 +49,15 @@ const metrics = computed(() => {
 			{ mediaType: PlexMediaType.Season, count: count(props.library.seasonCount) },
 			{ mediaType: PlexMediaType.Episode, count: count(props.library.episodeCount) },
 		] as const;
+	}
+	if (props.library.type === PlexMediaType.PhotoAlbum) {
+		return [{ mediaType: PlexMediaType.PhotoImage, count: count(props.library.photoImageCount) }] as const;
+	}
+	if (props.library.type === PlexMediaType.MusicArtist) {
+		return [{ mediaType: PlexMediaType.MusicTrack, count: count(props.library.musicTrackCount) }] as const;
+	}
+	if (props.library.type === PlexMediaType.OtherVideos) {
+		return [{ mediaType: PlexMediaType.OtherVideos, count: count(props.library.otherVideoCount) }] as const;
 	}
 	return [{ mediaType: PlexMediaType.Movie, count: count(props.library.count) }] as const;
 });

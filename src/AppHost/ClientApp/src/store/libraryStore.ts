@@ -301,11 +301,12 @@ export const useLibraryStore = defineStore(StoreNames.LibraryStore, () => {
 		getAllLibrariesByServerId: (plexServerId: number) =>
 			state.libraries.filter((y) => y.plexServerId === plexServerId),
 		getServerStats: (plexServerId: number): IServerStats => {
+			const mediaTypes = [PlexMediaType.Movie, PlexMediaType.TvShow, PlexMediaType.PhotoAlbum, PlexMediaType.MusicArtist, PlexMediaType.OtherVideos];
 			const libraries = orderBy(
 				state.libraries.filter((library) =>
 					library.plexServerId === plexServerId
-					&& (library.type === PlexMediaType.Movie || library.type === PlexMediaType.TvShow)),
-				[(library) => library.type === PlexMediaType.Movie ? 0 : 1, (library) => getters.getLibraryName(library.id).toLocaleLowerCase()],
+					&& mediaTypes.includes(library.type)),
+				[(library) => mediaTypes.indexOf(library.type), (library) => getters.getLibraryName(library.id).toLocaleLowerCase()],
 				getSortOrder(SortDirection.Asc),
 			);
 			let mediaSize = 0;
@@ -313,13 +314,18 @@ export const useLibraryStore = defineStore(StoreNames.LibraryStore, () => {
 			let tvShowCount = 0;
 			let seasonCount = 0;
 			let episodeCount = 0;
+			let photoCount = 0;
+			let musicTrackCount = 0;
+			let otherVideoCount = 0;
 			let enabledLibraryCount = 0;
 			let hasIndexedData = false;
 			let hasUnindexedEnabledLibraries = false;
 
 			// Negative metadata sentinels must not subtract from known inventory totals.
 			for (const library of libraries) {
-				mediaSize += Math.max(0, library.mediaSize);
+				if (library.type === PlexMediaType.Movie || library.type === PlexMediaType.TvShow) {
+					mediaSize += Math.max(0, library.mediaSize);
+				}
 				hasIndexedData ||= !!library.syncedAt;
 				if (library.isEnabled) {
 					enabledLibraryCount++;
@@ -328,10 +334,16 @@ export const useLibraryStore = defineStore(StoreNames.LibraryStore, () => {
 
 				if (library.type === PlexMediaType.Movie) {
 					movieCount += Math.max(0, library.count);
-				} else {
+				} else if (library.type === PlexMediaType.TvShow) {
 					tvShowCount += Math.max(0, library.count);
 					seasonCount += Math.max(0, library.seasonCount);
 					episodeCount += Math.max(0, library.episodeCount);
+				} else if (library.type === PlexMediaType.PhotoAlbum) {
+					photoCount += Math.max(0, library.photoImageCount);
+				} else if (library.type === PlexMediaType.MusicArtist) {
+					musicTrackCount += Math.max(0, library.musicTrackCount);
+				} else if (library.type === PlexMediaType.OtherVideos) {
+					otherVideoCount += Math.max(0, library.otherVideoCount);
 				}
 			}
 
@@ -342,6 +354,9 @@ export const useLibraryStore = defineStore(StoreNames.LibraryStore, () => {
 				tvShowCount,
 				seasonCount,
 				episodeCount,
+				photoCount,
+				musicTrackCount,
+				otherVideoCount,
 				hasIndexedData,
 				status: enabledLibraryCount === 0
 					? 'no-enabled-libraries'
