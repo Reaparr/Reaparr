@@ -18,7 +18,7 @@
         <WarningsAsErrors>$(WarningsAsErrors);CA2016</WarningsAsErrors>
     </PropertyGroup>
     <ItemGroup Condition="'$(MSBuildProjectExtension)' == '.csproj'">
-        <PackageReference Include="Meziantou.Analyzer" Version="3.0.341">
+        <PackageReference Include="Meziantou.Analyzer" Version="3.0.353">
             <PrivateAssets>all</PrivateAssets>
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
