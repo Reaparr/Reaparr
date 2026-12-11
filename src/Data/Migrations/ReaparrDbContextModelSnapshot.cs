@@ -15,14 +15,14 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261129214250_CreateNotificationIntegrationTables";
+    public override string LastMigrationId => "20261211013220_UpgradeQuartzStableModel";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
 #pragma warning disable 612, 618
         modelBuilder
             .UseCollation("NATURALSORT")
-            .HasAnnotation("ProductVersion", "11.0.0");
+            .HasAnnotation("ProductVersion", "11.0.1");
 
         modelBuilder.Entity("Quartz.QRTZ_BLOB_TRIGGERS", b =>
             {
@@ -105,9 +105,17 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("NVARCHAR(140)")
                     .HasColumnName("ENTRY_ID");
 
+                b.Property<long?>("DUE_TIME")
+                    .HasColumnType("BIGINT")
+                    .HasColumnName("DUE_TIME");
+
                 b.Property<string>("ERROR_MESSAGE")
                     .HasColumnType("NVARCHAR(1000)")
                     .HasColumnName("ERROR_MESSAGE");
+
+                b.Property<string>("EXCEPTION_TYPE")
+                    .HasColumnType("NVARCHAR(200)")
+                    .HasColumnName("EXCEPTION_TYPE");
 
                 b.Property<string>("EXECUTION_LOG")
                     .HasColumnType("TEXT")
@@ -152,6 +160,10 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT")
                     .HasColumnName("METRICS");
 
+                b.Property<long?>("ORIGIN")
+                    .HasColumnType("INTEGER")
+                    .HasColumnName("ORIGIN");
+
                 b.Property<long?>("RESULT")
                     .HasColumnType("INTEGER")
                     .HasColumnName("RESULT");
@@ -171,6 +183,10 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                 b.Property<long>("RUN_TIME")
                     .HasColumnType("BIGINT")
                     .HasColumnName("RUN_TIME");
+
+                b.Property<long?>("START_DELAY")
+                    .HasColumnType("BIGINT")
+                    .HasColumnName("START_DELAY");
 
                 b.Property<bool>("SUCCEEDED")
                     .HasColumnType("BIT")
@@ -249,6 +265,10 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("NVARCHAR(150)")
                     .HasColumnName("JOB_NAME");
 
+                b.Property<long?>("OCCURRENCE_TIME")
+                    .HasColumnType("BIGINT")
+                    .HasColumnName("OCCURRENCE_TIME");
+
                 b.Property<long>("PRIORITY")
                     .HasColumnType("INTEGER")
                     .HasColumnName("PRIORITY");
@@ -264,6 +284,10 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                 b.Property<bool?>("REQUESTS_RECOVERY")
                     .HasColumnType("BIT")
                     .HasColumnName("REQUESTS_RECOVERY");
+
+                b.Property<long?>("RETRY_ATTEMPT")
+                    .HasColumnType("INTEGER")
+                    .HasColumnName("RETRY_ATTEMPT");
 
                 b.Property<long>("SCHED_TIME")
                     .HasColumnType("BIGINT")
@@ -494,6 +518,9 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("SCHED_NAME", "MISFIRE_TIME")
                     .HasDatabaseName("IDX_QRTZ_MH_MISFIRE_TIME");
+
+                b.HasIndex("SCHED_NAME", "TRIGGER_GROUP", "TRIGGER_NAME", "MISFIRE_TIME")
+                    .HasDatabaseName("IDX_QRTZ_MH_TRIG_TIME");
 
                 b.ToTable("QRTZ_MISFIRE_HISTORY");
             });
@@ -825,6 +852,84 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("IDX_QRTZ_T_NFT_ST");
 
                 b.ToTable("QRTZ_TRIGGERS");
+            });
+
+        modelBuilder.Entity("Quartz.QRTZ_TRIGGER_STATUS", b =>
+            {
+                b.Property<string>("SCHED_NAME")
+                    .HasColumnType("NVARCHAR(120)")
+                    .HasColumnName("SCHED_NAME");
+
+                b.Property<string>("TRIGGER_GROUP")
+                    .HasColumnType("NVARCHAR(150)")
+                    .HasColumnName("TRIGGER_GROUP");
+
+                b.Property<string>("TRIGGER_NAME")
+                    .HasColumnType("NVARCHAR(150)")
+                    .HasColumnName("TRIGGER_NAME");
+
+                b.Property<long>("CONSECUTIVE_FAILURES")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER")
+                    .HasDefaultValue(0L)
+                    .HasColumnName("CONSECUTIVE_FAILURES");
+
+                b.Property<long>("FAILURE_COUNT")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("BIGINT")
+                    .HasDefaultValue(0L)
+                    .HasColumnName("FAILURE_COUNT");
+
+                b.Property<long>("FIRST_FIRED_TIME")
+                    .HasColumnType("BIGINT")
+                    .HasColumnName("FIRST_FIRED_TIME");
+
+                b.Property<string>("LAST_ENTRY_ID")
+                    .HasColumnType("NVARCHAR(140)")
+                    .HasColumnName("LAST_ENTRY_ID");
+
+                b.Property<string>("LAST_FAILURE_MESSAGE")
+                    .HasColumnType("NVARCHAR(1000)")
+                    .HasColumnName("LAST_FAILURE_MESSAGE");
+
+                b.Property<long?>("LAST_FAILURE_TIME")
+                    .HasColumnType("BIGINT")
+                    .HasColumnName("LAST_FAILURE_TIME");
+
+                b.Property<long>("LAST_FIRED_TIME")
+                    .HasColumnType("BIGINT")
+                    .HasColumnName("LAST_FIRED_TIME");
+
+                b.Property<string>("LAST_INSTANCE_NAME")
+                    .IsRequired()
+                    .HasColumnType("NVARCHAR(200)")
+                    .HasColumnName("LAST_INSTANCE_NAME");
+
+                b.Property<long>("LAST_RESULT")
+                    .HasColumnType("INTEGER")
+                    .HasColumnName("LAST_RESULT");
+
+                b.Property<long>("LAST_RUN_TIME")
+                    .HasColumnType("BIGINT")
+                    .HasColumnName("LAST_RUN_TIME");
+
+                b.Property<long?>("LAST_SUCCESS_TIME")
+                    .HasColumnType("BIGINT")
+                    .HasColumnName("LAST_SUCCESS_TIME");
+
+                b.Property<string>("LAST_SUMMARY")
+                    .HasColumnType("NVARCHAR(1000)")
+                    .HasColumnName("LAST_SUMMARY");
+
+                b.Property<long>("RUN_COUNT")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("BIGINT")
+                    .HasDefaultValue(0L)
+                    .HasColumnName("RUN_COUNT");
+
+                b.HasKey("SCHED_NAME", "TRIGGER_GROUP", "TRIGGER_NAME");
+
+                b.ToTable("QRTZ_TRIGGER_STATUS");
             });
 
         modelBuilder.Entity("Reaparr.Domain.AppriseIntegration", b =>

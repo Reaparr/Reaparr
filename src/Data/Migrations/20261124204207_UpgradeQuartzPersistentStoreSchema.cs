@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore.Migrations;
-using Quartz;
 
 #nullable disable
 
@@ -337,8 +336,23 @@ public partial class _20261124204207_UpgradeQuartzPersistentStoreSchema : Migrat
             table: "QRTZ_MISFIRE_HISTORY",
             columns: new[] { "SCHED_NAME", "MISFIRE_TIME" });
 
-        // Apply Quartz's SQLite repairs after bringing the legacy tables up to the AppAny 0.6.3 layout.
-        migrationBuilder.MoveQuartzTablesFromAppAny();
+        // Freeze the preview helper's output; newer Quartz helpers add later migrations' columns too.
+        migrationBuilder.CreateIndex(
+            name: "IDX_QRTZ_EH_JOB_TIME",
+            table: "QRTZ_EXECUTION_HISTORY",
+            columns: new[] { "SCHED_NAME", "JOB_GROUP", "JOB_NAME", "FIRED_TIME" });
+        migrationBuilder.CreateIndex(
+            name: "IDX_QRTZ_EH_FIRE_INST",
+            table: "QRTZ_EXECUTION_HISTORY",
+            columns: new[] { "SCHED_NAME", "FIRE_INSTANCE_ID" });
+        migrationBuilder.CreateIndex(
+            name: "IDX_QRTZ_EH_TRIG_TIME",
+            table: "QRTZ_EXECUTION_HISTORY",
+            columns: new[] { "SCHED_NAME", "TRIGGER_GROUP", "TRIGGER_NAME", "FIRED_TIME" });
+        migrationBuilder.Sql("CREATE TRIGGER IF NOT EXISTS QRTZ_DELETE_SIMPLE_TRIGGER DELETE ON QRTZ_TRIGGERS BEGIN DELETE FROM QRTZ_SIMPLE_TRIGGERS WHERE SCHED_NAME=OLD.SCHED_NAME AND TRIGGER_NAME=OLD.TRIGGER_NAME AND TRIGGER_GROUP=OLD.TRIGGER_GROUP; END");
+        migrationBuilder.Sql("CREATE TRIGGER IF NOT EXISTS QRTZ_DELETE_SIMPROP_TRIGGER DELETE ON QRTZ_TRIGGERS BEGIN DELETE FROM QRTZ_SIMPROP_TRIGGERS WHERE SCHED_NAME=OLD.SCHED_NAME AND TRIGGER_NAME=OLD.TRIGGER_NAME AND TRIGGER_GROUP=OLD.TRIGGER_GROUP; END");
+        migrationBuilder.Sql("CREATE TRIGGER IF NOT EXISTS QRTZ_DELETE_CRON_TRIGGER DELETE ON QRTZ_TRIGGERS BEGIN DELETE FROM QRTZ_CRON_TRIGGERS WHERE SCHED_NAME=OLD.SCHED_NAME AND TRIGGER_NAME=OLD.TRIGGER_NAME AND TRIGGER_GROUP=OLD.TRIGGER_GROUP; END");
+        migrationBuilder.Sql("CREATE TRIGGER IF NOT EXISTS QRTZ_DELETE_BLOB_TRIGGER DELETE ON QRTZ_TRIGGERS BEGIN DELETE FROM QRTZ_BLOB_TRIGGERS WHERE SCHED_NAME=OLD.SCHED_NAME AND TRIGGER_NAME=OLD.TRIGGER_NAME AND TRIGGER_GROUP=OLD.TRIGGER_GROUP; END");
     }
 
     /// <inheritdoc />
