@@ -128,7 +128,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
             {
                 if (!ratingKeys.Add(item.RatingKey))
                     return Result
-                        .Fail<List<LibraryMediaItemDTO>>("Plex returned overlapping library media pages")
+                        .Fail<List<LibraryMediaItemDTO>>($"Plex returned overlapping library media pages for library {plexLibrary.Name} with id {plexLibrary.Id} on server with id {plexLibrary.PlexServerId}")
                         .LogError();
 
                 mediaList.Add(item);
