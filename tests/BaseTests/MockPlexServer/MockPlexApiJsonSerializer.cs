@@ -46,6 +46,12 @@ public class CustomContractResolver : DefaultContractResolver
             property.Converter = new JsonPropertyEnumConverter();
         }
 
+        if (
+            member.DeclaringType == typeof(LukeHagar.PlexAPI.SDK.Models.Components.LibrarySection)
+            && property.PropertyName == "hidden"
+        )
+            property.Converter = new PlexBooleanIntegerConverter();
+
         return property;
     }
 }
@@ -117,4 +123,23 @@ public class JsonPropertyEnumConverter : JsonConverter
         object? existingValue,
         JsonSerializer serializer
     ) => throw new NotSupportedException("JsonPropertyEnumConverter only supports serialization.");
+}
+
+public sealed class PlexBooleanIntegerConverter : JsonConverter
+{
+    public PlexBooleanIntegerConverter() { }
+
+    public override bool CanRead => false;
+
+    public override bool CanConvert(Type objectType) => objectType == typeof(bool) || objectType == typeof(bool?);
+
+    public override void WriteJson(JsonWriter writer, object? value, JsonSerializer serializer) =>
+        writer.WriteValue(value is true ? 1 : 0);
+
+    public override object ReadJson(
+        JsonReader reader,
+        Type objectType,
+        object? existingValue,
+        JsonSerializer serializer
+    ) => throw new NotSupportedException();
 }

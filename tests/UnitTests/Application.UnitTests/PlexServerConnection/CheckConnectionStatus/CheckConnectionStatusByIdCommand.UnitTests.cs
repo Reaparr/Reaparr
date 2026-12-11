@@ -258,6 +258,7 @@ public class CheckConnectionStatusByIdCommandUnitTests : BaseCommandUnitTest<Che
 
         var plexServerConnection = await IDbContext.PlexServerConnections.SingleAsync(CancellationToken);
         using var cancellationSource = new CancellationTokenSource();
+        var cancellationToken = cancellationSource.Token;
         var sendStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseSend = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var sendCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -276,7 +277,7 @@ public class CheckConnectionStatusByIdCommandUnitTests : BaseCommandUnitTest<Che
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(
                 It.Is<GetServerStatusCommand>(command => command.PlexServerConnectionId == plexServerConnection.Id),
-                It.Is<CancellationToken>(token => token == cancellationSource.Token)
+                It.Is<CancellationToken>(token => token == cancellationToken)
             ))
             .ReturnsAsync((GetServerStatusCommand command, CancellationToken _) =>
             {
@@ -306,7 +307,7 @@ public class CheckConnectionStatusByIdCommandUnitTests : BaseCommandUnitTest<Che
 
         // Act
         var executeTask = Mock.Create<CheckConnectionStatusByIdCommandHandler>().ExecuteAsync(
-            new CheckConnectionStatusByIdCommand(plexServerConnection.Id), cancellationSource.Token);
+            new CheckConnectionStatusByIdCommand(plexServerConnection.Id), cancellationToken);
         await sendStarted.Task;
         await cancellationSource.CancelAsync();
         var result = await executeTask;

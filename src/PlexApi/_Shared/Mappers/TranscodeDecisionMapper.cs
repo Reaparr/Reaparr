@@ -13,7 +13,7 @@ public sealed record MakeDecisionRequest
     public required string Model { get; init; }
     public required string DeviceName { get; init; }
     public required MakeDecisionTranscodeTypeParameter TranscodeType { get; init; }
-    public required BoolInt HasMDE { get; init; }
+    public required BoolInt HasMde { get; init; }
     public required string Path { get; init; }
     public required int MediaIndex { get; init; }
     public required int PartIndex { get; init; }
@@ -50,7 +50,7 @@ public static class TranscodeDecisionMapper
             Model = "standalone",
             DeviceName = "Chrome",
             TranscodeType = MakeDecisionTranscodeTypeParameter.Video,
-            HasMDE = BoolInt.True,
+            HasMde = BoolInt.True,
             Path = source.MetaDataPath,
             MediaIndex = 0,
             PartIndex = 0,

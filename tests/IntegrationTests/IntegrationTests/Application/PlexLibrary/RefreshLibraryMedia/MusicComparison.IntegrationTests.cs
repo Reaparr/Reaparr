@@ -37,10 +37,16 @@ public class MusicComparisonIntegrationTests : BaseIntegrationTests
             config.OverrideServices = builder =>
             {
                 builder
-                    .Register(context => new HttpClient(
-                        new MusicFixtureHandler(context.Resolve<Mock<HttpMessageHandler>>().Object, fixture)
-                    ))
-                    .As<HttpClient>()
+                    .Register(context =>
+                    {
+                        var transport = context.Resolve<Mock<HttpMessageHandler>>().Object;
+                        var httpClientFactory = new Mock<IHttpClientFactory>();
+                        httpClientFactory
+                            .Setup(x => x.CreateClient(It.IsAny<string>()))
+                            .Returns(() => new HttpClient(new MusicFixtureHandler(transport, fixture)));
+                        return httpClientFactory.Object;
+                    })
+                    .As<IHttpClientFactory>()
                     .InstancePerDependency();
             };
         });

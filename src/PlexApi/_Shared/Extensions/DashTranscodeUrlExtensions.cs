@@ -6,7 +6,7 @@ namespace Reaparr.PlexApi;
 public static class DashTranscodeUrlExtensions
 {
     public static Url ApplyDashTranscodeQueryParams(this Url url, MakeDecisionRequest request, string token) =>
-        url.SetQueryParam("hasMDE", ClientUtils.ParameterToString(request.HasMDE))
+        url.SetQueryParam("hasMDE", ClientUtils.ParameterToString(request.HasMde))
             .SetQueryParam("path", request.Path)
             .SetQueryParam("mediaIndex", request.MediaIndex)
             .SetQueryParam("partIndex", request.PartIndex)

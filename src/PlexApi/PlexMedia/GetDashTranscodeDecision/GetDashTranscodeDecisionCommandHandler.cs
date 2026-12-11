@@ -87,7 +87,7 @@ public class GetDashTranscodeDecisionCommandHandler
                 directPlay: makeDecisionRequest.DirectPlay,
                 directStream: makeDecisionRequest.DirectStream,
                 directStreamAudio: makeDecisionRequest.DirectStreamAudio,
-                hasMDE: makeDecisionRequest.HasMDE,
+                hasMDE: makeDecisionRequest.HasMde,
                 location: makeDecisionRequest.Location,
                 mediaBufferSize: makeDecisionRequest.MediaBufferSize,
                 mediaIndex: makeDecisionRequest.MediaIndex,
