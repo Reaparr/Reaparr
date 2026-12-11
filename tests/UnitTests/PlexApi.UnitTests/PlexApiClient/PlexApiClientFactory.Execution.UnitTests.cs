@@ -52,7 +52,7 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         );
 
         // Assert
-        transport.Requests.Count.ShouldBe(2);
+        transport.Requests.Count.ShouldBe(retryTimesOut ? 4 : 2);
         result.IsSuccess.ShouldBe(!retryTimesOut);
         if (retryTimesOut)
             result.HasStatusCode(408).ShouldBeTrue();
@@ -478,9 +478,10 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ShouldRetryBodyReadAndDisposeFailedResponse_WhenJsonTransferIsTruncated(bool exhausted)
+    [Arguments(false, "application/json")]
+    [Arguments(true, "application/json")]
+    [Arguments(false, "Application/JSON")]
+    public async Task ShouldRetryBodyReadAndDisposeFailedResponse_WhenJsonTransferIsTruncated(bool exhausted, string mediaType)
     {
         // Arrange
         var failedBodies = new List<TruncatedJsonContent>();
@@ -490,6 +491,7 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
                 return CreateIdentityResponse(HttpStatusCode.OK);
 
             var body = new TruncatedJsonContent();
+            body.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(mediaType);
             failedBodies.Add(body);
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = body };
         });
@@ -510,6 +512,37 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         result.GetStatusCode().ShouldBe(exhausted ? 502 : 200);
         if (!exhausted)
             result.Value.ShouldNotBeNull();
+    }
+
+    [Test]
+    public async Task ShouldApplyFactoryTimeoutToEachAttempt_WhenFirstAttemptStalls()
+    {
+        // Arrange
+        var attempts = 0;
+        var factory = _httpClientFixture.CreateFactory(async (_, token) =>
+        {
+            if (Interlocked.Increment(ref attempts) == 1)
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return CreateIdentityResponse(HttpStatusCode.OK);
+        });
+        var progress = new List<HttpRequestRetryProgress>();
+        using var client = factory.CreateClient(new PlexApiClientOptions
+        {
+            ConnectionUrl = "http://plex.test",
+            Timeout = 1,
+            RetryCount = 1,
+            RetryProgressAction = progress.Add,
+        });
+
+        // Act
+        var result = await client.General.GetIdentityAsync(CancellationToken).ToResponse();
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        attempts.ShouldBe(2);
+        progress.Select(item => item.Completed).ShouldBe([false, true]);
+        progress.Last().ConnectionSuccessful.ShouldBeTrue();
     }
 
     private sealed class TruncatedJsonContent : HttpContent

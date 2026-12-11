@@ -99,7 +99,7 @@ public class PlexApiClientFactoryUnitTests : BaseUnitTest
         result.Value.ShouldNotBeNull();
         using var client = result.Value;
         client.HttpClient.BaseAddress.ShouldBe(new Uri(expectedConnectionResult.Value.Url));
-        client.HttpClient.Timeout.ShouldBe(TimeSpan.FromSeconds(27));
+        client.HttpClient.Timeout.ShouldBe(Timeout.InfiniteTimeSpan);
         client.ClientIdentifier.ShouldBe(expectedAccountClientId);
         dbContextFactory.Verify();
         httpClientFactory.Verify();

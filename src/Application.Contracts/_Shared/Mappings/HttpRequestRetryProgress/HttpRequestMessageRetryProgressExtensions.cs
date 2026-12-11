@@ -7,6 +7,13 @@ public static class HttpRequestMessageRetryProgressExtensions
     );
     private static readonly HttpRequestOptionsKey<int> _retryCountKey = new("RetryCountKey");
     private static readonly HttpRequestOptionsKey<bool> _bufferJsonResponseKey = new("BufferJsonResponseKey");
+    private static readonly HttpRequestOptionsKey<TimeSpan> _attemptTimeoutKey = new("PlexAttemptTimeoutKey");
+
+    public static void SetPlexAttemptTimeout(this HttpRequestMessage request, TimeSpan timeout) =>
+        request.Options.Set(_attemptTimeoutKey, timeout);
+
+    public static TimeSpan? GetPlexAttemptTimeout(this HttpRequestMessage request) =>
+        request.Options.TryGetValue(_attemptTimeoutKey, out var timeout) ? timeout : null;
 
     public static void SetBufferJsonResponse(this HttpRequestMessage request) =>
         request.Options.Set(_bufferJsonResponseKey, true);

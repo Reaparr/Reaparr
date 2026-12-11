@@ -83,7 +83,14 @@ public class CheckConnectionStatusByIdCommandHandler
             cancellationToken
         );
 
-        await pendingProgressSend;
+        var progressSendResult = await Result.Try(() => pendingProgressSend.WaitAsync(cancellationToken));
+        if (progressSendResult.IsCancelledOrFailed)
+        {
+            if (progressSendResult.IsCancelled)
+                return ResultExtensions.TaskIsCancelled(nameof(ExecuteAsync));
+
+            return progressSendResult.ToResult<PlexServerStatus>();
+        }
 
         return serverStatusResult.LogIfFailed();
     }
