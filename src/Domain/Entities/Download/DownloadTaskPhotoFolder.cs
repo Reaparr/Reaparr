@@ -48,10 +48,10 @@ public class DownloadTaskPhotoFolder : DownloadTaskParentBase
     public IEnumerable<DownloadTaskBase> ChildrenWithFiles => Children.Cast<DownloadTaskBase>().Concat(Files);
 
     /// <summary>
-    /// Non-persisted photo-family media discriminator used for this folder grouping.
+    /// Plex groups photos under PhotoAlbum. PhotoFolder describes the download queue hierarchy only.
     /// </summary>
     [NotMapped]
-    public override PlexMediaType MediaType => PlexMediaType.PhotoAlbum; // TODO : Should this be PhotoFolder?
+    public override PlexMediaType MediaType => PlexMediaType.PhotoAlbum;
 
     /// <summary>
     /// Non-persisted task discriminator identifying this row as a Photo Folder.
