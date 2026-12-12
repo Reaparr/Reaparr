@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.Reactive.Concurrency;
 using System.Threading.Channels;
 using Downloader;
+using Serilog.Events;
+using Serilog.Sinks.TestCorrelator;
 using DomainDownloadStatus = Reaparr.Domain.DownloadStatus;
 using HttpStatusCode = System.Net.HttpStatusCode;
 
@@ -2387,6 +2389,8 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
             .Verifiable(Times.Once());
         downloadServiceMock.Setup(x => x.Clear()).Returns(Task.CompletedTask);
         downloadServiceMock.Setup(x => x.CancelTaskAsync()).Returns(Task.CompletedTask);
+        var package = MakeDownloadPackage();
+        package.Urls = ["https://plex.test/file?token=private-package-token"];
         downloadServiceMock
             .Setup(x => x.DownloadFileTaskAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(() =>
@@ -2394,12 +2398,13 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
                 downloadServiceMock.Raise(
                     x => x.DownloadFileCompleted += null,
                     downloadServiceMock.Object,
-                    new AsyncCompletedEventArgs(exception, false, null)
+                    new AsyncCompletedEventArgs(exception, false, package)
                 );
                 return Task.CompletedTask;
             });
 
         // Act
+        using var capture = TestCorrelator.CreateContext();
         var sut = CreateSut(downloadServiceMock);
         var result = await sut.Start(downloadTask.ToKey(), CancellationToken);
 
@@ -2407,6 +2412,12 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         result.IsFailed.ShouldBeTrue();
         result.Errors.Count.ShouldBe(1);
         result.ToString().ShouldContain(exception.Message);
+        var failure = TestCorrelator.GetLogEventsFromContextId(capture.Id).Single(e => e.Properties.ContainsKey("SupportsRanges"));
+        failure.Level.ShouldBe(LogEventLevel.Warning);
+        failure.Properties["TotalBytes"].ShouldBeOfType<ScalarValue>().Value.ShouldBe(package.TotalFileSize);
+        failure.GetStringProperty("FailureType").ShouldBe(exception.GetType().Name);
+        failure.Properties.ShouldNotContainKey("DownloadProgress");
+        failure.RenderMessage().ShouldNotContain("private-package-token");
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
         if (failureKind == CompletionFailureKind.HttpUnauthorized)
             Mock.Mock<IEventPublisher>().Verify();

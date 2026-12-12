@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Sockets;
-using System.Text;
 using System.Text.Json;
 using OpenPlexApi.Client;
 
@@ -44,7 +43,10 @@ public static class PlexApiResponseExtensions
             && result.IsFailed
             && result.Errors[0] is ExceptionalError { Exception: JsonException exception }
         )
+        {
             Result.Try(() => LogJsonFailure(receivedResponse, exception, typeof(T))).LogIfFailed();
+            return result;
+        }
 
         return ClassifyException(result);
     }
@@ -84,13 +86,20 @@ public static class PlexApiResponseExtensions
             lineStart = newline + 1;
         }
 
-        var remaining = Encoding.UTF8.GetBytes(json.AsSpan(lineStart).ToString());
-        var bytePosition = (int)Math.Min(exception.BytePositionInLine.GetValueOrDefault(), remaining.Length);
-        var position = lineStart + Encoding.UTF8.GetCharCount(remaining.AsSpan(0, bytePosition));
-        var start = Math.Max(0, position - 512);
-        var excerpt = json.Substring(start, Math.Min(1024, json.Length - start));
+        var bytePosition = exception.BytePositionInLine.GetValueOrDefault();
+        var position = lineStart;
+        foreach (var rune in json.AsSpan(lineStart).EnumerateRunes())
+        {
+            bytePosition -= rune.Utf8SequenceLength;
+            if (bytePosition < 0 || rune.Value == '\n')
+                break;
+            position += rune.Utf16SequenceLength;
+        }
+        var start = Math.Max(0, position - 256);
+        var excerpt = json.Substring(start, Math.Min(512, json.Length - start));
         _log.Here()
             .Error(
+                exception,
                 "Plex JSON deserialization failed for {ResponseType} at {OperationPath}: JSON path {JsonPath}, line {JsonLine}, byte {JsonBytePosition}. Response length {ResponseLength}; excerpt starts at character {ExcerptStart}: {JsonExcerpt}",
                 responseType.FullName,
                 response.RequestUri?.AbsolutePath ?? response.Path,
@@ -122,11 +131,10 @@ public static class PlexApiResponseExtensions
                 ResultExtensions.Create408RequestTimeoutError("Plex request timed out").ToResult<T>().LogWarning(),
             OperationCanceledException oce when oce.CancellationToken.IsCancellationRequested => ResultExtensions
                 .TaskIsCancelled(nameof(ToResponse))
-                .ToResult<T>(),
+                .ToResult<T>().LogWarning(),
             OperationCanceledException => ResultExtensions
                 .Create408RequestTimeoutError("Plex request timed out")
-                .ToResult<T>()
-                .LogWarning(),
+                .ToResult<T>().LogWarning(),
             HttpRequestException
             {
                 InnerException: SocketException { SocketErrorCode: SocketError.ConnectionRefused },
@@ -148,10 +156,8 @@ public static class PlexApiResponseExtensions
             Polly.Timeout.TimeoutRejectedException or TaskCanceledException { InnerException: TimeoutException } =>
                 ResultExtensions.Create408RequestTimeoutError("Plex request timed out").LogWarning(),
             OperationCanceledException oce when oce.CancellationToken.IsCancellationRequested =>
-                ResultExtensions.TaskIsCancelled(nameof(ToResponse)),
-            OperationCanceledException => ResultExtensions
-                .Create408RequestTimeoutError("Plex request timed out")
-                .LogWarning(),
+                ResultExtensions.TaskIsCancelled(nameof(ToResponse)).LogWarning(),
+            OperationCanceledException => ResultExtensions.Create408RequestTimeoutError("Plex request timed out").LogWarning(),
             HttpRequestException
             {
                 InnerException: SocketException { SocketErrorCode: SocketError.ConnectionRefused },

@@ -139,7 +139,6 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
 
         // Act
         var result = await Task.FromException<IApiResponse<IdentityResponse>>(exception).ToResponse();
-        new FluentResultLogger().Log(string.Empty, null, result, Microsoft.Extensions.Logging.LogLevel.Error);
 
         // Assert
         result.IsFailed.ShouldBeTrue();
@@ -150,7 +149,7 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         TestCorrelator
             .GetLogEventsFromCurrentContext()
             .Select(x => x.Level)
-            .ShouldBe([LogEventLevel.Warning, LogEventLevel.Error]);
+            .ShouldBe([LogEventLevel.Warning]);
     }
 
     [Test]
@@ -506,7 +505,7 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         var handler = new SequenceHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent(
-                "{\"authToken\":\"secret-token\",\"machineIdentifier\":",
+                "{\"padding\":\"" + new string('é', 4096) + "\",\"machineIdentifier\":",
                 Encoding.UTF8,
                 "application/json"
             ),
@@ -524,6 +523,7 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         var diagnostic = TestCorrelator
             .GetLogEventsFromCurrentContext()
             .Single(x => x.Properties.ContainsKey("JsonExcerpt"));
+        diagnostic.Exception.ShouldBeSameAs(result.Errors.OfType<ExceptionalError>().Single().Exception);
         diagnostic.Properties["OperationPath"].ToString().ShouldBe("\"/identity\"");
         diagnostic.Properties["ResponseType"].ToString().ShouldContain(nameof(IdentityResponse));
         diagnostic
@@ -533,8 +533,8 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
             .ShouldBeGreaterThan(0);
         var excerpt = diagnostic.Properties["JsonExcerpt"].ShouldBeOfType<ScalarValue>().Value.ShouldBeOfType<string>();
         excerpt.ShouldContain("machineIdentifier");
-        excerpt.ShouldBe("{\"authToken\":\"secret-token\",\"machineIdentifier\":");
-        excerpt.Length.ShouldBeLessThanOrEqualTo(1024);
+        excerpt.ShouldNotContain("padding");
+        excerpt.Length.ShouldBeLessThanOrEqualTo(512);
     }
 
     [Test]

@@ -142,26 +142,29 @@ public class CheckAllConnectionsStatusByPlexServerJobUnitTests : BaseUnitTest<Ch
                     dispatchedCommands.Add(command);
                     return Task.FromResult(
                         command.PlexServerId == plexServerIds[0]
-                            ? Result.Fail<List<PlexServerStatus>>("Plex server is unavailable")
+                            ? Result.Fail<List<PlexServerStatus>>(new PlexServerOfflineError("Plex server is unavailable"))
                             : Result.Ok(new List<PlexServerStatus>())
                     );
                 }
             );
         var context = SetupJobContext();
         Mock.Mock<ITelemetry>()
-            .Setup(x => x.CaptureErrors(It.IsAny<ResultBase>(), TelemetryActivity.ScheduledConnectionCheck))
+            .Setup(x => x.CaptureErrors(
+                It.Is<ResultBase>(r => r.IsFailed && r.Errors.Count == 1 && r.Errors[0] is PlexServerOfflineError),
+                TelemetryActivity.ScheduledConnectionCheck
+            ))
             .Verifiable(Times.Once());
         SetupBeginJob();
 
         // Act
-        var action = async () => await Sut.Execute(context.Object, context.Object.CancellationToken);
+        await Sut.Execute(context.Object, context.Object.CancellationToken);
 
         // Assert
-        await action.ShouldNotThrowAsync();
         var report = context.Object.Result.ShouldBeOfType<BackgroundJobResult>();
         ((IJobRunReport)report).Result.ShouldBe(JobRunResult.Failed);
         var update = report.CronUpdate.ShouldBeOfType<JobStatusUpdate<CheckAllConnectionStatusUpdateDTO>>();
         update.Status.ShouldBe(JobStatus.Failed);
+        Mock.Mock<ITelemetry>().Verify();
         update.Data.PlexServersWithConnectionIds.Count.ShouldBe(expectedPayload.Count);
         update.Data.PlexServersWithConnectionIds.ShouldAllBe(pair =>
             expectedPayload.ContainsKey(pair.Key) && pair.Value.SequenceEqual(expectedPayload[pair.Key])

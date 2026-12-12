@@ -245,7 +245,10 @@ public class DownloadQueue : IDownloadQueue
             cancellationToken
         );
         var nextDownloadTaskResult = GetNextDownloadTask(downloadTasks, out var nextRetryAt);
-        if (nextDownloadTaskResult.ValueOrDefault is not { } nextTask)
+        if (nextDownloadTaskResult.IsCancelledOrFailed)
+            return nextDownloadTaskResult;
+
+        if (nextDownloadTaskResult.Value is not { } nextTask)
         {
             if (nextRetryAt is not null)
                 _retryChecksAt[plexServerId] = nextRetryAt.Value;

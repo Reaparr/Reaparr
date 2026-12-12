@@ -53,8 +53,8 @@ public static partial class DbContextExtensions
 
         if (plexServerConnections.All(x => !x.IsOnline))
         {
-            return Result
-                .Fail(
+            return _log.Here()
+                .WarningResult(
                     "PlexServer with id {PlexServerId} and name {PlexServerName} has no online connections available!",
                     plexServer.Id,
                     plexServer.Name
