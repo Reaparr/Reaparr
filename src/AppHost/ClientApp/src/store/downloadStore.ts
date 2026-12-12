@@ -88,7 +88,6 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 			}
 
 			const downloadTaskId = downloadTaskIds[0];
-			// TODO verify if we need to re-fetch the download list after each action
 			if (!downloadTaskId && action !== DownloadActions.Clear && action !== DownloadActions.Delete) {
 				Log.error(`No downloadTaskId provided for action: ${action}`);
 				return of({
@@ -97,6 +96,7 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 			}
 			const id = downloadTaskId as string;
 			telemetry.downloadCommandRequested(action, plexServerId, downloadTaskIds);
+			// SignalR patches update task status. Only clear and delete need a fresh queue snapshot.
 			switch (action) {
 				case DownloadActions.Pause:
 					return downloadApi.pauseDownloadTaskEndpoint(id);
