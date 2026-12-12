@@ -1,5 +1,9 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Threading.Channels;
+using PostHog;
+using Reaparr.Identity.Contracts;
+using Serilog.Sinks.TestCorrelator;
 
 namespace Reaparr.Application.UnitTests;
 
@@ -289,6 +293,153 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
                 x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
                 Times.Exactly(2)
             );
+    }
+
+    [Test]
+    public async Task ShouldStartIndependentTraceAndKeepOnlyAccountIdentity_WhenCooldownSchedulesRetry()
+    {
+        // Arrange
+        const string identity = "5e2c5c48-aa0f-4f21-8c65-94e72b2bd389";
+        const string session = "0197af2c-8533-71b3-a351-80da30db084a";
+        await SetupDatabase(58132, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 1;
+            config.MovieDownloadTasksCount = 1;
+        });
+        var root = (await IDbContext.GetAllDownloadTasksByServerAsync(cancellationToken: CancellationToken)).Single();
+        var file = root.Children.Single();
+        file.DownloadStatus.ShouldBe(DownloadStatus.Queued);
+        var key = file.ToKey();
+        using var source = new ActivitySource(TelemetryProtocol.ActivitySourceName);
+        var sourceReference = source;
+        using var listener = new ActivityListener();
+        listener.ShouldListenTo = candidate => ReferenceEquals(candidate, sourceReference);
+        listener.Sample = (ref _) => ActivitySamplingResult.AllDataAndRecorded;
+        ActivitySource.AddActivityListener(listener);
+        var user = Mock.Mock<IUserService>();
+        user.Setup(x => x.GetTelemetryId()).ReturnsAsync(identity).Verifiable(Times.Once());
+        var client = Mock.Mock<IPostHogClient>();
+        client
+            .Setup(x =>
+                x.Capture(
+                    identity,
+                    TelemetryProtocol.ProfileEvent,
+                    It.IsAny<Dictionary<string, object>>(),
+                    null,
+                    null,
+                    null
+                )
+            )
+            .Returns(true)
+            .Verifiable(Times.Once());
+        using var telemetry = new Telemetry(
+            client.Object,
+            new MockAppBuildInfo
+            {
+                TelemetryHost = "https://telemetry.example.test",
+                TelemetryProjectToken = "phc_test",
+            },
+            new MockAppRuntimeInfo(),
+            user.Object,
+            source,
+            new UserSettings()
+        );
+        await telemetry.InitializeAsync();
+        using var cancellation = new CancellationTokenSource();
+        var workerToken = cancellation.Token;
+        var attempts = new ConcurrentQueue<Activity?>();
+        var resumed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(root.PlexServerId))
+            .ReturnsAsync([])
+            .Verifiable(Times.Exactly(3));
+        scheduler
+            .Setup(x => x.StartDownloadTaskJob(key, workerToken))
+            .Returns(() =>
+            {
+                attempts.Enqueue(Activity.Current);
+                if (attempts.Count == 1)
+                    return Task.FromResult(Result.Ok());
+
+                resumed.TrySetResult();
+                return Task.FromResult(Result.Fail("cooldown retry probe"));
+            })
+            .Verifiable(Times.Exactly(2));
+        var queue = new DownloadQueue(
+            Log,
+            Mock.Container.Resolve<IReaparrDbContextFactory>(),
+            scheduler.Object,
+            _clock,
+            telemetry
+        );
+        using var capture = TestCorrelator.CreateContext();
+        using var request = new Activity("request")
+            .SetParentId(
+                ActivityTraceId.CreateFromString("0123456789abcdef0123456789abcdef"),
+                ActivitySpanId.CreateFromString("0123456789abcdef")
+            )
+            .Start();
+        request.SetTag(TelemetryProtocol.SessionIdTag, session);
+
+        // Act: the first check starts the cooldown, the second arms the timer. No third request is sent.
+        var first = await queue.CheckDownloadQueue([root.PlexServerId], CancellationToken);
+        var blocked = await queue.CheckDownloadQueue([root.PlexServerId], CancellationToken);
+        request.Stop();
+        using var worker = new Activity("worker setup").Start();
+        worker.SetTag(TelemetryProtocol.SessionIdTag, "unrelated worker session");
+        var setup = queue.Setup(workerToken);
+        try
+        {
+            var timer = await _clock.NextTimerAsync();
+            attempts.Count.ShouldBe(1);
+            timer.DueTime.ShouldBe(TimeSpan.FromSeconds(60));
+            _clock.Advance(timer.DueTime);
+            timer.Fire();
+            await resumed.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+        }
+        finally
+        {
+            await StopQueueAsync(queue, cancellation);
+        }
+
+        // Assert
+        foreach (var result in new[] { first, blocked, setup })
+        {
+            result.IsSuccess.ShouldBeTrue();
+            result.Errors.Count.ShouldBe(0);
+        }
+        var checks = attempts.ToArray();
+        checks.Length.ShouldBe(2);
+        var initial = checks[0].ShouldNotBeNull();
+        initial.ParentSpanId.ShouldBe(request.SpanId);
+        initial.TraceId.ShouldBe(request.TraceId);
+        initial.GetTagItem(TelemetryProtocol.SessionIdTag).ShouldBe(session);
+        var retry = checks[1].ShouldNotBeNull();
+        retry.Kind.ShouldBe(ActivityKind.Consumer);
+        retry.ParentSpanId.ShouldBe(default(ActivitySpanId));
+        retry.TraceId.ShouldNotBe(request.TraceId);
+        retry.TraceId.ShouldNotBe(worker.TraceId);
+        retry.GetTagItem(TelemetryProtocol.DistinctIdTag).ShouldBe(identity);
+        retry.GetTagItem(TelemetryProtocol.SessionIdTag).ShouldBeNull();
+        var warning = TestCorrelator
+            .GetLogEventsFromContextId(capture.Id)
+            .Single(item =>
+                item.MessageTemplate.Text == "cooldown retry probe"
+                && item.Level == Serilog.Events.LogEventLevel.Warning
+            );
+        warning.TraceId.ShouldBe(retry.TraceId);
+        warning.SpanId.ShouldBe(retry.SpanId);
+        warning.GetStringProperty(TelemetryProtocol.DistinctIdTag).ShouldBe(identity);
+        warning
+            .Properties[TelemetryProtocol.SessionIdTag]
+            .ShouldBeOfType<Serilog.Events.ScalarValue>()
+            .Value.ShouldBeNull();
+        scheduler.Verify();
+        client.Verify();
+        user.Verify();
     }
 
     [Test]
