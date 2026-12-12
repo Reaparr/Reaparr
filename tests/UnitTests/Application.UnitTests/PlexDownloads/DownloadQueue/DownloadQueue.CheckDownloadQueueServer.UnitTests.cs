@@ -26,7 +26,9 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
     }
 
     [Test]
-    public async Task ShouldHaveNoStartCommands_WhenServerIsAlreadyDownloading()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldHaveNoStartCommands_WhenServerIsAlreadyDownloading(bool schedulerStillActive)
     {
         await SetupDatabase(78970, config =>
         {
@@ -58,14 +60,18 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
             .ReturnOk();
         Mock.Mock<IDownloadTaskScheduler>()
             .Setup(x => x.GetCurrentlyDownloadingKeysByServer(It.IsAny<int>()))
-            .ReturnsAsync([firstMovieDownloadTask.Children.First().ToKey()]);
+            .ReturnsAsync(schedulerStillActive ? [firstMovieDownloadTask.Children.First().ToKey()] : []);
         // Act
-        Sut.Setup();
         var result = await Sut.CheckDownloadQueueServer(1);
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.Count.ShouldBeGreaterThan(0);
+        result.Errors.ShouldHaveSingleItem().Message.ShouldContain(
+            schedulerStillActive ? "server is already downloading" : "already a downloadTask downloading"
+        );
+        Mock.Mock<IDownloadTaskScheduler>().Verify(
+            x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()), Times.Never()
+        );
     }
 
     [Test]

@@ -185,14 +185,6 @@ public class CheckAllConnectionsStatusByPlexServerHandler
 
         if (previousResult != currentOnlineStatus)
         {
-            if (!currentOnlineStatus)
-                _log.Here()
-                    .Warning(
-                        "All connections to plex server with name: {PlexServerName} and id: {PlexServerId} failed to connect",
-                        plexServerName,
-                        plexServerId
-                    );
-
             await _eventPublisher.PublishAsync(
                 new ServerOnlineStatusChangedNotification(plexServerId, currentOnlineStatus),
                 Mode.WaitForAll,
@@ -209,6 +201,14 @@ public class CheckAllConnectionsStatusByPlexServerHandler
                 );
         }
 
-        return Result.Ok(statuses);
+        if (currentOnlineStatus)
+            return Result.Ok(statuses);
+
+        var message = _log.Here().WarningMsg(
+            "All connections to plex server with name: {PlexServerName} and id: {PlexServerId} failed to connect",
+            plexServerName,
+            plexServerId
+        );
+        return Result.Ok(statuses).WithError(new PlexServerOfflineError(message));
     }
 }

@@ -158,7 +158,7 @@ public class AddOrUpdatePlexAccountServersCommandHandler
         {
             foreach (var plexAccountServer in removalList)
                 _log.Here()
-                    .Verbose(
+                    .Warning(
                         "PlexAccount {PlexAccountDisplayName} has lost access to {PlexServerName}!",
                         plexAccountServer.PlexAccount!.DisplayName,
                         plexAccountServer.PlexServer!.Name

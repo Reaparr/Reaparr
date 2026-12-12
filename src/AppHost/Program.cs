@@ -260,7 +260,6 @@ public class Program
     private static Result FailedToStart(Result result)
     {
         _log.Here().Fatal("Reaparr failed to start!");
-
         return result.LogFatal();
     }
 

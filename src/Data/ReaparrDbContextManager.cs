@@ -105,7 +105,7 @@ public class ReaparrDbContextManager : IReaparrDbContextManager
                     return backUpResult.WithError(BuildBackupAccessErrorMessage()).LogIfFailed();
                 }
 
-                _log.Here().Error("Failed to back-up database");
+                _log.Here().Error("Failed to back up database at {DatabasePath}", DatabasePath);
                 return backUpResult.LogIfFailed();
             }
 
@@ -113,7 +113,7 @@ public class ReaparrDbContextManager : IReaparrDbContextManager
             if (deletedResult.IsFailed)
             {
                 _log.Here().Error("Database could not be deleted at {DatabasePath}", DatabasePath);
-                return deletedResult.LogError();
+                return deletedResult.ToResult().LogIfFailed();
             }
 
             if (deletedResult.Value)
@@ -123,7 +123,7 @@ public class ReaparrDbContextManager : IReaparrDbContextManager
             if (createdResult.IsFailed)
             {
                 _log.Here().Error("Database could not be created at {DatabasePath}", DatabasePath);
-                return createdResult.LogError();
+                return createdResult.LogIfFailed();
             }
 
             _generalSettings.FirstTimeSetup = true;
@@ -133,8 +133,8 @@ public class ReaparrDbContextManager : IReaparrDbContextManager
         }
         catch (Exception e)
         {
-            _log.Here().Fatal("Failed to reset database!");
-            return Result.Fail(new ExceptionalError(e)).LogFatal();
+            _log.Here().Fatal("Failed to reset database at {DatabasePath}", DatabasePath);
+            return Result.Fail(new ExceptionalError($"Database reset failed: {e.Message}", e)).LogFatal();
         }
     }
 
@@ -149,10 +149,7 @@ public class ReaparrDbContextManager : IReaparrDbContextManager
             if (reaparrMigrateResult.IsFailed || authMigrateResult.IsFailed)
             {
                 _log.Here().Error("Failed to create the database because one or more migrations failed");
-                reaparrMigrateResult.LogError();
-                authMigrateResult.LogError();
-
-                return Result.Merge(reaparrMigrateResult, authMigrateResult).LogError();
+                return Result.Merge(reaparrMigrateResult, authMigrateResult).LogIfFailed();
             }
 
             _log.Here().Information("Optimizing database...");
@@ -165,10 +162,7 @@ public class ReaparrDbContextManager : IReaparrDbContextManager
         }
         catch (Exception e)
         {
-            _log.Here().Error("Failed to create the database");
-            _log.Here().ErrorResult(e);
-
-            return Result.Fail(new ExceptionalError(e)).LogError();
+            return Result.Fail(new ExceptionalError($"Database creation failed: {e.Message}", e)).LogIfFailed();
         }
     }
 
@@ -184,8 +178,8 @@ public class ReaparrDbContextManager : IReaparrDbContextManager
                 var migrateResult = ApplyMigrations(_reaparrDbContextDatabase, out var pendingReaparrMigrations);
                 if (migrateResult.IsFailed)
                 {
-                    _log.Here().Error("Failed to migrate the database");
-                    migrateResult.LogError();
+                    _log.Here().Error("Database migration failed; attempting recovery");
+                    migrateResult.LogIfFailed();
                     var resetResult = await ResetDatabase();
                     if (resetResult.IsFailed)
                         return resetResult;
@@ -209,8 +203,8 @@ public class ReaparrDbContextManager : IReaparrDbContextManager
                 var migrateResult = ApplyMigrations(_authDbContextDatabase, out _);
                 if (migrateResult.IsFailed)
                 {
-                    _log.Here().Error("Failed to migrate Authentication tables database");
-                    migrateResult.LogError();
+                    _log.Here().Error("Authentication migration failed; attempting recovery");
+                    migrateResult.LogIfFailed();
                     var resetResult = await ResetDatabase();
                     if (resetResult.IsFailed)
                         return resetResult;
@@ -225,8 +219,7 @@ public class ReaparrDbContextManager : IReaparrDbContextManager
         }
         catch (Exception e)
         {
-            _log.Here().Error("Failed to migrate the database or the database is corrupted");
-            _log.Here().ErrorResult(e);
+            _log.Here().Error(e, "Database migration failed; attempting recovery");
 
             return await ResetDatabase();
         }
@@ -316,7 +309,7 @@ public class ReaparrDbContextManager : IReaparrDbContextManager
         var createDirectoryResult = Result.Try(() => _directory.CreateDirectory(dbBackUpPath));
         if (createDirectoryResult.IsFailed)
         {
-            _log.Here().Error("Failed to create back-up directory at {DbBackUpPath}", dbBackUpPath);
+            _log.Here().Error("Failed to create backup directory at {DbBackUpPath}", dbBackUpPath);
             return createDirectoryResult.ToResult();
         }
 
@@ -340,7 +333,7 @@ public class ReaparrDbContextManager : IReaparrDbContextManager
                 {
                     _log.Here()
                         .Error(
-                            "Failed to copy {DatabaseFilePath} to back-up location {DestinationPath}",
+                            "Failed to copy {DatabaseFilePath} to backup location {DestinationPath}",
                             databaseFilePath,
                             destinationPath
                         );

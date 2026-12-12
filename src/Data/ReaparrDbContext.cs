@@ -14,6 +14,7 @@ namespace Reaparr.Data;
 public sealed class ReaparrDbContext : DbContext, IReaparrDbContext, IReaparrDbContextDatabase
 {
     private const int MAX_TRANSACTION_ATTEMPTS = 2;
+    private const int SLOW_TRANSACTION_MS = 1000;
     private readonly ILogger _log;
     private readonly IPathProvider _pathProvider;
     private readonly IAppRuntimeInfo _appRuntimeInfo;
@@ -255,7 +256,7 @@ public sealed class ReaparrDbContext : DbContext, IReaparrDbContext, IReaparrDbC
     {
         ArgumentNullException.ThrowIfNull(operation);
         var stopwatch = Stopwatch.StartNew();
-        var logTiming = _log.IsEnabled(Serilog.Events.LogEventLevel.Debug);
+        var logTiming = _log.IsEnabled(Serilog.Events.LogEventLevel.Verbose);
         operationName ??= $"{operation.Method.DeclaringType?.FullName}.{operation.Method.Name}";
         var connection = Database.GetDbConnection();
         var databaseId = logTiming ? GetDatabaseLogId(connection.DataSource) : null;
@@ -274,16 +275,20 @@ public sealed class ReaparrDbContext : DbContext, IReaparrDbContext, IReaparrDbC
                 await using var transaction = await Database.BeginTransactionAsync(cancellationToken);
                 var acquired = Stopwatch.GetTimestamp();
                 var outcome = "release_failed";
-                var transactionId = logTiming ? transaction.TransactionId : Guid.Empty;
-                if (logTiming)
-                    _log.Debug(
-                        "SQLite transaction {TransactionId} acquired for {TransactionOperation} on {DatabaseId}, attempt {AttemptCount}, after {WaitMilliseconds} ms",
-                        transactionId,
-                        operationName,
-                        databaseId,
-                        attempt,
-                        Stopwatch.GetElapsedTime(waitStarted, acquired).TotalMilliseconds
-                    );
+                var wait = Stopwatch.GetElapsedTime(waitStarted, acquired).TotalMilliseconds;
+                if (logTiming || wait >= SLOW_TRANSACTION_MS)
+                    _log.Here()
+                        .Write(
+                            wait >= SLOW_TRANSACTION_MS
+                                ? Serilog.Events.LogEventLevel.Warning
+                                : Serilog.Events.LogEventLevel.Verbose,
+                            "SQLite transaction {TransactionId} acquired for {TransactionOperation} on {DatabaseId}, attempt {AttemptCount}, after {WaitMilliseconds} ms",
+                            transaction.TransactionId,
+                            operationName,
+                            databaseId ??= GetDatabaseLogId(connection.DataSource),
+                            attempt,
+                            wait
+                        );
 
                 try
                 {
@@ -300,26 +305,30 @@ public sealed class ReaparrDbContext : DbContext, IReaparrDbContext, IReaparrDbC
                 }
                 finally
                 {
-                    if (logTiming)
-                        _log.Debug(
-                            "SQLite transaction {TransactionId} ended for {TransactionOperation} on {DatabaseId}, attempt {AttemptCount}, outcome {TransactionOutcome}, held for {HoldMilliseconds} ms",
-                            transactionId,
-                            operationName,
-                            databaseId,
-                            attempt,
-                            outcome,
-                            Stopwatch.GetElapsedTime(acquired).TotalMilliseconds
-                        );
+                    var held = Stopwatch.GetElapsedTime(acquired).TotalMilliseconds;
+                    var abnormal = outcome != "committed" || held >= SLOW_TRANSACTION_MS;
+                    if (logTiming || abnormal)
+                        _log.Here()
+                            .Write(
+                                abnormal ? Serilog.Events.LogEventLevel.Warning : Serilog.Events.LogEventLevel.Verbose,
+                                "SQLite transaction {TransactionId} ended for {TransactionOperation} on {DatabaseId}, attempt {AttemptCount}, outcome {TransactionOutcome}, held for {HoldMilliseconds} ms",
+                                transaction.TransactionId,
+                                operationName,
+                                databaseId ??= GetDatabaseLogId(connection.DataSource),
+                                attempt,
+                                outcome,
+                                held
+                            );
                     ChangeTracker.Clear();
                 }
             }
             catch (SqliteException ex) when (IsRetryableLockFailure(ex) && attempt < maxAttempts)
             {
-                if (logTiming)
-                    _log.Debug(
+                _log.Here()
+                    .Warning(
                         "SQLite transaction {TransactionOperation} on {DatabaseId} was busy on attempt {AttemptCount} after {AttemptMilliseconds} ms; retrying",
                         operationName,
-                        databaseId,
+                        databaseId ??= GetDatabaseLogId(connection.DataSource),
                         attempt,
                         Stopwatch.GetElapsedTime(waitStarted).TotalMilliseconds
                     );
@@ -327,15 +336,16 @@ public sealed class ReaparrDbContext : DbContext, IReaparrDbContext, IReaparrDbC
             }
             catch (SqliteException ex) when (IsRetryableLockFailure(ex))
             {
-                _log.Error(
-                    ex,
-                    "SQLite {OperationCategory} failed after {AttemptCount} transaction attempts and {ElapsedMilliseconds} ms for {TransactionOperation} on {DatabaseId}",
-                    "write transaction",
-                    attempt,
-                    stopwatch.ElapsedMilliseconds,
-                    operationName,
-                    databaseId ?? GetDatabaseLogId(connection.DataSource)
-                );
+                _log.Here()
+                    .Error(
+                        ex,
+                        "SQLite {OperationCategory} failed after {AttemptCount} transaction attempts and {ElapsedMilliseconds} ms for {TransactionOperation} on {DatabaseId}",
+                        "write transaction",
+                        attempt,
+                        stopwatch.ElapsedMilliseconds,
+                        operationName,
+                        databaseId ?? GetDatabaseLogId(connection.DataSource)
+                    );
                 throw;
             }
             finally
