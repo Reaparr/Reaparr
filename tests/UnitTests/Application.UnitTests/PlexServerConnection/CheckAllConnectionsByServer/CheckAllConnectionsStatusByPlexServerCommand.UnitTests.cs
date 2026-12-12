@@ -301,7 +301,8 @@ public class CheckAllConnectionsStatusByPlexServerCommandUnitTests
 
         // Assert
         result.ShouldNotBeNull();
-        result.IsFailed.ShouldBeTrue();
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
         result.ValueOrDefault.ShouldNotBeNull();
         result.ValueOrDefault!.Select(status => status.IsSuccessful).ShouldBe(connections.Select(_ => false));
         Mock.Mock<ITelemetry>()
@@ -389,7 +390,8 @@ public class CheckAllConnectionsStatusByPlexServerCommandUnitTests
 
         // Assert
         result.ShouldNotBeNull();
-        result.IsFailed.ShouldBeTrue();
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
         Mock.Mock<IEventPublisher>()
             .Verify(
                 x =>

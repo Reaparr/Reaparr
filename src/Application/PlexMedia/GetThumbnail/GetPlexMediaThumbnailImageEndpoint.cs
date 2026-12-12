@@ -343,7 +343,7 @@ public sealed class GetPlexMediaThumbnailImageEndpoint : Endpoint<GetPlexMediaTh
             return response;
 
         _log.Here()
-            .Warning(
+            .Verbose(
                 "Plex thumbnail transcode failed from {Url} with status {StatusCode}; attempting the original thumbnail",
                 SanitizeUrl(transcodeUrl),
                 response.StatusCode

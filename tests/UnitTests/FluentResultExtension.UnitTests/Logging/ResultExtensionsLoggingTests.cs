@@ -82,6 +82,56 @@ public class ResultExtensionsLoggingTests : BaseUnitTest
     }
 
     [Test]
+    public void ShouldKeepTimeoutAsWarning_WhenForwardingTypedFailure()
+    {
+        // Arrange
+        using var context = TestCorrelator.CreateContext();
+        var result = ResultExtensions.Create408RequestTimeoutError("Plex request timed out").ToResult<int>();
+
+        // Act
+        new FluentResultLogger().Log(string.Empty, null, result, Microsoft.Extensions.Logging.LogLevel.Error);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.ShouldHaveSingleItem().GetStatusCode().ShouldBe(408);
+        TestCorrelator.GetLogEventsFromContextId(context.Id).Single().Level.ShouldBe(LogEventLevel.Warning);
+    }
+
+    [Test]
+    public void ShouldKeepUnrelatedFailureAtError_WhenMergedWithCancellation()
+    {
+        // Arrange
+        using var context = TestCorrelator.CreateContext();
+        var result = ResultExtensions.TaskIsCancelled("ToResponse").WithError("Failed to cancel pending work");
+
+        // Act
+        new FluentResultLogger().Log(string.Empty, null, result, Microsoft.Extensions.Logging.LogLevel.Error);
+
+        // Assert
+        var events = TestCorrelator.GetLogEventsFromContextId(context.Id).ToList();
+        events.Select(x => x.Level).ShouldBe([LogEventLevel.Warning, LogEventLevel.Error]);
+        events[0].Exception.ShouldBeOfType<OperationCanceledException>();
+    }
+
+    [Test]
+    public void ShouldNotEscalateTimeoutOrTaskCancellation_WhenLoggedAsErrors()
+    {
+        // Arrange
+        using var context = TestCorrelator.CreateContext();
+        var cancellation = new TaskCanceledException();
+        var result = ResultExtensions.Create408RequestTimeoutError().WithError(new ExceptionalError(cancellation));
+
+        // Act
+        result.LogError();
+
+        // Assert
+        var events = TestCorrelator.GetLogEventsFromContextId(context.Id).ToList();
+        events.Select(x => x.Level).ShouldBe([LogEventLevel.Warning, LogEventLevel.Warning]);
+        events[1].Exception.ShouldBeSameAs(cancellation);
+    }
+
+    [Test]
     public void ShouldHaveExceptionErrorLogged_WhenResultHasExceptionalError()
     {
         using (TestCorrelator.CreateContext())
