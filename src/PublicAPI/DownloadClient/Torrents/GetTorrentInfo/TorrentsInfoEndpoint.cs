@@ -127,7 +127,7 @@ public sealed class TorrentsInfoEndpoint : Endpoint<TorrentsInfoEndpointRequest,
 
     public override async Task HandleAsync(TorrentsInfoEndpointRequest req, CancellationToken ct)
     {
-        _log.Here().DebugApiCall(HttpContext);
+        _log.Here().VerboseApiCall(HttpContext);
 
         var hashesFilter = ParseHashes(req.Hashes);
         var categoryFilter = NormalizeCategory(req.Category);

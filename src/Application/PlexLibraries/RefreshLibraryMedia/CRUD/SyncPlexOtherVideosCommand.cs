@@ -172,7 +172,7 @@ public class SyncPlexOtherVideosCommandHandler
                 return metadataResult.ToResult<CrudOtherVideosReport>().LogError();
         }
 
-        _log.Here().Information("Synchronized Other Videos library {PlexLibraryId}: {@Report}", library.Id, report);
+        _log.Here().Verbose("Synchronized Other Videos library {PlexLibraryId}: {@Report}", library.Id, report);
         return Result.Ok(report);
     }
 

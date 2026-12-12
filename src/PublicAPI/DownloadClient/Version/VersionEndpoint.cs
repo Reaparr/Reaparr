@@ -18,7 +18,7 @@ public class VersionEndpoint : EndpointWithoutRequest<string>
 
     public override async Task HandleAsync(CancellationToken ct)
     {
-        _log.Here().DebugApiCall(HttpContext);
+        _log.Here().VerboseApiCall(HttpContext);
 
         await Send.StringAsync(QBittorrentCompatibility.ApplicationVersion, cancellation: ct);
     }
