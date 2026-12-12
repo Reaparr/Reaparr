@@ -10,7 +10,7 @@ public static class DirectoryInfoMappers
             LastModified = source.LastWriteTimeUtc,
             Type = FileSystemEntityType.Folder,
             Extension = source.Extension,
-            Size = 0, // TODO:maybe calculating this is a bit expensive, see if needed
+            Size = 0, // Folder sizes are unknown because directory listings skip recursive scans.
             HasReadPermission = source.CanRead(),
             HasWritePermission = source.CanWrite(),
         };
