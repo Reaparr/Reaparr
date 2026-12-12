@@ -275,7 +275,7 @@ public sealed class GetPlexMediaThumbnailImageEndpoint : Endpoint<GetPlexMediaTh
 
             // Timeout occurred (not user cancellation)
             _log.Here()
-                .Warning(
+                .Verbose(
                     ex,
                     "Timeout fetching Plex thumbnail for server {PlexServerName} ({PlexServerId}) (key {PlexKey}). URL: {Url}",
                     plexServerName,
