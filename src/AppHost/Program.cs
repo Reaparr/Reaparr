@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
+using OpenTelemetry.Trace;
+using Reaparr.Application.Contracts;
 using Velopack;
 
 namespace Reaparr.AppHost;
@@ -49,7 +51,7 @@ public class Program
         var velopackResult = Result.Try(() => VelopackApp.Build().Run());
         if (velopackResult.IsFailed)
         {
-            FailedToStart(velopackResult);
+            ExitAfterFailure(FailedToStart(velopackResult));
             return;
         }
 
@@ -77,14 +79,17 @@ public class Program
             if (!_appRuntimeInfo.IsIntegrationTestMode)
                 signalRLogConfig.AttachSignalR(app, LogFactory.MinimumLogLevel);
 
+            if (_appBuildInfo.HasValidTelemetry)
+                signalRLogConfig.AttachTelemetry(app.Services.GetRequiredService<ITelemetry>());
+
             var applicationResult = await RunApplicationAsync(app, _appBuildInfo, _appRuntimeInfo);
             if (applicationResult.IsFailed)
-                FailedToStart(applicationResult);
+                ExitAfterFailure(applicationResult);
         }
         catch (Exception e)
         {
             _log.Here().Fatal("Reaparr crashed due to an exception!");
-            FailedToStart(Result.Fail(new ExceptionalError(e)));
+            ExitAfterFailure(FailedToStart(Result.Fail(new ExceptionalError(e))));
         }
         finally
         {
@@ -107,23 +112,43 @@ public class Program
             if (!coordinator.TryAcquirePrimaryOwnership())
             {
                 _log.Here().Debug("Signaling the existing Reaparr desktop instance");
-                return await coordinator.SignalPrimaryInstanceAsync(cancellationToken);
+                var signal = await coordinator.SignalPrimaryInstanceAsync(cancellationToken);
+                return signal.IsFailed ? FailedToStart(signal) : signal;
             }
         }
 
-        var configResult = app.SetupConfigFile();
-        if (configResult.IsFailed)
-            return configResult;
-
-        var databaseResult = await app.SetupDatabase();
-        if (databaseResult.IsFailed)
-            return databaseResult;
+        // The hosted service normally activates the provider after configuration and database recovery.
+        var tracer = appBuildInfo.HasValidTelemetry ? app.Services.GetRequiredService<TracerProvider>() : null;
+        using (
+            var startup = tracer is null
+                ? null
+                : app.Services.GetRequiredService<ActivitySource>().StartActivity(nameof(TelemetryActivity.Startup))
+        )
+        {
+            var initialization = await Result.Try(async Task<Result> () =>
+            {
+                var config = app.SetupConfigFile();
+                return config.IsFailed ? config : await app.SetupDatabase();
+            });
+            if (initialization.IsFailed)
+            {
+                startup?.SetStatus(ActivityStatusCode.Error);
+                FailedToStart(initialization);
+                startup?.Stop();
+                // Environment.Exit bypasses provider disposal when the host never starts.
+                tracer?.ForceFlush(5000);
+                return initialization;
+            }
+        }
 
         app.ApplyForwardedHeaders();
         app.ConfigureApplication(app.Environment, appBuildInfo, appRuntimeInfo);
 
         if (isDesktopProcess)
-            return await RunDesktopLifecycleAsync(app, cancellationToken: cancellationToken);
+        {
+            var desktop = await RunDesktopLifecycleAsync(app, cancellationToken: cancellationToken);
+            return desktop.IsFailed ? FailedToStart(desktop) : desktop;
+        }
 
         await app.RunAsync(cancellationToken);
         return Result.Ok();
@@ -232,12 +257,15 @@ public class Program
         return uri;
     }
 
-    private static void FailedToStart(Result result)
+    private static Result FailedToStart(Result result)
     {
         _log.Here().Fatal("Reaparr failed to start!");
 
-        result.LogFatal();
+        return result.LogFatal();
+    }
 
+    private static void ExitAfterFailure(Result result)
+    {
         LogFactory.CloseAndFlush();
 
         if (_appBuildInfo.IsDesktopMode && !_appRuntimeInfo.IsIntegrationTestMode)
