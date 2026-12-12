@@ -36,6 +36,27 @@ describe('DownloadStore.executeDownloadCommand()', () => {
 		capture.mockClear();
 	});
 
+	test.each([
+		{ action: DownloadActions.Start, url: DownloadPaths.startDownloadTaskEndpoint('task') },
+		{ action: DownloadActions.Pause, url: DownloadPaths.pauseDownloadTaskEndpoint('task') },
+		{ action: DownloadActions.Stop, url: DownloadPaths.stopDownloadTaskEndpoint('task') },
+		{ action: DownloadActions.Restart, url: DownloadPaths.restartDownloadTaskEndpoint('task') },
+	])('Should send $action without reloading the queue', async ({ action, url }) => {
+		// Arrange
+		const store = useDownloadStore();
+		mock.onPut(url).reply(200, generateResultDTO({}));
+		mock.resetHistory();
+
+		// Act
+		const result = subscribeSpyTo(store.executeDownloadCommand(action, ['task'], 7));
+		await result.onComplete();
+
+		// Assert
+		expect(result.getLastValue()?.isSuccess).toBe(true);
+		expect(mock.history.put.map((request) => request.url)).toEqual([url]);
+		expect(mock.history.get).toHaveLength(0);
+	});
+
 	test.each(commands)('Should preserve the failure and queue when $name fails', async ({ action, ids, url }) => {
 		// Arrange
 		const store = useDownloadStore();
