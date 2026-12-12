@@ -1,5 +1,6 @@
 #!/usr/bin/with-contenv bash
 # shellcheck shell=bash
+set -eo pipefail
 
 # Why this exists:
 # Docker can create /Config as root. The init-reaparr-config oneshot runs

@@ -3,12 +3,16 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO.Abstractions;
 using System.Reactive.Linq;
+using System.Runtime.InteropServices;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Reaparr.Data;
 
 public class ReaparrDbContextManager : IReaparrDbContextManager
 {
+    private const int UNIX_EROFS_ERROR_CODE = 30;
+    private const int WINDOWS_WRITE_PROTECT_ERROR = unchecked((int)0x80070013);
+
     private readonly ILogger _log;
 
     private readonly IAppRuntimeInfo _appRuntimeInfo;
@@ -96,18 +100,13 @@ public class ReaparrDbContextManager : IReaparrDbContextManager
             var backUpResult = Result.Try(BackUpDatabase);
             if (backUpResult.IsFailed)
             {
-                if (backUpResult.HasException<UnauthorizedAccessException>())
+                if (IsBackupAccessOrReadOnlyFailure(backUpResult))
                 {
-                    return backUpResult
-                        .WithError(
-                            $"Access denied while backing up {DatabasePath} to {_pathProvider.DatabaseBackupDirectory}. "
-                                + "Check file ownership, permissions and mount mode. The original database was preserved."
-                        )
-                        .LogIfFailed();
+                    return backUpResult.WithError(BuildBackupAccessErrorMessage()).LogIfFailed();
                 }
 
                 _log.Here().Error("Failed to back-up database");
-                return backUpResult.LogError();
+                return backUpResult.LogIfFailed();
             }
 
             var deletedResult = _reaparrDbContextDatabase.EnsureDeleted();
@@ -318,7 +317,7 @@ public class ReaparrDbContextManager : IReaparrDbContextManager
         if (createDirectoryResult.IsFailed)
         {
             _log.Here().Error("Failed to create back-up directory at {DbBackUpPath}", dbBackUpPath);
-            return createDirectoryResult.LogError();
+            return createDirectoryResult.ToResult();
         }
 
         // Wait until the database is available.
@@ -332,7 +331,7 @@ public class ReaparrDbContextManager : IReaparrDbContextManager
             {
                 var combineResult = Result.Try(() => Path.Combine(dbBackUpPath, databaseFilePath.GetFileName()));
                 if (combineResult.IsFailed)
-                    return combineResult.LogError();
+                    return combineResult.ToResult();
 
                 var destinationPath = combineResult.Value;
 
@@ -345,7 +344,7 @@ public class ReaparrDbContextManager : IReaparrDbContextManager
                             databaseFilePath,
                             destinationPath
                         );
-                    return copyResult.LogError();
+                    return copyResult;
                 }
 
                 _log.Here()
@@ -363,4 +362,64 @@ public class ReaparrDbContextManager : IReaparrDbContextManager
 
         return Result.Ok();
     }
+
+    private static bool IsBackupAccessOrReadOnlyFailure(Result backUpResult)
+    {
+        if (backUpResult.HasException<UnauthorizedAccessException>())
+            return true;
+
+        return backUpResult.HasException<IOException>(ex =>
+            (!OperatingSystem.IsWindows() && ex.HResult == UNIX_EROFS_ERROR_CODE)
+            || (OperatingSystem.IsWindows() && ex.HResult == WINDOWS_WRITE_PROTECT_ERROR)
+        );
+    }
+
+    private string BuildBackupAccessErrorMessage()
+    {
+        var dbPermissions = FormatPathPermissions(DatabasePath);
+        var backupPermissions = FormatPathPermissions(_pathProvider.DatabaseBackupDirectory);
+        var runtimeIdentity = FormatRuntimeIdentity();
+
+        return $"Access denied while backing up {DatabasePath} ({dbPermissions}) to {_pathProvider.DatabaseBackupDirectory} ({backupPermissions}) as {runtimeIdentity}. "
+            + "Check file ownership, permissions and mount mode. The original database was preserved.";
+    }
+
+    private string FormatPathPermissions(string path)
+    {
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+        {
+            var modeResult = Result.Try(() =>
+                OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() ? _file.GetUnixFileMode(path) : UnixFileMode.None
+            );
+            if (modeResult.IsSuccess)
+                return $"mode {Convert.ToString((int)modeResult.Value, 8).PadLeft(3, '0')}";
+
+            return "permissions unavailable";
+        }
+
+        var attributesResult = Result.Try(() => _file.GetAttributes(path));
+        if (attributesResult.IsSuccess && attributesResult.Value != FileAttributes.None)
+            return $"attributes {attributesResult.Value}";
+
+        return "permissions unavailable";
+    }
+
+    private static string FormatRuntimeIdentity()
+    {
+        var userName = System.Environment.UserName;
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+        {
+            var idResult = Result.Try(() => (Uid: getuid(), Gid: getgid()));
+            if (idResult.IsSuccess)
+                return $"user {userName} (UID {idResult.Value.Uid} GID {idResult.Value.Gid})";
+        }
+
+        return $"user {userName}";
+    }
+
+    [DllImport("libc")]
+    private static extern uint getuid();
+
+    [DllImport("libc")]
+    private static extern uint getgid();
 }

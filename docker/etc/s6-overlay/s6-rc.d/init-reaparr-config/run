@@ -67,7 +67,11 @@ done
 
 fail() {
     printf 'Reaparr requires read/write access to "%s" as UID %s GID %s. Check ownership, permissions and mount mode.\n' "$1" "$EUID" "$(id -g)" >&2
-    stat -L -c 'Owner UID:GID %u:%g, mode %a' -- "$1" >&2 || true
+    if [[ -L $1 && ! -e $1 ]]; then
+        stat -c 'Broken symlink owned by UID:GID %u:%g, mode %a' -- "$1" >&2 || true
+    else
+        stat -L -c 'Owner UID:GID %u:%g, mode %a' -- "$1" >&2 || true
+    fi
     exit 1
 }
 

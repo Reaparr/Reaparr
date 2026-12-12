@@ -6,6 +6,10 @@ set -euo pipefail
 # the permission check, with the original argument, environment and runtime IDs.
 base="s6-permissions-base:probe-$$"
 image="s6-permissions-test:probe-$$"
+cleanup() {
+    docker image rm -f "$image" "$base" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
 docker buildx build --load --target s6-base -t "$base" -f docker/Dockerfile .
 docker buildx build --load -t "$image" --build-arg BASE="$base" - <<'DOCKERFILE'
 ARG BASE=scratch
@@ -31,6 +35,9 @@ fi
 if [[ ${REMAP_AFTER_INIT:-} == 1 ]]; then
     usermod -o -u 0 abc
 fi
+if [[ ${BROKEN_SYMLINK:-} == 1 ]]; then
+    ln -s /nonexistent /Config/ReaparrDB.db
+fi
 INIT
 RUN printf /custom > /config-path
 CMD ["/bin/bash", "-ec", "s6-rc-db check; s6-rc-db all-dependencies reaparr; s6-rc -a list; sleep 1"]
@@ -41,10 +48,12 @@ run_case() {
     local expected=$1 status=0 output
     shift
     output=$(timeout --kill-after=5s 25s docker run --rm --network none --restart=no -e S6_VERBOSITY=2 "$@" "$image" 2>&1) || status=$?
-    if [[ $expected == denied || $expected == root ]]; then
+    if [[ $expected == denied || $expected == root || $expected == broken_symlink ]]; then
         [[ $status -gt 0 && $status -lt 100 ]] || { printf '%s\n' "$output" >&2; return 1; }
         if [[ $expected == root ]]; then
             [[ $output == *'will not run as UID 0'* ]] || { printf '%s\n' "$output" >&2; return 1; }
+        elif [[ $expected == broken_symlink ]]; then
+            [[ $output == *'Reaparr requires read/write access'* && $output == *'Broken symlink owned by UID:GID'* ]] || { printf '%s\n' "$output" >&2; return 1; }
         else
             [[ $output == *'Reaparr requires read/write access'* ]] || { printf '%s\n' "$output" >&2; return 1; }
         fi
@@ -65,7 +74,9 @@ run_case '1234:2345 config=/Config' --user 1234:2345 --tmpfs /Config:uid=1234,gi
 run_case '911:1001 config=/Config' --tmpfs /Config:mode=0755 -e PUID=911 -e PGID=1001
 run_case '911:1001 config=/Config' --read-only -e S6_READ_ONLY_ROOT=1 --tmpfs /run:exec --tmpfs /tmp --tmpfs /Config:uid=911,gid=1001,mode=0700
 run_case root --tmpfs /Config:mode=0755 -e PUID=0 -e PGID=0
+run_case root --read-only -e S6_READ_ONLY_ROOT=1 --tmpfs /run:exec --tmpfs /tmp --tmpfs /Config:uid=911,gid=1001,mode=0700 -e PUID=0 -e PGID=0
 run_case root --tmpfs /Config:mode=0755 -e PUID=1000 -e PGID=1000 -e REMAP_AFTER_INIT=1
 run_case denied --tmpfs /Config:ro,mode=0755
 run_case denied --tmpfs /Config:mode=0755 -e DENY_AFTER_INIT=1
+run_case broken_symlink --tmpfs /Config:mode=0755 -e BROKEN_SYMLINK=1
 run_case denied --user 1234:2345 --tmpfs /Config:uid=999,gid=999,mode=0700
