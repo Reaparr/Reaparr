@@ -28,7 +28,10 @@ public enum PlexMediaType
     [JsonStringEnumMemberName(nameof(MusicTrack))]
     MusicTrack = 8,
 
-    [JsonStringEnumMemberName(nameof(PhotoAlbum))] // TODO missing Photos meant for Library type
+    /// <summary>
+    /// Represents both a photo library and an album within it. Individual photos use <see cref="PhotoImage"/>.
+    /// </summary>
+    [JsonStringEnumMemberName(nameof(PhotoAlbum))]
     PhotoAlbum = 9,
 
     [JsonStringEnumMemberName(nameof(PhotoImage))]
