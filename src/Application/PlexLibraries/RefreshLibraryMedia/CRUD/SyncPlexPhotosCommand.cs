@@ -42,7 +42,7 @@ public class SyncPlexPhotosCommandHandler : ICommandHandler<SyncPlexPhotosComman
         if (result.IsFailed)
             return result.LogError();
 
-        _log.Here().Information("Synchronized Photos library {PlexLibraryId}: {@Report}", library.Id, result.Value);
+        _log.Here().Verbose("Synchronized Photos library {PlexLibraryId}: {@Report}", library.Id, result.Value);
         return result;
     }
 

@@ -336,12 +336,12 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
         });
 
         if (result.IsFailed)
-            return result.LogIfFailed();
+            return result;
 
         library.Music.AddRange(artists);
         library.Albums.AddRange(albums);
         library.Tracks.AddRange(tracks);
-        _log.Here().Information("Synchronized Music library {PlexLibraryId}: {@Report}", library.Id, result.Value);
+        _log.Here().Verbose("Synchronized Music library {PlexLibraryId}: {@Report}", library.Id, result.Value);
         return result;
     }
 
