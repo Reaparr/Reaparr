@@ -62,6 +62,7 @@ public class RefreshPlexServerConnectionsEndpoint : Endpoint<RefreshPlexServerCo
             new RefreshPlexAccountAccessCommand(plexAccountResult.Value.Id),
             ct
         );
+        refreshResult.LogIfFailed();
         _telemetry.PlexAccessRefreshRequested(
             TelemetryScope.Account,
             refreshResult,

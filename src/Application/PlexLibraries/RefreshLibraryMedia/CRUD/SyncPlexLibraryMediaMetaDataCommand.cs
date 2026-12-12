@@ -47,46 +47,44 @@ public class SyncPlexLibraryMediaMetaDataCommandHandler : ICommandHandler<SyncPl
     {
         var libraryId = command.LibraryMetadata.PlexLibraryId;
 
-        _log.Here().Debug("[SyncMetaData] ExecuteAsync entered for libraryId {LibraryId}", libraryId);
+        _log.Here().Verbose("[SyncMetaData] ExecuteAsync entered for libraryId {LibraryId}", libraryId);
 
         // First, verify the library exists
-        _log.Here().Debug("[SyncMetaData] Fetching library {LibraryId} from DB", libraryId);
+        _log.Here().Verbose("[SyncMetaData] Fetching library {LibraryId} from DB", libraryId);
         var library = await _dbContext.PlexLibraries.GetAsync(libraryId, cancellationToken: ct);
         if (library == null)
             return ResultExtensions.EntityNotFound(nameof(PlexLibrary), libraryId);
 
-        _log.Here().Debug("[SyncMetaData] Library found, fetching name");
         var roles = command.LibraryMetadata.PlexActors;
         var genresVideo = command.LibraryMetadata.PlexGenresVideo;
         var genresAudio = command.LibraryMetadata.PlexGenresAudio;
         var countries = command.LibraryMetadata.PlexCountries;
 
         var libraryName = await _dbContext.GetPlexLibraryNameById(libraryId);
-        _log.Here()
-            .Debug(
-                "[SyncMetaData] Got library name '{LibraryName}'. Actors={ActorCount}, VideoGenres={VideoGenreCount}, AudioGenres={AudioGenreCount}, Countries={CountryCount}",
-                libraryName,
-                roles.Count,
-                genresVideo.Count,
-                genresAudio.Count,
-                countries.Count
-            );
+        _log.Here().Verbose(
+            "[SyncMetaData] Got library name '{LibraryName}'. Actors={ActorCount}, VideoGenres={VideoGenreCount}, AudioGenres={AudioGenreCount}, Countries={CountryCount}",
+            libraryName,
+            roles.Count,
+            genresVideo.Count,
+            genresAudio.Count,
+            countries.Count
+        );
 
-        _log.Here().Debug("[SyncMetaData] Starting SyncGenresVideo");
+        _log.Here().Verbose("[SyncMetaData] Starting SyncGenresVideo");
         var syncGenresVideoResult = await SyncGenresVideo(genresVideo, libraryId, libraryName, ct);
-        _log.Here().Debug("[SyncMetaData] SyncGenresVideo done. IsFailed={IsFailed}", syncGenresVideoResult.IsFailed);
+        _log.Here().Verbose("[SyncMetaData] SyncGenresVideo done. IsFailed={IsFailed}", syncGenresVideoResult.IsFailed);
 
-        _log.Here().Debug("[SyncMetaData] Starting SyncGenresAudio");
+        _log.Here().Verbose("[SyncMetaData] Starting SyncGenresAudio");
         var syncGenresAudioResult = await SyncGenresAudio(genresAudio, libraryId, libraryName, ct);
-        _log.Here().Debug("[SyncMetaData] SyncGenresAudio done. IsFailed={IsFailed}", syncGenresAudioResult.IsFailed);
+        _log.Here().Verbose("[SyncMetaData] SyncGenresAudio done. IsFailed={IsFailed}", syncGenresAudioResult.IsFailed);
 
-        _log.Here().Debug("[SyncMetaData] Starting SyncCountries");
+        _log.Here().Verbose("[SyncMetaData] Starting SyncCountries");
         var syncCountriesResult = await SyncCountries(countries, libraryId, libraryName, ct);
-        _log.Here().Debug("[SyncMetaData] SyncCountries done. IsFailed={IsFailed}", syncCountriesResult.IsFailed);
+        _log.Here().Verbose("[SyncMetaData] SyncCountries done. IsFailed={IsFailed}", syncCountriesResult.IsFailed);
 
-        _log.Here().Debug("[SyncMetaData] Starting SyncRoles");
+        _log.Here().Verbose("[SyncMetaData] Starting SyncRoles");
         var syncRolesResult = await SyncRoles(roles, libraryId, libraryName, ct);
-        _log.Here().Debug("[SyncMetaData] SyncRoles done. IsFailed={IsFailed}", syncRolesResult.IsFailed);
+        _log.Here().Verbose("[SyncMetaData] SyncRoles done. IsFailed={IsFailed}", syncRolesResult.IsFailed);
 
         var syncResult = Result
             .Merge(syncGenresVideoResult, syncGenresAudioResult, syncCountriesResult, syncRolesResult)
@@ -105,14 +103,14 @@ public class SyncPlexLibraryMediaMetaDataCommandHandler : ICommandHandler<SyncPl
         )
         {
             _log.Here()
-                .Debug(
+                .Verbose(
                     "[SyncMetaData] Calling SetLibraryMetaData: actors={ActorCount}, genres={GenreCount}, countries={CountryCount}",
                     actorsCount,
                     genresCount,
                     countriesCount
                 );
             await _dbContext.SetLibraryMetaData(libraryId, actorsCount, genresCount, countriesCount);
-            _log.Here().Debug("[SyncMetaData] SetLibraryMetaData done");
+            _log.Here().Verbose("[SyncMetaData] SetLibraryMetaData done");
         }
 
         return syncResult;
@@ -127,7 +125,7 @@ public class SyncPlexLibraryMediaMetaDataCommandHandler : ICommandHandler<SyncPl
     {
         var stopWatch = Stopwatch.StartNew();
 
-        _log.Here().Debug("Started syncing {Count} roles for library {LibraryName}", sourceDict.Count, libraryName);
+        _log.Here().Verbose("Started syncing {Count} roles for library {LibraryName}", sourceDict.Count, libraryName);
 
         var currentIds = await _dbContext
             .PlexLibraryActors.Where(x => x.PlexLibraryId == libraryId)
@@ -139,7 +137,7 @@ public class SyncPlexLibraryMediaMetaDataCommandHandler : ICommandHandler<SyncPl
         if (!sourceDict.Any())
         {
             _log.Here()
-                .Warning(
+                .Verbose(
                     "No {NameOfPlexActor} relations were given to be inserted for library {LibraryName} with {LibraryId}, all current {NameOfPlexActor2} relations will be dropped",
                     nameof(PlexActor),
                     libraryName,
@@ -151,7 +149,7 @@ public class SyncPlexLibraryMediaMetaDataCommandHandler : ICommandHandler<SyncPl
             stopWatch.Stop();
 
             _log.Here()
-                .Debug(
+                .Verbose(
                     "Finished dropping all {NameOfPlexActor} relations for library {LibraryName} in {ElapsedSeconds:F2} seconds",
                     nameof(PlexActor),
                     libraryName,
@@ -166,7 +164,7 @@ public class SyncPlexLibraryMediaMetaDataCommandHandler : ICommandHandler<SyncPl
             .Select(x => new PlexLibraryActors(libraryId: libraryId, plexActorId: x.Value.Id))
             .ToList();
 
-        _log.Here().Debug("[SyncMetaData] BulkInsertAsync actors starting ({Count} rows)", newActors.Count);
+        _log.Here().Verbose("[SyncMetaData] BulkInsertAsync actors starting ({Count} rows)", newActors.Count);
         var insertResult = await _dbContext.ExecuteTransactionAsync(
             async (ctx, txCt) =>
             {
@@ -175,7 +173,7 @@ public class SyncPlexLibraryMediaMetaDataCommandHandler : ICommandHandler<SyncPl
             },
             ct
         );
-        _log.Here().Debug("[SyncMetaData] BulkInsertAsync actors done. IsFailed={IsFailed}", insertResult.IsFailed);
+        _log.Here().Verbose("[SyncMetaData] BulkInsertAsync actors done. IsFailed={IsFailed}", insertResult.IsFailed);
 
         stopWatch.Stop();
 
@@ -183,7 +181,7 @@ public class SyncPlexLibraryMediaMetaDataCommandHandler : ICommandHandler<SyncPl
             return insertResult.LogIfFailed();
 
         _log.Here()
-            .Debug(
+            .Verbose(
                 "Finished creating {Count} {NameOfPlexActor} relations for library {LibraryName} in {ElapsedSeconds:F2} seconds",
                 newActors.Count,
                 nameof(PlexActor),
@@ -202,7 +200,7 @@ public class SyncPlexLibraryMediaMetaDataCommandHandler : ICommandHandler<SyncPl
     {
         var stopWatch = Stopwatch.StartNew();
         _log.Here()
-            .Debug("Started syncing {Count} video genres for library {LibraryName}", sourceDict.Count, libraryName);
+            .Verbose("Started syncing {Count} video genres for library {LibraryName}", sourceDict.Count, libraryName);
 
         var currentIds = await _dbContext
             .PlexLibraryGenresVideo.Where(x => x.PlexLibraryId == libraryId)
@@ -226,7 +224,7 @@ public class SyncPlexLibraryMediaMetaDataCommandHandler : ICommandHandler<SyncPl
             return insertResult.LogIfFailed();
 
         _log.Here()
-            .Debug(
+            .Verbose(
                 "Finished creating {Count} video genre relations for library {LibraryName} in {ElapsedSeconds:F2} seconds",
                 newGenres.Count,
                 libraryName,
@@ -244,7 +242,7 @@ public class SyncPlexLibraryMediaMetaDataCommandHandler : ICommandHandler<SyncPl
     {
         var stopWatch = Stopwatch.StartNew();
         _log.Here()
-            .Debug("Started syncing {Count} audio genres for library {LibraryName}", sourceDict.Count, libraryName);
+            .Verbose("Started syncing {Count} audio genres for library {LibraryName}", sourceDict.Count, libraryName);
 
         var currentIds = await _dbContext
             .PlexLibraryGenresAudio.Where(x => x.PlexLibraryId == libraryId)
@@ -268,7 +266,7 @@ public class SyncPlexLibraryMediaMetaDataCommandHandler : ICommandHandler<SyncPl
             return insertResult.LogIfFailed();
 
         _log.Here()
-            .Debug(
+            .Verbose(
                 "Finished creating {Count} audio genre relations for library {LibraryName} in {ElapsedSeconds:F2} seconds",
                 newGenres.Count,
                 libraryName,
@@ -286,7 +284,7 @@ public class SyncPlexLibraryMediaMetaDataCommandHandler : ICommandHandler<SyncPl
     {
         var stopWatch = Stopwatch.StartNew();
 
-        _log.Here().Debug("Started syncing {Count} countries for library {LibraryName}", sourceDict.Count, libraryName);
+        _log.Here().Verbose("Started syncing {Count} countries for library {LibraryName}", sourceDict.Count, libraryName);
 
         var currentIds = await _dbContext
             .PlexLibraryCountries.Where(x => x.PlexLibraryId == libraryId)
@@ -298,7 +296,7 @@ public class SyncPlexLibraryMediaMetaDataCommandHandler : ICommandHandler<SyncPl
         if (!sourceDict.Any())
         {
             _log.Here()
-                .Warning(
+                .Verbose(
                     "No {NameOfPlexCountry} relations were given to be inserted for library {LibraryName} with {LibraryId}, all current {NameOfPlexCountry2} relations will be dropped",
                     nameof(PlexCountry),
                     libraryName,
@@ -309,7 +307,7 @@ public class SyncPlexLibraryMediaMetaDataCommandHandler : ICommandHandler<SyncPl
             stopWatch.Stop();
 
             _log.Here()
-                .Debug(
+                .Verbose(
                     "Finished dropping all {NameOfPlexCountry} relations for library {LibraryName} in {ElapsedSeconds:F2} seconds",
                     nameof(PlexCountry),
                     libraryName,
@@ -320,7 +318,7 @@ public class SyncPlexLibraryMediaMetaDataCommandHandler : ICommandHandler<SyncPl
 
         // Reinsert countries for the library
         var newCountries = sourceDict.Select(x => new PlexLibraryCountries(libraryId, x.Value.Id)).ToList();
-        _log.Here().Debug("[SyncMetaData] BulkInsertAsync countries starting ({Count} rows)", newCountries.Count);
+        _log.Here().Verbose("[SyncMetaData] BulkInsertAsync countries starting ({Count} rows)", newCountries.Count);
         var insertResult = await _dbContext.ExecuteTransactionAsync(
             async (ctx, txCt) =>
             {
@@ -329,7 +327,7 @@ public class SyncPlexLibraryMediaMetaDataCommandHandler : ICommandHandler<SyncPl
             },
             ct
         );
-        _log.Here().Debug("[SyncMetaData] BulkInsertAsync countries done. IsFailed={IsFailed}", insertResult.IsFailed);
+        _log.Here().Verbose("[SyncMetaData] BulkInsertAsync countries done. IsFailed={IsFailed}", insertResult.IsFailed);
 
         stopWatch.Stop();
 
@@ -337,7 +335,7 @@ public class SyncPlexLibraryMediaMetaDataCommandHandler : ICommandHandler<SyncPl
             return insertResult.LogIfFailed();
 
         _log.Here()
-            .Debug(
+            .Verbose(
                 "Finished creating {Count} {NameOfPlexCountry} relations for library {LibraryName} in {ElapsedSeconds:F2} seconds",
                 newCountries.Count,
                 nameof(PlexCountry),

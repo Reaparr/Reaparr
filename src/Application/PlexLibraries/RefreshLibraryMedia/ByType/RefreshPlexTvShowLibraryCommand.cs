@@ -51,7 +51,7 @@ public class RefreshPlexTvShowLibraryCommandHandler
         var plexLibrary = command.LibraryMetadata.PlexLibrary;
         var plexLibraryId = plexLibrary.Id;
 
-        var stopwatch = Stopwatch.StartNew();
+        var started = Stopwatch.GetTimestamp();
 
         // Phase 2 of 5: Season data was retrieved successfully.
         var rawSeasonDataResult = await Result.Try(() =>
@@ -81,20 +81,11 @@ public class RefreshPlexTvShowLibraryCommandHandler
         }
 
         // Phase 4 of 5: PlexLibrary media data was parsed successfully.
-        _log.Here()
-            .Debug(
-                "Finished retrieving all media for library {PlexLibraryName} in {ElapsedTime}",
-                plexLibrary.Title,
-                stopwatch.Elapsed.ToFormattedString()
-            );
-
-        stopwatch.Restart();
-
         var rawSeasonData = rawSeasonDataResult.Value;
         var rawEpisodesData = rawEpisodesDataResult.Value;
 
         _log.Here()
-            .Information("Merging all data received from PlexApi for library {PlexLibraryName}", plexLibrary.Name);
+            .Verbose("Merging all data received from PlexApi for library {PlexLibraryName}", plexLibrary.Name);
         BuildTvShowTree(plexLibrary, plexLibrary.TvShows, rawSeasonData, rawEpisodesData);
 
         // Write all the tv-show, season and episode to the database
@@ -110,7 +101,7 @@ public class RefreshPlexTvShowLibraryCommandHandler
         if (syncResult.IsFailed)
         {
             await _librarySyncProgressStore.UpdateErrorAsync(plexLibraryId, syncResult.ToResult());
-            return syncResult.ToResult().LogError();
+            return syncResult.ToResult().LogIfFailed();
         }
 
         _notifications.TrackLibraryMediaChanged(syncResult.Value);
@@ -135,13 +126,6 @@ public class RefreshPlexTvShowLibraryCommandHandler
         );
 
         optimizationResult.LogIfFailed();
-
-        _log.Here()
-            .Debug(
-                "Finished updating all media in the database for library {PlexLibraryName} in {Elapsed}",
-                plexLibrary.Title,
-                stopwatch.Elapsed.ToFormattedString()
-            );
 
         // This is updated in the BuildTvShowTree method
         var totalTvShows = plexLibrary.TvShows.Count;
@@ -178,13 +162,6 @@ public class RefreshPlexTvShowLibraryCommandHandler
             }
         );
 
-        _log.Here()
-            .Information(
-                "Successfully refreshed library {PlexLibraryName} with id: {PlexLibraryId}",
-                plexLibrary.Title,
-                plexLibrary.Id
-            );
-
         var rebuildResult = await _commandExecutor.Send(
             new QueueMediaOverviewRebuildCommand(PlexMediaType.TvShow),
             cancellationToken
@@ -193,9 +170,22 @@ public class RefreshPlexTvShowLibraryCommandHandler
 
         // Refresh the PlexLibrary from the database to ensure we have the latest data
         var plexLibraryDb = await _dbContext.PlexLibraries.GetAsync(plexLibraryId, cancellationToken);
-        return plexLibraryDb is null
-            ? ResultExtensions.EntityNotFound(nameof(PlexLibrary), plexLibraryId)
-            : Result.Ok(plexLibraryDb);
+        if (plexLibraryDb is null)
+            return ResultExtensions.EntityNotFound(nameof(PlexLibrary), plexLibraryId);
+
+        var report = syncResult.Value;
+        _log.ForContext("EventName", "LibrarySynchronized").Here().Information(
+            "Synchronized {MediaType} library {PlexLibraryId} in {DurationMs} ms: received {Received}, created {Created}, updated {Updated}, deleted {Deleted}, unchanged {Unchanged}",
+            PlexMediaType.TvShow,
+            plexLibraryId,
+            Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+            totalTvShows + totalSeasons + totalEpisodes,
+            report.CreatedTvShows + report.CreatedSeasons + report.CreatedEpisodes,
+            report.UpdatedTvShows + report.UpdatedSeasons + report.UpdatedEpisodes,
+            report.DeletedTvShows + report.DeletedSeasons + report.DeletedEpisodes,
+            report.UnchangedTvShows + report.UnchangedSeasons + report.UnchangedEpisodes
+        );
+        return Result.Ok(plexLibraryDb);
     }
 
     private void BuildTvShowTree(

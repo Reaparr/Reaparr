@@ -35,30 +35,33 @@ public sealed class RebuildMediaOverviewCommandHandler : ICommandHandler<Rebuild
 
     public async Task<Result> ExecuteAsync(RebuildMediaOverviewCommand command, CancellationToken cancellationToken)
     {
+        var mediaTypes = command.MediaTypes ?? MediaOverviewRebuildCoordinator.AllMediaTypes;
+        using var timing = new MediaOverviewRebuildTiming(_log, mediaTypes);
         using var lease = await _coordinator.AcquireRebuildLeaseAsync(cancellationToken);
 
-        var mediaTypes = command.MediaTypes ?? MediaOverviewRebuildCoordinator.AllMediaTypes;
         var results = new List<Result>(mediaTypes.Count);
         foreach (var mediaType in mediaTypes.Distinct())
         {
-            var result = await RebuildRootAsync(mediaType, cancellationToken);
-            result.LogIfFailed();
+            var result = await RebuildRootAsync(mediaType, timing, cancellationToken);
             results.Add(result);
         }
 
         return results.Merge();
     }
 
-    private async Task<Result> RebuildRootAsync(PlexMediaType mediaType, CancellationToken cancellationToken)
+    private async Task<Result> RebuildRootAsync(
+        PlexMediaType mediaType,
+        MediaOverviewRebuildTiming timing,
+        CancellationToken cancellationToken
+    )
     {
-        var totalStopwatch = Stopwatch.StartNew();
+        var phase = Stopwatch.StartNew();
         using var context = await _dbContextFactory.CreateAsync();
 
         switch (mediaType)
         {
             case PlexMediaType.Movie:
             {
-                var loadStopwatch = Stopwatch.StartNew();
                 var snapshots = await context
                     .PlexMovies.Select(x => new MediaOverviewMovieSnapshot
                     {
@@ -80,24 +83,21 @@ public sealed class RebuildMediaOverviewCommandHandler : ICommandHandler<Rebuild
                         QualityRank = 0,
                     })
                     .ToListAsync(cancellationToken);
-                LogPhase(mediaType, "Load", snapshots.Count, loadStopwatch.Elapsed);
-
-                var rankStopwatch = Stopwatch.StartNew();
+                timing.RecordPhase(mediaType, "Load", phase.Elapsed);
+                phase.Restart();
                 snapshots.AssignRanks();
-                LogPhase(mediaType, "Rank", snapshots.Count, rankStopwatch.Elapsed);
+                timing.RecordPhase(mediaType, "Rank", phase.Elapsed);
 
-                var replaceResult = await ReplaceAsync(
+                return await ReplaceAsync(
+                    timing,
                     mediaType,
                     snapshots,
                     static dbContext => dbContext.MediaOverviewMovieSnapshots,
                     cancellationToken
                 );
-                LogPhase(mediaType, "Total", snapshots.Count, totalStopwatch.Elapsed);
-                return replaceResult;
             }
             case PlexMediaType.TvShow:
             {
-                var loadStopwatch = Stopwatch.StartNew();
                 var snapshots = await context
                     .PlexTvShows.AsNoTracking()
                     .Select(x => new MediaOverviewTvShowSnapshot
@@ -120,20 +120,18 @@ public sealed class RebuildMediaOverviewCommandHandler : ICommandHandler<Rebuild
                         QualityRank = 0,
                     })
                     .ToListAsync(cancellationToken);
-                LogPhase(mediaType, "Load", snapshots.Count, loadStopwatch.Elapsed);
-
-                var rankStopwatch = Stopwatch.StartNew();
+                timing.RecordPhase(mediaType, "Load", phase.Elapsed);
+                phase.Restart();
                 snapshots.AssignRanks();
-                LogPhase(mediaType, "Rank", snapshots.Count, rankStopwatch.Elapsed);
+                timing.RecordPhase(mediaType, "Rank", phase.Elapsed);
 
-                var replaceResult = await ReplaceAsync(
+                return await ReplaceAsync(
+                    timing,
                     mediaType,
                     snapshots,
                     static dbContext => dbContext.MediaOverviewTvShowSnapshots,
                     cancellationToken
                 );
-                LogPhase(mediaType, "Total", snapshots.Count, totalStopwatch.Elapsed);
-                return replaceResult;
             }
             case PlexMediaType.MusicArtist:
             {
@@ -167,6 +165,8 @@ public sealed class RebuildMediaOverviewCommandHandler : ICommandHandler<Rebuild
                         MediaSizeRank = 0,
                     })
                     .ToList();
+                timing.RecordPhase(mediaType, "Load", phase.Elapsed);
+                phase.Restart();
                 snapshots.AssignRanks(
                     source.ToDictionary(
                         x => x.Id,
@@ -180,7 +180,9 @@ public sealed class RebuildMediaOverviewCommandHandler : ICommandHandler<Rebuild
                         )
                     )
                 );
+                timing.RecordPhase(mediaType, "Rank", phase.Elapsed);
                 return await ReplaceAsync(
+                    timing,
                     mediaType,
                     snapshots,
                     static x => x.MediaOverviewMusicArtistSnapshots,
@@ -219,6 +221,8 @@ public sealed class RebuildMediaOverviewCommandHandler : ICommandHandler<Rebuild
                         MediaSizeRank = 0,
                     })
                     .ToList();
+                timing.RecordPhase(mediaType, "Load", phase.Elapsed);
+                phase.Restart();
                 snapshots.AssignRanks(
                     source.ToDictionary(
                         x => x.Id,
@@ -232,7 +236,9 @@ public sealed class RebuildMediaOverviewCommandHandler : ICommandHandler<Rebuild
                         )
                     )
                 );
+                timing.RecordPhase(mediaType, "Rank", phase.Elapsed);
                 return await ReplaceAsync(
+                    timing,
                     mediaType,
                     snapshots,
                     static x => x.MediaOverviewPhotoAlbumSnapshots,
@@ -277,6 +283,8 @@ public sealed class RebuildMediaOverviewCommandHandler : ICommandHandler<Rebuild
                         QualityRank = 0,
                     })
                     .ToList();
+                timing.RecordPhase(mediaType, "Load", phase.Elapsed);
+                phase.Restart();
                 snapshots.AssignRanks(
                     source.ToDictionary(
                         x => x.Id,
@@ -290,7 +298,9 @@ public sealed class RebuildMediaOverviewCommandHandler : ICommandHandler<Rebuild
                         )
                     )
                 );
+                timing.RecordPhase(mediaType, "Rank", phase.Elapsed);
                 return await ReplaceAsync(
+                    timing,
                     mediaType,
                     snapshots,
                     static x => x.MediaOverviewOtherVideoSnapshots,
@@ -306,6 +316,7 @@ public sealed class RebuildMediaOverviewCommandHandler : ICommandHandler<Rebuild
     }
 
     private async Task<Result> ReplaceAsync<TSnapshot>(
+        MediaOverviewRebuildTiming timing,
         PlexMediaType mediaType,
         IList<TSnapshot> snapshots,
         Func<IReaparrDbContext, DbSet<TSnapshot>> table,
@@ -313,7 +324,7 @@ public sealed class RebuildMediaOverviewCommandHandler : ICommandHandler<Rebuild
     )
         where TSnapshot : class
     {
-        var stopwatch = Stopwatch.StartNew();
+        var started = Stopwatch.GetTimestamp();
         using var context = await _dbContextFactory.CreateAsync();
         var result = await context.ExecuteTransactionAsync(
             async (dbContext, transactionToken) =>
@@ -324,18 +335,7 @@ public sealed class RebuildMediaOverviewCommandHandler : ICommandHandler<Rebuild
             },
             cancellationToken
         );
-        LogPhase(mediaType, "Replace", snapshots.Count, stopwatch.Elapsed);
-        result.LogIfFailed();
+        timing.RecordPhase(mediaType, "Replace", Stopwatch.GetElapsedTime(started), result.IsSuccess ? snapshots.Count : 0);
         return result;
     }
-
-    private void LogPhase(PlexMediaType mediaType, string phase, int rowCount, TimeSpan elapsed) =>
-        _log.Here()
-            .Debug(
-                "Media overview rebuild phase {Phase} completed for {MediaType}: {RowCount} rows in {ElapsedMilliseconds} ms",
-                phase,
-                mediaType,
-                rowCount,
-                elapsed.TotalMilliseconds
-            );
 }
