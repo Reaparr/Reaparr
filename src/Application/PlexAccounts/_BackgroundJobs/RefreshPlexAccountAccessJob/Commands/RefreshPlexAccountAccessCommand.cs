@@ -107,7 +107,7 @@ public class RefreshPlexAccountAccessCommandHandler
                 }
                 if (revokeResult.IsFailed)
                 {
-                    revokeResult.LogError();
+                    revokeResult.LogIfFailed();
                     errors.AddRange(revokeResult.Errors);
                     _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, revokeResult);
                     continue;
@@ -122,7 +122,7 @@ public class RefreshPlexAccountAccessCommandHandler
 
             if (validationResult.IsFailed)
             {
-                validationResult.LogError();
+                validationResult.LogIfFailed();
                 errors.AddRange(validationResult.Errors);
                 _telemetry.PlexAccessRefreshValidationFinished(plexAccount.Id, command.Trigger, validationResult);
                 continue;
@@ -145,7 +145,7 @@ public class RefreshPlexAccountAccessCommandHandler
 
             if (serverAccessResult.IsFailed)
             {
-                serverAccessResult.LogError();
+                serverAccessResult.LogIfFailed();
                 errors.AddRange(serverAccessResult.Errors);
                 _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, serverAccessResult);
                 continue;
@@ -199,7 +199,7 @@ public class RefreshPlexAccountAccessCommandHandler
             if (libraryAccessResult.IsFailed)
             {
                 await TrackCommittedServerAccessAsync(serverAccessRapport);
-                libraryAccessResult.LogError();
+                libraryAccessResult.LogIfFailed();
                 errors.AddRange(libraryAccessResult.Errors);
                 _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, libraryAccessResult);
                 continue;
@@ -283,18 +283,20 @@ public class RefreshPlexAccountAccessCommandHandler
             cancellationToken
         );
         if (transactionResult.IsCancelledOrFailed)
-            return transactionResult
-                .LogIfFailed()
-                .ToResult<(RefreshPlexServerAccessRapport Server, PlexLibraryAccessRefreshResponse Library)>();
+            return transactionResult.LogIfFailed().ToResult<(
+                RefreshPlexServerAccessRapport Server,
+                PlexLibraryAccessRefreshResponse Library
+            )>();
 
         var cancelResult = await CancelSyncJobsWithoutEnabledAccess(
             libraryAccess.AffectedLibraryIds,
             cancellationToken
         );
         if (cancelResult.IsCancelledOrFailed)
-            return cancelResult
-                .LogIfFailed()
-                .ToResult<(RefreshPlexServerAccessRapport Server, PlexLibraryAccessRefreshResponse Library)>();
+            return cancelResult.LogIfFailed().ToResult<(
+                RefreshPlexServerAccessRapport Server,
+                PlexLibraryAccessRefreshResponse Library
+            )>();
 
         return Result.Ok((Server: serverAccessRapport, Library: libraryAccess.Response));
     }

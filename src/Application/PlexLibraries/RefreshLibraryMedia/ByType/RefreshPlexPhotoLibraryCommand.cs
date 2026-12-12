@@ -44,6 +44,7 @@ public class RefreshPlexPhotoLibraryCommandHandler
 
     public async Task<Result<PlexLibrary>> ExecuteAsync(RefreshPlexPhotoLibraryCommand command, CancellationToken ct)
     {
+        var started = Stopwatch.GetTimestamp();
         var library = command.LibraryMetadata.PlexLibrary;
         await _librarySyncProgressStore.StartAsync(library.Id, PlexMediaType.PhotoAlbum);
 
@@ -51,11 +52,11 @@ public class RefreshPlexPhotoLibraryCommandHandler
             _commandExecutor.Send(new SyncPlexPhotosCommand(command.LibraryMetadata, command.ForceMediaRefresh), ct)
         );
         if (syncResult.IsCancelled)
-            return syncResult.ToResult().LogWarning();
+            return syncResult.ToResult().LogIfFailed();
         if (syncResult.IsFailed)
         {
             await _librarySyncProgressStore.UpdateErrorAsync(library.Id, syncResult.ToResult());
-            return syncResult.ToResult().LogError();
+            return syncResult.ToResult().LogIfFailed();
         }
 
         // The catalog transaction has committed; postcommit progress and maintenance are best effort.
@@ -102,19 +103,25 @@ public class RefreshPlexPhotoLibraryCommandHandler
         );
         rebuildResult.LogIfFailed();
 
-        _log.Here()
-            .Information(
-                "Successfully refreshed library {PlexLibraryName} with id: {PlexLibraryId}",
-                library.Title,
-                library.Id
-            );
-
         var plexLibraryDb = await _dbContext.PlexLibraries.FirstOrDefaultAsync(
             x => x.Id == library.Id,
             CancellationToken.None
         );
-        return plexLibraryDb is null
-            ? ResultExtensions.EntityNotFound(nameof(PlexLibrary), library.Id)
-            : Result.Ok(plexLibraryDb);
+        if (plexLibraryDb is null)
+            return ResultExtensions.EntityNotFound(nameof(PlexLibrary), library.Id);
+
+        var report = syncResult.Value;
+        _log.ForContext("EventName", "LibrarySynchronized").Here().Information(
+            "Synchronized {MediaType} library {PlexLibraryId} in {DurationMs} ms: received {Received}, created {Created}, updated {Updated}, deleted {Deleted}, unchanged {Unchanged}",
+            PlexMediaType.PhotoAlbum,
+            library.Id,
+            Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+            library.PhotoAlbums.Count + library.PhotoMediaData.Count,
+            report.CreatedPhotoAlbums + report.CreatedPhotos,
+            report.UpdatedPhotoAlbums + report.UpdatedPhotos,
+            report.DeletedPhotoAlbums + report.DeletedPhotos,
+            report.UnchangedPhotoAlbums + report.UnchangedPhotos
+        );
+        return Result.Ok(plexLibraryDb);
     }
 }

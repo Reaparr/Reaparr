@@ -47,7 +47,7 @@ public class SyncPlexTvShowsCommandValidator : AbstractValidator<SyncPlexTvShows
 
         stopWatch.Stop();
         log.Here()
-            .Debug(
+            .Verbose(
                 "Finished validating {ClassName} in {TotalMilliseconds} milliseconds",
                 nameof(SyncPlexTvShowsCommandValidator),
                 stopWatch.Elapsed.TotalMilliseconds
@@ -96,7 +96,7 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
         var plexServerId = command.LibraryMetadata.PlexLibrary.PlexServerId;
 
         _log.Here()
-            .Debug(
+            .Verbose(
                 "Starting incremental sync of TV shows in library: {PlexLibraryName} with id: {PlexLibraryId}",
                 plexLibraryName,
                 plexLibraryId
@@ -526,7 +526,7 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
         using var dbContext = await _dbContextFactory.CreateAsync();
 
         _log.Here()
-            .Debug(
+            .Verbose(
                 "Starting syncing of TV show genres for library: {LibraryName} with id: {LibraryId}",
                 libraryName,
                 plexLibraryId
@@ -573,7 +573,7 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
         using var dbContext = await _dbContextFactory.CreateAsync();
 
         _log.Here()
-            .Debug(
+            .Verbose(
                 "Starting syncing of TV show countries for library: {LibraryName} with id: {LibraryId}",
                 libraryName,
                 plexLibraryId
@@ -621,7 +621,7 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
         using var dbContext = await _dbContextFactory.CreateAsync();
 
         _log.Here()
-            .Debug(
+            .Verbose(
                 "Starting syncing of TV show actors for library: {LibraryName} with id: {LibraryId}",
                 libraryName,
                 plexLibraryId

@@ -45,6 +45,7 @@ public class RefreshPlexOtherVideoLibraryCommandHandler
         CancellationToken cancellationToken
     )
     {
+        var started = Stopwatch.GetTimestamp();
         var plexLibrary = command.LibraryMetadata.PlexLibrary;
         var plexLibraryId = command.LibraryMetadata.PlexLibraryId;
         var syncResult = await Result.Try(() =>
@@ -55,12 +56,12 @@ public class RefreshPlexOtherVideoLibraryCommandHandler
         );
 
         if (syncResult.IsCancelled)
-            return syncResult.ToResult().LogWarning();
+            return syncResult.ToResult().LogIfFailed();
 
         if (syncResult.IsFailed)
         {
             await _librarySyncProgressStore.UpdateErrorAsync(plexLibraryId, syncResult.ToResult());
-            return syncResult.ToResult().LogError();
+            return syncResult.ToResult().LogIfFailed();
         }
 
         _notifications.TrackLibraryMediaChanged(syncResult.Value);
@@ -87,16 +88,22 @@ public class RefreshPlexOtherVideoLibraryCommandHandler
         );
         rebuildResult.LogIfFailed();
 
-        _log.Here()
-            .Information(
-                "Successfully refreshed library {PlexLibraryName} with id: {PlexLibraryId}",
-                plexLibrary.Title,
-                plexLibraryId
-            );
-
         var plexLibraryDb = await _dbContext.PlexLibraries.GetAsync(plexLibraryId, cancellationToken);
-        return plexLibraryDb is null
-            ? ResultExtensions.EntityNotFound(nameof(PlexLibrary), plexLibraryId)
-            : Result.Ok(plexLibraryDb);
+        if (plexLibraryDb is null)
+            return ResultExtensions.EntityNotFound(nameof(PlexLibrary), plexLibraryId);
+
+        var report = syncResult.Value;
+        _log.ForContext("EventName", "LibrarySynchronized").Here().Information(
+            "Synchronized {MediaType} library {PlexLibraryId} in {DurationMs} ms: received {Received}, created {Created}, updated {Updated}, deleted {Deleted}, unchanged {Unchanged}",
+            PlexMediaType.OtherVideos,
+            plexLibraryId,
+            Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+            plexLibrary.OtherVideos.Count,
+            report.CreatedOtherVideos,
+            report.UpdatedOtherVideos,
+            report.DeletedOtherVideos,
+            report.UnchangedOtherVideos
+        );
+        return Result.Ok(plexLibraryDb);
     }
 }

@@ -13,7 +13,6 @@ public class SyncPlexMoviesCommandValidator : AbstractValidator<SyncPlexMoviesCo
 {
     public SyncPlexMoviesCommandValidator()
     {
-        var stopWatch = Stopwatch.StartNew();
         RuleFor(x => x.LibraryMetadata).NotNull();
         RuleFor(x => x.LibraryMetadata.PlexLibrary).NotNull();
         RuleFor(x => x.LibraryMetadata.PlexLibrary.PlexServerId).GreaterThan(0);
@@ -26,8 +25,6 @@ public class SyncPlexMoviesCommandValidator : AbstractValidator<SyncPlexMoviesCo
         RuleFor(x => x.LibraryMetadata.PlexActors).NotNull();
         RuleFor(x => x.LibraryMetadata.PlexGenresVideo).NotNull();
         RuleFor(x => x.LibraryMetadata.PlexCountries).NotNull();
-
-        stopWatch.StopAndLog($"Finished validating {nameof(SyncPlexMoviesCommand)}");
     }
 }
 
@@ -57,7 +54,7 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
         var libraryName = command.LibraryMetadata.PlexLibrary.Title;
 
         _log.Here()
-            .Debug(
+            .Verbose(
                 "Starting incremental sync of movies in library: {PlexLibraryName} with id: {PlexLibraryId}",
                 libraryName,
                 plexLibraryId
@@ -124,8 +121,6 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
 
         stopWatch.StopAndLog($"Finished media syncing plexLibrary: {libraryName} with id: {plexLibraryId}");
 
-        // ReSharper disable once TemplateIsNotCompileTimeConstantProblem
-        _log.Here().Information(report.ToString());
 
         return Result.Ok(report);
     }
@@ -313,7 +308,7 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
     )
     {
         _log.Here()
-            .Debug(
+            .Verbose(
                 "Starting syncing of movie actors for library: {LibraryName} with id: {LibraryId}",
                 libraryName,
                 libraryId
@@ -369,7 +364,7 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
     )
     {
         _log.Here()
-            .Debug(
+            .Verbose(
                 "Starting syncing of movie genres for library: {LibraryName} with id: {LibraryId}",
                 libraryName,
                 libraryId
@@ -425,7 +420,7 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
     )
     {
         _log.Here()
-            .Debug(
+            .Verbose(
                 "Starting syncing of movie countries for library: {LibraryName} with id: {LibraryId}",
                 libraryName,
                 libraryId

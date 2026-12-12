@@ -38,6 +38,7 @@ public class RefreshPlexAccountAccessEndpoint
     {
         _log.Here().DebugApiCall(HttpContext, req);
         var result = await _commandExecutor.Send(new RefreshPlexAccountAccessCommand(req.PlexAccountId), ct);
+        result.LogIfFailed();
         _telemetry.CaptureErrors(result, TelemetryActivity.PlexAccessRefresh);
         _telemetry.PlexAccessRefreshRequested(
             TelemetryScope.Account,

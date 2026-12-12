@@ -44,6 +44,7 @@ public class RefreshPlexMovieLibraryCommandHandler
         CancellationToken cancellationToken
     )
     {
+        var started = Stopwatch.GetTimestamp();
         var plexLibrary = command.LibraryMetadata.PlexLibrary;
         var plexLibraryId = command.LibraryMetadata.PlexLibraryId;
         var movieCount = plexLibrary.Movies.Count;
@@ -70,7 +71,7 @@ public class RefreshPlexMovieLibraryCommandHandler
                 }
             );
 
-            return syncResult.ToResult().LogError();
+            return syncResult.ToResult().LogIfFailed();
         }
 
         var report = syncResult.Value;
@@ -84,13 +85,6 @@ public class RefreshPlexMovieLibraryCommandHandler
             cancellationToken
         );
         optimizationResult.LogIfFailed();
-
-        _log.Here()
-            .Information(
-                "Successfully refreshed library {PlexLibraryName} with id: {PlexLibraryId}",
-                plexLibrary.Title,
-                plexLibrary.Id
-            );
 
         // Report movies as successfully synced
         await _librarySyncProgressStore.UpdateItemAsync(
@@ -112,8 +106,20 @@ public class RefreshPlexMovieLibraryCommandHandler
 
         // Refresh the PlexLibrary from the database to ensure we have the latest data
         var plexLibraryDb = await _dbContext.PlexLibraries.GetAsync(plexLibraryId, cancellationToken);
-        return plexLibraryDb is null
-            ? ResultExtensions.EntityNotFound(nameof(PlexLibrary), plexLibraryId)
-            : Result.Ok(plexLibraryDb);
+        if (plexLibraryDb is null)
+            return ResultExtensions.EntityNotFound(nameof(PlexLibrary), plexLibraryId);
+
+        _log.ForContext("EventName", "LibrarySynchronized").Here().Information(
+            "Synchronized {MediaType} library {PlexLibraryId} in {DurationMs} ms: received {Received}, created {Created}, updated {Updated}, deleted {Deleted}, unchanged {Unchanged}",
+            PlexMediaType.Movie,
+            plexLibraryId,
+            Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+            movieCount,
+            report.CreatedMovies,
+            report.UpdatedMovies,
+            report.DeletedMovies,
+            report.UnchangedMovies
+        );
+        return Result.Ok(plexLibraryDb);
     }
 }

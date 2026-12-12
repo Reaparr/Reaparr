@@ -45,6 +45,7 @@ public class RefreshPlexMusicLibraryCommandHandler
         CancellationToken cancellationToken
     )
     {
+        var started = Stopwatch.GetTimestamp();
         var plexLibrary = command.LibraryMetadata.PlexLibrary;
         var plexLibraryId = command.LibraryMetadata.PlexLibraryId;
 
@@ -89,7 +90,7 @@ public class RefreshPlexMusicLibraryCommandHandler
         if (treeResult.IsFailed)
         {
             await _librarySyncProgressStore.UpdateErrorAsync(plexLibraryId, treeResult);
-            return treeResult.LogError();
+            return treeResult.LogIfFailed();
         }
 
         var syncResult = await Result.Try(() =>
@@ -150,17 +151,23 @@ public class RefreshPlexMusicLibraryCommandHandler
         );
         rebuildResult.LogIfFailed();
 
-        _log.Here()
-            .Information(
-                "Successfully refreshed library {PlexLibraryName} with id: {PlexLibraryId}",
-                plexLibrary.Title,
-                plexLibraryId
-            );
-
         var plexLibraryDb = await _dbContext.PlexLibraries.GetAsync(plexLibraryId, cancellationToken);
-        return plexLibraryDb is null
-            ? ResultExtensions.EntityNotFound(nameof(PlexLibrary), plexLibraryId)
-            : Result.Ok(plexLibraryDb);
+        if (plexLibraryDb is null)
+            return ResultExtensions.EntityNotFound(nameof(PlexLibrary), plexLibraryId);
+
+        var report = syncResult.Value;
+        _log.ForContext("EventName", "LibrarySynchronized").Here().Information(
+            "Synchronized {MediaType} library {PlexLibraryId} in {DurationMs} ms: received {Received}, created {Created}, updated {Updated}, deleted {Deleted}, unchanged {Unchanged}",
+            PlexMediaType.MusicArtist,
+            plexLibraryId,
+            Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+            plexLibrary.Music.Count + plexLibrary.Albums.Count + plexLibrary.Tracks.Count,
+            report.CreatedArtists + report.CreatedAlbums + report.CreatedTracks,
+            report.UpdatedArtists + report.UpdatedAlbums + report.UpdatedTracks,
+            report.DeletedArtists + report.DeletedAlbums + report.DeletedTracks,
+            report.UnchangedArtists + report.UnchangedAlbums + report.UnchangedTracks
+        );
+        return Result.Ok(plexLibraryDb);
     }
 
     private async Task<Result> PublishMusicRefreshFailureAsync(int plexLibraryId, Result result)
