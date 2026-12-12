@@ -133,21 +133,46 @@ public class LogConfigUnitTests : BaseUnitTest
         var runtime = new MockAppRuntimeInfo { SEQ_Url = host };
         var build = new MockAppBuildInfo { TelemetryHost = host, TelemetryProjectToken = "phc_loopback_test" };
 
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Get;
+        context.Request.Scheme = "https";
+        context.Request.Host = new HostString("example.test");
+        context.Request.Path = "/api/probe";
+        if (sessionId is not null && sessionId.Length > 0)
+            context.Request.QueryString = new QueryString("?category=movies");
         // Act
         await using (var logger = new ProductionLogConfig(runtime, pathProvider.Object, build).GetLogger())
         {
             logger
                 .ForContext("ConnectionId", "connection-test")
                 .ForContext("RequestId", "request-test")
+                .ForContext("telemetry_name", "friendly-label")
+                .ForContext("quartz.scheduler.id", "scheduler-id")
+                .ForContext("quartz.scheduler.name", "Reaparr Scheduler")
+                .ForContext("fire_instance_id", "job-fire-id")
+                .ForContext(TelemetryProtocol.DistinctIdTag, "person-test")
                 .ForContext(TelemetryProtocol.SessionIdTag, sessionId)
                 .Here()
-                .Debug("Export attribute probe");
+                .DebugApiCall(context);
+            logger.ForContext("DownloadProgress", true).Debug("Local transfer update {Percentage}", 42);
+            logger.Information("Download summary {Outcome}", "Succeeded");
         }
         await receiver.StopAsync(CancellationToken);
 
         // Assert
-        var exported = logs.ShouldHaveSingleItem();
-        exported.ShouldContain("Export attribute probe");
+        var exported = string.Concat(logs);
+        exported.ShouldNotContain("Local transfer update");
+        exported.ShouldContain("Download summary");
+        exported.ShouldContain("/api/probe");
+        exported.ShouldContain("RequestPath");
+        exported.ShouldContain("job-fire-id");
+        exported.ShouldContain("person-test");
+        exported.ShouldContain("telemetry_name");
+        exported.ShouldNotContain("quartz.scheduler.");
+        exported.ShouldNotContain("scheduler-id");
+        exported.ShouldNotContain("Reaparr Scheduler");
+        exported.ShouldNotContain("EndpointPath");
+        exported.Contains("Query", StringComparison.Ordinal).ShouldBe(context.Request.Query.Count > 0);
         exported.ShouldContain(TelemetryProtocol.ApplicationId);
         exported.ShouldContain(runtime.AppRunId);
         exported.ShouldContain("request-test");
@@ -160,9 +185,18 @@ public class LogConfigUnitTests : BaseUnitTest
         else
             exported.ShouldContain(sessionId);
 
-        using var local = JsonDocument.Parse(seq.ShouldHaveSingleItem());
+        var lines = string.Join('\n', seq).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        lines.Count(line => line.Contains("Local transfer update", StringComparison.Ordinal)).ShouldBe(1);
+        var file = Directory.GetFiles(directory.FullName, "log*.txt").ShouldHaveSingleItem();
+        (await File.ReadAllTextAsync(file, CancellationToken)).ShouldContain("Local transfer update 42");
+        using var local = JsonDocument.Parse(lines.Single(line => line.Contains("request-test", StringComparison.Ordinal)));
         local.RootElement.GetProperty("AppRunId").GetString().ShouldBe(runtime.AppRunId);
         local.RootElement.GetProperty("ConnectionId").GetString().ShouldBe("connection-test");
+        local.RootElement.GetProperty("EndpointPath").GetString().ShouldEndWith("/api/probe");
+        local.RootElement.GetProperty("telemetry_name").GetString().ShouldBe("friendly-label");
+        var scheduler = local.RootElement.GetProperty("quartz").GetProperty("scheduler");
+        scheduler.GetProperty("id").GetString().ShouldBe("scheduler-id");
+        scheduler.GetProperty("name").GetString().ShouldBe("Reaparr Scheduler");
         local.RootElement.GetProperty("FilePath").GetString().ShouldEndWith("LogConfig.UnitTests.cs");
         local.RootElement.GetProperty(TelemetryProtocol.SessionIdTag).GetString().ShouldBe(sessionId);
     }
