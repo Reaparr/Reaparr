@@ -134,7 +134,7 @@ public static class IntegrationAuthentication
             var identity = integrationId.Value.ToSonarrIdentity();
             httpContext.Items[IntegrationDefinitions.IntegrationIdentityItemKey] = identity;
             _log.Here()
-                .Debug(
+                .Verbose(
                     "Authenticated {IntegrationType} integration {IntegrationId} for request to '{RequestPath}'",
                     identity.Type,
                     identity.Id,
@@ -152,7 +152,7 @@ public static class IntegrationAuthentication
             var identity = integrationId.Value.ToRadarrIdentity();
             httpContext.Items[IntegrationDefinitions.IntegrationIdentityItemKey] = identity;
             _log.Here()
-                .Debug(
+                .Verbose(
                     "Authenticated {IntegrationType} integration {IntegrationId} for request to '{RequestPath}'",
                     identity.Type,
                     identity.Id,

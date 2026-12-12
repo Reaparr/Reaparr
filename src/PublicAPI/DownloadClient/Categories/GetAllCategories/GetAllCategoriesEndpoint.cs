@@ -21,7 +21,7 @@ public class GetAllCategoriesEndpoint : EndpointWithoutRequest<object>
 
     public override async Task HandleAsync(CancellationToken ct)
     {
-        _log.Here().DebugApiCall(HttpContext);
+        _log.Here().VerboseApiCall(HttpContext);
 
         var identity = HttpContext.GetIntegrationIdentity();
         var integration = await HttpContext.GetIntegrationSettings(_dbContext, identity, ct);

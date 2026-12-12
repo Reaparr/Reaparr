@@ -46,7 +46,7 @@ public sealed class GetTorrentPropertiesEndpoint : Endpoint<GetTorrentProperties
 
     public override async Task HandleAsync(GetTorrentPropertiesRequest req, CancellationToken ct)
     {
-        _log.Here().DebugApiCall(HttpContext, req);
+        _log.Here().VerboseApiCall(HttpContext);
         var integration = HttpContext.GetIntegrationIdentity();
 
         var file = await _dbContext

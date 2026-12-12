@@ -58,8 +58,8 @@ public sealed class GetMediaOverviewMusicCommandHandler
         CancellationToken cancellationToken
     )
     {
-        var stopwatch = Stopwatch.StartNew();
         var filter = command.Filter;
+        using var timing = new MediaOverviewTiming(_log, filter);
         var options = filter.Parameters.ToQueryOptions();
         var sort = options.ResolveSort();
         if (filter.ComparisonState.HasValue || sort is null || sort.Value.Field == SortType.AudioQuality)
@@ -68,7 +68,7 @@ public sealed class GetMediaOverviewMusicCommandHandler
                 new GetMusicArtistMediaByTypeCommand(filter),
                 cancellationToken
             );
-            LogPhase(filter, "CanonicalFallback", stopwatch.Elapsed, 0);
+            timing.RecordPhase("CanonicalFallback", mediaResult.ValueOrDefault?.Items.Count);
             return mediaResult.LogIfFailed();
         }
 
@@ -78,8 +78,7 @@ public sealed class GetMediaOverviewMusicCommandHandler
             PlexMediaType.MusicArtist,
             cancellationToken
         );
-        LogPhase(filter, "ResolveLibraries", stopwatch.Elapsed, allowedLibraryIds.Count);
-        stopwatch.Restart();
+        timing.RecordPhase("ResolveLibraries");
         if (allowedLibraryIds.Count == 0)
         {
             return Result.Ok(
@@ -99,16 +98,16 @@ public sealed class GetMediaOverviewMusicCommandHandler
             )
         )
         {
-            LogPhase(filter, "SnapshotMissing", stopwatch.Elapsed, 0);
+            timing.RecordPhase("SnapshotMissing");
             var mediaResult = await _commandExecutor.Send(
                 new GetMusicArtistMediaByTypeCommand(filter),
                 cancellationToken
             );
+            timing.RecordPhase("CanonicalFallback", mediaResult.ValueOrDefault?.Items.Count);
             return mediaResult.LogIfFailed();
         }
 
-        LogPhase(filter, "SnapshotExists", stopwatch.Elapsed, 1);
-        stopwatch.Restart();
+        timing.RecordPhase("SnapshotExists");
 
         var candidates = context.PlexMusicArtists.ApplyFilter(options);
         var snapshots = context.MediaOverviewMusicArtistSnapshots.Where(snapshot =>
@@ -121,16 +120,14 @@ public sealed class GetMediaOverviewMusicCommandHandler
             .Take(filter.PageSize)
             .Select(x => x.PlexArtistId)
             .ToListAsync(cancellationToken);
-        LogPhase(filter, "PageIds", stopwatch.Elapsed, ids.Count);
-        stopwatch.Restart();
+        timing.RecordPhase("PageIds");
         var aggregate = await snapshots
             .GroupBy(_ => 1)
             .Select(group => new { Count = group.Count(), MediaSize = group.Sum(x => x.MediaSize) })
             .FirstOrDefaultAsync(cancellationToken);
         var totalCount = aggregate?.Count ?? 0;
         var mediaSize = aggregate?.MediaSize ?? 0;
-        LogPhase(filter, "Aggregate", stopwatch.Elapsed, totalCount);
-        stopwatch.Restart();
+        timing.RecordPhase("Aggregate");
         var items = await context
             .PlexMusicArtists.Where(x => ids.Contains(x.Id))
             .Select(x => new PlexMediaSlimDTO
@@ -166,8 +163,7 @@ public sealed class GetMediaOverviewMusicCommandHandler
             })
             .ToListAsync(cancellationToken);
         items = items.RestorePageOrder(ids);
-        LogPhase(filter, "Items", stopwatch.Elapsed, items.Count);
-        stopwatch.Restart();
+        timing.RecordPhase("Items", items.Count);
         var comparisonResult = await _commandExecutor.Send(
             new ApplyComparisonStateCommand(
                 items,
@@ -176,6 +172,7 @@ public sealed class GetMediaOverviewMusicCommandHandler
             ),
             cancellationToken
         );
+        timing.RecordPhase("ApplyComparison");
 
         if (comparisonResult.IsFailed)
             return comparisonResult.LogIfFailed().ToResult<PagedMediaQueryResult>();
@@ -190,8 +187,7 @@ public sealed class GetMediaOverviewMusicCommandHandler
             cancellationToken
         );
         result.NavigationIndexes = await BuildNavigationIndexesAsync(snapshots, sort.Value, cancellationToken);
-        LogPhase(filter, "Statistics", stopwatch.Elapsed, allowedLibraryIds.Count);
-        stopwatch.Restart();
+        timing.RecordPhase("Statistics");
         result.Roles = await context
             .PlexMusicArtistActors.Where(x => ids.Contains(x.PlexMusicArtistId))
             .Select(x => x.PlexActorId)
@@ -210,7 +206,7 @@ public sealed class GetMediaOverviewMusicCommandHandler
             .Distinct()
             .OrderBy(x => x)
             .ToListAsync(cancellationToken);
-        LogPhase(filter, "Metadata", stopwatch.Elapsed, items.Count);
+        timing.RecordPhase("Metadata");
         result.Qualities = [];
         return Result.Ok(result);
     }
@@ -224,17 +220,4 @@ public sealed class GetMediaOverviewMusicCommandHandler
         var navigationRows = snapshots.SelectNavigationRows(sort);
         return MediaNavigationIndexBuilder.BuildAsync(navigationRows, sort, cancellationToken);
     }
-
-    private void LogPhase(MediaQueryFilter filter, string phase, TimeSpan elapsed, int rowCount) =>
-        _log.Here()
-            .Debug(
-                "Media overview query phase {Phase} completed for {MediaType}: page {Page}, page size {PageSize}, sort {Sort}, {RowCount} rows in {ElapsedMilliseconds} ms",
-                phase,
-                filter.MediaType,
-                filter.Parameters.Page,
-                filter.Parameters.PageSize,
-                filter.Parameters.Sort,
-                rowCount,
-                elapsed.TotalMilliseconds
-            );
 }

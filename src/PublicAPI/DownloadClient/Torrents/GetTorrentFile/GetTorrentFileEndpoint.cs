@@ -33,7 +33,7 @@ public sealed class GetTorrentFileEndpoint : Endpoint<GetTorrentFileRequest>
 
     public override async Task HandleAsync(GetTorrentFileRequest req, CancellationToken ct)
     {
-        _log.Here().DebugApiCall(HttpContext, req);
+        _log.Here().VerboseApiCall(HttpContext);
 
         _log.Here().Warning("GetTorrentFileEndpoint called but not implemented");
 

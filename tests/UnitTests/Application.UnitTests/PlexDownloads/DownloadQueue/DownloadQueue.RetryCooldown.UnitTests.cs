@@ -102,14 +102,14 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
         // Assert
         firstPick.IsSuccess.ShouldBeTrue();
         firstPick.Errors.Count.ShouldBe(0);
-        firstPick.Value.Id.ShouldBe(firstErrorTask.Id);
+        firstPick.Value.ShouldNotBeNull().Id.ShouldBe(firstErrorTask.Id);
 
         secondPick.IsSuccess.ShouldBeTrue();
         secondPick.Errors.Count.ShouldBe(0);
-        secondPick.Value.Id.ShouldBe(secondErrorTask.Id);
+        secondPick.Value.ShouldNotBeNull().Id.ShouldBe(secondErrorTask.Id);
         thirdPick.IsSuccess.ShouldBeTrue();
         thirdPick.Errors.Count.ShouldBe(0);
-        thirdPick.Value.Id.ShouldBe(queuedTask.Id);
+        thirdPick.Value.ShouldNotBeNull().Id.ShouldBe(queuedTask.Id);
         started.ShouldBe([firstErrorTask.ToKey(), secondErrorTask.ToKey(), queuedTask.ToKey()]);
         scheduler.Verify();
     }
@@ -149,7 +149,7 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
         firstResult.ValueOrDefault.ShouldBeNull();
         secondResult.IsSuccess.ShouldBeTrue();
         secondResult.Errors.Count.ShouldBe(0);
-        secondResult.Value.Id.ShouldBe(expectedTask.Id);
+        secondResult.Value.ShouldNotBeNull().Id.ShouldBe(expectedTask.Id);
         Mock.Mock<IDownloadTaskScheduler>()
             .Verify(
                 x =>
@@ -198,7 +198,7 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
         firstResult.ValueOrDefault.ShouldBeNull();
         secondResult.IsSuccess.ShouldBeTrue();
         secondResult.Errors.Count.ShouldBe(0);
-        secondResult.Value.Id.ShouldBe(expectedTask.Id);
+        secondResult.Value.ShouldNotBeNull().Id.ShouldBe(expectedTask.Id);
         Mock.Mock<IDownloadTaskScheduler>()
             .Verify(
                 x =>
@@ -252,7 +252,7 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
         var first = await queue.CheckDownloadQueueServer(root.PlexServerId, CancellationToken);
         first.IsSuccess.ShouldBeTrue();
         first.Errors.Count.ShouldBe(0);
-        first.Value.Id.ShouldBe(file.Id);
+        first.Value.ShouldNotBeNull().Id.ShouldBe(file.Id);
         await IDbContext.SetDownloadStatus(file.ToKey(), retryStatus);
         (await IDbContext.GetDownloadTaskStatusAsync(file.ToKey(), CancellationToken)).ShouldBe(retryStatus);
         for (var repeat = 0; repeat < 3; repeat++)
@@ -320,7 +320,7 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
         var first = await queue.CheckDownloadQueueServer(file.PlexServerId, CancellationToken);
         first.IsSuccess.ShouldBeTrue();
         first.Errors.Count.ShouldBe(0);
-        first.Value.Id.ShouldBe(file.Id);
+        first.Value.ShouldNotBeNull().Id.ShouldBe(file.Id);
         await IDbContext.SetDownloadStatus(file.ToKey(), DownloadStatus.StorageError);
         var suppressed = await queue.CheckDownloadQueueServer(file.PlexServerId, CancellationToken);
         suppressed.IsSuccess.ShouldBeTrue();
@@ -418,9 +418,9 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
             )
             .Verifiable(Times.Exactly(4));
         var queue = Sut;
-        (await queue.CheckDownloadQueueServer(files[0].PlexServerId, CancellationToken)).Value.Id.ShouldBe(files[0].Id);
+        (await queue.CheckDownloadQueueServer(files[0].PlexServerId, CancellationToken)).Value.ShouldNotBeNull().Id.ShouldBe(files[0].Id);
         _clock.Advance(TimeSpan.FromSeconds(20));
-        (await queue.CheckDownloadQueueServer(files[1].PlexServerId, CancellationToken)).Value.Id.ShouldBe(files[1].Id);
+        (await queue.CheckDownloadQueueServer(files[1].PlexServerId, CancellationToken)).Value.ShouldNotBeNull().Id.ShouldBe(files[1].Id);
         foreach (var file in files)
             (await queue.CheckDownloadQueueServer(file.PlexServerId, CancellationToken)).ValueOrDefault.ShouldBeNull();
         using var workerCancellation = new CancellationTokenSource();
@@ -526,7 +526,7 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
         var initial = await queue.CheckDownloadQueueServer(file.PlexServerId, CancellationToken);
         initial.IsSuccess.ShouldBeTrue();
         initial.Errors.Count.ShouldBe(0);
-        initial.Value.Id.ShouldBe(file.Id);
+        initial.Value.ShouldNotBeNull().Id.ShouldBe(file.Id);
         using var workerCancellation = new CancellationTokenSource();
         queue.Setup(workerCancellation.Token);
 
@@ -588,11 +588,11 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
         var queue = Sut;
         var firstResult = await queue.CheckDownloadQueueServer(1, CancellationToken);
         firstResult.IsSuccess.ShouldBeTrue();
-        var historicalTaskId = firstResult.Value.Id;
+        var historicalTaskId = firstResult.Value.ShouldNotBeNull().Id;
         _clock.Advance(TimeSpan.FromSeconds(20));
         var secondResult = await queue.CheckDownloadQueueServer(1, CancellationToken);
         secondResult.IsSuccess.ShouldBeTrue();
-        var retainedTaskId = secondResult.Value.Id;
+        var retainedTaskId = secondResult.Value.ShouldNotBeNull().Id;
         retainedTaskId.ShouldNotBe(historicalTaskId);
 
         if (deleteHistoricalTask)

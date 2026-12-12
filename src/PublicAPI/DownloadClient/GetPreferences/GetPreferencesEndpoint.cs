@@ -21,7 +21,7 @@ public class GetPreferencesEndpoint : EndpointWithoutRequest<object>
 
     public override async Task HandleAsync(CancellationToken ct)
     {
-        _log.Here().DebugApiCall(HttpContext);
+        _log.Here().VerboseApiCall(HttpContext);
 
         var downloadFolder = await _dbContext.GetDownloadFolder(HttpContext.GetIntegrationIdentity());
 

@@ -56,20 +56,22 @@ public class CheckAllConnectionsStatusByPlexServerHandler
             .GetAsync(plexServerId, cancellationToken);
 
         if (plexServer == null)
-            return ResultExtensions.EntityNotFound(nameof(plexServerId), plexServerId).LogError();
+            return ResultExtensions.EntityNotFound(nameof(plexServerId), plexServerId).LogIfFailed();
 
         var plexServerName = await _dbContext.GetPlexServerNameById(plexServerId);
         if (!plexServer.IsEnabled)
         {
-            return ResultExtensions
-                .ServerIsDisabled(plexServerName, plexServerId, nameof(CheckAllConnectionsStatusByPlexServerCommand))
-                .LogError();
+            return ResultExtensions.ServerIsDisabled(
+                plexServerName,
+                plexServerId,
+                nameof(CheckAllConnectionsStatusByPlexServerCommand)
+            ).LogIfFailed();
         }
 
         var connections = plexServer.PlexServerConnections.ToList();
         if (!connections.Any())
         {
-            return _log.Here().ErrorResult("No connections found for the plex server {PlexServerName}", plexServerName);
+            return Result.Fail("No connections found for the plex server {PlexServerName}", plexServerName).LogIfFailed();
         }
 
         var previousResult = await _dbContext.IsServerOnline(plexServerId);
@@ -170,7 +172,7 @@ public class CheckAllConnectionsStatusByPlexServerHandler
 
         var (statuses, failures, hasCurrentProbeResult) = reconciliationResult.Value;
         if (failures.Count > 0)
-            return Result.Merge(failures.ToArray()).ToResult().LogError();
+            return Result.Merge(failures.ToArray()).ToResult().LogIfFailed();
 
         await _notificationHubService.SendRefreshNotificationAsync([RefreshDataType.PlexServerConnection]);
 
@@ -178,24 +180,35 @@ public class CheckAllConnectionsStatusByPlexServerHandler
         // removed, there was no current probe to justify publishing an offline transition.
         var currentOnlineStatus = statuses.Any(status => status.IsSuccessful);
 
-        if (hasCurrentProbeResult && previousResult != currentOnlineStatus)
+        if (!hasCurrentProbeResult)
+            return Result.Ok(statuses);
+
+        if (previousResult != currentOnlineStatus)
         {
+            if (!currentOnlineStatus)
+                _log.Here()
+                    .Warning(
+                        "All connections to plex server with name: {PlexServerName} and id: {PlexServerId} failed to connect",
+                        plexServerName,
+                        plexServerId
+                    );
+
             await _eventPublisher.PublishAsync(
                 new ServerOnlineStatusChangedNotification(plexServerId, currentOnlineStatus),
                 Mode.WaitForAll,
                 cancellationToken
             );
         }
+        else
+        {
+            _log.Here()
+                .Verbose(
+                    "Plex server {PlexServerId} connectivity unchanged; online: {IsOnline}",
+                    plexServerId,
+                    currentOnlineStatus
+                );
+        }
 
-        if (currentOnlineStatus || !hasCurrentProbeResult)
-            return Result.Ok(statuses);
-
-        _log.Here()
-            .Warning(
-                "All connections to plex server with name: {PlexServerName} and id: {PlexServerId} failed to connect",
-                plexServerName,
-                plexServerId
-            );
         return Result.Ok(statuses);
     }
 }

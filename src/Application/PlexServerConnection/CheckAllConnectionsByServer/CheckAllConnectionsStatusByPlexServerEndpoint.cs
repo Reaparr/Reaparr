@@ -43,7 +43,7 @@ public class CheckAllConnectionsStatusByPlexServerEndpoint
         );
         _telemetry.ConnectionCheckFinished(req.PlexServerId, result);
         if (result.IsFailed)
-            await Send.FluentResult(result.ToResult(), ct);
+            await Send.FluentResult(result.ToResult().LogIfFailed(), ct);
         else
             await Send.FluentResult(result, x => x.ToDTO(), ct);
     }

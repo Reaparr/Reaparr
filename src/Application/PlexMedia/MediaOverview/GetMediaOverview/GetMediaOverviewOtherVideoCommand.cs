@@ -50,8 +50,8 @@ public sealed class GetMediaOverviewOtherVideoCommandHandler
         CancellationToken cancellationToken
     )
     {
-        var stopwatch = Stopwatch.StartNew();
         var filter = command.Filter;
+        using var timing = new MediaOverviewTiming(_log, filter);
         var options = filter.Parameters.ToQueryOptions();
         var sort = options.ResolveSort();
         if (sort is null)
@@ -60,7 +60,7 @@ public sealed class GetMediaOverviewOtherVideoCommandHandler
                 new GetOtherVideoMediaByTypeCommand(filter),
                 cancellationToken
             );
-            LogPhase(filter, "CanonicalFallback", stopwatch.Elapsed, 0);
+            timing.RecordPhase("CanonicalFallback", mediaResult.ValueOrDefault?.Items.Count);
             return mediaResult.LogIfFailed();
         }
 
@@ -70,8 +70,7 @@ public sealed class GetMediaOverviewOtherVideoCommandHandler
             PlexMediaType.OtherVideos,
             cancellationToken
         );
-        LogPhase(filter, "ResolveLibraries", stopwatch.Elapsed, allowedLibraryIds.Count);
-        stopwatch.Restart();
+        timing.RecordPhase("ResolveLibraries");
         if (allowedLibraryIds.Count == 0)
         {
             return Result.Ok(
@@ -91,16 +90,16 @@ public sealed class GetMediaOverviewOtherVideoCommandHandler
             )
         )
         {
-            LogPhase(filter, "SnapshotMissing", stopwatch.Elapsed, 0);
+            timing.RecordPhase("SnapshotMissing");
             var mediaResult = await _commandExecutor.Send(
                 new GetOtherVideoMediaByTypeCommand(filter),
                 cancellationToken
             );
+            timing.RecordPhase("CanonicalFallback", mediaResult.ValueOrDefault?.Items.Count);
             return mediaResult.LogIfFailed();
         }
 
-        LogPhase(filter, "SnapshotExists", stopwatch.Elapsed, 1);
-        stopwatch.Restart();
+        timing.RecordPhase("SnapshotExists");
 
         var candidates = context.PlexOtherVideos.ApplyFilter(options);
         var snapshots = context.MediaOverviewOtherVideoSnapshots.Where(snapshot =>
@@ -113,16 +112,14 @@ public sealed class GetMediaOverviewOtherVideoCommandHandler
             .Take(filter.PageSize)
             .Select(x => x.PlexOtherVideoId)
             .ToListAsync(cancellationToken);
-        LogPhase(filter, "PageIds", stopwatch.Elapsed, ids.Count);
-        stopwatch.Restart();
+        timing.RecordPhase("PageIds");
         var aggregate = await snapshots
             .GroupBy(_ => 1)
             .Select(group => new { Count = group.Count(), MediaSize = group.Sum(x => x.MediaSize) })
             .FirstOrDefaultAsync(cancellationToken);
         var totalCount = aggregate?.Count ?? 0;
         var mediaSize = aggregate?.MediaSize ?? 0;
-        LogPhase(filter, "Aggregate", stopwatch.Elapsed, totalCount);
-        stopwatch.Restart();
+        timing.RecordPhase("Aggregate");
         var items = await context
             .PlexOtherVideos.Where(x => ids.Contains(x.Id))
             .Select(x => new PlexMediaSlimDTO
@@ -162,8 +159,7 @@ public sealed class GetMediaOverviewOtherVideoCommandHandler
         foreach (var item in items)
             item.Qualities.AddRange(qualitiesByMediaId[item.Id]);
         items = items.RestorePageOrder(ids);
-        LogPhase(filter, "Items", stopwatch.Elapsed, items.Count);
-        stopwatch.Restart();
+        timing.RecordPhase("Items", items.Count);
 
         var result = await context.CreatePageResultAsync(
             filter,
@@ -181,8 +177,7 @@ public sealed class GetMediaOverviewOtherVideoCommandHandler
             cancellationToken
         );
 
-        LogPhase(filter, "Statistics", stopwatch.Elapsed, allowedLibraryIds.Count);
-        stopwatch.Restart();
+        timing.RecordPhase("Statistics");
 
         result.Roles = await context
             .PlexOtherVideoActors.Where(x => ids.Contains(x.PlexOtherVideoId))
@@ -202,26 +197,13 @@ public sealed class GetMediaOverviewOtherVideoCommandHandler
             .Distinct()
             .OrderBy(x => x)
             .ToListAsync(cancellationToken);
-        LogPhase(filter, "Metadata", stopwatch.Elapsed, items.Count);
         result.Qualities = items
             .SelectMany(x => x.Qualities)
             .Select(x => x.VideoQuality.ToId())
             .Distinct()
             .OrderBy(x => x)
             .ToList();
+        timing.RecordPhase("Metadata");
         return Result.Ok(result);
     }
-
-    private void LogPhase(MediaQueryFilter filter, string phase, TimeSpan elapsed, int rowCount) =>
-        _log.Here()
-            .Debug(
-                "Media overview query phase {Phase} completed for {MediaType}: page {Page}, page size {PageSize}, sort {Sort}, {RowCount} rows in {ElapsedMilliseconds} ms",
-                phase,
-                filter.MediaType,
-                filter.Parameters.Page,
-                filter.Parameters.PageSize,
-                filter.Parameters.Sort,
-                rowCount,
-                elapsed.TotalMilliseconds
-            );
 }

@@ -78,8 +78,7 @@ public class ConfigManager : IConfigManager
             var createResult = Result.Try(() => _directory.CreateDirectory(_pathProvider.ConfigDirectory));
             if (createResult.IsFailed)
             {
-                _log.Here()
-                    .Fatal("Failed to create config directory at {ConfigDirectory}", _pathProvider.ConfigDirectory);
+                _log.Here().Fatal("Failed to create config directory at {ConfigDirectory}", _pathProvider.ConfigDirectory);
                 return createResult.LogFatal();
             }
 
@@ -126,9 +125,7 @@ public class ConfigManager : IConfigManager
         }
         catch (Exception e)
         {
-            Result.Fail(new ExceptionalError(e)).LogError();
-            _log.Here().Error("Failed to JSON parse the contents from {ConfigFileName}", _pathProvider.ConfigFileName);
-            _log.Here().Error("Contents: {Contents}", readResult.Value);
+            _log.Here().Error(e, "Failed to parse {ConfigFileName}; resetting settings", _pathProvider.ConfigFileName);
             return ResetConfig();
         }
     }
@@ -138,14 +135,14 @@ public class ConfigManager : IConfigManager
         _userSettings.Reset();
         var saveResult = SaveConfig();
         if (saveResult.IsFailed)
-            saveResult.WithError(new Error("Failed to save a new config after resetting")).LogError();
+            saveResult.WithError(new Error("Failed to save a new config after resetting")).LogIfFailed();
 
         return saveResult;
     }
 
     public virtual Result SaveConfig()
     {
-        _log.Here().Debug("Saving user config settings now");
+        _log.Here().Verbose("Saving user config settings now");
 
         var jsonSettings = UserSettingsSerializer.Serialize(_userSettings);
 
@@ -154,9 +151,7 @@ public class ConfigManager : IConfigManager
         if (writeResult.IsFailed)
             return writeResult;
 
-        _log.Here().Debug("UserSettings were saved successfully!");
-
-        return Result.Ok().WithSuccess("UserSettings were saved successfully!").LogInformation();
+        return Result.Ok().WithSuccess("UserSettings were saved successfully!");
     }
 
     public virtual bool ConfigFileExists() => _file.Exists(_pathProvider.ConfigFileLocation);

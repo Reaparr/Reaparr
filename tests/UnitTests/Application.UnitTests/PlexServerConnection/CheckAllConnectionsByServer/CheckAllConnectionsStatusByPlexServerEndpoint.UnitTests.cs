@@ -101,8 +101,7 @@ public class CheckAllConnectionsStatusByPlexServerEndpointUnitTests
                         PlexServerConnectionId = 42,
                     },
                 }
-            )
-            .WithError("all connections failed");
+            );
 
         Mock.SetupCommand(It.IsAny<CheckAllConnectionsStatusByPlexServerCommand>)
             .ReturnsAsync(result)
@@ -112,11 +111,10 @@ public class CheckAllConnectionsStatusByPlexServerEndpointUnitTests
                 x.ConnectionCheckFinished(
                     serverId,
                     It.Is<Result<List<PlexServerStatus>>>(value =>
-                        value.IsFailed
-                        && value.Errors.Count == 1
-                        && value.ValueOrDefault != null
-                        && value.ValueOrDefault.Count == 1
-                        && !value.ValueOrDefault![0].IsSuccessful
+                        value.IsSuccess
+                        && value.Errors.Count == 0
+                        && value.Value.Count == 1
+                        && !value.Value[0].IsSuccessful
                     )
                 )
             )
@@ -126,18 +124,21 @@ public class CheckAllConnectionsStatusByPlexServerEndpointUnitTests
         var endpointResult = await TestEndpointHandleAsync(new CheckAllConnectionsStatusByPlexServerRequest(serverId));
 
         // Assert
-        endpointResult.StatusCode.ShouldBe(StatusCodes.Status500InternalServerError);
+        endpointResult.StatusCode.ShouldBe(StatusCodes.Status200OK);
         endpointResult.Endpoint.HttpContext.Response.Body.Position = 0;
         var response = (
-            await JsonSerializer.DeserializeAsync<BaseResultDTO>(
+            await JsonSerializer.DeserializeAsync<ResultDTO<List<PlexServerStatusDTO>>>(
                 endpointResult.Endpoint.HttpContext.Response.Body,
                 DefaultJsonSerializerOptions.ConfigStandard,
                 CancellationToken
             )
         ).ShouldNotBeNull();
-        response.IsSuccess.ShouldBeFalse();
-        response.Errors.Count.ShouldBe(1);
-        response.Errors.Any(error => error.Message == "all connections failed").ShouldBeTrue();
+        response.IsSuccess.ShouldBeTrue();
+        response.Errors.ShouldBeEmpty();
+        var status = response.Value.ShouldNotBeNull().ShouldHaveSingleItem();
+        status.PlexServerId.ShouldBe(serverId);
+        status.IsSuccessful.ShouldBeFalse();
+        status.StatusCode.ShouldBe(503);
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x =>

@@ -84,14 +84,14 @@ public class AddOrUpdatePlexLibrariesCommandHandler
                 )
                 {
                     _log.Here()
-                        .Debug("Adding PlexLibrary {PlexLibraryName} to the database", incomingPlexLibrary.Title);
+                        .Verbose("Adding PlexLibrary {PlexLibraryName} to the database", incomingPlexLibrary.Title);
                     await _dbContext.PlexLibraries.AddAsync(incomingPlexLibrary, cancellationToken);
                     newPlexLibraries.Add(incomingPlexLibrary);
                 }
                 else
                 {
                     _log.Here()
-                        .Debug(
+                        .Verbose(
                             "Updating PlexLibrary {PlexLibraryName} with id: {PlexLibraryId} in the database",
                             incomingPlexLibrary.Title,
                             plexLibraryDb.Id
@@ -163,7 +163,7 @@ public class AddOrUpdatePlexLibrariesCommandHandler
                 {
                     // Add entry
                     _log.Here()
-                        .Debug(
+                        .Verbose(
                             "PlexAccount: {PlexAccountDisplayName} does not have an association with PlexLibrary: {PlexLibraryName} of PlexServer: {PlexServerName} creating one with the authentication token now",
                             plexAccount.DisplayName,
                             incomingPlexLibrary.Name,
@@ -186,7 +186,7 @@ public class AddOrUpdatePlexLibrariesCommandHandler
                 else
                 {
                     _log.Here()
-                        .Debug(
+                        .Verbose(
                             "PlexAccount: {PlexAccountDisplayName} already has an association with PlexLibrary: {PlexLibraryName} of PlexServer: {PlexServerName} skipping for now",
                             plexAccount.DisplayName,
                             incomingPlexLibrary.Name,

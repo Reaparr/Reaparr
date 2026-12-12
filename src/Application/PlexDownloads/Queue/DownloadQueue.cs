@@ -74,7 +74,6 @@ public class DownloadQueue : IDownloadQueue
                             check.SessionId,
                             check.ServerId
                         );
-
                         var queueResult = await Result.Try(async Task<Result> () =>
                             (await CheckDownloadQueueServer(check.ServerId, cancellationToken)).ToResult()
                         );
@@ -157,7 +156,7 @@ public class DownloadQueue : IDownloadQueue
             return ResultExtensions.IsEmpty(nameof(plexServerIds)).LogWarning();
 
         _log.Here()
-            .Information(
+            .Verbose(
                 "Adding {PlexServerIdsCount} {NameOfPlexServer}s to the DownloadQueue to check for the next download",
                 plexServerIds.Count,
                 nameof(PlexServer)
@@ -187,13 +186,13 @@ public class DownloadQueue : IDownloadQueue
         return await CheckDownloadQueue(plexServerIds, cancellationToken);
     }
 
-    internal async Task<Result<DownloadTaskGeneric>> CheckDownloadQueueServer(
+    internal async Task<Result<DownloadTaskGeneric?>> CheckDownloadQueueServer(
         int plexServerId,
         CancellationToken cancellationToken = default
     )
     {
         if (plexServerId <= 0)
-            return ResultExtensions.IsInvalidId(nameof(plexServerId), plexServerId).LogWarning();
+            return ResultExtensions.IsInvalidId(nameof(plexServerId), plexServerId);
 
         _retryChecksAt.Remove(plexServerId);
 
@@ -205,7 +204,7 @@ public class DownloadQueue : IDownloadQueue
         if (await dbContext.IsDownloadsPausedByUser(plexServerId))
         {
             _log.Here()
-                .Information(
+                .Verbose(
                     "Skipping download queue check because PlexServer {PlexServerName} is paused by user",
                     plexServerName
                 );
@@ -215,7 +214,7 @@ public class DownloadQueue : IDownloadQueue
         if (await dbContext.IsServerDisabled(plexServerId))
         {
             _log.Here()
-                .Information(
+                .Verbose(
                     "Skipping download queue check because PlexServer {PlexServerName} is disabled",
                     plexServerName
                 );
@@ -225,23 +224,17 @@ public class DownloadQueue : IDownloadQueue
         // Check if the server is online
         if (!await dbContext.IsServerOnline(plexServerId))
         {
-            return _log.Here()
-                .WarningResult(
-                    "PlexServer with name: {PlexServerName} is not online, cannot continue checking the DownloadQueue to pick the following download",
-                    plexServerName
-                );
+            return Result.Fail("PlexServer {PlexServerName} is offline; cannot check the download queue", plexServerName);
         }
 
         var activeDownloadTaskKeys = await _downloadTaskScheduler.GetCurrentlyDownloadingKeysByServer(plexServerId);
         if (await HasActivePreDownloadTaskAsync(dbContext, plexServerId, activeDownloadTaskKeys, cancellationToken))
         {
-            return Result
-                .Fail("Cannot select the next download task because server is already downloading one")
-                .LogWarning();
+            return Result.Fail("Cannot select the next download task because server is already downloading one");
         }
 
         _log.Here()
-            .Debug(
+            .Verbose(
                 "Checking {NameOfPlexServer}: {PlexServerName} for the next download to start",
                 nameof(PlexServer),
                 plexServerName
@@ -252,42 +245,39 @@ public class DownloadQueue : IDownloadQueue
             cancellationToken
         );
         var nextDownloadTaskResult = GetNextDownloadTask(downloadTasks, out var nextRetryAt);
-        if (nextDownloadTaskResult.IsFailed)
+        if (nextDownloadTaskResult.ValueOrDefault is not { } nextTask)
         {
             if (nextRetryAt is not null)
                 _retryChecksAt[plexServerId] = nextRetryAt.Value;
 
             _log.Here()
-                .Information(
-                    "There are no available downloadTasks remaining for PlexServer with Id: {PlexServerName}",
-                    plexServerName
-                );
-            return Result.Ok();
+                .Verbose("No available download tasks for {PlexServerName}", plexServerName);
+            return Result.Ok<DownloadTaskGeneric?>(null);
         }
 
-        return await ScheduleDownloadWithCooldownAsync(nextDownloadTaskResult.Value, cancellationToken);
+        return await ScheduleDownloadWithCooldownAsync(nextTask, cancellationToken);
     }
 
-    private async ValueTask<Result<DownloadTaskGeneric>> ScheduleDownloadWithCooldownAsync(
+    private async ValueTask<Result<DownloadTaskGeneric?>> ScheduleDownloadWithCooldownAsync(
         DownloadTaskGeneric nextDownloadTask,
         CancellationToken cancellationToken
     )
     {
-        _log.Here()
-            .Information(
-                "Selected download task {NextDownloadTaskFullTitle} to start as the next task",
-                nextDownloadTask.FullTitle
-            );
-
         var schedulingResult = await _downloadTaskScheduler.StartDownloadTaskJob(
             nextDownloadTask.ToKey(),
             cancellationToken
         );
         if (schedulingResult.IsFailed)
-            return schedulingResult.ToResult<DownloadTaskGeneric>().LogIfFailed();
+            return schedulingResult.ToResult<DownloadTaskGeneric?>().LogIfFailed();
 
         _retryCooldownUntil[nextDownloadTask.Id] = _timeProvider.GetUtcNow() + _retryCooldown;
-        return Result.Ok(nextDownloadTask);
+        _log.Here().Debug(
+            "Scheduled download task {DownloadTaskId} ({NextDownloadTaskFullTitle}); retry cooldown {Cooldown}",
+            nextDownloadTask.Id,
+            nextDownloadTask.FullTitle,
+            _retryCooldown
+        );
+        return Result.Ok<DownloadTaskGeneric?>(nextDownloadTask);
     }
 
     private static async Task<bool> HasActivePreDownloadTaskAsync(
@@ -331,7 +321,7 @@ public class DownloadQueue : IDownloadQueue
     /// <param name="downloadTasks"> The list of downloadTasks to check for the next downloadable task.</param>
     /// <param name="nextRetryAt">The earliest cooldown blocking otherwise eligible work.</param>
     /// <returns> The next downloadable <see cref="DownloadTaskGeneric"/> to be executed.</returns>
-    internal Result<DownloadTaskGeneric> GetNextDownloadTask(
+    internal Result<DownloadTaskGeneric?> GetNextDownloadTask(
         ICollection<DownloadTaskGeneric> downloadTasks,
         out DateTimeOffset? nextRetryAt
     )
@@ -347,13 +337,12 @@ public class DownloadQueue : IDownloadQueue
             );
             if (task is not null)
                 return status == DownloadStatus.Downloading
-                    ? Result.Fail("There is already a downloadTask downloading").LogDebug()
-                    : Result.Ok(task);
+                    ? Result.Fail<DownloadTaskGeneric?>("There is already a downloadTask downloading")
+                    : Result.Ok<DownloadTaskGeneric?>(task);
         }
 
-        return Result.Fail("There were no downloadTasks left to download").LogDebug();
+        return Result.Ok<DownloadTaskGeneric?>(null);
     }
-
     private DownloadTaskGeneric? FindFirstLeafByStatus(
         IEnumerable<DownloadTaskGeneric> downloadTasks,
         DownloadStatus status,

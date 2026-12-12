@@ -169,7 +169,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                     OnRetry = args =>
                     {
                         _log.Here()
-                            .Warning(
+                            .Verbose(
                                 "Direct download transport cancellation for {MediaFileName}; retrying attempt {RetryAttempt} of {RetryCount} in {RetryDelay} after Downloader exhausted its retries",
                                 _filename,
                                 args.AttemptNumber + 1,
@@ -351,10 +351,19 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                 .Add503ServiceUnavailableError();
 
             await SetDownloadStatusAsync(Domain.DownloadStatus.ServerUnreachable, result);
+            _log.Here()
+                .Warning(
+                    "Direct download transport exhausted {RetryCount} retries after {AttemptCount} attempts for {MediaFileName} in {ElapsedMilliseconds} ms",
+                    MAX_TRANSIENT_DOWNLOAD_RETRIES,
+                    retryAttempt,
+                    _filename,
+                    downloaderStartStopwatch.ElapsedMilliseconds
+                );
+            return result;
         }
 
         if (!result.IsSuccess)
-            return result.IsCancelled ? result : result.LogError();
+            return result.IsCancelled ? result : result.LogIfFailed();
 
         _log.Here()
             .Debug(
@@ -614,7 +623,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
     )
     {
         var package = args.UserState as DownloadPackage;
-        _log.Here().Debug("The UserState at time of completion: {@Package}", package);
+        _log.ForContext("DownloadProgress", true).Here().Debug("The UserState at time of completion: {@Package}", package);
         if (args.Cancelled)
         {
             await SetDownloadStatusAsync(Domain.DownloadStatus.Paused);

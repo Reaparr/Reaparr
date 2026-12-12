@@ -57,7 +57,7 @@ public class AddOrUpdatePlexServersCommandHandler
         var createdServers = new List<PlexServer>();
 
         // Add or update the PlexServers in the database
-        _log.Here().Information("Adding or updating {PlexServersCount} PlexServers now", incomingPlexServers.Count);
+        _log.Here().Verbose("Adding or updating {PlexServersCount} PlexServers now", incomingPlexServers.Count);
 
         var machineIds = incomingPlexServers.Select(x => x.MachineIdentifier).ToList();
         var plexServerDbList = await _dbContext
@@ -76,7 +76,7 @@ public class AddOrUpdatePlexServersCommandHandler
             if (existingServer != null)
             {
                 // PlexServer already exists
-                _log.Here().Debug("Updating PlexServer with id: {PlexServerDbId} in the database", existingServer.Id);
+                _log.Here().Verbose("Updating PlexServer with id: {PlexServerDbId} in the database", existingServer.Id);
                 incomingPlexServer.Id = existingServer.Id;
 
                 _dbContext
@@ -123,7 +123,7 @@ public class AddOrUpdatePlexServersCommandHandler
             {
                 // Create plexServer
                 _log.Here()
-                    .Debug("Adding PlexServer with name: {PlexServerName} to the database", incomingPlexServer.Name);
+                    .Verbose("Adding PlexServer with name: {PlexServerName} to the database", incomingPlexServer.Name);
                 foreach (var plexServerConnection in incomingPlexServer.PlexServerConnections)
                     plexServerConnection.PlexServerId = incomingPlexServer.Id;
 
@@ -141,7 +141,7 @@ public class AddOrUpdatePlexServersCommandHandler
         }
 
         // ReSharper disable once TemplateIsNotCompileTimeConstantProblem
-        _log.Here().Information(rapport.ToString());
+        _log.Here().Verbose(rapport.ToString());
 
         return Result.Ok(rapport);
     }
@@ -158,7 +158,7 @@ public class AddOrUpdatePlexServersCommandHandler
             if (existingConnection is null)
             {
                 _log.Here()
-                    .Debug(
+                    .Verbose(
                         "Creating connection {PlexServerConnection} from {PlexServerName} in the database",
                         newConnection.ToString(),
                         existingServer.Name
@@ -168,7 +168,7 @@ public class AddOrUpdatePlexServersCommandHandler
             else
             {
                 _log.Here()
-                    .Debug(
+                    .Verbose(
                         "Updating connection {PlexServerConnection} from {PlexServerName} in the database",
                         newConnection.ToString(),
                         existingServer.Name
@@ -189,7 +189,7 @@ public class AddOrUpdatePlexServersCommandHandler
             )
             {
                 _log.Here()
-                    .Debug(
+                    .Verbose(
                         "Removing connection {PlexServerConnection} from {PlexServerName} in the database",
                         existingConnection.ToString(),
                         existingServer.Name
