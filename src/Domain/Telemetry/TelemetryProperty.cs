@@ -9,6 +9,7 @@ public static partial class TelemetryProperty
     public const string Action = "action";
     public const string Outcome = "outcome";
     public const string Stage = "stage";
+    public const string ExceptionStackTraces = "exception_stack_traces";
     public const string Trigger = "trigger";
     public const string Scope = "scope";
     public const string Mode = "mode";
