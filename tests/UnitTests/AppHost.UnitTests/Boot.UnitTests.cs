@@ -60,7 +60,13 @@ public class BootUnitTests : BaseUnitTest<Boot>
     public async Task ShouldCleanUpInterruptedLibrarySyncsBeforeStartingBackgroundJobs()
     {
         // Arrange
-        SetAppRuntimeInfo(x => x.IsIntegrationTestMode = true);
+        SetAppRuntimeInfo(x =>
+        {
+            x.IsIntegrationTestMode = true;
+            // The LinuxServer image ships abc with these IDs before any runtime remapping.
+            x.PUID = 911;
+            x.PGID = 1001;
+        });
         var sequence = new MockSequence();
 
         Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStarted).Returns(CancellationToken.None);

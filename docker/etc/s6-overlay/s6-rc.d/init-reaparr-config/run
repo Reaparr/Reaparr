@@ -1,0 +1,96 @@
+#!/usr/bin/with-contenv bash
+# shellcheck shell=bash
+set -eu
+umask "${UMASK:-002}"
+
+# s6-rc runs this once after base and LinuxServer's init-services barrier. This
+# includes FILE__REAPARR_CONFIG_PATH and custom initialization, not just init-adduser.
+# https://github.com/just-containers/s6-overlay/blob/v3.2.1.0/README.md#L325-L362
+
+# The stock read-only image uses 911:1001. Check the account, not the environment:
+# custom init can change abc after init-adduser, and --user bypasses remapping.
+if (( EUID == 0 )); then
+    service_uid=$(id -u abc)
+    if [[ ${1:-} == check || $service_uid == 0 ]]; then
+        printf 'Reaparr will not run as UID 0. Check the abc account mapping.\n' >&2
+        exit 1
+    fi
+fi
+
+config=${REAPARR_CONFIG_PATH:-}
+config=${config#"${config%%[![:space:]]*}"}
+config=${config%"${config##*[![:space:]]}"}
+config=${config:-/Config}
+if [[ $config != /* ]]; then
+    # Relative paths must resolve in the longrun's directory, not the oneshot runner's.
+    cd /run/service/reaparr
+fi
+
+# /Config is exclusively Reaparr state. Repair the whole tree once per container
+# startup, including old backups and files created by earlier UIDs. Do not recurse
+# into paths supplied by operators or change ownership in unprivileged modes.
+# LinuxServer's -R enables recursion; -h keeps older lsiown versions from following
+# symlinks when chown runs. A remote share may reject ownership changes but still
+# allow the service to write, so the checks after dropping privileges are decisive.
+# https://github.com/linuxserver/docker-mods/blob/7a2394b403f451a402f82c5c0c60f4d9172e0485/lsiown.v1
+if (( EUID == 0 )); then
+    if [[ ${config%/} == /Config && ! -L /Config && -z ${LSIO_READ_ONLY_FS:-} && -z ${LSIO_NON_ROOT_USER:-} ]]; then
+        lsiown -R -h abc:abc /Config
+    fi
+
+    # Re-enter with the environment already loaded and the same identity as the longrun.
+    exec s6-setuidgid abc bash "$0" check
+fi
+
+# ConfigManager migrates a PlexRipper file only if its Reaparr counterpart is absent.
+files=(ReaparrSettings.json ReaparrDB.db ReaparrDB.db-shm ReaparrDB.db-wal)
+for name in "${files[@]}"; do
+    legacy=PlexRipper${name#Reaparr}
+    if [[ ! -e $config/$name && -e $config/$legacy ]]; then
+        files+=("$legacy")
+    fi
+done
+
+# Serilog reopens the highest numeric roll for today, not prior rolls or unrelated log*.txt files.
+# https://github.com/serilog/serilog/blob/4591c03ab076027498ce064ed89b549e9979f0a6/src/Serilog.Sinks.File/Sinks/File/PathRoller.cs
+log_base="${config%/}/Logs/log$(date +%Y%m%d)"
+active_log="$log_base.txt"
+highest=-1
+for log in "${log_base}_"*.txt; do
+    sequence=${log#"${log_base}_"}
+    sequence=${sequence%.txt}
+    if [[ -f $log && $sequence =~ ^[0-9]{3,10}$ ]] && (( 10#$sequence > highest && 10#$sequence <= 2147483647 )); then
+        highest=$((10#$sequence))
+        printf -v active_log '%s_%03d.txt' "$log_base" "$highest"
+    fi
+done
+
+fail() {
+    printf 'Reaparr requires read/write access to "%s" as UID %s GID %s. Check ownership, permissions and mount mode.\n' "$1" "$EUID" "$(id -g)" >&2
+    stat -L -c 'Owner UID:GID %u:%g, mode %a' -- "$1" >&2 || true
+    exit 1
+}
+
+check_directory() {
+    local path=$1 probe
+    [[ -d $path && -r $path && -w $path && -x $path ]] || fail "$path"
+    probe=$(mktemp -- "$path/.reaparr-write.XXXXXXXX") || fail "$path"
+    unlink -- "$probe" || fail "$path"
+}
+
+check_file() {
+    local path=$1
+    [[ -f $path && -r $path && -w $path ]] || fail "$path"
+    # Open without truncating: a writable mode alone does not guarantee a writable mount.
+    : <> "$path" || fail "$path"
+}
+
+if [[ ! -d $config ]]; then mkdir -p -- "$config" || fail "$config"; fi
+check_directory "$config"
+for directory in "$config/Logs" "$config/Database BackUp"; do
+    if [[ -e $directory || -L $directory ]]; then check_directory "$directory"; fi
+done
+for name in "${files[@]}"; do
+    if [[ -e $config/$name || -L $config/$name ]]; then check_file "$config/$name"; fi
+done
+if [[ -e $active_log || -L $active_log ]]; then check_file "$active_log"; fi

@@ -1,17 +1,31 @@
 #!/usr/bin/with-contenv bash
 # shellcheck shell=bash
 
+# Match LinuxServer's abc defaults. PUID/PGID (e.g. Unraid's 99:100) apply only
+# when root can modify the account database. /Config is checked separately after init-services.
+# https://github.com/linuxserver/docker-baseimage-alpine/blob/3.24/root/etc/s6-overlay/s6-rc.d/init-adduser/run
 PUID=${PUID:-911}
 PGID=${PGID:-911}
 
-if [[ -z ${LSIO_READ_ONLY_FS} ]] && [[ -z ${LSIO_NON_ROOT_USER} ]]; then
-    USERHOME=$(grep abc /etc/passwd | cut -d ":" -f6)
+if (( EUID == 0 )) && [[ -z ${LSIO_READ_ONLY_FS} && -z ${LSIO_NON_ROOT_USER} ]]; then
+    # Do not transfer files to a fallback identity if remapping failed.
+    set -eo pipefail
+    if [[ $PUID =~ ^0+$ ]]; then
+        printf 'Reaparr will not run as UID 0. Set PUID to a non-root account.\n' >&2
+        exit 1
+    fi
+    USERHOME=$(grep '^abc:' /etc/passwd | cut -d ':' -f6)
     usermod -d "/root" abc
 
     groupmod -o -g "${PGID}" abc
     usermod -o -u "${PUID}" abc
 
     usermod -d "${USERHOME}" abc
+    service_uid=$(id -u abc)
+    if [[ $service_uid == 0 ]]; then
+        printf 'Reaparr will not run as UID 0. Check the abc account mapping.\n' >&2
+        exit 1
+    fi
 fi
 
 if { [[ -z ${LSIO_READ_ONLY_FS} ]] && [[ -z ${LSIO_NON_ROOT_USER} ]]; } || [[ ! ${LSIO_FIRST_PARTY} = "true" ]]; then
@@ -20,8 +34,6 @@ else
     cat /run/branding
 fi
 
-if [[ -z ${LSIO_READ_ONLY_FS} ]] && [[ -z ${LSIO_NON_ROOT_USER} ]]; then
+if (( EUID == 0 )) && [[ -z ${LSIO_READ_ONLY_FS} && -z ${LSIO_NON_ROOT_USER} ]]; then
     lsiown abc:abc /app
-    lsiown abc:abc /Config
 fi
-

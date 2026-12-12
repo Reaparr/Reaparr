@@ -75,14 +75,6 @@ public class Boot : IHostedService
     /// <inheritdoc />
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        if (_appRuntimeInfo is { PUID: 911, PGID: 1001 })
-        {
-            _log.Here()
-                .Error("Reaparr has invalid PUID and PGID values and thus has defaulted to root, this is not allowed");
-            TerminateApplication();
-            return;
-        }
-
         var defaultUser = await _commandExecutor.Send(new CreateDefaultAppUserCommand(), cancellationToken);
         defaultUser.LogIfFailed();
         if (defaultUser.IsFailed)
