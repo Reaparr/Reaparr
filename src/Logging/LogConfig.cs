@@ -84,31 +84,35 @@ public class LogConfig : SlimLogConfig
 
         if (_appBuildInfo.HasValidTelemetry)
         {
-            config.WriteTo.OpenTelemetry(
-                options =>
-                {
-                    options.Endpoint = null;
-                    options.LogsEndpoint = $"{_appBuildInfo.TelemetryHost.TrimEnd('/')}/i/v1/logs";
-                    options.TracesEndpoint = null;
-                    options.Protocol = OtlpProtocol.HttpProtobuf;
-                    options.Headers["Authorization"] = $"Bearer {_appBuildInfo.TelemetryProjectToken}";
-                    options.IncludedData =
-                        IncludedData.MessageTemplateTextAttribute
-                        | IncludedData.TraceIdField
-                        | IncludedData.SpanIdField;
-                    options.ResourceAttributes = new Dictionary<string, object>
-                    {
-                        ["service.name"] = "reaparr",
-                        ["service.version"] = _appBuildInfo.InformationalVersion,
-                        ["release_channel"] = _appBuildInfo.IsDevRelease ? "dev" : "stable",
-                        ["operating_system"] = _appBuildInfo.CurrentOS.ToString(),
-                        ["runtime_platform"] = _appBuildInfo.RuntimeMode,
-                        ["runtime_environment"] = _appRuntimeInfo.DotnetEnvironment,
-                        ["runtime_identifier"] = _appBuildInfo.RuntimeIdentifier,
-                        ["application_id"] = _appRuntimeInfo.AppRunId,
-                    };
-                },
-                ignoreEnvironment: true
+            config.WriteTo.Logger(telemetry =>
+                telemetry
+                    .Enrich.With(PostHogLogEnricher.Instance)
+                    .WriteTo.OpenTelemetry(
+                        options =>
+                        {
+                            options.Endpoint = null;
+                            options.LogsEndpoint = $"{_appBuildInfo.TelemetryHost.TrimEnd('/')}/i/v1/logs";
+                            options.TracesEndpoint = null;
+                            options.Protocol = OtlpProtocol.HttpProtobuf;
+                            options.Headers["Authorization"] = $"Bearer {_appBuildInfo.TelemetryProjectToken}";
+                            options.IncludedData =
+                                IncludedData.MessageTemplateTextAttribute
+                                | IncludedData.TraceIdField
+                                | IncludedData.SpanIdField;
+                            options.ResourceAttributes = new Dictionary<string, object>
+                            {
+                                ["service.name"] = "reaparr",
+                                ["service.version"] = _appBuildInfo.InformationalVersion,
+                                ["release_channel"] = _appBuildInfo.IsDevRelease ? "dev" : "stable",
+                                ["operating_system"] = _appBuildInfo.CurrentOS.ToString(),
+                                ["runtime_platform"] = _appBuildInfo.RuntimeMode,
+                                ["runtime_environment"] = _appRuntimeInfo.DotnetEnvironment,
+                                ["runtime_identifier"] = _appBuildInfo.RuntimeIdentifier,
+                                ["application_id"] = _appRuntimeInfo.AppRunId,
+                            };
+                        },
+                        ignoreEnvironment: true
+                    )
             );
         }
 
@@ -131,4 +135,23 @@ public class LogConfig : SlimLogConfig
 
     public override Logger GetLogger(LogEventLevel minimumLogLevel = LogEventLevel.Debug) =>
         GetExtendedConfiguration(minimumLogLevel).CreateLogger();
+
+    private sealed class PostHogLogEnricher : ILogEventEnricher
+    {
+        public static readonly PostHogLogEnricher Instance = new();
+
+        private PostHogLogEnricher() { }
+
+        public void Enrich(LogEvent logEvent, ILogEventPropertyFactory propertyFactory)
+        {
+            logEvent.RemovePropertyIfPresent(FilePath);
+            logEvent.RemovePropertyIfPresent("AppRunId");
+            logEvent.RemovePropertyIfPresent("ConnectionId");
+            if (
+                logEvent.Properties.TryGetValue("sessionId", out var session)
+                && session is ScalarValue { Value: null or "" }
+            )
+                logEvent.RemovePropertyIfPresent("sessionId");
+        }
+    }
 }
