@@ -1,5 +1,6 @@
 #!/usr/bin/with-contenv bash
 # shellcheck shell=bash
+set -eo pipefail
 
 # Match LinuxServer's abc defaults. PUID/PGID (e.g. Unraid's 99:100) apply only
 # when root can modify the account database. /Config is checked separately after init-services.
@@ -7,13 +8,13 @@
 PUID=${PUID:-911}
 PGID=${PGID:-911}
 
+if [[ $PUID =~ ^0+$ ]]; then
+    printf 'Reaparr will not run as UID 0. Set PUID to a non-root account.\n' >&2
+    exit 1
+fi
+
 if (( EUID == 0 )) && [[ -z ${LSIO_READ_ONLY_FS} && -z ${LSIO_NON_ROOT_USER} ]]; then
     # Do not transfer files to a fallback identity if remapping failed.
-    set -eo pipefail
-    if [[ $PUID =~ ^0+$ ]]; then
-        printf 'Reaparr will not run as UID 0. Set PUID to a non-root account.\n' >&2
-        exit 1
-    fi
     USERHOME=$(grep '^abc:' /etc/passwd | cut -d ':' -f6)
     usermod -d "/root" abc
 

@@ -253,13 +253,79 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
     }
 
     [Test]
-    public async Task ShouldFailBackup_WhenBackupDirectoryCannotBeCreated()
+    public async Task ShouldPreserveOriginalDatabaseAndReportPermissions_WhenBackupDirectoryAccessIsDenied()
     {
         // Arrange
         var database = Mock.Mock<IReaparrDbContextDatabase>();
         var file = Mock.Mock<IFile>();
         var directory = Mock.Mock<IDirectory>();
         var failure = new UnauthorizedAccessException("Backup directory is not writable");
+        var paths = Mock.Container.Resolve<IPathProvider>();
+        file.Setup(x => x.Exists(paths.DatabasePath)).Returns(true).Verifiable(Times.Exactly(2));
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+        {
+#pragma warning disable CA1416 // Guarded by OS check above; Moq expression trees cannot contain inline platform guards.
+            file.Setup(x => x.GetUnixFileMode(paths.DatabasePath))
+                .Returns(
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead
+                )
+                .Verifiable(Times.Once());
+            file.Setup(x => x.GetUnixFileMode(paths.DatabaseBackupDirectory))
+                .Returns(
+                    UnixFileMode.UserRead
+                        | UnixFileMode.UserExecute
+                        | UnixFileMode.GroupRead
+                        | UnixFileMode.GroupExecute
+                        | UnixFileMode.OtherRead
+                        | UnixFileMode.OtherExecute
+                )
+                .Verifiable(Times.Once());
+#pragma warning restore CA1416
+        }
+
+        database.Setup(x => x.CanConnect()).Returns(false).Verifiable(Times.Once());
+        database.Setup(x => x.CloseConnection()).Verifiable(Times.Once());
+        directory
+            .Setup(x =>
+                x.CreateDirectory(It.Is<string>(path => Path.GetDirectoryName(path) == paths.DatabaseBackupDirectory))
+            )
+            .Throws(failure)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.SetupAsync();
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(2);
+        result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeSameAs(failure);
+        result.Errors.ShouldContain(error =>
+            error.Message.Contains(paths.DatabasePath)
+            && error.Message.Contains(paths.DatabaseBackupDirectory)
+            && error.Message.Contains(System.Environment.UserName)
+            && (
+                !(OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+                || (error.Message.Contains("mode 644") && error.Message.Contains("mode 555"))
+            )
+        );
+        file.Verify();
+        directory.Verify();
+        database.Verify();
+        file.Verify(x => x.Copy(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+        database.Verify(x => x.EnsureDeleted(), Times.Never);
+        database.Verify(x => x.Migrate(), Times.Never);
+        Mock.Mock<IGeneralSettings>().VerifySet(x => x.FirstTimeSetup = true, Times.Never);
+    }
+
+    [Test]
+    public async Task ShouldPreserveOriginalDatabaseAndReportPermissions_WhenBackupDirectoryIsOnReadOnlyFileSystem()
+    {
+        // Arrange
+        var database = Mock.Mock<IReaparrDbContextDatabase>();
+        var file = Mock.Mock<IFile>();
+        var directory = Mock.Mock<IDirectory>();
+        var readOnlyHResult = OperatingSystem.IsWindows() ? unchecked((int)0x80070013) : 30;
+        var failure = new IOException("Read-only file system", readOnlyHResult);
         var paths = Mock.Container.Resolve<IPathProvider>();
         file.Setup(x => x.Exists(paths.DatabasePath)).Returns(true).Verifiable(Times.Exactly(2));
         database.Setup(x => x.CanConnect()).Returns(false).Verifiable(Times.Once());
@@ -279,8 +345,45 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
         result.Errors.Count.ShouldBe(2);
         result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeSameAs(failure);
         result.Errors.ShouldContain(error =>
-            error.Message.Contains(paths.DatabasePath) && error.Message.Contains(paths.DatabaseBackupDirectory)
+            error.Message.Contains(paths.DatabasePath)
+            && error.Message.Contains(paths.DatabaseBackupDirectory)
+            && error.Message.Contains(System.Environment.UserName)
         );
+        file.Verify();
+        directory.Verify();
+        database.Verify();
+        file.Verify(x => x.Copy(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+        database.Verify(x => x.EnsureDeleted(), Times.Never);
+        database.Verify(x => x.Migrate(), Times.Never);
+        Mock.Mock<IGeneralSettings>().VerifySet(x => x.FirstTimeSetup = true, Times.Never);
+    }
+
+    [Test]
+    public async Task ShouldPreserveOriginalDatabaseWithoutPermissionsGuidance_WhenBackupDirectoryCreationFailsWithUnexpectedException()
+    {
+        // Arrange
+        var database = Mock.Mock<IReaparrDbContextDatabase>();
+        var file = Mock.Mock<IFile>();
+        var directory = Mock.Mock<IDirectory>();
+        var failure = new IOException("Disk full");
+        var paths = Mock.Container.Resolve<IPathProvider>();
+        file.Setup(x => x.Exists(paths.DatabasePath)).Returns(true).Verifiable(Times.Exactly(2));
+        database.Setup(x => x.CanConnect()).Returns(false).Verifiable(Times.Once());
+        database.Setup(x => x.CloseConnection()).Verifiable(Times.Once());
+        directory
+            .Setup(x =>
+                x.CreateDirectory(It.Is<string>(path => Path.GetDirectoryName(path) == paths.DatabaseBackupDirectory))
+            )
+            .Throws(failure)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.SetupAsync();
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeSameAs(failure);
         file.Verify();
         directory.Verify();
         database.Verify();
@@ -312,7 +415,9 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
         result.IsFailed.ShouldBeTrue();
         result.Errors.Count.ShouldBe(2);
         result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeSameAs(failure);
-        result.Errors.ShouldContain(error => error.Message.Contains(paths.DatabaseBackupDirectory));
+        result.Errors.ShouldContain(error =>
+            error.Message.Contains(paths.DatabaseBackupDirectory) && error.Message.Contains(System.Environment.UserName)
+        );
         database.Verify();
         file.Verify(x => x.Exists(paths.DatabasePath), Times.Exactly(2));
         database.Verify(x => x.EnsureDeleted(), Times.Never);

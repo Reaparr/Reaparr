@@ -60,13 +60,7 @@ public class BootUnitTests : BaseUnitTest<Boot>
     public async Task ShouldCleanUpInterruptedLibrarySyncsBeforeStartingBackgroundJobs()
     {
         // Arrange
-        SetAppRuntimeInfo(x =>
-        {
-            x.IsIntegrationTestMode = true;
-            // The LinuxServer image ships abc with these IDs before any runtime remapping.
-            x.PUID = 911;
-            x.PGID = 1001;
-        });
+        SetAppRuntimeInfo(x => x.IsIntegrationTestMode = true);
         var sequence = new MockSequence();
 
         Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStarted).Returns(CancellationToken.None);
@@ -120,6 +114,59 @@ public class BootUnitTests : BaseUnitTest<Boot>
         Mock.Mock<IBackgroundJobsSetup>().Verify();
         Mock.Mock<IMoveDownloadFileQueue>()
             .Verify(x => x.CheckMoveDownloadFileJobQueue(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Test]
+    public async Task ShouldCompleteStartupWithoutStoppingApplication_WhenRunningAsDefaultLinuxServerAccount911And1001()
+    {
+        // Arrange
+        SetAppRuntimeInfo(x =>
+        {
+            x.IsIntegrationTestMode = true;
+            // The LinuxServer image ships abc with these IDs before any runtime remapping.
+            x.PUID = 911;
+            x.PGID = 1001;
+        });
+
+        Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStarted).Returns(CancellationToken.None);
+        Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStopping).Returns(CancellationToken.None);
+        Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStopped).Returns(CancellationToken.None);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<CreateDefaultAppUserCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        Mock.Mock<ITelemetry>().Setup(x => x.InitializeAsync()).Returns(Task.CompletedTask).Verifiable(Times.Once());
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.SetupAsync(CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        Mock.Mock<IDownloadQueue>()
+            .Setup(x => x.Setup(CancellationToken.None))
+            .Returns(Result.Ok())
+            .Verifiable(Times.Once());
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<RecoverInterruptedDownloadsCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<CleanupLibrarySyncJobQueueCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        Mock.Mock<IBackgroundJobsSetup>()
+            .Setup(x => x.SetupAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+
+        // Act
+        await Sut.StartAsync(CancellationToken);
+
+        // Assert
+        Mock.Mock<IHostApplicationLifetime>().Verify(x => x.StopApplication(), Times.Never());
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ITelemetry>().Verify();
+        Mock.Mock<INotificationIntegration>().Verify();
+        Mock.Mock<IDownloadQueue>().Verify();
+        Mock.Mock<IBackgroundJobsSetup>().Verify();
     }
 
     [Test]
