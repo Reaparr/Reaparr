@@ -105,14 +105,19 @@ public static partial class ResultExtensions
 
         foreach (var error in result.Errors)
         {
-            if (error is ExceptionalError exceptional)
-            {
-                var exception = exceptional.Exception;
-                LogByType(logLevel, error.ToLogString(), exception, memberName, sourceFilePath, sourceLineNumber);
-                continue;
-            }
+            var exception = (error as IExceptionalError)?.Exception;
+            var level = logLevel;
+            if (
+                level == LogEventLevel.Error
+                && (
+                    exception is OperationCanceledException
+                    || error.Metadata.TryGetValue(StatusCodeName, out var status)
+                        && status is HttpCodes.Status408RequestTimeout
+                )
+            )
+                level = LogEventLevel.Warning;
 
-            LogByType(logLevel, error.ToLogString(), null, memberName, sourceFilePath, sourceLineNumber);
+            LogByType(level, error.ToLogString(), exception, memberName, sourceFilePath, sourceLineNumber);
         }
     }
 
@@ -153,7 +158,7 @@ public static partial class ResultExtensions
     #region Result Signatures
 
     /// <summary>
-    /// Log the result only when it is failed. It will log on warning level when cancelled and on error level when failed.
+    /// Logs failed results, treating cancellation and request timeout reasons as warnings.
     /// </summary>
     public static Result LogIfFailed(
         this Result result,
@@ -162,10 +167,8 @@ public static partial class ResultExtensions
         [CallerLineNumber] int sourceLineNumber = 0
     )
     {
-        if (result.IsCancelled)
-            result.LogWarning(memberName, sourceFilePath, sourceLineNumber);
-        else if (result.IsFailed)
-            result.LogError(memberName, sourceFilePath, sourceLineNumber);
+        if (result.IsFailed)
+            result.LogReasons(LogEventLevel.Error, memberName, sourceFilePath, sourceLineNumber);
 
         return result;
     }
@@ -281,7 +284,7 @@ public static partial class ResultExtensions
     #region Result<T> Signatures
 
     /// <summary>
-    /// Log the result only when it is failed. It will log on warning level when cancelled and on error level when failed.
+    /// Logs failed results, treating cancellation and request timeout reasons as warnings.
     /// </summary>
     public static Result<T> LogIfFailed<T>(
         this Result<T> result,
@@ -290,10 +293,8 @@ public static partial class ResultExtensions
         [CallerLineNumber] int sourceLineNumber = 0
     )
     {
-        if (result.IsCancelled)
-            result.LogWarning(memberName, sourceFilePath, sourceLineNumber);
-        else if (result.IsFailed)
-            result.LogError(memberName, sourceFilePath, sourceLineNumber);
+        if (result.IsFailed)
+            result.LogReasons(LogEventLevel.Error, memberName, sourceFilePath, sourceLineNumber);
 
         return result;
     }

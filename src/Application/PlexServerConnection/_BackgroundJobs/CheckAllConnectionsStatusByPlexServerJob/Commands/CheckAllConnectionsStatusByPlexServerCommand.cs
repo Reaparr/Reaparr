@@ -190,12 +190,12 @@ public class CheckAllConnectionsStatusByPlexServerHandler
         if (currentOnlineStatus || !hasCurrentProbeResult)
             return Result.Ok(statuses);
 
-        var warningResult = _log.Here()
-            .WarningResult(
+        _log.Here()
+            .Warning(
                 "All connections to plex server with name: {PlexServerName} and id: {PlexServerId} failed to connect",
                 plexServerName,
                 plexServerId
             );
-        return Result.Ok(statuses).WithReasons(warningResult.Reasons);
+        return Result.Ok(statuses);
     }
 }
