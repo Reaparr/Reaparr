@@ -108,7 +108,11 @@ public class LibrarySyncJob : IJob
                 if (isServerOffline)
                 {
                     _log.Here()
-                        .Warning("Server {ServerId} is offline, skipping sync for library {PlexLibraryId}", _serverId, _libraryId);
+                        .Warning(
+                            "Server {ServerId} is offline, skipping sync for library {PlexLibraryId}",
+                            _serverId,
+                            _libraryId
+                        );
                     return Result.Ok();
                 }
 

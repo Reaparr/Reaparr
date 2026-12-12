@@ -177,10 +177,7 @@ public class AddOrUpdatePlexAccountServersCommandHandler
         else
         {
             _log.Here()
-                .Verbose(
-                    "No Plex server access for {PlexAccountDisplayName} has been lost",
-                    plexAccount.DisplayName
-                );
+                .Verbose("No Plex server access for {PlexAccountDisplayName} has been lost", plexAccount.DisplayName);
         }
 
         var rebuildResult = await _commandExecutor.Send(new QueueMediaOverviewRebuildCommand(), cancellationToken);

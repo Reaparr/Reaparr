@@ -101,7 +101,8 @@ public class CheckAllConnectionsStatusByPlexServerEndpointUnitTests
                         PlexServerConnectionId = 42,
                     },
                 }
-            ).WithError(new PlexServerOfflineError("all connections failed"));
+            )
+            .WithError(new PlexServerOfflineError("all connections failed"));
 
         Mock.SetupCommand(It.IsAny<CheckAllConnectionsStatusByPlexServerCommand>)
             .ReturnsAsync(result)

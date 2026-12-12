@@ -405,7 +405,9 @@ public class DashPlexDownloadClient : IPlexDownloadClient
         if (finishedResult.IsFailed)
             return finishedResult.LogError();
 
-        return Result.Ok().WithSuccess(new VerifiedDownload(Path.GetFileName(_dashOutputFilePath!), outputFileLengthResult.Value));
+        return Result
+            .Ok()
+            .WithSuccess(new VerifiedDownload(Path.GetFileName(_dashOutputFilePath!), outputFileLengthResult.Value));
     }
 
     private Result<long> GetDashOutputFileLength()

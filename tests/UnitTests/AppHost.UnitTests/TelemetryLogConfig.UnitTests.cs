@@ -166,7 +166,11 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         });
         await receiver.StartAsync(CancellationToken);
 
-        var build = new MockAppBuildInfo { TelemetryHost = receiver.Urls.Single(), TelemetryProjectToken = PROJECT_TOKEN };
+        var build = new MockAppBuildInfo
+        {
+            TelemetryHost = receiver.Urls.Single(),
+            TelemetryProjectToken = PROJECT_TOKEN,
+        };
         var services = new ServiceCollection();
         services.AddLogging();
         services.ConfigureTelemetry(build, new MockAppRuntimeInfo());
@@ -176,7 +180,10 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         services.Configure<HttpClientTraceInstrumentationOptions>(options =>
             options.EnrichWithHttpRequestMessage = (activity, request) =>
             {
-                if (request.RequestUri?.AbsolutePath == "/identity" && request.Headers.TryGetValues("X-Probe", out var probes))
+                if (
+                    request.RequestUri?.AbsolutePath == "/identity"
+                    && request.Headers.TryGetValues("X-Probe", out var probes)
+                )
                 {
                     activity.SetTag("test.client", probes.Single());
                     activity.SetEndTime(activity.StartTimeUtc.AddMilliseconds(10));
@@ -202,7 +209,11 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         await SendAsync(pollingPath, "slow-poll");
         await SendAsync(pollingPath, "failed-poll", 503);
         await SendAsync(PROBE_PATH, "ordinary-api");
-        using (source.StartActivity(nameof(TelemetryActivity.ScheduledConnectionCheck), ActivityKind.Consumer).ShouldNotBeNull())
+        using (
+            source
+                .StartActivity(nameof(TelemetryActivity.ScheduledConnectionCheck), ActivityKind.Consumer)
+                .ShouldNotBeNull()
+        )
         {
             await SendAsync("/identity", "scheduled-success");
             await SendAsync("/identity", "scheduled-failure", 503);

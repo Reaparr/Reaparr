@@ -131,10 +131,12 @@ public static class PlexApiResponseExtensions
                 ResultExtensions.Create408RequestTimeoutError("Plex request timed out").ToResult<T>().LogWarning(),
             OperationCanceledException oce when oce.CancellationToken.IsCancellationRequested => ResultExtensions
                 .TaskIsCancelled(nameof(ToResponse))
-                .ToResult<T>().LogWarning(),
+                .ToResult<T>()
+                .LogWarning(),
             OperationCanceledException => ResultExtensions
                 .Create408RequestTimeoutError("Plex request timed out")
-                .ToResult<T>().LogWarning(),
+                .ToResult<T>()
+                .LogWarning(),
             HttpRequestException
             {
                 InnerException: SocketException { SocketErrorCode: SocketError.ConnectionRefused },
@@ -155,9 +157,12 @@ public static class PlexApiResponseExtensions
             // A timed-out request has no authoritative response and is not an unexpected exception.
             Polly.Timeout.TimeoutRejectedException or TaskCanceledException { InnerException: TimeoutException } =>
                 ResultExtensions.Create408RequestTimeoutError("Plex request timed out").LogWarning(),
-            OperationCanceledException oce when oce.CancellationToken.IsCancellationRequested =>
-                ResultExtensions.TaskIsCancelled(nameof(ToResponse)).LogWarning(),
-            OperationCanceledException => ResultExtensions.Create408RequestTimeoutError("Plex request timed out").LogWarning(),
+            OperationCanceledException oce when oce.CancellationToken.IsCancellationRequested => ResultExtensions
+                .TaskIsCancelled(nameof(ToResponse))
+                .LogWarning(),
+            OperationCanceledException => ResultExtensions
+                .Create408RequestTimeoutError("Plex request timed out")
+                .LogWarning(),
             HttpRequestException
             {
                 InnerException: SocketException { SocketErrorCode: SocketError.ConnectionRefused },

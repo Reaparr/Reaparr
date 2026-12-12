@@ -78,7 +78,8 @@ public class ConfigManager : IConfigManager
             var createResult = Result.Try(() => _directory.CreateDirectory(_pathProvider.ConfigDirectory));
             if (createResult.IsFailed)
             {
-                _log.Here().Fatal("Failed to create config directory at {ConfigDirectory}", _pathProvider.ConfigDirectory);
+                _log.Here()
+                    .Fatal("Failed to create config directory at {ConfigDirectory}", _pathProvider.ConfigDirectory);
                 return createResult.LogFatal();
             }
 

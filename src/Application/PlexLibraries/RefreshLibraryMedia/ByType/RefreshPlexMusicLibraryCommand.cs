@@ -156,17 +156,19 @@ public class RefreshPlexMusicLibraryCommandHandler
             return ResultExtensions.EntityNotFound(nameof(PlexLibrary), plexLibraryId);
 
         var report = syncResult.Value;
-        _log.ForContext("EventName", "LibrarySynchronized").Here().Information(
-            "Synchronized {MediaType} library {PlexLibraryId} in {DurationMs} ms: received {Received}, created {Created}, updated {Updated}, deleted {Deleted}, unchanged {Unchanged}",
-            PlexMediaType.MusicArtist,
-            plexLibraryId,
-            Stopwatch.GetElapsedTime(started).TotalMilliseconds,
-            plexLibrary.Music.Count + plexLibrary.Albums.Count + plexLibrary.Tracks.Count,
-            report.CreatedArtists + report.CreatedAlbums + report.CreatedTracks,
-            report.UpdatedArtists + report.UpdatedAlbums + report.UpdatedTracks,
-            report.DeletedArtists + report.DeletedAlbums + report.DeletedTracks,
-            report.UnchangedArtists + report.UnchangedAlbums + report.UnchangedTracks
-        );
+        _log.ForContext("EventName", "LibrarySynchronized")
+            .Here()
+            .Information(
+                "Synchronized {MediaType} library {PlexLibraryId} in {DurationMs} ms: received {Received}, created {Created}, updated {Updated}, deleted {Deleted}, unchanged {Unchanged}",
+                PlexMediaType.MusicArtist,
+                plexLibraryId,
+                Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+                plexLibrary.Music.Count + plexLibrary.Albums.Count + plexLibrary.Tracks.Count,
+                report.CreatedArtists + report.CreatedAlbums + report.CreatedTracks,
+                report.UpdatedArtists + report.UpdatedAlbums + report.UpdatedTracks,
+                report.DeletedArtists + report.DeletedAlbums + report.DeletedTracks,
+                report.UnchangedArtists + report.UnchangedAlbums + report.UnchangedTracks
+            );
         return Result.Ok(plexLibraryDb);
     }
 

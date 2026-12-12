@@ -42,10 +42,12 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
         var plexRequest = request.GetBufferJsonResponse();
 
         var attemptTimeout = request.GetPlexAttemptTimeout();
-        var pipeline = RetryTimeProvider == TimeProvider.System
-            ? _retryPipelines.GetOrAdd((retryCount, attemptTimeout), static key =>
-                CreateRetryPipeline(key.RetryCount, key.Timeout, TimeProvider.System))
-            : CreateRetryPipeline(retryCount, attemptTimeout, RetryTimeProvider);
+        var pipeline =
+            RetryTimeProvider == TimeProvider.System
+                ? _retryPipelines.GetOrAdd((retryCount, attemptTimeout), static key =>
+                    CreateRetryPipeline(key.RetryCount, key.Timeout, TimeProvider.System)
+                )
+                : CreateRetryPipeline(retryCount, attemptTimeout, RetryTimeProvider);
         var context = ResilienceContextPool.Shared.Get(cancellationToken);
         context.Properties.Set(_progressCallbackKey, progressCallback);
         context.Properties.Set(_requestUriKey, requestUri);
@@ -131,7 +133,9 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
                     or HttpStatusCode.GatewayTimeout;
 
     private static ResiliencePipeline<HttpResponseMessage> CreateRetryPipeline(
-        int retryCount, TimeSpan? attemptTimeout, TimeProvider timeProvider
+        int retryCount,
+        TimeSpan? attemptTimeout,
+        TimeProvider timeProvider
     )
     {
         var builder = new ResiliencePipelineBuilder<HttpResponseMessage> { TimeProvider = timeProvider };

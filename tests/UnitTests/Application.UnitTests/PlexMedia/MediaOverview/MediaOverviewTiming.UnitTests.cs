@@ -13,7 +13,8 @@ public class MediaOverviewTimingUnitTests : BaseUnitTest
     [Arguments(999, 300, LogEventLevel.Debug)]
     [Arguments(1000, 300, LogEventLevel.Warning)]
     public void ShouldEscalateSlowQueriesOrPhases(int totalMs, int phaseMs, LogEventLevel expected) =>
-        MediaOverviewTiming.QueryLevel(TimeSpan.FromMilliseconds(totalMs), TimeSpan.FromMilliseconds(phaseMs))
+        MediaOverviewTiming
+            .QueryLevel(TimeSpan.FromMilliseconds(totalMs), TimeSpan.FromMilliseconds(phaseMs))
             .ShouldBe(expected);
 
     [Test]
@@ -35,7 +36,12 @@ public class MediaOverviewTimingUnitTests : BaseUnitTest
             PlexLibraryId = 1,
             FilterOwnedMedia = false,
             FilterOfflineMedia = false,
-            Parameters = new FlexQueryParameters { Page = 2, PageSize = 10, Sort = "year:desc" },
+            Parameters = new FlexQueryParameters
+            {
+                Page = 2,
+                PageSize = 10,
+                Sort = "year:desc",
+            },
         };
 
         using (var timing = new MediaOverviewTiming(logger, filter))
@@ -62,20 +68,30 @@ public class MediaOverviewTimingUnitTests : BaseUnitTest
         });
         var movieIds = await IDbContext.PlexMovies.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken);
         movieIds.Count.ShouldBe(3);
-        await using var logger = new LoggerConfiguration().MinimumLevel.Verbose().WriteTo.TestCorrelator().CreateLogger();
+        await using var logger = new LoggerConfiguration()
+            .MinimumLevel.Verbose()
+            .WriteTo.TestCorrelator()
+            .CreateLogger();
         var handler = Mock.Create<RebuildMediaOverviewCommandHandler>(
             new NamedParameter("coordinator", new MediaOverviewRebuildCoordinator()),
             new NamedParameter("log", logger)
         );
         using var capture = TestCorrelator.CreateContext();
 
-        var result = await handler.ExecuteAsync(new RebuildMediaOverviewCommand([PlexMediaType.Movie]), CancellationToken);
+        var result = await handler.ExecuteAsync(
+            new RebuildMediaOverviewCommand([PlexMediaType.Movie]),
+            CancellationToken
+        );
 
         result.IsSuccess.ShouldBeTrue();
-        var snapshotIds = await IDbContext.MediaOverviewMovieSnapshots.OrderBy(x => x.PlexMovieId)
-            .Select(x => x.PlexMovieId).ToListAsync(CancellationToken);
+        var snapshotIds = await IDbContext
+            .MediaOverviewMovieSnapshots.OrderBy(x => x.PlexMovieId)
+            .Select(x => x.PlexMovieId)
+            .ToListAsync(CancellationToken);
         snapshotIds.ShouldBe(movieIds);
-        var summary = TestCorrelator.GetLogEventsFromContextId(capture.Id).Single(e => e.Properties.ContainsKey("SlowestPhase"));
+        var summary = TestCorrelator
+            .GetLogEventsFromContextId(capture.Id)
+            .Single(e => e.Properties.ContainsKey("SlowestPhase"));
         summary.GetIntProperty("RowCount").ShouldBe(movieIds.Count);
         summary.GetStringProperty("SlowestMediaType").ShouldBe(nameof(PlexMediaType.Movie));
         summary.GetStringProperty("SlowestPhase").ShouldBeOneOf("Load", "Rank", "Replace");

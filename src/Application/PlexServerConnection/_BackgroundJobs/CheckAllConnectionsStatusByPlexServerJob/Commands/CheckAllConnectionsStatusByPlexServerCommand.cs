@@ -61,17 +61,17 @@ public class CheckAllConnectionsStatusByPlexServerHandler
         var plexServerName = await _dbContext.GetPlexServerNameById(plexServerId);
         if (!plexServer.IsEnabled)
         {
-            return ResultExtensions.ServerIsDisabled(
-                plexServerName,
-                plexServerId,
-                nameof(CheckAllConnectionsStatusByPlexServerCommand)
-            ).LogIfFailed();
+            return ResultExtensions
+                .ServerIsDisabled(plexServerName, plexServerId, nameof(CheckAllConnectionsStatusByPlexServerCommand))
+                .LogIfFailed();
         }
 
         var connections = plexServer.PlexServerConnections.ToList();
         if (!connections.Any())
         {
-            return Result.Fail("No connections found for the plex server {PlexServerName}", plexServerName).LogIfFailed();
+            return Result
+                .Fail("No connections found for the plex server {PlexServerName}", plexServerName)
+                .LogIfFailed();
         }
 
         var previousResult = await _dbContext.IsServerOnline(plexServerId);
@@ -204,7 +204,7 @@ public class CheckAllConnectionsStatusByPlexServerHandler
         if (currentOnlineStatus)
             return Result.Ok(statuses);
 
-        var message = _log.Here().WarningMsg(
+        var message = _log.RenderMessage(
             "All connections to plex server with name: {PlexServerName} and id: {PlexServerId} failed to connect",
             plexServerName,
             plexServerId

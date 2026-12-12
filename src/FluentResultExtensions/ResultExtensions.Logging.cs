@@ -110,7 +110,8 @@ public static partial class ResultExtensions
             if (
                 level == LogEventLevel.Error
                 && (
-                    exception is OperationCanceledException
+                    error is PlexServerOfflineError
+                    || exception is OperationCanceledException
                     || error.Metadata.TryGetValue(StatusCodeName, out var status)
                         && status is HttpCodes.Status408RequestTimeout
                 )

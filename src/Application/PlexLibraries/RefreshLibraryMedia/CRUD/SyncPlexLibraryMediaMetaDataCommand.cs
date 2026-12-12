@@ -61,14 +61,15 @@ public class SyncPlexLibraryMediaMetaDataCommandHandler : ICommandHandler<SyncPl
         var countries = command.LibraryMetadata.PlexCountries;
 
         var libraryName = await _dbContext.GetPlexLibraryNameById(libraryId);
-        _log.Here().Verbose(
-            "[SyncMetaData] Got library name '{LibraryName}'. Actors={ActorCount}, VideoGenres={VideoGenreCount}, AudioGenres={AudioGenreCount}, Countries={CountryCount}",
-            libraryName,
-            roles.Count,
-            genresVideo.Count,
-            genresAudio.Count,
-            countries.Count
-        );
+        _log.Here()
+            .Verbose(
+                "[SyncMetaData] Got library name '{LibraryName}'. Actors={ActorCount}, VideoGenres={VideoGenreCount}, AudioGenres={AudioGenreCount}, Countries={CountryCount}",
+                libraryName,
+                roles.Count,
+                genresVideo.Count,
+                genresAudio.Count,
+                countries.Count
+            );
 
         _log.Here().Verbose("[SyncMetaData] Starting SyncGenresVideo");
         var syncGenresVideoResult = await SyncGenresVideo(genresVideo, libraryId, libraryName, ct);
@@ -284,7 +285,8 @@ public class SyncPlexLibraryMediaMetaDataCommandHandler : ICommandHandler<SyncPl
     {
         var stopWatch = Stopwatch.StartNew();
 
-        _log.Here().Verbose("Started syncing {Count} countries for library {LibraryName}", sourceDict.Count, libraryName);
+        _log.Here()
+            .Verbose("Started syncing {Count} countries for library {LibraryName}", sourceDict.Count, libraryName);
 
         var currentIds = await _dbContext
             .PlexLibraryCountries.Where(x => x.PlexLibraryId == libraryId)
@@ -327,7 +329,8 @@ public class SyncPlexLibraryMediaMetaDataCommandHandler : ICommandHandler<SyncPl
             },
             ct
         );
-        _log.Here().Verbose("[SyncMetaData] BulkInsertAsync countries done. IsFailed={IsFailed}", insertResult.IsFailed);
+        _log.Here()
+            .Verbose("[SyncMetaData] BulkInsertAsync countries done. IsFailed={IsFailed}", insertResult.IsFailed);
 
         stopWatch.Stop();
 

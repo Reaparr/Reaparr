@@ -109,17 +109,19 @@ public class RefreshPlexMovieLibraryCommandHandler
         if (plexLibraryDb is null)
             return ResultExtensions.EntityNotFound(nameof(PlexLibrary), plexLibraryId);
 
-        _log.ForContext("EventName", "LibrarySynchronized").Here().Information(
-            "Synchronized {MediaType} library {PlexLibraryId} in {DurationMs} ms: received {Received}, created {Created}, updated {Updated}, deleted {Deleted}, unchanged {Unchanged}",
-            PlexMediaType.Movie,
-            plexLibraryId,
-            Stopwatch.GetElapsedTime(started).TotalMilliseconds,
-            movieCount,
-            report.CreatedMovies,
-            report.UpdatedMovies,
-            report.DeletedMovies,
-            report.UnchangedMovies
-        );
+        _log.ForContext("EventName", "LibrarySynchronized")
+            .Here()
+            .Information(
+                "Synchronized {MediaType} library {PlexLibraryId} in {DurationMs} ms: received {Received}, created {Created}, updated {Updated}, deleted {Deleted}, unchanged {Unchanged}",
+                PlexMediaType.Movie,
+                plexLibraryId,
+                Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+                movieCount,
+                report.CreatedMovies,
+                report.UpdatedMovies,
+                report.DeletedMovies,
+                report.UnchangedMovies
+            );
         return Result.Ok(plexLibraryDb);
     }
 }

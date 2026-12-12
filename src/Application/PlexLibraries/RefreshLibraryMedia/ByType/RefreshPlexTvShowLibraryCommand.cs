@@ -84,8 +84,7 @@ public class RefreshPlexTvShowLibraryCommandHandler
         var rawSeasonData = rawSeasonDataResult.Value;
         var rawEpisodesData = rawEpisodesDataResult.Value;
 
-        _log.Here()
-            .Verbose("Merging all data received from PlexApi for library {PlexLibraryName}", plexLibrary.Name);
+        _log.Here().Verbose("Merging all data received from PlexApi for library {PlexLibraryName}", plexLibrary.Name);
         BuildTvShowTree(plexLibrary, plexLibrary.TvShows, rawSeasonData, rawEpisodesData);
 
         // Write all the tv-show, season and episode to the database
@@ -174,17 +173,19 @@ public class RefreshPlexTvShowLibraryCommandHandler
             return ResultExtensions.EntityNotFound(nameof(PlexLibrary), plexLibraryId);
 
         var report = syncResult.Value;
-        _log.ForContext("EventName", "LibrarySynchronized").Here().Information(
-            "Synchronized {MediaType} library {PlexLibraryId} in {DurationMs} ms: received {Received}, created {Created}, updated {Updated}, deleted {Deleted}, unchanged {Unchanged}",
-            PlexMediaType.TvShow,
-            plexLibraryId,
-            Stopwatch.GetElapsedTime(started).TotalMilliseconds,
-            totalTvShows + totalSeasons + totalEpisodes,
-            report.CreatedTvShows + report.CreatedSeasons + report.CreatedEpisodes,
-            report.UpdatedTvShows + report.UpdatedSeasons + report.UpdatedEpisodes,
-            report.DeletedTvShows + report.DeletedSeasons + report.DeletedEpisodes,
-            report.UnchangedTvShows + report.UnchangedSeasons + report.UnchangedEpisodes
-        );
+        _log.ForContext("EventName", "LibrarySynchronized")
+            .Here()
+            .Information(
+                "Synchronized {MediaType} library {PlexLibraryId} in {DurationMs} ms: received {Received}, created {Created}, updated {Updated}, deleted {Deleted}, unchanged {Unchanged}",
+                PlexMediaType.TvShow,
+                plexLibraryId,
+                Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+                totalTvShows + totalSeasons + totalEpisodes,
+                report.CreatedTvShows + report.CreatedSeasons + report.CreatedEpisodes,
+                report.UpdatedTvShows + report.UpdatedSeasons + report.UpdatedEpisodes,
+                report.DeletedTvShows + report.DeletedSeasons + report.DeletedEpisodes,
+                report.UnchangedTvShows + report.UnchangedSeasons + report.UnchangedEpisodes
+            );
         return Result.Ok(plexLibraryDb);
     }
 

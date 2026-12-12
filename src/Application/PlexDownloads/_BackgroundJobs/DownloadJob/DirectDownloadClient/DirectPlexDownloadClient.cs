@@ -625,19 +625,22 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         var package = args.UserState as DownloadPackage;
         if (args is { Cancelled: false, Error: not null })
         {
-            _log.Here().Warning(
-                "Direct download failed for {DownloadTaskId} ({FailureType}): {ReceivedBytes} of {TotalBytes} bytes, {ChunkCount} chunks, range support {SupportsRanges}",
-                key.Id,
-                args.Error.GetType().Name,
-                package?.ReceivedBytesSize,
-                package?.TotalFileSize,
-                package?.Chunks?.Length,
-                package?.IsSupportDownloadInRange
-            );
+            _log.Here()
+                .Warning(
+                    "Direct download failed for {DownloadTaskId} ({FailureType}): {ReceivedBytes} of {TotalBytes} bytes, {ChunkCount} chunks, range support {SupportsRanges}",
+                    key.Id,
+                    args.Error.GetType().Name,
+                    package?.ReceivedBytesSize,
+                    package?.TotalFileSize,
+                    package?.Chunks?.Length,
+                    package?.IsSupportDownloadInRange
+                );
         }
         else
         {
-            _log.ForContext("DownloadProgress", true).Here().Debug("The UserState at time of completion: {@Package}", package);
+            _log.ForContext("DownloadProgress", true)
+                .Here()
+                .Debug("The UserState at time of completion: {@Package}", package);
         }
         if (args.Cancelled)
         {

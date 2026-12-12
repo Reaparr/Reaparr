@@ -224,7 +224,10 @@ public class DownloadQueue : IDownloadQueue
         // Check if the server is online
         if (!await dbContext.IsServerOnline(plexServerId))
         {
-            return Result.Fail("PlexServer {PlexServerName} is offline; cannot check the download queue", plexServerName);
+            return Result.Fail(
+                "PlexServer {PlexServerName} is offline; cannot check the download queue",
+                plexServerName
+            );
         }
 
         var activeDownloadTaskKeys = await _downloadTaskScheduler.GetCurrentlyDownloadingKeysByServer(plexServerId);
@@ -253,8 +256,7 @@ public class DownloadQueue : IDownloadQueue
             if (nextRetryAt is not null)
                 _retryChecksAt[plexServerId] = nextRetryAt.Value;
 
-            _log.Here()
-                .Verbose("No available download tasks for {PlexServerName}", plexServerName);
+            _log.Here().Verbose("No available download tasks for {PlexServerName}", plexServerName);
             return Result.Ok<DownloadTaskGeneric?>(null);
         }
 
@@ -274,12 +276,13 @@ public class DownloadQueue : IDownloadQueue
             return schedulingResult.ToResult<DownloadTaskGeneric?>().LogIfFailed();
 
         _retryCooldownUntil[nextDownloadTask.Id] = _timeProvider.GetUtcNow() + _retryCooldown;
-        _log.Here().Debug(
-            "Scheduled download task {DownloadTaskId} ({NextDownloadTaskFullTitle}); retry cooldown {Cooldown}",
-            nextDownloadTask.Id,
-            nextDownloadTask.FullTitle,
-            _retryCooldown
-        );
+        _log.Here()
+            .Debug(
+                "Scheduled download task {DownloadTaskId} ({NextDownloadTaskFullTitle}); retry cooldown {Cooldown}",
+                nextDownloadTask.Id,
+                nextDownloadTask.FullTitle,
+                _retryCooldown
+            );
         return Result.Ok<DownloadTaskGeneric?>(nextDownloadTask);
     }
 
@@ -346,6 +349,7 @@ public class DownloadQueue : IDownloadQueue
 
         return Result.Ok<DownloadTaskGeneric?>(null);
     }
+
     private DownloadTaskGeneric? FindFirstLeafByStatus(
         IEnumerable<DownloadTaskGeneric> downloadTasks,
         DownloadStatus status,

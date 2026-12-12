@@ -189,7 +189,9 @@ public class LogConfigUnitTests : BaseUnitTest
         lines.Count(line => line.Contains("Local transfer update", StringComparison.Ordinal)).ShouldBe(1);
         var file = Directory.GetFiles(directory.FullName, "log*.txt").ShouldHaveSingleItem();
         (await File.ReadAllTextAsync(file, CancellationToken)).ShouldContain("Local transfer update 42");
-        using var local = JsonDocument.Parse(lines.Single(line => line.Contains("request-test", StringComparison.Ordinal)));
+        using var local = JsonDocument.Parse(
+            lines.Single(line => line.Contains("request-test", StringComparison.Ordinal))
+        );
         local.RootElement.GetProperty("AppRunId").GetString().ShouldBe(runtime.AppRunId);
         local.RootElement.GetProperty("ConnectionId").GetString().ShouldBe("connection-test");
         local.RootElement.GetProperty("EndpointPath").GetString().ShouldEndWith("/api/probe");

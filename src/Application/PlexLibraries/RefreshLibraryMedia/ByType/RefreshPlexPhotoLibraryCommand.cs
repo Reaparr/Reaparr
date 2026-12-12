@@ -111,17 +111,19 @@ public class RefreshPlexPhotoLibraryCommandHandler
             return ResultExtensions.EntityNotFound(nameof(PlexLibrary), library.Id);
 
         var report = syncResult.Value;
-        _log.ForContext("EventName", "LibrarySynchronized").Here().Information(
-            "Synchronized {MediaType} library {PlexLibraryId} in {DurationMs} ms: received {Received}, created {Created}, updated {Updated}, deleted {Deleted}, unchanged {Unchanged}",
-            PlexMediaType.PhotoAlbum,
-            library.Id,
-            Stopwatch.GetElapsedTime(started).TotalMilliseconds,
-            library.PhotoAlbums.Count + library.PhotoMediaData.Count,
-            report.CreatedPhotoAlbums + report.CreatedPhotos,
-            report.UpdatedPhotoAlbums + report.UpdatedPhotos,
-            report.DeletedPhotoAlbums + report.DeletedPhotos,
-            report.UnchangedPhotoAlbums + report.UnchangedPhotos
-        );
+        _log.ForContext("EventName", "LibrarySynchronized")
+            .Here()
+            .Information(
+                "Synchronized {MediaType} library {PlexLibraryId} in {DurationMs} ms: received {Received}, created {Created}, updated {Updated}, deleted {Deleted}, unchanged {Unchanged}",
+                PlexMediaType.PhotoAlbum,
+                library.Id,
+                Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+                library.PhotoAlbums.Count + library.PhotoMediaData.Count,
+                report.CreatedPhotoAlbums + report.CreatedPhotos,
+                report.UpdatedPhotoAlbums + report.UpdatedPhotos,
+                report.DeletedPhotoAlbums + report.DeletedPhotos,
+                report.UnchangedPhotoAlbums + report.UnchangedPhotos
+            );
         return Result.Ok(plexLibraryDb);
     }
 }

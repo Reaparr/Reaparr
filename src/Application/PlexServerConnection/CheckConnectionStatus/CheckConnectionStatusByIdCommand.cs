@@ -45,7 +45,9 @@ public class CheckConnectionStatusByIdCommandHandler
 
         if (plexServerConnection is null)
         {
-            return ResultExtensions.EntityNotFound(nameof(PlexServerConnection), command.PlexServerConnectionId).LogIfFailed();
+            return ResultExtensions
+                .EntityNotFound(nameof(PlexServerConnection), command.PlexServerConnectionId)
+                .LogIfFailed();
         }
 
         // Progress callbacks are synchronous, so append sends to a per-invocation chain.

@@ -283,20 +283,18 @@ public class RefreshPlexAccountAccessCommandHandler
             cancellationToken
         );
         if (transactionResult.IsCancelledOrFailed)
-            return transactionResult.LogIfFailed().ToResult<(
-                RefreshPlexServerAccessRapport Server,
-                PlexLibraryAccessRefreshResponse Library
-            )>();
+            return transactionResult
+                .LogIfFailed()
+                .ToResult<(RefreshPlexServerAccessRapport Server, PlexLibraryAccessRefreshResponse Library)>();
 
         var cancelResult = await CancelSyncJobsWithoutEnabledAccess(
             libraryAccess.AffectedLibraryIds,
             cancellationToken
         );
         if (cancelResult.IsCancelledOrFailed)
-            return cancelResult.LogIfFailed().ToResult<(
-                RefreshPlexServerAccessRapport Server,
-                PlexLibraryAccessRefreshResponse Library
-            )>();
+            return cancelResult
+                .LogIfFailed()
+                .ToResult<(RefreshPlexServerAccessRapport Server, PlexLibraryAccessRefreshResponse Library)>();
 
         return Result.Ok((Server: serverAccessRapport, Library: libraryAccess.Response));
     }
