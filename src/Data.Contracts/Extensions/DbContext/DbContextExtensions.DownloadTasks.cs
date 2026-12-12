@@ -1,6 +1,5 @@
 namespace Reaparr.Data.Contracts;
 
-// TODO Look for performance improvements in these extensions and or to clean it up. There are a lot of queries that could be optimized and reduced in number, especially when retrieving download tasks by server or getting download task keys.
 public static partial class DbContextExtensions
 {
     public static Task<bool> HasUnfinishedDownloadsAsync(
@@ -91,32 +90,7 @@ public static partial class DbContextExtensions
         if (guid == Guid.Empty)
             return null;
 
-        var queries = new List<IQueryable<DownloadTaskKey>>
-        {
-            dbContext.DownloadTaskTvShow.ProjectToKey(),
-            dbContext.DownloadTaskTvShowSeason.ProjectToKey(),
-            dbContext.DownloadTaskTvShowEpisode.ProjectToKey(),
-            dbContext.DownloadTaskTvShowEpisodeFile.ProjectToKey(),
-            dbContext.DownloadTaskMovie.ProjectToKey(),
-            dbContext.DownloadTaskMovieFile.ProjectToKey(),
-            dbContext.DownloadTaskPhotoFolders.ProjectToKey(),
-            dbContext.DownloadTaskPhotoImageFiles.ProjectToKey(),
-            dbContext.DownloadTaskMusicArtists.ProjectToKey(),
-            dbContext.DownloadTaskMusicAlbums.ProjectToKey(),
-            dbContext.DownloadTaskMusicTracks.ProjectToKey(),
-            dbContext.DownloadTaskMusicTrackFiles.ProjectToKey(),
-            dbContext.DownloadTaskOtherVideos.ProjectToKey(),
-            dbContext.DownloadTaskOtherVideoFiles.ProjectToKey(),
-        };
-
-        foreach (var query in queries)
-        {
-            var downloadTaskKey = await query.FirstOrDefaultAsync(x => x.Id == guid, cancellationToken);
-            if (downloadTaskKey is not null)
-                return downloadTaskKey;
-        }
-
-        return null;
+        return await QueryDownloadTaskKeys(dbContext)!.FirstOrDefaultAsync(x => x.Id == guid, cancellationToken);
     }
 
     public static async Task<List<DownloadTaskKey>> GetDownloadTaskKeysAsync(
@@ -128,37 +102,13 @@ public static partial class DbContextExtensions
         if (guids.Count == 0)
             return [];
 
-        var filtered = guids.Where(g => g != Guid.Empty).ToList();
-        if (filtered.Count == 0)
+        var filtered = guids.Where(g => g != Guid.Empty).Distinct().ToArray();
+        if (filtered.Length == 0)
             return [];
 
-        // Filter BEFORE projecting so EF Core can translate the UNION across different entity
-        // types. Applying .Where() after .ProjectToKey() (which uses Select) would place the
-        // predicate after a client projection and cause a translation exception.
-        var queries = new[]
-        {
-            dbContext.DownloadTaskTvShow.Where(x => filtered.Contains(x.Id)).ProjectToKey(),
-            dbContext.DownloadTaskTvShowSeason.Where(x => filtered.Contains(x.Id)).ProjectToKey(),
-            dbContext.DownloadTaskTvShowEpisode.Where(x => filtered.Contains(x.Id)).ProjectToKey(),
-            dbContext.DownloadTaskTvShowEpisodeFile.Where(x => filtered.Contains(x.Id)).ProjectToKey(),
-            dbContext.DownloadTaskMovie.Where(x => filtered.Contains(x.Id)).ProjectToKey(),
-            dbContext.DownloadTaskMovieFile.Where(x => filtered.Contains(x.Id)).ProjectToKey(),
-            dbContext.DownloadTaskPhotoFolders.Where(x => filtered.Contains(x.Id)).ProjectToKey(),
-            dbContext.DownloadTaskPhotoImageFiles.Where(x => filtered.Contains(x.Id)).ProjectToKey(),
-            dbContext.DownloadTaskMusicArtists.Where(x => filtered.Contains(x.Id)).ProjectToKey(),
-            dbContext.DownloadTaskMusicAlbums.Where(x => filtered.Contains(x.Id)).ProjectToKey(),
-            dbContext.DownloadTaskMusicTracks.Where(x => filtered.Contains(x.Id)).ProjectToKey(),
-            dbContext.DownloadTaskMusicTrackFiles.Where(x => filtered.Contains(x.Id)).ProjectToKey(),
-            dbContext.DownloadTaskOtherVideos.Where(x => filtered.Contains(x.Id)).ProjectToKey(),
-            dbContext.DownloadTaskOtherVideoFiles.Where(x => filtered.Contains(x.Id)).ProjectToKey(),
-        };
-
-        var keys = new List<DownloadTaskKey>();
-
-        foreach (var query in queries)
-            keys.AddRange(await query.ToListAsync(cancellationToken));
-
-        return keys;
+        return await QueryDownloadTaskKeys(dbContext)!
+            .Where(x => filtered.Contains(x.Id))
+            .ToListAsync(cancellationToken);
     }
 
     public static async Task<List<DownloadTaskKey>> GetDownloadTaskKeysByStatusAsync(
@@ -171,157 +121,72 @@ public static partial class DbContextExtensions
         if (keys.Count == 0 || statuses.Count == 0)
             return [];
 
-        var byType = keys.ToLookup(x => x.Type);
-        var queries = new List<IQueryable<DownloadTaskKey>>();
+        var query = QueryDownloadTaskKeys(dbContext, keys.ToLookup(x => x.Type, x => x.Id), statuses);
+        return query is null ? [] : await query.ToListAsync(cancellationToken);
+    }
 
-        if (byType[DownloadTaskType.Movie].Any())
-            queries.Add(
-                dbContext
-                    .DownloadTaskMovie.Where(x =>
-                        byType[DownloadTaskType.Movie].Select(y => y.Id).Contains(x.Id)
-                        && statuses.Contains(x.DownloadStatus)
-                    )
-                    .Select(x => x.ToKey())
-            );
+    private static IQueryable<DownloadTaskKey>? QueryDownloadTaskKeys(
+        IReaparrDbContext dbContext,
+        ILookup<DownloadTaskType, Guid>? byType = null,
+        IReadOnlyCollection<DownloadStatus>? statuses = null
+    )
+    {
+        IQueryable<DownloadTaskKey>? query = null;
 
-        if (byType[DownloadTaskType.MovieData].Any())
-            queries.Add(
-                dbContext
-                    .DownloadTaskMovieFile.Where(x =>
-                        byType[DownloadTaskType.MovieData].Select(y => y.Id).Contains(x.Id)
-                        && statuses.Contains(x.DownloadStatus)
-                    )
-                    .Select(x => x.ToKey())
-            );
+        // Clear-completed returns movies before TV, unlike lookups by ID.
+        if (byType is not null)
+            AddMovies();
 
-        if (byType[DownloadTaskType.TvShow].Any())
-            queries.Add(
-                dbContext
-                    .DownloadTaskTvShow.Where(x =>
-                        byType[DownloadTaskType.TvShow].Select(y => y.Id).Contains(x.Id)
-                        && statuses.Contains(x.DownloadStatus)
-                    )
-                    .Select(x => x.ToKey())
-            );
+        Add(dbContext.DownloadTaskTvShow, DownloadTaskType.TvShow);
+        Add(dbContext.DownloadTaskTvShowSeason, DownloadTaskType.Season);
+        Add(dbContext.DownloadTaskTvShowEpisode, DownloadTaskType.Episode);
+        Add(dbContext.DownloadTaskTvShowEpisodeFile, DownloadTaskType.EpisodeData);
 
-        if (byType[DownloadTaskType.Season].Any())
-            queries.Add(
-                dbContext
-                    .DownloadTaskTvShowSeason.Where(x =>
-                        byType[DownloadTaskType.Season].Select(y => y.Id).Contains(x.Id)
-                        && statuses.Contains(x.DownloadStatus)
-                    )
-                    .Select(x => x.ToKey())
-            );
+        if (byType is null)
+            AddMovies();
 
-        if (byType[DownloadTaskType.Episode].Any())
-            queries.Add(
-                dbContext
-                    .DownloadTaskTvShowEpisode.Where(x =>
-                        byType[DownloadTaskType.Episode].Select(y => y.Id).Contains(x.Id)
-                        && statuses.Contains(x.DownloadStatus)
-                    )
-                    .Select(x => x.ToKey())
-            );
+        Add(dbContext.DownloadTaskPhotoFolders, DownloadTaskType.PhotoFolder);
+        Add(dbContext.DownloadTaskPhotoImageFiles, DownloadTaskType.PhotoImage);
+        Add(dbContext.DownloadTaskMusicArtists, DownloadTaskType.MusicArtist);
+        Add(dbContext.DownloadTaskMusicAlbums, DownloadTaskType.MusicAlbum);
+        Add(dbContext.DownloadTaskMusicTracks, DownloadTaskType.MusicTrack);
+        Add(dbContext.DownloadTaskMusicTrackFiles, DownloadTaskType.MusicTrackData);
+        Add(dbContext.DownloadTaskOtherVideos, DownloadTaskType.OtherVideo);
+        Add(dbContext.DownloadTaskOtherVideoFiles, DownloadTaskType.OtherVideoData);
+        return query;
 
-        if (byType[DownloadTaskType.EpisodeData].Any())
-            queries.Add(
-                dbContext
-                    .DownloadTaskTvShowEpisodeFile.Where(x =>
-                        byType[DownloadTaskType.EpisodeData].Select(y => y.Id).Contains(x.Id)
-                        && statuses.Contains(x.DownloadStatus)
-                    )
-                    .Select(x => x.ToKey())
-            );
+        void AddMovies()
+        {
+            Add(dbContext.DownloadTaskMovie, DownloadTaskType.Movie);
+            Add(dbContext.DownloadTaskMovieFile, DownloadTaskType.MovieData);
+        }
 
-        if (byType[DownloadTaskType.PhotoFolder].Any())
-            queries.Add(
-                dbContext
-                    .DownloadTaskPhotoFolders.Where(x =>
-                        byType[DownloadTaskType.PhotoFolder].Select(y => y.Id).Contains(x.Id)
-                        && statuses.Contains(x.DownloadStatus)
-                    )
-                    .Select(x => x.ToKey())
-            );
+        void Add<T>(IQueryable<T> tasks, DownloadTaskType type)
+            where T : DownloadTaskBase
+        {
+            if (byType is not null)
+            {
+                if (!byType.Contains(type))
+                    return;
 
-        if (byType[DownloadTaskType.PhotoImage].Any())
-            queries.Add(
-                dbContext
-                    .DownloadTaskPhotoImageFiles.Where(x =>
-                        byType[DownloadTaskType.PhotoImage].Select(y => y.Id).Contains(x.Id)
-                        && statuses.Contains(x.DownloadStatus)
-                    )
-                    .Select(x => x.ToKey())
-            );
+                var ids = byType[type].ToArray();
+                // Keep SQLite's primary-key seeks for one or two IDs. Bind larger sets once per table.
+                tasks =
+                    ids.Length <= 2
+                        ? tasks.Where(x => ids.Contains(x.Id) && statuses!.Contains(x.DownloadStatus))
+                        : tasks.Where(x => EF.Parameter(ids).Contains(x.Id) && statuses!.Contains(x.DownloadStatus));
+            }
 
-        if (byType[DownloadTaskType.MusicArtist].Any())
-            queries.Add(
-                dbContext
-                    .DownloadTaskMusicArtists.Where(x =>
-                        byType[DownloadTaskType.MusicArtist].Select(y => y.Id).Contains(x.Id)
-                        && statuses.Contains(x.DownloadStatus)
-                    )
-                    .Select(x => x.ToKey())
-            );
-
-        if (byType[DownloadTaskType.MusicAlbum].Any())
-            queries.Add(
-                dbContext
-                    .DownloadTaskMusicAlbums.Where(x =>
-                        byType[DownloadTaskType.MusicAlbum].Select(y => y.Id).Contains(x.Id)
-                        && statuses.Contains(x.DownloadStatus)
-                    )
-                    .Select(x => x.ToKey())
-            );
-
-        if (byType[DownloadTaskType.MusicTrack].Any())
-            queries.Add(
-                dbContext
-                    .DownloadTaskMusicTracks.Where(x =>
-                        byType[DownloadTaskType.MusicTrack].Select(y => y.Id).Contains(x.Id)
-                        && statuses.Contains(x.DownloadStatus)
-                    )
-                    .Select(x => x.ToKey())
-            );
-
-        if (byType[DownloadTaskType.MusicTrackData].Any())
-            queries.Add(
-                dbContext
-                    .DownloadTaskMusicTrackFiles.Where(x =>
-                        byType[DownloadTaskType.MusicTrackData].Select(y => y.Id).Contains(x.Id)
-                        && statuses.Contains(x.DownloadStatus)
-                    )
-                    .Select(x => x.ToKey())
-            );
-
-        if (byType[DownloadTaskType.OtherVideo].Any())
-            queries.Add(
-                dbContext
-                    .DownloadTaskOtherVideos.Where(x =>
-                        byType[DownloadTaskType.OtherVideo].Select(y => y.Id).Contains(x.Id)
-                        && statuses.Contains(x.DownloadStatus)
-                    )
-                    .Select(x => x.ToKey())
-            );
-
-        if (byType[DownloadTaskType.OtherVideoData].Any())
-            queries.Add(
-                dbContext
-                    .DownloadTaskOtherVideoFiles.Where(x =>
-                        byType[DownloadTaskType.OtherVideoData].Select(y => y.Id).Contains(x.Id)
-                        && statuses.Contains(x.DownloadStatus)
-                    )
-                    .Select(x => x.ToKey())
-            );
-
-        if (queries.Count == 0)
-            return [];
-
-        var resultKeys = new List<DownloadTaskKey>();
-        foreach (var query in queries)
-            resultKeys.AddRange(await query.ToListAsync(cancellationToken));
-
-        return [.. resultKeys.Distinct()];
+            // The entity's computed DownloadTaskType cannot be translated inside a SQL UNION ALL.
+            var keys = tasks.Select(x => new DownloadTaskKey
+            {
+                Id = x.Id,
+                PlexServerId = x.PlexServerId,
+                PlexLibraryId = x.PlexLibraryId,
+                Type = type,
+            });
+            query = query is null ? keys : query.Concat(keys);
+        }
     }
 
     public static async Task<HashSet<string>> GetActiveDownloadDirectoriesAsync(
@@ -398,6 +263,28 @@ public static partial class DbContextExtensions
         }
     }
 
+    // Reuse one GUID parameter across all indexed probes without rebuilding the key projection for each lookup.
+    private static readonly string _downloadTaskTypeSql = string.Join(
+        " UNION ALL ",
+        SelectTaskType(nameof(IReaparrDbContext.DownloadTaskTvShow), DownloadTaskType.TvShow),
+        SelectTaskType(nameof(IReaparrDbContext.DownloadTaskMovie), DownloadTaskType.Movie),
+        SelectTaskType(nameof(IReaparrDbContext.DownloadTaskTvShowSeason), DownloadTaskType.Season),
+        SelectTaskType(nameof(IReaparrDbContext.DownloadTaskTvShowEpisode), DownloadTaskType.Episode),
+        SelectTaskType(nameof(IReaparrDbContext.DownloadTaskTvShowEpisodeFile), DownloadTaskType.EpisodeData),
+        SelectTaskType(nameof(IReaparrDbContext.DownloadTaskMovieFile), DownloadTaskType.MovieData),
+        SelectTaskType(nameof(IReaparrDbContext.DownloadTaskPhotoFolders), DownloadTaskType.PhotoFolder),
+        SelectTaskType(nameof(IReaparrDbContext.DownloadTaskPhotoImageFiles), DownloadTaskType.PhotoImage),
+        SelectTaskType(nameof(IReaparrDbContext.DownloadTaskMusicArtists), DownloadTaskType.MusicArtist),
+        SelectTaskType(nameof(IReaparrDbContext.DownloadTaskMusicAlbums), DownloadTaskType.MusicAlbum),
+        SelectTaskType(nameof(IReaparrDbContext.DownloadTaskMusicTracks), DownloadTaskType.MusicTrack),
+        SelectTaskType(nameof(IReaparrDbContext.DownloadTaskMusicTrackFiles), DownloadTaskType.MusicTrackData),
+        SelectTaskType(nameof(IReaparrDbContext.DownloadTaskOtherVideos), DownloadTaskType.OtherVideo),
+        SelectTaskType(nameof(IReaparrDbContext.DownloadTaskOtherVideoFiles), DownloadTaskType.OtherVideoData)
+    );
+
+    private static string SelectTaskType(string table, DownloadTaskType type) =>
+        $$"""SELECT {{(int)type}} AS "Value" FROM "{{table}}" WHERE "{{nameof(DownloadTaskBase.Id)}}" = {0}""";
+
     public static async Task<DownloadTaskType> GetDownloadTaskTypeAsync(
         this IReaparrDbContext dbContext,
         Guid guid,
@@ -407,49 +294,8 @@ public static partial class DbContextExtensions
         if (guid == Guid.Empty)
             return DownloadTaskType.None;
 
-        if (await dbContext.DownloadTaskTvShow.AnyAsync(x => x.Id == guid, cancellationToken))
-            return DownloadTaskType.TvShow;
-
-        if (await dbContext.DownloadTaskMovie.AnyAsync(x => x.Id == guid, cancellationToken))
-            return DownloadTaskType.Movie;
-
-        if (await dbContext.DownloadTaskTvShowSeason.AnyAsync(x => x.Id == guid, cancellationToken))
-            return DownloadTaskType.Season;
-
-        if (await dbContext.DownloadTaskTvShowEpisode.AnyAsync(x => x.Id == guid, cancellationToken))
-            return DownloadTaskType.Episode;
-
-        if (await dbContext.DownloadTaskTvShowEpisodeFile.AnyAsync(x => x.Id == guid, cancellationToken))
-            return DownloadTaskType.EpisodeData;
-
-        if (await dbContext.DownloadTaskMovieFile.AnyAsync(x => x.Id == guid, cancellationToken))
-            return DownloadTaskType.MovieData;
-
-        if (await dbContext.DownloadTaskPhotoFolders.AnyAsync(x => x.Id == guid, cancellationToken))
-            return DownloadTaskType.PhotoFolder;
-
-        if (await dbContext.DownloadTaskPhotoImageFiles.AnyAsync(x => x.Id == guid, cancellationToken))
-            return DownloadTaskType.PhotoImage;
-
-        if (await dbContext.DownloadTaskMusicArtists.AnyAsync(x => x.Id == guid, cancellationToken))
-            return DownloadTaskType.MusicArtist;
-
-        if (await dbContext.DownloadTaskMusicAlbums.AnyAsync(x => x.Id == guid, cancellationToken))
-            return DownloadTaskType.MusicAlbum;
-
-        if (await dbContext.DownloadTaskMusicTracks.AnyAsync(x => x.Id == guid, cancellationToken))
-            return DownloadTaskType.MusicTrack;
-
-        if (await dbContext.DownloadTaskMusicTrackFiles.AnyAsync(x => x.Id == guid, cancellationToken))
-            return DownloadTaskType.MusicTrackData;
-
-        if (await dbContext.DownloadTaskOtherVideos.AnyAsync(x => x.Id == guid, cancellationToken))
-            return DownloadTaskType.OtherVideo;
-
-        if (await dbContext.DownloadTaskOtherVideoFiles.AnyAsync(x => x.Id == guid, cancellationToken))
-            return DownloadTaskType.OtherVideoData;
-
-        return DownloadTaskType.None;
+        var sql = System.Runtime.CompilerServices.FormattableStringFactory.Create(_downloadTaskTypeSql, guid);
+        return (DownloadTaskType)await dbContext.SqlQuery<int>(sql).FirstOrDefaultAsync(cancellationToken);
     }
 
     /// <summary>
