@@ -107,6 +107,14 @@ public class ReaparrDbContextExtensionsGetDownloadProgressTasksByServerAsyncUnit
             expected.Select(x => x.DownloadTaskType).Distinct().Count().ShouldBe(14);
         expected.ShouldAllBe(x => !string.IsNullOrWhiteSpace(x.FullTitle));
         var expectedKeys = expected.Select(x => x.ToKey()).ToArray();
+        var requestedIds = expectedKeys.Select(x => x.Id).Append(Guid.Empty).Append(expectedKeys[0].Id).ToArray();
+        var resolved = await dbContext.GetDownloadTaskKeysAsync(requestedIds, CancellationToken);
+        resolved.OrderBy(x => x.Id).ShouldBe(expectedKeys);
+        var lastFile = expectedKeys.First(x => x.Type == DownloadTaskType.OtherVideoData);
+        (await dbContext.GetDownloadTaskKeyAsync(lastFile.Id, CancellationToken)).ShouldBe(lastFile);
+        foreach (var key in expectedKeys)
+            (await dbContext.GetDownloadTaskTypeAsync(key.Id, CancellationToken)).ShouldBe(key.Type);
+
         (await dbContext.GetDownloadTaskKeysByStatusAsync(expectedKeys, [DownloadStatus.Queued], CancellationToken))
             .OrderBy(x => x.Id)
             .ShouldBe(

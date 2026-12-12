@@ -636,6 +636,61 @@ public class DbContextExtensionsDownloadTasksUnitTests : BaseUnitTest
     }
 
     [Test]
+    [Arguments(0)]
+    [Arguments(32768)]
+    public async Task ShouldReturnMatchingMoviesBeforeTvWithoutDuplicates_WhenFilteringMixedKeys(int missingCount)
+    {
+        // Arrange
+        await SetupDatabase(81433, config =>
+        {
+            config.MovieDownloadTasksCount = 1;
+            config.TvShowDownloadTasksCount = 1;
+            config.TvShowSeasonDownloadTasksCount = 1;
+            config.TvShowEpisodeDownloadTasksCount = 1;
+        });
+        var dbContext = IDbContext;
+        var movie = (await dbContext.DownloadTaskMovie.SingleAsync(CancellationToken)).ToKey();
+        var file = (await dbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken)).ToKey();
+        var show = (await dbContext.DownloadTaskTvShow.SingleAsync(CancellationToken)).ToKey();
+        var season = (await dbContext.DownloadTaskTvShowSeason.SingleAsync(CancellationToken)).ToKey();
+        await dbContext.SetDownloadStatus(season, DownloadStatus.Completed);
+        (await dbContext.GetDownloadStatusAsync(season)).ShouldBe(DownloadStatus.Completed);
+        var requested = Enumerable
+            .Range(1, missingCount)
+            .Select(i => movie with { Id = new Guid(i, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) })
+            .Concat([season, show, file, movie, movie])
+            .ToArray();
+
+        // Act
+        var result = await dbContext.GetDownloadTaskKeysByStatusAsync(
+            requested,
+            [DownloadStatus.Queued],
+            CancellationToken
+        );
+
+        // Assert
+        result.ShouldBe([movie, file, show]);
+    }
+
+    [Test]
+    public async Task ShouldReturnNoType_WhenIdIsEmptyOrMissingFromEveryTable()
+    {
+        // Arrange
+        await SetupDatabase(81435, config => config.MovieDownloadTasksCount = 1);
+        var dbContext = IDbContext;
+        var missing = Guid.Parse("ffffffff-eeee-dddd-aaaa-999999999999");
+        (await dbContext.DownloadTaskMovie.SingleAsync(CancellationToken)).Id.ShouldNotBe(missing);
+
+        // Act
+        var emptyType = await dbContext.GetDownloadTaskTypeAsync(Guid.Empty, CancellationToken);
+        var missingType = await dbContext.GetDownloadTaskTypeAsync(missing, CancellationToken);
+
+        // Assert
+        emptyType.ShouldBe(DownloadTaskType.None);
+        missingType.ShouldBe(DownloadTaskType.None);
+    }
+
+    [Test]
     public async Task ShouldReturnDownloadTaskTypeMovie_WhenTheGuidIsOfTypeDownloadTaskMovie()
     {
         // Arrange
