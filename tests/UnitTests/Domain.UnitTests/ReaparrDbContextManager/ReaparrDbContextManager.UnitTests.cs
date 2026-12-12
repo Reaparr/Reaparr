@@ -256,17 +256,67 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
     public async Task ShouldFailBackup_WhenBackupDirectoryCannotBeCreated()
     {
         // Arrange
-        Mock.Mock<IFile>().Setup(x => x.Exists(It.IsAny<string>())).Returns(true);
-        Mock.Mock<IDirectory>()
-            .Setup(x => x.CreateDirectory(It.IsAny<string>()))
-            .Throws(new Exception("Directory creation failed"));
-        Mock.Mock<IReaparrDbContextDatabase>().Setup(x => x.CanConnect()).Returns(false);
+        var database = Mock.Mock<IReaparrDbContextDatabase>();
+        var file = Mock.Mock<IFile>();
+        var directory = Mock.Mock<IDirectory>();
+        var failure = new UnauthorizedAccessException("Backup directory is not writable");
+        var paths = Mock.Container.Resolve<IPathProvider>();
+        file.Setup(x => x.Exists(paths.DatabasePath)).Returns(true).Verifiable(Times.Exactly(2));
+        database.Setup(x => x.CanConnect()).Returns(false).Verifiable(Times.Once());
+        database.Setup(x => x.CloseConnection()).Verifiable(Times.Once());
+        directory
+            .Setup(x =>
+                x.CreateDirectory(It.Is<string>(path => Path.GetDirectoryName(path) == paths.DatabaseBackupDirectory))
+            )
+            .Throws(failure)
+            .Verifiable(Times.Once());
 
         // Act
         var result = await Sut.SetupAsync();
 
         // Assert
         result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(2);
+        result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeSameAs(failure);
+        result.Errors.ShouldContain(error =>
+            error.Message.Contains(paths.DatabasePath) && error.Message.Contains(paths.DatabaseBackupDirectory)
+        );
+        file.Verify();
+        directory.Verify();
+        database.Verify();
+        file.Verify(x => x.Copy(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+        database.Verify(x => x.EnsureDeleted(), Times.Never);
+        database.Verify(x => x.Migrate(), Times.Never);
+        Mock.Mock<IGeneralSettings>().VerifySet(x => x.FirstTimeSetup = true, Times.Never);
+    }
+
+    [Test]
+    public async Task ShouldPreserveOriginalDatabase_WhenAccessIsDeniedDuringRecoveryAfterMigrationFailure()
+    {
+        // Arrange
+        var paths = Mock.Container.Resolve<IPathProvider>();
+        var database = Mock.Mock<IReaparrDbContextDatabase>();
+        var file = Mock.Mock<IFile>();
+        var failure = new UnauthorizedAccessException(paths.DatabasePath);
+        file.SetupSequence(x => x.Exists(paths.DatabasePath)).Returns(true).Throws(failure);
+        database.Setup(x => x.CanConnect()).Returns(true).Verifiable(Times.Once());
+        database.Setup(x => x.IsInMemory()).Returns(false).Verifiable(Times.Once());
+        database.Setup(x => x.GetPendingMigrations()).Returns(["Migration1"]).Verifiable(Times.Once());
+        database.Setup(x => x.Migrate()).Returns(Result.Fail("Read-only database")).Verifiable(Times.Once());
+        database.Setup(x => x.CloseConnection()).Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.SetupAsync(CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(2);
+        result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeSameAs(failure);
+        result.Errors.ShouldContain(error => error.Message.Contains(paths.DatabaseBackupDirectory));
+        database.Verify();
+        file.Verify(x => x.Exists(paths.DatabasePath), Times.Exactly(2));
+        database.Verify(x => x.EnsureDeleted(), Times.Never);
+        Mock.Mock<IGeneralSettings>().VerifySet(x => x.FirstTimeSetup = true, Times.Never);
     }
 
     [Test]

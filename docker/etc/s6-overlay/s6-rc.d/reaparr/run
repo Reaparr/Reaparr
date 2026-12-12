@@ -1,17 +1,20 @@
 #!/usr/bin/with-contenv bash
+# shellcheck shell=bash
 
 # Why this exists:
-# - Some environments can end up with /Config created as root
-#   before Reaparr writes ReaparrSettings.json, causing UnauthorizedAccessException.
-# - We follow LinuxServer image practice by normalizing ownership at runtime using lsiown
-#   before starting the app process as abc.
+# Docker can create /Config as root. The init-reaparr-config oneshot runs
+# lsiown recursively on that dedicated volume, then checks writes as the app user.
+# Keep that work out of this longrun: s6-supervise can restart it independently.
+# The check and the app must use the same identity and umask.
+# https://github.com/just-containers/s6-overlay/blob/v3.2.1.0/README.md#dropping-privileges
+# https://skarnet.org/software/s6/s6-supervise.html
 #
-# Reference patterns used:
+# LinuxServer examples for recursive ownership during setup, before service launch:
 # - https://github.com/linuxserver/docker-sonarr/blob/master/root/etc/s6-overlay/s6-rc.d/init-sonarr-config/run
 # - https://github.com/linuxserver/docker-radarr/blob/master/root/etc/s6-overlay/s6-rc.d/init-radarr-config/run
 # - https://github.com/linuxserver/docker-plex/blob/master/root/etc/s6-overlay/s6-rc.d/init-plex-chown/run
-# - https://github.com/linuxserver/docker-baseimage-alpine/blob/master/root/etc/s6-overlay/s6-rc.d/init-adduser/run
-#   (documents init-adduser defaults where unset PUID/PGID fall back to 911/911)
+# - https://github.com/linuxserver/docker-baseimage-alpine/blob/3.24/root/etc/s6-overlay/s6-rc.d/init-adduser/run
+#   (PUID and PGID each default to 911 in normal root-started containers.)
 PORT=${PORT:-7000}
 umask "${UMASK:-002}"
 
@@ -25,4 +28,13 @@ if [[ -z ${DOTNET_URLS} ]]; then
     export DOTNET_URLS
 fi
 
-exec s6-setuidgid abc dotnet /app/Reaparr.AppHost.dll
+if (( EUID == 0 )); then
+    # A supervised restart does not rerun oneshots. Never launch with a remapped root account.
+    service_uid=$(id -u abc) || exit 1
+    if [[ $service_uid == 0 ]]; then
+        printf 'Reaparr will not run as UID 0. Check the abc account mapping.\n' >&2
+        exit 1
+    fi
+    exec s6-setuidgid abc dotnet /app/Reaparr.AppHost.dll
+fi
+exec dotnet /app/Reaparr.AppHost.dll

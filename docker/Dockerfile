@@ -97,14 +97,41 @@ RUN apk add --no-cache musl-dev pkgconfig git g++ binutils make zlib-dev zlib-st
     ./configure --static-bin && \
     make -j 3
 
-# Stage 4 - Final Image with s6-overlay
-FROM ghcr.io/linuxserver/baseimage-alpine:3.24 AS final
+# LinuxServer supplies /init and the overlay version. Keep this stage independently
+# testable so a base-image update exercises the same service graph as a release.
+FROM ghcr.io/linuxserver/baseimage-alpine:3.24 AS s6-base
+
+# Without policy 2 a failed oneshot can leave PID 1 running with Reaparr down.
+# This covers all stage-2 hooks and services. Docker may still retry the container.
+# https://github.com/just-containers/s6-overlay/blob/v3.2.1.0/README.md#customizing-s6-overlay-behaviour
+ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2
+ENV UMASK=002
+
+# The old fix-attrs.d rule read ${PUID:-911} literally, before abc was remapped.
+# init-reaparr-config now checks access after LinuxServer's init-services barrier.
+# https://github.com/just-containers/s6-overlay/blob/v3.2.1.0/layout/rootfs-overlay/package/admin/s6-overlay-@VERSION@/libexec/fix-attrs
+COPY docker/etc/ /etc/
+RUN chmod 0755 /etc/s6-overlay/s6-rc.d/init-adduser/run \
+    /etc/s6-overlay/s6-rc.d/init-reaparr-config/run \
+    /etc/s6-overlay/s6-rc.d/reaparr/run
+
+# Disable LSIO cron by removing its entry from the s6-rc user bundle.
+RUN if [ -f /etc/s6-overlay/s6-rc.d/user/contents.d/svc-cron ]; then \
+      unlink /etc/s6-overlay/s6-rc.d/user/contents.d/svc-cron; \
+    fi
+
+# /init needs root to remap abc and recursively assign the dedicated /Config volume.
+# Only initialization may use UID 0. Both the write checks and .NET run as abc or
+# the explicit non-root Docker user, who must already have access to the volume.
+ENTRYPOINT ["/init"]
+
+# Stage 4 - Final image with the tested s6-overlay configuration
+FROM s6-base AS final
 
 ARG VERSION
 ARG INFORMATIONAL_VERSION
 ARG PORT
 ARG TARGETPLATFORM
-ARG S6_OVERLAY_VERSION="3.2.1.0"
 
 ## Set environment variables
 ENV VERSION=${VERSION}
@@ -112,9 +139,9 @@ ENV INFORMATIONAL_VERSION=${INFORMATIONAL_VERSION}
 ENV PORT=${PORT}
 ENV DOTNET_ENVIRONMENT=Production
 ENV DOTNET_URLS=http://+:${PORT}
+# This grace period covers legacy services.d scripts, not the s6-rc Reaparr longrun.
 ENV S6_SERVICES_GRACETIME=15000
 ENV REAPARR_PLATFORM=docker
-ENV UMASK=002
 
 # Install Alpine dependencies (.NET runtime deps + dash-mpd-cli helpers)
 RUN apk add --no-cache bash icu-libs krb5-libs libgcc libintl libssl3 libstdc++ zlib \
@@ -170,23 +197,5 @@ COPY --from=frontend-public / /app/wwwroot
 ## Static assets are served by the non-root abc user; normalize restrictive source modes.
 RUN chmod -R u=rwX,go=rX /app/wwwroot
 
-## Copy the s6-overlay config files
-COPY docker/etc/ /etc/
-
-### This fixes the permissions on the config directory and Reaparr crashes if it can't write to it
-COPY docker/10-config /etc/fix-attrs.d/10-config
-
-## Disable LSIO cron service at image build time
-## For s6-rc, disabling is done by removing service from the 'user' bundle contents.
-RUN if [ -f /etc/s6-overlay/s6-rc.d/user/contents.d/svc-cron ]; then \
-      rm -f /etc/s6-overlay/s6-rc.d/user/contents.d/svc-cron; \
-    fi
-
 EXPOSE ${PORT}
 VOLUME /Config /Downloads /Movies /TvShows
-
-# Note: Container starts as root to allow s6-overlay initialization.
-# The s6 service script drops privileges and runs the app as 'abc' user (see s6-setuidgid abc in run script).
-
-# Set the entrypoint to use s6-overlay
-ENTRYPOINT ["/init"]

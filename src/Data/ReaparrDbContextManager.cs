@@ -93,9 +93,19 @@ public class ReaparrDbContextManager : IReaparrDbContextManager
             _log.Here().Information("Resetting Reaparr database now");
             _reaparrDbContextDatabase.CloseConnection();
 
-            var backUpResult = BackUpDatabase();
+            var backUpResult = Result.Try(BackUpDatabase);
             if (backUpResult.IsFailed)
             {
+                if (backUpResult.HasException<UnauthorizedAccessException>())
+                {
+                    return backUpResult
+                        .WithError(
+                            $"Access denied while backing up {DatabasePath} to {_pathProvider.DatabaseBackupDirectory}. "
+                                + "Check file ownership, permissions and mount mode. The original database was preserved."
+                        )
+                        .LogIfFailed();
+                }
+
                 _log.Here().Error("Failed to back-up database");
                 return backUpResult.LogError();
             }
@@ -125,7 +135,6 @@ public class ReaparrDbContextManager : IReaparrDbContextManager
         catch (Exception e)
         {
             _log.Here().Fatal("Failed to reset database!");
-            _log.Here().Fatal("TO FIX THIS: DELETE DATABASE MANUALLY FROM THE CONFIG DIRECTORY");
             return Result.Fail(new ExceptionalError(e)).LogFatal();
         }
     }

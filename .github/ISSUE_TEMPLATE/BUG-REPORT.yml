@@ -7,7 +7,10 @@ labels: [
 body:
   - type: markdown
     attributes:
-      value: "**When upgrading from an older version, make sure to first clear the `/Config` directory of any files. This will ensure that the new version will generate new files with the correct settings.**"
+      value: |
+        **Back up your configuration before upgrading. Do not clear `/Config` to troubleshoot permissions.**
+        If Docker startup fails, include the first s6 error, the runtime UID/GID and whether `/Config` is writable.
+        Redact private paths and credentials. Do not attach settings or database files.
   - type: checkboxes
     attributes:
       label: Checks
