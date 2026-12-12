@@ -4,7 +4,7 @@
 		class="q-mb-md">
 		{{ $t('components.server-dialog.tabs.server-libraries.sync-alert') }}
 	</QAlert>
-	<HelpGroup v-if="plexServer">
+	<template v-if="plexServer">
 		<HelpRow
 			v-for="library in libraries"
 			:key="library.id"
@@ -38,7 +38,7 @@
 				</QCol>
 			</QRow>
 		</HelpRow>
-	</HelpGroup>
+	</template>
 
 	<QAlert
 		v-else

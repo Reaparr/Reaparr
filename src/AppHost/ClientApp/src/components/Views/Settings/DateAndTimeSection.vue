@@ -1,6 +1,6 @@
 <template>
 	<QSection :header="$t('pages.settings.ui.date-and-time.header')">
-		<HelpGroup class="q-mt-md">
+		<div class="q-mt-md">
 			<!--	Time Zone Setting	-->
 			<HelpRow
 				:label="$t('help.settings.ui.date-and-time.time-zone.label')"
@@ -96,7 +96,7 @@
 					data-cy="relative-date"
 					@update:model-value="onDateTimeSettingChanged" />
 			</HelpRow>
-		</HelpGroup>
+		</div>
 	</QSection>
 </template>
 

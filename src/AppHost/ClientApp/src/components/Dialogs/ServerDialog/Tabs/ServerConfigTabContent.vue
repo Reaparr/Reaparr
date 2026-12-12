@@ -1,5 +1,5 @@
 <template>
-	<HelpGroup v-if="plexServer">
+	<template v-if="plexServer">
 		<!-- Enabled -->
 		<HelpRow
 			class="server-config-row"
@@ -45,7 +45,7 @@
 			:text="$t('help.server-dialog.server-config.download-speed-limit.text')">
 			<DownloadLimitInput :machine-identifier="plexServer.machineIdentifier" />
 		</HelpRow>
-	</HelpGroup>
+	</template>
 
 	<QAlert
 		v-else

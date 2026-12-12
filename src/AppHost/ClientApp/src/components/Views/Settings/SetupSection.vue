@@ -3,7 +3,6 @@
 		<template #header>
 			{{ $t('pages.settings.advanced.setup.header') }}
 		</template>
-		<HelpGroup>
 			<!--	Go To Setup Page	-->
 			<HelpRow
 				:label="$t('help.settings.advanced.setup-section.go-to-setup-page.label')"
@@ -16,6 +15,5 @@
 					to="/setup"
 					block />
 			</HelpRow>
-		</HelpGroup>
 	</QSection>
 </template>

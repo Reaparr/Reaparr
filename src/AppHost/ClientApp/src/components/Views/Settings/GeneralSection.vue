@@ -1,6 +1,6 @@
 <template>
 	<QSection :header="$t('pages.settings.ui.general-settings.header')">
-		<HelpGroup class="q-mt-md">
+		<div class="q-mt-md">
 			<!--	Toggle Animated Background	-->
 			<HelpRow
 				:label="$t('help.settings.ui.general-settings.toggle-animated-background.label')"
@@ -42,7 +42,7 @@
 					size="lg"
 					@update:model-value="onDebugSettingChanged" />
 			</HelpRow>
-		</HelpGroup>
+		</div>
 	</QSection>
 </template>
 

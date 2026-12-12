@@ -3,7 +3,6 @@
 		<template #header>
 			{{ $t('pages.settings.advanced.database.header') }}
 		</template>
-		<HelpGroup>
 			<!--	Reset Database	-->
 			<HelpRow
 				:label="$t('help.settings.advanced.reset-db.label')"
@@ -21,7 +20,6 @@
 					:name="DialogType.ResetDatabaseConfirmationDialog"
 					@confirm="resetDatabaseCommand" />
 			</HelpRow>
-		</HelpGroup>
 	</QSection>
 </template>
 
