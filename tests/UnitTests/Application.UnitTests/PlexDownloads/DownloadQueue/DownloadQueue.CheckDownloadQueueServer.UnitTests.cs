@@ -168,6 +168,40 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
     }
 
     [Test]
+    public async Task ShouldReturnSuccessWithoutScheduling_WhenNoTasksAreAvailable()
+    {
+        // Arrange
+        await SetupDatabase(70114, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 1;
+            config.MovieDownloadTasksCount = 1;
+        });
+
+        var dbContext = IDbContext;
+        var serverId = await dbContext.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
+        var file = await dbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        await dbContext.SetDownloadStatus(file.ToKey(), DownloadStatus.Paused);
+        (await dbContext.GetDownloadTaskStatusAsync(file.ToKey(), CancellationToken)).ShouldBe(DownloadStatus.Paused);
+
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler.Setup(x => x.GetCurrentlyDownloadingKeysByServer(serverId)).ReturnsAsync([]).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
+            .Verifiable(Times.Never());
+
+        // Act
+        var result = await Sut.CheckDownloadQueueServer(serverId, CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.Value.ShouldBeNull();
+        scheduler.Verify();
+    }
+
+    [Test]
     public async Task ShouldNotStartDownloads_WhenServerIsPausedByUser()
     {
         // Arrange
@@ -264,7 +298,7 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
         // Assert
         result.IsSuccess.ShouldBeTrue();
         var startedDownloadTask = downloadTasks[0].Children[0];
-        result.Value.Id.ShouldBe(startedDownloadTask.Id);
+        result.Value.ShouldNotBeNull().Id.ShouldBe(startedDownloadTask.Id);
     }
 
     [Test]
@@ -299,7 +333,7 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
         // Assert
         result.IsSuccess.ShouldBeTrue();
         downloadTasks[0].Children[0].DownloadTaskType.ShouldBe(DownloadTaskType.MovieData);
-        result.Value.Id.ShouldBe(downloadTasks[0].Children[0].Id);
+        result.Value.ShouldNotBeNull().Id.ShouldBe(downloadTasks[0].Children[0].Id);
     }
 
     [Test]
@@ -334,7 +368,7 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        result.Value.Id.ShouldBe(downloadTasks[0].Children[0].Children[0].Children[0].Id);
+        result.Value.ShouldNotBeNull().Id.ShouldBe(downloadTasks[0].Children[0].Children[0].Children[0].Id);
     }
 
     [Test]
@@ -488,7 +522,7 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
         foreach (var file in files.Where(x => x.DownloadTaskType == DownloadTaskType.MovieData))
             await db.SetDownloadStatus(file.ToKey(), DownloadStatus.Completed);
         var full = await db.GetAllDownloadTasksByServerAsync(serverId, cancellationToken: CancellationToken);
-        var expected = Sut.GetNextDownloadTask(full, out _).Value.ToKey();
+        var expected = Sut.GetNextDownloadTask(full, out _).Value.ShouldNotBeNull().ToKey();
         var scheduler = Mock.Mock<IDownloadTaskScheduler>();
         scheduler.Setup(x => x.GetCurrentlyDownloadingKeysByServer(serverId)).ReturnsAsync([]).Verifiable(Times.Once());
         scheduler.Setup(x => x.StartDownloadTaskJob(expected, CancellationToken)).ReturnOk().Verifiable(Times.Once());
@@ -506,7 +540,7 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
         candidates.Count.ShouldBeLessThan(full.Count);
         result.IsSuccess.ShouldBeTrue();
         result.Errors.ShouldBeEmpty();
-        result.Value.ToKey().ShouldBe(expected);
+        result.Value.ShouldNotBeNull().ToKey().ShouldBe(expected);
         scheduler.Verify();
     }
 }

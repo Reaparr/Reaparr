@@ -131,7 +131,6 @@ public class GetAllMediaByTypeEndpoint : Endpoint<GetAllMediaByTypeRequest, Plex
     public override async Task HandleAsync(GetAllMediaByTypeRequest req, CancellationToken ct)
     {
         _log.Here().DebugApiCall(HttpContext, req);
-        var stopWatch = Stopwatch.StartNew();
         var filter = BuildFilter(req);
         var result = await _commandExecutor.Send(
             new GetMediaOverviewCommand(
@@ -153,7 +152,6 @@ public class GetAllMediaByTypeEndpoint : Endpoint<GetAllMediaByTypeRequest, Plex
             ),
             ct
         );
-        stopWatch.StopAndLog($"GetAllMediaByTypeEndpoint - Retrieved media with filter: {req}");
 
         result.LogIfFailed();
 

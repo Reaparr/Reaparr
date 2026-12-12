@@ -53,11 +53,11 @@ public class GetLibrarySectionsCommandHandler : ICommandHandler<GetLibrarySectio
                     "Plex server: {PlexServerName} returned an empty response when libraries were requested",
                     connection.PlexServer?.Name
                 );
-            return Result.Fail("Plex returned no library section collection").LogError();
+            return Result.Fail("Plex returned no library section collection").LogIfFailed();
         }
 
         if (directories.Count == 0 && (container.Size is > 0 || container.TotalSize is > 0))
-            return Result.Fail("Plex reported library sections but returned an empty collection").LogError();
+            return Result.Fail("Plex reported library sections but returned an empty collection").LogIfFailed();
 
         var mappedLibraries = directories
             .Select(x => new PlexLibrary

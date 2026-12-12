@@ -915,7 +915,8 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
     {
         var mediaFileName = await GetTaskDisplayNameAsync(dbContext, key, cancellationToken) ?? key.Id.ToString();
 
-        var progressMsg = _log.Here()
+        var progressMsg = _log.ForContext("DownloadProgress", true)
+            .Here()
             .DebugMsg(
                 "[DownloadTaskProgress {MediaFileName} - {Percentage}% - {Speed} - {DataReceived} / {DataTotal} - {TimeRemaining}]",
                 mediaFileName,

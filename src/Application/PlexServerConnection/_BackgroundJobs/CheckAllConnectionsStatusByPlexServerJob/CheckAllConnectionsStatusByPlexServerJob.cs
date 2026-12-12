@@ -86,7 +86,7 @@ public class CheckAllConnectionsStatusByPlexServerJob : IJob
                 }
 
                 _log.Here()
-                    .Debug(
+                    .Verbose(
                         "{JobName} for servers with ids: {PlexServerIds} completed",
                         nameof(CheckAllConnectionsStatusByPlexServerJob),
                         plexServers.Select(x => x.Id).ToList()

@@ -57,7 +57,7 @@ public class LibrarySyncJob : IJob
         _serverId = payloadResult.Value.ServerId;
         _libraryId = payloadResult.Value.LibraryId;
         _log.Here()
-            .Debug(
+            .Verbose(
                 "Executing job: {LibrarySyncJobName} for server {ServerId}, library {LibraryId}",
                 nameof(LibrarySyncJob),
                 _serverId,
@@ -108,7 +108,7 @@ public class LibrarySyncJob : IJob
                 if (isServerOffline)
                 {
                     _log.Here()
-                        .Warning("Server {ServerId} is offline, marking queue item and skipping sync", _serverId);
+                        .Verbose("Server {ServerId} is offline, marking queue item and skipping sync", _serverId);
                     return Result.Ok();
                 }
 
@@ -169,13 +169,6 @@ public class LibrarySyncJob : IJob
         {
             status = isServerOffline ? LibrarySyncJobStatus.Queued : LibrarySyncJobStatus.Completed;
             context.SetResult(JobStatus.Completed);
-            if (!isServerOffline)
-                _log.Here()
-                    .Information(
-                        "Successfully synced library {LibraryId} for server {ServerId}",
-                        _libraryId,
-                        _serverId
-                    );
         }
 
         // Persist the outcome even when cancellation occurred before media synchronization began.

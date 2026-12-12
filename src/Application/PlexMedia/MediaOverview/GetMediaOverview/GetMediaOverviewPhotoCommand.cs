@@ -49,8 +49,8 @@ public sealed class GetMediaOverviewPhotoCommandHandler
         CancellationToken cancellationToken
     )
     {
-        var stopwatch = Stopwatch.StartNew();
         var filter = command.Filter;
+        using var timing = new MediaOverviewTiming(_log, filter);
         var options = filter.Parameters.ToQueryOptions();
         var sort = options.ResolveSort();
         if (sort is null)
@@ -59,14 +59,13 @@ public sealed class GetMediaOverviewPhotoCommandHandler
                 new GetPhotoAlbumMediaByTypeCommand(filter),
                 cancellationToken
             );
-            LogPhase(filter, "CanonicalFallback", stopwatch.Elapsed, 0);
+            timing.RecordPhase("CanonicalFallback", mediaResult.ValueOrDefault?.Items.Count);
             return mediaResult.LogIfFailed();
         }
 
         using var context = await _dbContextFactory.CreateAsync();
         var allowedLibraryIds = await context.ResolveAllowedLibraryIdsAsync(filter, cancellationToken);
-        LogPhase(filter, "ResolveLibraries", stopwatch.Elapsed, allowedLibraryIds.Count);
-        stopwatch.Restart();
+        timing.RecordPhase("ResolveLibraries");
         if (allowedLibraryIds.Count == 0)
         {
             return Result.Ok(
@@ -86,16 +85,16 @@ public sealed class GetMediaOverviewPhotoCommandHandler
             )
         )
         {
-            LogPhase(filter, "SnapshotMissing", stopwatch.Elapsed, 0);
+            timing.RecordPhase("SnapshotMissing");
             var mediaResult = await _commandExecutor.Send(
                 new GetPhotoAlbumMediaByTypeCommand(filter),
                 cancellationToken
             );
+            timing.RecordPhase("CanonicalFallback", mediaResult.ValueOrDefault?.Items.Count);
             return mediaResult.LogIfFailed();
         }
 
-        LogPhase(filter, "SnapshotExists", stopwatch.Elapsed, 1);
-        stopwatch.Restart();
+        timing.RecordPhase("SnapshotExists");
 
         var candidates = context.PlexPhotoAlbums.ProjectToMediaSlimDTO().ApplyFilter(options);
         var snapshots = context.MediaOverviewPhotoAlbumSnapshots.Where(snapshot =>
@@ -108,8 +107,7 @@ public sealed class GetMediaOverviewPhotoCommandHandler
             .Take(filter.PageSize)
             .Select(x => x.PlexPhotoAlbumId)
             .ToListAsync(cancellationToken);
-        LogPhase(filter, "PageIds", stopwatch.Elapsed, ids.Count);
-        stopwatch.Restart();
+        timing.RecordPhase("PageIds");
         var totalCount = await snapshots.CountAsync(cancellationToken);
         // Assets may belong to several matching albums; count each physical asset only once.
         var memberships = context.PlexPhotoAlbumMemberships;
@@ -122,16 +120,14 @@ public sealed class GetMediaOverviewPhotoCommandHandler
             )
             .SumAsync(asset => asset.Size, cancellationToken);
 
-        LogPhase(filter, "Aggregate", stopwatch.Elapsed, totalCount);
-        stopwatch.Restart();
+        timing.RecordPhase("Aggregate");
         var items = await context
             .PlexPhotoAlbums.Where(x => ids.Contains(x.Id))
             .ProjectToMediaSlimDTO()
             .ToListAsync(cancellationToken);
         items = items.RestorePageOrder(ids);
 
-        LogPhase(filter, "Items", stopwatch.Elapsed, items.Count);
-        stopwatch.Restart();
+        timing.RecordPhase("Items", items.Count);
 
         var result = await context.CreatePageResultAsync(
             filter,
@@ -149,29 +145,14 @@ public sealed class GetMediaOverviewPhotoCommandHandler
             cancellationToken
         );
 
-        LogPhase(filter, "Statistics", stopwatch.Elapsed, allowedLibraryIds.Count);
-        stopwatch.Restart();
-
-        LogPhase(filter, "Metadata", stopwatch.Elapsed, items.Count);
+        timing.RecordPhase("Statistics");
         result.Qualities = items
             .SelectMany(x => x.Qualities)
             .Select(x => x.VideoQuality.ToId())
             .Distinct()
             .OrderBy(x => x)
             .ToList();
+        timing.RecordPhase("Metadata");
         return Result.Ok(result);
     }
-
-    private void LogPhase(MediaQueryFilter filter, string phase, TimeSpan elapsed, int rowCount) =>
-        _log.Here()
-            .Debug(
-                "Media overview query phase {Phase} completed for {MediaType}: page {Page}, page size {PageSize}, sort {Sort}, {RowCount} rows in {ElapsedMilliseconds} ms",
-                phase,
-                filter.MediaType,
-                filter.Parameters.Page,
-                filter.Parameters.PageSize,
-                filter.Parameters.Sort,
-                rowCount,
-                elapsed.TotalMilliseconds
-            );
 }

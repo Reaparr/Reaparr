@@ -15,7 +15,7 @@ public class DownloadQueueGetNextDownloadTaskUnitTests : BaseUnitTest<DownloadQu
         // Assert
         nextDownloadTask.IsSuccess.ShouldBeTrue();
         var nextDownloadTaskId = downloadTasks[0].Children[0].Children[0].Children[0].Id;
-        nextDownloadTask.Value.Id.ShouldBe(nextDownloadTaskId);
+        nextDownloadTask.Value.ShouldNotBeNull().Id.ShouldBe(nextDownloadTaskId);
     }
 
     [Test]
@@ -36,7 +36,7 @@ public class DownloadQueueGetNextDownloadTaskUnitTests : BaseUnitTest<DownloadQu
         // Assert
         nextDownloadTask.IsSuccess.ShouldBeTrue();
         var nextDownloadTaskId = downloadTasks[1].Children[0].Children[0].Children[0].Id;
-        nextDownloadTask.Value.Id.ShouldBe(nextDownloadTaskId);
+        nextDownloadTask.Value.ShouldNotBeNull().Id.ShouldBe(nextDownloadTaskId);
     }
 
     [Test]
@@ -60,7 +60,7 @@ public class DownloadQueueGetNextDownloadTaskUnitTests : BaseUnitTest<DownloadQu
         // Assert
         nextDownloadTask.IsSuccess.ShouldBeTrue();
         var nextDownloadTaskId = downloadTasks[0].Children[0].Children[0].Children[0].Id;
-        nextDownloadTask.Value.Id.ShouldBe(nextDownloadTaskId);
+        nextDownloadTask.Value.ShouldNotBeNull().Id.ShouldBe(nextDownloadTaskId);
     }
 
     [Test]
@@ -102,7 +102,7 @@ public class DownloadQueueGetNextDownloadTaskUnitTests : BaseUnitTest<DownloadQu
         // Assert
         nextDownloadTask.IsSuccess.ShouldBeTrue();
         var nextDownloadTaskId = downloadTasks[0].Children[0].Children[0].Children[0].Id;
-        nextDownloadTask.Value.Id.ShouldBe(nextDownloadTaskId);
+        nextDownloadTask.Value.ShouldNotBeNull().Id.ShouldBe(nextDownloadTaskId);
     }
 
     [Test]
@@ -129,7 +129,7 @@ public class DownloadQueueGetNextDownloadTaskUnitTests : BaseUnitTest<DownloadQu
 
         // Assert
         nextDownloadTask.IsSuccess.ShouldBeTrue();
-        nextDownloadTask.Value.Id.ShouldBe(serverUnreachableTask.Id);
+        nextDownloadTask.Value.ShouldNotBeNull().Id.ShouldBe(serverUnreachableTask.Id);
     }
 
     [Test]
@@ -158,7 +158,7 @@ public class DownloadQueueGetNextDownloadTaskUnitTests : BaseUnitTest<DownloadQu
 
         // Assert
         nextDownloadTask.IsSuccess.ShouldBeTrue();
-        nextDownloadTask.Value.Id.ShouldBe(serverUnreachableTask.Id);
+        nextDownloadTask.Value.ShouldNotBeNull().Id.ShouldBe(serverUnreachableTask.Id);
     }
 
     [Test]
@@ -187,11 +187,11 @@ public class DownloadQueueGetNextDownloadTaskUnitTests : BaseUnitTest<DownloadQu
 
         // Assert
         nextDownloadTask.IsSuccess.ShouldBeTrue();
-        nextDownloadTask.Value.Id.ShouldBe(serverUnreachableTask.Id);
+        nextDownloadTask.Value.ShouldNotBeNull().Id.ShouldBe(serverUnreachableTask.Id);
     }
 
     [Test]
-    public async Task ShouldHaveNoNextDownloadTask_WhenAllArePaused()
+    public async Task ShouldReturnNoTask_WhenAllTasksArePaused()
     {
         // Arrange
         await SetupDatabase(61827, config => config.MovieDownloadTasksCount = 2);
@@ -210,15 +210,16 @@ public class DownloadQueueGetNextDownloadTaskUnitTests : BaseUnitTest<DownloadQu
 
         await IDbContext.SaveChangesAsync(CancellationToken);
 
-        // Act
         var nextDownloadTask = Sut.GetNextDownloadTask(downloadTasks, out _);
 
         // Assert
-        nextDownloadTask.IsSuccess.ShouldBeFalse();
+        nextDownloadTask.IsSuccess.ShouldBeTrue();
+        nextDownloadTask.Errors.Count.ShouldBe(0);
+        nextDownloadTask.Value.ShouldBeNull();
     }
 
     [Test]
-    public async Task ShouldHaveNoNextDownloadTask_WhenMovingAndDownloadFinished()
+    public async Task ShouldReturnNoTask_WhenTasksAreMovingOrFinished()
     {
         // Arrange
         await SetupDatabase(61612, config => config.MovieDownloadTasksCount = 5);
@@ -234,11 +235,12 @@ public class DownloadQueueGetNextDownloadTaskUnitTests : BaseUnitTest<DownloadQu
         downloadTasks[4].SetDownloadStatus(DownloadStatus.DownloadFinished);
         await IDbContext.SaveChangesAsync(CancellationToken);
 
-        // Act
         var nextDownloadTask = Sut.GetNextDownloadTask(downloadTasks, out _);
 
         // Assert
-        nextDownloadTask.IsSuccess.ShouldBeFalse();
+        nextDownloadTask.IsSuccess.ShouldBeTrue();
+        nextDownloadTask.Errors.Count.ShouldBe(0);
+        nextDownloadTask.Value.ShouldBeNull();
     }
 
     [Test]
@@ -264,7 +266,7 @@ public class DownloadQueueGetNextDownloadTaskUnitTests : BaseUnitTest<DownloadQu
         // Assert
         nextDownloadTask.IsSuccess.ShouldBeTrue();
         var nextDownloadTaskId = downloadTasks[4].Children[0].Id;
-        nextDownloadTask.Value.Id.ShouldBe(nextDownloadTaskId);
+        nextDownloadTask.Value.ShouldNotBeNull().Id.ShouldBe(nextDownloadTaskId);
     }
 
     [Test]
@@ -293,7 +295,7 @@ public class DownloadQueueGetNextDownloadTaskUnitTests : BaseUnitTest<DownloadQu
 
         // Assert
         nextDownloadTask.IsSuccess.ShouldBeTrue();
-        nextDownloadTask.Value.Id.ShouldBe(downloadClientErrorTask.Id);
+        nextDownloadTask.Value.ShouldNotBeNull().Id.ShouldBe(downloadClientErrorTask.Id);
     }
 
     [Test]
@@ -322,7 +324,7 @@ public class DownloadQueueGetNextDownloadTaskUnitTests : BaseUnitTest<DownloadQu
 
         // Assert
         nextDownloadTask.IsSuccess.ShouldBeTrue();
-        nextDownloadTask.Value.Id.ShouldBe(errorTask.Id);
+        nextDownloadTask.Value.ShouldNotBeNull().Id.ShouldBe(errorTask.Id);
     }
 
     [Test]
@@ -351,7 +353,7 @@ public class DownloadQueueGetNextDownloadTaskUnitTests : BaseUnitTest<DownloadQu
 
         // Assert
         nextDownloadTask.IsSuccess.ShouldBeTrue();
-        nextDownloadTask.Value.Id.ShouldBe(downloadClientErrorTask.Id);
+        nextDownloadTask.Value.ShouldNotBeNull().Id.ShouldBe(downloadClientErrorTask.Id);
     }
 
     [Test]
@@ -388,6 +390,6 @@ public class DownloadQueueGetNextDownloadTaskUnitTests : BaseUnitTest<DownloadQu
 
         // Assert
         nextDownloadTask.IsSuccess.ShouldBeTrue();
-        nextDownloadTask.Value.Id.ShouldBe(serverUnreachableTask.Id);
+        nextDownloadTask.Value.ShouldNotBeNull().Id.ShouldBe(serverUnreachableTask.Id);
     }
 }

@@ -336,7 +336,7 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
         });
 
         if (result.IsFailed)
-            return result;
+            return result.LogIfFailed();
 
         library.Music.AddRange(artists);
         library.Albums.AddRange(albums);

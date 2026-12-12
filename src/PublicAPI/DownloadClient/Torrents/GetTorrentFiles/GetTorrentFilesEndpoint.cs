@@ -43,7 +43,7 @@ public sealed class GetTorrentFilesEndpoint : Endpoint<GetTorrentFilesRequest, L
 
     public override async Task HandleAsync(GetTorrentFilesRequest req, CancellationToken ct)
     {
-        _log.Here().DebugApiCall(HttpContext, req);
+        _log.Here().VerboseApiCall(HttpContext);
         var integration = HttpContext.GetIntegrationIdentity();
 
         var episodeFilesTask = _dbContext

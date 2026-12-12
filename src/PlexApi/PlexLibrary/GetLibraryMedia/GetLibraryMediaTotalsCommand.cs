@@ -62,6 +62,8 @@ public class GetLibraryMediaTotalsCommandHandler
             {
                 if (response.IsSuccess)
                     _log.Here().Error("Plex returned no valid library media total");
+                else
+                    response.LogIfFailed();
 
                 _log.Here()
                     .Warning(

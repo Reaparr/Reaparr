@@ -63,7 +63,7 @@ public class AddOrUpdatePlexAccountServersCommandHandler
         };
 
         // Add or update the PlexAccount and PlexServer relationships
-        _log.Here().Information("Adding or updating the PlexAccount association with PlexServers now");
+        _log.Here().Verbose("Adding or updating the PlexAccount association with PlexServers now");
 
         // Fetch all relevant PlexServers in one query
         var machineIdentifiers = serverAccessTokens.Select(x => x.MachineIdentifier).ToList();
@@ -100,7 +100,7 @@ public class AddOrUpdatePlexAccountServersCommandHandler
             if (plexAccountServer is null)
             {
                 _log.Here()
-                    .Debug(
+                    .Verbose(
                         "PlexAccount {PlexAccountDisplayName} does not have an association with PlexServer: {PlexServerName}, creating one now with the authentication token",
                         plexAccount.DisplayName,
                         plexServer.Name
@@ -121,7 +121,7 @@ public class AddOrUpdatePlexAccountServersCommandHandler
             else
             {
                 _log.Here()
-                    .Debug(
+                    .Verbose(
                         "PlexAccount {PlexAccountDisplayName} already has an association with PlexServer: {PlexServerName}, updating authentication token now",
                         plexAccount.DisplayName,
                         plexServer.Name
@@ -158,7 +158,7 @@ public class AddOrUpdatePlexAccountServersCommandHandler
         {
             foreach (var plexAccountServer in removalList)
                 _log.Here()
-                    .Warning(
+                    .Verbose(
                         "PlexAccount {PlexAccountDisplayName} has lost access to {PlexServerName}!",
                         plexAccountServer.PlexAccount!.DisplayName,
                         plexAccountServer.PlexServer!.Name
@@ -177,7 +177,7 @@ public class AddOrUpdatePlexAccountServersCommandHandler
         else
         {
             _log.Here()
-                .Information(
+                .Verbose(
                     "No Plex server access for {PlexAccountDisplayName} has been lost",
                     plexAccount.DisplayName
                 );

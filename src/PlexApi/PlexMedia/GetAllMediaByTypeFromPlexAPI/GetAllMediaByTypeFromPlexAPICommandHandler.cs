@@ -67,7 +67,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
             return totalResponse.ToResult().LogIfFailed();
 
         if (totalResponse.Value.MediaContainer?.TotalSize is not (>= 0 and var totalSize))
-            return Result.Fail<List<LibraryMediaItemDTO>>("Plex returned no valid library media total").LogError();
+            return Result.Fail<List<LibraryMediaItemDTO>>("Plex returned no valid library media total").LogIfFailed();
 
         if (totalSize == 0)
         {
@@ -109,29 +109,25 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
 
             var page = pageResponse.Value.MediaContainer;
             if (page is null || page.TotalSize is < 0)
-                return Result.Fail<List<LibraryMediaItemDTO>>("Plex returned an invalid library media page").LogError();
+                return Result.Fail<List<LibraryMediaItemDTO>>("Plex returned an invalid library media page").LogIfFailed();
 
             if (page.Offset is { } offset && offset != index)
-                return Result
-                    .Fail<List<LibraryMediaItemDTO>>("Plex returned a library media page at an unexpected offset")
-                    .LogError();
+                return Result.Fail<List<LibraryMediaItemDTO>>(
+                    "Plex returned a library media page at an unexpected offset"
+                ).LogIfFailed();
 
             var items = (page.Metadata ?? []).Select(static item => item.ToMediaItemDTO()).ToList();
             if (page.TotalSize.HasValue)
                 totalSize = page.TotalSize.Value;
             if (items.Count != Math.Min(pageSize, totalSize - index))
-                return Result
-                    .Fail<List<LibraryMediaItemDTO>>("Plex returned an incomplete library media page")
-                    .LogError();
+                return Result.Fail<List<LibraryMediaItemDTO>>("Plex returned an incomplete library media page").LogIfFailed();
 
             foreach (var item in items)
             {
                 if (!ratingKeys.Add(item.RatingKey))
-                    return Result
-                        .Fail<List<LibraryMediaItemDTO>>(
-                            $"Plex returned overlapping library media pages for library {plexLibrary.Name} with id {plexLibrary.Id} on server with id {plexLibrary.PlexServerId}"
-                        )
-                        .LogError();
+                    return Result.Fail<List<LibraryMediaItemDTO>>(
+                        $"Plex returned overlapping library media pages for library {plexLibrary.Name} with id {plexLibrary.Id} on server with id {plexLibrary.PlexServerId}"
+                    ).LogIfFailed();
 
                 mediaList.Add(item);
             }
@@ -141,7 +137,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
 
             if (ct.IsCancellationRequested)
             {
-                return ResultExtensions.TaskIsCancelled(nameof(GetAllMediaByTypeFromPlexApiCommand)).LogWarning();
+                return ResultExtensions.TaskIsCancelled(nameof(GetAllMediaByTypeFromPlexApiCommand)).LogIfFailed();
             }
         }
 

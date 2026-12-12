@@ -48,6 +48,8 @@ public class CheckConnectionStatusByIdEndpoint : Endpoint<CheckConnectionStatusB
         var result = await _commandExecutor.Send(new CheckConnectionStatusByIdCommand(req.PlexServerConnectionId), ct);
         if (result.IsSuccess)
             result = await SaveStatusAsync(result.Value, ct);
+        else
+            result.LogIfFailed();
         _telemetry.ConnectionCheckFinished(req.PlexServerConnectionId, result);
         if (result.IsFailed)
             await Send.FluentResult(result.ToResult(), ct);
