@@ -20,9 +20,11 @@ internal sealed class MediaOverviewTiming : IDisposable
         _phaseStart = _started;
     }
 
-    public MediaOverviewTiming(ILogger log, MediaQueryFilter filter) : this(log) => _filter = filter;
+    public MediaOverviewTiming(ILogger log, MediaQueryFilter filter)
+        : this(log) => _filter = filter;
 
-    public MediaOverviewTiming(ILogger log, IReadOnlyCollection<PlexMediaType> mediaTypes) : this(log) => _mediaTypes = mediaTypes;
+    public MediaOverviewTiming(ILogger log, IReadOnlyCollection<PlexMediaType> mediaTypes)
+        : this(log) => _mediaTypes = mediaTypes;
 
     public void StartRebuild(PlexMediaType mediaType)
     {
@@ -40,20 +42,22 @@ internal sealed class MediaOverviewTiming : IDisposable
             _slowest = (phase, _mediaType, elapsed);
     }
 
-    internal static LogEventLevel QueryLevel(TimeSpan elapsed, TimeSpan slowestPhase) => elapsed.TotalMilliseconds switch
-    {
-        >= 1000 => LogEventLevel.Warning,
-        >= 250 => LogEventLevel.Debug,
-        _ when slowestPhase.TotalMilliseconds >= 200 => LogEventLevel.Debug,
-        _ => LogEventLevel.Verbose,
-    };
+    internal static LogEventLevel QueryLevel(TimeSpan elapsed, TimeSpan slowestPhase) =>
+        elapsed.TotalMilliseconds switch
+        {
+            >= 1000 => LogEventLevel.Warning,
+            >= 250 => LogEventLevel.Debug,
+            _ when slowestPhase.TotalMilliseconds >= 200 => LogEventLevel.Debug,
+            _ => LogEventLevel.Verbose,
+        };
 
-    internal static LogEventLevel RebuildLevel(TimeSpan elapsed) => elapsed.TotalSeconds switch
-    {
-        >= 10 => LogEventLevel.Warning,
-        >= 2 => LogEventLevel.Debug,
-        _ => LogEventLevel.Verbose,
-    };
+    internal static LogEventLevel RebuildLevel(TimeSpan elapsed) =>
+        elapsed.TotalSeconds switch
+        {
+            >= 10 => LogEventLevel.Warning,
+            >= 2 => LogEventLevel.Debug,
+            _ => LogEventLevel.Verbose,
+        };
 
     public void Dispose()
     {
@@ -64,23 +68,32 @@ internal sealed class MediaOverviewTiming : IDisposable
 
         if (_filter is null)
         {
-            _log.Here().Write(level,
-                "Media overview rebuild for {MediaTypes}: {RowCount} rows replaced; slowest phase {SlowestPhase} for {SlowestMediaType} in {SlowestPhaseMs} ms; total {DurationMs} ms",
-                _mediaTypes, _rowCount, _slowest.Phase, _slowest.MediaType, _slowest.Duration.TotalMilliseconds, elapsed.TotalMilliseconds);
+            _log.Here()
+                .Write(
+                    level,
+                    "Media overview rebuild for {MediaTypes}: {RowCount} rows replaced; slowest phase {SlowestPhase} for {SlowestMediaType} in {SlowestPhaseMs} ms; total {DurationMs} ms",
+                    _mediaTypes,
+                    _rowCount,
+                    _slowest.Phase,
+                    _slowest.MediaType,
+                    _slowest.Duration.TotalMilliseconds,
+                    elapsed.TotalMilliseconds
+                );
             return;
         }
 
-        _log.Here().Write(
-            level,
-            "Media overview query for {MediaType}: page {Page}, page size {PageSize}, sort {Sort}, {RowCount} rows; slowest phase {SlowestPhase} in {SlowestPhaseMs} ms; total {DurationMs} ms",
-            _filter.MediaType,
-            _filter.Page,
-            _filter.PageSize,
-            _filter.Parameters.Sort,
-            _rowCount,
-            _slowest.Phase,
-            _slowest.Duration.TotalMilliseconds,
-            elapsed.TotalMilliseconds
-        );
+        _log.Here()
+            .Write(
+                level,
+                "Media overview query for {MediaType}: page {Page}, page size {PageSize}, sort {Sort}, {RowCount} rows; slowest phase {SlowestPhase} in {SlowestPhaseMs} ms; total {DurationMs} ms",
+                _filter.MediaType,
+                _filter.Page,
+                _filter.PageSize,
+                _filter.Parameters.Sort,
+                _rowCount,
+                _slowest.Phase,
+                _slowest.Duration.TotalMilliseconds,
+                elapsed.TotalMilliseconds
+            );
     }
 }

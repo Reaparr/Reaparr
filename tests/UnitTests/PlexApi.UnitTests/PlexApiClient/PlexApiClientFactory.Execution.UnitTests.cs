@@ -146,10 +146,7 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         result.Errors.Count.ShouldBe(1);
         result.Has408RequestTimeout().ShouldBeTrue();
         result.HasError<ExceptionalError>().ShouldBeFalse();
-        TestCorrelator
-            .GetLogEventsFromCurrentContext()
-            .Select(x => x.Level)
-            .ShouldBe([LogEventLevel.Warning]);
+        TestCorrelator.GetLogEventsFromCurrentContext().Select(x => x.Level).ShouldBe([LogEventLevel.Warning]);
     }
 
     [Test]

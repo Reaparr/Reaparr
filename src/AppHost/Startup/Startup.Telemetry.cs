@@ -93,36 +93,49 @@ public static partial class Startup
 
         public override void OnEnd(Activity data)
         {
-            if (data.Kind is not (ActivityKind.Client or ActivityKind.Server)
+            if (
+                data.Kind is not (ActivityKind.Client or ActivityKind.Server)
                 || data.Status == ActivityStatusCode.Error
                 || data.Duration >= TimeSpan.FromMilliseconds(250)
                 || data.GetTagItem("http.request.method") is not ("GET" or "HEAD")
-                || data.GetTagItem("http.response.status_code") is not (200 or 204 or 304))
+                || data.GetTagItem("http.response.status_code") is not (200 or 204 or 304)
+            )
                 return;
 
             if (data.Kind == ActivityKind.Client)
             {
-                if (data.Parent?.OperationName == nameof(TelemetryActivity.ScheduledConnectionCheck)
+                if (
+                    data.Parent?.OperationName == nameof(TelemetryActivity.ScheduledConnectionCheck)
                     && data.GetTagItem("url.full") is string url
                     && Uri.TryCreate(url, UriKind.Absolute, out var uri)
-                    && uri.AbsolutePath == "/identity")
+                    && uri.AbsolutePath == "/identity"
+                )
                     data.ActivityTraceFlags &= ~ActivityTraceFlags.Recorded;
                 return;
             }
 
             var route = data.GetTagItem("http.route") as string;
-            if (route is PublicApiRoutes.DownloadClient + "/app/webapiVersion"
-                or PublicApiRoutes.DownloadClient + "/app/preferences"
-                or PublicApiRoutes.DownloadClient + "/torrents/info"
-                or PublicApiRoutes.DownloadClient + "/torrents/categories"
-                or "/health" or "/healthz"
-                || (route is null && data.GetTagItem("url.path") is string path && IsStaticAsset(path)))
+            if (
+                route
+                    is PublicApiRoutes.DownloadClient + "/app/webapiVersion"
+                        or PublicApiRoutes.DownloadClient + "/app/preferences"
+                        or PublicApiRoutes.DownloadClient + "/torrents/info"
+                        or PublicApiRoutes.DownloadClient + "/torrents/categories"
+                        or "/health"
+                        or "/healthz"
+                || (route is null && data.GetTagItem("url.path") is string path && IsStaticAsset(path))
+            )
                 data.ActivityTraceFlags &= ~ActivityTraceFlags.Recorded;
         }
 
         private static bool IsStaticAsset(string path) =>
             path.StartsWith("/_nuxt/", StringComparison.Ordinal)
             || path.StartsWith("/img/", StringComparison.Ordinal)
-            || path is "/favicon.ico" or "/favicon.svg" or "/apple-touch-icon.png" or "/apple-touch-icon-precomposed.png" or "/background-effect.js";
+            || path
+                is "/favicon.ico"
+                    or "/favicon.svg"
+                    or "/apple-touch-icon.png"
+                    or "/apple-touch-icon-precomposed.png"
+                    or "/background-effect.js";
     }
 }

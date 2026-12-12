@@ -103,6 +103,27 @@ public class ResultExtensionsLoggingTests : BaseUnitTest
     }
 
     [Test]
+    public void ShouldLogOfflineServerAsWarningAndPersistenceFailureAsError_WhenForwardingBoth()
+    {
+        // Arrange
+        using var context = TestCorrelator.CreateContext();
+        var offline = new PlexServerOfflineError("Plex server is unavailable");
+        var persistence = new Error("Failed to persist connection status");
+        var result = Result.Fail<int>(offline).WithError(persistence);
+
+        // Act
+        new FluentResultLogger().Log(string.Empty, null, result, Microsoft.Extensions.Logging.LogLevel.Error);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(2);
+        var events = TestCorrelator.GetLogEventsFromContextId(context.Id).ToArray();
+        events.Select(entry => entry.Level).ShouldBe([LogEventLevel.Warning, LogEventLevel.Error]);
+        events[0].RenderMessage().ShouldContain(offline.Message);
+        events[1].RenderMessage().ShouldContain(persistence.Message);
+    }
+
+    [Test]
     public void ShouldKeepTimeoutAsWarning_WhenForwardingTypedFailure()
     {
         // Arrange

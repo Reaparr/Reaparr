@@ -418,9 +418,13 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
             )
             .Verifiable(Times.Exactly(4));
         var queue = Sut;
-        (await queue.CheckDownloadQueueServer(files[0].PlexServerId, CancellationToken)).Value.ShouldNotBeNull().Id.ShouldBe(files[0].Id);
+        (await queue.CheckDownloadQueueServer(files[0].PlexServerId, CancellationToken))
+            .Value.ShouldNotBeNull()
+            .Id.ShouldBe(files[0].Id);
         _clock.Advance(TimeSpan.FromSeconds(20));
-        (await queue.CheckDownloadQueueServer(files[1].PlexServerId, CancellationToken)).Value.ShouldNotBeNull().Id.ShouldBe(files[1].Id);
+        (await queue.CheckDownloadQueueServer(files[1].PlexServerId, CancellationToken))
+            .Value.ShouldNotBeNull()
+            .Id.ShouldBe(files[1].Id);
         foreach (var file in files)
             (await queue.CheckDownloadQueueServer(file.PlexServerId, CancellationToken)).ValueOrDefault.ShouldBeNull();
         using var workerCancellation = new CancellationTokenSource();

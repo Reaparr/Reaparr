@@ -150,10 +150,12 @@ public class CheckAllConnectionsStatusByPlexServerJobUnitTests : BaseUnitTest<Ch
             );
         var context = SetupJobContext();
         Mock.Mock<ITelemetry>()
-            .Setup(x => x.CaptureErrors(
-                It.Is<ResultBase>(r => r.IsFailed && r.Errors.Count == 1 && r.Errors[0] == offline),
-                TelemetryActivity.ScheduledConnectionCheck
-            ))
+            .Setup(x =>
+                x.CaptureErrors(
+                    It.Is<ResultBase>(r => r.IsFailed && r.Errors.Count == 1 && r.Errors[0] == offline),
+                    TelemetryActivity.ScheduledConnectionCheck
+                )
+            )
             .Verifiable(Times.Once());
         SetupBeginJob();
 

@@ -76,7 +76,8 @@ public class AddOrUpdatePlexServersCommandHandler
             if (existingServer != null)
             {
                 // PlexServer already exists
-                _log.Here().Verbose("Updating PlexServer with id: {PlexServerDbId} in the database", existingServer.Id);
+                _log.Here()
+                    .Verbose("Updating PlexServer with id: {PlexServerDbId} in the database", existingServer.Id);
                 incomingPlexServer.Id = existingServer.Id;
 
                 _dbContext

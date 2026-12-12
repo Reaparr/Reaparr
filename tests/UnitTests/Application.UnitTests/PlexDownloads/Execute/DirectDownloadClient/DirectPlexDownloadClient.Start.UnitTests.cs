@@ -251,7 +251,10 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         var startResult = await sut.Start(downloadTask.ToKey(), CancellationToken);
         // Assert
         startResult.IsSuccess.ShouldBeTrue();
-        startResult.Reasons.OfType<VerifiedDownload>().ShouldHaveSingleItem().SizeBytes.ShouldBe(downloadTask.DataTotal);
+        startResult
+            .Reasons.OfType<VerifiedDownload>()
+            .ShouldHaveSingleItem()
+            .SizeBytes.ShouldBe(downloadTask.DataTotal);
         attemptDownloadTask.ShouldNotBeNull();
         attemptDownloadTask!.Id.ShouldBe(downloadTask.Id);
         attemptNumber.ShouldBe(1);
@@ -2412,7 +2415,9 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         result.IsFailed.ShouldBeTrue();
         result.Errors.Count.ShouldBe(1);
         result.ToString().ShouldContain(exception.Message);
-        var failure = TestCorrelator.GetLogEventsFromContextId(capture.Id).Single(e => e.Properties.ContainsKey("SupportsRanges"));
+        var failure = TestCorrelator
+            .GetLogEventsFromContextId(capture.Id)
+            .Single(e => e.Properties.ContainsKey("SupportsRanges"));
         failure.Level.ShouldBe(LogEventLevel.Warning);
         failure.Properties["TotalBytes"].ShouldBeOfType<ScalarValue>().Value.ShouldBe(package.TotalFileSize);
         failure.GetStringProperty("FailureType").ShouldBe(exception.GetType().Name);

@@ -93,17 +93,19 @@ public class RefreshPlexOtherVideoLibraryCommandHandler
             return ResultExtensions.EntityNotFound(nameof(PlexLibrary), plexLibraryId);
 
         var report = syncResult.Value;
-        _log.ForContext("EventName", "LibrarySynchronized").Here().Information(
-            "Synchronized {MediaType} library {PlexLibraryId} in {DurationMs} ms: received {Received}, created {Created}, updated {Updated}, deleted {Deleted}, unchanged {Unchanged}",
-            PlexMediaType.OtherVideos,
-            plexLibraryId,
-            Stopwatch.GetElapsedTime(started).TotalMilliseconds,
-            plexLibrary.OtherVideos.Count,
-            report.CreatedOtherVideos,
-            report.UpdatedOtherVideos,
-            report.DeletedOtherVideos,
-            report.UnchangedOtherVideos
-        );
+        _log.ForContext("EventName", "LibrarySynchronized")
+            .Here()
+            .Information(
+                "Synchronized {MediaType} library {PlexLibraryId} in {DurationMs} ms: received {Received}, created {Created}, updated {Updated}, deleted {Deleted}, unchanged {Unchanged}",
+                PlexMediaType.OtherVideos,
+                plexLibraryId,
+                Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+                plexLibrary.OtherVideos.Count,
+                report.CreatedOtherVideos,
+                report.UpdatedOtherVideos,
+                report.DeletedOtherVideos,
+                report.UnchangedOtherVideos
+            );
         return Result.Ok(plexLibraryDb);
     }
 }

@@ -66,12 +66,16 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.ShouldHaveSingleItem().Message.ShouldContain(
-            schedulerStillActive ? "server is already downloading" : "already a downloadTask downloading"
-        );
-        Mock.Mock<IDownloadTaskScheduler>().Verify(
-            x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()), Times.Never()
-        );
+        result
+            .Errors.ShouldHaveSingleItem()
+            .Message.ShouldContain(
+                schedulerStillActive ? "server is already downloading" : "already a downloadTask downloading"
+            );
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Verify(
+                x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
+                Times.Never()
+            );
     }
 
     [Test]

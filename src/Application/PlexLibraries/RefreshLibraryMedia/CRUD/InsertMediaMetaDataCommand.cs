@@ -76,13 +76,15 @@ public class InsertMediaMetaDataCommandHandler
 
         _log.Here().Verbose("[InsertMetaData] Starting InsertGenresVideo ({Count} items)", genresVideo.Count);
         var syncGenresVideoResult = await InsertGenresVideo(genresVideo, ct);
-        _log.Here().Verbose("[InsertMetaData] InsertGenresVideo done. IsFailed={IsFailed}", syncGenresVideoResult.IsFailed);
+        _log.Here()
+            .Verbose("[InsertMetaData] InsertGenresVideo done. IsFailed={IsFailed}", syncGenresVideoResult.IsFailed);
         if (syncGenresVideoResult.IsFailed)
             return syncGenresVideoResult.ToResult();
 
         _log.Here().Verbose("[InsertMetaData] Starting InsertGenresAudio ({Count} items)", genresAudio.Count);
         var syncGenresAudioResult = await InsertGenresAudio(genresAudio, ct);
-        _log.Here().Verbose("[InsertMetaData] InsertGenresAudio done. IsFailed={IsFailed}", syncGenresAudioResult.IsFailed);
+        _log.Here()
+            .Verbose("[InsertMetaData] InsertGenresAudio done. IsFailed={IsFailed}", syncGenresAudioResult.IsFailed);
         if (syncGenresAudioResult.IsFailed)
             return syncGenresAudioResult.ToResult();
 
@@ -118,11 +120,12 @@ public class InsertMediaMetaDataCommandHandler
     {
         var stopWatch = Stopwatch.StartNew();
 
-        _log.Here().Verbose(
-            "Started inserting {RawCount} {NameOfPlexActor} (pre-filtered/grouped)",
-            sourceList.Count,
-            nameof(PlexActor)
-        );
+        _log.Here()
+            .Verbose(
+                "Started inserting {RawCount} {NameOfPlexActor} (pre-filtered/grouped)",
+                sourceList.Count,
+                nameof(PlexActor)
+            );
 
         var newPlexActors = sourceList
             .Where(x => !string.IsNullOrEmpty(x.Key) && !string.IsNullOrEmpty(x.Name))
@@ -134,15 +137,17 @@ public class InsertMediaMetaDataCommandHandler
             return Result.Ok(new Dictionary<string, PlexActor>());
         }
 
-        _log.Here().Verbose("Inserting {Count} {NameOfPlexActor} after deduplication", newPlexActors.Count, nameof(PlexActor));
+        _log.Here()
+            .Verbose("Inserting {Count} {NameOfPlexActor} after deduplication", newPlexActors.Count, nameof(PlexActor));
 
         var existingIdByKey = await _dbContext.InsertOrIgnorePlexActorsAsync(newPlexActors, ct);
 
-        _log.Here().Verbose(
-            "Upserted {NameOfPlexActor}, now building result dictionary with {TotalCount} total",
-            nameof(PlexActor),
-            existingIdByKey.Count
-        );
+        _log.Here()
+            .Verbose(
+                "Upserted {NameOfPlexActor}, now building result dictionary with {TotalCount} total",
+                nameof(PlexActor),
+                existingIdByKey.Count
+            );
 
         // Build result dictionary from merged Id map — avoids re-fetching all actors from DB
         var result = new Dictionary<string, PlexActor>(newPlexActors.Count);
@@ -165,7 +170,13 @@ public class InsertMediaMetaDataCommandHandler
         }
 
         stopWatch.Stop();
-        _log.Here().Verbose("Finished inserting {Count} {EntityType} in {ElapsedTime}", newPlexActors.Count, nameof(PlexActor), stopWatch.Elapsed.ToFormattedString());
+        _log.Here()
+            .Verbose(
+                "Finished inserting {Count} {EntityType} in {ElapsedTime}",
+                newPlexActors.Count,
+                nameof(PlexActor),
+                stopWatch.Elapsed.ToFormattedString()
+            );
 
         return Result.Ok(result);
     }
@@ -176,7 +187,8 @@ public class InsertMediaMetaDataCommandHandler
     )
     {
         var stopWatch = Stopwatch.StartNew();
-        _log.Here().Verbose("Started inserting {RawCount} {GenreType} genres", sourceList.Count, nameof(PlexGenreVideo));
+        _log.Here()
+            .Verbose("Started inserting {RawCount} {GenreType} genres", sourceList.Count, nameof(PlexGenreVideo));
 
         var newGenres = sourceList
             .Where(x => !string.IsNullOrEmpty(x.Key) && !string.IsNullOrEmpty(x.Name))
@@ -208,7 +220,13 @@ public class InsertMediaMetaDataCommandHandler
         }
 
         stopWatch.Stop();
-        _log.Here().Verbose("Finished inserting {Count} {EntityType} in {ElapsedTime}", newGenres.Count, nameof(PlexGenreVideo), stopWatch.Elapsed.ToFormattedString());
+        _log.Here()
+            .Verbose(
+                "Finished inserting {Count} {EntityType} in {ElapsedTime}",
+                newGenres.Count,
+                nameof(PlexGenreVideo),
+                stopWatch.Elapsed.ToFormattedString()
+            );
         return Result.Ok(result);
     }
 
@@ -218,7 +236,8 @@ public class InsertMediaMetaDataCommandHandler
     )
     {
         var stopWatch = Stopwatch.StartNew();
-        _log.Here().Verbose("Started inserting {RawCount} {GenreType} genres", sourceList.Count, nameof(PlexGenreAudio));
+        _log.Here()
+            .Verbose("Started inserting {RawCount} {GenreType} genres", sourceList.Count, nameof(PlexGenreAudio));
 
         var newGenres = sourceList
             .Where(x => !string.IsNullOrEmpty(x.Key) && !string.IsNullOrEmpty(x.Name))
@@ -250,7 +269,13 @@ public class InsertMediaMetaDataCommandHandler
         }
 
         stopWatch.Stop();
-        _log.Here().Verbose("Finished inserting {Count} {EntityType} in {ElapsedTime}", newGenres.Count, nameof(PlexGenreAudio), stopWatch.Elapsed.ToFormattedString());
+        _log.Here()
+            .Verbose(
+                "Finished inserting {Count} {EntityType} in {ElapsedTime}",
+                newGenres.Count,
+                nameof(PlexGenreAudio),
+                stopWatch.Elapsed.ToFormattedString()
+            );
         return Result.Ok(result);
     }
 
@@ -261,11 +286,12 @@ public class InsertMediaMetaDataCommandHandler
     {
         var stopWatch = Stopwatch.StartNew();
 
-        _log.Here().Verbose(
-            "Started inserting {RawCount} {NameOfPlexCountry} (pre-filtered/grouped)",
-            sourceList.Count,
-            nameof(PlexCountry)
-        );
+        _log.Here()
+            .Verbose(
+                "Started inserting {RawCount} {NameOfPlexCountry} (pre-filtered/grouped)",
+                sourceList.Count,
+                nameof(PlexCountry)
+            );
 
         var newPlexCountries = sourceList
             .Where(x => !string.IsNullOrEmpty(x.Key) && !string.IsNullOrEmpty(x.Name))
@@ -277,11 +303,12 @@ public class InsertMediaMetaDataCommandHandler
             return Result.Ok(new Dictionary<string, PlexCountry>());
         }
 
-        _log.Here().Verbose(
-            "Inserting {Count} {NameOfPlexCountry} after deduplication",
-            newPlexCountries.Count,
-            nameof(PlexCountry)
-        );
+        _log.Here()
+            .Verbose(
+                "Inserting {Count} {NameOfPlexCountry} after deduplication",
+                newPlexCountries.Count,
+                nameof(PlexCountry)
+            );
 
         var existingIdByKey = await _dbContext.InsertOrIgnorePlexCountriesAsync(newPlexCountries, ct);
 
@@ -305,7 +332,13 @@ public class InsertMediaMetaDataCommandHandler
         }
 
         stopWatch.Stop();
-        _log.Here().Verbose("Finished inserting {Count} {EntityType} in {ElapsedTime}", newPlexCountries.Count, nameof(PlexCountry), stopWatch.Elapsed.ToFormattedString());
+        _log.Here()
+            .Verbose(
+                "Finished inserting {Count} {EntityType} in {ElapsedTime}",
+                newPlexCountries.Count,
+                nameof(PlexCountry),
+                stopWatch.Elapsed.ToFormattedString()
+            );
 
         return Result.Ok(result);
     }

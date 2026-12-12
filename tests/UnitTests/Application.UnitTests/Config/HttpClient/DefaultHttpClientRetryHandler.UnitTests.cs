@@ -51,11 +51,18 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
     [Arguments("/library", true, LogEventLevel.Debug)]
     [Arguments("/library", false, LogEventLevel.Warning)]
     [Arguments("/identity", false, LogEventLevel.Warning)]
-    public async Task ShouldLogOneRetryOutcomeWithoutQueryCredentials(string path, bool recovers, LogEventLevel expected)
+    public async Task ShouldLogOneRetryOutcomeWithoutQueryCredentials(
+        string path,
+        bool recovers,
+        LogEventLevel expected
+    )
     {
         // Arrange
         using var capture = TestCorrelator.CreateContext();
-        await using var logger = new LoggerConfiguration().MinimumLevel.Verbose().WriteTo.TestCorrelator().CreateLogger();
+        await using var logger = new LoggerConfiguration()
+            .MinimumLevel.Verbose()
+            .WriteTo.TestCorrelator()
+            .CreateLogger();
         var terminal = new SequenceTerminalHandler(
             () => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable),
             () => new HttpResponseMessage(recovers ? HttpStatusCode.OK : HttpStatusCode.ServiceUnavailable)
@@ -75,7 +82,11 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
         events[1].GetIntProperty("AttemptCount").ShouldBe(2);
         events[1].GetIntProperty("RetryCount").ShouldBe(1);
         events[1].GetIntProperty("StatusCode").ShouldBe((int)response.StatusCode);
-        events[1].Properties["ElapsedMilliseconds"].ShouldBeOfType<ScalarValue>().Value.ShouldBeOfType<double>().ShouldBeGreaterThan(0);
+        events[1]
+            .Properties["ElapsedMilliseconds"]
+            .ShouldBeOfType<ScalarValue>()
+            .Value.ShouldBeOfType<double>()
+            .ShouldBeGreaterThan(0);
         foreach (var entry in events)
             entry.RenderMessage().ShouldNotContain("private-value");
     }
@@ -290,11 +301,9 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
         // Arrange
         var terminal = new StallingTerminalHandler(alwaysStalls);
         var clock = new RetryClock();
-        using var client = new HttpClient(new DefaultHttpClientRetryHandler(Log)
-        {
-            InnerHandler = terminal,
-            RetryTimeProvider = clock,
-        });
+        using var client = new HttpClient(
+            new DefaultHttpClientRetryHandler(Log) { InnerHandler = terminal, RetryTimeProvider = clock }
+        );
         using var request = new HttpRequestMessage(new HttpMethod(method), "http://plex.test/identity");
         request.SetBufferJsonResponse();
         request.SetPlexAttemptTimeout(TimeSpan.FromMilliseconds(100));
