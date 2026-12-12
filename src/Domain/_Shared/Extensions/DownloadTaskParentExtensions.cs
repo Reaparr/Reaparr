@@ -40,7 +40,7 @@ public static class DownloadTaskParentExtensions
         return null;
     }
 
-    private static IEnumerable<DownloadTaskBase> GetChildren(DownloadTaskParentBase parent) =>
+    public static IEnumerable<DownloadTaskBase> GetChildren(this DownloadTaskParentBase parent) =>
         parent switch
         {
             DownloadTaskMovie movie => movie.Children,
