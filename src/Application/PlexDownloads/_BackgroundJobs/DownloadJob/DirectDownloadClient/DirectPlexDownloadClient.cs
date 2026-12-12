@@ -373,7 +373,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                 startupStopwatch.ElapsedMilliseconds
             );
 
-        return Result.Ok();
+        return result;
     }
 
     private async Task PublishAccountInvalidatedFor401Async(
@@ -612,7 +612,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         _downloadTaskUpdateDispatcher.OnProgressUpdated(key, progress, package?.ToSnapshot());
 
         await SetDownloadStatusAsync(Domain.DownloadStatus.DownloadFinished);
-        return Result.Ok();
+        return Result.Ok().WithSuccess(new VerifiedDownload(_filename, verifiedFileSize));
     }
 
     private async Task<Result> ProcessDownloadCompletedAsync(
@@ -702,7 +702,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
             package!.ToSnapshot()
         );
         await SetDownloadStatusAsync(Domain.DownloadStatus.DownloadFinished);
-        return Result.Ok();
+        return Result.Ok().WithSuccess(new VerifiedDownload(_filename, verifiedFileSize));
     }
 
     private static Domain.DownloadStatus GetFailureStatus(Result result) =>

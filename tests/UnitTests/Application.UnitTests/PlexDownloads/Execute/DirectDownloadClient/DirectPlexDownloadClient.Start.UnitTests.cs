@@ -252,6 +252,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         var startResult = await sut.Start(downloadTask.ToKey(), CancellationToken);
         // Assert
         startResult.IsSuccess.ShouldBeTrue();
+        startResult.Reasons.OfType<VerifiedDownload>().ShouldHaveSingleItem().SizeBytes.ShouldBe(downloadTask.DataTotal);
         attemptDownloadTask.ShouldNotBeNull();
         attemptDownloadTask!.Id.ShouldBe(downloadTask.Id);
         attemptNumber.ShouldBe(1);

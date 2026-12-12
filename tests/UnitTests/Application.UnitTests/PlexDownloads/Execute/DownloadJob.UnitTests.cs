@@ -1,5 +1,7 @@
 using Autofac.Features.Indexed;
 using Quartz;
+using Serilog.Events;
+using Serilog.Sinks.TestCorrelator;
 
 namespace Reaparr.Application.UnitTests;
 
@@ -491,6 +493,9 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
         });
 
         var testDownloadTask = IDbContext.DownloadTaskMovieFile.First();
+        using var capture = TestCorrelator.CreateContext();
+        await IDbContext.DownloadTaskMovieFile.Where(x => x.Id == testDownloadTask.Id)
+            .ExecuteUpdateAsync(p => p.SetProperty(x => x.DataReceived, 100L), CancellationToken);
         var context = SetupJobContext(testDownloadTask.ToKey());
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<DeterminePlexDownloadClientCommand>(), It.IsAny<CancellationToken>()))
@@ -500,7 +505,7 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
         var downloadClientMock = Mock.Mock<IPlexDownloadClient>();
         downloadClientMock
             .Setup(x => x.Start(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok())
+            .ReturnsAsync(Result.Ok().WithSuccess(new VerifiedDownload("verified.mkv", 500L)))
             .Verifiable(Times.Once());
         downloadClientMock.Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask);
 
@@ -515,6 +520,13 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
         await sut.Execute(context);
 
         // Assert
+        var summary = TestCorrelator.GetLogEventsFromContextId(capture.Id)
+            .Single(e => e.Properties.ContainsKey("AverageSpeedBytesPerSecond"));
+        summary.GetStringProperty("MediaFileName").ShouldBe("verified.mkv");
+        summary.Properties["FileSizeBytes"].ShouldBeOfType<ScalarValue>().Value.ShouldBe(500L);
+        var duration = summary.Properties["DurationMilliseconds"].ShouldBeOfType<ScalarValue>().Value.ShouldBeOfType<double>();
+        var speed = summary.Properties["AverageSpeedBytesPerSecond"].ShouldBeOfType<ScalarValue>().Value.ShouldBeOfType<double>();
+        (speed * duration / 1000).ShouldBe(400d, 0.001d);
         downloadClientMock.Verify();
         downloadClientMock.Verify(
             x => x.Start(It.Is<DownloadTaskKey>(key => key.Id == testDownloadTask.Id), It.IsAny<CancellationToken>()),
@@ -579,9 +591,11 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
         );
 
         // Act
+        using var capture = TestCorrelator.CreateContext();
         await sut.Execute(context);
 
         // Assert
+        TestCorrelator.GetLogEventsFromContextId(capture.Id).ShouldNotContain(e => e.GetStringProperty("EventName") == "DownloadFinished");
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
                 x =>
