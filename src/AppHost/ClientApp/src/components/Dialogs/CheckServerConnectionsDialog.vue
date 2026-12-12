@@ -138,18 +138,10 @@
 <script setup lang="ts">
 import { useSubscription } from '@vueuse/rxjs';
 import { get, set } from '@vueuse/core';
-import { JobStatus } from '@dto';
 import type { ServerConnectionCheckStatusProgressDTO, PlexConnectionTypes } from '@dto';
 import { DialogType } from '@enums';
 import { clamp } from 'lodash-es';
-import {
-	useBackgroundJobsStore,
-	useDialogStore,
-	useI18n,
-	useServerConnectionStore,
-	useServerStore,
-	useSignalrStore,
-} from '#imports';
+import { useDialogStore, useServerConnectionStore, useServerStore, useSignalrStore } from '@store';
 import Log from 'consola';
 
 interface IPlexServerNode {
@@ -178,7 +170,6 @@ const { t } = useI18n();
 const serverStore = useServerStore();
 const connectionStore = useServerConnectionStore();
 const dialogStore = useDialogStore();
-const backgroundJobStore = useBackgroundJobsStore();
 const signalrStore = useSignalrStore();
 
 const completedCount = computed(() => {
@@ -296,23 +287,9 @@ onMounted(() => {
 			}),
 	);
 
-	// TODO this might be better moved to the dialog store
-	useSubscription(
-		backgroundJobStore.getInspectPlexServerJobUpdate(JobStatus.Started)
-			.subscribe(({ data }) => {
-				set(plexServerIds, [...new Set([...get(plexServerIds), ...data.plexServerIds])]);
-
-				dialogStore.openCheckServerConnectionsDialog({
-					plexServersWithConnectionIds: data.plexServerIds.reduce(
-						(acc, serverId) => {
-							acc[serverId] = [];
-							return acc;
-						},
-						{} as Record<string, number[]>,
-					),
-				});
-			}),
-	);
+	useSubscription(dialogStore.openOnServerInspection().subscribe((ids) => {
+		set(plexServerIds, [...new Set([...get(plexServerIds), ...ids])]);
+	}));
 });
 </script>
 

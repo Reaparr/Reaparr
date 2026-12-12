@@ -1,6 +1,9 @@
 import { acceptHMRUpdate, defineStore } from 'pinia';
 import { reactive, toRefs } from 'vue';
 import { type Observable, of, Subject } from 'rxjs';
+import { filter, map, tap } from 'rxjs/operators';
+import { JobStatus } from '@dto';
+import { useBackgroundJobsStore } from '@store';
 import { DialogType } from '@enums';
 import { StoreNames, type IAccountDialog, type IAlert, type IConnectionDialog, type IDialogState, type IHelp, type ISetupResult } from '@interfaces';
 import type {
@@ -33,6 +36,15 @@ export const useDialogStore = defineStore(StoreNames.DialogStore, () => {
 		},
 		openDialog(name: DialogType, id?: number): void {
 			state.dialogUpdate.next({ name, state: true, data: {} as unknown, id });
+		},
+		openOnServerInspection(): Observable<number[]> {
+			return useBackgroundJobsStore().getInspectPlexServerJobUpdate(JobStatus.Started).pipe(
+				filter(({ data }) => Array.isArray(data?.plexServerIds)),
+				map(({ data }) => data.plexServerIds),
+				tap((ids) => actions.openCheckServerConnectionsDialog({
+					plexServersWithConnectionIds: Object.fromEntries(ids.map((id) => [id, []])),
+				})),
+			);
 		},
 		openCheckServerConnectionsDialog(data: CheckAllConnectionStatusUpdateDTO): void {
 			state.dialogUpdate.next({ name: DialogType.CheckServerConnectionDialogName, state: true, data });
