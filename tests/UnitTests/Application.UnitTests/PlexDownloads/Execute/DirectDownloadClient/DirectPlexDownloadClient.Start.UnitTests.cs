@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Reactive.Concurrency;
-using System.Threading.Channels;
 using Downloader;
 using Serilog.Events;
 using Serilog.Sinks.TestCorrelator;
@@ -2963,55 +2962,5 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
             );
         Mock.Mock<ICommandExecutor>()
             .Verify(x => x.Send(It.IsAny<GetDirectDownloadUrlCommand>(), It.IsAny<CancellationToken>()), Times.Once());
-    }
-
-    private sealed class RetryClock : TimeProvider
-    {
-        private readonly Channel<RetryTimer> _timers = Channel.CreateUnbounded<RetryTimer>();
-
-        public Task<RetryTimer> NextTimerAsync(CancellationToken cancellationToken) =>
-            _timers.Reader.ReadAsync(cancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
-
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
-        {
-            period.ShouldBe(Timeout.InfiniteTimeSpan);
-            var timer = new RetryTimer(callback, state, dueTime);
-            _timers.Writer.TryWrite(timer);
-            return timer;
-        }
-    }
-
-    private sealed class RetryTimer : ITimer
-    {
-        private readonly TimerCallback _callback;
-        private readonly object? _state;
-        private TimeSpan _elapsed;
-        private int _inactive;
-
-        public RetryTimer(TimerCallback callback, object? state, TimeSpan dueTime)
-        {
-            _callback = callback;
-            _state = state;
-            DueTime = dueTime;
-        }
-
-        public TimeSpan DueTime { get; }
-
-        public void Advance(TimeSpan amount)
-        {
-            _elapsed += amount;
-            if (_elapsed >= DueTime && Interlocked.Exchange(ref _inactive, 1) == 0)
-                _callback(_state);
-        }
-
-        public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
-
-        public void Dispose() => Interlocked.Exchange(ref _inactive, 1);
-
-        public ValueTask DisposeAsync()
-        {
-            Interlocked.Exchange(ref _inactive, 1);
-            return ValueTask.CompletedTask;
-        }
     }
 }

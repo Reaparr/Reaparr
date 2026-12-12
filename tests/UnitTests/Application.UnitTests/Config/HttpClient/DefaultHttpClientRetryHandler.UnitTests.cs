@@ -78,14 +78,6 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
         events[1].Properties["ElapsedMilliseconds"].ShouldBeOfType<ScalarValue>().Value.ShouldBeOfType<double>().ShouldBeGreaterThan(0);
         foreach (var entry in events)
             entry.RenderMessage().ShouldNotContain("private-value");
-        if (!recovers)
-        {
-            var options = response.RequestMessage.ShouldNotBeNull().Options;
-            options.TryGetValue(new HttpRequestOptionsKey<int>("Reaparr.RetriesPerformed"), out var retries).ShouldBeTrue();
-            retries.ShouldBe(1);
-            options.TryGetValue(new HttpRequestOptionsKey<double>("Reaparr.ElapsedMilliseconds"), out var elapsed).ShouldBeTrue();
-            elapsed.ShouldBeGreaterThan(0);
-        }
     }
 
     [Test]
@@ -297,7 +289,12 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
     {
         // Arrange
         var terminal = new StallingTerminalHandler(alwaysStalls);
-        using var client = CreateClient(terminal);
+        var clock = new RetryClock();
+        using var client = new HttpClient(new DefaultHttpClientRetryHandler(Log)
+        {
+            InnerHandler = terminal,
+            RetryTimeProvider = clock,
+        });
         using var request = new HttpRequestMessage(new HttpMethod(method), "http://plex.test/identity");
         request.SetBufferJsonResponse();
         request.SetPlexAttemptTimeout(TimeSpan.FromMilliseconds(100));
@@ -306,17 +303,36 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
         request.SetRetryProgressCallback(progress.Add);
 
         // Act
+        var pending = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, CancellationToken);
+        var overall = await clock.NextTimerAsync(CancellationToken);
+        overall.DueTime.ShouldBe(TimeSpan.FromMilliseconds(retries == 0 ? 100 : 400));
+        var attempt = await clock.NextTimerAsync(CancellationToken);
+        attempt.DueTime.ShouldBe(TimeSpan.FromMilliseconds(100));
+        attempt.Advance(TimeSpan.FromMilliseconds(99));
+        pending.IsCompleted.ShouldBeFalse();
+        terminal.RequestCount.ShouldBe(1);
+        attempt.Advance(TimeSpan.FromMilliseconds(1));
+
+        if (expectedRequests == 2)
+        {
+            var backoff = await clock.NextTimerAsync(CancellationToken);
+            backoff.DueTime.ShouldBe(TimeSpan.FromMilliseconds(200));
+            backoff.Advance(backoff.DueTime);
+            if (alwaysStalls)
+            {
+                var retry = await clock.NextTimerAsync(CancellationToken);
+                retry.DueTime.ShouldBe(TimeSpan.FromMilliseconds(100));
+                retry.Advance(retry.DueTime);
+            }
+        }
+
         if (alwaysStalls)
             await Should.ThrowAsync<Polly.Timeout.TimeoutRejectedException>(() =>
-                client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, CancellationToken)
+                pending.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken)
             );
         else
         {
-            using var response = await client.SendAsync(
-                request,
-                HttpCompletionOption.ResponseHeadersRead,
-                CancellationToken
-            );
+            using var response = await pending.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
             response.StatusCode.ShouldBe(HttpStatusCode.OK);
         }
 

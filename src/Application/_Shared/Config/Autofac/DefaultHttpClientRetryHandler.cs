@@ -28,6 +28,8 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
 
     private readonly ILogger _log = log.ForContext<DefaultHttpClientRetryHandler>();
 
+    internal TimeProvider RetryTimeProvider { get; init; } = TimeProvider.System;
+
     protected override async Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request,
         CancellationToken cancellationToken
@@ -39,9 +41,11 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
         var started = Stopwatch.GetTimestamp();
         var plexRequest = request.GetBufferJsonResponse();
 
-        var pipeline = _retryPipelines.GetOrAdd((retryCount, request.GetPlexAttemptTimeout()), static key =>
-            CreateRetryPipeline(key.RetryCount, key.Timeout)
-        );
+        var attemptTimeout = request.GetPlexAttemptTimeout();
+        var pipeline = RetryTimeProvider == TimeProvider.System
+            ? _retryPipelines.GetOrAdd((retryCount, attemptTimeout), static key =>
+                CreateRetryPipeline(key.RetryCount, key.Timeout, TimeProvider.System))
+            : CreateRetryPipeline(retryCount, attemptTimeout, RetryTimeProvider);
         var context = ResilienceContextPool.Shared.Get(cancellationToken);
         context.Properties.Set(_progressCallbackKey, progressCallback);
         context.Properties.Set(_requestUriKey, requestUri);
@@ -63,14 +67,6 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
                 .ConfigureAwait(false);
 
             var retries = context.Properties.GetValue(_latestRetryAttemptKey, 0);
-            if (!response.IsSuccessStatusCode && response.RequestMessage is { } sentRequest)
-            {
-                sentRequest.Options.Set(new HttpRequestOptionsKey<int>("Reaparr.RetriesPerformed"), retries);
-                sentRequest.Options.Set(
-                    new HttpRequestOptionsKey<double>("Reaparr.ElapsedMilliseconds"),
-                    Stopwatch.GetElapsedTime(started).TotalMilliseconds
-                );
-            }
             progressCallback?.Invoke(CreateCompletedProgress(response, requestUri, retries, retryCount));
             if (retries > 0 && (response.IsSuccessStatusCode || IsTransient(response.StatusCode, plexRequest)))
                 LogOutcome(response.IsSuccessStatusCode, retries, (int)response.StatusCode, null);
@@ -134,9 +130,11 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
                     or HttpStatusCode.ServiceUnavailable
                     or HttpStatusCode.GatewayTimeout;
 
-    private static ResiliencePipeline<HttpResponseMessage> CreateRetryPipeline(int retryCount, TimeSpan? attemptTimeout)
+    private static ResiliencePipeline<HttpResponseMessage> CreateRetryPipeline(
+        int retryCount, TimeSpan? attemptTimeout, TimeProvider timeProvider
+    )
     {
-        var builder = new ResiliencePipelineBuilder<HttpResponseMessage>();
+        var builder = new ResiliencePipelineBuilder<HttpResponseMessage> { TimeProvider = timeProvider };
         if (attemptTimeout is { } timeout)
         {
             var totalTimeout = timeout * (retryCount + 1);

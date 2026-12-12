@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using OpenTelemetry.Instrumentation.AspNetCore;
+using OpenTelemetry.Instrumentation.Http;
 using OpenTelemetry.Trace;
 using PostHog;
 using PostHog.Config;
@@ -19,6 +20,7 @@ using Reaparr.Application.Contracts;
 using Reaparr.Data.Contracts;
 using Reaparr.Environment;
 using Reaparr.Identity.Contracts;
+using Reaparr.PublicAPI;
 using Reaparr.Settings.Contracts;
 using Serilog.Events;
 using Serilog.Sinks.TestCorrelator;
@@ -145,6 +147,102 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         config.Verify();
         database.Verify();
         await receiver.StopAsync(CancellationToken);
+    }
+
+    [Test]
+    public async Task ShouldExportOnlySlowOrFailedRoutineRequestsAndKeepManualAndOrdinaryRequests()
+    {
+        // Arrange
+        var traces = new ConcurrentQueue<byte[]>();
+        var receiverBuilder = WebApplication.CreateSlimBuilder();
+        receiverBuilder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var receiver = receiverBuilder.Build();
+        receiver.MapPost(TelemetryProtocol.TracesPath, async context =>
+        {
+            using var body = new MemoryStream();
+            await context.Request.Body.CopyToAsync(body, context.RequestAborted);
+            traces.Enqueue(body.ToArray());
+            context.Response.ContentType = "application/x-protobuf";
+        });
+        await receiver.StartAsync(CancellationToken);
+
+        var build = new MockAppBuildInfo { TelemetryHost = receiver.Urls.Single(), TelemetryProjectToken = PROJECT_TOKEN };
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.ConfigureTelemetry(build, new MockAppRuntimeInfo());
+        services.Configure<AspNetCoreTraceInstrumentationOptions>(options =>
+            options.Filter = context => context.Request.Path != TelemetryProtocol.TracesPath
+        );
+        services.Configure<HttpClientTraceInstrumentationOptions>(options =>
+            options.EnrichWithHttpRequestMessage = (activity, request) =>
+            {
+                if (request.RequestUri?.AbsolutePath == "/identity" && request.Headers.TryGetValues("X-Probe", out var probes))
+                {
+                    activity.SetTag("test.client", probes.Single());
+                    activity.SetEndTime(activity.StartTimeUtc.AddMilliseconds(10));
+                }
+            }
+        );
+        await using var provider = services.BuildServiceProvider();
+        var tracer = provider.GetRequiredService<TracerProvider>();
+        using var source = new ActivitySource(TelemetryProtocol.ActivitySourceName);
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var app = builder.Build();
+        const string pollingRoute = PublicApiRoutes.DownloadClient + "/torrents/info";
+        app.MapGet(pollingRoute, Respond);
+        app.MapGet(PROBE_PATH, Respond);
+        app.MapGet("/identity", Respond);
+        await app.StartAsync(CancellationToken);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        // Act
+        var pollingPath = pollingRoute.Replace("{integrationId:guid}", IDENTITY, StringComparison.Ordinal);
+        await SendAsync(pollingPath, "fast-poll");
+        await SendAsync(pollingPath, "slow-poll");
+        await SendAsync(pollingPath, "failed-poll", 503);
+        await SendAsync(PROBE_PATH, "ordinary-api");
+        using (source.StartActivity(nameof(TelemetryActivity.ScheduledConnectionCheck), ActivityKind.Consumer).ShouldNotBeNull())
+        {
+            await SendAsync("/identity", "scheduled-success");
+            await SendAsync("/identity", "scheduled-failure", 503);
+        }
+        using (source.StartActivity(nameof(TelemetryActivity.ConnectionCheck)).ShouldNotBeNull())
+            await SendAsync("/identity", "manual-success");
+
+        await app.StopAsync(CancellationToken);
+        tracer.ForceFlush().ShouldBeTrue();
+
+        // Assert only the chosen side of each loopback request, not its peer span.
+        var exported = string.Concat(traces.Select(body => Encoding.UTF8.GetString(body)));
+        exported.ShouldNotContain("fast-poll");
+        exported.ShouldContain("slow-poll");
+        exported.ShouldContain("failed-poll");
+        exported.ShouldContain("ordinary-api");
+        exported.ShouldNotContain("scheduled-success");
+        exported.ShouldContain("scheduled-failure");
+        exported.ShouldContain("manual-success");
+
+        async Task SendAsync(string path, string probe, int status = 200)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.Add("X-Probe", probe);
+            using var response = await client.SendAsync(request, CancellationToken);
+            ((int)response.StatusCode).ShouldBe(status);
+        }
+
+        static Task Respond(HttpContext context)
+        {
+            var probe = context.Request.Headers["X-Probe"].ToString();
+            if (context.Request.Path != "/identity")
+            {
+                var span = Activity.Current.ShouldNotBeNull();
+                span.SetTag("test.server", probe);
+                span.SetEndTime(span.StartTimeUtc.AddMilliseconds(probe == "slow-poll" ? 250 : 249));
+            }
+            context.Response.StatusCode = probe is "failed-poll" or "scheduled-failure" ? 503 : 200;
+            return Task.CompletedTask;
+        }
     }
 
     [Test]
