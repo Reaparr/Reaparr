@@ -4,6 +4,12 @@ namespace Reaparr.Application;
 
 public sealed record DownloadJobPayload(DownloadTaskKey DownloadTaskKey);
 
+internal sealed class VerifiedDownload(string fileName, long sizeBytes) : Success("Download verified")
+{
+    public string FileName { get; } = fileName;
+    public long SizeBytes { get; } = sizeBytes;
+}
+
 [DisallowConcurrentExecution]
 public class DownloadJob : IJob
 {
@@ -152,6 +158,7 @@ public class DownloadJob : IJob
             }
 
             await using var plexDownloadClient = _plexDownloadClientFactory[clientType];
+            var started = Stopwatch.GetTimestamp();
             var startResult = await plexDownloadClient.Start(downloadTask.ToKey(), cancellationToken);
 
             if (startResult.IsCancelled)
@@ -195,6 +202,23 @@ public class DownloadJob : IJob
                 }
 
                 await _eventPublisher.PublishAsync(new SendNotificationResult(startResult), cancellationToken);
+            }
+            else if (_log.IsEnabled(Serilog.Events.LogEventLevel.Information)
+                && startResult.Reasons.OfType<VerifiedDownload>().FirstOrDefault() is { } file)
+            {
+                var elapsed = Stopwatch.GetElapsedTime(started);
+                var bytes = file.SizeBytes - (clientType == PlexDownloadClientType.Direct ? downloadTask.DataReceived : 0);
+                double? speed = elapsed > TimeSpan.Zero && bytes >= 0 ? bytes / elapsed.TotalSeconds : null;
+                _log.ForContext("EventName", "DownloadFinished").Here().Information(
+                    "{ClientType} download {DownloadTaskId} ({MediaFileName}) ended with {Outcome}: file size {FileSizeBytes} bytes, duration {DurationMilliseconds} ms, average speed {AverageSpeedBytesPerSecond} bytes per second",
+                    clientType,
+                    downloadTaskKey.Id,
+                    file.FileName,
+                    TelemetryOutcome.Succeeded,
+                    file.SizeBytes,
+                    elapsed.TotalMilliseconds,
+                    speed
+                );
             }
 
             return startResult;

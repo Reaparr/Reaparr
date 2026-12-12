@@ -217,6 +217,9 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         capturedOptions.LimitRate.ShouldBe(expectedLimitRate);
         attemptDownloadTask.ShouldNotBeNull();
         attemptDownloadTask!.FileName.ShouldNotBeNullOrWhiteSpace();
+        var verified = result.Reasons.OfType<VerifiedDownload>().ShouldHaveSingleItem();
+        verified.SizeBytes.ShouldBe(7_654L);
+        verified.FileName.ShouldBe(attemptDownloadTask.FileName);
         attemptOutputPath.ShouldNotBeNullOrWhiteSpace();
         attemptEffectiveSpeedLimitBytes.ShouldBe(speedLimitBytes);
         finalProgress.ShouldNotBeNull();
