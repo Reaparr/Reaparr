@@ -23,6 +23,7 @@ public static class StopWatchExtensions
             return;
         }
 
-        _log.Here().Verbose("Execution Time: took {ElapsedTime}", stopwatch.Elapsed.ToFormattedString());
+        _log.Here(sourceFilePath, memberName, sourceLineNumber)
+            .Debug("Execution Time: took {ElapsedTime}", stopwatch.Elapsed.ToFormattedString());
     }
 }
