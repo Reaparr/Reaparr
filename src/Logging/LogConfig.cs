@@ -86,6 +86,7 @@ public class LogConfig : SlimLogConfig
         {
             config.WriteTo.Logger(telemetry =>
                 telemetry
+                    .Filter.ByExcluding(Serilog.Filters.Matching.WithProperty("DownloadProgress", true))
                     .Enrich.With(PostHogLogEnricher.Instance)
                     .WriteTo.OpenTelemetry(
                         options =>
@@ -148,6 +149,12 @@ public class LogConfig : SlimLogConfig
             logEvent.RemovePropertyIfPresent(FilePath);
             logEvent.RemovePropertyIfPresent("AppRunId");
             logEvent.RemovePropertyIfPresent("ConnectionId");
+            logEvent.RemovePropertyIfPresent("quartz.scheduler.name");
+            logEvent.RemovePropertyIfPresent("quartz.scheduler.id");
+            if (logEvent.Properties.ContainsKey("RequestPath"))
+                logEvent.RemovePropertyIfPresent("EndpointPath");
+            if (logEvent.Properties.TryGetValue("Query", out var query) && query is SequenceValue { Elements.Count: 0 })
+                logEvent.RemovePropertyIfPresent("Query");
             if (
                 logEvent.Properties.TryGetValue("sessionId", out var session)
                 && session is ScalarValue { Value: null or "" }
