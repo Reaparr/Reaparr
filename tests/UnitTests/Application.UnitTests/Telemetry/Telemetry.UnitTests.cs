@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reactive.Threading.Tasks;
+using System.Runtime.ExceptionServices;
 using PostHog;
 using Quartz;
 using Reaparr.Identity.Contracts;
@@ -1246,6 +1247,7 @@ public class TelemetryUnitTests : BaseUnitTest
         terminal.ErrorSummary.ShouldBe(failure.Message);
         var captured = captures.Single();
         captured.Exception.ShouldBeSameAs(failure);
+        captured.Properties.ShouldNotContainKey(TelemetryProperty.ExceptionStackTraces);
         var worker = captured.Activity.ShouldNotBeNull();
         worker.OperationName.ShouldBe(nameof(TelemetryActivity.PlexAccessRefresh));
         worker.Kind.ShouldBe(ActivityKind.Consumer);
@@ -1283,6 +1285,76 @@ public class TelemetryUnitTests : BaseUnitTest
         client.Verify();
         executor.Verify();
         sink.Verify();
+    }
+
+    [Test]
+    public async Task ShouldPreserveStackText_WhenNestedCancellationHasNoRuntimeFrames()
+    {
+        // Arrange
+        SetAppBuildInfo(build =>
+        {
+            build.TelemetryHost = HOST;
+            build.TelemetryProjectToken = "phc_test";
+        });
+        var original = await Should.ThrowAsync<TaskCanceledException>(async () =>
+        {
+            await Task.Yield();
+            throw new TaskCanceledException("Cancelled");
+        });
+        var wrapper = new OperationCanceledException("Password=private", original);
+        ExceptionDispatchInfo.SetCurrentStackTrace(wrapper);
+        var timeout = new TimeoutException("Timed out", wrapper);
+        var failure = new AggregateException(new IOException(), timeout);
+        var expectedStack = wrapper.StackTrace.ShouldNotBeNull();
+        new StackTrace(wrapper).FrameCount.ShouldBe(0);
+        using var source = new ActivitySource(TelemetryProtocol.ActivitySourceName);
+        var user = new Mock<IUserService>(MockBehavior.Strict);
+        var client = new Mock<IPostHogClient>(MockBehavior.Strict);
+        user.Setup(x => x.GetTelemetryId()).ReturnsAsync(IDENTITY).Verifiable(Times.Once());
+        client
+            .Setup(x =>
+                x.Capture(
+                    IDENTITY,
+                    TelemetryProtocol.ProfileEvent,
+                    It.IsAny<Dictionary<string, object>>(),
+                    null,
+                    null,
+                    null
+                )
+            )
+            .Returns(true)
+            .Verifiable(Times.Once());
+        Dictionary<string, object>? captured = null;
+        client
+            .Setup(x => x.CaptureException(failure, IDENTITY, It.IsAny<Dictionary<string, object>>(), null, null, null))
+            .Callback<Exception, string, Dictionary<string, object>?, GroupCollection?, object?, DateTimeOffset?>(
+                (_, _, properties, _, _, _) => captured = properties
+            )
+            .Returns(true)
+            .Verifiable(Times.Once());
+        using var telemetry = new Telemetry(
+            client.Object,
+            Mock.Container.Resolve<IAppBuildInfo>(),
+            Mock.Container.Resolve<IAppRuntimeInfo>(),
+            user.Object,
+            source,
+            new UserSettings()
+        );
+        await telemetry.InitializeAsync();
+
+        // Act
+        telemetry.CaptureException(failure, TelemetryActivity.PlexAccessRefresh);
+
+        // Assert
+        var properties = captured.ShouldNotBeNull();
+        properties[TelemetryProperty.Stage].ShouldBe(nameof(TelemetryActivity.PlexAccessRefresh));
+        var traces = JsonSerializer.SerializeToElement(properties[TelemetryProperty.ExceptionStackTraces]);
+        var trace = traces.EnumerateArray().Single();
+        trace.GetProperty("type").GetString().ShouldBe(typeof(OperationCanceledException).FullName);
+        trace.GetProperty("stack_trace").GetString().ShouldBe(expectedStack);
+        trace.GetRawText().ShouldNotContain("Password=private");
+        user.Verify();
+        client.Verify();
     }
 
     [Test]

@@ -306,6 +306,7 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
             if (exception is not null)
             {
                 Activity.Current?.SetStatus(ActivityStatusCode.Error);
+                AddTextOnlyStackTraces(exception, properties);
                 return _client.CaptureException(exception, _telemetryId, properties, groups: null, flags: null);
             }
 
@@ -320,6 +321,33 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
                 );
         });
         return captureResult is { IsSuccess: true, Value: true };
+    }
+
+    private static void AddTextOnlyStackTraces(Exception exception, Dictionary<string, object> properties)
+    {
+        List<object>? traces = null;
+        Collect(exception, 0);
+        if (traces is not null)
+            properties[TelemetryProperty.ExceptionStackTraces] = traces;
+
+        void Collect(Exception current, int depth)
+        {
+            // Polly can set stack text without throwing the wrapper. PostHog only reads runtime frames.
+            if (current.TargetSite is null && current.StackTrace is { Length: > 0 } text)
+                (traces ??= []).Add(new { type = current.GetType().FullName, stack_trace = text });
+
+            // Match the native SDK's exception depth limit.
+            if (depth >= 4)
+                return;
+
+            if (current is AggregateException aggregate)
+            {
+                foreach (var inner in aggregate.InnerExceptions)
+                    Collect(inner, depth + 1);
+            }
+            else if (current.InnerException is { } cause)
+                Collect(cause, depth + 1);
+        }
     }
 
     /// <summary>
