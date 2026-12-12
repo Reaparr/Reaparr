@@ -133,6 +133,7 @@ public class CheckAllConnectionsStatusByPlexServerJobUnitTests : BaseUnitTest<Ch
             .Setup(x => x.SendJobStatusUpdateAsync(It.IsAny<JobStatusUpdate<CheckAllConnectionStatusUpdateDTO>>()))
             .Returns(Task.CompletedTask);
         var dispatchedCommands = new List<CheckAllConnectionsStatusByPlexServerCommand>();
+        var offline = new PlexServerOfflineError("Plex server is unavailable");
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<CheckAllConnectionsStatusByPlexServerCommand>(), It.IsAny<CancellationToken>()))
             .Returns<ICommand<Result<List<PlexServerStatus>>>, CancellationToken>(
@@ -142,7 +143,7 @@ public class CheckAllConnectionsStatusByPlexServerJobUnitTests : BaseUnitTest<Ch
                     dispatchedCommands.Add(command);
                     return Task.FromResult(
                         command.PlexServerId == plexServerIds[0]
-                            ? Result.Fail<List<PlexServerStatus>>(new PlexServerOfflineError("Plex server is unavailable"))
+                            ? Result.Fail<List<PlexServerStatus>>(offline)
                             : Result.Ok(new List<PlexServerStatus>())
                     );
                 }
@@ -150,7 +151,7 @@ public class CheckAllConnectionsStatusByPlexServerJobUnitTests : BaseUnitTest<Ch
         var context = SetupJobContext();
         Mock.Mock<ITelemetry>()
             .Setup(x => x.CaptureErrors(
-                It.Is<ResultBase>(r => r.IsFailed && r.Errors.Count == 1 && r.Errors[0] is PlexServerOfflineError),
+                It.Is<ResultBase>(r => r.IsFailed && r.Errors.Count == 1 && r.Errors[0] == offline),
                 TelemetryActivity.ScheduledConnectionCheck
             ))
             .Verifiable(Times.Once());

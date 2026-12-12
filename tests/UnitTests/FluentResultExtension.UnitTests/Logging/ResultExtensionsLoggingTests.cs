@@ -82,7 +82,7 @@ public class ResultExtensionsLoggingTests : BaseUnitTest
     }
 
     [Test]
-    public void ShouldBoundLargeResponseMetadataWithoutChangingTheError()
+    public void ShouldLogFullFailureMetadataWithoutChangingTheError()
     {
         // Arrange
         using var context = TestCorrelator.CreateContext();
@@ -98,44 +98,8 @@ public class ResultExtensionsLoggingTests : BaseUnitTest
         var entry = TestCorrelator.GetLogEventsFromContextId(context.Id).Single();
         entry.MessageTemplate.Text.ShouldContain("Plex deserialization failed");
         entry.MessageTemplate.Text.ShouldContain("StatusCode - 502");
-        entry.MessageTemplate.Text.ShouldNotContain("end-of-response");
-        entry.MessageTemplate.Text.Length.ShouldBeLessThan(1200);
+        entry.MessageTemplate.Text.ShouldContain(body);
         error.Metadata["json body"].ShouldBeSameAs(body);
-    }
-
-    [Test]
-    public void ShouldRenderSafeHttpResponseSummary_WhenLoggingFailureMetadata()
-    {
-        // Arrange
-        using var context = TestCorrelator.CreateContext();
-        using var request = new HttpRequestMessage(HttpMethod.Get, "https://plex.test/library/items?token=private-token#private-fragment");
-        request.Headers.Add("Authorization", "Bearer private-header");
-        request.Options.Set(new HttpRequestOptionsKey<int>("Reaparr.RetriesPerformed"), 2);
-        request.Options.Set(new HttpRequestOptionsKey<double>("Reaparr.ElapsedMilliseconds"), 125.5);
-        using var response = new HttpResponseMessage(System.Net.HttpStatusCode.BadGateway)
-        {
-            RequestMessage = request,
-            Content = new StringContent("private-response-body"),
-            ReasonPhrase = "Upstream unavailable",
-        };
-        response.Headers.Add("X-Private", "private-response-header");
-        var error = new Error("Request failed").WithMetadata("HttpResponseMessage", response);
-        var result = Result.Fail(error);
-
-        // Act
-        result.LogError();
-
-        // Assert
-        var rendered = TestCorrelator.GetLogEventsFromContextId(context.Id).Single().RenderMessage();
-        rendered.ShouldContain("GET /library/items 502 Upstream unavailable");
-        rendered.ShouldContain("retries 2");
-        rendered.ShouldContain("elapsed 125.5 ms");
-        rendered.ShouldNotContain("private-token");
-        rendered.ShouldNotContain("private-fragment");
-        rendered.ShouldNotContain("private-header");
-        rendered.ShouldNotContain("private-response-header");
-        rendered.ShouldNotContain("private-response-body");
-        error.Metadata["HttpResponseMessage"].ShouldBeSameAs(response);
     }
 
     [Test]

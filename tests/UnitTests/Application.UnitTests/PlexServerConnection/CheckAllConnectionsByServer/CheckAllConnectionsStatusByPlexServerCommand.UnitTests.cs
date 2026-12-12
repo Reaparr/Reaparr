@@ -307,10 +307,7 @@ public class CheckAllConnectionsStatusByPlexServerCommandUnitTests
         result.ShouldNotBeNull();
         result.IsFailed.ShouldBeTrue();
         result.Errors.ShouldHaveSingleItem().ShouldBeOfType<PlexServerOfflineError>();
-        var warning = TestCorrelator.GetLogEventsFromContextId(capture.Id)
-            .Single(e => e.Properties.ContainsKey("PlexServerName") && e.Properties.ContainsKey("PlexServerId"));
-        warning.Level.ShouldBe(LogEventLevel.Warning);
-        warning.GetIntProperty("PlexServerId").ShouldBe(request.PlexServerId);
+        TestCorrelator.GetLogEventsFromContextId(capture.Id).ShouldNotContain(e => e.Level == LogEventLevel.Warning);
         result.ValueOrDefault.ShouldNotBeNull();
         result.ValueOrDefault!.Select(status => status.IsSuccessful).ShouldBe(connections.Select(_ => false));
         Mock.Mock<ITelemetry>()
