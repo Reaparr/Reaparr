@@ -96,6 +96,7 @@ public class DbContextExtensionsDownloadTasksPhotoUnitTests : BaseUnitTest
             .Children.Select(x => (x.Id, x.ParentId, x.IsDownloadable))
             .ShouldBe([(childFile.Id, child.Id, true)]);
         detail.Children.Single(x => x.Id == rootFile.Id).Children.ShouldBeEmpty();
+        (await dbContext.GetAffectedRootDownloadTaskIdsAsync([childFile.Id], CancellationToken)).ShouldBe([root.Id]);
         (
             await dbContext.GetAffectedRootDownloadTaskIdsAsync(
                 [root.Id, child.Id, rootFile.Id, childFile.Id],

@@ -2100,104 +2100,76 @@ public static partial class DbContextExtensions
         CancellationToken ct
     )
     {
-        // TODO ugly inconsistent method, needs to be cleaned up and refactored to be more consistent with the rest of the codebase
         if (downloadTaskIds.Count == 0)
             return [];
 
-        var movieRootIds = await dbContext
-            .DownloadTaskMovie.Where(x => downloadTaskIds.Contains(x.Id))
-            .Select(x => x.Id)
-            .ToListAsync(ct);
-
-        var movieFileRootIds = await dbContext
+        var movies = dbContext.DownloadTaskMovie.Where(x => downloadTaskIds.Contains(x.Id)).Select(x => x.Id);
+        var movieFiles = dbContext
             .DownloadTaskMovieFile.Where(x => downloadTaskIds.Contains(x.Id))
-            .Select(x => x.ParentId)
-            .ToListAsync(ct);
-
-        var tvShowRootIds = await dbContext
-            .DownloadTaskTvShow.Where(x => downloadTaskIds.Contains(x.Id))
-            .Select(x => x.Id)
-            .ToListAsync(ct);
-
-        var directSeasonRootIds = await dbContext
+            .Select(x => x.ParentId);
+        var shows = dbContext.DownloadTaskTvShow.Where(x => downloadTaskIds.Contains(x.Id)).Select(x => x.Id);
+        var seasons = dbContext
             .DownloadTaskTvShowSeason.Where(x => downloadTaskIds.Contains(x.Id))
-            .Select(x => x.ParentId)
-            .ToListAsync(ct);
-
-        var episodeSeasonIds = await dbContext
+            .Select(x => x.ParentId);
+        var episodes = dbContext
             .DownloadTaskTvShowEpisode.Where(x => downloadTaskIds.Contains(x.Id))
-            .Select(x => x.ParentId)
-            .ToListAsync(ct);
-
-        var episodeFileEpisodeIds = await dbContext
+            .Select(x => x.Parent!.ParentId);
+        var episodeFiles = dbContext
             .DownloadTaskTvShowEpisodeFile.Where(x => downloadTaskIds.Contains(x.Id))
-            .Select(x => x.ParentId)
+            .Select(x => x.Parent!.Parent!.ParentId);
+        var artists = dbContext.DownloadTaskMusicArtists.Where(x => downloadTaskIds.Contains(x.Id)).Select(x => x.Id);
+        var albums = dbContext
+            .DownloadTaskMusicAlbums.Where(x => downloadTaskIds.Contains(x.Id))
+            .Select(x => x.ParentId);
+        var tracks = dbContext
+            .DownloadTaskMusicTracks.Where(x => downloadTaskIds.Contains(x.Id))
+            .Select(x => x.Parent!.ParentId);
+        var trackFiles = dbContext
+            .DownloadTaskMusicTrackFiles.Where(x => downloadTaskIds.Contains(x.Id))
+            .Select(x => x.Parent!.Parent!.ParentId);
+        var videos = dbContext.DownloadTaskOtherVideos.Where(x => downloadTaskIds.Contains(x.Id)).Select(x => x.Id);
+        var videoFiles = dbContext
+            .DownloadTaskOtherVideoFiles.Where(x => downloadTaskIds.Contains(x.Id))
+            .Select(x => x.ParentId);
+
+        var rootIds = await movies
+            .Concat(movieFiles)
+            .Concat(shows)
+            .Concat(seasons)
+            .Concat(episodes)
+            .Concat(episodeFiles)
+            .Concat(artists)
+            .Concat(albums)
+            .Concat(tracks)
+            .Concat(trackFiles)
+            .Concat(videos)
+            .Concat(videoFiles)
+            .ToHashSetAsync(ct);
+
+        // Photo folders can nest arbitrarily. Walk only the selected branches, one level per query.
+        var fileParents = dbContext
+            .DownloadTaskPhotoImageFiles.Where(x => downloadTaskIds.Contains(x.Id))
+            .Select(x => x.ParentId);
+        var folders = dbContext.DownloadTaskPhotoFolders.Select(x => new { x.Id, x.ParentId });
+        var level = await folders
+            .Where(x => downloadTaskIds.Contains(x.Id) || fileParents.Contains(x.Id))
             .ToListAsync(ct);
-
-        var rootIds = new HashSet<Guid>(
-            movieRootIds.Concat(movieFileRootIds).Concat(tvShowRootIds).Concat(directSeasonRootIds)
-        );
-
-        var seasonIds = episodeSeasonIds;
-        if (episodeFileEpisodeIds.Count > 0)
+        while (level.Count > 0)
         {
-            var episodeDerivedSeasonIds = await dbContext
-                .DownloadTaskTvShowEpisode.Where(x => episodeFileEpisodeIds.Contains(x.Id))
-                .Select(x => x.ParentId)
-                .ToListAsync(ct);
-            seasonIds = seasonIds.Concat(episodeDerivedSeasonIds).Distinct().ToList();
-        }
+            var parents = new HashSet<Guid>();
+            foreach (var folder in level)
+            {
+                if (folder.ParentId is { } parentId)
+                    parents.Add(parentId);
+                else
+                    rootIds.Add(folder.Id);
+            }
 
-        if (seasonIds.Count > 0)
-        {
-            var seasonRootIds = await dbContext
-                .DownloadTaskTvShowSeason.Where(x => seasonIds.Contains(x.Id))
-                .Select(x => x.ParentId)
-                .ToListAsync(ct);
-            rootIds.UnionWith(seasonRootIds);
-        }
+            if (parents.Count == 0)
+                break;
 
-        var photoFolders = await dbContext
-            .DownloadTaskPhotoFolders.Select(x => new { x.Id, x.ParentId })
-            .ToListAsync(ct);
-        var photoParentsById = photoFolders.ToDictionary(x => x.Id, x => x.ParentId);
-        var photoSelectedFolderIds = downloadTaskIds.Where(photoParentsById.ContainsKey).ToList();
-        photoSelectedFolderIds.AddRange(
-            await dbContext
-                .DownloadTaskPhotoImageFiles.Where(x => downloadTaskIds.Contains(x.Id))
-                .Select(x => x.ParentId)
-                .ToListAsync(ct)
-        );
-        foreach (var selectedFolderId in photoSelectedFolderIds.Distinct())
-        {
-            var currentId = selectedFolderId;
-            while (photoParentsById.TryGetValue(currentId, out var parentId) && parentId is { } parent)
-                currentId = parent;
-            rootIds.Add(currentId);
+            level = await folders.Where(x => parents.Contains(x.Id)).ToListAsync(ct);
         }
-        rootIds.UnionWith(
-            await dbContext
-                .DownloadTaskMusicArtists.Where(x =>
-                    downloadTaskIds.Contains(x.Id)
-                    || x.Children.Any(album =>
-                        downloadTaskIds.Contains(album.Id)
-                        || album.Children.Any(track =>
-                            downloadTaskIds.Contains(track.Id)
-                            || track.Children.Any(file => downloadTaskIds.Contains(file.Id))
-                        )
-                    )
-                )
-                .Select(x => x.Id)
-                .ToListAsync(ct)
-        );
-        rootIds.UnionWith(
-            await dbContext
-                .DownloadTaskOtherVideos.Where(x =>
-                    downloadTaskIds.Contains(x.Id) || x.Children.Any(file => downloadTaskIds.Contains(file.Id))
-                )
-                .Select(x => x.Id)
-                .ToListAsync(ct)
-        );
 
         return rootIds;
     }
