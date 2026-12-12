@@ -11,7 +11,7 @@ public record PlexServerSettingItemModule : BaseSettingsModule<PlexServerSetting
             AllowStreamDownloader = false,
         };
 
-    // TODO:Update this name when the Server name is updated
+    // User-defined alias. Leave it empty to display the current name from Plex.
     public required string PlexServerName
     {
         get;
