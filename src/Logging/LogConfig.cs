@@ -35,10 +35,6 @@ public class LogConfig : SlimLogConfig
                 options.MaskingOperators = [new EmailAddressMaskingOperator(), new UrlMaskingOperator()];
                 var sensitiveProperties = new[]
                 {
-                    "PlexLibraryTitle",
-                    "PlexAccountDisplayName",
-                    "PlexLibraryName",
-                    "PlexServerName",
                     "UserName",
                     "PublicAddress",
                     "PlexServerConnectionUrl",
