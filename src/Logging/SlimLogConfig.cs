@@ -6,20 +6,20 @@ namespace Reaparr.Logging;
 
 public class SlimLogConfig
 {
-    public static string FileName => nameof(FileName);
+    public static string FileName => "LogFileName";
 
-    public static string FilePath => nameof(FilePath);
+    public static string FilePath => "LogFilePath";
 
-    public static string MethodName => nameof(MethodName);
+    public static string MethodName => "LogMethodName";
 
-    public static string LineNumber => nameof(LineNumber);
+    public static string LineNumber => "LogLineNumber";
 
     public static string SourceContext => nameof(SourceContext);
 
     private const string TEMPLATE_TEXT =
         "{@t:HH:mm:ss} [{@l}] "
-        + "{#if FileName is not null}"
-        + "[{FileName}:{LineNumber}.{MethodName}()]"
+        + "{#if CallerFileName is not null}"
+        + "[{CallerFileName}:{CallerLineNumber}.{CallerMethodName}()]"
         + "{#else}"
         + "[{SourceContext}]"
         + "{#end} => {@m}\n{@x}\n"

@@ -16,11 +16,11 @@ public static partial class LogExtensions
         [CallerMemberName] string memberName = "",
         [CallerLineNumber] int sourceLineNumber = 0
     ) =>
-        logger // TODO Rename these, they are too generic and are continuously overridden accidentally
-            .ForContext(nameof(SlimLogConfig.FileName), Path.GetFileName(sourceFilePath))
-            .ForContext(nameof(SlimLogConfig.FilePath), sourceFilePath)
-            .ForContext(nameof(SlimLogConfig.MethodName), memberName)
-            .ForContext(nameof(SlimLogConfig.LineNumber), sourceLineNumber);
+        logger
+            .ForContext(SlimLogConfig.FileName, Path.GetFileName(sourceFilePath))
+            .ForContext(SlimLogConfig.FilePath, sourceFilePath)
+            .ForContext(SlimLogConfig.MethodName, memberName)
+            .ForContext(SlimLogConfig.LineNumber, sourceLineNumber);
 
     // This adapter intentionally binds caller-supplied Serilog templates before rendering them.
     // ReSharper disable TemplateIsNotCompileTimeConstantProblem

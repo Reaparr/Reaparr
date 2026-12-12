@@ -143,6 +143,39 @@ public class LogExtensionsUnitTests : BaseUnitTest
     }
 
     [Test]
+    public void ShouldPreserveCallerLocation_WhenMessagePropertiesDescribeAnotherFile()
+    {
+        // Arrange
+        var log = CreateTestLogger(LogEventLevel.Information);
+        using var context = TestCorrelator.CreateContext();
+
+        // Act
+        log.Here()
+            .Information(
+                "Read {FileName} at {FilePath} via {MethodName} on line {LineNumber}",
+                "media.txt",
+                "/downloads/media.txt",
+                "ReadLine",
+                42
+            );
+
+        // Assert
+        var entry = TestCorrelator.GetLogEventsFromContextId(context.Id).Single();
+        entry.GetStringProperty("FileName").ShouldBe("media.txt");
+        entry.GetStringProperty("FilePath").ShouldBe("/downloads/media.txt");
+        entry.GetStringProperty("MethodName").ShouldBe("ReadLine");
+        entry.GetIntProperty("LineNumber").ShouldBe(42);
+        Path.GetFileName(entry.GetStringProperty("CallerFilePath")).ShouldBe("LogExtensions.UnitTests.cs");
+        var callerLine = entry.GetIntProperty("CallerLineNumber");
+        (callerLine is > 0).ShouldBeTrue();
+        entry
+            .ToLiveLogEvent()
+            .SourceContext.ShouldBe(
+                $"LogExtensions.UnitTests.cs:{callerLine}.{nameof(ShouldPreserveCallerLocation_WhenMessagePropertiesDescribeAnotherFile)}()"
+            );
+    }
+
+    [Test]
     public void ShouldUsePluginMasking_WhenLoggingDebugApiCallInMaskedMode()
     {
         // Arrange
