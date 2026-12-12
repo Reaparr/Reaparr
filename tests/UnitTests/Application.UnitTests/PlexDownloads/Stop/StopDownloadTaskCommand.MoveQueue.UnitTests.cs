@@ -5,12 +5,15 @@ namespace Reaparr.Application.UnitTests;
 public class StopDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<StopDownloadTaskCommand>
 {
     [Test]
-    [Arguments(false, false)]
-    [Arguments(true, false)]
-    [Arguments(false, true)]
+    [Arguments(false, false, false)]
+    [Arguments(false, false, true)]
+    [Arguments(true, false, false)]
+    [Arguments(true, false, true)]
+    [Arguments(false, true, false)]
     public async Task ShouldContinueWaitingMoveOnlyAfterCurrentMoveIsStopped_UnlessStopFailsOrHostStops(
         bool stopFails,
-        bool shuttingDown
+        bool shuttingDown,
+        bool resolved
     )
     {
         // Arrange
@@ -50,6 +53,9 @@ public class StopDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Sto
         );
         byte[] bytes = [11, 22, 33, 44];
         SetupFileSystem(fs => fs.AddFile(target.DownloadFilePath, new MockFileData(bytes)));
+        var command = resolved
+            ? new StopDownloadTaskCommand(targetKey, deleteFiles: false)
+            : new StopDownloadTaskCommand(target.Id, DeleteFiles: false);
         using var stopping = new CancellationTokenSource();
         if (shuttingDown)
             await stopping.CancelAsync();
@@ -72,7 +78,7 @@ public class StopDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Sto
             .Verifiable(!stopFails && !shuttingDown ? Times.Once() : Times.Never());
 
         // Act
-        var result = await TestHandlerExecuteAsync(new StopDownloadTaskCommand(target.Id, DeleteFiles: false));
+        var result = await TestHandlerExecuteAsync(command);
 
         // Assert
         result.IsFailed.ShouldBe(stopFails);
@@ -119,5 +125,28 @@ public class StopDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Sto
                 x => x.Send(It.IsAny<DeleteDownloadTaskFilesCommand>(), It.IsAny<CancellationToken>()),
                 Times.Never()
             );
+    }
+
+    [Test]
+    public async Task ShouldNotStopAnotherTask_WhenResolvedFileTypeDoesNotMatchTheId()
+    {
+        // Arrange
+        await SetupDatabase(33003, config => config.MovieDownloadTasksCount = 1);
+        var dbContext = IDbContext;
+        var file = await dbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var wrongKey = file.ToKey() with { Type = DownloadTaskType.EpisodeData };
+        file.DownloadStatus.ShouldBe(DownloadStatus.Queued);
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new StopDownloadTaskCommand(wrongKey));
+
+        // Assert
+        result.Has404NotFoundError().ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        (await dbContext.GetDownloadStatusAsync(file.ToKey())).ShouldBe(DownloadStatus.Queued);
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Verify(x => x.IsDownloading(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()), Times.Never());
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<DeleteDownloadTaskFilesCommand>(), It.IsAny<CancellationToken>()), Times.Never());
     }
 }

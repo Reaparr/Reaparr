@@ -346,8 +346,8 @@ public class DeleteTorrentEndpointUnitTests : BaseEndpointUnitTest<DeleteTorrent
             .Verify(
                 x =>
                     x.Send(
-                        It.Is<StopDownloadTaskCommand>(cmd => cmd.DownloadTaskGuid == downloadingTask.Id),
-                        It.IsAny<CancellationToken>()
+                        It.Is<StopDownloadTaskCommand>(cmd => cmd.ResolvedKey == downloadingTask.ToKey() && cmd.DeleteFiles),
+                        CancellationToken
                     ),
                 Times.Once
             );
@@ -507,8 +507,8 @@ public class DeleteTorrentEndpointUnitTests : BaseEndpointUnitTest<DeleteTorrent
             .Verify(
                 x =>
                     x.Send(
-                        It.Is<StopDownloadTaskCommand>(cmd => cmd.DownloadTaskGuid == movieFile.Id && !cmd.DeleteFiles),
-                        It.IsAny<CancellationToken>()
+                        It.Is<StopDownloadTaskCommand>(cmd => cmd.ResolvedKey == movieFile.ToKey() && !cmd.DeleteFiles),
+                        CancellationToken
                     ),
                 Times.Once
             );

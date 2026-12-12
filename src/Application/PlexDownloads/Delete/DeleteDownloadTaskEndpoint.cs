@@ -61,7 +61,7 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
 
         foreach (var key in keys)
         {
-            var stopResult = await _commandExecutor.Send(new StopDownloadTaskCommand(key.Id), ct);
+            var stopResult = await _commandExecutor.Send(new StopDownloadTaskCommand(key), ct);
             if (stopResult.IsFailed)
             {
                 _telemetry.DownloadDeletionProcessed(req.DownloadTaskIds, keys, stopResult);

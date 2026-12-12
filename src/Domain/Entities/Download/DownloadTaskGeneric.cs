@@ -115,6 +115,25 @@ public record DownloadTaskGeneric : IDownloadTaskProgress, IDownloadFileTransfer
             PlexLibraryId = PlexLibraryId,
         };
 
+    public List<DownloadTaskKey> GetDownloadableChildTaskKeys()
+    {
+        var keys = new List<DownloadTaskKey>();
+        Collect(this);
+        return keys;
+
+        void Collect(DownloadTaskGeneric task)
+        {
+            if (task.IsDownloadable)
+                keys.Add(task.ToKey());
+
+            if (task.Children.Count == 0)
+                return;
+
+            foreach (var child in task.Children.OrderByNatural(x => x.FullTitle))
+                Collect(child);
+        }
+    }
+
     public override string ToString() =>
         $"[DownloadTaskProgress {Title} - {Percentage}% - {DataFormat.FormatSpeedString(Speed)} - {DataFormat.FormatSizeString(DownloadTaskPhase == DownloadTaskPhase.FileTransfer ? FileDataTransferred : DataReceived)} / {DataFormat.FormatSizeString(DataTotal)} - {DataFormat.FormatTimeSpanString(TimeSpan.FromSeconds(TimeRemaining))}]";
 

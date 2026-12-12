@@ -636,7 +636,37 @@ public class DbContextExtensionsDownloadTasksUnitTests : BaseUnitTest
     }
 
     [Test]
+    public async Task ShouldReturnDistinctTypedKeysInLookupOrder_WhenIdsExceedTheSqliteParameterLimit()
+    {
+        // Arrange
+        await SetupDatabase(81432, config =>
+        {
+            config.MovieDownloadTasksCount = 1;
+            config.TvShowDownloadTasksCount = 1;
+            config.TvShowSeasonDownloadTasksCount = 1;
+            config.TvShowEpisodeDownloadTasksCount = 1;
+        });
+        var dbContext = IDbContext;
+        var movie = (await dbContext.DownloadTaskMovie.SingleAsync(CancellationToken)).ToKey();
+        var file = (await dbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken)).ToKey();
+        var show = (await dbContext.DownloadTaskTvShow.SingleAsync(CancellationToken)).ToKey();
+        var ids = Enumerable.Range(1, 32768)
+            .Select(i => new Guid(i, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+            .Prepend(file.Id)
+            .Concat([Guid.Empty, movie.Id, show.Id, file.Id])
+            .ToArray();
+
+        // Act
+        var result = await dbContext.GetDownloadTaskKeysAsync(ids, CancellationToken);
+
+        // Assert
+        result.ShouldBe([show, movie, file]);
+    }
+
+    [Test]
     [Arguments(0)]
+    [Arguments(4)]
+    [Arguments(5)]
     [Arguments(32768)]
     public async Task ShouldReturnMatchingMoviesBeforeTvWithoutDuplicates_WhenFilteringMixedKeys(int missingCount)
     {

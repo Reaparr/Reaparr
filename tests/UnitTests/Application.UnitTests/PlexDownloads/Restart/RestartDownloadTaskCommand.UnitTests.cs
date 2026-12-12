@@ -78,7 +78,7 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
             task.ShouldNotBeNull();
             task.DownloadStatus.ShouldBe(DownloadStatus.Queued);
 
-            Mock.VerifyEventPublished(() => new StopDownloadTaskCommand(childKey.Id), Times.Once());
+            Mock.VerifyEventPublished(() => new StopDownloadTaskCommand(childKey), Times.Once());
             Mock.Mock<IDownloadTaskUpdateDispatcher>()
                 .Verify(
                     x =>
@@ -280,7 +280,7 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
                 }
             );
 
-        Mock.SetupCommand(() => new StopDownloadTaskCommand(failedChild.Id))
+        Mock.SetupCommand(() => new StopDownloadTaskCommand(failedChild))
             .ReturnsAsync(stopFailure)
             .Verifiable(Times.Once());
 
@@ -301,7 +301,7 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
         failedChildAfter.ShouldNotBeNull();
         failedChildAfter.DownloadStatus.ShouldNotBe(DownloadStatus.Restarting);
 
-        Mock.VerifyEventPublished(() => new StopDownloadTaskCommand(failedChild.Id), Times.Once());
+        Mock.VerifyEventPublished(() => new StopDownloadTaskCommand(failedChild), Times.Once());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
                 x =>
@@ -542,7 +542,7 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
             var childAfter = await IDbContext.GetDownloadTaskFileAsync(childKey, CancellationToken);
             childAfter.ShouldNotBeNull();
             childAfter.DownloadStatus.ShouldBe(DownloadStatus.Queued);
-            Mock.VerifyEventPublished(() => new StopDownloadTaskCommand(childKey.Id), Times.Once());
+            Mock.VerifyEventPublished(() => new StopDownloadTaskCommand(childKey), Times.Once());
         }
     }
 
