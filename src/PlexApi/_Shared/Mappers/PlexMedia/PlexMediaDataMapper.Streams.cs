@@ -68,13 +68,23 @@ public static partial class PlexMediaDataMapper
             }),
         ];
 
-    private static StreamLanguage ToStreamLanguage(this LibraryMediaItemStreamDTO stream) =>
-        new()
+    private static StreamLanguage ToStreamLanguage(this LibraryMediaItemStreamDTO stream)
+    {
+        var code = stream.LanguageCode;
+        var tag = stream.LanguageTag;
+        if (
+            stream.StreamType == StreamType.Audio
+            && string.IsNullOrWhiteSpace(code)
+            && string.IsNullOrWhiteSpace(tag)
+            && StreamLanguageMapper.FindByName(stream.Language) is { } language
+        )
         {
-            Id = 0,
-            LanguageCode = stream.LanguageCode,
-            LanguageTag = stream.LanguageTag,
-        };
+            code = language.Code;
+            tag = language.Tag;
+        }
+
+        return new StreamLanguage { LanguageCode = code, LanguageTag = tag };
+    }
 
     private static string? NormalizeSidecarFormat(this LibraryMediaItemStreamDTO stream)
     {
