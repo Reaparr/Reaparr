@@ -5,6 +5,105 @@ namespace Reaparr.PublicAPI.UnitTests;
 public class SearchGenericCommandUnitTests : BaseCommandUnitTest<SearchGenericCommand>
 {
     [Test]
+    public async Task ShouldReportDistinctAudioLanguagesPerRelease_WhenRequestedAcrossMediaTypes()
+    {
+        // Arrange
+        await SetupDatabase(47391, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 1;
+            config.IncludeMultiPartMovies = false;
+            config.PlexTvShowLibraryCount = 1;
+            config.TvShowCount = 1;
+            config.TvShowSeasonCount = 1;
+            config.TvShowEpisodeCount = 1;
+        });
+        var dbContext = IDbContext;
+        var movie = await dbContext.PlexMovieData.SingleAsync(CancellationToken);
+        var episode = await dbContext.PlexTvShowEpisodeData.SingleAsync(CancellationToken);
+        var japanese = new StreamLanguage { LanguageCode = "jpn", LanguageTag = "" };
+        dbContext.PlexMovieDataStreams.Add(
+            new PlexMovieDataStream
+            {
+                MediaDataId = movie.Id,
+                PlexApiStreamId = 10,
+                StreamType = StreamType.Audio,
+                LanguageId = 0,
+                Language = new StreamLanguage { LanguageCode = "spa", LanguageTag = "es" },
+            }
+        );
+        var streams = new[]
+        {
+            (StreamType.Audio, japanese),
+            (StreamType.Audio, new StreamLanguage { LanguageCode = "fra", LanguageTag = "fr-ca" }),
+            (StreamType.Audio, new StreamLanguage { LanguageCode = "fra", LanguageTag = "fr" }),
+            (StreamType.Audio, new StreamLanguage { LanguageCode = "por", LanguageTag = "pt-br" }),
+            (StreamType.Audio, new StreamLanguage { LanguageCode = "por", LanguageTag = "pt-br-x-full" }),
+            (StreamType.Audio, new StreamLanguage { LanguageCode = "por", LanguageTag = "pt-pt" }),
+            (StreamType.Audio, new StreamLanguage { LanguageCode = "spa", LanguageTag = "es-mx" }),
+            (StreamType.Audio, new StreamLanguage { LanguageCode = "spa", LanguageTag = "es-419" }),
+            (StreamType.Audio, new StreamLanguage { LanguageCode = "spa", LanguageTag = "es-ar" }),
+            (StreamType.Audio, new StreamLanguage { LanguageCode = "nob", LanguageTag = "nb" }),
+            (StreamType.Audio, new StreamLanguage { LanguageCode = "nor", LanguageTag = "no" }),
+            (StreamType.Audio, new StreamLanguage { LanguageCode = "", LanguageTag = "dutch" }),
+            (StreamType.Audio, new StreamLanguage { LanguageCode = "ger", LanguageTag = "" }),
+            (StreamType.Audio, new StreamLanguage { LanguageCode = "", LanguageTag = "ko-kr" }),
+            (StreamType.Audio, new StreamLanguage { LanguageCode = "", LanguageTag = "unknown" }),
+            (StreamType.Audio, new StreamLanguage { LanguageCode = "fil", LanguageTag = "fil-ph" }),
+            (StreamType.Audio, new StreamLanguage { LanguageCode = "english[eng]", LanguageTag = "english[eng]" }),
+            (StreamType.Subtitle, new StreamLanguage { LanguageCode = "eng", LanguageTag = "en" }),
+            (StreamType.Audio, new StreamLanguage { LanguageCode = "und", LanguageTag = "und" }),
+        };
+        for (var i = 0; i < streams.Length; i++)
+        {
+            var (type, language) = streams[i];
+            dbContext.PlexTvShowEpisodeDataStreams.Add(
+                new PlexTvShowEpisodeDataStream
+                {
+                    MediaDataId = episode.Id,
+                    PlexApiStreamId = 20 + i,
+                    StreamType = type,
+                    LanguageId = 0,
+                    Language = language,
+                }
+            );
+        }
+        await dbContext.SaveChangesAsync(CancellationToken);
+        var command = CreateCommand(attributes: ["language"]);
+
+        // Act
+        var result = await ExecuteCommandAsync(command);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var items = result.Value.Channel.Items;
+        items.Count.ShouldBe(2);
+        items
+            .Single(x => x.Title == movie.GetFileName)
+            .Attributes.Where(x => x.Name == "language")
+            .Select(x => x.Value)
+            .ShouldBe(["Spanish"]);
+        items
+            .Single(x => x.Title == episode.GetFileName)
+            .Attributes.Where(x => x.Name == "language")
+            .Select(x => x.Value)
+            .ShouldBe([
+                "Dutch",
+                "French",
+                "German",
+                "Japanese",
+                "Korean",
+                "Norwegian",
+                "Portuguese",
+                "Portuguese (Brazil)",
+                "Spanish (Latino)",
+            ]);
+    }
+
+    [Test]
     public async Task ShouldReturnSingleGloballyOrderedPageAndExactCombinedTotal_WhenBothMediaTypesMatch()
     {
         // Arrange
@@ -426,7 +525,8 @@ public class SearchGenericCommandUnitTests : BaseCommandUnitTest<SearchGenericCo
         int tmdbId = 0,
         string imdbId = "",
         bool includeMovies = true,
-        bool includeEpisodes = true
+        bool includeEpisodes = true,
+        string[]? attributes = null
     )
     {
         var type = (includeMovies, includeEpisodes) switch
@@ -452,7 +552,7 @@ public class SearchGenericCommandUnitTests : BaseCommandUnitTest<SearchGenericCo
                 Limit = limit,
                 Offset = offset,
                 Categories = requestCategories,
-                Attributes = [],
+                Attributes = attributes ?? [],
                 Integration = new IntegrationIdentity(IntegrationType.Sonarr, Guid.Empty),
             }
         );

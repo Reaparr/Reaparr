@@ -90,6 +90,146 @@ public class TorznabEndpointIntegrationTests : BaseIntegrationTests
     }
 
     [Test]
+    [Arguments("", true, true)]
+    [Arguments("&attrs=language", true, false)]
+    [Arguments("&attrs=seeders", false, true)]
+    [Arguments("&attrs=seeders&extended=1", true, true)]
+    public async Task ShouldSerializeAudioLanguagesPerRelease_WhenRadarrFiltersRssAttributes(
+        string filter,
+        bool includeLanguages,
+        bool includeSeeders
+    )
+    {
+        // Arrange
+        using var container = await CreateContainer(new Seed(8681), config =>
+        {
+            config.DatabaseOptions = x =>
+            {
+                x.PlexServerCount = 1;
+                x.PlexAccountCount = 1;
+                x.PlexMovieLibraryCount = 1;
+                x.MovieCount = 1;
+                x.IncludeMultiPartMovies = true;
+                x.RadarrIntegrationCount = 1;
+            };
+        });
+        var db = container.DbContext;
+        var integration = await db.RadarrIntegrations.SingleAsync(CancellationToken);
+        var parts = await db.PlexMovieData.OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+        parts.Length.ShouldBe(2);
+        parts[0].PlexMovieId.ShouldBe(parts[1].PlexMovieId);
+        var streams = new[]
+        {
+            (StreamType.Audio, "por", "pt-latn-br"),
+            (StreamType.Audio, "jpn", "ja"),
+            (StreamType.Audio, "jpn", "ja-jp"),
+            (StreamType.Subtitle, "eng", "en"),
+            (StreamType.Audio, "", "en-!!!"),
+        };
+        for (var i = 0; i < streams.Length; i++)
+        {
+            var (type, code, tag) = streams[i];
+            db.PlexMovieDataStreams.Add(
+                new PlexMovieDataStream
+                {
+                    MediaDataId = parts[0].Id,
+                    PlexApiStreamId = 100 + i,
+                    StreamType = type,
+                    LanguageId = 0,
+                    Language = new StreamLanguage { LanguageCode = code, LanguageTag = tag },
+                }
+            );
+        }
+        await db.SaveChangesAsync(CancellationToken);
+        var url =
+            $"/api/public/integrations/{integration.Id}/indexer/api?t=movie&apikey={integration.TorznabApiKey}{filter}";
+        var client = container.GetApiClient();
+
+        // Act
+        var items = await GetRssItems(client, url);
+
+        // Assert
+        items.Count.ShouldBe(2);
+        XNamespace torznab = "http://torznab.com/schemas/2015/feed";
+        foreach (var part in parts)
+        {
+            var item = items.Single(x =>
+                x.Element("link")!.Value.Contains($"&DataId={part.Id}&", StringComparison.Ordinal)
+            );
+            var attributes = item.Elements(torznab + "attr").ToList();
+            string[] expected = includeLanguages && part.Id == parts[0].Id ? ["Japanese", "Portuguese (Brazil)"] : [];
+            attributes
+                .Where(x => (string?)x.Attribute("name") == "language")
+                .Select(x => x.Attribute("value")!.Value)
+                .ShouldBe(expected);
+            attributes.Exists(x => (string?)x.Attribute("name") == "seeders").ShouldBe(includeSeeders);
+            attributes
+                .Single(x => (string?)x.Attribute("name") == "size")
+                .Attribute("value")!
+                .Value.ShouldBe(item.Element("size")!.Value);
+            attributes.ShouldContain(x => (string?)x.Attribute("name") == "category");
+        }
+    }
+
+    [Test]
+    public async Task ShouldSerializeOnlyEpisodeAudioLanguages_WhenSonarrSearchesBySeriesId()
+    {
+        // Arrange
+        using var container = await CreateContainer(new Seed(8682), config =>
+        {
+            config.DatabaseOptions = x =>
+            {
+                x.PlexServerCount = 1;
+                x.PlexAccountCount = 1;
+                x.PlexTvShowLibraryCount = 1;
+                x.TvShowCount = 1;
+                x.TvShowSeasonCount = 1;
+                x.TvShowEpisodeCount = 1;
+                x.SonarrIntegrationCount = 1;
+            };
+        });
+        var db = container.DbContext;
+        var integration = await db.SonarrIntegrations.SingleAsync(CancellationToken);
+        var show = await db.PlexTvShows.SingleAsync(CancellationToken);
+        var part = await db.PlexTvShowEpisodeData.SingleAsync(CancellationToken);
+        db.PlexTvShowEpisodeDataStreams.AddRange(
+            new PlexTvShowEpisodeDataStream
+            {
+                MediaDataId = part.Id,
+                PlexApiStreamId = 201,
+                StreamType = StreamType.Audio,
+                LanguageId = 0,
+                Language = new StreamLanguage { LanguageCode = "spa", LanguageTag = "es-latn-mx" },
+            },
+            new PlexTvShowEpisodeDataStream
+            {
+                MediaDataId = part.Id,
+                PlexApiStreamId = 202,
+                StreamType = StreamType.Audio,
+                LanguageId = 0,
+                Language = new StreamLanguage { LanguageCode = "fra", LanguageTag = "fr-ca" },
+            }
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        var url =
+            $"/api/public/integrations/{integration.Id}/indexer/api?t=tvsearch&tvdbid={show.Guid_TVDB!.Value}&attrs=language&apikey={integration.TorznabApiKey}";
+        var client = container.GetApiClient();
+
+        // Act
+        var items = await GetRssItems(client, url);
+
+        // Assert
+        XNamespace torznab = "http://torznab.com/schemas/2015/feed";
+        var episode = items.ShouldHaveSingleItem();
+        episode.Element("link")!.Value.ShouldContain($"&DataId={part.Id}&");
+        episode
+            .Elements(torznab + "attr")
+            .Where(x => (string?)x.Attribute("name") == "language")
+            .Select(x => x.Attribute("value")!.Value)
+            .ShouldBe(["French", "Spanish (Latino)"]);
+    }
+
+    [Test]
     public async Task ShouldReturnExactPagedRssTotal_WhenSonarrPollsQuerylessTvSearch()
     {
         // Arrange

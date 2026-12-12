@@ -753,6 +753,19 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             config.MovieCount = 1;
             config.RadarrIntegrationCount = 1;
         });
+        var dbContext = IDbContext;
+        var dataId = await dbContext.PlexMovieData.Select(x => x.Id).SingleAsync(CancellationToken);
+        dbContext.PlexMovieDataStreams.Add(
+            new PlexMovieDataStream
+            {
+                MediaDataId = dataId,
+                PlexApiStreamId = 701,
+                StreamType = StreamType.Audio,
+                LanguageId = 0,
+                Language = new StreamLanguage { LanguageCode = "fra", LanguageTag = "fr-ca" },
+            }
+        );
+        await dbContext.SaveChangesAsync(CancellationToken);
         var integration = (await IDbContext.RadarrIntegrations.SingleAsync(CancellationToken)).Id.ToRadarrIdentity();
         var command = new GetTorznabRssFeedCommand
         {
@@ -772,6 +785,8 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.Value.Channel.Items.Single().Attributes.Single(x => x.Name == "language").Value.ShouldBe("French");
         var names = result.Value.Channel.Items.Single().Attributes.Select(x => x.Name).ToList();
         names.ShouldBe([
             "size",

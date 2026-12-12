@@ -115,11 +115,11 @@ public class SearchGenericCommandHandler : ICommandHandler<SearchGenericCommand,
             .Skip(request.Offset)
             .Take(request.Limit)
             .ToListAsync(cancellationToken);
-        var enrichedRows = await rows.EnrichGenresAsync(_dbContext, cancellationToken);
         var requestedAttributes = TorznabSearchHelpers.GetRequestedAttributes(
             request.IncludeAllAttributes,
             request.Attributes
         );
+        var enrichedRows = await rows.EnrichFeedItemsAsync(_dbContext, requestedAttributes, cancellationToken);
         var baseUrl = _networkSettings.Url;
         var items = enrichedRows
             .Select(x => x.ToTorznabItem(request.Integration, request.ApiKey, baseUrl, requestedAttributes))

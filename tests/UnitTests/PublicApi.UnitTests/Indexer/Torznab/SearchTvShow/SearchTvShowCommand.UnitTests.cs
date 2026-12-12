@@ -64,7 +64,7 @@ public class SearchTvShowCommandUnitTests : BaseCommandUnitTest<SearchTvShowComm
             item.Attributes.Any(a => a.Name == "season").ShouldBeTrue();
             item.Attributes.Any(a => a.Name == "episode").ShouldBeTrue();
             item.Attributes.Any(a => a.Name == "type" && a.Value == "series").ShouldBeTrue();
-            item.Attributes.Any(a => a.Name == "language" && a.Value == "English").ShouldBeTrue();
+            item.Attributes.ShouldNotContain(a => a.Name == "language");
             item.Attributes.Any(a => a.Name == "downloadvolumefactor" && a.Value == "0.0").ShouldBeTrue();
             item.Attributes.Any(a => a.Name == "seeders" && int.Parse(a.Value) > 0).ShouldBeTrue();
             item.Attributes.Any(a => a.Name == "peers" && int.Parse(a.Value) > 0).ShouldBeTrue();

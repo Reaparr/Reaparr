@@ -145,7 +145,7 @@ public class TorznabFeedItemProjectionUnitTests
     public void ShouldKeepMandatoryAttributes_WhenOptionalAttributesAreFiltered()
     {
         // Arrange
-        var projection = CreateProjection();
+        var projection = CreateProjection() with { AudioLanguages = ["French", "Japanese"] };
 
         // Act
         var item = projection.ToTorznabItem(
