@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
+using Serilog.Events;
+using Serilog.Sinks.TestCorrelator;
 
 namespace Reaparr.Application.UnitTests;
 
@@ -43,6 +45,47 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
         // Assert
         response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
         terminal.RequestCount.ShouldBe(4);
+    }
+
+    [Test]
+    [Arguments("/library", true, LogEventLevel.Debug)]
+    [Arguments("/library", false, LogEventLevel.Warning)]
+    [Arguments("/identity", false, LogEventLevel.Warning)]
+    public async Task ShouldLogOneRetryOutcomeWithoutQueryCredentials(string path, bool recovers, LogEventLevel expected)
+    {
+        // Arrange
+        using var capture = TestCorrelator.CreateContext();
+        await using var logger = new LoggerConfiguration().MinimumLevel.Verbose().WriteTo.TestCorrelator().CreateLogger();
+        var terminal = new SequenceTerminalHandler(
+            () => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable),
+            () => new HttpResponseMessage(recovers ? HttpStatusCode.OK : HttpStatusCode.ServiceUnavailable)
+        );
+        using var client = new HttpClient(new DefaultHttpClientRetryHandler(logger) { InnerHandler = terminal });
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"http://plex.test{path}?token=private-value");
+        request.SetRetryCount(1);
+        request.SetBufferJsonResponse();
+
+        // Act
+        using var response = await client.SendAsync(request, CancellationToken);
+
+        // Assert
+        response.IsSuccessStatusCode.ShouldBe(recovers);
+        var events = TestCorrelator.GetLogEventsFromContextId(capture.Id).ToArray();
+        events.Select(entry => entry.Level).ShouldBe([LogEventLevel.Verbose, expected]);
+        events[1].GetIntProperty("AttemptCount").ShouldBe(2);
+        events[1].GetIntProperty("RetryCount").ShouldBe(1);
+        events[1].GetIntProperty("StatusCode").ShouldBe((int)response.StatusCode);
+        events[1].Properties["ElapsedMilliseconds"].ShouldBeOfType<ScalarValue>().Value.ShouldBeOfType<double>().ShouldBeGreaterThan(0);
+        foreach (var entry in events)
+            entry.RenderMessage().ShouldNotContain("private-value");
+        if (!recovers)
+        {
+            var options = response.RequestMessage.ShouldNotBeNull().Options;
+            options.TryGetValue(new HttpRequestOptionsKey<int>("Reaparr.RetriesPerformed"), out var retries).ShouldBeTrue();
+            retries.ShouldBe(1);
+            options.TryGetValue(new HttpRequestOptionsKey<double>("Reaparr.ElapsedMilliseconds"), out var elapsed).ShouldBeTrue();
+            elapsed.ShouldBeGreaterThan(0);
+        }
     }
 
     [Test]

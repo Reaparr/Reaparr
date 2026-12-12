@@ -7,72 +7,54 @@ public static partial class LogExtensions
 {
     private static readonly ConcurrentDictionary<Type, bool> _destructureCache = new();
 
-    private static string GetDisplayUrl(this HttpRequest request) => $"{request.Scheme}://{request.Host}{request.Path}";
+    private static ILogger WithEndpoint(this ILogger log, HttpRequest request) =>
+        log.ForContext("EndpointPath", $"{request.Scheme}://{request.Host}{request.Path}");
 
     public static void VerboseApiCall(this ILogger log, HttpContext context, object? request = null)
     {
-        if (request is not null)
-        {
-            if (!ShouldDestructureRequest(request))
-            {
-                log.Verbose(
-                    "{Method}: {EndpointPath} with {RequestType} {Query}",
-                    context.Request.Method,
-                    context.Request.GetDisplayUrl(),
-                    request.GetType().Name,
-                    context.Request.Query
-                );
-                return;
-            }
-
-            log.Verbose(
-                "{Method}: {EndpointPath} with {@Request} {Query}",
-                context.Request.Method,
-                context.Request.GetDisplayUrl(),
-                request,
-                context.Request.Query
-            );
+        if (!log.IsLogLevelVerbose())
             return;
-        }
 
-        log.Verbose(
-            "{Method}: {EndpointPath} {Query}",
-            context.Request.Method,
-            context.Request.GetDisplayUrl(),
-            context.Request.Query
-        );
+        var http = context.Request;
+        log = log.WithEndpoint(http);
+        if (http.Query.Count > 0)
+            log = log.ForContext("Query", http.Query);
+
+        if (request is null)
+            log.Verbose("{Method}: {RequestPath}", http.Method, http.Path.Value);
+        else if (ShouldDestructureRequest(request))
+            log.Verbose("{Method}: {RequestPath} with {@Request}", http.Method, http.Path.Value, request);
+        else
+            log.Verbose(
+                "{Method}: {RequestPath} with {RequestType}",
+                http.Method,
+                http.Path.Value,
+                request.GetType().Name
+            );
     }
 
     public static void DebugApiCall(this ILogger log, HttpContext context, object? request = null)
     {
-        if (request is not null)
-        {
-            if (!ShouldDestructureRequest(request))
-            {
-                log.Debug(
-                    "{Method}: {EndpointPath} with {RequestType}",
-                    context.Request.Method,
-                    context.Request.GetDisplayUrl(),
-                    request.GetType().Name
-                );
-                return;
-            }
-
-            log.Debug(
-                "{Method}: {EndpointPath} with {@Request}",
-                context.Request.Method,
-                context.Request.GetDisplayUrl(),
-                request
-            );
+        if (!log.IsLogLevelDebug())
             return;
-        }
 
-        log.Debug(
-            "{Method}: {EndpointPath} {Query}",
-            context.Request.Method,
-            context.Request.GetDisplayUrl(),
-            context.Request.Query
-        );
+        var http = context.Request;
+        log = log.WithEndpoint(http);
+        if (request is null)
+        {
+            if (http.Query.Count > 0)
+                log = log.ForContext("Query", http.Query);
+            log.Debug("{Method}: {RequestPath}", http.Method, http.Path.Value);
+        }
+        else if (ShouldDestructureRequest(request))
+            log.Debug("{Method}: {RequestPath} with {@Request}", http.Method, http.Path.Value, request);
+        else
+            log.Debug(
+                "{Method}: {RequestPath} with {RequestType}",
+                http.Method,
+                http.Path.Value,
+                request.GetType().Name
+            );
     }
 
     /// <summary>
