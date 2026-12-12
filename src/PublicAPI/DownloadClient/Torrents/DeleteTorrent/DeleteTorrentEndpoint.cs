@@ -95,7 +95,7 @@ public sealed class DeleteTorrentEndpoint : Endpoint<DeleteTorrentRequest>
 
         foreach (var key in activeKeys)
         {
-            var stopResult = await _commandExecutor.Send(new StopDownloadTaskCommand(key.Id, report.DeleteFiles), ct);
+            var stopResult = await _commandExecutor.Send(new StopDownloadTaskCommand(key, report.DeleteFiles), ct);
             if (stopResult.IsCancelledOrFailed)
             {
                 if (stopResult.IsCancelled)

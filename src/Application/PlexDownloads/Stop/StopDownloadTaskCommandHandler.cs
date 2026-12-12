@@ -39,11 +39,13 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
 
     public async Task<Result> ExecuteAsync(StopDownloadTaskCommand command, CancellationToken cancellationToken)
     {
-        var key = await _dbContext.GetDownloadTaskKeyAsync(command.DownloadTaskGuid, cancellationToken);
-        if (key is null)
+        var selection = command.ResolvedKey is { } key
+            ? await _dbContext.GetDownloadTaskAsync(key, cancellationToken)
+            : await _dbContext.GetDownloadTaskAsync(command.DownloadTaskGuid, cancellationToken: cancellationToken);
+        if (selection is null)
             return ResultExtensions.EntityNotFound(nameof(DownloadTaskGeneric), command.DownloadTaskGuid).LogError();
 
-        var downloadTasks = await _dbContext.GetDownloadableChildTaskKeys(key, cancellationToken);
+        var downloadTasks = selection.GetDownloadableChildTaskKeys();
         var filesById = (await _dbContext.GetDownloadTaskFilesAsync(downloadTasks, cancellationToken)).ToDictionary(x =>
             x.Id
         );
@@ -74,7 +76,7 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
 
             // Multi-child parents stop only active children; queued siblings retain their files and state.
             // Single-item and file selections stop their selected files regardless of activity.
-            if (key.Type.IsParent() && !isDownloading && !isMoving)
+            if (selection.DownloadTaskType.IsParent() && !isDownloading && !isMoving)
             {
                 await _dbContext.CreateDownloadClientLog(
                     downloadTaskKey,

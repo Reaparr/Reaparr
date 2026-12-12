@@ -107,7 +107,7 @@ public static partial class DbContextExtensions
             return [];
 
         return await QueryDownloadTaskKeys(dbContext)!
-            .Where(x => filtered.Contains(x.Id))
+            .Where(x => EF.Parameter(filtered).Contains(x.Id))
             .ToListAsync(cancellationToken);
     }
 
@@ -170,9 +170,9 @@ public static partial class DbContextExtensions
                     return;
 
                 var ids = byType[type].ToArray();
-                // Keep SQLite's primary-key seeks for one or two IDs. Bind larger sets once per table.
+                // Small per-type lists avoid JSON decoding; larger lists share one parameter per table.
                 tasks =
-                    ids.Length <= 2
+                    ids.Length <= 6
                         ? tasks.Where(x => ids.Contains(x.Id) && statuses!.Contains(x.DownloadStatus))
                         : tasks.Where(x => EF.Parameter(ids).Contains(x.Id) && statuses!.Contains(x.DownloadStatus));
             }
@@ -1731,29 +1731,8 @@ public static partial class DbContextExtensions
         CancellationToken cancellationToken = default
     )
     {
-        var keys = new List<DownloadTaskKey>();
         var downloadTask = await dbContext.GetDownloadTaskAsync(key, cancellationToken);
-        if (downloadTask is null)
-            return keys;
-
-        FindDownloadableTaskKeys([downloadTask]);
-
-        return keys;
-
-        void FindDownloadableTaskKeys(ICollection<DownloadTaskGeneric> tasks)
-        {
-            if (!tasks.Any())
-                return;
-
-            foreach (var task in tasks.OrderByNatural(x => x.FullTitle))
-            {
-                if (task.IsDownloadable)
-                    keys.Add(task.ToKey());
-
-                if (task.Children.Any())
-                    FindDownloadableTaskKeys(task.Children);
-            }
-        }
+        return downloadTask?.GetDownloadableChildTaskKeys() ?? [];
     }
 
     public static async Task<List<DownloadTaskGeneric>> GetDownloadableChildTasks(

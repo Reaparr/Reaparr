@@ -65,7 +65,7 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
                 continue;
             }
 
-            var stopResult = await _commandExecutor.Send(new StopDownloadTaskCommand(childKey.Id), cancellationToken);
+            var stopResult = await _commandExecutor.Send(new StopDownloadTaskCommand(childKey), cancellationToken);
 
             if (stopResult.IsFailed)
                 return stopResult.LogIfFailed();
