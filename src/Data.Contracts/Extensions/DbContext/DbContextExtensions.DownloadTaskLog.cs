@@ -342,39 +342,45 @@ public static partial class DbContextExtensions
         await dbContext.SaveChangesAsync(CancellationToken.None);
     }
 
-    // TODO Refactor this method to use the same approach as CreateDownloadClientLog
-    public static async Task CreateDownloadClientLogs(
+    public static Task CreateDownloadClientLogs(
         this IReaparrDbContext dbContext,
         IEnumerable<DownloadTaskLogBase> logs,
         CancellationToken cancellationToken = default
     )
     {
-        if (logs is IList<DownloadTaskMovieFileLog> movieLogs)
+        // Separate log tables can generate the same ID, so mixed batches cannot share EF's identity map.
+        return logs switch
         {
-            await dbContext.BulkInsertAsync(movieLogs, cancellationToken: cancellationToken);
-            return;
-        }
-        if (logs is IList<DownloadTaskTvShowEpisodeFileLog> episodeLogs)
-        {
-            await dbContext.BulkInsertAsync(episodeLogs, cancellationToken: cancellationToken);
-            return;
-        }
-        if (logs is IList<DownloadTaskTrackFileLog> trackLogs)
-        {
-            await dbContext.BulkInsertAsync(trackLogs, cancellationToken: cancellationToken);
-            return;
-        }
-        if (logs is IList<DownloadTaskPhotoImageFileLog> photoLogs)
-        {
-            await dbContext.BulkInsertAsync(photoLogs, cancellationToken: cancellationToken);
-            return;
-        }
-        if (logs is IList<DownloadTaskOtherVideoFileLog> videoLogs)
-        {
-            await dbContext.BulkInsertAsync(videoLogs, cancellationToken: cancellationToken);
-            return;
-        }
+            IList<DownloadTaskMovieFileLog> movies => dbContext.BulkInsertAsync(
+                movies,
+                cancellationToken: cancellationToken
+            ),
+            IList<DownloadTaskTvShowEpisodeFileLog> episodes => dbContext.BulkInsertAsync(
+                episodes,
+                cancellationToken: cancellationToken
+            ),
+            IList<DownloadTaskTrackFileLog> tracks => dbContext.BulkInsertAsync(
+                tracks,
+                cancellationToken: cancellationToken
+            ),
+            IList<DownloadTaskPhotoImageFileLog> photos => dbContext.BulkInsertAsync(
+                photos,
+                cancellationToken: cancellationToken
+            ),
+            IList<DownloadTaskOtherVideoFileLog> videos => dbContext.BulkInsertAsync(
+                videos,
+                cancellationToken: cancellationToken
+            ),
+            _ => InsertMixedLogsAsync(dbContext, logs, cancellationToken),
+        };
+    }
 
+    private static async Task InsertMixedLogsAsync(
+        IReaparrDbContext dbContext,
+        IEnumerable<DownloadTaskLogBase> logs,
+        CancellationToken cancellationToken
+    )
+    {
         List<DownloadTaskMovieFileLog>? movies = null;
         List<DownloadTaskTvShowEpisodeFileLog>? episodes = null;
         List<DownloadTaskTrackFileLog>? tracks = null;
@@ -403,6 +409,7 @@ public static partial class DbContextExtensions
                     throw new ArgumentOutOfRangeException(nameof(logs));
             }
         }
+
         if (movies is not null)
             await dbContext.BulkInsertAsync(movies, cancellationToken: cancellationToken);
         if (episodes is not null)
