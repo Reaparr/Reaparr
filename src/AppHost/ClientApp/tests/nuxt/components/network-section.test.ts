@@ -58,7 +58,6 @@ describe('NetworkSection committed settings intents', () => {
 				plugins: [pinia, createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })],
 				stubs: {
 					QSection: passthrough,
-					HelpGroup: passthrough,
 					HelpRow: passthrough,
 					QInput: inputStub,
 					'q-toggle': passthrough,
@@ -82,7 +81,6 @@ describe('NetworkSection committed settings intents', () => {
 				plugins: [pinia, createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })],
 				stubs: {
 					QSection: passthrough,
-					HelpGroup: passthrough,
 					HelpRow: passthrough,
 					QInput: inputStub,
 					'q-toggle': passthrough,

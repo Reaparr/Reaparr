@@ -3,7 +3,6 @@
 		<template #header>
 			{{ $t('pages.settings.advanced.download-manager.header') }}
 		</template>
-		<HelpGroup>
 			<!--	Max segmented downloads	-->
 			<HelpRow
 				:label="$t('help.settings.advanced.download-manager-section.download-segments.label')"
@@ -28,7 +27,6 @@
 					:model-value="settingsStore.downloadManagerSettings.keepCompletedInDownloadFolder"
 					@update:model-value="onKeepCompletedChanged($event)" />
 			</HelpRow>
-		</HelpGroup>
 	</QSection>
 </template>
 

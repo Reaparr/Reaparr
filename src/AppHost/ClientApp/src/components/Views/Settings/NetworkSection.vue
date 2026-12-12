@@ -1,6 +1,6 @@
 <template>
 	<QSection :header="$t('pages.settings.advanced.network.header')">
-		<HelpGroup class="q-mt-md">
+		<div class="q-mt-md">
 			<!-- Reverse Proxy Url -->
 			<HelpRow
 				:label="$t('help.settings.advanced.network-section.reverse-proxy-url.label')"
@@ -64,7 +64,7 @@
 					:hint="$t('pages.settings.advanced.network.hints.forwarded-path-header')"
 					@change="onNetworkSettingChanged" />
 			</HelpRow>
-		</HelpGroup>
+		</div>
 	</QSection>
 </template>
 

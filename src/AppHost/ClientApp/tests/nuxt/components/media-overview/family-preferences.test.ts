@@ -123,7 +123,7 @@ describe('Family preferences - controls and API persistence', () => {
 		await subscribeSpyTo(store.setup()).onComplete();
 		const original = cloneDeep(store.confirmationSettings);
 		const wrapper = await mountSuspended(ConfirmationSection, { global: {
-			plugins: plugins(), stubs: { QSection: slotShell, HelpGroup: slotShell, HelpRow: slotShell },
+			plugins: plugins(), stubs: { QSection: slotShell, HelpRow: slotShell },
 		} });
 		mounted.push(wrapper);
 		vi.useFakeTimers();

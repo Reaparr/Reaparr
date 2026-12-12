@@ -203,7 +203,7 @@ describe('Other Videos root detail - request lifetime', () => {
 		await render();
 		const settings = await mountSuspended(ConfirmationSection, { global: {
 			plugins: [pinia, createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })],
-			stubs: { QSection: { template: '<section><slot /></section>' }, HelpGroup: { template: '<div><slot /></div>' }, HelpRow: { template: '<div><slot /></div>' } },
+			stubs: { QSection: { template: '<section><slot /></section>' }, HelpRow: { template: '<div><slot /></div>' } },
 		} });
 		mounted.push(settings);
 		const command = [{ type: PlexMediaType.OtherVideos, mediaIds: [20], plexServerId: 3, plexLibraryId: 5, qualities: [], selectionKind: toDownloadSelectionKind(PlexMediaType.OtherVideos), keepCompletedInDownloadFolder: false }];

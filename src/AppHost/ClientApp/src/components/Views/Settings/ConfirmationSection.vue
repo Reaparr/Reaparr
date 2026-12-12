@@ -1,6 +1,6 @@
 <template>
 	<QSection :header="$t('pages.settings.ui.confirmation-settings.header')">
-		<HelpGroup class="q-mt-md">
+		<div class="q-mt-md">
 			<!--	Ask Download Movie Confirmation	-->
 			<HelpRow
 				:label="$t('help.settings.ui.confirmation-settings.download-movie-confirmation.label')"
@@ -105,7 +105,7 @@
 					data-cy="ask-download-other-videos-confirmation"
 					@update:model-value="onConfirmationSettingChanged" />
 			</HelpRow>
-		</HelpGroup>
+		</div>
 	</QSection>
 </template>
 

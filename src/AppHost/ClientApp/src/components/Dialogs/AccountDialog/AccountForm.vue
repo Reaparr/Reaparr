@@ -7,7 +7,6 @@
 		spellcheck="false"
 		@validation-success="setValidationState(true)"
 		@validation-error="setValidationState(false)">
-		<HelpGroup>
 			<!-- Is account enabled -->
 			<HelpRow
 				:label="$t('help.account-form.is-enabled.label')"
@@ -50,7 +49,6 @@
 					autocomplete="name"
 					data-cy="account-form-display-name-input" />
 			</HelpRow>
-		</HelpGroup>
 		<q-tabs
 			v-model="tab"
 			class="account-dialog-tabs q-my-lg"
@@ -72,7 +70,6 @@
 			<q-tab-panel
 				:name="credentialsTab"
 				class="account-dialog-panel">
-				<HelpGroup>
 					<!-- Username -->
 					<HelpRow
 						:label="$t('help.account-form.username.label')"
@@ -105,13 +102,11 @@
 							name="plex-password"
 							cy="account-form-password-input" />
 					</HelpRow>
-				</HelpGroup>
 			</q-tab-panel>
 
 			<q-tab-panel
 				:name="tokenTab"
 				class="account-dialog-panel">
-				<HelpGroup>
 					<!-- Plex Token -->
 					<HelpRow
 						:label="$t('help.account-form.auth-token.label')"
@@ -124,7 +119,6 @@
 							name="plex-auth-token"
 							cy="account-form-auth-token-input" />
 					</HelpRow>
-				</HelpGroup>
 			</q-tab-panel>
 		</q-tab-panels>
 	</q-form>

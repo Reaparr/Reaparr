@@ -65,7 +65,6 @@ describe('ServerConfigTabContent - disable recovery', () => {
 			global: {
 				plugins: [pinia, createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })],
 				stubs: {
-					HelpGroup: { template: '<section><slot /></section>' },
 					HelpRow: { template: '<div><slot /></div>' },
 					QToggle: Toggle, DownloadLimitInput: true, ConfirmationDialog: Confirmation,
 				},

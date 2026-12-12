@@ -4,7 +4,6 @@
 		<template #header>
 			{{ t('pages.settings.advanced.debug.header') }}
 		</template>
-		<HelpGroup>
 			<!--	Toggle Debug Mode	-->
 			<HelpRow
 				:label="$t('help.settings.advanced.debug-section.debug-mode.label')"
@@ -15,7 +14,6 @@
 					size="lg"
 					@update:model-value="onDebugSettingChanged" />
 			</HelpRow>
-		</HelpGroup>
 	</QSection>
 </template>
 
