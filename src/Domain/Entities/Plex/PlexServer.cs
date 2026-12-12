@@ -135,32 +135,6 @@ public class PlexServer : BaseEntity
     [NotMapped]
     public bool Owned => OwnedOverride ?? PlexAccountServers.Any(x => x.IsServerOwned);
 
-    /// <summary>
-    /// Gets the last known server status.
-    /// </summary>
-    [NotMapped]
-    public PlexServerStatus Status
-    {
-        get
-        {
-            if (ServerStatus.Any())
-                return ServerStatus.Last();
-
-            // TODO:Add initial server status when server is added to DB. Meaning there is always one.
-            return new PlexServerStatus
-            {
-                Id = 0,
-                IsSuccessful = false,
-                PlexServer = this,
-                StatusMessage = "Not checked yet",
-                PlexServerId = Id,
-                StatusCode = 0,
-                LastChecked = default,
-                PlexServerConnectionId = 0,
-            };
-        }
-    }
-
     #endregion
 
     /// <inheritdoc/>
