@@ -80,6 +80,50 @@ public class PlexMediaDataMapperStreamsUnitTests : BaseUnitTest
     }
 
     [Test]
+    [Arguments(StreamType.Audio, " French ", "", "", "fra", "fr")]
+    [Arguments(StreamType.Audio, "JAPANESE", "", "", "jpn", "ja")]
+    [Arguments(StreamType.Audio, "Portuguese (Brazil)", "", "", "por", "pt-br")]
+    [Arguments(StreamType.Audio, "Spanish (Latin America)", "", "", "spa", "es-419")]
+    [Arguments(StreamType.Audio, "Brazilian Portuguese", "", "", "por", "pt-br")]
+    [Arguments(StreamType.Audio, "Norwegian Bokmål", "", "", "nob", "nb")]
+    [Arguments(StreamType.Audio, "Cantonese", "", "", "yue", "yue")]
+    [Arguments(StreamType.Audio, "Filipino", "", "", "fil", "fil")]
+    [Arguments(StreamType.Audio, "en", "", "", "", "")]
+    [Arguments(StreamType.Audio, "", "", "", "", "")]
+    [Arguments(StreamType.Audio, "English commentary", "", "", "", "")]
+    [Arguments(StreamType.Audio, "Unknown", "", "", "", "")]
+    [Arguments(StreamType.Audio, "French", "jpn", "", "jpn", "")]
+    [Arguments(StreamType.Audio, "French", "", "ja", "", "ja")]
+    [Arguments(StreamType.Subtitle, "French", "", "", "", "")]
+    public void ShouldRecoverRecognizedAudioNamesOnlyWhenBothIdentifiersAreMissing(
+        StreamType type,
+        string name,
+        string code,
+        string tag,
+        string expectedCode,
+        string expectedTag
+    )
+    {
+        // Arrange
+        var part = CreatePart(
+            CreateStream(201, null, type) with
+            {
+                Language = name,
+                LanguageCode = code,
+                LanguageTag = tag,
+            }
+        );
+
+        // Act
+        var movie = part.ToPlexMovieDataStreams().Single().Language;
+        var episode = part.ToPlexTvShowEpisodeDataStreams().Single().Language;
+
+        // Assert
+        (movie.LanguageCode, movie.LanguageTag).ShouldBe((expectedCode, expectedTag));
+        (episode.LanguageCode, episode.LanguageTag).ShouldBe((expectedCode, expectedTag));
+    }
+
+    [Test]
     public void ShouldNormalizeFormatAndUseVerifiedCodecFallbacks_WhenMappingSidecarStreams()
     {
         // Arrange
