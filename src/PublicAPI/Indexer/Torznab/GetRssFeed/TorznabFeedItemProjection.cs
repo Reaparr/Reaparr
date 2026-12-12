@@ -29,6 +29,7 @@ public sealed record TorznabFeedItemProjection
     public required ReleaseSource Source { get; init; }
     public required string VideoCodec { get; init; }
     public required string AudioCodec { get; init; }
+    public IReadOnlyCollection<string> AudioLanguages { get; init; } = [];
     public required int? SeasonNumber { get; init; }
     public required int? EpisodeNumber { get; init; }
     public required int? TvdbId { get; init; }
@@ -102,8 +103,8 @@ public sealed record TorznabFeedItemProjection
         item.Attributes.Add(new TorznabAttr("peers", memeCount));
 
         item.Attributes.Add(new TorznabAttr("type", MediaType == PlexMediaType.Movie ? "movie" : "series"));
-        // TODO: Derive language from Plex media stream metadata when language-specific stream data is available.
-        item.Attributes.Add(new TorznabAttr("language", "English"));
+        foreach (var language in AudioLanguages)
+            item.Attributes.Add(new TorznabAttr("language", language));
         item.Attributes.Add(new TorznabAttr("downloadvolumefactor", "0.0"));
         item.Attributes.Add(new TorznabAttr("uploadvolumefactor", "1.0"));
         item.Attributes.Add(new TorznabAttr("resolution", VideoResolution.ToResolutionLabel()));

@@ -109,11 +109,11 @@ public class SearchTvShowCommandHandler : ICommandHandler<SearchTvShowCommand, R
             .Skip(request.Offset)
             .Take(request.Limit)
             .ToListAsync(cancellationToken);
-        rows = await rows.EnrichGenresAsync(_dbContext, cancellationToken);
         var requestedAttributes = TorznabSearchHelpers.GetRequestedAttributes(
             request.IncludeAllAttributes,
             request.Attributes
         );
+        rows = await rows.EnrichFeedItemsAsync(_dbContext, requestedAttributes, cancellationToken);
         var baseUrl = _networkSettings.Url;
         var items = rows.Select(x => x.ToTorznabItem(request.Integration, request.ApiKey, baseUrl, requestedAttributes))
             .ToList();

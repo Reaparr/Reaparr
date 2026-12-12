@@ -102,7 +102,7 @@ public class GetTorznabRssFeedCommandHandler
                 .Take(command.Limit)
                 .ToList();
             var pageRows = await HydrateFeedItemsAsync(pageCandidates, cancellationToken);
-            pageRows = await pageRows.EnrichGenresAsync(_dbContext, cancellationToken);
+            pageRows = await pageRows.EnrichFeedItemsAsync(_dbContext, requestedAttributes, cancellationToken);
             var items = pageRows
                 .Select(x =>
                     x.ToTorznabItem(
