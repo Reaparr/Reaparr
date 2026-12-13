@@ -7,48 +7,48 @@
 		spellcheck="false"
 		@validation-success="setValidationState(true)"
 		@validation-error="setValidationState(false)">
-			<!-- Is account enabled -->
-			<HelpRow
-				:label="$t('help.account-form.is-enabled.label')"
-				:title="$t('help.account-form.is-enabled.title')"
-				:text="$t('help.account-form.is-enabled.text')">
-				<q-toggle
-					v-model="accountDialogStore.isEnabled"
-					class="q-ma-sm pt-0"
-					color="red"
-					data-cy="account-form-is-enabled" />
-			</HelpRow>
+		<!-- Is account enabled -->
+		<HelpRow
+			:label="$t('help.account-form.is-enabled.label')"
+			:title="$t('help.account-form.is-enabled.title')"
+			:text="$t('help.account-form.is-enabled.text')">
+			<q-toggle
+				v-model="accountDialogStore.isEnabled"
+				class="q-ma-sm pt-0"
+				color="red"
+				data-cy="account-form-is-enabled" />
+		</HelpRow>
 
-			<!-- Is main account -->
-			<HelpRow
-				:label="$t('help.account-form.is-main.label')"
-				:title="$t('help.account-form.is-main.title')"
-				:text="$t('help.account-form.is-main.text')">
-				<q-toggle
-					v-model="accountDialogStore.isMain"
-					class="q-ma-sm pt-0"
-					color="red"
-					data-cy="account-form-is-main" />
-			</HelpRow>
+		<!-- Is main account -->
+		<HelpRow
+			:label="$t('help.account-form.is-main.label')"
+			:title="$t('help.account-form.is-main.title')"
+			:text="$t('help.account-form.is-main.text')">
+			<q-toggle
+				v-model="accountDialogStore.isMain"
+				class="q-ma-sm pt-0"
+				color="red"
+				data-cy="account-form-is-main" />
+		</HelpRow>
 
-			<!-- Display Name -->
-			<HelpRow
-				:label="$t('help.account-form.display-name.label')"
-				:title="$t('help.account-form.display-name.title')"
-				:text="$t('help.account-form.display-name.text')">
-				<q-input
-					id="plex-display-name"
-					v-model="accountDialogStore.displayName"
-					:rules="getDisplayNameRules"
-					color="red"
-					full-width
-					outlined
-					required
-					hide-bottom-space
-					name="plex-display-name"
-					autocomplete="name"
-					data-cy="account-form-display-name-input" />
-			</HelpRow>
+		<!-- Display Name -->
+		<HelpRow
+			:label="$t('help.account-form.display-name.label')"
+			:title="$t('help.account-form.display-name.title')"
+			:text="$t('help.account-form.display-name.text')">
+			<q-input
+				id="plex-display-name"
+				v-model="accountDialogStore.displayName"
+				:rules="getDisplayNameRules"
+				color="red"
+				full-width
+				outlined
+				required
+				hide-bottom-space
+				name="plex-display-name"
+				autocomplete="name"
+				data-cy="account-form-display-name-input" />
+		</HelpRow>
 		<q-tabs
 			v-model="tab"
 			class="account-dialog-tabs q-my-lg"
@@ -70,55 +70,55 @@
 			<q-tab-panel
 				:name="credentialsTab"
 				class="account-dialog-panel">
-					<!-- Username -->
-					<HelpRow
-						:label="$t('help.account-form.username.label')"
-						:title="$t('help.account-form.username.title')"
-						:text="$t('help.account-form.username.text')">
-						<q-input
-							id="plex-username"
-							v-model="accountDialogStore.username"
-							:rules="getUsernameRules"
-							color="red"
-							full-width
-							outlined
-							required
-							hide-bottom-space
-							name="plex-username"
-							autocomplete="username"
-							data-cy="account-form-username-input" />
-					</HelpRow>
+				<!-- Username -->
+				<HelpRow
+					:label="$t('help.account-form.username.label')"
+					:title="$t('help.account-form.username.title')"
+					:text="$t('help.account-form.username.text')">
+					<q-input
+						id="plex-username"
+						v-model="accountDialogStore.username"
+						:rules="getUsernameRules"
+						color="red"
+						full-width
+						outlined
+						required
+						hide-bottom-space
+						name="plex-username"
+						autocomplete="username"
+						data-cy="account-form-username-input" />
+				</HelpRow>
 
-					<!-- Password -->
-					<HelpRow
-						:label="$t('help.account-form.password.label')"
-						:title="$t('help.account-form.password.title')"
-						:text="$t('help.account-form.password.text')">
-						<PasswordInputField
-							id="plex-password"
-							v-model="accountDialogStore.password"
-							disable-validation
-							class="q-my-md"
-							name="plex-password"
-							cy="account-form-password-input" />
-					</HelpRow>
+				<!-- Password -->
+				<HelpRow
+					:label="$t('help.account-form.password.label')"
+					:title="$t('help.account-form.password.title')"
+					:text="$t('help.account-form.password.text')">
+					<PasswordInputField
+						id="plex-password"
+						v-model="accountDialogStore.password"
+						disable-validation
+						class="q-my-md"
+						name="plex-password"
+						cy="account-form-password-input" />
+				</HelpRow>
 			</q-tab-panel>
 
 			<q-tab-panel
 				:name="tokenTab"
 				class="account-dialog-panel">
-					<!-- Plex Token -->
-					<HelpRow
-						:label="$t('help.account-form.auth-token.label')"
-						:title="$t('help.account-form.auth-token.title')"
-						:text="$t('help.account-form.auth-token.text')">
-						<PasswordInputField
-							v-model="accountDialogStore.customAuthenticationToken"
-							:rules="getAuthTokenRules"
-							class="q-my-md"
-							name="plex-auth-token"
-							cy="account-form-auth-token-input" />
-					</HelpRow>
+				<!-- Plex Token -->
+				<HelpRow
+					:label="$t('help.account-form.auth-token.label')"
+					:title="$t('help.account-form.auth-token.title')"
+					:text="$t('help.account-form.auth-token.text')">
+					<PasswordInputField
+						v-model="accountDialogStore.customAuthenticationToken"
+						:rules="getAuthTokenRules"
+						class="q-my-md"
+						name="plex-auth-token"
+						cy="account-form-auth-token-input" />
+				</HelpRow>
 			</q-tab-panel>
 		</q-tab-panels>
 	</q-form>
