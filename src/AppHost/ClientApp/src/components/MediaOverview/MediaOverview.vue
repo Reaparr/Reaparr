@@ -63,12 +63,14 @@
 					justify="center"
 					gutter="md">
 					<QCol cols="auto">
-						<QAlert type="warning">
+						<QAlert
+							type="warning"
+							cy="media-overview-disabled-library">
 							<QRow
 								align="center"
 								gutter="md">
 								<QCol>
-									{{ t('components.media-overview.library-disabled', { library: library.title }) }}
+									{{ t('components.media-overview.library-disabled', { library: libraryStore.getLibraryName(library.id) }) }}
 								</QCol>
 								<QCol cols="auto">
 									<BaseButton
