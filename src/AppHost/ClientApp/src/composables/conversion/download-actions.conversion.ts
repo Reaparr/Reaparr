@@ -28,7 +28,7 @@ export function toDownloadMedia(mediaItem: PlexMediaDTO | PlexMediaSlimDTO): Dow
 			type: mediaItem.type,
 			plexServerId: mediaItem.plexServerId,
 			plexLibraryId: mediaItem.plexLibraryId,
-			qualities: mediaItem.qualities,
+			qualities: mediaItem.type === PlexMediaType.Movie || mediaItem.type === PlexMediaType.Episode ? [] : mediaItem.qualities,
 			selectionKind: toDownloadSelectionKind(mediaItem.type),
 			keepCompletedInDownloadFolder: settingsStore.downloadManagerSettings.keepCompletedInDownloadFolder,
 		},

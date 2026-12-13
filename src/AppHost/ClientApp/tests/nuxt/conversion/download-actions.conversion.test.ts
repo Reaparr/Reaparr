@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { DownloadActions, DownloadStatus, PhotoItemKind, PlexMediaType } from '@dto';
+import { AudioQuality, DownloadActions, DownloadStatus, PhotoItemKind, PlexMediaType, VideoQuality } from '@dto';
 import { generatePlexMedia } from '@mock';
 import { toDownloadActions, toDownloadMedia } from '@composables/conversion/download-actions.conversion';
 
@@ -56,6 +56,39 @@ describe('toDownloadMedia()', () => {
 			selectionKind,
 			keepCompletedInDownloadFolder: false,
 		});
+	});
+
+	test.each([PlexMediaType.Movie, PlexMediaType.Episode])('Should leave %s version selection automatic without changing displayed choices', (type) => {
+		// Arrange
+		const item = media(type);
+		item.qualities = [VideoQuality.HD, VideoQuality.UHD_4K].map((videoQuality, index) => ({
+			mediaId: item.id, dataId: 81 + index, mediaDataType: type, videoQuality, audioQuality: AudioQuality.None,
+		}));
+
+		// Act
+		const [command] = toDownloadMedia(item);
+
+		// Assert
+		expect(command).toEqual({
+			mediaIds: [17], type, plexServerId: 3, plexLibraryId: 4, qualities: [], selectionKind: null, keepCompletedInDownloadFolder: false,
+		});
+		expect(item.qualities.map((quality) => quality.dataId)).toEqual([81, 82]);
+	});
+
+	test('Should preserve the existing Other Videos version selectors', () => {
+		// Arrange
+		const item = media(PlexMediaType.OtherVideos);
+		item.qualities = [VideoQuality.HD, VideoQuality.FullHD].map((videoQuality, index) => ({
+			mediaId: item.id, dataId: 31 + index, mediaDataType: item.type, videoQuality, audioQuality: AudioQuality.None,
+		}));
+
+		// Act
+		const [command] = toDownloadMedia(item);
+
+		// Assert
+		expect(command?.qualities.map((quality) => [quality.mediaId, quality.dataId, quality.videoQuality])).toEqual([
+			[17, 31, VideoQuality.HD], [17, 32, VideoQuality.FullHD],
+		]);
 	});
 
 	test.each(nonPhotoTypes)('Should encode non-photo %s commands with a null photo selection kind', (type) => {
