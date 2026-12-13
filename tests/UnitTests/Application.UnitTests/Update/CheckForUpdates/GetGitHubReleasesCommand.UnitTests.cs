@@ -45,6 +45,54 @@ public class GetGitHubReleasesCommandUnitTests : BaseUnitTest<GetGitHubReleasesC
     }
 
     [Test]
+    [Arguments("\n")]
+    [Arguments("\r\n")]
+    public async Task ShouldRemoveOnlyGeneratedDownloadSections_WhenReturningMultipleReleases(string newline)
+    {
+        const string changelog = "### Bug Fixes\n\n| Fix |\n| --- |\n| Restore downloads |";
+        const string olderNotes = "## Download Reaparr\n\nManual download instructions";
+        var downloads = string.Join(
+            newline,
+            "## Download Reaparr",
+            "",
+            "| Platform | Architecture | Download |",
+            "| --- | --- | --- |",
+            "| Windows | x64 | Setup.exe |",
+            "### Portable downloads",
+            "Installation guides: Docker · Unraid · Synology.",
+            "Phones can connect to a running Reaparr instance in a browser. See Getting Started.",
+            "",
+            ""
+        );
+        var releases = new[]
+        {
+            CreateRelease("v0.41.0-dev.11", true) with
+            {
+                Body = downloads + changelog,
+            },
+            CreateRelease("v0.41.0-dev.10", true) with
+            {
+                Body = olderNotes,
+            },
+            CreateRelease("v0.41.0-dev.9", true) with
+            {
+                Body = downloads,
+            },
+        };
+        SetAppBuildInfo(x => x.InformationalVersion = "0.41.0-dev.8");
+        Mock.Mock<IHttpClientFactory>()
+            .Setup(x => x.CreateClient(HttpClientModule.GitHubClientName))
+            .Returns(CreateGitHubHttpClient(releases))
+            .Verifiable(Times.Once());
+
+        var result = await Sut.ExecuteAsync(new GetGitHubReleasesCommand(), CancellationToken);
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Value.Select(x => x.Notes).ToList().ShouldBe([changelog, olderNotes, string.Empty]);
+        Mock.Mock<IHttpClientFactory>().Verify();
+    }
+
+    [Test]
     public async Task ShouldReturnOnlyNewerStableReleases_WhenCurrentVersionIsStable()
     {
         // Arrange
