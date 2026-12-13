@@ -67,7 +67,7 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
             () => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable),
             () => new HttpResponseMessage(recovers ? HttpStatusCode.OK : HttpStatusCode.ServiceUnavailable)
         );
-        using var client = new HttpClient(new DefaultHttpClientRetryHandler(logger) { InnerHandler = terminal });
+        using var client = new HttpMessageInvoker(new DefaultHttpClientRetryHandler(logger) { InnerHandler = terminal });
         using var request = new HttpRequestMessage(HttpMethod.Get, $"http://plex.test{path}?token=private-value");
         request.SetRetryCount(1);
         request.SetBufferJsonResponse();
@@ -302,7 +302,7 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
         // Arrange
         var terminal = new StallingTerminalHandler(alwaysStalls);
         var clock = new RetryClock();
-        using var client = new HttpClient(
+        using var client = new HttpMessageInvoker(
             new DefaultHttpClientRetryHandler(Log) { InnerHandler = terminal, RetryTimeProvider = clock }
         );
         using var request = new HttpRequestMessage(new HttpMethod(method), "http://plex.test/identity");
@@ -313,7 +313,7 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
         request.SetRetryProgressCallback(progress.Add);
 
         // Act
-        var pending = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, CancellationToken);
+        var pending = client.SendAsync(request, CancellationToken);
         var overall = await clock.NextTimerAsync(CancellationToken);
         overall.DueTime.ShouldBe(TimeSpan.FromMilliseconds(retries == 0 ? 100 : 400));
         var attempt = await clock.NextTimerAsync(CancellationToken);
