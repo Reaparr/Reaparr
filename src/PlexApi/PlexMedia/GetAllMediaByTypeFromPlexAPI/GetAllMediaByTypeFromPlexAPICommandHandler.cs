@@ -1,3 +1,4 @@
+using Flurl;
 using OpenPlexApi.Client;
 using OpenPlexApi.Model;
 
@@ -38,11 +39,38 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
         var plexLibrary = command.PlexLibrary;
         var mediaType = command.MediaType;
         var batchSize = command.BatchSize;
+        var index = 0;
+        var pageSize = 0;
+
+        void ReducePageSize(HttpRequestMessage request)
+        {
+            // The count request uses size zero. A single item cannot be split further.
+            if (pageSize <= 1)
+                return;
+
+            var previousSize = pageSize;
+            pageSize /= 2;
+            batchSize = pageSize;
+            request.RequestUri = new Url(request.RequestUri!).SetQueryParam("X-Plex-Container-Size", pageSize).ToUri();
+            _log.Here()
+                .Warning(
+                    "Plex library {PlexLibraryId} timed out fetching {MediaType} at offset {Offset}; reducing page size from {PreviousSize} to {PageSize}",
+                    plexLibrary.Id,
+                    mediaType,
+                    index,
+                    previousSize,
+                    pageSize
+                );
+        }
 
         var clientResult = await _plexApiClientFactory.CreateClientAsync(
             plexLibrary.PlexServerId,
-            timeout: 30,
-            retryCount: 3,
+            new PlexApiClientOptions
+            {
+                Timeout = 30,
+                RetryCount = 3,
+                OnTimeoutRetry = ReducePageSize,
+            },
             cancellationToken: ct
         );
         if (clientResult.IsCancelledOrFailed)
@@ -87,9 +115,9 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
                 or PlexMediaType.MusicTrack
                 or PlexMediaType.OtherVideos;
 
-        for (var index = 0; index < totalSize; )
+        while (index < totalSize)
         {
-            var pageSize = Math.Min(batchSize, totalSize - index);
+            pageSize = Math.Min(batchSize, totalSize - index);
             var pageResponse = await client
                 .Content.ListContentAsync(
                     libraryKey,
