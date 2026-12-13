@@ -242,6 +242,23 @@ const showQueuedPanel = computed(() => {
 		&& !get(isLibraryInaccessible);
 });
 
+let overviewReady = false;
+if (props.libraryId === 0) {
+	// The library refresh notification can arrive before the toggle response.
+	watch(() => new Map(libraryStore.libraries.map((item) => [item.id, item.isEnabled])), (current, previous) => {
+		if (!overviewReady || !mediaOverviewStore.allMediaMode) return;
+		const removed: number[] = [];
+		for (const [id, enabled] of current) {
+			if (!enabled && previous.get(id) && libraryStore.getLibrary(id)?.type === mediaOverviewStore.getMediaType) {
+				removed.push(id);
+			}
+		}
+		if (removed.length) {
+			useSubscription(mediaOverviewStore.refreshAfterLibrariesDisabled(removed).subscribe());
+		}
+	});
+}
+
 // Refresh library metadata and media only when the current queue row reports completion.
 watch(
 	syncQueueKey,
@@ -436,7 +453,10 @@ onMounted(() => {
 		globalStore.getPageSetupReady.pipe(
 			filter(Boolean),
 			take(1),
-			switchMap(() => mediaOverviewStore.initializeLibrary(props.libraryId)),
+			switchMap(() => {
+				overviewReady = true;
+				return mediaOverviewStore.initializeLibrary(props.libraryId);
+			}),
 		).subscribe(),
 	);
 });

@@ -201,10 +201,7 @@ export const useLibraryStore = defineStore(StoreNames.LibraryStore, () => {
 						const library = response.value;
 						actions.updateLibrary(library);
 
-						// When disabling a library, clear the media overview so the
-						// disabled-library alert shows immediately without requiring
-						// a page refresh.
-						if (!isEnabled) {
+						if (!isEnabled && mediaOverviewStore.libraryId === library.id && !mediaOverviewStore.isDetailView) {
 							mediaOverviewStore.clearLibraryMediaData(library.id);
 						}
 

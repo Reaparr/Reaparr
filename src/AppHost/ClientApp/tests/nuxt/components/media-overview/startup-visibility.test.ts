@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createPinia, setActivePinia, type Pinia } from 'pinia';
 import { defineComponent } from 'vue';
 import { flushPromises, type VueWrapper } from '@vue/test-utils';
@@ -9,6 +9,7 @@ import { generateFailedResultDTO, generateLibrarySyncJobQueue, generatePlexAccou
 import { LibrarySyncJobStatus, PlexMediaType, ViewMode, type SettingsModelDTO } from '@dto';
 import { useAccountStore, useBackgroundJobsStore, useGlobalStore, useLibraryStore, useMediaOverviewStore, useSettingsStore } from '@store';
 import type { ResultDTO } from '@interfaces';
+import { PlexLibraryPaths } from '@api-urls';
 import MediaOverview from '@/components/MediaOverview/MediaOverview.vue';
 import messages from '@/lang/en-US.json';
 
@@ -68,6 +69,8 @@ describe('MediaOverview startup visibility', () => {
 		const mediaStore = useMediaOverviewStore();
 		const ready = useGlobalStore().pageReadyObservable;
 		ready.next(false);
+		const library = generatePlexLibrary({ seed: new Seed(201), plexServerId: 1, type: mediaStore.getMediaType, partialData: { id: 2, isEnabled: true } });
+		useLibraryStore().updateLibrary(library);
 		let finishSettings!: (response: [number, ResultDTO<SettingsModelDTO>]) => void;
 		const settingsResponse = new Promise<[number, ResultDTO<SettingsModelDTO>]>((resolve) => {
 			finishSettings = resolve;
@@ -82,6 +85,9 @@ describe('MediaOverview startup visibility', () => {
 		expect(mock.history.get.map((request) => request.url)).toEqual(['/api/Settings']);
 
 		// Act: loaded settings alone do not bypass the app's remaining setup work.
+		useLibraryStore().updateLibrary({ ...library, isEnabled: false });
+		await flushPromises();
+		expect(mock.history.get.map((request) => request.url)).toEqual(['/api/Settings']);
 		finishSettings([200, generateResultDTO(savedVisibilitySettings())]);
 		await settingsSetup.onComplete();
 		expect(mock.history.get.map((request) => request.url)).toEqual(['/api/Settings']);
@@ -323,6 +329,63 @@ describe('MediaOverview startup visibility', () => {
 		},
 	);
 
+	test('Should refresh Home once for a disabled movie library and keep selections from other sources', async () => {
+		// Arrange
+		const libraries = useLibraryStore();
+		const store = useMediaOverviewStore();
+		useSettingsStore().displaySettings.allOverviewViewMode = PlexMediaType.Movie;
+		const [movies, shows] = [PlexMediaType.Movie, PlexMediaType.TvShow].map((type, index) => generatePlexLibrary({
+			seed: new Seed(201 + index), plexServerId: 1, type, partialData: { id: 2 + index, isEnabled: true },
+		}));
+		libraries.updateLibrary(movies!);
+		libraries.updateLibrary(shows!);
+		mockVisibleMedia();
+		useGlobalStore().pageReadyObservable.next(true);
+		wrapper = await mountSuspended(MediaOverview, { props: { libraryId: 0 }, global: {
+			plugins: [pinia, createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })], stubs,
+		} });
+		await flushPromises();
+		const removed = generatePlexMediaSlims({ config: { seed: 201, movieCount: 1 }, partialData: {
+			id: 102, plexServerId: 1, plexLibraryId: movies!.id, type: PlexMediaType.Movie,
+		} });
+		store.addMediaPage(generatePlexMediaStatisticsDTO([...store.getMediaItems, ...removed]));
+		store.setRootSelected(true);
+		store.filterQuery = 'Visible';
+		store.metadata.genreId = 33;
+		const disabled = { ...movies!, isEnabled: false, syncedAt: null };
+		const write = Promise.withResolvers<[number, unknown]>();
+		mock.onPut(PlexLibraryPaths.setLibraryEnabledEndpoint(disabled.id)).reply(() => write.promise);
+		mock.resetHistory();
+
+		// Act
+		mock.onPut(PlexLibraryPaths.setLibraryEnabledEndpoint(shows!.id)).reply(200, generateResultDTO({ ...shows!, isEnabled: false, syncedAt: null }));
+		await subscribeSpyTo(libraries.setLibraryEnabled(shows!.id, false)).onComplete();
+		await flushPromises();
+		expect(mock.history.get.map((request) => request.url)).toEqual(['/api/PlexLibrary/sync-status']);
+		mock.resetHistory();
+		expect(store.selection.keys).toEqual([101, 102]);
+		const result = subscribeSpyTo(libraries.setLibraryEnabled(disabled.id, false));
+		libraries.updateLibrary(disabled);
+		await vi.waitFor(() => expect(store.getMediaItems.map((row) => row.id)).toEqual([101]));
+		write.resolve([200, generateResultDTO(disabled)]);
+		await result.onComplete();
+		await flushPromises();
+
+		// Assert
+		expect(result.getFirstValue()).toEqual(disabled);
+		expect(store.libraryId).toBe(0);
+		expect(store.selection.keys).toEqual([101]);
+		expect(store.getSelectedSource(101)?.plexLibraryId).toBe(1);
+		expect(store.getSelectedSource(102)).toBeUndefined();
+		expect(store.allMovieCount).toBe(1);
+		expect(store.availableGenreIds).toEqual([33]);
+		expect(mock.history.get.map((request) => request.url).sort()).toEqual([
+			'/api/PlexLibrary/0/metadata', '/api/PlexLibrary/0/metadata-filter', '/api/PlexLibrary/sync-status', '/api/PlexMedia',
+		]);
+		const query = mock.history.get.find((request) => request.url === '/api/PlexMedia')!.params;
+		expect(query).toMatchObject({ q: 'Visible', genreId: 33, mediaType: PlexMediaType.Movie });
+		expect(query.plexLibraryId).toBeUndefined();
+	});
 	test('renders the inaccessible-library banner between the overview bar and media content', async () => {
 		// Arrange
 		const library = generatePlexLibrary({ seed: new Seed(45047), plexServerId: 1, type: PlexMediaType.Movie, partialData: { id: 45047 } });

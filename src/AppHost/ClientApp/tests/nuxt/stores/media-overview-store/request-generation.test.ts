@@ -5,6 +5,7 @@ import { get, set } from '@vueuse/core';
 import { useRouteQuery } from '@vueuse/router';
 import { baseSetup, getAxiosMock, subscribeSpyTo } from '@services-test-base';
 import {
+	generateFailedResultDTO,
 	generatePlexMediaSlims,
 	generatePlexMediaStatisticsDTO,
 	generateResultDTO,
@@ -93,6 +94,60 @@ describe('MediaOverviewStore - Request generation ownership', () => {
 			languageEquivalents: {},
 		};
 	}
+
+	test.each([
+		{ target: 2, success: true },
+		{ target: 1, success: false },
+		{ target: 1, success: true },
+	])('Should scope disabling library $target (success: $success) to its own rows and pending reads', async ({ target, success }) => {
+		// Arrange
+		const store = useMediaOverviewStore();
+		const libraries = useLibraryStore();
+		const active = createLibrary(1);
+		const changed = createLibrary(target);
+		libraries.updateLibrary(active);
+		libraries.updateLibrary(changed);
+		store.libraryId = active.id;
+		const first = createPage('A', 'current', 101);
+		first.mediaList[0]!.plexLibraryId = active.id;
+		store.addMediaPage(first);
+		store.setRootSelected(true);
+		const second = createPage('B', 'current', 101, 2);
+		second.mediaList[0]!.plexLibraryId = active.id;
+		const pending = new Subject<ResultDTO<PlexMediaStatisticsDTO>>();
+		const media = vi.spyOn(plexMediaApi, 'getAllMediaByTypeEndpoint').mockReturnValueOnce(pending.asObservable()).mockReturnValue(of(generateResultDTO(first)));
+		const disabled = { ...changed, isEnabled: false, syncedAt: null };
+		vi.spyOn(plexLibraryApi, 'setLibraryEnabledEndpoint').mockReturnValue(of(success ? generateResultDTO(disabled) : generateFailedResultDTO({ statusCode: 409 })));
+		vi.spyOn(plexLibraryApi, 'getLibrarySyncStatusEndpoint').mockReturnValue(of(generateResultDTO([])));
+		const page = subscribeSpyTo(store.requestRange(100, 100));
+
+		// Act
+		const result = subscribeSpyTo(libraries.setLibraryEnabled(target, false));
+		await result.onComplete();
+		pending.next(generateResultDTO(second));
+		pending.complete();
+		await page.onComplete();
+
+		// Assert
+		expect(result.getFirstValue()).toEqual(success ? disabled : null);
+		expect(libraries.getLibrary(target)?.isEnabled).toBe(!success);
+		expect(store.libraryId).toBe(active.id);
+		expect(store.navLoading).toBe(false);
+		if (target === active.id && success) {
+			expect(store.getMediaItems).toEqual([]);
+			expect(store.getMediaItemsForRange(0, 101)).toEqual([]);
+			expect(store.totalCount).toBe(0);
+			expect(store.selection.keys).toEqual([]);
+			expect(store.getSelectedSource(first.mediaList[0]!.id)).toBeUndefined();
+			expect(store.loading).toBe(false);
+			return;
+		}
+		expect(store.getMediaItems).toEqual([...first.mediaList, ...second.mediaList]);
+		expect(store.selection.keys).toEqual([first.mediaList[0]!.id]);
+		expect(store.getSelectedSource(first.mediaList[0]!.id)?.plexLibraryId).toBe(active.id);
+		await subscribeSpyTo(store.setFilterQuery('next')).onComplete();
+		expect(media.mock.calls.at(-1)?.[0]).toMatchObject({ q: 'next', plexLibraryId: active.id, page: 1 });
+	});
 
 	test('Should load required metadata after a search supersedes a pending library lookup', async () => {
 		// Arrange
