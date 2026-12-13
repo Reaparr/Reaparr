@@ -16,13 +16,15 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
     private readonly IFile _file;
     private readonly IDirectory _directory;
     private readonly IPath _path;
+    private readonly IDownloadTaskUpdateDispatcher _dispatcher;
 
     public DeleteDownloadTaskFilesCommandHandler(
         ILogger log,
         IReaparrDbContext dbContext,
         IFile file,
         IDirectory directory,
-        IPath path
+        IPath path,
+        IDownloadTaskUpdateDispatcher dispatcher
     )
     {
         _log = log.ForContext<DeleteDownloadTaskFilesCommandHandler>();
@@ -30,6 +32,7 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         _file = file;
         _directory = directory;
         _path = path;
+        _dispatcher = dispatcher;
     }
 
     public async Task<Result> ExecuteAsync(DeleteDownloadTaskFilesCommand command, CancellationToken cancellationToken)
@@ -37,12 +40,45 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         var keys = command.Keys;
         var allFileTasks = await _dbContext.GetDownloadTaskFilesAsync(keys, cancellationToken);
 
+        var protectedPaths = await GetOtherPhotoPathsAsync(allFileTasks, cancellationToken);
+        var removed = protectedPaths is null
+            ? null
+            : new HashSet<string>(PhotoDownloadSelector.DestinationPathComparer);
+        var deleteFileResult = Result.Ok();
         foreach (var task in allFileTasks)
         {
-            var deleteFileResult = DeleteFileIfPresent(task);
+            deleteFileResult = DeleteFileIfPresent(task, protectedPaths, removed);
             if (deleteFileResult.IsFailed)
-                return deleteFileResult;
+                break;
         }
+
+        // A later file or directory can fail. Only invalidate offsets whose backing bytes were removed.
+        if (removed is { Count: > 0 })
+        {
+            foreach (var photo in allFileTasks.OfType<DownloadTaskPhotoImageFile>())
+            {
+                if (photo.DownloadStatus is not (DownloadStatus.Paused or DownloadStatus.MovePaused))
+                    continue;
+                var partial = _path.GetFullPath(photo.DownloadFilePath);
+                var lostMoveSource =
+                    photo.DownloadStatus == DownloadStatus.MovePaused
+                    && removed.Contains(partial.RemoveReapTempSuffix())
+                    && (protectedPaths!.Contains(partial) || !_file.Exists(partial));
+                if (!removed.Contains(partial) && !lostMoveSource)
+                    continue;
+                var key = photo.ToKey();
+                var reset = await _dbContext.ResetDownloadTaskProgress(
+                    key,
+                    DownloadStatus.Stopped,
+                    CancellationToken.None
+                );
+                if (reset.IsCancelledOrFailed)
+                    return reset.LogIfFailed();
+                await _dispatcher.OnStatusChangedAsync(key, DownloadStatus.Stopped, CancellationToken.None);
+            }
+        }
+        if (deleteFileResult.IsFailed)
+            return deleteFileResult;
 
         // After deleting files, clean up any empty directories left behind.
         // Build a deduplicated map of download directory → stop root so recursion is
@@ -85,12 +121,78 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         return Result.Ok();
     }
 
+    private async Task<HashSet<string>?> GetOtherPhotoPathsAsync(
+        List<DownloadTaskFileBase> files,
+        CancellationToken cancellationToken
+    )
+    {
+        if (!files.Exists(x => x is DownloadTaskPhotoImageFile))
+            return null;
+
+        var photos = files.OfType<DownloadTaskPhotoImageFile>().ToList();
+        var ids = photos.Select(x => x.Id).ToArray();
+        var owners = _dbContext
+            .DownloadTaskPhotoImageFiles.IgnoreQueryFilters(["IsEnabled"])
+            .Where(x => !ids.Contains(x.Id) && x.DownloadStatus != DownloadStatus.Deleted);
+        if (!OperatingSystem.IsWindows())
+        {
+            // A plain filename can itself end in .reaptemp and overlap another task's partial.
+            var names = photos
+                .SelectMany(x =>
+                    new[] { x.FileName, x.FileName.RemoveReapTempSuffix(), x.FileName.AddReaparrTempSuffixToFileName() }
+                )
+                .Distinct()
+                .ToArray();
+            owners = owners.Where(x => names.Contains(x.FileName));
+        }
+
+        var paths = new HashSet<string>(PhotoDownloadSelector.DestinationPathComparer);
+        var matches = await owners
+            .Select(x => new
+            {
+                x.DirectoryMeta,
+                x.FileName,
+                x.DownloadStatus,
+            })
+            .ToListAsync(cancellationToken);
+        foreach (var owner in matches)
+        {
+            var directory = owner.DirectoryMeta.GetDownloadDirectory(DownloadTaskType.PhotoAsset);
+            var plain = _path.GetFullPath(_path.Combine(directory, owner.FileName));
+            if (
+                owner.DownloadStatus
+                is not (DownloadStatus.Completed or DownloadStatus.MoveFinished or DownloadStatus.Stopped)
+            )
+                paths.Add(plain + FilePathExtensions.TempDownloadFileSuffix);
+
+            // Move recovery accepts the plain source, and global retention is not captured on the row.
+            if (
+                owner.DownloadStatus is DownloadStatus.Completed or DownloadStatus.Stopped
+                || owner.DownloadStatus.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer
+            )
+            {
+                paths.Add(plain);
+                paths.Add(
+                    _path.GetFullPath(
+                        owner.DirectoryMeta.GetDestinationFilePath(DownloadTaskType.PhotoAsset, owner.FileName)
+                    )
+                );
+            }
+        }
+
+        return paths;
+    }
+
     /// <summary>
     /// Deletes the source file for the given task from the download directory.
     /// Checks both the <c>.reaptemp</c>-suffixed path (active download) and the plain path
     /// (file already renamed after keep-in-downloads or completed move-to-same-folder step).
     /// </summary>
-    private Result DeleteFileIfPresent(DownloadTaskFileBase task)
+    private Result DeleteFileIfPresent(
+        DownloadTaskFileBase task,
+        HashSet<string>? protectedPaths,
+        HashSet<string>? removed
+    )
     {
         // DownloadFilePath includes the .reaptemp suffix — check it first.
         var reapTempPath = task.DownloadFilePath;
@@ -100,6 +202,8 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         foreach (var candidate in new[] { reapTempPath, plainPath })
         {
             if (string.IsNullOrEmpty(candidate) || !_file.Exists(candidate))
+                continue;
+            if (task is DownloadTaskPhotoImageFile && protectedPaths?.Contains(_path.GetFullPath(candidate)) == true)
                 continue;
 
             _log.Here()
@@ -112,6 +216,8 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
                 return deleteResult.WithError($"Failed to delete download file '{candidate}' for '{task.FullTitle}'");
             }
 
+            if (task is DownloadTaskPhotoImageFile)
+                removed?.Add(_path.GetFullPath(candidate));
             deletedAny = true;
         }
 
@@ -120,7 +226,7 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
 
         _log.Here()
             .Debug(
-                "No download file found to delete for {DownloadTaskTitle} (checked {ReapTempPath} and {PlainPath})",
+                "No unshared download file to delete for {DownloadTaskTitle} (checked {ReapTempPath} and {PlainPath})",
                 task.FullTitle,
                 reapTempPath,
                 plainPath
