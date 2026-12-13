@@ -142,6 +142,134 @@ public class PauseDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<PauseD
     }
 
     [Test]
+    [Arguments(DownloadStatus.MoveFinished)]
+    [Arguments(DownloadStatus.Completed)]
+    public async Task ShouldKeepFinalPhotoState_WhenMoveFinishesDuringPause(DownloadStatus finalStatus)
+    {
+        await SetupDatabase(88017, config =>
+        {
+            config.PlexPhotoLibraryCount = 1;
+            config.PhotoFolderDownloadTasksCount = 1;
+            config.PhotoImageDownloadTasksCount = 1;
+        });
+        var db = IDbContext;
+        var file = await db.DownloadTaskPhotoImageFiles.SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        await db
+            .DownloadTaskPhotoImageFiles.Where(x => x.Id == key.Id)
+            .ExecuteUpdateAsync(
+                x =>
+                    x.SetProperty(y => y.DownloadStatus, DownloadStatus.Moving)
+                        .SetProperty(y => y.DataReceived, file.DataTotal),
+                CancellationToken
+            );
+        Mock.Mock<IMoveDownloadFileScheduler>()
+            .Setup(x => x.IsDownloadFileMoving(key, CancellationToken))
+            .ReturnsAsync(true);
+        Mock.Mock<IMoveDownloadFileScheduler>()
+            .Setup(x => x.StopMoveDownloadFileJob(key, CancellationToken))
+            .Returns(async () =>
+            {
+                await db
+                    .DownloadTaskPhotoImageFiles.Where(x => x.Id == key.Id)
+                    .ExecuteUpdateAsync(
+                        x =>
+                            x.SetProperty(y => y.DownloadStatus, finalStatus)
+                                .SetProperty(y => y.FileDataTransferred, file.DataTotal),
+                        CancellationToken
+                    );
+                return Result.Ok();
+            })
+            .Verifiable(Times.Once());
+
+        var result = await TestHandlerExecuteAsync(new PauseDownloadTaskCommand(key.Id));
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var after = await db.DownloadTaskPhotoImageFiles.SingleAsync(CancellationToken);
+        (after.ToKey(), after.DownloadStatus, after.DataReceived, after.FileDataTransferred).ShouldBe(
+            (key, finalStatus, file.DataTotal, file.DataTotal)
+        );
+        Mock.Mock<IMoveDownloadFileScheduler>().Verify();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Verify(
+                x => x.OnStatusChangedAsync(key, It.IsAny<DownloadStatus>(), It.IsAny<CancellationToken>()),
+                Times.Never
+            );
+    }
+
+    [Test]
+    [Arguments(DownloadStatus.Completed)]
+    [Arguments(DownloadStatus.DownloadFinished)]
+    public async Task ShouldFollowLaterPhotoIntoTransfer_WhenItFinishesDuringFolderPause(DownloadStatus next)
+    {
+        await SetupDatabase(88018, config =>
+        {
+            config.PlexPhotoLibraryCount = 1;
+            config.PhotoFolderDownloadTasksCount = 1;
+            config.PhotoImageDownloadTasksCount = 2;
+        });
+        var db = IDbContext;
+        var folder = await db.DownloadTaskPhotoFolders.SingleAsync(CancellationToken);
+        var photos = await db
+            .DownloadTaskPhotoImageFiles.AsTracking()
+            .OrderBy(x => x.Id)
+            .ToArrayAsync(CancellationToken);
+        photos[0].FullTitle = "A";
+        photos[1].FullTitle = "B";
+        photos[0].DownloadStatus = DownloadStatus.Queued;
+        photos[1].DownloadStatus = DownloadStatus.Downloading;
+        await db.SaveChangesAsync(CancellationToken);
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
+        var first = photos[0].ToKey();
+        var later = photos[1].ToKey();
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Setup(x => x.IsDownloading(first, CancellationToken))
+            .Returns(async () =>
+            {
+                await db
+                    .DownloadTaskPhotoImageFiles.Where(x => x.Id == later.Id)
+                    .ExecuteUpdateAsync(
+                        x =>
+                            x.SetProperty(y => y.DownloadStatus, next)
+                                .SetProperty(y => y.DataReceived, photos[1].DataTotal),
+                        CancellationToken
+                    );
+                return false;
+            });
+        Mock.Mock<IDownloadTaskScheduler>().Setup(x => x.IsDownloading(later, CancellationToken)).ReturnsAsync(false);
+        if (next == DownloadStatus.DownloadFinished)
+        {
+            Mock.Mock<IMoveDownloadFileScheduler>()
+                .Setup(x => x.IsDownloadFileMoving(later, CancellationToken))
+                .ReturnsAsync(true);
+            Mock.Mock<IMoveDownloadFileScheduler>()
+                .Setup(x => x.StopMoveDownloadFileJob(later, CancellationToken))
+                .ReturnsAsync(Result.Ok())
+                .Verifiable(Times.Once());
+            Mock.Mock<IMoveDownloadFileQueue>()
+                .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None))
+                .ReturnsAsync(Result.Ok())
+                .Verifiable(Times.Once());
+        }
+
+        var result = await TestHandlerExecuteAsync(new PauseDownloadTaskCommand(folder.Id));
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        (await db.GetDownloadStatusAsync(first)).ShouldBe(DownloadStatus.Paused);
+        var persisted = await db
+            .DownloadTaskPhotoImageFiles.AsNoTracking()
+            .SingleAsync(x => x.Id == later.Id, CancellationToken);
+        persisted.DownloadStatus.ShouldBe(
+            next == DownloadStatus.Completed ? DownloadStatus.Completed : DownloadStatus.MovePaused
+        );
+        persisted.DataReceived.ShouldBe(photos[1].DataTotal);
+        Mock.Mock<IMoveDownloadFileScheduler>().Verify();
+        Mock.Mock<IMoveDownloadFileQueue>().Verify();
+    }
+
+    [Test]
     public async Task ShouldPauseDirectPhotoFileInRootFolder()
     {
         // Arrange

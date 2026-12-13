@@ -59,14 +59,80 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
             return;
         }
 
+        HashSet<Guid>? photoIds = null;
         foreach (var key in keys)
         {
-            var stopResult = await _commandExecutor.Send(new StopDownloadTaskCommand(key), ct);
-            if (stopResult.IsFailed)
+            var photo = key.Type is DownloadTaskType.PhotoFolder or DownloadTaskType.PhotoAsset;
+            if (photo)
+            {
+                photoIds ??= [];
+                if (key.Type == DownloadTaskType.PhotoAsset)
+                    photoIds.Add(key.Id);
+                else
+                    photoIds.UnionWith((await _dbContext.GetDownloadableChildTaskKeys(key, ct)).Select(x => x.Id));
+            }
+
+            // Pause also settles waiting folder children and keeps their resume data if file cleanup fails.
+            var stopResult = photo
+                ? await _commandExecutor.Send(new PauseDownloadTaskCommand(key.Id), ct)
+                : await _commandExecutor.Send(new StopDownloadTaskCommand(key), ct);
+            if (stopResult.IsCancelledOrFailed)
             {
                 _telemetry.DownloadDeletionProcessed(req.DownloadTaskIds, keys, stopResult);
                 await Send.FluentResult(stopResult, ct);
                 return;
+            }
+        }
+
+        // Different destinations can share a staging path. Clean them together after all stops have settled.
+        if (photoIds is { Count: > 0 })
+        {
+            var photos = await _dbContext
+                .DownloadTaskPhotoImageFiles.IgnoreQueryFilters(["IsEnabled"])
+                .Where(x => photoIds.Contains(x.Id))
+                .Select(x => new
+                {
+                    x.DownloadStatus,
+                    Key = new DownloadTaskKey
+                    {
+                        Id = x.Id,
+                        Type = DownloadTaskType.PhotoAsset,
+                        PlexServerId = x.PlexServerId,
+                        PlexLibraryId = x.PlexLibraryId,
+                    },
+                })
+                .ToListAsync(ct);
+            if (
+                photos.Count != photoIds.Count
+                || photos.Exists(x =>
+                    x.DownloadStatus
+                        is not (
+                            DownloadStatus.Completed
+                            or DownloadStatus.MoveFinished
+                            or DownloadStatus.Paused
+                            or DownloadStatus.MovePaused
+                        )
+                )
+            )
+            {
+                var failure = Result.Fail("Not all selected photos could be paused for deletion.").LogError();
+                _telemetry.DownloadDeletionProcessed(req.DownloadTaskIds, keys, failure);
+                await Send.FluentResult(failure, ct);
+                return;
+            }
+            var cleanup = photos
+                .Where(x => x.DownloadStatus is DownloadStatus.Paused or DownloadStatus.MovePaused)
+                .Select(x => x.Key)
+                .ToList();
+            if (cleanup.Count > 0)
+            {
+                var cleanupResult = await _commandExecutor.Send(new DeleteDownloadTaskFilesCommand(cleanup), ct);
+                if (cleanupResult.IsCancelledOrFailed)
+                {
+                    _telemetry.DownloadDeletionProcessed(req.DownloadTaskIds, keys, cleanupResult);
+                    await Send.FluentResult(cleanupResult, ct);
+                    return;
+                }
             }
         }
 

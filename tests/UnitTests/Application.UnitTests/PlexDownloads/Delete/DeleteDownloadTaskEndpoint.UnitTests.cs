@@ -201,6 +201,44 @@ public class DeleteDownloadTaskEndpointUnitTests
     }
 
     [Test]
+    public async Task ShouldKeepPhotoAndRejectDelete_WhenPauseDidNotPersist()
+    {
+        await SetupDatabase(45215, config =>
+        {
+            config.PlexPhotoLibraryCount = 1;
+            config.PhotoFolderDownloadTasksCount = 1;
+            config.PhotoImageDownloadTasksCount = 1;
+        });
+        var db = IDbContext;
+        var photo = await db.DownloadTaskPhotoImageFiles.SingleAsync(CancellationToken);
+        await db.SetDownloadStatus(photo.ToKey(), DownloadStatus.Queued);
+        var request = new DeleteDownloadTaskEndpointRequest { DownloadTaskIds = [photo.Id] };
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(new PauseDownloadTaskCommand(photo.Id), CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        Mock.Mock<ITelemetry>()
+            .Setup(x =>
+                x.DownloadDeletionProcessed(
+                    request.DownloadTaskIds,
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.SequenceEqual(new[] { photo.ToKey() })),
+                    It.Is<ResultBase>(r => r.IsFailed)
+                )
+            )
+            .Verifiable(Times.Once());
+
+        var result = await TestEndpointHandleAsync(request);
+
+        result.Response.ShouldNotBeNull();
+        result.Response.IsSuccess.ShouldBeFalse();
+        result.Response.Errors.Single().Message.ShouldBe("Not all selected photos could be paused for deletion.");
+        (await db.GetDownloadStatusAsync(photo.ToKey())).ShouldBe(DownloadStatus.Queued);
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<ITelemetry>().Verify();
+    }
+
+    [Test]
     public async Task ShouldReturnSuccessWithoutDispatchingDelete_WhenResolvedKeysAreMissing()
     {
         // Arrange

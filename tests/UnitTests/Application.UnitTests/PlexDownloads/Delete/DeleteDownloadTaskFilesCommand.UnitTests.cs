@@ -519,6 +519,116 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
     }
 
     [Test]
+    [Arguments(DownloadStatus.Completed, "./Trips", true, false)]
+    [Arguments(DownloadStatus.Completed, "Trips2", false, false)]
+    [Arguments(DownloadStatus.MovePaused, "Trips", true, true)]
+    [Arguments(DownloadStatus.Downloading, "Trips", false, true)]
+    [Arguments(DownloadStatus.Deleted, "Trips", false, false)]
+    public async Task ShouldOnlyProtectMatchingPhotoArtifacts_WhenLibraryIsDisabled(
+        DownloadStatus status,
+        string otherFolder,
+        bool keepPlain,
+        bool keepPartial
+    )
+    {
+        await SetupDatabase(88116, config =>
+        {
+            config.PlexPhotoLibraryCount = 1;
+            config.PhotoFolderDownloadTasksCount = 1;
+            config.PhotoImageDownloadTasksCount = 2;
+        });
+        var db = IDbContext;
+        var files = await db.DownloadTaskPhotoImageFiles.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var target = files[0];
+        var other = files[1];
+        target.DirectoryMeta.PhotoFolder = "Trips";
+        other.DirectoryMeta.PhotoFolder = otherFolder;
+        other.FileName = target.FileName;
+        other.DownloadStatus = status;
+        db.Entry(target).State = EntityState.Modified;
+        db.Entry(other).State = EntityState.Modified;
+        await db.SaveChangesAsync(CancellationToken);
+        (
+            await db
+                .PlexLibraries.Where(x => x.Id == other.PlexLibraryId)
+                .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsEnabled, false), CancellationToken)
+        ).ShouldBe(1);
+        var plain = target.DownloadFilePath.RemoveReapTempSuffix();
+        SetupFileSystem(fs =>
+        {
+            fs.AddFile(plain, new MockFileData(new byte[] { 1, 2 }));
+            fs.AddFile(target.DownloadFilePath, new MockFileData(new byte[] { 3 }));
+        });
+
+        var result = await TestHandlerExecuteAsync(new DeleteDownloadTaskFilesCommand([target.ToKey()]));
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var file = Mock.Container.Resolve<IFile>();
+        file.Exists(plain).ShouldBe(keepPlain);
+        file.Exists(target.DownloadFilePath).ShouldBe(keepPartial);
+        var persisted = await db.GetDownloadTaskFileAsync(other.ToKey(), CancellationToken);
+        persisted.ShouldNotBeNull();
+        persisted.DownloadStatus.ShouldBe(status);
+        persisted.DirectoryMeta.ShouldBe(other.DirectoryMeta);
+    }
+
+    [Test]
+    public async Task ShouldDiscardMoveOffsets_WhenOnlyAnotherOwnersPartialRemains()
+    {
+        await SetupDatabase(88117, config =>
+        {
+            config.PlexPhotoLibraryCount = 1;
+            config.PhotoFolderDownloadTasksCount = 1;
+            config.PhotoImageDownloadTasksCount = 2;
+        });
+        var db = IDbContext;
+        var photos = await db
+            .DownloadTaskPhotoImageFiles.AsTracking()
+            .OrderBy(x => x.Id)
+            .ToArrayAsync(CancellationToken);
+        var move = photos[0];
+        var owner = photos[1];
+        move.DownloadStatus = DownloadStatus.MovePaused;
+        move.DataReceived = move.DataTotal;
+        move.FileDataTransferred = 2;
+        move.CurrentFileTransferBytesOffset = 2;
+        owner.FileName = move.FileName;
+        owner.DownloadStatus = DownloadStatus.Paused;
+        owner.DataReceived = 1;
+        await db.SaveChangesAsync(CancellationToken);
+        owner.DownloadFilePath.ShouldBe(move.DownloadFilePath);
+        var plain = move.DownloadFilePath.RemoveReapTempSuffix();
+        SetupFileSystem(fs =>
+        {
+            fs.AddFile(plain, new MockFileData(new byte[] { 1, 2, 3 }));
+            fs.AddFile(owner.DownloadFilePath, new MockFileData(new byte[] { 7 }));
+        });
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Setup(x => x.OnStatusChangedAsync(move.ToKey(), DownloadStatus.Stopped, CancellationToken.None))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        var result = await TestHandlerExecuteAsync(new DeleteDownloadTaskFilesCommand([move.ToKey()]));
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var file = Mock.Container.Resolve<IFile>();
+        file.Exists(plain).ShouldBeFalse();
+        (await file.ReadAllBytesAsync(owner.DownloadFilePath, CancellationToken)).ShouldBe(new byte[] { 7 });
+        var after = await db.DownloadTaskPhotoImageFiles.AsNoTracking().ToDictionaryAsync(x => x.Id, CancellationToken);
+        var reset = after[move.Id];
+        (
+            reset.DownloadStatus,
+            reset.DataReceived,
+            reset.FileDataTransferred,
+            reset.CurrentFileTransferBytesOffset
+        ).ShouldBe((DownloadStatus.Stopped, 0L, 0L, 0L));
+        (after[owner.Id].DownloadStatus, after[owner.Id].DataReceived).ShouldBe((DownloadStatus.Paused, 1L));
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+    }
+
+    [Test]
     public async Task ShouldDeletePhotoFilesFromFolder()
     {
         // Arrange

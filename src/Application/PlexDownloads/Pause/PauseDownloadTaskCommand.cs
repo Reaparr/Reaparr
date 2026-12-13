@@ -82,33 +82,34 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
             if (downloadTask.DownloadStatus == DownloadStatus.MoveFinished)
                 continue;
 
-            // DownloadFinished is already in the file-transfer phase. Cancel a queued or running move before preserving it as paused.
-            if (downloadTask.DownloadStatus == DownloadStatus.DownloadFinished)
-            {
-                if (await _moveDownloadFileScheduler.IsDownloadFileMoving(downloadTaskKey, cancellationToken))
-                {
-                    var stopMoveResult = await _moveDownloadFileScheduler.StopMoveDownloadFileJob(
-                        downloadTaskKey,
-                        cancellationToken
-                    );
-                    if (stopMoveResult.IsCancelledOrFailed)
-                        return await FinishAsync(stopMoveResult.LogIfFailed());
-                }
-
-                await _dbContext.ClearDownloadSpeed(downloadTaskKey, cancellationToken);
-                await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-                    downloadTaskKey,
-                    command.AutoPause ? DownloadStatus.AutoMovePaused : DownloadStatus.MovePaused,
-                    cancellationToken
-                );
-                continueMoveQueue = true;
-                continue;
-            }
-
             _log.Here()
                 .Information("Pausing DownloadTask with id {DownloadTaskTitle} from downloading", downloadTask.Title);
 
-            if (downloadTask.DownloadTaskPhase == DownloadTaskPhase.FileTransfer)
+            var phase = downloadTask.DownloadTaskPhase;
+            if (phase != DownloadTaskPhase.FileTransfer)
+            {
+                if (await _downloadTaskScheduler.IsDownloading(downloadTaskKey, cancellationToken))
+                {
+                    var stopResult = await _downloadTaskScheduler.StopDownloadTaskJob(
+                        downloadTaskKey,
+                        cancellationToken
+                    );
+                    if (stopResult.IsCancelledOrFailed)
+                        return await FinishAsync(stopResult.LogIfFailed());
+                }
+
+                // A later child may have finished downloading while earlier children were paused.
+                if (downloadTaskKey.Type == DownloadTaskType.PhotoAsset)
+                {
+                    var current = await _dbContext.GetDownloadStatusAsync(downloadTaskKey);
+                    if (current is null or DownloadStatus.Completed or DownloadStatus.MoveFinished)
+                        continue;
+                    phase = current.Value.ToDownloadTaskPhase();
+                }
+            }
+
+            // DownloadFinished is already in the file-transfer phase. Cancel a queued or running move before preserving it as paused.
+            if (phase == DownloadTaskPhase.FileTransfer)
             {
                 var isMoving = await _moveDownloadFileScheduler.IsDownloadFileMoving(
                     downloadTaskKey,
@@ -124,6 +125,15 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
                         return await FinishAsync(stopMoveResult.LogIfFailed());
                 }
 
+                // A rename can finish during cancellation. Never turn its final output back into a cleanup candidate.
+                if (
+                    downloadTaskKey.Type == DownloadTaskType.PhotoAsset
+                    && await _dbContext.GetDownloadStatusAsync(downloadTaskKey)
+                        is DownloadStatus.Completed
+                            or DownloadStatus.MoveFinished
+                )
+                    continue;
+
                 await _dbContext.ClearDownloadSpeed(downloadTaskKey, cancellationToken);
 
                 await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
@@ -135,21 +145,6 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
 
                 continue;
             }
-
-            var isDownloading = await _downloadTaskScheduler.IsDownloading(downloadTaskKey, cancellationToken);
-            if (!isDownloading)
-            {
-                await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-                    downloadTaskKey,
-                    command.AutoPause ? DownloadStatus.AutoPaused : DownloadStatus.Paused,
-                    cancellationToken
-                );
-                continue;
-            }
-
-            var stopResult = await _downloadTaskScheduler.StopDownloadTaskJob(downloadTaskKey, cancellationToken);
-            if (stopResult.IsFailed)
-                return await FinishAsync(stopResult.LogIfFailed());
 
             await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
                 downloadTaskKey,
