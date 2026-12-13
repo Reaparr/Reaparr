@@ -132,16 +132,20 @@ public class GenerateDownloadTaskTvShowSeasonsCommandHandler
                     .Distinct()
                     .ToListAsync(cancellationToken);
                 episodesIds.AddRange(directEpisodeSelections);
+                var inheritedEpisodeIds = season
+                    .Episodes.Where(x =>
+                        directEpisodeSelections.All(selection => !selection.MediaIds.Contains(x.Id))
+                        && !queuedEpisodeRatingKeys.Contains(x.PlexApiRatingKey)
+                    )
+                    .Select(x => x.Id)
+                    .ToList();
+                if (inheritedEpisodeIds.Count == 0)
+                    continue;
+
                 episodesIds.Add(
                     new DownloadMediaDTO
                     {
-                        MediaIds = season
-                            .Episodes.Where(x =>
-                                directEpisodeSelections.All(selection => !selection.MediaIds.Contains(x.Id))
-                                && !queuedEpisodeRatingKeys.Contains(x.PlexApiRatingKey)
-                            )
-                            .Select(x => x.Id)
-                            .ToList(),
+                        MediaIds = inheritedEpisodeIds,
                         PlexLibraryId = season.PlexLibraryId,
                         PlexServerId = season.PlexServerId,
                         Type = PlexMediaType.Episode,
@@ -157,7 +161,7 @@ public class GenerateDownloadTaskTvShowSeasonsCommandHandler
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         // Create episodes downloadTasks
-        if (!episodesIds.Any(x => x.MediaIds.Count > 0))
+        if (episodesIds.Count == 0)
             return Result.Ok(
                 new DownloadTaskCreationReport { Seasons = seasonsToInsert.Count, RootTaskIds = rootTaskIds.ToArray() }
             );
