@@ -117,7 +117,13 @@ public class GenerateDownloadTaskTvShowSeasonsCommandHandler
                         && x.PlexServerId == season.PlexServerId
                         && x.PlexLibraryId == season.PlexLibraryId
                     )
-                    .Select(x => x with { MediaIds = x.MediaIds.Where(episodeIds.Contains).ToList() })
+                    .Select(x =>
+                        x with
+                        {
+                            MediaIds = x.MediaIds.Where(episodeIds.Contains).ToList(),
+                            Qualities = x.Qualities.Where(quality => episodeIds.Contains(quality.MediaId)).ToList(),
+                        }
+                    )
                     .Where(x => x.MediaIds.Count > 0)
                     .ToList();
                 var queuedEpisodeRatingKeys = await _dbContext

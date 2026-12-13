@@ -274,8 +274,9 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
         string downloadRootPath
     )
     {
-        var episodeData = SelectEpisodeQuality(tvShowEpisode, downloadMediaDto);
-        if (episodeData is null)
+        var requested = downloadMediaDto.Qualities.FirstOrDefault(x => x.MediaId == tvShowEpisode.Id);
+        var parts = EpisodeDownloadParts.Select(tvShowEpisode, requested?.DataId);
+        if (parts.Count == 0)
         {
             _log.Here().Error("Failed to select quality for episode {EpisodeKey}", tvShowEpisode.PlexApiRatingKey);
             return Result.Fail(
@@ -286,8 +287,7 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
         }
 
         // A selected quality may contain multiple physical parts; every part must be queued.
-        var downloadFiles = tvShowEpisode
-            .MediaDataList.Where(x => x.PlexApiMediaId == episodeData.PlexApiMediaId)
+        var downloadFiles = parts
             .Where(mediaData =>
                 !episodeDownloadTask.Children.Any(existing =>
                     existing.PlexApiMediaId == mediaData.PlexApiMediaId
@@ -308,70 +308,5 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
         _dbContext.DownloadTaskTvShowEpisodeFile.AddRange(downloadFiles);
 
         return Result.Ok(downloadFiles);
-    }
-
-    /// <summary>
-    /// Selects the appropriate episode quality from the available media data list.
-    /// First attempts to use the requested quality, then falls back to the best available quality.
-    /// </summary>
-    /// <param name="tvShowEpisode">The episode containing media data options</param>
-    /// <param name="downloadMediaDto">The download request containing quality preferences</param>
-    /// <returns>The selected episode media data, or null if no suitable quality is found</returns>
-    private PlexTvShowEpisodeMediaData? SelectEpisodeQuality(
-        PlexTvShowEpisode tvShowEpisode,
-        DownloadMediaDTO downloadMediaDto
-    )
-    {
-        if (!tvShowEpisode.MediaDataList.Any())
-        {
-            _log.Here().Warning("Episode {EpisodeKey} has no media data available", tvShowEpisode.PlexApiRatingKey);
-            return null;
-        }
-
-        // Try to find the specifically requested quality
-        var requestedQuality = downloadMediaDto.Qualities.FirstOrDefault(x => x.MediaId == tvShowEpisode.Id);
-        if (requestedQuality is not null)
-        {
-            var specificQuality = tvShowEpisode.MediaDataList.FirstOrDefault(x => x.Id == requestedQuality.DataId);
-            if (specificQuality is not null)
-            {
-                _log.Here()
-                    .Debug(
-                        "Selected requested quality {Quality} for episode {EpisodeKey} ({EpisodeTitle}) (DataId: {DataId})",
-                        requestedQuality.VideoQuality,
-                        tvShowEpisode.PlexApiRatingKey,
-                        tvShowEpisode.Title,
-                        requestedQuality.DataId
-                    );
-                return specificQuality;
-            }
-        }
-
-        // Fall back to the best available quality
-        var bestQuality = tvShowEpisode.MediaDataList.PickMediaQuality();
-        if (bestQuality is not null)
-        {
-            _log.Here()
-                .Debug(
-                    "Selected best available quality {Quality} for episode {EpisodeKey} ({EpisodeTitle}) (DataId: {DataId})",
-                    bestQuality.VideoQuality,
-                    tvShowEpisode.PlexApiRatingKey,
-                    tvShowEpisode.Title,
-                    bestQuality.Id
-                );
-        }
-        else
-        {
-            _log.Here()
-                .Error(
-                    "No suitable quality found for episode {EpisodeKey} ({EpisodeTitle}) (ID: {EpisodeId}) from {AvailableCount} media data options",
-                    tvShowEpisode.PlexApiRatingKey,
-                    tvShowEpisode.Title,
-                    tvShowEpisode.Id,
-                    tvShowEpisode.MediaDataList.Count
-                );
-        }
-
-        return bestQuality;
     }
 }

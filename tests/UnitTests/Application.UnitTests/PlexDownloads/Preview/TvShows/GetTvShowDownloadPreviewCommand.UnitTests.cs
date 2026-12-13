@@ -13,7 +13,11 @@ public class GetTvShowDownloadPreviewCommandUnitTests : BaseCommandUnitTest<GetT
             config.TvShowSeasonCount = 1;
             config.TvShowEpisodeCount = 3;
         });
-        var episode = (await IDbContext.PlexTvShowEpisodes.ToListAsync(CancellationToken)).First();
+        var dbContext = IDbContext;
+        var episode = await dbContext
+            .PlexTvShowEpisodes.Include(x => x.MediaDataList)
+            .OrderBy(x => x.Id)
+            .FirstAsync(CancellationToken);
         var query = new GetTvShowDownloadPreviewCommand([
             new DownloadMediaDTO
             {
@@ -40,9 +44,43 @@ public class GetTvShowDownloadPreviewCommandUnitTests : BaseCommandUnitTest<GetT
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        result.Value.Count().ShouldBe(1);
-        result.Value.Single().Children.Count.ShouldBe(1);
-        result.Value.Single().Children.Single().Children.Count.ShouldBe(1);
+        result.Errors.Count.ShouldBe(0);
+        var root = result.Value.Single();
+        var season = root.Children.Single();
+        var leaf = season.Children.Single();
+        (root.Id, season.Id, leaf.Id).ShouldBe((episode.TvShowId, episode.TvShowSeasonId, episode.Id));
+        var file = episode.MediaDataList.Single();
+        (root.Size, season.Size, leaf.Size).ShouldBe((file.Size, file.Size, file.Size));
+        leaf.Qualities.Single().DataId.ShouldBe(file.Id);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public void ShouldSelectTheSameMultipartVersion_WhenEpisodeQualitiesTieInEitherOrder(bool reverse)
+    {
+        // Arrange
+        var seed = new Seed(66780);
+        var episode = FakeData.GetPlexTvShowEpisode(seed).Generate();
+        var parts = FakeData.GetPlexTvShowEpisodeMediaData(seed).Generate(3);
+        for (var index = 0; index < parts.Count; index++)
+        {
+            var part = parts[index];
+            part.Id = 10 + index;
+            part.UpdateInitProperty(nameof(part.VideoQuality), VideoQuality.FullHD);
+            part.UpdateInitProperty(nameof(part.PlexApiMediaId), index == 0 ? 1 : 2);
+        }
+        if (reverse)
+            parts.Reverse();
+        episode.MediaDataList.Clear();
+        foreach (var part in parts)
+            episode.MediaDataList.Add(part);
+
+        // Act
+        var selected = EpisodeDownloadParts.Select(episode, null);
+
+        // Assert
+        selected.Select(x => x.Id).Order().ShouldBe([11, 12]);
     }
 
     [Test]
