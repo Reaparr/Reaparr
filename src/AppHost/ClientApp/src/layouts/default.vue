@@ -20,17 +20,19 @@
 				<slot />
 			</q-page-container>
 			<!--	Dialogs	-->
-			<HelpDialog />
 			<AlertDialog
 				v-for="alertItem in alerts"
 				:key="alertItem.id"
 				:alert="alertItem" />
-			<CheckServerConnectionsDialog />
-			<DiscordInviteDialog />
-			<SyncServerMediaDialog />
-			<RefreshAccountAccessDialog />
-			<UpdateAvailableDialog />
-			<IntegrationSetupDialog />
+			<div :key="dialogSession">
+				<HelpDialog />
+				<CheckServerConnectionsDialog />
+				<DiscordInviteDialog />
+				<SyncServerMediaDialog />
+				<RefreshAccountAccessDialog />
+				<UpdateAvailableDialog />
+				<IntegrationSetupDialog />
+			</div>
 		</PageLoadOverlay>
 		<!--	Background	-->
 		<Background :hide-background="isEmptyLayout || isLoading" />
@@ -44,7 +46,6 @@ import { get, set } from '@vueuse/core';
 import { DialogType } from '@enums';
 import { storeToRefs } from 'pinia';
 import {
-	useHelpStore,
 	useAlertStore,
 	useGlobalStore,
 	useDialogStore,
@@ -59,7 +60,6 @@ const pageApiLoading = ref(true);
 const nuxtApp = useNuxtApp();
 const route = useRoute();
 const router = useRouter();
-const helpStore = useHelpStore();
 const alertStore = useAlertStore();
 const dialogStore = useDialogStore();
 const settingsStore = useSettingsStore();
@@ -68,11 +68,16 @@ const authStore = useAuthenticationStore();
 const $q = useQuasar();
 const { alerts } = storeToRefs(alertStore);
 const showNavigationDrawerState = ref($q.screen.gt.sm);
+const dialogSession = ref(0);
 
 const isLoading = computed((): boolean => get(pageLoading) || get(pageApiLoading));
 const isEmptyLayout = computed((): boolean => route.fullPath.includes('setup') || route.fullPath.includes('login'),
 );
 
+// Session reset replaces the dialog, Help and progress streams while the layout stays mounted.
+watch(() => dialogStore.dialogUpdate, () => {
+	set(dialogSession, get(dialogSession) + 1);
+});
 watch(() => !get(isLoading) && authStore.isLoggedIn && settingsStore.hasLoadedSettings && !get(isEmptyLayout), (ready) => {
 	if (!ready) return;
 	if (settingsStore.generalSettings.firstTimeSetup) {
@@ -129,14 +134,6 @@ onMounted(() => {
 				Log.error('Error while loading API data', err);
 				set(pageApiLoading, true);
 			},
-		}),
-	);
-
-	useSubscription(
-		helpStore.getHelpDialog.subscribe((newHelpObject) => {
-			if (newHelpObject) {
-				dialogStore.openHelpInfoDialog(newHelpObject);
-			}
 		}),
 	);
 

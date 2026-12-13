@@ -2,9 +2,13 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vi
 import { createPinia, setActivePinia, type Pinia } from 'pinia';
 import { mountSuspended } from '@nuxt/test-utils/runtime';
 import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-test-base';
-import { useAuthenticationStore, useDialogStore, useGlobalStore, useSettingsStore } from '@store';
-import { SettingsPaths } from '@api-urls';
-import { generateFailedResultDTO, generateResultDTO, generateSettingsModel } from '@mock';
+import { useAuthenticationStore, useBackgroundJobsStore, useDialogStore, useGlobalStore, useHelpStore, useIntegrationStore, useServerConnectionStore, useServerStore, useSettingsStore, useSignalrStore } from '@store';
+import { generateFailedResultDTO, generateJobStatusUpdate, generatePlexServer, generatePlexServerConnection, generateResultDTO, generateSettingsModel } from '@mock';
+import { AuthenticationPaths, SettingsPaths } from '@api-urls';
+import { IntegrationProvisioningState, IntegrationSetupProgressStage, IntegrationType, JobStatus, JobTypes, TestConnectionStatus } from '@dto';
+import { createI18n } from 'vue-i18n';
+import { flushPromises } from '@vue/test-utils';
+import messages from '@/lang/en-US.json';
 import { DialogType } from '@enums';
 import DefaultLayout from '@/layouts/default.vue';
 
@@ -30,12 +34,19 @@ describe('Default layout session callbacks', () => {
 		mock.restore();
 	});
 
-	async function renderLayout() {
+	async function renderLayout(withDialogs = false) {
 		const nuxtApp = useNuxtApp();
 		const hook = vi.spyOn(nuxtApp, 'hook');
 		const layout = await mountSuspended(DefaultLayout, {
 			route: '/',
-			global: { plugins: [pinia], stubs: { PageLoadOverlay: true, Background: true } },
+			global: {
+				plugins: [pinia, createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })],
+				stubs: {
+					PageLoadOverlay: withDialogs ? { template: '<div><slot /></div>' } : true,
+					Background: true, AppBar: true, NavigationDrawer: true, NotificationsDrawer: true,
+					SyncServerMediaDialog: true, DiscordInviteDialog: true,
+				},
+			},
 		});
 		wrapper = layout;
 		hook.mock.calls.forEach(([name], index) => {
@@ -45,7 +56,7 @@ describe('Default layout session callbacks', () => {
 				removeHooks.push(() => remove());
 		});
 		hook.mockRestore();
-		vi.useFakeTimers();
+		if (!withDialogs) vi.useFakeTimers();
 		const navigation = vi.spyOn(nuxtApp.$router, 'push').mockResolvedValue(undefined);
 		const events = subscribeSpyTo(useDialogStore(pinia).getDialogState());
 		const ready = useGlobalStore(pinia).pageReadyObservable;
@@ -59,6 +70,118 @@ describe('Default layout session callbacks', () => {
 		settings.generalSettings.hasBeenInvitedToDiscord = hasBeenInvitedToDiscord;
 		return generateResultDTO(settings);
 	}
+
+	test('Should retain the startup job and working dialogs when a failed status check does not reset the session', async () => {
+		// Arrange
+		const auth = useAuthenticationStore();
+		auth.isLoggedIn = true;
+		useServerStore().servers = [generatePlexServer({ id: 8, partialData: { name: 'Startup source' } })];
+		useBackgroundJobsStore().setStatusJobUpdate(generateJobStatusUpdate({
+			jobType: JobTypes.InspectPlexServerJob, jobStatus: JobStatus.Started, data: { plexServerIds: [8] },
+		}));
+		await renderLayout(true);
+		const progress = '[data-cy="check-server-connections-dialog-server-title-8"]';
+		await expect.poll(() => document.querySelector(progress)?.textContent).toContain('Startup source');
+		mock.onGet(AuthenticationPaths.authenticationStatusEndpoint()).reply(500, generateFailedResultDTO({ statusCode: 500 }));
+
+		// Act
+		await subscribeSpyTo(auth.status()).onComplete();
+		await flushPromises();
+
+		// Assert
+		expect(auth.isLoggedIn).toBe(false);
+		expect(document.querySelector(progress)?.textContent).toContain('Startup source');
+		useDialogStore().closeDialog(DialogType.CheckServerConnectionDialogName);
+		await expect.poll(() => document.querySelector(progress)).toBeNull();
+		useHelpStore().openHelpDialog({ label: 'Options', title: 'Help still available', text: 'Current help' });
+		await expect.poll(() => document.body.textContent).toContain('Help still available');
+	});
+
+	test('Should close old payloads and handle Help and connection events once in each new session', async () => {
+		// Arrange
+		const auth = useAuthenticationStore();
+		const dialogs = useDialogStore();
+		const help = useHelpStore();
+		const jobs = useBackgroundJobsStore();
+		const signalr = useSignalrStore();
+		const forwardHelp = vi.spyOn(dialogs, 'openHelpInfoDialog');
+		auth.isLoggedIn = true;
+		await renderLayout(true);
+		help.openHelpDialog({ label: 'Previous', title: 'Private help', text: 'Previous session' });
+		await expect.poll(() => document.body.textContent).toContain('Private help');
+
+		for (const id of [1, 2]) {
+			const oldHelp = help.helpDialogObservable;
+			const oldDialogs = dialogs.dialogUpdate;
+			// Act
+			await useGlobalStore().resetSession();
+			await flushPromises();
+			expect(document.body.textContent).not.toContain('Private help');
+			expect(document.querySelector('[data-cy="check-server-connection-dialog"]')).toBeNull();
+			auth.isLoggedIn = true;
+			useServerStore().servers = [generatePlexServer({ id, partialData: { name: `Source ${id}` } })];
+			useServerConnectionStore().serverConnections = [generatePlexServerConnection({ id: 100 + id, plexServerId: id })];
+			await flushPromises();
+			oldHelp.next({ label: 'Previous', title: 'Late help', text: 'Stale content' });
+			oldDialogs.next({ name: DialogType.UpdateAvailableDialog, state: true, data: {} });
+			await flushPromises();
+
+			// Assert
+			expect(document.querySelector('[data-cy="updatedialog-cy"]')).toBeNull();
+			expect(document.body.textContent).not.toContain('Late help');
+			const current = { label: 'Help', title: `Current help ${id}`, text: `Session ${id}` };
+			help.openHelpDialog(current);
+			await expect.poll(() => document.body.textContent).toContain(current.title);
+			expect(forwardHelp).toHaveBeenCalledTimes(id + 1);
+			dialogs.closeDialog(DialogType.HelpInfoDialog);
+			await expect.poll(() => document.body.textContent).not.toContain(current.title);
+
+			const opened = subscribeSpyTo(dialogs.getDialogState());
+			jobs.setStatusJobUpdate(generateJobStatusUpdate({ jobType: JobTypes.InspectPlexServerJob, jobStatus: JobStatus.Started, data: { plexServerIds: [id] } }));
+			await expect.poll(() => document.querySelector(`[data-cy="check-server-connections-dialog-server-title-${id}"]`)?.textContent).toContain(`Source ${id}`);
+			expect(opened.getValues().filter((event) => event.name === DialogType.CheckServerConnectionDialogName && event.state)).toHaveLength(1);
+			opened.unsubscribe();
+			expect(document.querySelector('[data-cy="check-server-connection-dialog-progress"]')?.getAttribute('data-completed')).toBe('false');
+			signalr.serverConnectionCheckStatusProgressSubject.next([{
+				plexServerId: id, plexServerConnectionId: 100 + id, completed: true, connectionSuccessful: true,
+				message: 'Connected', statusCode: 200, retryAttemptCount: 0, retryAttemptIndex: 0, timeToNextRetry: 0,
+			}]);
+			await expect.poll(() => document.querySelector('[data-cy="check-server-connection-dialog-progress"]')?.getAttribute('data-completed')).toBe('true');
+			expect(document.querySelectorAll(`[data-cy="check-server-connections-dialog-result-text-success-${id}"]`)).toHaveLength(1);
+		}
+	});
+
+	test('Should advance setup only from the current session’s integration progress', async () => {
+		// Arrange
+		const auth = useAuthenticationStore();
+		auth.isLoggedIn = true;
+		await renderLayout(true);
+		const signalr = useSignalrStore();
+		const oldProgress = signalr.integrationSetupProgressSubject;
+		await useGlobalStore().resetSession();
+		auth.isLoggedIn = true;
+		const integrationId = 'c0931af3-dc17-41db-bb43-669102cdb91a';
+		useIntegrationStore().detail = {
+			id: integrationId, type: IntegrationType.Sonarr, name: 'Local Sonarr', apiKey: '', url: 'http://localhost:8989',
+			category: 'series', downloadFolderId: 1, provisioningState: IntegrationProvisioningState.Unconfigured, lastConnectionTestStatus: TestConnectionStatus.Unknown,
+		};
+		await flushPromises();
+		useDialogStore().openIntegrationSetupDialog();
+		await expect.poll(() => document.querySelector('[data-cy="integration-setup-dialog"]')).not.toBeNull();
+		const connection = { integrationId, stage: IntegrationSetupProgressStage.Connecting, isRunning: true, isSuccess: false };
+
+		// Act
+		signalr.integrationSetupProgressSubject.next(connection);
+		await expect.poll(() => document.body.textContent).toContain('Connecting to Sonarr...');
+		oldProgress.next({ ...connection, isRunning: false, error: 'Stale failure' });
+		await flushPromises();
+		expect(document.body.textContent).toContain('Connecting to Sonarr...');
+		signalr.integrationSetupProgressSubject.next({ ...connection, isRunning: false, isSuccess: true });
+
+		// Assert
+		await expect.poll(() => document.body.textContent).toContain('Connected.');
+		expect(document.body.textContent).not.toContain('Stale failure');
+	});
 
 	test('keeps a configured installation on its page when settings take longer than a second', async () => {
 		const { nuxtApp, navigation, events, ready } = await renderLayout();

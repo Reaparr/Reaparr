@@ -30,6 +30,8 @@
 
 <script lang="ts" setup>
 import { get, set } from '@vueuse/core';
+import { useSubscription } from '@vueuse/rxjs';
+import { useDialogStore, useHelpStore } from '@store';
 import type { IHelp } from '@interfaces';
 import { DialogType } from '@enums';
 import { useI18n } from 'vue-i18n';
@@ -38,6 +40,10 @@ import type MarkdownIt from 'markdown-it';
 import type { Options, Renderer, Token } from 'markdown-it';
 
 const { t } = useI18n();
+const dialogStore = useDialogStore();
+const helpStore = useHelpStore();
+
+useSubscription(helpStore.getHelpDialog.subscribe((help) => dialogStore.openHelpInfoDialog(help)));
 
 const helpTitle = ref('');
 const helpText = ref('');
