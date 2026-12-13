@@ -94,12 +94,10 @@ const libraryId = computed(() => +(route.params.libraryId as string));
 const mediaId = computed(() => +(route.params.tvShowId as string));
 
 listenMediaOverviewDownloadCommand((command) => {
-	const [first] = command;
-	if (!first) {
+	if (command.length === 0) {
 		return;
 	}
-	const type: PlexMediaType = first.type;
-	if (settingsStore.isConfirmationEnabled(type)) {
+	if (command.some((item) => settingsStore.isConfirmationEnabled(item.type))) {
 		dialogStore.openMediaConfirmationDownloadDialog(command);
 	} else {
 		downloadStore.downloadMedia({
