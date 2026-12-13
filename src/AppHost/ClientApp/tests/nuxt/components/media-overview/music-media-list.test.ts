@@ -34,7 +34,6 @@ function media(overrides: Partial<PlexMediaDTO>): PlexMediaDTO {
 		plexServerId: 2,
 		qualities: [],
 		rating: 0,
-		searchTitle: '',
 		sortIndex: 0,
 		studio: '',
 		summary: '',

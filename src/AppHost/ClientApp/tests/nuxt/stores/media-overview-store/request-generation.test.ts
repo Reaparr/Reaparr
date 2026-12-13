@@ -46,7 +46,6 @@ describe('MediaOverviewStore - Request generation ownership', () => {
 			partialData: {
 				id: title.charCodeAt(0),
 				title,
-				searchTitle: title.toLowerCase(),
 				plexServerId: 1,
 				plexLibraryId: 0,
 				type: PlexMediaType.Movie,

@@ -42,7 +42,6 @@ function artist(children: PlexMediaDTO[] = []): PlexMediaDTO {
 		plexServerId: 2,
 		qualities: [],
 		rating: 0,
-		searchTitle: 'Artist',
 		sortIndex: 1,
 		studio: '',
 		summary: '',

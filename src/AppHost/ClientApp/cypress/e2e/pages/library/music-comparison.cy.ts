@@ -36,7 +36,7 @@ function setupMusic(owned = false) {
 		const media = (id: number, type: PlexMediaType, title: string, state: PlexMediaComparisonState, parentId?: number): PlexMediaDTO => generatePlexMedia({
 			config,
 			partialData: {
-				id, type, title, searchTitle: title.toLowerCase(), parentId,
+				id, type, title, parentId,
 				plexLibraryId: library.id, plexServerId: library.plexServerId,
 				comparisonId: getPlexMediaComparisonStateId(state), children: [], mediaData: [], qualities: [],
 				hasThumb: false, hasArt: false, childCount: 0, grandChildCount: 0, sortIndex: id,
