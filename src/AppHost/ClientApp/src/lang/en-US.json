@@ -1375,6 +1375,10 @@
 	},
 	"pages": {
 		"downloads": {
+			"delete-selected": "Stop and delete selected",
+			"delete-title": "Delete {count} download task? | Delete {count} download tasks?",
+			"delete-text": "Reaparr will stop active downloads and remove the selected tasks and their partial files. Completed files will stay on disk.",
+			"delete-failed": "Could not confirm deletion. Try again or cancel and refresh the queue.",
 			"no-downloads": "There are currently no downloads in progress"
 		},
 		"error": {

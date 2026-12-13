@@ -13,6 +13,7 @@ export enum DialogType {
 	IntegrationSetupDialog = 'integration-setup-dialog',
 	DiscordServerInviteDialog = 'discord-server-invite-dialog',
 	ClearCompletedDownloadsConfirmationDialog = 'clear-completed-downloads-confirmation-dialog',
+	DeleteSelectedDownloadsConfirmationDialog = 'delete-selected-downloads-confirmation-dialog',
 	DownloadDetailsDialog = 'download-details-dialog',
 	DownloadDetailsDeleteLogsConfirmationDialog = 'download-details-delete-logs-confirmation-dialog',
 	FolderPathDeleteConfirmationDialog = 'folder-path-delete-confirmation-dialog',

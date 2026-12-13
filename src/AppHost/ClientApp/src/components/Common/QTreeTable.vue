@@ -48,6 +48,8 @@
 					:class="{ 'q-tree-table-title-cell': isTitleColumn(column, columnIndex) }">
 					<QCheckbox
 						v-if="isSelectionColumn(column, columnIndex)"
+						:data-cy="`tree-select-${node.key}`"
+						:aria-label="node.label"
 						:model-value="getNodeSelectionValue(node)"
 						@update:model-value="toggleNodeSelection(node, $event === true)"
 						@click.stop />
@@ -257,7 +259,8 @@ function toggleAllSelection(checked: boolean): void {
 	emitSelectionChange(buildSelectionKeysForAll(props.nodes, checked));
 }
 function toggleNodeSelection(node: QTreeNode<TData>, checked: boolean): void {
-	const checkedKeys = getCheckedKeys(get(activeSelectionKeys), props.nodes);
+	const selection = get(activeSelectionKeys);
+	const checkedKeys = new Set(Object.keys(selection).filter((key) => selection[key]?.checked));
 	const targetKeys = getNodeAndDescendantKeys(node);
 
 	for (const key of targetKeys) {
@@ -294,31 +297,6 @@ function buildSelectionKeysForAll(nodes: QTreeNode<TData>[], checked: boolean): 
 
 	return normalizeSelectionKeys(nodes, new Set(flattenNodeKeys(nodes)));
 }
-function getCheckedKeys(selectionKeys: TreeTableSelectionKeys, nodes: QTreeNode<TData>[]): Set<string> {
-	const checkedKeys = new Set<string>();
-
-	addCheckedKeysFromSelection(selectionKeys, nodes, checkedKeys);
-
-	return checkedKeys;
-}
-function addCheckedKeysFromSelection(
-	selectionKeys: TreeTableSelectionKeys,
-	nodes: QTreeNode<TData>[],
-	checkedKeys: Set<string>,
-): void {
-	for (const node of nodes) {
-		const key = getNodeKey(node);
-
-		if (selectionKeys[key]?.checked) {
-			for (const descendantKey of getNodeAndDescendantKeys(node)) {
-				checkedKeys.add(descendantKey);
-			}
-			continue;
-		}
-
-		addCheckedKeysFromSelection(selectionKeys, node.children ?? [], checkedKeys);
-	}
-}
 function normalizeSelectionKeys(nodes: QTreeNode<TData>[], checkedKeys: Set<string>): TreeTableSelectionKeys {
 	const selectionKeys: TreeTableSelectionKeys = {};
 
@@ -335,12 +313,11 @@ function normalizeNodeSelection(
 ): TreeTableSelectionKeyState {
 	const children = node.children ?? [];
 	const childStates = children.map((child) => normalizeNodeSelection(child, checkedKeys, selectionKeys));
-	const nodeIsChecked = checkedKeys.has(getNodeKey(node));
-	const childrenAreChecked = childStates.length > 0 && childStates.every((state) => state.checked);
+	const checked = children.length ? childStates.every((state) => state.checked) : checkedKeys.has(getNodeKey(node));
 	const hasSelectedChild = childStates.some((state) => state.checked || state.partialChecked);
 	const state = {
-		checked: nodeIsChecked || childrenAreChecked,
-		partialChecked: !nodeIsChecked && !childrenAreChecked && hasSelectedChild,
+		checked,
+		partialChecked: !checked && hasSelectedChild,
 	};
 
 	if (state.checked || state.partialChecked) {

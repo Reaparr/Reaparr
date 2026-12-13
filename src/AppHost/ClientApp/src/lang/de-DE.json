@@ -1370,6 +1370,10 @@
     },
     "pages": {
         "downloads": {
+            "delete-selected": "Auswahl stoppen und löschen",
+            "delete-title": "{count} Download-Aufgabe löschen? | {count} Download-Aufgaben löschen?",
+            "delete-text": "Reaparr stoppt aktive Downloads und entfernt die ausgewählten Aufgaben und ihre unvollständigen Dateien. Vollständig heruntergeladene Dateien bleiben erhalten.",
+            "delete-failed": "Das Löschen konnte nicht bestätigt werden. Versuche es erneut oder brich ab und aktualisiere die Warteschlange.",
             "no-downloads": "Akutell keine Downloads aktiv"
         },
         "error": {
