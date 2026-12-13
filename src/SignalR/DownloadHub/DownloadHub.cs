@@ -1,6 +1,6 @@
 namespace Reaparr.SignalR;
 
-public class DownloadHub : Hub<IDownloadHub>, IDownloadHub
+public class DownloadHub : Hub<IDownloadHubClient>
 {
     private readonly ILogger _log;
 
@@ -40,35 +40,5 @@ public class DownloadHub : Hub<IDownloadHub>, IDownloadHub
         }
 
         return base.OnDisconnectedAsync(exception);
-    }
-
-    /// <inheritdoc/>
-    public async Task ServerDownloadProgress(
-        ServerDownloadProgressMessagePackDTO messagePackDTO,
-        CancellationToken cancellationToken = default
-    )
-    {
-        _log.Here()
-            .Debug(
-                "Sending progress: {MessageTypesNotification} => {@ServerDownloadProgress}",
-                nameof(MessageTypes.ServerDownloadProgress),
-                messagePackDTO
-            );
-        await Clients.All.ServerDownloadProgress(messagePackDTO, cancellationToken);
-    }
-
-    Task IDownloadHub.DownloadPatch(DownloadPatchMessagePackDTO messagePackDTO, CancellationToken cancellationToken) =>
-        Task.CompletedTask;
-
-    /// <inheritdoc/>
-    public async Task DownloadTaskUpdate(DownloadTaskDTO downloadTask, CancellationToken cancellationToken = default)
-    {
-        _log.Here()
-            .Debug(
-                "Sending progress: {MessageTypesNotification} => {@DownloadTaskUpdate}",
-                nameof(MessageTypes.DownloadTaskUpdate),
-                downloadTask
-            );
-        await Clients.All.DownloadTaskUpdate(downloadTask, cancellationToken);
     }
 }

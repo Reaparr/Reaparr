@@ -1,9 +1,9 @@
 namespace Reaparr.SignalR;
 
 /// <summary>
-///  The ProgressHub class is a SignalR hub that sends progress updates to the front-end.
+/// SignalR client contract for background job and progress updates.
 /// </summary>
-public interface IProgressHub
+public interface IProgressHubClient
 {
     /// <summary>
     ///  Sends a background job status update to the front-end.

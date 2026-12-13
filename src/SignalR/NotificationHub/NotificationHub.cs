@@ -3,7 +3,7 @@ namespace Reaparr.SignalR;
 /// <summary>
 ///  The NotificationHub class is a SignalR hub that sends notifications to the front-end.
 /// </summary>
-public class NotificationHub : Hub<INotificationHub>, INotificationHub
+public class NotificationHub : Hub<INotificationHubClient>
 {
     private readonly ILogger _log;
 
@@ -48,24 +48,5 @@ public class NotificationHub : Hub<INotificationHub>, INotificationHub
         }
 
         return base.OnDisconnectedAsync(exception);
-    }
-
-    /// <inheritdoc/>
-    public async Task Notification(NotificationDTO notification)
-    {
-        _log.Here()
-            .Debug(
-                "Sending notification: {MessageTypesNotification} => {@NotificationDto}",
-                nameof(MessageTypes.Notification),
-                notification
-            );
-        await Clients.All.Notification(notification);
-    }
-
-    /// <inheritdoc/>
-    public async Task RefreshNotification(RefreshDataType dataType)
-    {
-        _log.Here().Debug("Sending refresh notification: {DataType}", dataType);
-        await Clients.All.RefreshNotification(dataType);
     }
 }

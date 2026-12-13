@@ -61,7 +61,7 @@ public class SignalRLogConfig : LogConfig, ILogEventSink, ILogEventEnricher, IDi
         _signalRLogger = new LoggerConfiguration()
             .MinimumLevel.Is(minimumLogLevel)
             .WriteTo.SignalR<LogHub>(app.Services, (context, _, logEvent) =>
-                context.Clients.All.SendAsync(nameof(ILogHub.LogEvent), logEvent.ToLiveLogEvent())
+                context.Clients.All.SendAsync(nameof(ILogHubClient.LogEvent), logEvent.ToLiveLogEvent())
             )
             .CreateLogger();
 

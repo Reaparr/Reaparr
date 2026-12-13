@@ -76,7 +76,7 @@ public class QuartzRunningJobUpdatesUnitTests : BaseUnitTest
         var update = updates.Single();
         update.JobType.ShouldBe(jobType);
         update.Status.ShouldBe(JobStatus.Started);
-        update.Id.ShouldBe(key.Name);
+        update.Id.ShouldBe("distinct-fire-id");
         update.JobStartTime.ShouldBe(new DateTime(2026, 11, 18, 11, 31, 19, DateTimeKind.Utc));
         update.JobStartTime.Kind.ShouldBe(DateTimeKind.Utc);
         update.Data.ShouldBe(
@@ -175,7 +175,7 @@ public class QuartzRunningJobUpdatesUnitTests : BaseUnitTest
 
         // Assert
         updates.ShouldBe([
-            new JobStatusUpdate<string>(jobType, JobStatus.Started, "{}", key.Name, firedAt.UtcDateTime),
+            new JobStatusUpdate<string>(jobType, JobStatus.Started, "{}", "metadata-fire", firedAt.UtcDateTime),
         ]);
         updates.Single().JobStartTime.Kind.ShouldBe(DateTimeKind.Utc);
         scheduler.Verify();
@@ -239,14 +239,14 @@ public class QuartzRunningJobUpdatesUnitTests : BaseUnitTest
                 JobTypes.LibrarySyncJob,
                 JobStatus.Started,
                 expectedJson,
-                key.Name,
+                "first-fire",
                 firstTime.UtcDateTime
             ),
             new JobStatusUpdate<string>(
                 JobTypes.LibrarySyncJob,
                 JobStatus.Started,
                 expectedJson,
-                key.Name,
+                "second-fire",
                 secondTime.UtcDateTime
             ),
         ]);

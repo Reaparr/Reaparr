@@ -6,7 +6,7 @@ namespace Reaparr.SignalR;
 /// SignalR hub for live log streaming.
 /// </summary>
 [Authorize(Policy = "AuthenticatedUsers")]
-public class LogHub : Hub<ILogHub>
+public class LogHub : Hub<ILogHubClient>
 {
     private readonly ILogger _log;
 

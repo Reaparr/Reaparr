@@ -28,7 +28,7 @@ public class AllJobListenerUnitTests : BaseUnitTest<AllJobListener>
                     It.Is<JobStatusUpdate<string>>(value =>
                         value.Status == JobStatus.Failed
                         && value.JobType == JobTypes.OptimizeDatabaseJob
-                        && value.Id == nameof(OptimizeDatabaseJob)
+                        && value.Id == "optimize-fire"
                         && value.JobStartTime == fireTimeUtc.UtcDateTime
                         && value.Data == "{}"
                     )
@@ -48,7 +48,7 @@ public class AllJobListenerUnitTests : BaseUnitTest<AllJobListener>
         update.ShouldNotBeNull();
         update.Status.ShouldBe(JobStatus.Failed);
         update.JobType.ShouldBe(JobTypes.OptimizeDatabaseJob);
-        update.Id.ShouldBe(nameof(OptimizeDatabaseJob));
+        update.Id.ShouldBe("optimize-fire");
         update.JobStartTime.ShouldBe(fireTimeUtc.UtcDateTime);
         update.Data.ShouldBe("{}");
         Mock.Mock<ITelemetry>().Verify();
@@ -83,7 +83,7 @@ public class AllJobListenerUnitTests : BaseUnitTest<AllJobListener>
                     It.Is<JobStatusUpdate<string>>(value =>
                         value.Status == JobStatus.Cancelled
                         && value.JobType == JobTypes.OptimizeDatabaseJob
-                        && value.Id == nameof(OptimizeDatabaseJob)
+                        && value.Id == "optimize-fire"
                         && value.JobStartTime == fireTimeUtc.UtcDateTime
                         && value.Data == "{}"
                     )
@@ -100,7 +100,7 @@ public class AllJobListenerUnitTests : BaseUnitTest<AllJobListener>
         update.ShouldNotBeNull();
         update.Status.ShouldBe(JobStatus.Cancelled);
         update.JobType.ShouldBe(JobTypes.OptimizeDatabaseJob);
-        update.Id.ShouldBe(nameof(OptimizeDatabaseJob));
+        update.Id.ShouldBe("optimize-fire");
         update.JobStartTime.ShouldBe(fireTimeUtc.UtcDateTime);
         update.Data.ShouldBe("{}");
         Mock.Mock<ITelemetry>()
@@ -152,7 +152,7 @@ public class AllJobListenerUnitTests : BaseUnitTest<AllJobListener>
                     It.Is<JobStatusUpdate<string>>(value =>
                         value.Status == JobStatus.Failed
                         && value.JobType == JobTypes.OptimizeDatabaseJob
-                        && value.Id == nameof(OptimizeDatabaseJob)
+                        && value.Id == "optimize-fire"
                         && value.JobStartTime == fireTimeUtc.UtcDateTime
                         && value.Data == "{}"
                     )
@@ -169,7 +169,7 @@ public class AllJobListenerUnitTests : BaseUnitTest<AllJobListener>
         update.ShouldNotBeNull();
         update.Status.ShouldBe(JobStatus.Failed);
         update.JobType.ShouldBe(JobTypes.OptimizeDatabaseJob);
-        update.Id.ShouldBe(nameof(OptimizeDatabaseJob));
+        update.Id.ShouldBe("optimize-fire");
         update.JobStartTime.ShouldBe(fireTimeUtc.UtcDateTime);
         update.Data.ShouldBe("{}");
         Mock.Mock<ITelemetry>()

@@ -465,7 +465,7 @@ public static partial class QuartzExtensions
                 JobStatusUpdateMapper.ToJobType(firing.JobKey!.Group),
                 JobStatus.Started,
                 GetStoredPayloadAsJson(detailsByKey[firing.JobKey!]),
-                firing.JobKey!.Name,
+                firing.FireInstanceId,
                 firing.FireTimeUtc.UtcDateTime
             ))
             .ToList();

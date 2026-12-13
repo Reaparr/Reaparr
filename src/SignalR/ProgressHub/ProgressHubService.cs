@@ -6,12 +6,12 @@ namespace Reaparr.SignalR;
 public class ProgressHubService : IProgressHubService
 {
     private readonly ILogger _log;
-    private readonly IHubContext<ProgressHub, IProgressHub> _hub;
+    private readonly IHubContext<ProgressHub, IProgressHubClient> _hub;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ProgressHubService"/> class.
     /// </summary>
-    public ProgressHubService(ILogger log, IHubContext<ProgressHub, IProgressHub> hub)
+    public ProgressHubService(ILogger log, IHubContext<ProgressHub, IProgressHubClient> hub)
     {
         _log = log.ForContext<ProgressHubService>();
         _hub = hub;

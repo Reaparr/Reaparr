@@ -19,10 +19,12 @@ public class GetAllBackgroundJobsEndpoint
     : Endpoint<GetAllBackgroundJobsEndpointRequest, ResultDTO<List<JobStatusUpdateDTO>>>
 {
     private readonly IScheduler _schedulerService;
+    private readonly IReaparrDbContext _dbContext;
 
-    public GetAllBackgroundJobsEndpoint(IScheduler schedulerService)
+    public GetAllBackgroundJobsEndpoint(IScheduler schedulerService, IReaparrDbContext dbContext)
     {
         _schedulerService = schedulerService;
+        _dbContext = dbContext;
     }
 
     public override void Configure()
@@ -43,6 +45,22 @@ public class GetAllBackgroundJobsEndpoint
         else
         {
             var result = await _schedulerService.GetRunningJobUpdates(ct);
+            if (result.Count > 0)
+            {
+                // Quartz can record the outcome before releasing the running fire. Match only this scheduler boot.
+                var ids = result.Select(x => x.Id).ToArray();
+                var finished = await _dbContext
+                    .SqlQuery<string>(
+                        $"""
+                        SELECT FIRE_INSTANCE_ID AS Value FROM QRTZ_EXECUTION_HISTORY
+                        WHERE SCHED_NAME = {_schedulerService.SchedulerName}
+                          AND INSTANCE_NAME = {_schedulerService.SchedulerInstanceId}
+                        """
+                    )
+                    .Where(id => ids.Contains(id))
+                    .ToHashSetAsync(ct);
+                result.RemoveAll(job => finished.Contains(job.Id));
+            }
 
             await Send.FluentResult(Result.Ok(result), x => x.ToDTO(), ct);
         }
@@ -75,7 +93,7 @@ public class GetAllBackgroundJobsEndpoint
 
         var moveDownloadJobUpdate = new JobStatusUpdate<MoveDownloadFileJobUpdateDTO>(
             JobTypes.MoveDownloadFileJob,
-            JobStatus.Completed,
+            JobStatus.Started,
             new MoveDownloadFileJobUpdateDTO
             {
                 DownloadTaskId = new DownloadTaskKey
