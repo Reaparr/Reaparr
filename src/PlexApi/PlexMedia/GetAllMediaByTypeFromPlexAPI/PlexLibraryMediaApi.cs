@@ -52,19 +52,25 @@ internal static class PlexLibraryMediaApi
                 return response.LogIfFailed().ToResult<List<PlexLibraryMediaItem>>();
             var page = response.Value;
             if (page is null || page.Offset is < 0 || page.Size is < 0 || page.TotalSize is < 0)
-                return Result.Fail<List<PlexLibraryMediaItem>>(
-                    $"Plex returned invalid {description} pagination values"
-                ).LogError();
+                return Result
+                    .Fail<List<PlexLibraryMediaItem>>($"Plex returned invalid {description} pagination values")
+                    .LogError();
             if ((page.Offset ?? offset) != offset)
-                return Result.Fail<List<PlexLibraryMediaItem>>($"Plex returned an unexpected {description} offset").LogError();
+                return Result
+                    .Fail<List<PlexLibraryMediaItem>>($"Plex returned an unexpected {description} offset")
+                    .LogError();
             if (offset > 0 && page.Offset is null && page.TotalSize is null)
-                return Result.Fail<List<PlexLibraryMediaItem>>(
-                    $"Plex returned unpaged {description} metadata after pagination started"
-                ).LogError();
+                return Result
+                    .Fail<List<PlexLibraryMediaItem>>(
+                        $"Plex returned unpaged {description} metadata after pagination started"
+                    )
+                    .LogError();
             if (total.HasValue && page.TotalSize != total)
-                return Result.Fail<List<PlexLibraryMediaItem>>(
-                    $"Plex changed or omitted the {description} total during enumeration"
-                ).LogError();
+                return Result
+                    .Fail<List<PlexLibraryMediaItem>>(
+                        $"Plex changed or omitted the {description} total during enumeration"
+                    )
+                    .LogError();
 
             var window = offset == 0 ? items : new List<PlexLibraryMediaItem>();
             AppendPhotoItems(window, page.Directory, PlexLibraryMediaItemOrigin.Directory, missingType);
@@ -74,15 +80,21 @@ internal static class PlexLibraryMediaApi
             var end = (long)offset + window.Count;
             total ??= page.TotalSize;
             if (page.Size.HasValue && page.Size != window.Count)
-                return Result.Fail<List<PlexLibraryMediaItem>>(
-                    $"Plex returned a {description} size inconsistent with its item window"
-                ).LogError();
+                return Result
+                    .Fail<List<PlexLibraryMediaItem>>(
+                        $"Plex returned a {description} size inconsistent with its item window"
+                    )
+                    .LogError();
             if (end > total || end > int.MaxValue)
-                return Result.Fail<List<PlexLibraryMediaItem>>(
-                    $"Plex returned a {description} window beyond its reported total or paging range"
-                ).LogError();
+                return Result
+                    .Fail<List<PlexLibraryMediaItem>>(
+                        $"Plex returned a {description} window beyond its reported total or paging range"
+                    )
+                    .LogError();
             if (window.Count == 0 && end < total)
-                return Result.Fail<List<PlexLibraryMediaItem>>($"Plex returned an incomplete {description} page").LogError();
+                return Result
+                    .Fail<List<PlexLibraryMediaItem>>($"Plex returned an incomplete {description} page")
+                    .LogError();
 
             var complete = window.Count == 0 || end == total || (page.Offset is null && page.TotalSize is null);
             if (offset == 0 && complete)
@@ -93,9 +105,9 @@ internal static class PlexLibraryMediaApi
                 windows ??= [];
                 var identity = string.Join("\u001f", window.Select(WindowItemIdentity).Order(StringComparer.Ordinal));
                 if (!windows.Add(identity))
-                    return Result.Fail<List<PlexLibraryMediaItem>>(
-                        $"Plex returned a repeated nonempty {description} window"
-                    ).LogError();
+                    return Result
+                        .Fail<List<PlexLibraryMediaItem>>($"Plex returned a repeated nonempty {description} window")
+                        .LogError();
             }
 
             if (offset > 0)
