@@ -631,6 +631,9 @@
             }
         },
         "authentication-overview": {
+            "saved": "Identifiants Reaparr mis à jour.",
+            "save-failed": "Impossible de mettre à jour vos identifiants Reaparr. Vérifiez votre saisie et réessayez.",
+            "refresh-failed": "Vos identifiants Reaparr ont été enregistrés, mais le formulaire n’a pas pu être actualisé. Rechargez la page.",
             "validation": {
                 "username-is-required": "Nom d'utilisateur est nécessaire",
                 "username-length": "Le nom d'utilisateur doit contenir au moins {count} caractères",

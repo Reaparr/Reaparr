@@ -2,6 +2,9 @@ import { route } from '@fixtures';
 import { AuthenticationPaths } from '@api-urls';
 import { generateFailedResultDTO, generateResultDTO } from '@mock';
 import type { AppCredentialsDTO } from '@dto';
+import messages from '@/lang/en-US.json';
+
+const feedback = messages.components['authentication-overview'];
 
 function installCredentialResponses() {
 	let credentials: AppCredentialsDTO = {
@@ -74,6 +77,7 @@ describe('App credential save recovery', () => {
 			cy.wait('@saveCredentials').its('response.statusCode').should('equal', 400);
 			cy.getCy('alert-dialog').should('not.exist');
 			cy.getCy('save-credentials-button').should('have.class', 'base-btn-negative');
+			cy.contains('.q-notification', feedback['save-failed']).should('be.visible');
 			cy.getCy('app-username-input').should('have.value', 'Invalid Username');
 			cy.get('@getCredentials.all').should('have.length', 1);
 
@@ -82,6 +86,7 @@ describe('App credential save recovery', () => {
 			cy.wait('@saveCredentials').its('response.statusCode').should('equal', 200);
 			cy.wrap(null).should(() => expect(backend.heldLoads).to.equal(2));
 			cy.getCy('app-username-input').should('be.disabled');
+			cy.contains('.q-notification', feedback.saved).should('not.exist');
 			cy.getCy('app-password-input').should('be.disabled');
 			cy.getCy('app-confirm-password-input').should('be.disabled');
 			cy.getCy('save-credentials-button').should('be.disabled').click({ force: true });
@@ -89,6 +94,7 @@ describe('App credential save recovery', () => {
 			cy.then(() => backend.release());
 			cy.wait('@getCredentials').its('response.body.value.userName').should('equal', 'RecoveredUser22');
 			cy.getCy('save-credentials-button').should('have.class', 'base-btn-positive').and('be.disabled');
+			cy.contains('.q-notification', feedback.saved).should('be.visible');
 			cy.getCy('app-username-input').should('not.be.disabled').and('have.value', 'RecoveredUser22');
 			cy.reload();
 			cy.wait('@getCredentials');

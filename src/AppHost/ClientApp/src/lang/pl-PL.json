@@ -630,6 +630,9 @@
             }
         },
         "authentication-overview": {
+            "saved": "Zaktualizowano dane logowania do Reaparr.",
+            "save-failed": "Nie udało się zaktualizować danych logowania do Reaparr. Sprawdź wpisane dane i spróbuj ponownie.",
+            "refresh-failed": "Zapisano dane logowania do Reaparr, ale nie udało się odświeżyć formularza. Odśwież stronę.",
             "validation": {
                 "username-is-required": "Nazwa użytkownika jest wymagana",
                 "username-length": "Nazwa użytkownika musi mieć co najmniej {count} znaków",
