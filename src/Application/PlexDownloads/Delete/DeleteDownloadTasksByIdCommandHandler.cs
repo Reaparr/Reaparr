@@ -41,7 +41,7 @@ public class DeleteDownloadTasksByKeyCommandHandler : ICommandHandler<DeleteDown
         await DeleteAsync(_dbContext.DownloadTaskTvShowEpisode, DownloadTaskType.Episode);
         await DeleteAsync(_dbContext.DownloadTaskTvShowEpisodeFile, DownloadTaskType.EpisodeData);
         await DeleteAsync(_dbContext.DownloadTaskPhotoFolders, DownloadTaskType.PhotoFolder);
-        await DeleteAsync(_dbContext.DownloadTaskPhotoImageFiles, DownloadTaskType.PhotoImage);
+        await DeleteAsync(_dbContext.DownloadTaskPhotoImageFiles, DownloadTaskType.PhotoAsset);
         await DeleteAsync(_dbContext.DownloadTaskMusicArtists, DownloadTaskType.MusicArtist);
         await DeleteAsync(_dbContext.DownloadTaskMusicAlbums, DownloadTaskType.MusicAlbum);
         await DeleteAsync(_dbContext.DownloadTaskMusicTracks, DownloadTaskType.MusicTrack);

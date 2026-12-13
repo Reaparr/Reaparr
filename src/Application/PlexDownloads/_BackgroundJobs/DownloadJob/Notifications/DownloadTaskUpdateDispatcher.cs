@@ -1022,7 +1022,7 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                 .DownloadTaskPhotoFolders.Where(x => x.Id == key.Id)
                 .Select(x => x.Title)
                 .FirstOrDefaultAsync(cancellationToken),
-            DownloadTaskType.PhotoImage => await dbContext
+            DownloadTaskType.PhotoAsset => await dbContext
                 .DownloadTaskPhotoImageFiles.Where(x => x.Id == key.Id)
                 .Select(x => x.FileName)
                 .FirstOrDefaultAsync(cancellationToken),

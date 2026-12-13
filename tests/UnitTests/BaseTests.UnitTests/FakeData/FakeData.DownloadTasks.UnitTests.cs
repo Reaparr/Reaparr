@@ -273,7 +273,7 @@ public class FakeDataDownloadTasksUnitTests : BaseUnitTest
         );
         files.Count.ShouldBe(config.PhotoFolderDownloadTasksCount * config.PhotoImageDownloadTasksCount);
         files.ShouldAllBe(file =>
-            file.DownloadTaskType == DownloadTaskType.PhotoImage
+            file.DownloadTaskType == DownloadTaskType.PhotoAsset
             && file.MediaType == PlexMediaType.PhotoImage
             && file.ParentId != Guid.Empty
             && file.Parent != null

@@ -1275,7 +1275,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
     [Arguments(DownloadTaskType.MovieData, "mp4")]
     [Arguments(DownloadTaskType.EpisodeData, "mp4")]
     [Arguments(DownloadTaskType.MusicTrackData, "flac")]
-    [Arguments(DownloadTaskType.PhotoImage, "jpg")]
+    [Arguments(DownloadTaskType.PhotoAsset, "jpg")]
     [Arguments(DownloadTaskType.OtherVideoData, "avi")]
     public async Task ShouldCreateDashOutputUsingMkvFilePathAndNormalizedFileName(
         DownloadTaskType taskType,

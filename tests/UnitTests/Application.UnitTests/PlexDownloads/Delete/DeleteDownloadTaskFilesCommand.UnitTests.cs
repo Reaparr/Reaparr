@@ -441,13 +441,13 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
 
     [Test]
     [Arguments(DownloadTaskType.MusicTrackData, "Music", "empty")]
-    [Arguments(DownloadTaskType.PhotoImage, "Photos", "empty")]
+    [Arguments(DownloadTaskType.PhotoAsset, "Photos", "empty")]
     [Arguments(DownloadTaskType.OtherVideoData, "OtherVideos", "empty")]
     [Arguments(DownloadTaskType.MusicTrackData, "Music", "active")]
-    [Arguments(DownloadTaskType.PhotoImage, "Photos", "active")]
+    [Arguments(DownloadTaskType.PhotoAsset, "Photos", "active")]
     [Arguments(DownloadTaskType.OtherVideoData, "OtherVideos", "active")]
     [Arguments(DownloadTaskType.MusicTrackData, "Music", "unrelated")]
-    [Arguments(DownloadTaskType.PhotoImage, "Photos", "unrelated")]
+    [Arguments(DownloadTaskType.PhotoAsset, "Photos", "unrelated")]
     [Arguments(DownloadTaskType.OtherVideoData, "OtherVideos", "unrelated")]
     public async Task ShouldPreserveNewFamilyCategoryRoots_WhenCleaningTaskFiles(
         DownloadTaskType taskType,
@@ -462,8 +462,8 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
             config.MusicAlbumDownloadTasksCount = taskType == DownloadTaskType.MusicTrackData ? 1 : 0;
             config.MusicTrackDownloadTasksCount = taskType == DownloadTaskType.MusicTrackData ? 2 : 0;
             config.MusicTrackFileDownloadTasksCount = taskType == DownloadTaskType.MusicTrackData ? 1 : 0;
-            config.PhotoFolderDownloadTasksCount = taskType == DownloadTaskType.PhotoImage ? 1 : 0;
-            config.PhotoImageDownloadTasksCount = taskType == DownloadTaskType.PhotoImage ? 2 : 0;
+            config.PhotoFolderDownloadTasksCount = taskType == DownloadTaskType.PhotoAsset ? 1 : 0;
+            config.PhotoImageDownloadTasksCount = taskType == DownloadTaskType.PhotoAsset ? 2 : 0;
             config.OtherVideoDownloadTasksCount = taskType == DownloadTaskType.OtherVideoData ? 2 : 0;
             config.OtherVideoFileDownloadTasksCount = taskType == DownloadTaskType.OtherVideoData ? 1 : 0;
         });

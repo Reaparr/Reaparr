@@ -856,7 +856,7 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
     [Arguments(DownloadTaskType.MovieData, false)]
     [Arguments(DownloadTaskType.EpisodeData, false)]
     [Arguments(DownloadTaskType.MusicTrackData, false)]
-    [Arguments(DownloadTaskType.PhotoImage, false)]
+    [Arguments(DownloadTaskType.PhotoAsset, false)]
     [Arguments(DownloadTaskType.OtherVideoData, false)]
     [Arguments(DownloadTaskType.MovieData, true)]
     public async Task ShouldLeaveControlTaskAndBytesUntouched_WhenTaskOrPayloadDoesNotExist(

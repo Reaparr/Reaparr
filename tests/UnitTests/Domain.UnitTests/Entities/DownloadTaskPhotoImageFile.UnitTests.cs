@@ -49,6 +49,25 @@ public class DownloadTaskPhotoImageFileUnitTests
     }
 
     [Test]
+    [Arguments(PhotoAssetKind.Image, "beach.jpg")]
+    [Arguments(PhotoAssetKind.VideoClip, "beach.mp4")]
+    public void ShouldPreservePhotoTaskIdentity_WhenSerializingImagesAndClips(PhotoAssetKind kind, string fileName)
+    {
+        var file = CreateFile(Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), fileName, kind: kind);
+        var options = DefaultJsonSerializerOptions.ConfigStandard;
+
+        var json = System.Text.Json.JsonSerializer.Serialize(file.DownloadTaskType, options);
+
+        file.DownloadTaskType.ShouldBe(DownloadTaskType.PhotoAsset);
+        ((int)file.DownloadTaskType).ShouldBe(12);
+        file.DownloadTaskType.ToPlexMediaType().ShouldBe(PlexMediaType.PhotoImage);
+        file.DownloadTaskType.ToDownloadTaskString().ShouldBe("PhotoAsset");
+        "PhotoAsset".ToDownloadTaskType().ShouldBe(DownloadTaskType.PhotoAsset);
+        json.ShouldBe("\"PhotoAsset\"");
+        System.Text.Json.JsonSerializer.Deserialize<DownloadTaskType>(json, options).ShouldBe(DownloadTaskType.PhotoAsset);
+    }
+
+    [Test]
     public void ShouldResolveCapturedPhotoFolderPaths()
     {
         var file = CreateFile(Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), "beach.jpg", "root-7/Trips");
@@ -86,10 +105,16 @@ public class DownloadTaskPhotoImageFileUnitTests
             DestinationRootPath = "/photos",
         };
 
-    private static DownloadTaskPhotoImageFile CreateFile(Guid parentId, string fileName, string relativeFolder = "") =>
+    private static DownloadTaskPhotoImageFile CreateFile(
+        Guid parentId,
+        string fileName,
+        string relativeFolder = "",
+        PhotoAssetKind kind = PhotoAssetKind.Image
+    ) =>
         new()
         {
             Id = Guid.NewGuid(),
+            AssetKind = kind,
             ParentId = parentId,
             PlexApiRatingKey = 1,
             PlexApiMediaId = 2,

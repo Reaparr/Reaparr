@@ -44,7 +44,7 @@ public static class DownloadTaskDirectoryExtensions
             or DownloadTaskType.MusicAlbum
             or DownloadTaskType.MusicTrack
             or DownloadTaskType.MusicTrackData => IPathProvider.DefaultMusicFolderName,
-            DownloadTaskType.PhotoFolder or DownloadTaskType.PhotoImage => IPathProvider.DefaultPhotosFolderName,
+            DownloadTaskType.PhotoFolder or DownloadTaskType.PhotoAsset => IPathProvider.DefaultPhotosFolderName,
             DownloadTaskType.OtherVideo or DownloadTaskType.OtherVideoData => IPathProvider.DefaultOtherFolderName,
             _ => throw new ArgumentOutOfRangeException(nameof(type), type, "Unsupported download task type."),
         };
@@ -61,7 +61,7 @@ public static class DownloadTaskDirectoryExtensions
             DownloadTaskType.MusicArtist => directory.MusicArtistFolder,
             DownloadTaskType.MusicAlbum or DownloadTaskType.MusicTrack or DownloadTaskType.MusicTrackData =>
                 Path.Combine(directory.MusicArtistFolder, directory.MusicAlbumFolder),
-            DownloadTaskType.PhotoFolder or DownloadTaskType.PhotoImage => directory.PhotoFolder,
+            DownloadTaskType.PhotoFolder or DownloadTaskType.PhotoAsset => directory.PhotoFolder,
             DownloadTaskType.OtherVideo or DownloadTaskType.OtherVideoData => directory.OtherVideoFolder,
             _ => throw new ArgumentOutOfRangeException(nameof(type), type, "Unsupported download task type."),
         };

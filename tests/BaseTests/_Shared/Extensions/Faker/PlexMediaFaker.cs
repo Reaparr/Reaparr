@@ -51,7 +51,7 @@ public class PlexMediaDataSet : DataSet
             DownloadTaskType.MusicTrack => $"Music Track - {_faker.Lorem.Word()}",
             DownloadTaskType.MusicTrackData => $"MusicTrackData - {_faker.Lorem.Word()}",
             DownloadTaskType.PhotoFolder => $"Photo Folder - {_faker.Lorem.Word()}",
-            DownloadTaskType.PhotoImage => $"Photo - {_faker.Lorem.Word()}",
+            DownloadTaskType.PhotoAsset => $"Photo - {_faker.Lorem.Word()}",
             DownloadTaskType.OtherVideo =>
                 $"OtherVideo - {_faker.PickRandomFromDataset(PlexMovieShowTitlesDataset.PlexMovieTitles.Value)}",
             DownloadTaskType.OtherVideoData =>

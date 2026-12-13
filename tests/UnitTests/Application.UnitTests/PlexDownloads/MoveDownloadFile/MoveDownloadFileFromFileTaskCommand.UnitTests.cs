@@ -981,7 +981,7 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
     [Arguments(DownloadTaskType.MovieData)]
     [Arguments(DownloadTaskType.EpisodeData)]
     [Arguments(DownloadTaskType.MusicTrackData)]
-    [Arguments(DownloadTaskType.PhotoImage)]
+    [Arguments(DownloadTaskType.PhotoAsset)]
     [Arguments(DownloadTaskType.OtherVideoData)]
     public async Task ShouldReturnNotFoundWithoutSideEffects_WhenFileKeyDoesNotExist(DownloadTaskType type)
     {

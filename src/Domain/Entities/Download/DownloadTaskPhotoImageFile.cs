@@ -36,7 +36,7 @@ public class DownloadTaskPhotoImageFile : DownloadTaskFileBase
     /// Non-persisted task discriminator shared by image and clip file tasks.
     /// </summary>
     [NotMapped]
-    public override DownloadTaskType DownloadTaskType => DownloadTaskType.PhotoImage;
+    public override DownloadTaskType DownloadTaskType => DownloadTaskType.PhotoAsset;
 
     /// <summary>
     /// True because this leaf task owns the actual file transfer.

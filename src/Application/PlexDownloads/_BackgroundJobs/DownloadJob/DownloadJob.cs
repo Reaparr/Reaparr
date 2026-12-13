@@ -313,7 +313,7 @@ public class DownloadJob : IJob
                         cancellationToken
                     );
                 break;
-            case DownloadTaskType.PhotoImage:
+            case DownloadTaskType.PhotoAsset:
                 await _dbContext
                     .DownloadTaskPhotoImageFiles.Where(x => x.Id == downloadTask.Id)
                     .ExecuteUpdateAsync(

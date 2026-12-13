@@ -525,7 +525,7 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
                 {
                     DownloadTaskType.EpisodeData,
                     DownloadTaskType.MusicTrackData,
-                    DownloadTaskType.PhotoImage,
+                    DownloadTaskType.PhotoAsset,
                     DownloadTaskType.OtherVideoData,
                 }.Order()
             );

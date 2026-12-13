@@ -14,7 +14,7 @@ public class DownloadTaskGenericMapperUnitTests : BaseUnitTest
     [Arguments(DownloadTaskType.MusicTrack, "Music", "Artist", "Album")]
     [Arguments(DownloadTaskType.MusicTrackData, "Music", "Artist", "Album")]
     [Arguments(DownloadTaskType.PhotoFolder, "Photos", "Photos", "")]
-    [Arguments(DownloadTaskType.PhotoImage, "Photos", "Photos", "")]
+    [Arguments(DownloadTaskType.PhotoAsset, "Photos", "Photos", "")]
     [Arguments(DownloadTaskType.OtherVideo, "OtherVideos", "Video", "")]
     [Arguments(DownloadTaskType.OtherVideoData, "OtherVideos", "Video", "")]
     public void ShouldMapOwnHierarchyDirectory_WhenFileMetadataIsLoaded(
@@ -33,7 +33,7 @@ public class DownloadTaskGenericMapperUnitTests : BaseUnitTest
         file.DirectoryMeta.SeasonFolder = "Season 01";
         file.DirectoryMeta.MusicArtistFolder = "Artist";
         file.DirectoryMeta.MusicAlbumFolder = "Album";
-        file.DirectoryMeta.PhotoFolder = type is DownloadTaskType.PhotoFolder or DownloadTaskType.PhotoImage
+        file.DirectoryMeta.PhotoFolder = type is DownloadTaskType.PhotoFolder or DownloadTaskType.PhotoAsset
             ? "Photos"
             : string.Empty;
         file.DirectoryMeta.OtherVideoFolder = "Video";
@@ -129,7 +129,7 @@ public class DownloadTaskGenericMapperUnitTests : BaseUnitTest
                 new (Guid Id, Guid ParentId, DownloadTaskType DownloadTaskType, bool IsDownloadable)[]
                 {
                     (child.Id, root.Id, DownloadTaskType.PhotoFolder, false),
-                    (rootFile.Id, root.Id, DownloadTaskType.PhotoImage, true),
+                    (rootFile.Id, root.Id, DownloadTaskType.PhotoAsset, true),
                 }.OrderBy(x => x.Id)
             );
         var mappedChild = result.Children.Single(x => x.Id == child.Id);
@@ -137,7 +137,7 @@ public class DownloadTaskGenericMapperUnitTests : BaseUnitTest
         mappedChild.DestinationDirectory.ShouldBe(Path.Combine("/destination", "root/nested"));
         mappedChild
             .Children.Select(x => (x.Id, x.ParentId, x.DownloadTaskType, x.IsDownloadable))
-            .ShouldBe([(childFile.Id, child.Id, DownloadTaskType.PhotoImage, true)]);
+            .ShouldBe([(childFile.Id, child.Id, DownloadTaskType.PhotoAsset, true)]);
     }
 
     [Test]
@@ -305,7 +305,7 @@ public class DownloadTaskGenericMapperUnitTests : BaseUnitTest
                     trackFile
                 );
             case DownloadTaskType.PhotoFolder:
-            case DownloadTaskType.PhotoImage:
+            case DownloadTaskType.PhotoAsset:
                 var photoFolder = FakeData
                     .GetDownloadTaskPhotoFolder(seed, config => config.PhotoImageDownloadTasksCount = 1)
                     .Generate();

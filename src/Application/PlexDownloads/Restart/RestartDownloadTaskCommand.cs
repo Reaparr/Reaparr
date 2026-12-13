@@ -109,7 +109,7 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
                         continue;
                     }
                     break;
-                case DownloadTaskType.PhotoImage:
+                case DownloadTaskType.PhotoAsset:
                     var refreshPhotoResult = await RefreshPhotoDownloadTask(childKey, cancellationToken);
                     if (refreshPhotoResult.IsCancelled)
                         return refreshPhotoResult.LogWarning();

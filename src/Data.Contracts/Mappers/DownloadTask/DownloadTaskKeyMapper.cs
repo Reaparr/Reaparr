@@ -170,7 +170,7 @@ public static class DownloadTaskKeyMapper
             Id = x.Id,
             PlexServerId = x.PlexServerId,
             PlexLibraryId = x.PlexLibraryId,
-            Type = DownloadTaskType.PhotoImage,
+            Type = DownloadTaskType.PhotoAsset,
         });
 
     public static IQueryable<DownloadTaskKey> ProjectToParentKey(this IQueryable<DownloadTaskPhotoFolder> tasks) =>
