@@ -5,7 +5,6 @@ public static class DownloadPreviewMapper
     #region ToDTO
 
     private static int _currentId = 1;
-    private const int NO_MEDIA_DATA_ID = -1;
 
     public static DownloadPreviewDTO ToDTO(this DownloadPreview source) =>
         new()
@@ -102,24 +101,15 @@ public static class DownloadPreviewMapper
         {
             Id = source.Id,
             Title = source.Title,
-            Size = source.MediaSize,
-            ChildCount = source.ChildCount,
+            Size = 0,
+            ChildCount = 0,
             MediaType = source.Type,
             TvShowId = default,
             SeasonId = default,
             ArtistId = default,
             AlbumId = default,
             Children = [],
-            Qualities = source
-                .Qualities.SortByQuality()
-                .Select(x => new PlexMediaQuality
-                {
-                    VideoQuality = x.VideoQuality,
-                    MediaDataType = x.Type,
-                    DataId = NO_MEDIA_DATA_ID,
-                    MediaId = source.Id,
-                })
-                .ToList(),
+            Qualities = [],
         };
 
     public static IQueryable<DownloadPreview> ProjectToDownloadPreview(this IQueryable<PlexTvShow> source) =>
@@ -134,24 +124,15 @@ public static class DownloadPreviewMapper
         {
             Id = source.Id,
             Title = source.Title,
-            Size = source.MediaSize,
-            ChildCount = source.ChildCount,
+            Size = 0,
+            ChildCount = 0,
             MediaType = source.Type,
             TvShowId = source.TvShowId,
             SeasonId = default,
             ArtistId = default,
             AlbumId = default,
             Children = [],
-            Qualities = source
-                .Qualities.SortByQuality()
-                .Select(x => new PlexMediaQuality
-                {
-                    VideoQuality = x.VideoQuality,
-                    MediaDataType = x.Type,
-                    DataId = NO_MEDIA_DATA_ID,
-                    MediaId = source.Id,
-                })
-                .ToList(),
+            Qualities = [],
         };
 
     public static IQueryable<DownloadPreview> ProjectToDownloadPreview(this IQueryable<PlexTvShowSeason> source) =>
@@ -161,12 +142,15 @@ public static class DownloadPreviewMapper
 
     #region PlexTvShowEpisode
 
-    private static DownloadPreview ProjectToDownloadPreviewMapper(this PlexTvShowEpisode source) =>
+    internal static DownloadPreview ToEpisodeDownloadPreview(
+        this PlexTvShowEpisode source,
+        ICollection<PlexTvShowEpisodeMediaData> parts
+    ) =>
         new()
         {
             Id = source.Id,
             Title = source.Title,
-            Size = source.MediaSize,
+            Size = parts.Sum(x => x.Size),
             ChildCount = source.ChildCount,
             MediaType = source.Type,
             TvShowId = source.TvShowId,
@@ -174,8 +158,8 @@ public static class DownloadPreviewMapper
             ArtistId = default,
             AlbumId = default,
             Children = [],
-            Qualities = source
-                .MediaDataList.SortByQuality()
+            Qualities = parts
+                .OrderBy(x => x.Id)
                 .Select(x => new PlexMediaQuality
                 {
                     VideoQuality = x.VideoQuality,
@@ -185,21 +169,6 @@ public static class DownloadPreviewMapper
                 })
                 .ToList(),
         };
-
-    public static IQueryable<DownloadPreview> ProjectToDownloadPreview(this IQueryable<PlexTvShowEpisode> source) =>
-        source.Select(x => ProjectToDownloadPreviewMapper(x));
-
-    private static TvShowEpisodeKey ProjectToEpisodeKey(this PlexTvShowEpisode source) =>
-        new()
-        {
-            TvShowId = source.TvShowId,
-            SeasonId = source.TvShowSeasonId,
-            EpisodeId = source.Id,
-            MediaDataList = source.MediaDataList,
-        };
-
-    public static IQueryable<TvShowEpisodeKey> ProjectToEpisodeKey(this IQueryable<PlexTvShowEpisode> source) =>
-        source.Select(x => ProjectToEpisodeKey(x));
 
     #endregion
 
