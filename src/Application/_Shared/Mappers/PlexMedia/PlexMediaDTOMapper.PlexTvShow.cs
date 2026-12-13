@@ -17,7 +17,6 @@ public static partial class PlexMediaDTOMapper
             TvShowSeasonId = default,
             MediaData = [],
             Title = source.Title,
-            SearchTitle = source.SearchTitle,
             SortIndex = source.SortIndex,
             Year = source.Year,
             Duration = source.Duration,

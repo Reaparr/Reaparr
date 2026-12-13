@@ -134,8 +134,7 @@ public sealed class GetMediaOverviewMusicCommandHandler
             {
                 Id = x.Id,
                 Title = x.Title,
-                SearchTitle = x.SearchTitle,
-                SortIndex = x.SortIndex,
+                SortIndex = 0, // CreatePageResultAsync assigns the one-based position after restoring page order.
                 Year = 0,
                 Duration = x.Duration,
                 MediaSize = x.MediaSize,

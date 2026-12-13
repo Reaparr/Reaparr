@@ -138,7 +138,6 @@ public class GetOtherVideoMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetO
             {
                 x.Id,
                 x.Title,
-                x.SearchTitle,
                 x.Year,
                 x.Duration,
                 x.MediaSize,
@@ -156,7 +155,6 @@ public class GetOtherVideoMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetO
                 {
                     x.Id,
                     x.Title,
-                    x.SearchTitle,
                     x.Year,
                     x.Duration,
                     x.MediaSize,
@@ -170,7 +168,6 @@ public class GetOtherVideoMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetO
                     x.HasThumb,
                 })
             );
-        response.Items.Select(x => x.ParentId).ShouldBe(new int?[] { null, null });
         response.Items.Select(x => x.ChildCount).ShouldBe([0, 0]);
         response.Items.Select(x => x.GrandChildCount).ShouldBe([0, 0]);
         response.Items.Select(x => x.ComparisonId).ShouldBe([0, 0]);

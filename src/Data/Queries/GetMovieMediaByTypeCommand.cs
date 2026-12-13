@@ -63,10 +63,11 @@ public sealed class GetMovieMediaByTypeCommandHandler
             return Result.Ok(response);
 
         var movieQuery = _dbContext.PlexMovies.ApplyFilter(options);
+        var sortType = options.Sort.Count == 0 ? SortType.Title : options.Sort[0].Field.ToSortType();
         if (options.Sort.Any(sort => sort.Field.ToSortType() == SortType.ComparisonState))
         {
             var candidatesResult = await LoadComparisonCandidatesAsync(
-                movieQuery.ProjectMoviePage(),
+                movieQuery.ProjectMovieComparisonCandidates(),
                 _commandExecutor,
                 filter,
                 options,
@@ -76,11 +77,8 @@ public sealed class GetMovieMediaByTypeCommandHandler
                 return candidatesResult.ToResult<PagedMediaQueryResult>();
 
             var candidates = candidatesResult.Value;
-            SetComparisonSummary(response, candidates, options.Sort, includeQuality: true);
-            var pageCandidates =
-                response.PageSize == 0
-                    ? candidates
-                    : candidates.Skip((response.Page - 1) * response.PageSize).Take(response.PageSize).ToList();
+            SetComparisonSummary(response, candidates, sortType);
+            var pageCandidates = GetComparisonPage(candidates, response);
             var pageMetadata = await LoadMoviePageMetadataAsync(
                 pageCandidates.Select(x => x.Id).ToHashSet(),
                 cancellationToken
@@ -93,7 +91,7 @@ public sealed class GetMovieMediaByTypeCommandHandler
             if (filter.ComparisonState.HasValue)
             {
                 var candidatesResult = await LoadComparisonCandidatesAsync(
-                    sortedMovieQuery.ProjectMoviePage(),
+                    sortedMovieQuery.ProjectMovieComparisonCandidates(),
                     _commandExecutor,
                     filter,
                     options,
@@ -104,23 +102,17 @@ public sealed class GetMovieMediaByTypeCommandHandler
 
                 var candidates = candidatesResult.Value;
                 response.TotalCount = candidates.Count;
-                response.MediaSize = candidates.Sum(x => x.MediaSize);
+                response.MediaSize = candidates.Sum(x => x.Item.MediaSize);
                 response.TotalMediaSize = response.MediaSize;
 
-                var filteredIds = candidates.Select(x => x.Id).ToHashSet();
+                var filteredIds = candidates.Select(x => x.Item.Id).ToHashSet();
                 var materialized = await sortedMovieQuery
                     .Where(x => filteredIds.Contains(x.Id))
                     .ProjectMovieNavigationIndexRows()
                     .ToListAsync(cancellationToken);
-                response.NavigationIndexes = MediaNavigationIndexBuilder.Build(
-                    materialized,
-                    options.Sort.Count == 0 ? SortType.Title : options.Sort[0].Field.ToSortType()
-                );
+                response.NavigationIndexes = MediaNavigationIndexBuilder.Build(materialized, sortType);
 
-                var pageCandidates =
-                    response.PageSize == 0
-                        ? candidates
-                        : candidates.Skip((response.Page - 1) * response.PageSize).Take(response.PageSize).ToList();
+                var pageCandidates = GetComparisonPage(candidates, response);
                 var pageMetadata = await LoadMoviePageMetadataAsync(
                     pageCandidates.Select(x => x.Id).ToHashSet(),
                     cancellationToken
@@ -140,10 +132,7 @@ public sealed class GetMovieMediaByTypeCommandHandler
                 var materialized = await sortedMovieQuery
                     .ProjectMovieNavigationIndexRows()
                     .ToListAsync(cancellationToken);
-                response.NavigationIndexes = MediaNavigationIndexBuilder.Build(
-                    materialized,
-                    options.Sort.Count == 0 ? SortType.Title : options.Sort[0].Field.ToSortType()
-                );
+                response.NavigationIndexes = MediaNavigationIndexBuilder.Build(materialized, sortType);
 
                 var pageCandidates = await sortedMovieQuery
                     .ApplyPaging(options)

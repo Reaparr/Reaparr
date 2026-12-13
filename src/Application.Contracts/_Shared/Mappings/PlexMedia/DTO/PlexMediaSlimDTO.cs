@@ -18,8 +18,6 @@ public record PlexMediaSlimDTO
 
     public required string Title { get; init; } = string.Empty;
 
-    public required string SearchTitle { get; init; } = string.Empty;
-
     /// <summary>
     /// Gets or sets the dynamic one-based response position after filtering, paging and sorting.
     /// This is distinct from the persisted natural-title rank used by logical <see cref="SortType.Title"/> ordering.
@@ -45,9 +43,6 @@ public record PlexMediaSlimDTO
     public required int PlexServerId { get; init; }
 
     public required PlexMediaType Type { get; init; }
-
-    // TODO Remove ParentId
-    public int? ParentId { get; init; }
 
     public required bool HasThumb { get; set; }
 

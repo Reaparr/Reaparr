@@ -199,7 +199,7 @@ public class GetMediaOverviewMusicCommandUnitTests : BaseCommandUnitTest<GetMedi
                 true
             )
         );
-        (item.SearchTitle, item.MediaSize).ShouldBe(("charlie", 300L));
+        (item.Title, item.MediaSize).ShouldBe((fixture.SelectedArtist.Title, 300L));
         item.Qualities.Select(x => x.AudioQuality).ShouldBe([AudioQuality.MP3_320KbpsPlus, AudioQuality.Unknown]);
         item.Qualities.ShouldAllBe(x =>
             x.MediaDataType == PlexMediaType.MusicArtist

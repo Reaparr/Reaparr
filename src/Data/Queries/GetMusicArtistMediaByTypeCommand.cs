@@ -63,10 +63,16 @@ public sealed class GetMusicArtistMediaByTypeCommandHandler
         if (options.Sort.Count == 0 && filter.PlexLibraryId > 0)
             options.Sort.Add(new SortNode { Field = SortType.Title.ToSortValue(), Descending = false });
 
-        if (options.Sort.Any(sort => sort.Field.ToSortType() == SortType.ComparisonState))
+        var sortType = options.Sort.Count == 0 ? SortType.Title : options.Sort[0].Field.ToSortType();
+        var artists = _dbContext.PlexMusicArtists.ApplyFilter(options);
+        var sortByComparison = options.Sort.Any(sort => sort.Field.ToSortType() == SortType.ComparisonState);
+        if (sortByComparison || filter.ComparisonState.HasValue)
         {
+            var comparisonQuery = sortByComparison
+                ? artists
+                : artists.ApplyMusicArtistSortIfRequired(options, filter.PlexLibraryId == 0);
             var candidateResult = await LoadComparisonCandidatesAsync(
-                _dbContext.PlexMusicArtists.ApplyFilter(options).ProjectMusicArtistComparisonCandidates(),
+                comparisonQuery.ProjectMusicArtistComparisonCandidates(),
                 _commandExecutor,
                 filter,
                 options,
@@ -76,11 +82,8 @@ public sealed class GetMusicArtistMediaByTypeCommandHandler
                 return candidateResult.ToResult<PagedMediaQueryResult>();
 
             var candidates = candidateResult.Value;
-            SetComparisonSummary(response, candidates, options.Sort, includeQuality: false);
-            var pageCandidates =
-                response.PageSize == 0
-                    ? candidates
-                    : candidates.Skip((response.Page - 1) * response.PageSize).Take(response.PageSize).ToList();
+            SetComparisonSummary(response, candidates, sortType);
+            var pageCandidates = GetComparisonPage(candidates, response);
             var metadata = await LoadMusicArtistPageMetadataAsync(pageCandidates.Select(x => x.Id), ct);
             SetComparisonPage(response, pageCandidates, metadata, includeQuality: false);
             await MediaQueryResponse.CompleteAsync(
@@ -94,51 +97,12 @@ public sealed class GetMusicArtistMediaByTypeCommandHandler
             return Result.Ok(response);
         }
 
-        if (filter.ComparisonState.HasValue)
-        {
-            var comparisonQuery = _dbContext
-                .PlexMusicArtists.ApplyFilter(options)
-                .ApplyMusicArtistSortIfRequired(options, filter.PlexLibraryId == 0);
-            var candidateResult = await LoadComparisonCandidatesAsync(
-                comparisonQuery.ProjectMusicArtistPage(),
-                _commandExecutor,
-                filter,
-                options,
-                ct
-            );
-            if (candidateResult.IsCancelledOrFailed)
-                return candidateResult.ToResult<PagedMediaQueryResult>();
-
-            var candidates = candidateResult.Value;
-            SetComparisonSummary(response, candidates, options.Sort, includeQuality: false);
-            var pageCandidates =
-                response.PageSize == 0
-                    ? candidates
-                    : candidates.Skip((response.Page - 1) * response.PageSize).Take(response.PageSize).ToList();
-            var metadata = await LoadMusicArtistPageMetadataAsync(pageCandidates.Select(x => x.Id), ct);
-            SetComparisonPage(response, pageCandidates, metadata, includeQuality: false);
-            await MediaQueryResponse.CompleteAsync(
-                _dbContext,
-                response,
-                filter,
-                preparation.LibraryIds,
-                preparation.HasUserFilters,
-                ct
-            );
-            return Result.Ok(response);
-        }
-
-        var artistQuery = _dbContext
-            .PlexMusicArtists.ApplyFilter(options)
-            .ApplyMusicArtistSortIfRequired(options, filter.PlexLibraryId == 0);
+        var artistQuery = artists.ApplyMusicArtistSortIfRequired(options, filter.PlexLibraryId == 0);
         response.TotalCount = await artistQuery.CountAsync(ct);
         response.MediaSize = await artistQuery.SumAsync(x => x.MediaSize, ct);
         response.TotalMediaSize = response.MediaSize;
         var materialized = await artistQuery.ProjectMusicArtistNavigationIndexRows().ToListAsync(ct);
-        response.NavigationIndexes = MediaNavigationIndexBuilder.Build(
-            materialized,
-            options.Sort.Count == 0 ? SortType.Title : options.Sort[0].Field.ToSortType()
-        );
+        response.NavigationIndexes = MediaNavigationIndexBuilder.Build(materialized, sortType);
 
         response.Items = await artistQuery.ApplyPaging(options).ProjectMusicArtistPage().ToListAsync(ct);
         Result ret;

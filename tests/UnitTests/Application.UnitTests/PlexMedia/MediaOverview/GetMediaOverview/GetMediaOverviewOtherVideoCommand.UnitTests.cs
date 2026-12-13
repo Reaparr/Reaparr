@@ -181,7 +181,7 @@ public class GetMediaOverviewOtherVideoCommandUnitTests : BaseCommandUnitTest<Ge
                 true
             )
         );
-        (item.SearchTitle, item.MediaSize).ShouldBe(("charlie", 300L));
+        (item.Title, item.MediaSize).ShouldBe((fixture.SelectedVideo.Title, 300L));
         item.Qualities.Select(x => (x.DataId, x.MediaId, x.MediaDataType, Quality: x.VideoQuality))
             .ShouldBe([
                 (fixture.SelectedData.Id, fixture.SelectedVideo.Id, PlexMediaType.OtherVideos, VideoQuality.FullHD),

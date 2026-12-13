@@ -142,7 +142,6 @@ public class GetMusicArtistMediaByTypeCommandUnitTests : BaseCommandUnitTest<Get
             {
                 x.Id,
                 x.Title,
-                x.SearchTitle,
                 x.Year,
                 x.Duration,
                 x.MediaSize,
@@ -160,7 +159,6 @@ public class GetMusicArtistMediaByTypeCommandUnitTests : BaseCommandUnitTest<Get
                 {
                     x.Id,
                     x.Title,
-                    x.SearchTitle,
                     Year = 0,
                     x.Duration,
                     x.MediaSize,
@@ -174,7 +172,6 @@ public class GetMusicArtistMediaByTypeCommandUnitTests : BaseCommandUnitTest<Get
                     x.HasThumb,
                 })
             );
-        response.Items.Select(x => x.ParentId).ShouldBe(new int?[] { null, null });
         response.Items.Select(x => x.ChildCount).ShouldBe([2, 2]);
         response.Items.Select(x => x.GrandChildCount).ShouldBe([6, 6]);
         response.Items.Select(x => x.ComparisonId).ShouldBe([0, 0]);
@@ -269,9 +266,7 @@ public class GetMusicArtistMediaByTypeCommandUnitTests : BaseCommandUnitTest<Get
         result.Errors.Count.ShouldBe(0);
         result.Value.TotalCount.ShouldBe(1);
         var item = result.Value.Items.Single();
-        (item.Id, item.Type, item.ParentId, item.ChildCount, item.GrandChildCount).ShouldBe(
-            (artist.Id, PlexMediaType.MusicArtist, (int?)null, 2, 6)
-        );
+        (item.Id, item.Type, item.ChildCount, item.GrandChildCount).ShouldBe((artist.Id, PlexMediaType.MusicArtist, 2, 6));
         item.Qualities.Select(x => (x.AudioQuality, x.VideoQuality, x.DataId, x.MediaId, x.MediaDataType))
             .ShouldBe([
                 (AudioQuality.MP3_320KbpsPlus, VideoQuality.None, -1, artist.Id, PlexMediaType.MusicArtist),

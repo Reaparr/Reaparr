@@ -4,15 +4,23 @@ namespace Reaparr.Data;
 
 public static partial class PlexMediaQueryMapper
 {
-    public static IQueryable<PlexMediaSlimDTO> ProjectMoviePage(this IQueryable<PlexMovie> source) =>
-        source.Select(x => new PlexMediaSlimDTO
+    internal static IQueryable<PlexMediaSlimDTO> ProjectMoviePage(this IQueryable<PlexMovie> source) =>
+        source.ProjectMovieComparisonCandidates().Select(x => x.Item);
+
+    internal static IQueryable<MediaComparisonCandidate> ProjectMovieComparisonCandidates(
+        this IQueryable<PlexMovie> source
+    ) =>
+        source.Select(x => new MediaComparisonCandidate
         {
-            Id = x.Id,
-            PlexApiRatingKey = x.PlexApiRatingKey,
-            PlexApiMetaDataKey = x.PlexApiMetaDataKey,
-            Title = x.Title,
             SearchTitle = x.SearchTitle,
             SortIndex = x.SortIndex,
+            Item = new PlexMediaSlimDTO
+            {
+                Id = x.Id,
+                PlexApiRatingKey = x.PlexApiRatingKey,
+                PlexApiMetaDataKey = x.PlexApiMetaDataKey,
+                Title = x.Title,
+                SortIndex = 0, // CompleteAsync assigns the one-based page position, not the stored title rank above.
             Year = x.Year,
             Duration = x.Duration,
             MediaSize = x.MediaSize,
@@ -34,6 +42,7 @@ public static partial class PlexMediaQueryMapper
                     MediaId = data.PlexMovieId,
                 })
                 .ToList(),
+            },
         });
 
     public static IQueryable<MediaNavigationIndexRow> ProjectMovieNavigationIndexRows(

@@ -112,12 +112,52 @@ public class GetMovieMediaByTypeCommandComparisonSortingUnitTests
         ascendingPage1.Value.Items.Select(x => x.ComparisonId).ShouldBe([1, 1]);
         descendingPage1.Value.Items.Select(x => x.ComparisonId).ShouldBe([3, 3]);
         ascendingPage1
-            .Value.Items.Select(x => (x.Id, x.SearchTitle, x.SortIndex))
-            .ShouldBe([(fixture.Ids[1], "alpha", 1), (fixture.Ids[3], "alpha", 2)]);
+            .Value.Items.Select(x => (x.Id, x.Title, x.SortIndex))
+            .ShouldBe([(fixture.Ids[1], "The Alpha", 1), (fixture.Ids[3], "The Alpha", 2)]);
         ascendingPage1.Value.NavigationIndexes.Select(x => (x.Label, x.Index)).ShouldBe([("A", 0), ("B", 2), ("Z", 3)]);
         descendingPage1
             .Value.NavigationIndexes.Select(x => (x.Label, x.Index))
             .ShouldBe([("B", 0), ("Z", 1), ("A", 2)]);
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
+    [Arguments("comparisonState:asc")]
+    [Arguments("comparisonState:asc,Title:asc")]
+    public async Task ShouldUseNormalizedTitlesInsteadOfLibraryRanks_WhenComparisonStatesTieAcrossLibraries(string sort)
+    {
+        // Arrange
+        await SetupDatabase(70243, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 2;
+            config.MovieCount = 1;
+        });
+        var db = IDbContext;
+        var movies = await db.PlexMovies.OrderBy(x => x.Id).Select(x => new { x.Id, x.PlexLibraryId }).ToListAsync(CancellationToken);
+        movies.Select(x => x.PlexLibraryId).Distinct().Count().ShouldBe(2);
+        var firstId = movies[0].Id;
+        var secondId = movies[1].Id;
+        await db.PlexMovies.ExecuteUpdateAsync(
+            update => update.SetProperty(x => x.Title, x => x.Id == firstId ? "Bravo" : "The Alpha")
+                .SetProperty(x => x.SearchTitle, x => x.Id == firstId ? "bravo" : "alpha")
+                .SetProperty(x => x.SortIndex, 1),
+            CancellationToken
+        );
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.Is<ApplyComparisonStateCommand>(c => c.PlexLibraryId == null && c.Items.Count == 2), CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync<PagedMediaQueryResult>(CreateCommand(0, 1, sort, pageSize: 1));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.Value.TotalCount.ShouldBe(2);
+        result.Value.Items.Select(x => (x.Id, x.Title, x.SortIndex)).ShouldBe([(secondId, "The Alpha", 1)]);
+        result.Value.NavigationIndexes.Select(x => (x.Label, x.Index)).ShouldBe([("A", 0), ("B", 1)]);
         Mock.Mock<ICommandExecutor>().Verify();
     }
 
@@ -209,7 +249,7 @@ public class GetMovieMediaByTypeCommandComparisonSortingUnitTests
                 .PlexMovies.Where(x => x.Id == movieId)
                 .ExecuteUpdateAsync(
                     x =>
-                        x.SetProperty(y => y.Title, data.Title)
+                        x.SetProperty(y => y.Title, data.Title == "Alpha" ? "The Alpha" : data.Title)
                             .SetProperty(y => y.SearchTitle, data.Title.ToLowerInvariant())
                             .SetProperty(y => y.SortIndex, data.SortIndex)
                             .SetProperty(y => y.MediaSize, mediaSize),

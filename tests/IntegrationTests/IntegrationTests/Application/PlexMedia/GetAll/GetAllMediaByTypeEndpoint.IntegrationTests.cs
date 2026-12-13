@@ -113,12 +113,8 @@ public class GetAllMediaByTypeEndpointIntegrationTests : BaseIntegrationTests
         );
         value
             .MediaList.OrderBy(x => x.Id)
-            .Select(x => (x.Id, x.Title, x.SearchTitle, x.PlexLibraryId, x.PlexServerId, x.Type))
-            .ShouldBe(
-                expectedMovies.Select(x =>
-                    (x.Id, x.Title, x.SearchTitle, x.PlexLibraryId, x.PlexServerId, PlexMediaType.Movie)
-                )
-            );
+            .Select(x => (x.Id, x.Title, x.PlexLibraryId, x.PlexServerId, x.Type))
+            .ShouldBe(expectedMovies.Select(x => (x.Id, x.Title, x.PlexLibraryId, x.PlexServerId, PlexMediaType.Movie)));
         using var afterContext = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
         (
             await afterContext
@@ -245,10 +241,10 @@ public class GetAllMediaByTypeEndpointIntegrationTests : BaseIntegrationTests
         targetSearchMovies.Select(x => x.Title).ShouldBe(["The Léon: Professional"]);
         enabledControlSearchMovies.Select(x => x.Title).ShouldBe(["The Léon: Professional"]);
         var expectedTargetSearch = targetSearchMovies
-            .Select(x => (x.Id, x.Title, x.SearchTitle, x.PlexLibraryId, x.PlexServerId, Type: PlexMediaType.Movie))
+            .Select(x => (x.Id, x.Title, x.PlexLibraryId, x.PlexServerId, Type: PlexMediaType.Movie))
             .ToArray();
         var expectedEnabledControlSearch = enabledControlSearchMovies
-            .Select(x => (x.Id, x.Title, x.SearchTitle, x.PlexLibraryId, x.PlexServerId, Type: PlexMediaType.Movie))
+            .Select(x => (x.Id, x.Title, x.PlexLibraryId, x.PlexServerId, Type: PlexMediaType.Movie))
             .ToArray();
 
         var libraryState = libraries
@@ -366,7 +362,7 @@ public class GetAllMediaByTypeEndpointIntegrationTests : BaseIntegrationTests
         ).ShouldBe((1, 10, expectedTargetSearch.Length, targetSearchMovies.Sum(x => x.MediaSize)));
         targetBeforeValue
             .MediaList.OrderBy(x => x.Id)
-            .Select(x => (x.Id, x.Title, x.SearchTitle, x.PlexLibraryId, x.PlexServerId, x.Type))
+            .Select(x => (x.Id, x.Title, x.PlexLibraryId, x.PlexServerId, x.Type))
             .ShouldBe(expectedTargetSearch);
 
         var enabledControlBeforeDisable = await client.GETAsync<
@@ -398,7 +394,7 @@ public class GetAllMediaByTypeEndpointIntegrationTests : BaseIntegrationTests
         ).ShouldBe((1, 10, expectedEnabledControlSearch.Length, enabledControlSearchMovies.Sum(x => x.MediaSize)));
         enabledControlBeforeValue
             .MediaList.OrderBy(x => x.Id)
-            .Select(x => (x.Id, x.Title, x.SearchTitle, x.PlexLibraryId, x.PlexServerId, x.Type))
+            .Select(x => (x.Id, x.Title, x.PlexLibraryId, x.PlexServerId, x.Type))
             .ShouldBe(expectedEnabledControlSearch);
 
         var scheduler = container.BackgroundJobScheduler;
@@ -592,7 +588,7 @@ public class GetAllMediaByTypeEndpointIntegrationTests : BaseIntegrationTests
         ).ShouldBe((1, 10, expectedEnabledControlSearch.Length, enabledControlSearchMovies.Sum(x => x.MediaSize)));
         enabledControlOptimizedValue
             .MediaList.OrderBy(x => x.Id)
-            .Select(x => (x.Id, x.Title, x.SearchTitle, x.PlexLibraryId, x.PlexServerId, x.Type))
+            .Select(x => (x.Id, x.Title, x.PlexLibraryId, x.PlexServerId, x.Type))
             .ShouldBe(expectedEnabledControlSearch);
 
         var disabledCanonical = await client.GETAsync<
@@ -667,7 +663,7 @@ public class GetAllMediaByTypeEndpointIntegrationTests : BaseIntegrationTests
         ).ShouldBe((1, 10, expectedEnabledControlSearch.Length, enabledControlSearchMovies.Sum(x => x.MediaSize)));
         enabledControlCanonicalValue
             .MediaList.OrderBy(x => x.Id)
-            .Select(x => (x.Id, x.Title, x.SearchTitle, x.PlexLibraryId, x.PlexServerId, x.Type))
+            .Select(x => (x.Id, x.Title, x.PlexLibraryId, x.PlexServerId, x.Type))
             .ShouldBe(expectedEnabledControlSearch);
     }
 
