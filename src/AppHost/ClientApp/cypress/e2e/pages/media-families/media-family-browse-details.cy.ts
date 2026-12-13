@@ -13,7 +13,7 @@ function createRoots(type: PlexMediaType, config: MockConfig, libraryId: number,
 	const create = (id: number, mediaType: PlexMediaType, title: string, parentId?: number) => generatePlexMedia({
 		config,
 		partialData: {
-			id, type: mediaType, title, searchTitle: title.toLowerCase(), parentId,
+			id, type: mediaType, title, parentId,
 			plexLibraryId: libraryId, plexServerId: serverId, hasThumb: false, hasArt: false,
 			children: [], mediaData: [], qualities: [], sortIndex: id,
 			childCount: 0, grandChildCount: 0, mediaSize: 1024, duration: 6000,

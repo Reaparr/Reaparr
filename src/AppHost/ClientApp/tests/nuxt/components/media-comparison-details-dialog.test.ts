@@ -39,7 +39,7 @@ function artist(type = PlexMediaType.MusicArtist, comparisonId = 5): PlexMediaSl
 		id: 999, title: 'Selected artist', type, comparisonId,
 		plexServerId: 1, plexLibraryId: 2, plexApiRatingKey: 999, plexApiMetaDataKey: 999,
 		childCount: 0, grandChildCount: 0, duration: 0, sortIndex: 0, year: 0,
-		searchTitle: 'selected artist', hasThumb: false, mediaSize: 0, qualities: [],
+		hasThumb: false, mediaSize: 0, qualities: [],
 		addedAt: '2024-01-01T00:00:00Z',
 	};
 }

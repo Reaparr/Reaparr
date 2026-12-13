@@ -1598,7 +1598,6 @@ export interface PlexMediaDTO {
   /** @format double */
   rating: number;
   recordLabel?: null | string;
-  searchTitle: string;
   /** @format int32 */
   sortIndex: number;
   studio: string;
@@ -1687,8 +1686,6 @@ export interface PlexMediaSlimDTO {
   /** @format int64 */
   mediaSize: number;
   /** @format int32 */
-  parentId?: null | number;
-  /** @format int32 */
   plexApiMetaDataKey: number;
   /** @format int32 */
   plexApiRatingKey: number;
@@ -1697,7 +1694,6 @@ export interface PlexMediaSlimDTO {
   /** @format int32 */
   plexServerId: number;
   qualities: ListOfPlexMediaQualityDTO;
-  searchTitle: string;
   /** @format int32 */
   sortIndex: number;
   title: string;

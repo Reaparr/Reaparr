@@ -40,7 +40,7 @@ function createRoot(family: Family, config: MockConfig, libraryId: number, serve
 	const media = (id: number, type: PlexMediaType, title: string, parentId?: number) => generatePlexMedia({
 		config,
 		partialData: {
-			id, type, title, searchTitle: title.toLowerCase(), parentId, plexLibraryId: libraryId, plexServerId: serverId,
+			id, type, title, parentId, plexLibraryId: libraryId, plexServerId: serverId,
 			hasThumb: false, hasArt: false, children: [], mediaData: [], qualities: [], childCount: 0, grandChildCount: 0,
 			sortIndex: 1, mediaSize: 3072, duration: 6000, summary: 'Original files owned by this library.',
 		},

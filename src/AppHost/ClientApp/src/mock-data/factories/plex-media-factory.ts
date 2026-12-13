@@ -57,7 +57,6 @@ function generatePlexMediaSlim({
 		plexLibraryId: partialData?.plexLibraryId || 0,
 		sortIndex: 0,
 		title,
-		searchTitle: kebabCase(title).toLowerCase(),
 		year: randNumber({ min: 1900, max: 2023 }),
 		type: partialData?.type || PlexMediaType.Unknown,
 		plexServerId: partialData?.plexServerId || 0,
@@ -166,7 +165,7 @@ export function generatePlexMediaSlims({
 			config,
 			partialData,
 		}),
-	), (x) => x.searchTitle);
+	), (x) => kebabCase(x.title));
 
 	for (const media1 of media) {
 		media1.sortIndex = index++;
