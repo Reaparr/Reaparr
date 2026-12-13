@@ -18,5 +18,7 @@ public record PlexApiClientOptions
 
     public Action<HttpRequestRetryProgress>? RetryProgressAction { get; init; }
 
+    public Action<HttpRequestMessage>? OnTimeoutRetry { get; init; }
+
     public IReadOnlyList<KeyValuePair<string, string>>? AdditionalQuery { get; init; }
 }

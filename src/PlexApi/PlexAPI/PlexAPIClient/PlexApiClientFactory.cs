@@ -94,6 +94,7 @@ public class PlexApiClientFactory : IPlexApiClientFactory
         var allowedQuery = options?.AdditionalQuery?.Where(static pair => !IsProtectedQueryKey(pair.Key)).ToList();
         var retryCount = options?.RetryCount;
         var retryProgressAction = options?.RetryProgressAction;
+        var onTimeoutRetry = options?.OnTimeoutRetry;
 
         Action<HttpRequestMessage> configureRequest = request =>
         {
@@ -104,6 +105,8 @@ public class PlexApiClientFactory : IPlexApiClientFactory
 
             if (retryProgressAction is not null)
                 request.SetRetryProgressCallback(retryProgressAction);
+            if (onTimeoutRetry is not null)
+                request.SetTimeoutRetryCallback(onTimeoutRetry);
 
             if (allowedQuery is { Count: > 0 } && request.RequestUri is { } uri)
             {

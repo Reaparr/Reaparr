@@ -11,15 +11,10 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
 {
     private const int MAX_RETRY_ATTEMPTS = 3;
 
-    private static readonly ResiliencePropertyKey<Action<HttpRequestRetryProgress>?> _progressCallbackKey = new(
-        "RetryProgressCallback"
-    );
-    private static readonly ResiliencePropertyKey<string> _requestUriKey = new("RequestUri");
-    private static readonly ResiliencePropertyKey<string> _requestMethodKey = new("RequestMethod");
+    private static readonly ResiliencePropertyKey<HttpRequestMessage> _requestKey = new("Request");
     private static readonly ResiliencePropertyKey<int> _latestRetryAttemptKey = new("LatestRetryAttempt");
     private static readonly ResiliencePropertyKey<int> _retryCountKey = new("RetryCount");
     private static readonly ResiliencePropertyKey<ILogger?> _loggerKey = new("Logger");
-    private static readonly ResiliencePropertyKey<bool> _plexRequestKey = new("PlexRequest");
 
     private static readonly ConcurrentDictionary<
         (int RetryCount, TimeSpan? Timeout),
@@ -35,7 +30,6 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
         CancellationToken cancellationToken
     )
     {
-        var requestUri = request.RequestUri?.ToString() ?? "unknown";
         var progressCallback = request.GetRetryProgressCallback();
         var retryCount = Math.Max(request.GetRetryCount() ?? MAX_RETRY_ATTEMPTS, 0);
         var started = Stopwatch.GetTimestamp();
@@ -49,13 +43,10 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
                 )
                 : CreateRetryPipeline(retryCount, attemptTimeout, RetryTimeProvider);
         var context = ResilienceContextPool.Shared.Get(cancellationToken);
-        context.Properties.Set(_progressCallbackKey, progressCallback);
-        context.Properties.Set(_requestUriKey, requestUri);
-        context.Properties.Set(_requestMethodKey, request.Method.Method);
+        context.Properties.Set(_requestKey, request);
         context.Properties.Set(_latestRetryAttemptKey, 0);
         context.Properties.Set(_retryCountKey, retryCount);
         context.Properties.Set(_loggerKey, _log);
-        context.Properties.Set(_plexRequestKey, plexRequest);
 
         try
         {
@@ -69,7 +60,9 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
                 .ConfigureAwait(false);
 
             var retries = context.Properties.GetValue(_latestRetryAttemptKey, 0);
-            progressCallback?.Invoke(CreateCompletedProgress(response, requestUri, retries, retryCount));
+            progressCallback?.Invoke(
+                CreateCompletedProgress(response, request.RequestUri!.ToString(), retries, retryCount)
+            );
             if (retries > 0 && (response.IsSuccessStatusCode || IsTransient(response.StatusCode, plexRequest)))
                 LogOutcome(response.IsSuccessStatusCode, retries, (int)response.StatusCode, null);
             return response;
@@ -81,7 +74,7 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
         catch (Exception ex)
         {
             var retries = context.Properties.GetValue(_latestRetryAttemptKey, 0);
-            progressCallback?.Invoke(CreateCompletedProgress(ex, requestUri, retries, retryCount));
+            progressCallback?.Invoke(CreateCompletedProgress(ex, request.RequestUri!.ToString(), retries, retryCount));
             if (retries > 0 && IsConnectivityFailure(ex))
                 LogOutcome(false, retries, null, ex.GetType().Name);
             throw;
@@ -97,7 +90,7 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
             if (!_log.IsEnabled(level))
                 return;
 
-            _log.ForContext("RequestUri", requestUri)
+            _log.ForContext("RequestUri", request.RequestUri!.ToString())
                 .Here()
                 .Write(
                     level,
@@ -154,12 +147,9 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
                 {
                     ShouldHandle = static args =>
                     {
-                        var plexRequest = args.Context.Properties.GetValue(_plexRequestKey, false);
-                        if (
-                            plexRequest
-                            && args.Context.Properties.GetValue(_requestMethodKey, string.Empty)
-                                is not ("GET" or "HEAD")
-                        )
+                        var request = args.Context.Properties.GetValue(_requestKey, null!);
+                        var plexRequest = request.GetBufferJsonResponse();
+                        if (plexRequest && request.Method.Method is not ("GET" or "HEAD"))
                             return ValueTask.FromResult(false);
 
                         if (args.Outcome.Result is { } response)
@@ -177,20 +167,31 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
                     OnRetry = static args =>
                     {
                         args.Context.Properties.Set(_latestRetryAttemptKey, args.AttemptNumber + 1);
+                        var request = args.Context.Properties.GetValue(_requestKey, null!);
+                        if (
+                            args.Outcome.Exception
+                                is TimeoutRejectedException
+                                    or TimeoutException
+                                    or TaskCanceledException
+                            || args.Outcome.Result?.StatusCode
+                                is HttpStatusCode.RequestTimeout
+                                    or HttpStatusCode.GatewayTimeout
+                        )
+                            request.GetTimeoutRetryCallback()?.Invoke(request);
                         args.Outcome.Result?.Dispose();
 
-                        var requestUri = args.Context.Properties.GetValue(_requestUriKey, "unknown");
                         var configuredRetryCount = args.Context.Properties.GetValue(_retryCountKey, MAX_RETRY_ATTEMPTS);
-                        var progressCallback = args.Context.Properties.GetValue(_progressCallbackKey, null);
-                        progressCallback?.Invoke(
-                            CreateRetryProgress(
-                                args.Outcome,
-                                requestUri,
-                                args.AttemptNumber + 1,
-                                configuredRetryCount,
-                                args.RetryDelay
-                            )
-                        );
+                        request
+                            .GetRetryProgressCallback()
+                            ?.Invoke(
+                                CreateRetryProgress(
+                                    args.Outcome,
+                                    request.RequestUri!.ToString(),
+                                    args.AttemptNumber + 1,
+                                    configuredRetryCount,
+                                    args.RetryDelay
+                                )
+                            );
 
                         var logger = args.Context.Properties.GetValue(_loggerKey, null);
                         if (logger?.IsLogLevelVerbose() == true)
