@@ -33,6 +33,7 @@
 			:text="$t('help.server-dialog.server-config.allow-stream-downloader.text')">
 			<QToggle
 				size="lg"
+				data-cy="server-stream-downloader-toggle"
 				:model-value="allowStreamDownloader"
 				@update:model-value="onAllowStreamDownloaderChanged" />
 		</HelpRow>

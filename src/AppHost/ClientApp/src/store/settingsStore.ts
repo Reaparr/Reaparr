@@ -4,7 +4,7 @@ import { defer, of, Subject, type Observable, type Subscription } from 'rxjs';
 import { debounceTime, finalize, switchMap, tap, map, catchError } from 'rxjs/operators';
 import { reactive, computed, ref, toRefs } from 'vue';
 import { get, set } from '@vueuse/core';
-import { JobTypes, PlexMediaType, type SettingsModelDTO, ViewMode } from '@dto';
+import { JobTypes, PlexMediaType, type PlexServerSettingItemModule, type SettingsModelDTO, ViewMode } from '@dto';
 import { useBackgroundJobsStore } from '@store';
 import { StoreNames, type ISetupResult } from '@interfaces';
 import { settingsApi } from '@api';
@@ -138,12 +138,10 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 			});
 		},
 		updateDownloadLimit(machineIdentifier: string, downloadLimit: number) {
-			const index = state.serverSettings.data.findIndex((server) => server.machineIdentifier === machineIdentifier);
-			if (index > -1) state.serverSettings.data.splice(index, 1, { ...state.serverSettings.data[index]!, downloadSpeedLimit: downloadLimit });
+			updateServerSettings(machineIdentifier, { downloadSpeedLimit: downloadLimit });
 		},
 		updateAllowStreamDownloader(machineIdentifier: string, allowStreamDownloader: boolean) {
-			const index = state.serverSettings.data.findIndex((server) => server.machineIdentifier === machineIdentifier);
-			if (index > -1) state.serverSettings.data.splice(index, 1, { ...state.serverSettings.data[index]!, allowStreamDownloader });
+			updateServerSettings(machineIdentifier, { allowStreamDownloader });
 		},
 		updateDisplayMode(type: PlexMediaType, viewMode: ViewMode) {
 			switch (type) {
@@ -241,6 +239,16 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 		for (const server of target.serverSettings.data) {
 			const id = server.machineIdentifier;
 			if (before[id] && after[id]) mergeFields(server, before[id], after[id]);
+		}
+	}
+
+	function updateServerSettings(machineIdentifier: string, changes: Partial<Pick<PlexServerSettingItemModule, 'downloadSpeedLimit' | 'allowStreamDownloader'>>) {
+		const servers = state.serverSettings.data;
+		const index = servers.findIndex((server) => server.machineIdentifier === machineIdentifier);
+		if (index === -1) {
+			servers.push({ machineIdentifier, plexServerName: '', downloadSpeedLimit: 0, allowStreamDownloader: false, ...changes });
+		} else {
+			servers.splice(index, 1, { ...servers[index]!, ...changes });
 		}
 	}
 
