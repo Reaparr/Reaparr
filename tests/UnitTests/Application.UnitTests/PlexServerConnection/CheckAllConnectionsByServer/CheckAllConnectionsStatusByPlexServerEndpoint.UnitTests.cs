@@ -100,11 +100,22 @@ public class CheckAllConnectionsStatusByPlexServerEndpointUnitTests
                         PlexServerId = serverId,
                         PlexServerConnectionId = 42,
                     },
+                    new()
+                    {
+                        Id = 503,
+                        IsSuccessful = false,
+                        StatusCode = 408,
+                        StatusMessage = "Timeout",
+                        LastChecked = new DateTime(2025, 1, 1, 0, 0, 1, DateTimeKind.Utc),
+                        PlexServerId = serverId,
+                        PlexServerConnectionId = 43,
+                    },
                 }
             )
             .WithError(new PlexServerOfflineError("all connections failed"));
 
-        Mock.SetupCommand(It.IsAny<CheckAllConnectionsStatusByPlexServerCommand>)
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(new CheckAllConnectionsStatusByPlexServerCommand(serverId), CancellationToken))
             .ReturnsAsync(result)
             .Verifiable(Times.Once());
         Mock.Mock<ITelemetry>()
@@ -112,11 +123,12 @@ public class CheckAllConnectionsStatusByPlexServerEndpointUnitTests
                 x.ConnectionCheckFinished(
                     serverId,
                     It.Is<Result<List<PlexServerStatus>>>(value =>
-                        value.IsFailed
+                        value == result
+                        && value.IsFailed
                         && value.Errors.Count == 1
+                        && value.Errors[0] is PlexServerOfflineError
                         && value.ValueOrDefault != null
-                        && value.ValueOrDefault.Count == 1
-                        && !value.ValueOrDefault[0].IsSuccessful
+                        && value.ValueOrDefault.Count == 2
                     )
                 )
             )
@@ -126,6 +138,57 @@ public class CheckAllConnectionsStatusByPlexServerEndpointUnitTests
         var endpointResult = await TestEndpointHandleAsync(new CheckAllConnectionsStatusByPlexServerRequest(serverId));
 
         // Assert
+        endpointResult.IsValid.ShouldBeTrue();
+        endpointResult.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        endpointResult.Endpoint.HttpContext.Response.Body.Position = 0;
+        var response = (
+            await JsonSerializer.DeserializeAsync<ResultDTO<List<PlexServerStatusDTO>>>(
+                endpointResult.Endpoint.HttpContext.Response.Body,
+                DefaultJsonSerializerOptions.ConfigStandard,
+                CancellationToken
+            )
+        ).ShouldNotBeNull();
+        response.IsSuccess.ShouldBeTrue();
+        response.Errors.Count.ShouldBe(0);
+        var statuses = response.Value.ShouldNotBeNull();
+        statuses
+            .Select(x =>
+                (
+                    x.Id,
+                    x.PlexServerId,
+                    x.PlexServerConnectionId,
+                    x.IsSuccessful,
+                    x.StatusCode,
+                    x.StatusMessage,
+                    x.LastChecked
+                )
+            )
+            .ShouldBe([
+                (502, serverId, 42, false, 503, "Unavailable", new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc)),
+                (503, serverId, 43, false, 408, "Timeout", new DateTime(2025, 1, 1, 0, 0, 1, DateTimeKind.Utc)),
+            ]);
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ITelemetry>().Verify();
+        Mock.Mock<ITelemetry>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ShouldReturnFailure_WhenConnectionProbeFails()
+    {
+        // Arrange
+        const int serverId = 9;
+        var result = Result.Fail<List<PlexServerStatus>>("Probe failed");
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(new CheckAllConnectionsStatusByPlexServerCommand(serverId), CancellationToken))
+            .ReturnsAsync(result)
+            .Verifiable(Times.Once());
+        Mock.Mock<ITelemetry>().Setup(x => x.ConnectionCheckFinished(serverId, result)).Verifiable(Times.Once());
+
+        // Act
+        var endpointResult = await TestEndpointHandleAsync(new CheckAllConnectionsStatusByPlexServerRequest(serverId));
+
+        // Assert
+        endpointResult.IsValid.ShouldBeTrue();
         endpointResult.StatusCode.ShouldBe(StatusCodes.Status500InternalServerError);
         endpointResult.Endpoint.HttpContext.Response.Body.Position = 0;
         var response = (
@@ -136,18 +199,7 @@ public class CheckAllConnectionsStatusByPlexServerEndpointUnitTests
             )
         ).ShouldNotBeNull();
         response.IsSuccess.ShouldBeFalse();
-        response.Errors.ShouldHaveSingleItem().Message.ShouldBe("all connections failed");
-        Mock.Mock<ICommandExecutor>()
-            .Verify(
-                x =>
-                    x.Send(
-                        It.Is<CheckAllConnectionsStatusByPlexServerCommand>(command =>
-                            command.PlexServerId == serverId
-                        ),
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.Once()
-            );
+        response.Errors.ShouldHaveSingleItem().Message.ShouldBe(result.Errors.Single().Message);
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<ITelemetry>().Verify();
         Mock.Mock<ITelemetry>().VerifyNoOtherCalls();

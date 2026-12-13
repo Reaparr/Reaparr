@@ -93,6 +93,9 @@ public class RefreshPlexMusicLibraryCommandHandler
             return treeResult.LogIfFailed();
         }
 
+        var artistCount = plexLibrary.Music.Count;
+        var albumCount = albums.Count;
+        var trackCount = tracks.Count;
         var syncResult = await Result.Try(() =>
             _commandExecutor.Send(
                 new SyncPlexMusicCommand(command.LibraryMetadata, command.ForceMediaRefresh),
@@ -120,8 +123,8 @@ public class RefreshPlexMusicLibraryCommandHandler
             new LibraryProgressItem
             {
                 MediaType = PlexMediaType.MusicArtist,
-                Received = plexLibrary.Music.Count,
-                Total = plexLibrary.Music.Count,
+                Received = artistCount,
+                Total = artistCount,
                 TimeRemaining = TimeSpan.Zero,
             }
         );
@@ -130,8 +133,8 @@ public class RefreshPlexMusicLibraryCommandHandler
             new LibraryProgressItem
             {
                 MediaType = PlexMediaType.MusicAlbum,
-                Received = plexLibrary.Albums.Count,
-                Total = plexLibrary.Albums.Count,
+                Received = albumCount,
+                Total = albumCount,
                 TimeRemaining = TimeSpan.Zero,
             }
         );
@@ -140,8 +143,8 @@ public class RefreshPlexMusicLibraryCommandHandler
             new LibraryProgressItem
             {
                 MediaType = PlexMediaType.MusicTrack,
-                Received = plexLibrary.Tracks.Count,
-                Total = plexLibrary.Tracks.Count,
+                Received = trackCount,
+                Total = trackCount,
                 TimeRemaining = TimeSpan.Zero,
             }
         );
@@ -163,7 +166,7 @@ public class RefreshPlexMusicLibraryCommandHandler
                 PlexMediaType.MusicArtist,
                 plexLibraryId,
                 Stopwatch.GetElapsedTime(started).TotalMilliseconds,
-                plexLibrary.Music.Count + plexLibrary.Albums.Count + plexLibrary.Tracks.Count,
+                artistCount + albumCount + trackCount,
                 report.CreatedArtists + report.CreatedAlbums + report.CreatedTracks,
                 report.UpdatedArtists + report.UpdatedAlbums + report.UpdatedTracks,
                 report.DeletedArtists + report.DeletedAlbums + report.DeletedTracks,

@@ -33,10 +33,6 @@ public class LogMaskingUnitTests : BaseUnitTest<LogMaskingUnitTests>
                     "http://182.18.45.10:32400/library/sections?X-Plex-Token=PzvkRw39mjZyz4SH8Qcj"
                 );
                 log.Debug("Test domain name url: {Url}", "https://reykjavik.thetarsus.com/identity");
-                log.Debug("Test PlexLibraryTitle property: {PlexLibraryName}", "FORBIDDEN");
-                log.Debug("Test PlexAccountDisplayName property: {PlexAccountDisplayName}", "FORBIDDEN");
-                log.Debug("Test PlexLibraryName property: {PlexLibraryName}", "FORBIDDEN");
-                log.Debug("Test PlexServerName property: {PlexServerName}", "FORBIDDEN");
                 log.Debug("Test UserName property: {UserName}", "FORBIDDEN");
                 log.Debug("Test PublicAddress property: {PublicAddress}", "FORBIDDEN");
                 log.Debug("Test PlexServerConnectionUrl property: {PlexServerConnectionUrl}", "FORBIDDEN");
@@ -64,6 +60,26 @@ public class LogMaskingUnitTests : BaseUnitTest<LogMaskingUnitTests>
                     var msg = logEvent.RenderMessage();
                     msg.ShouldContain("***MASKED***");
                 }
+            }
+
+            using (var context = TestCorrelator.CreateContext())
+            {
+                log.Debug(
+                    "{PlexLibraryTitle} {PlexAccountDisplayName} {PlexLibraryName} {PlexServerName}",
+                    "Library title",
+                    "Account display name",
+                    "Library name",
+                    "Server name"
+                );
+
+                var message = TestCorrelator
+                    .GetLogEventsFromContextId(context.Id)
+                    .ShouldHaveSingleItem()
+                    .RenderMessage();
+                message.ShouldContain("Library title");
+                message.ShouldContain("Account display name");
+                message.ShouldContain("Library name");
+                message.ShouldContain("Server name");
             }
         }
         finally
