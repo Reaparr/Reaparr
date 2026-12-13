@@ -3,23 +3,23 @@
 		<template #header>
 			{{ $t('pages.settings.advanced.database.header') }}
 		</template>
-			<!--	Reset Database	-->
-			<HelpRow
-				:label="$t('help.settings.advanced.reset-db.label')"
-				:title="$t('help.settings.advanced.reset-db.title')"
-				:text="$t('help.settings.advanced.reset-db.text')">
-				<WarningButton
-					class="settings-action-button"
-					cy="reset-database-button"
-					:label="$t('general.commands.reset-db')"
-					block
-					@click="dialogStore.openDialog(DialogType.ResetDatabaseConfirmationDialog)" />
-				<ConfirmationDialog
-					:title="$t('confirmation.reset-db.title')"
-					:text="$t('confirmation.reset-db.text')"
-					:name="DialogType.ResetDatabaseConfirmationDialog"
-					@confirm="resetDatabaseCommand" />
-			</HelpRow>
+		<!--	Reset Database	-->
+		<HelpRow
+			:label="$t('help.settings.advanced.reset-db.label')"
+			:title="$t('help.settings.advanced.reset-db.title')"
+			:text="$t('help.settings.advanced.reset-db.text')">
+			<WarningButton
+				class="settings-action-button"
+				cy="reset-database-button"
+				:label="$t('general.commands.reset-db')"
+				block
+				@click="dialogStore.openDialog(DialogType.ResetDatabaseConfirmationDialog)" />
+			<ConfirmationDialog
+				:title="$t('confirmation.reset-db.title')"
+				:text="$t('confirmation.reset-db.text')"
+				:name="DialogType.ResetDatabaseConfirmationDialog"
+				@confirm="resetDatabaseCommand" />
+		</HelpRow>
 	</QSection>
 </template>
 

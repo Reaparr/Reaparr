@@ -4,16 +4,16 @@
 		<template #header>
 			{{ t('pages.settings.advanced.debug.header') }}
 		</template>
-			<!--	Toggle Debug Mode	-->
-			<HelpRow
-				:label="$t('help.settings.advanced.debug-section.debug-mode.label')"
-				:title="$t('help.settings.advanced.debug-section.debug-mode.title')"
-				:text="$t('help.settings.advanced.debug-section.debug-mode.text')">
-				<q-toggle
-					v-model:model-value="settingsStore.debugSettings.debugModeEnabled"
-					size="lg"
-					@update:model-value="onDebugSettingChanged" />
-			</HelpRow>
+		<!--	Toggle Debug Mode	-->
+		<HelpRow
+			:label="$t('help.settings.advanced.debug-section.debug-mode.label')"
+			:title="$t('help.settings.advanced.debug-section.debug-mode.title')"
+			:text="$t('help.settings.advanced.debug-section.debug-mode.text')">
+			<q-toggle
+				v-model:model-value="settingsStore.debugSettings.debugModeEnabled"
+				size="lg"
+				@update:model-value="onDebugSettingChanged" />
+		</HelpRow>
 	</QSection>
 </template>
 
