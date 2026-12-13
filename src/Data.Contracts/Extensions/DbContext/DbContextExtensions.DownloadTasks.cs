@@ -349,7 +349,7 @@ public static partial class DbContextExtensions
         Task<T?> LoadAsync<T>(IQueryable<T> tasks)
             where T : DownloadTaskBase =>
             (
-                includeDisabledLibraries || type == DownloadTaskType.PhotoImage
+                includeDisabledLibraries || type == DownloadTaskType.PhotoAsset
                     ? tasks.IgnoreQueryFilters(["IsEnabled"])
                     : tasks
             ).FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
@@ -647,7 +647,7 @@ public static partial class DbContextExtensions
             if (ids.Count == 0)
                 return;
 
-            if (includeDisabledLibraries || dataType == DownloadTaskType.PhotoImage)
+            if (includeDisabledLibraries || dataType == DownloadTaskType.PhotoAsset)
                 set = set.IgnoreQueryFilters(["IsEnabled"]);
 
             files.AddRange(

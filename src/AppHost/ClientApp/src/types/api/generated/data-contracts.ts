@@ -649,7 +649,7 @@ export enum DownloadTaskType {
   MusicTrack = "MusicTrack",
   MusicTrackData = "MusicTrackData",
   PhotoFolder = "PhotoFolder",
-  PhotoImage = "PhotoImage",
+  PhotoAsset = "PhotoAsset",
   OtherVideo = "OtherVideo",
   OtherVideoData = "OtherVideoData",
 }

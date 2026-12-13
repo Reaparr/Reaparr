@@ -11,7 +11,7 @@ const mediaTypes = [
 	[PlexMediaType.MusicAlbum, DownloadTaskType.MusicAlbum, FolderType.MusicFolder],
 	[PlexMediaType.MusicTrack, DownloadTaskType.MusicTrack, FolderType.MusicFolder],
 	[PlexMediaType.PhotoAlbum, DownloadTaskType.PhotoFolder, FolderType.PhotosFolder],
-	[PlexMediaType.PhotoImage, DownloadTaskType.PhotoImage, FolderType.PhotosFolder],
+	[PlexMediaType.PhotoImage, DownloadTaskType.PhotoAsset, FolderType.PhotosFolder],
 	[PlexMediaType.OtherVideos, DownloadTaskType.OtherVideo, FolderType.OtherVideosFolder],
 ] as const;
 
