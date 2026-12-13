@@ -206,32 +206,23 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			Log.debug('Clearing media overview data for disabled library', { libraryId });
 			actions.cancelPendingRequests();
 			invalidateLibraryInitialization();
-			pendingPages.clear();
 			state.libraryId = libraryId;
-			state.totalCount = 0;
-			state.itemsLength = 0;
-			state.queryHash = '';
+			clearOverviewResults();
 			state.selection = cloneDeep(defaultState.selection);
 			selectedSources.clear();
 			state.downloadButtonVisible = false;
 			state.lastMediaItemViewed = null;
-			state.pendingMediaHighlightId = null;
-			state.navLoading = false;
+			actions.clearPendingMediaHighlight();
 			state.isDetailView = false;
-			state.allMovieCount = 0;
-			state.allTvShowCount = 0;
-			state.allSeasonCount = 0;
-			state.allEpisodeCount = 0;
-			state.allFileSize = 0;
-			state.metadataList = cloneDeep(defaultState.metadataList);
-			state.availableCountryIds = [];
-			state.availableGenreIds = [];
-			state.availableQualityIds = [];
-			state.availableAudioLanguages = [];
-			state.availableSubtitleLanguages = [];
-			state.availableLyricsLanguages = [];
-			state.languageEquivalents = {};
-			state.mediaPagesVersion++;
+		},
+		refreshAfterLibrariesDisabled(libraryIds: number[]) {
+			const keys = state.selection.keys.filter((id) => !libraryIds.includes(selectedSources.get(id)?.plexLibraryId ?? 0));
+			if (keys.length !== state.selection.keys.length) {
+				rememberSelection({ ...state.selection, keys, allSelected: false });
+			}
+			clearOverviewResults();
+			state.loading = true;
+			return actions.refreshMediaDataWithMetadata();
 		},
 		refreshLoadedPages(): Observable<PlexMediaStatisticsDTO | null> {
 			const generation = requestGeneration;
@@ -788,6 +779,28 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 					}),
 				);
 		return forkJoin([media.pipe(defaultIfEmpty(null)), metadata, filters, state.metadata.roleId ? actions.loadRoles() : of(null)]);
+	}
+
+	function clearOverviewResults(): void {
+		mediaPages.clear();
+		state.mediaPagesVersion++;
+		state.totalCount = 0;
+		state.itemsLength = 0;
+		state.queryHash = '';
+		state.scrollDict = cloneDeep(defaultState.scrollDict);
+		state.allMovieCount = 0;
+		state.allTvShowCount = 0;
+		state.allSeasonCount = 0;
+		state.allEpisodeCount = 0;
+		state.allFileSize = 0;
+		state.metadataList = cloneDeep(defaultState.metadataList);
+		state.availableCountryIds = [];
+		state.availableGenreIds = [];
+		state.availableQualityIds = [];
+		state.availableAudioLanguages = [];
+		state.availableSubtitleLanguages = [];
+		state.availableLyricsLanguages = [];
+		state.languageEquivalents = {};
 	}
 
 	function isRequestGenerationActive(generation: number): boolean {
