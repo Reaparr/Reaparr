@@ -62,6 +62,21 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
         );
         nextDownloadTask ??= downloadableChildTasks.First();
         var nextDownloadTaskKey = nextDownloadTask.ToKey();
+        List<(DownloadTaskKey Key, long Revision)>? pausedParts = null;
+        if (
+            key.Type is DownloadTaskType.Movie or DownloadTaskType.Episode
+            && nextDownloadTask.DownloadStatus is DownloadStatus.Paused or DownloadStatus.AutoPaused
+        )
+        {
+            foreach (var part in downloadableChildTasks)
+            {
+                if (part.Id == nextDownloadTask.Id || part.DownloadStatus != DownloadStatus.Paused)
+                    continue;
+
+                pausedParts ??= [];
+                pausedParts.Add((part.ToKey(), _downloadTaskUpdateDispatcher.GetLifecycleRevision(part.Id)));
+            }
+        }
 
         if (await _dbContext.IsDownloadsPausedByUser(nextDownloadTaskKey.PlexServerId))
         {
@@ -188,6 +203,17 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
                             queuedWaitingTasks
                         );
                         return Result.Merge(handoffResult, cleanupResult).LogIfFailed();
+                    }
+                }
+
+                // A concurrent queue check must not start another part before the handoff succeeds.
+                if (pausedParts is not null)
+                {
+                    foreach (var (partKey, revision) in pausedParts)
+                    {
+                        var queueResult = await _downloadTaskUpdateDispatcher.QueuePausedPartAsync(partKey, revision);
+                        if (queueResult.IsCancelledOrFailed)
+                            return queueResult.LogIfFailed();
                     }
                 }
 
