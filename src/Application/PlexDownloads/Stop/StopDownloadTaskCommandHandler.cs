@@ -39,16 +39,20 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
 
     public async Task<Result> ExecuteAsync(StopDownloadTaskCommand command, CancellationToken cancellationToken)
     {
-        var selection = command.ResolvedKey is { } key
-            ? await _dbContext.GetDownloadTaskAsync(key, cancellationToken)
-            : await _dbContext.GetDownloadTaskAsync(command.DownloadTaskGuid, cancellationToken: cancellationToken);
+        // Completed downloads can outlive an enabled library and still need to be stopped before deletion.
+        var selection = await _dbContext.GetDownloadTaskAsync(
+            command.DownloadTaskGuid,
+            command.ResolvedKey?.Type ?? DownloadTaskType.None,
+            includeDisabledLibraries: true,
+            cancellationToken
+        );
         if (selection is null)
             return ResultExtensions.EntityNotFound(nameof(DownloadTaskGeneric), command.DownloadTaskGuid).LogError();
 
         var downloadTasks = selection.GetDownloadableChildTaskKeys();
-        var filesById = (await _dbContext.GetDownloadTaskFilesAsync(downloadTasks, cancellationToken)).ToDictionary(x =>
-            x.Id
-        );
+        var filesById = (
+            await _dbContext.GetDownloadTaskFilesAsync(downloadTasks, includeDisabledLibraries: true, cancellationToken)
+        ).ToDictionary(x => x.Id);
         var continueMoveQueue = false;
         async Task<Result> FinishAsync(Result result)
         {

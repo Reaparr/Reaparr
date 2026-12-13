@@ -131,7 +131,8 @@ public static partial class DbContextExtensions
         IReadOnlyCollection<DownloadStatus>? statuses = null
     )
     {
-        IQueryable<DownloadTaskKey>? query = null;
+        IQueryable<RankedDownloadTaskKey>? query = null;
+        var nextRank = 0;
 
         // Clear-completed returns movies before TV, unlike lookups by ID.
         if (byType is not null)
@@ -153,7 +154,7 @@ public static partial class DbContextExtensions
         Add(dbContext.DownloadTaskMusicTrackFiles, DownloadTaskType.MusicTrackData);
         Add(dbContext.DownloadTaskOtherVideos, DownloadTaskType.OtherVideo);
         Add(dbContext.DownloadTaskOtherVideoFiles, DownloadTaskType.OtherVideoData);
-        return query;
+        return query?.OrderBy(x => x.TableRank).Select(x => x.Key);
 
         void AddMovies()
         {
@@ -177,16 +178,27 @@ public static partial class DbContextExtensions
                         : tasks.Where(x => EF.Parameter(ids).Contains(x.Id) && statuses!.Contains(x.DownloadStatus));
             }
 
-            // The entity's computed DownloadTaskType cannot be translated inside a SQL UNION ALL.
-            var keys = tasks.Select(x => new DownloadTaskKey
+            // UNION ALL does not guarantee that results follow the order of the table queries.
+            var rank = nextRank++;
+            var keys = tasks.Select(x => new RankedDownloadTaskKey
             {
-                Id = x.Id,
-                PlexServerId = x.PlexServerId,
-                PlexLibraryId = x.PlexLibraryId,
-                Type = type,
+                TableRank = rank,
+                Key = new DownloadTaskKey
+                {
+                    Id = x.Id,
+                    PlexServerId = x.PlexServerId,
+                    PlexLibraryId = x.PlexLibraryId,
+                    Type = type,
+                },
             });
             query = query is null ? keys : query.Concat(keys);
         }
+    }
+
+    private sealed record RankedDownloadTaskKey
+    {
+        public required int TableRank { get; init; }
+        public required DownloadTaskKey Key { get; init; }
     }
 
     public static async Task<HashSet<string>> GetActiveDownloadDirectoriesAsync(
@@ -319,13 +331,32 @@ public static partial class DbContextExtensions
     /// <param name="type"> The type of the root <see cref="DownloadTaskGeneric"/> to retrieve. </param>
     /// <param name="cancellationToken"> The token to monitor for cancellation requests. </param>
     /// <returns> The <see cref="DownloadTaskGeneric"/> if found, otherwise null. </returns>
-    public static async Task<DownloadTaskGeneric?> GetDownloadTaskAsync(
+    public static Task<DownloadTaskGeneric?> GetDownloadTaskAsync(
         this IReaparrDbContext dbContext,
         Guid id,
         DownloadTaskType type = DownloadTaskType.None,
         CancellationToken cancellationToken = default
+    ) => dbContext.GetDownloadTaskAsync(id, type, includeDisabledLibraries: false, cancellationToken);
+
+    public static async Task<DownloadTaskGeneric?> GetDownloadTaskAsync(
+        this IReaparrDbContext dbContext,
+        Guid id,
+        DownloadTaskType type,
+        bool includeDisabledLibraries,
+        CancellationToken cancellationToken
     )
     {
+        Task<T?> LoadAsync<T>(IQueryable<T> tasks)
+            where T : DownloadTaskBase =>
+            (
+                includeDisabledLibraries || type == DownloadTaskType.PhotoImage
+                    ? tasks.IgnoreQueryFilters(["IsEnabled"])
+                    : tasks
+            ).FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+
+        Task<T?> LoadFileAsync<T>(IQueryable<T> files)
+            where T : DownloadTaskFileBase => LoadAsync(files.Include(x => x.PlexServer).Include(x => x.PlexLibrary));
+
         try
         {
             if (id == Guid.Empty)
@@ -336,115 +367,60 @@ public static partial class DbContextExtensions
 
             switch (type)
             {
-                // DownloadTaskType.Movie
                 case DownloadTaskType.Movie:
-                    return (
-                        await dbContext
-                            .DownloadTaskMovie.IncludeAll()
-                            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken)
-                    )?.ToGeneric() ?? null;
-
-                // DownloadTaskType.MovieData
+                    return (await LoadAsync(dbContext.DownloadTaskMovie.IncludeAll()))?.ToGeneric();
                 case DownloadTaskType.MovieData:
-                    return (
-                        await dbContext
-                            .DownloadTaskMovieFile.Include(x => x.PlexServer)
-                            .Include(x => x.PlexLibrary)
-                            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken)
-                    )?.ToGeneric() ?? null;
-
-                // DownloadTaskType.TvShow
+                    return (await LoadFileAsync(dbContext.DownloadTaskMovieFile))?.ToGeneric();
                 case DownloadTaskType.TvShow:
                     return (
-                        await dbContext
-                            .DownloadTaskTvShow.Include(x => x.PlexServer)
-                            .Include(x => x.PlexLibrary)
-                            .Include(x => x.Children)
-                                .ThenInclude(x => x.Children)
+                        await LoadAsync(
+                            dbContext
+                                .DownloadTaskTvShow.Include(x => x.PlexServer)
+                                .Include(x => x.PlexLibrary)
+                                .Include(x => x.Children)
                                     .ThenInclude(x => x.Children)
-                            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken)
-                    )?.ToGeneric() ?? null;
-
-                // DownloadTaskType.TvShowSeason
+                                        .ThenInclude(x => x.Children)
+                        )
+                    )?.ToGeneric();
                 case DownloadTaskType.Season:
                     return (
-                        await dbContext
-                            .DownloadTaskTvShowSeason.Include(x => x.PlexServer)
-                            .Include(x => x.PlexLibrary)
-                            .Include(x => x.Children)
-                                .ThenInclude(x => x.Children)
-                            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken)
-                    )?.ToGeneric() ?? null;
-
-                // DownloadTaskType.Episode
+                        await LoadAsync(
+                            dbContext
+                                .DownloadTaskTvShowSeason.Include(x => x.PlexServer)
+                                .Include(x => x.PlexLibrary)
+                                .Include(x => x.Children)
+                                    .ThenInclude(x => x.Children)
+                        )
+                    )?.ToGeneric();
                 case DownloadTaskType.Episode:
                     return (
-                        await dbContext
-                            .DownloadTaskTvShowEpisode.Include(x => x.PlexServer)
-                            .Include(x => x.PlexLibrary)
-                            .Include(x => x.Children)
-                            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken)
-                    )?.ToGeneric() ?? null;
-
-                // DownloadTaskType.EpisodeData
+                        await LoadAsync(
+                            dbContext
+                                .DownloadTaskTvShowEpisode.Include(x => x.PlexServer)
+                                .Include(x => x.PlexLibrary)
+                                .Include(x => x.Children)
+                        )
+                    )?.ToGeneric();
                 case DownloadTaskType.EpisodeData:
-                    return (
-                        await dbContext
-                            .DownloadTaskTvShowEpisodeFile.Include(x => x.PlexServer)
-                            .Include(x => x.PlexLibrary)
-                            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken)
-                    )?.ToGeneric() ?? null;
+                    return (await LoadFileAsync(dbContext.DownloadTaskTvShowEpisodeFile))?.ToGeneric();
 
                 case DownloadTaskType.PhotoFolder:
                     return await GetPhotoFolderTaskAsync(dbContext, id, cancellationToken);
 
                 case DownloadTaskType.PhotoImage:
-                    return (
-                        await dbContext
-                            .DownloadTaskPhotoImageFiles.IgnoreQueryFilters(["IsEnabled"])
-                            .Include(x => x.PlexServer)
-                            .Include(x => x.PlexLibrary)
-                            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken)
-                    )?.ToGeneric();
-
+                    return (await LoadFileAsync(dbContext.DownloadTaskPhotoImageFiles))?.ToGeneric();
                 case DownloadTaskType.MusicArtist:
-                    return (
-                        await dbContext
-                            .DownloadTaskMusicArtists.IncludeAll()
-                            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken)
-                    )?.ToGeneric();
+                    return (await LoadAsync(dbContext.DownloadTaskMusicArtists.IncludeAll()))?.ToGeneric();
                 case DownloadTaskType.MusicAlbum:
-                    return (
-                        await dbContext
-                            .DownloadTaskMusicAlbums.IncludeAll()
-                            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken)
-                    )?.ToGeneric();
+                    return (await LoadAsync(dbContext.DownloadTaskMusicAlbums.IncludeAll()))?.ToGeneric();
                 case DownloadTaskType.MusicTrack:
-                    return (
-                        await dbContext
-                            .DownloadTaskMusicTracks.IncludeAll()
-                            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken)
-                    )?.ToGeneric();
+                    return (await LoadAsync(dbContext.DownloadTaskMusicTracks.IncludeAll()))?.ToGeneric();
                 case DownloadTaskType.MusicTrackData:
-                    return (
-                        await dbContext
-                            .DownloadTaskMusicTrackFiles.Include(x => x.PlexServer)
-                            .Include(x => x.PlexLibrary)
-                            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken)
-                    )?.ToGeneric();
+                    return (await LoadFileAsync(dbContext.DownloadTaskMusicTrackFiles))?.ToGeneric();
                 case DownloadTaskType.OtherVideo:
-                    return (
-                        await dbContext
-                            .DownloadTaskOtherVideos.IncludeAll()
-                            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken)
-                    )?.ToGeneric();
+                    return (await LoadAsync(dbContext.DownloadTaskOtherVideos.IncludeAll()))?.ToGeneric();
                 case DownloadTaskType.OtherVideoData:
-                    return (
-                        await dbContext
-                            .DownloadTaskOtherVideoFiles.Include(x => x.PlexServer)
-                            .Include(x => x.PlexLibrary)
-                            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken)
-                    )?.ToGeneric();
+                    return (await LoadFileAsync(dbContext.DownloadTaskOtherVideoFiles))?.ToGeneric();
 
                 default:
                     return null;
@@ -637,10 +613,17 @@ public static partial class DbContextExtensions
         }
     }
 
-    public static async Task<List<DownloadTaskFileBase>> GetDownloadTaskFilesAsync(
+    public static Task<List<DownloadTaskFileBase>> GetDownloadTaskFilesAsync(
         this IReaparrDbContext dbContext,
         IReadOnlyList<DownloadTaskKey> keys,
         CancellationToken cancellationToken = default
+    ) => dbContext.GetDownloadTaskFilesAsync(keys, includeDisabledLibraries: false, cancellationToken);
+
+    public static async Task<List<DownloadTaskFileBase>> GetDownloadTaskFilesAsync(
+        this IReaparrDbContext dbContext,
+        IReadOnlyList<DownloadTaskKey> keys,
+        bool includeDisabledLibraries,
+        CancellationToken cancellationToken
     )
     {
         if (keys.Count == 0)
@@ -651,10 +634,7 @@ public static partial class DbContextExtensions
 
         await AddFilesAsync(dbContext.DownloadTaskMovieFile, DownloadTaskType.MovieData);
         await AddFilesAsync(dbContext.DownloadTaskTvShowEpisodeFile, DownloadTaskType.EpisodeData);
-        await AddFilesAsync(
-            dbContext.DownloadTaskPhotoImageFiles.IgnoreQueryFilters(["IsEnabled"]),
-            DownloadTaskType.PhotoImage
-        );
+        await AddFilesAsync(dbContext.DownloadTaskPhotoImageFiles, DownloadTaskType.PhotoImage);
         await AddFilesAsync(dbContext.DownloadTaskMusicTrackFiles, DownloadTaskType.MusicTrackData);
         await AddFilesAsync(dbContext.DownloadTaskOtherVideoFiles, DownloadTaskType.OtherVideoData);
 
@@ -666,6 +646,9 @@ public static partial class DbContextExtensions
             var ids = byType[dataType].Distinct().ToList();
             if (ids.Count == 0)
                 return;
+
+            if (includeDisabledLibraries || dataType == DownloadTaskType.PhotoImage)
+                set = set.IgnoreQueryFilters(["IsEnabled"]);
 
             files.AddRange(
                 await set.Where(x => ids.Contains(x.Id))
