@@ -149,6 +149,35 @@ describe('SettingsStore autosave regressions', () => {
 		expect(settingsStore.generalSettings.firstTimeSetup).toBe(!settings.generalSettings.firstTimeSetup);
 	});
 
+	test.each(['limit', 'stream'])('Should autosave a missing server starting with the %s preference without replacing other settings', async (first) => {
+		// Arrange
+		const settingsStore = useSettingsStore();
+		const settings = generateSettingsModel({ config: initialConfig });
+		const existing = { machineIdentifier: 'other', plexServerName: 'Archive', downloadSpeedLimit: 128, allowStreamDownloader: true };
+		settings.serverSettings.data.push(existing);
+		mock.onGet(SettingsPaths.getUserSettingsEndpoint()).reply(200, generateResultDTO(settings));
+		mock.onPut(SettingsPaths.updateUserSettingsEndpoint()).reply(200, generateResultDTO(settings));
+		await subscribeSpyTo(settingsStore.setup()).onComplete();
+
+		// Act
+		if (first === 'limit') settingsStore.updateDownloadLimit('new', 768);
+		else settingsStore.updateAllowStreamDownloader('new', true);
+		await vi.advanceTimersByTimeAsync(600);
+		if (first === 'limit') settingsStore.updateAllowStreamDownloader('new', true);
+		else settingsStore.updateDownloadLimit('new', 768);
+		await vi.advanceTimersByTimeAsync(600);
+		settingsStore.updateDownloadLimit('other', 256);
+		await vi.advanceTimersByTimeAsync(600);
+
+		// Assert
+		const added = { machineIdentifier: 'new', plexServerName: '', downloadSpeedLimit: 768, allowStreamDownloader: true };
+		expect(mock.history.put.map((request) => JSON.parse(request.data).serverSettings.data)).toEqual([
+			[existing, { ...added, downloadSpeedLimit: first === 'limit' ? 768 : 0, allowStreamDownloader: first === 'stream' }],
+			[existing, added],
+			[{ ...existing, downloadSpeedLimit: 256 }, added],
+		]);
+	});
+
 	test('Should keep autosave working after reset', async () => {
 		// Arrange
 		const settingsStore = useSettingsStore();
