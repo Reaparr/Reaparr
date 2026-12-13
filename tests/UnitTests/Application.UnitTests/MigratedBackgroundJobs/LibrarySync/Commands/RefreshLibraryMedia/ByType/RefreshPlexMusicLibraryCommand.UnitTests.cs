@@ -1,3 +1,6 @@
+using Serilog.Events;
+using Serilog.Sinks.TestCorrelator;
+
 namespace Reaparr.Application.UnitTests;
 
 public class RefreshPlexMusicLibraryCommandUnitTests : BaseCommandUnitTest<RefreshPlexMusicLibraryCommand>
@@ -465,7 +468,17 @@ public class RefreshPlexMusicLibraryCommandUnitTests : BaseCommandUnitTest<Refre
                 )
             )
             .Callback<ICommand<Result<CrudMusicReport>>, CancellationToken>(
-                (command, _) => captured = ((SyncPlexMusicCommand)command).LibraryMetadata
+                (command, _) =>
+                {
+                    captured = ((SyncPlexMusicCommand)command).LibraryMetadata;
+                    var incoming = captured.PlexLibrary;
+                    incoming.Music.ShouldBe([artist]);
+                    incoming.Albums.ShouldBe(albums);
+                    incoming.Tracks.ShouldBe([track]);
+                    incoming.Music.Add(artist);
+                    incoming.Albums.AddRange(albums);
+                    incoming.Tracks.Add(track);
+                }
             )
             .ReturnsAsync(Result.Ok(report))
             .Verifiable(Times.Once());
@@ -522,6 +535,7 @@ public class RefreshPlexMusicLibraryCommandUnitTests : BaseCommandUnitTest<Refre
             .Verifiable(Times.Once());
 
         // Act
+        using var capture = TestCorrelator.CreateContext();
         var result = await TestHandlerExecuteAsync<PlexLibrary>(new RefreshPlexMusicLibraryCommand(response));
 
         // Assert
@@ -532,10 +546,14 @@ public class RefreshPlexMusicLibraryCommandUnitTests : BaseCommandUnitTest<Refre
         captured.ShouldNotBeNull();
         response.PlexCountries.ContainsKey(albumCountry.Key).ShouldBeTrue();
         response.PlexCountries[albumCountry.Key].ShouldBeSameAs(insertedAlbumCountry);
-        var capturedArtist = captured.PlexLibrary.Music.Single();
-        capturedArtist.ShouldBeSameAs(artist);
-        capturedArtist.Albums.ShouldBe(albums);
-        captured.PlexLibrary.Tracks.ShouldBe([track]);
+        var synchronized = TestCorrelator
+            .GetLogEventsFromContextId(capture.Id)
+            .Single(e =>
+                e.Properties.TryGetValue("EventName", out var name)
+                && name is ScalarValue { Value: "LibrarySynchronized" }
+            );
+        synchronized.Properties["Received"].ShouldBeOfType<ScalarValue>().Value.ShouldBe(4);
+        artist.Albums.ShouldBe(albums);
         albums[0].Tracks.ShouldBe([track]);
         albums.ShouldAllBe(x => x.PlexArtist == artist);
         track.PlexAlbum.ShouldBeSameAs(albums[0]);
