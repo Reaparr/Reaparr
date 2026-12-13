@@ -650,7 +650,8 @@ public class DbContextExtensionsDownloadTasksUnitTests : BaseUnitTest
         var movie = (await dbContext.DownloadTaskMovie.SingleAsync(CancellationToken)).ToKey();
         var file = (await dbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken)).ToKey();
         var show = (await dbContext.DownloadTaskTvShow.SingleAsync(CancellationToken)).ToKey();
-        var ids = Enumerable.Range(1, 32768)
+        var ids = Enumerable
+            .Range(1, 32768)
             .Select(i => new Guid(i, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
             .Prepend(file.Id)
             .Concat([Guid.Empty, movie.Id, show.Id, file.Id])

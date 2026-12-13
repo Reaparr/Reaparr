@@ -114,7 +114,9 @@ public class GetAllMediaByTypeEndpointIntegrationTests : BaseIntegrationTests
         value
             .MediaList.OrderBy(x => x.Id)
             .Select(x => (x.Id, x.Title, x.PlexLibraryId, x.PlexServerId, x.Type))
-            .ShouldBe(expectedMovies.Select(x => (x.Id, x.Title, x.PlexLibraryId, x.PlexServerId, PlexMediaType.Movie)));
+            .ShouldBe(
+                expectedMovies.Select(x => (x.Id, x.Title, x.PlexLibraryId, x.PlexServerId, PlexMediaType.Movie))
+            );
         using var afterContext = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
         (
             await afterContext

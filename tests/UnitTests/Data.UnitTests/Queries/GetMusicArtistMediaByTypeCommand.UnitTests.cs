@@ -266,7 +266,9 @@ public class GetMusicArtistMediaByTypeCommandUnitTests : BaseCommandUnitTest<Get
         result.Errors.Count.ShouldBe(0);
         result.Value.TotalCount.ShouldBe(1);
         var item = result.Value.Items.Single();
-        (item.Id, item.Type, item.ChildCount, item.GrandChildCount).ShouldBe((artist.Id, PlexMediaType.MusicArtist, 2, 6));
+        (item.Id, item.Type, item.ChildCount, item.GrandChildCount).ShouldBe(
+            (artist.Id, PlexMediaType.MusicArtist, 2, 6)
+        );
         item.Qualities.Select(x => (x.AudioQuality, x.VideoQuality, x.DataId, x.MediaId, x.MediaDataType))
             .ShouldBe([
                 (AudioQuality.MP3_320KbpsPlus, VideoQuality.None, -1, artist.Id, PlexMediaType.MusicArtist),

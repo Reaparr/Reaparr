@@ -134,18 +134,28 @@ public class GetMovieMediaByTypeCommandComparisonSortingUnitTests
             config.MovieCount = 1;
         });
         var db = IDbContext;
-        var movies = await db.PlexMovies.OrderBy(x => x.Id).Select(x => new { x.Id, x.PlexLibraryId }).ToListAsync(CancellationToken);
+        var movies = await db
+            .PlexMovies.OrderBy(x => x.Id)
+            .Select(x => new { x.Id, x.PlexLibraryId })
+            .ToListAsync(CancellationToken);
         movies.Select(x => x.PlexLibraryId).Distinct().Count().ShouldBe(2);
         var firstId = movies[0].Id;
         var secondId = movies[1].Id;
         await db.PlexMovies.ExecuteUpdateAsync(
-            update => update.SetProperty(x => x.Title, x => x.Id == firstId ? "Bravo" : "The Alpha")
-                .SetProperty(x => x.SearchTitle, x => x.Id == firstId ? "bravo" : "alpha")
-                .SetProperty(x => x.SortIndex, 1),
+            update =>
+                update
+                    .SetProperty(x => x.Title, x => x.Id == firstId ? "Bravo" : "The Alpha")
+                    .SetProperty(x => x.SearchTitle, x => x.Id == firstId ? "bravo" : "alpha")
+                    .SetProperty(x => x.SortIndex, 1),
             CancellationToken
         );
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.Is<ApplyComparisonStateCommand>(c => c.PlexLibraryId == null && c.Items.Count == 2), CancellationToken))
+            .Setup(x =>
+                x.Send(
+                    It.Is<ApplyComparisonStateCommand>(c => c.PlexLibraryId == null && c.Items.Count == 2),
+                    CancellationToken
+                )
+            )
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
 

@@ -70,17 +70,20 @@ public sealed class GetPhotoAlbumMediaByTypeCommandHandler
         options.Sort.Add(new SortNode { Field = nameof(PlexPhotoAlbum.Id), Descending = false });
 
         var albums = _dbContext.PlexPhotoAlbums.ApplyFilter(options);
-        var albumQuery = albums.Select(x => new
-        {
-            Album = x,
-            x.Id,
-            x.Title,
-            x.SearchTitle,
-            x.AddedAt,
-            x.UpdatedAt,
-            Duration = x.Memberships.Sum(edge => edge.PlexPhotoMediaData!.Duration ?? 0),
-            MediaSize = x.Memberships.Sum(edge => edge.PlexPhotoMediaData!.Size),
-        }).ApplySort(options).Select(x => x.Album);
+        var albumQuery = albums
+            .Select(x => new
+            {
+                Album = x,
+                x.Id,
+                x.Title,
+                x.SearchTitle,
+                x.AddedAt,
+                x.UpdatedAt,
+                Duration = x.Memberships.Sum(edge => edge.PlexPhotoMediaData!.Duration ?? 0),
+                MediaSize = x.Memberships.Sum(edge => edge.PlexPhotoMediaData!.Size),
+            })
+            .ApplySort(options)
+            .Select(x => x.Album);
 
         response.TotalCount = await albums.CountAsync(ct);
         response.MediaSize = await _dbContext

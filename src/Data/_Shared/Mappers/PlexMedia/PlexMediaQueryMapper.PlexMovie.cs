@@ -21,27 +21,27 @@ public static partial class PlexMediaQueryMapper
                 PlexApiMetaDataKey = x.PlexApiMetaDataKey,
                 Title = x.Title,
                 SortIndex = 0, // CompleteAsync assigns the one-based page position, not the stored title rank above.
-            Year = x.Year,
-            Duration = x.Duration,
-            MediaSize = x.MediaSize,
-            ChildCount = x.ChildCount,
-            GrandChildCount = 0,
-            AddedAt = x.AddedAt,
-            UpdatedAt = x.UpdatedAt,
-            PlexLibraryId = x.PlexLibraryId,
-            PlexServerId = x.PlexServerId,
-            Type = PlexMediaType.Movie,
-            HasThumb = x.HasThumb,
-            Qualities = x
-                .MediaDataList.OrderBy(data => data.VideoQuality)
-                .Select(data => new PlexMediaQualityDTO
-                {
-                    VideoQuality = data.VideoQuality,
-                    MediaDataType = PlexMediaType.Movie,
-                    DataId = data.Id,
-                    MediaId = data.PlexMovieId,
-                })
-                .ToList(),
+                Year = x.Year,
+                Duration = x.Duration,
+                MediaSize = x.MediaSize,
+                ChildCount = x.ChildCount,
+                GrandChildCount = 0,
+                AddedAt = x.AddedAt,
+                UpdatedAt = x.UpdatedAt,
+                PlexLibraryId = x.PlexLibraryId,
+                PlexServerId = x.PlexServerId,
+                Type = PlexMediaType.Movie,
+                HasThumb = x.HasThumb,
+                Qualities = x
+                    .MediaDataList.OrderBy(data => data.VideoQuality)
+                    .Select(data => new PlexMediaQualityDTO
+                    {
+                        VideoQuality = data.VideoQuality,
+                        MediaDataType = PlexMediaType.Movie,
+                        DataId = data.Id,
+                        MediaId = data.PlexMovieId,
+                    })
+                    .ToList(),
             },
         });
 

@@ -119,7 +119,8 @@ internal static class MediaByTypeQuerySupport
     ) =>
         response.PageSize == 0
             ? candidates.ConvertAll(static candidate => candidate.Item)
-            : candidates.Skip((response.Page - 1) * response.PageSize)
+            : candidates
+                .Skip((response.Page - 1) * response.PageSize)
                 .Take(response.PageSize)
                 .Select(candidate => candidate.Item)
                 .ToList();
