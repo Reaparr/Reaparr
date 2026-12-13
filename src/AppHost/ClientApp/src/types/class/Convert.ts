@@ -166,7 +166,7 @@ export const Convert = {
 				return PlexMediaType.MusicTrack;
 			case DownloadTaskType.PhotoFolder:
 				return PlexMediaType.PhotoAlbum;
-			case DownloadTaskType.PhotoImage:
+			case DownloadTaskType.PhotoAsset:
 				return PlexMediaType.PhotoImage;
 			case DownloadTaskType.OtherVideo:
 			case DownloadTaskType.OtherVideoData:
@@ -194,7 +194,7 @@ export const Convert = {
 			case PlexMediaType.PhotoAlbum:
 				return DownloadTaskType.PhotoFolder;
 			case PlexMediaType.PhotoImage:
-				return DownloadTaskType.PhotoImage;
+				return DownloadTaskType.PhotoAsset;
 			case PlexMediaType.OtherVideos:
 				return DownloadTaskType.OtherVideo;
 			default:
