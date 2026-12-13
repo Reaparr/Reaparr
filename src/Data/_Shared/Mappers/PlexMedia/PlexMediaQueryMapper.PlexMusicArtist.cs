@@ -4,19 +4,23 @@ namespace Reaparr.Data;
 
 public static partial class PlexMediaQueryMapper
 {
-    public static IQueryable<PlexMediaSlimDTO> ProjectMusicArtistComparisonCandidates(
-        this IQueryable<PlexMusicArtist> source
-    ) => source.ProjectMusicArtistPage();
+    internal static IQueryable<PlexMediaSlimDTO> ProjectMusicArtistPage(this IQueryable<PlexMusicArtist> source) =>
+        source.ProjectMusicArtistComparisonCandidates().Select(x => x.Item);
 
-    public static IQueryable<PlexMediaSlimDTO> ProjectMusicArtistPage(this IQueryable<PlexMusicArtist> source) =>
-        source.Select(x => new PlexMediaSlimDTO
+    internal static IQueryable<MediaComparisonCandidate> ProjectMusicArtistComparisonCandidates(
+        this IQueryable<PlexMusicArtist> source
+    ) =>
+        source.Select(x => new MediaComparisonCandidate
         {
-            Id = x.Id,
-            PlexApiRatingKey = x.PlexApiRatingKey,
-            PlexApiMetaDataKey = x.PlexApiMetaDataKey,
-            Title = x.Title,
             SearchTitle = x.SearchTitle,
             SortIndex = x.SortIndex,
+            Item = new PlexMediaSlimDTO
+            {
+                Id = x.Id,
+                PlexApiRatingKey = x.PlexApiRatingKey,
+                PlexApiMetaDataKey = x.PlexApiMetaDataKey,
+                Title = x.Title,
+                SortIndex = 0, // CompleteAsync assigns the one-based page position, not the stored title rank above.
             Year = 0,
             Duration = x.Duration,
             MediaSize = x.MediaSize,
@@ -39,6 +43,7 @@ public static partial class PlexMediaQueryMapper
                     MediaId = quality.PlexMusicArtistId,
                 })
                 .ToList(),
+            },
         });
 
     internal static IQueryable<MediaMetadataProjectionRow> ProjectMusicArtistMetadataRows(

@@ -648,6 +648,10 @@ public class GetMovieMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetMovieM
             .ShouldHaveSingleItem();
         aggregate.ShouldContain("COUNT(*)");
         aggregate.ShouldContain("SUM(");
+        var page = reads.Where(sql => sql.Contains("\"PlexApiRatingKey\"")).ShouldHaveSingleItem();
+        page.ShouldContain("\"Title\"");
+        page.ShouldNotContain(".\"SearchTitle\"");
+        page.ShouldNotContain(".\"SortIndex\"");
         Mock.Mock<ICommandExecutor>().Verify();
     }
 

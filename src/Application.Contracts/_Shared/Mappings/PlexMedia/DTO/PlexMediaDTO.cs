@@ -24,6 +24,8 @@ public record PlexMediaDTO : PlexMediaSlimDTO
 
     public required int? TrackNumber { get; set; }
 
+    public int? ParentId { get; init; }
+
     public required int TvShowId { get; set; }
 
     public required int TvShowSeasonId { get; set; }

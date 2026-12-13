@@ -158,7 +158,7 @@ public class GetMediaOverviewPhotoCommandUnitTests : BaseCommandUnitTest<GetMedi
         (item.PlexLibraryId, item.PlexServerId, item.PlexApiRatingKey, item.HasThumb).ShouldBe(
             (fixture.LibraryId, fixture.SelectedAlbum.PlexServerId, fixture.SelectedAlbum.PlexApiRatingKey, true)
         );
-        (item.SearchTitle, item.MediaSize).ShouldBe(("charlie", 1000L));
+        (item.Title, item.MediaSize).ShouldBe((fixture.SelectedAlbum.Title, 1000L));
         item.Qualities.ShouldBeEmpty();
         result.Value.Qualities.ShouldBeEmpty();
         result

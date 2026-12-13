@@ -11,8 +11,7 @@ public static partial class PlexMediaQueryMapper
             PlexApiRatingKey = x.PlexApiRatingKey,
             PlexApiMetaDataKey = x.PlexApiMetaDataKey,
             Title = x.Title,
-            SearchTitle = x.SearchTitle,
-            SortIndex = x.SortIndex,
+            SortIndex = 0, // MediaQueryResponse.CompleteAsync assigns the one-based position after paging.
             Year = x.Year,
             Duration = x.Duration,
             MediaSize = x.MediaSize,

@@ -126,8 +126,7 @@ public sealed class GetMediaOverviewOtherVideoCommandHandler
             {
                 Id = x.Id,
                 Title = x.Title,
-                SearchTitle = x.SearchTitle,
-                SortIndex = x.SortIndex,
+                SortIndex = 0, // CreatePageResultAsync assigns the one-based position after restoring page order.
                 Year = x.Year,
                 Duration = x.Duration,
                 MediaSize = x.MediaSize,

@@ -11,7 +11,6 @@ public static class PlexMediaSlimDTOMapper
             Title = source.Title,
             SortIndex = source.SortIndex,
             Year = source.Year,
-            SearchTitle = source.SearchTitle,
             Duration = source.Duration,
             MediaSize = source.MediaSize,
             ChildCount = source.ChildCount,
@@ -37,7 +36,34 @@ public static class PlexMediaSlimDTOMapper
         };
 
     public static IQueryable<PlexMediaSlimDTO> ProjectToMediaSlimDTO(this IQueryable<PlexMovie> source) =>
-        source.Select(x => x.ToSlimDTO());
+        source.Select(x => new PlexMediaSlimDTO
+        {
+            Id = x.Id,
+            Title = x.Title,
+            SortIndex = x.SortIndex,
+            Year = x.Year,
+            Duration = x.Duration,
+            MediaSize = x.MediaSize,
+            ChildCount = x.ChildCount,
+            GrandChildCount = 0,
+            AddedAt = x.AddedAt,
+            UpdatedAt = x.UpdatedAt,
+            PlexLibraryId = x.PlexLibraryId,
+            PlexServerId = x.PlexServerId,
+            Type = PlexMediaType.Movie,
+            HasThumb = x.HasThumb,
+            PlexApiRatingKey = x.PlexApiRatingKey,
+            PlexApiMetaDataKey = x.PlexApiMetaDataKey,
+            Qualities = x.MediaDataList.OrderBy(data => data.VideoQuality)
+                .Select(data => new PlexMediaQualityDTO
+                {
+                    VideoQuality = data.VideoQuality,
+                    MediaDataType = PlexMediaType.Movie,
+                    DataId = data.Id,
+                    MediaId = data.PlexMovieId,
+                })
+                .ToList(),
+        });
 
     #endregion
 
@@ -48,7 +74,6 @@ public static class PlexMediaSlimDTOMapper
         {
             Id = x.Id,
             Title = x.Title,
-            SearchTitle = x.SearchTitle,
             SortIndex = x.SortIndex,
             Year = x.Year,
             Duration = x.Duration,
@@ -59,7 +84,7 @@ public static class PlexMediaSlimDTOMapper
             UpdatedAt = x.UpdatedAt,
             PlexLibraryId = x.PlexLibraryId,
             PlexServerId = x.PlexServerId,
-            Type = x.Type,
+            Type = PlexMediaType.TvShow,
             HasThumb = x.HasThumb,
             PlexApiRatingKey = x.PlexApiRatingKey,
             PlexApiMetaDataKey = x.PlexApiMetaDataKey,
@@ -67,7 +92,7 @@ public static class PlexMediaSlimDTOMapper
                 .Qualities.Select(q => new PlexMediaQualityDTO
                 {
                     VideoQuality = q.VideoQuality,
-                    MediaDataType = q.Type,
+                    MediaDataType = PlexMediaType.TvShow,
                     DataId = q.Id,
                     MediaId = x.Id,
                 })
@@ -79,7 +104,6 @@ public static class PlexMediaSlimDTOMapper
         {
             Id = source.Id,
             Title = source.Title,
-            SearchTitle = source.SearchTitle,
             SortIndex = source.SortIndex,
             Year = source.Year,
             Duration = source.Duration,
@@ -106,7 +130,6 @@ public static class PlexMediaSlimDTOMapper
         {
             Id = source.Id,
             Title = source.Title,
-            SearchTitle = source.SearchTitle,
             SortIndex = source.SortIndex,
             Year = source.Year,
             Duration = source.Duration,
@@ -127,20 +150,19 @@ public static class PlexMediaSlimDTOMapper
     #endregion
 
     public static PlexMediaSlimDTO ToSlimDTOMapper(this PlexMusicArtist source) =>
-        Map(source, null, source.Albums.Sum(x => x.ChildCount), source.Qualities.ToDTO());
+        Map(source, source.Albums.Sum(x => x.ChildCount), source.Qualities.ToDTO());
 
     public static PlexMediaSlimDTO ToSlimDTOMapper(this PlexMusicAlbum source) =>
-        Map(source, source.PlexArtistId, 0, source.Qualities.ToDTO());
+        Map(source, 0, source.Qualities.ToDTO());
 
     public static PlexMediaSlimDTO ToSlimDTOMapper(this PlexMusicTrack source) =>
-        Map(source, source.PlexAlbumId, 0, []);
+        Map(source, 0, []);
 
     public static PlexMediaSlimDTO ToSlimDTOMapper(this PlexPhotoMediaData source) =>
         new()
         {
             Id = source.Id,
             Title = source.Title,
-            SearchTitle = source.SearchTitle,
             SortIndex = 0,
             Year = 0,
             Duration = source.Duration ?? 0,
@@ -161,7 +183,6 @@ public static class PlexMediaSlimDTOMapper
     public static PlexMediaSlimDTO ToSlimDTOMapper(this PlexOtherVideo source) =>
         Map(
             source,
-            null,
             0,
             source
                 .MediaDataList.SortByQuality()
@@ -180,7 +201,6 @@ public static class PlexMediaSlimDTOMapper
         {
             Id = x.Id,
             Title = x.Title,
-            SearchTitle = x.SearchTitle,
             SortIndex = 0,
             Year = 0,
             Duration = x.Duration ?? 0,
@@ -203,7 +223,6 @@ public static class PlexMediaSlimDTOMapper
         {
             Id = source.Id,
             Title = source.Title,
-            SearchTitle = source.SearchTitle,
             SortIndex = 0,
             Year = 0,
             Duration = source.Memberships.Sum(x => x.PlexPhotoMediaData?.Duration ?? 0),
@@ -226,8 +245,7 @@ public static class PlexMediaSlimDTOMapper
         {
             Id = x.Id,
             Title = x.Title,
-            SearchTitle = x.SearchTitle,
-            SortIndex = 0,
+            SortIndex = 0, // The overview assigns the one-based position after sorting and paging.
             Year = 0,
             Duration = x.Memberships.Sum(edge => edge.PlexPhotoMediaData!.Duration ?? 0),
             MediaSize = x.Memberships.Sum(edge => edge.PlexPhotoMediaData!.Size),
@@ -246,7 +264,6 @@ public static class PlexMediaSlimDTOMapper
 
     private static PlexMediaSlimDTO Map(
         BasePlexMedia source,
-        int? parentId,
         int grandChildCount,
         List<PlexMediaQualityDTO> qualities
     ) =>
@@ -256,7 +273,6 @@ public static class PlexMediaSlimDTOMapper
             PlexApiRatingKey = source.PlexApiRatingKey,
             PlexApiMetaDataKey = source.PlexApiMetaDataKey,
             Title = source.Title,
-            SearchTitle = source.SearchTitle,
             SortIndex = source.SortIndex,
             Year = source switch
             {
@@ -273,7 +289,6 @@ public static class PlexMediaSlimDTOMapper
             PlexLibraryId = source.PlexLibraryId,
             PlexServerId = source.PlexServerId,
             Type = source.Type,
-            ParentId = parentId,
             HasThumb = source.HasThumb,
             Qualities = qualities,
         };

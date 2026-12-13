@@ -61,30 +61,39 @@ public sealed class GetPhotoAlbumMediaByTypeCommandHandler
         foreach (var sort in options.Sort)
         {
             if (sort.Field == SortType.Title.ToSortValue())
-                sort.Field = nameof(PlexMediaSlimDTO.Title);
+                sort.Field = nameof(PlexPhotoAlbum.Title);
         }
 
         if (options.Sort.Count == 0)
-            options.Sort.Add(new SortNode { Field = nameof(PlexMediaSlimDTO.Title), Descending = false });
+            options.Sort.Add(new SortNode { Field = nameof(PlexPhotoAlbum.Title), Descending = false });
 
-        options.Sort.Add(new SortNode { Field = nameof(PlexMediaSlimDTO.Id), Descending = false });
+        options.Sort.Add(new SortNode { Field = nameof(PlexPhotoAlbum.Id), Descending = false });
 
-        var albumQuery = _dbContext.PlexPhotoAlbums.ProjectToMediaSlimDTO().ApplyFilter(options).ApplySort(options);
+        var albums = _dbContext.PlexPhotoAlbums.ApplyFilter(options);
+        var albumQuery = albums.Select(x => new
+        {
+            Album = x,
+            x.Id,
+            x.Title,
+            x.SearchTitle,
+            x.AddedAt,
+            x.UpdatedAt,
+            Duration = x.Memberships.Sum(edge => edge.PlexPhotoMediaData!.Duration ?? 0),
+            MediaSize = x.Memberships.Sum(edge => edge.PlexPhotoMediaData!.Size),
+        }).ApplySort(options).Select(x => x.Album);
 
-        response.TotalCount = await albumQuery.CountAsync(ct);
+        response.TotalCount = await albums.CountAsync(ct);
         response.MediaSize = await _dbContext
             .PlexPhotoMediaData.Where(file =>
-                file.AlbumMemberships.Any(edge => albumQuery.Any(album => album.Id == edge.PlexPhotoAlbumId))
+                file.AlbumMemberships.Any(edge => albums.Any(album => album.Id == edge.PlexPhotoAlbumId))
             )
             .SumAsync(file => file.Size, ct);
         response.TotalMediaSize = response.MediaSize;
 
+        var sortType = options.Sort[0].Field.ToSortType();
         var materialized = await albumQuery.ProjectNavigationIndexRows().ToListAsync(ct);
-        response.NavigationIndexes = MediaNavigationIndexBuilder.Build(
-            materialized,
-            options.Sort.Count == 0 ? SortType.Title : options.Sort[0].Field.ToSortType()
-        );
-        response.Items = await albumQuery.ApplyPaging(options).ToListAsync(ct);
+        response.NavigationIndexes = MediaNavigationIndexBuilder.Build(materialized, sortType);
+        response.Items = await albumQuery.ApplyPaging(options).ProjectToMediaSlimDTO().ToListAsync(ct);
         await MediaQueryResponse.CompleteAsync(
             _dbContext,
             response,

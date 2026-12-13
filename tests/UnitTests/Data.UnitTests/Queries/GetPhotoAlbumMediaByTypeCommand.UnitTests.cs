@@ -162,7 +162,6 @@ public class GetPhotoAlbumMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetP
                 },
             ]);
         response.Items.Select(x => x.SortIndex).ShouldBe([3, 4]);
-        response.Items.Select(x => x.ParentId).ShouldBe(new int?[] { null, null });
         response.Items.SelectMany(x => x.Qualities).ShouldBeEmpty();
         response.Qualities.ShouldBeEmpty();
         (response.MovieCount, response.TvShowCount, response.SeasonCount, response.EpisodeCount).ShouldBe((0, 0, 0, 0));

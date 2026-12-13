@@ -1,9 +1,15 @@
 using FlexQuery.NET.Models;
-using FlexQuery.NET.Models.Paging;
 using NaturalSort.Extension;
 using Reaparr.Application.Contracts;
 
 namespace Reaparr.Data;
+
+internal readonly record struct MediaComparisonCandidate
+{
+    public required PlexMediaSlimDTO Item { get; init; }
+    public required string SearchTitle { get; init; }
+    public required int SortIndex { get; init; }
+}
 
 internal static class MediaByTypeQuerySupport
 {
@@ -36,8 +42,8 @@ internal static class MediaByTypeQuerySupport
             PageSize = filter.PageSize,
         };
 
-    internal static async Task<Result<List<PlexMediaSlimDTO>>> LoadComparisonCandidatesAsync(
-        IQueryable<PlexMediaSlimDTO> query,
+    internal static async Task<Result<List<MediaComparisonCandidate>>> LoadComparisonCandidatesAsync(
+        IQueryable<MediaComparisonCandidate> query,
         ICommandExecutor executor,
         MediaQueryFilter filter,
         QueryOptions options,
@@ -45,27 +51,22 @@ internal static class MediaByTypeQuerySupport
     )
     {
         var candidates = await query.ToListAsync(ct);
-        Result ret;
         if (candidates.Count == 0)
-            ret = Result.Ok();
-        else
-        {
-            ret = await executor.Send(
-                new ApplyComparisonStateCommand(
-                    candidates,
-                    filter.MediaType,
-                    filter.PlexLibraryId > 0 ? filter.PlexLibraryId : null
-                ),
-                ct
-            );
-        }
+            return Result.Ok(candidates);
 
-        var projection = ret;
+        var projection = await executor.Send(
+            new ApplyComparisonStateCommand(
+                candidates.ConvertAll(static candidate => candidate.Item),
+                filter.MediaType,
+                filter.PlexLibraryId > 0 ? filter.PlexLibraryId : null
+            ),
+            ct
+        );
         if (projection.IsCancelledOrFailed)
-            return projection.ToResult<List<PlexMediaSlimDTO>>();
+            return projection.ToResult<List<MediaComparisonCandidate>>().LogIfFailed();
 
         if (filter.ComparisonState is { } comparisonState)
-            candidates.RemoveAll(item => item.ComparisonId != comparisonState.ToComparisonId());
+            candidates.RemoveAll(candidate => candidate.Item.ComparisonId != comparisonState.ToComparisonId());
 
         if (options.Sort.All(sort => sort.Field.ToSortType() != SortType.ComparisonState))
             return Result.Ok(candidates);
@@ -81,36 +82,47 @@ internal static class MediaByTypeQuerySupport
 
     internal static void SetComparisonSummary(
         PagedMediaQueryResult response,
-        IReadOnlyList<PlexMediaSlimDTO> candidates,
-        IReadOnlyList<SortNode> sorts,
-        bool includeQuality
+        IReadOnlyList<MediaComparisonCandidate> candidates,
+        SortType sortType
     )
     {
-        var sortType = sorts.Count == 0 ? SortType.Title : sorts[0].Field.ToSortType();
         response.TotalCount = candidates.Count;
-        response.MediaSize = candidates.Sum(item => item.MediaSize);
+        response.MediaSize = candidates.Sum(candidate => candidate.Item.MediaSize);
         response.TotalMediaSize = response.MediaSize;
         response.NavigationIndexes = MediaNavigationIndexBuilder.Build(
-            candidates.Select(item =>
-                (MediaNavigationIndexRow)
-                    new()
+            candidates.Select(candidate =>
+            {
+                var item = candidate.Item;
+                return new MediaNavigationIndexRow
+                {
+                    SearchTitle = candidate.SearchTitle,
+                    Year = item.Year,
+                    QualityValue = sortType switch
                     {
-                        SearchTitle = item.SearchTitle,
-                        Year = item.Year,
-                        QualityValue =
-                            sortType == SortType.AudioQuality ? _intSelectors[SortType.AudioQuality](item)
-                            : includeQuality && item.Qualities.Count > 0
-                                ? item.Qualities.Max(quality => (int)quality.VideoQuality)
-                            : null,
-                        Duration = item.Duration,
-                        AddedAt = item.AddedAt,
-                        UpdatedAt = item.UpdatedAt,
-                        MediaSize = item.MediaSize,
-                    }
-            ),
+                        SortType.AudioQuality => _intSelectors[SortType.AudioQuality](item),
+                        SortType.VideoQuality => item.Qualities.Max(quality => (int?)quality.VideoQuality),
+                        _ => null,
+                    },
+                    Duration = item.Duration,
+                    AddedAt = item.AddedAt,
+                    UpdatedAt = item.UpdatedAt,
+                    MediaSize = item.MediaSize,
+                };
+            }),
             sortType
         );
     }
+
+    internal static List<PlexMediaSlimDTO> GetComparisonPage(
+        List<MediaComparisonCandidate> candidates,
+        PagedMediaQueryResult response
+    ) =>
+        response.PageSize == 0
+            ? candidates.ConvertAll(static candidate => candidate.Item)
+            : candidates.Skip((response.Page - 1) * response.PageSize)
+                .Take(response.PageSize)
+                .Select(candidate => candidate.Item)
+                .ToList();
 
     internal static void SetComparisonPage(
         PagedMediaQueryResult response,
@@ -138,13 +150,13 @@ internal static class MediaByTypeQuerySupport
         }
     }
 
-    private static List<PlexMediaSlimDTO> SortComparisonCandidates(
-        List<PlexMediaSlimDTO> candidates,
+    private static List<MediaComparisonCandidate> SortComparisonCandidates(
+        List<MediaComparisonCandidate> candidates,
         IReadOnlyList<Sort> requestedSort,
         bool allLibraries
     )
     {
-        IEnumerable<PlexMediaSlimDTO> ordered = candidates;
+        IEnumerable<MediaComparisonCandidate> ordered = candidates;
         foreach (var sort in requestedSort)
             ordered = ApplyComparisonOrder(ordered, sort, allLibraries);
 
@@ -153,7 +165,7 @@ internal static class MediaByTypeQuerySupport
             if (allLibraries)
                 ordered = ApplyOrder(
                     ordered,
-                    static item => item.SearchTitle,
+                    static candidate => candidate.SearchTitle,
                     false,
                     StringComparison.OrdinalIgnoreCase.WithNaturalSort()
                 );
@@ -161,11 +173,11 @@ internal static class MediaByTypeQuerySupport
                 ordered = ApplyOrder(ordered, static item => item.SortIndex, false);
         }
 
-        return ApplyOrder(ordered, static item => item.Id, false).ToList();
+        return ApplyOrder(ordered, static candidate => candidate.Item.Id, false).ToList();
     }
 
-    private static IEnumerable<PlexMediaSlimDTO> ApplyComparisonOrder(
-        IEnumerable<PlexMediaSlimDTO> source,
+    private static IEnumerable<MediaComparisonCandidate> ApplyComparisonOrder(
+        IEnumerable<MediaComparisonCandidate> source,
         Sort sort,
         bool allLibraries
     )
@@ -176,7 +188,7 @@ internal static class MediaByTypeQuerySupport
             if (allLibraries)
                 return ApplyOrder(
                     source,
-                    static item => item.SearchTitle,
+                    static candidate => candidate.SearchTitle,
                     descending,
                     StringComparison.OrdinalIgnoreCase.WithNaturalSort()
                 );
@@ -185,24 +197,24 @@ internal static class MediaByTypeQuerySupport
         }
 
         if (_intSelectors.TryGetValue(sort.Field, out var intSelector))
-            return ApplyOrder(source, intSelector, descending);
+            return ApplyOrder(source, candidate => intSelector(candidate.Item), descending);
         if (_dateSelectors.TryGetValue(sort.Field, out var dateSelector))
-            return ApplyOrder(source, dateSelector, descending);
+            return ApplyOrder(source, candidate => dateSelector(candidate.Item), descending);
         if (sort.Field == SortType.MediaSize)
-            return ApplyOrder(source, static item => item.MediaSize, descending);
+            return ApplyOrder(source, static candidate => candidate.Item.MediaSize, descending);
 
         throw new ArgumentOutOfRangeException(nameof(sort), sort.Field, null);
     }
 
-    private static IOrderedEnumerable<PlexMediaSlimDTO> ApplyOrder<TKey>(
-        IEnumerable<PlexMediaSlimDTO> source,
-        Func<PlexMediaSlimDTO, TKey> selector,
+    private static IOrderedEnumerable<MediaComparisonCandidate> ApplyOrder<TKey>(
+        IEnumerable<MediaComparisonCandidate> source,
+        Func<MediaComparisonCandidate, TKey> selector,
         bool descending,
         IComparer<TKey>? comparer = null
     )
     {
         comparer ??= Comparer<TKey>.Default;
-        if (source is IOrderedEnumerable<PlexMediaSlimDTO> ordered)
+        if (source is IOrderedEnumerable<MediaComparisonCandidate> ordered)
             return descending ? ordered.ThenByDescending(selector, comparer) : ordered.ThenBy(selector, comparer);
 
         return descending ? source.OrderByDescending(selector, comparer) : source.OrderBy(selector, comparer);

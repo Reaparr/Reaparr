@@ -609,7 +609,6 @@ public class ApplyComparisonStateCommandHandlerUnitTests : BaseCommandUnitTest<A
             PlexApiRatingKey = id,
             PlexApiMetaDataKey = id,
             Title = $"Media {id}",
-            SearchTitle = $"media {id}",
             SortIndex = id,
             Year = 2026,
             Duration = 120,

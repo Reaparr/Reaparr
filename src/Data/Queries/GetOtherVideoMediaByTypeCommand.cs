@@ -64,11 +64,9 @@ public sealed class GetOtherVideoMediaByTypeCommandHandler
         response.MediaSize = await videoQuery.SumAsync(x => x.MediaSize, cancellationToken);
         response.TotalMediaSize = response.MediaSize;
 
+        var sortType = options.Sort.Count == 0 ? SortType.Title : options.Sort[0].Field.ToSortType();
         var materialized = await videoQuery.ProjectOtherVideoNavigationIndexRows().ToListAsync(cancellationToken);
-        response.NavigationIndexes = MediaNavigationIndexBuilder.Build(
-            materialized,
-            options.Sort.Count == 0 ? SortType.Title : options.Sort[0].Field.ToSortType()
-        );
+        response.NavigationIndexes = MediaNavigationIndexBuilder.Build(materialized, sortType);
 
         var pageCandidates = await videoQuery
             .ApplyPaging(options)
