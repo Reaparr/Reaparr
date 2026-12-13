@@ -54,7 +54,8 @@ public static class PlexMediaSlimDTOMapper
             HasThumb = x.HasThumb,
             PlexApiRatingKey = x.PlexApiRatingKey,
             PlexApiMetaDataKey = x.PlexApiMetaDataKey,
-            Qualities = x.MediaDataList.OrderBy(data => data.VideoQuality)
+            Qualities = x
+                .MediaDataList.OrderBy(data => data.VideoQuality)
                 .Select(data => new PlexMediaQualityDTO
                 {
                     VideoQuality = data.VideoQuality,
@@ -155,8 +156,7 @@ public static class PlexMediaSlimDTOMapper
     public static PlexMediaSlimDTO ToSlimDTOMapper(this PlexMusicAlbum source) =>
         Map(source, 0, source.Qualities.ToDTO());
 
-    public static PlexMediaSlimDTO ToSlimDTOMapper(this PlexMusicTrack source) =>
-        Map(source, 0, []);
+    public static PlexMediaSlimDTO ToSlimDTOMapper(this PlexMusicTrack source) => Map(source, 0, []);
 
     public static PlexMediaSlimDTO ToSlimDTOMapper(this PlexPhotoMediaData source) =>
         new()

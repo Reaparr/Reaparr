@@ -21,28 +21,28 @@ public static partial class PlexMediaQueryMapper
                 PlexApiMetaDataKey = x.PlexApiMetaDataKey,
                 Title = x.Title,
                 SortIndex = 0, // CompleteAsync assigns the one-based page position, not the stored title rank above.
-            Year = 0,
-            Duration = x.Duration,
-            MediaSize = x.MediaSize,
-            ChildCount = x.ChildCount,
-            GrandChildCount = x.Albums.Sum(album => album.ChildCount),
-            AddedAt = x.AddedAt,
-            UpdatedAt = x.UpdatedAt,
-            PlexLibraryId = x.PlexLibraryId,
-            PlexServerId = x.PlexServerId,
-            Type = PlexMediaType.MusicArtist,
-            HasThumb = x.HasThumb,
-            Qualities = x
-                .Qualities.OrderBy(quality => quality.Id)
-                .Select(quality => new PlexMediaQualityDTO
-                {
-                    VideoQuality = VideoQuality.None,
-                    AudioQuality = quality.AudioQuality,
-                    MediaDataType = PlexMediaType.MusicArtist,
-                    DataId = -1,
-                    MediaId = quality.PlexMusicArtistId,
-                })
-                .ToList(),
+                Year = 0,
+                Duration = x.Duration,
+                MediaSize = x.MediaSize,
+                ChildCount = x.ChildCount,
+                GrandChildCount = x.Albums.Sum(album => album.ChildCount),
+                AddedAt = x.AddedAt,
+                UpdatedAt = x.UpdatedAt,
+                PlexLibraryId = x.PlexLibraryId,
+                PlexServerId = x.PlexServerId,
+                Type = PlexMediaType.MusicArtist,
+                HasThumb = x.HasThumb,
+                Qualities = x
+                    .Qualities.OrderBy(quality => quality.Id)
+                    .Select(quality => new PlexMediaQualityDTO
+                    {
+                        VideoQuality = VideoQuality.None,
+                        AudioQuality = quality.AudioQuality,
+                        MediaDataType = PlexMediaType.MusicArtist,
+                        DataId = -1,
+                        MediaId = quality.PlexMusicArtistId,
+                    })
+                    .ToList(),
             },
         });
 
