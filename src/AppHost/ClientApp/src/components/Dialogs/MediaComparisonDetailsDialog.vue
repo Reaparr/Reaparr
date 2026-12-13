@@ -60,7 +60,7 @@
 						#header-title>
 						<QCheckbox
 							:model-value="getMusicSelectionValue(comparisonRows)"
-							:disable="!canDownload || getActionableMusicTracks(comparisonRows).length === 0"
+							:disable="!canDownload || getActionableLeaves(comparisonRows).length === 0"
 							:aria-label="t('components.media-overview.comparison.download-selected')"
 							data-cy="media-comparison-details-select-all"
 							@update:model-value="toggleMusicSelection(comparisonRows, $event === true)" />
@@ -72,7 +72,7 @@
 								<QCheckbox
 									v-if="isMusic"
 									:model-value="getMusicSelectionValue([data])"
-									:disable="!canDownload || getActionableMusicTracks([data]).length === 0"
+									:disable="!canDownload || getActionableLeaves([data]).length === 0"
 									:aria-label="data.title"
 									:data-cy="`media-comparison-details-select-${node.key}`"
 									@update:model-value="toggleMusicSelection([data], $event === true)"
@@ -86,7 +86,7 @@
 									:cy="`media-comparison-details-title-${node.key}`"
 									:value="data.title" />
 								<IconSquareButton
-									v-if="isMusic && $q.screen.lt.md && getActionableMusicTracks([data]).length > 0"
+									v-if="isMusic && $q.screen.lt.md && getActionableLeaves([data]).length > 0"
 									:cy="`media-comparison-details-download-${node.key}`"
 									icon="mdi-download"
 									:tooltip-text="t('components.media-overview.comparison.download-selected')"
@@ -174,7 +174,7 @@
 						<QRow justify="end">
 							<QCol cols="auto">
 								<IconSquareButton
-									v-if="!isMusic || getActionableMusicTracks([data]).length > 0"
+									v-if="!isMusic || getActionableLeaves([data]).length > 0"
 									:cy="`media-comparison-details-download-${node.key}`"
 									:disabled="!canDownload"
 									icon="mdi-download"
@@ -366,7 +366,7 @@ function onSelectionChange(keys: TreeTableSelectionKeys) {
 		Object.entries(keys).filter(([, value]) => value.checked || value.partialChecked),
 	));
 	if (get(isMusic)) {
-		const tracks = getActionableMusicTracks(getSelectedDownloadRows(get(comparisonRows)));
+		const tracks = getActionableLeaves(getSelectedDownloadRows(get(comparisonRows)));
 		set(selectedRows, Object.fromEntries(tracks.map((track) => [track.key, { checked: true, partialChecked: false }])));
 	}
 	const mediaItem = get(selectedMediaItem);
@@ -374,28 +374,28 @@ function onSelectionChange(keys: TreeTableSelectionKeys) {
 		telemetry.mediaComparisonSelectionChanged(mediaItem, Object.keys(get(selectedRows)).length);
 	}
 }
-function getActionableMusicTracks(rows: IComparisonDetailsRow[]): IComparisonDetailsRow[] {
+function getActionableLeaves(rows: IComparisonDetailsRow[]): IComparisonDetailsRow[] {
 	return rows.flatMap((row) => {
 		if (getComparisonState(row) === PlexMediaComparisonState.Owned)
 			return [];
-		if (row.type === PlexMediaType.MusicTrack) {
+		if (row.type === (get(isMusic) ? PlexMediaType.MusicTrack : PlexMediaType.Episode)) {
 			return row.children.length === 0
 				&& [PlexMediaComparisonState.Missing, PlexMediaComparisonState.HigherQuality].includes(getComparisonState(row))
 				? [row]
 				: [];
 		}
-		return getActionableMusicTracks(row.children);
+		return getActionableLeaves(row.children);
 	});
 }
 function getMusicSelectionValue(rows: IComparisonDetailsRow[]): boolean | null {
-	const tracks = getActionableMusicTracks(rows);
+	const tracks = getActionableLeaves(rows);
 	const selectedCount = tracks.filter((track) => get(selectedRows)[track.key]?.checked).length;
 	return tracks.length > 0 && selectedCount === tracks.length ? true : selectedCount > 0 ? null : false;
 }
 function toggleMusicSelection(rows: IComparisonDetailsRow[], checked: boolean) {
 	if (!get(canDownload))
 		return;
-	const tracks = getActionableMusicTracks(rows);
+	const tracks = getActionableLeaves(rows);
 	const keys = checked ? { ...get(selectedRows) } : omit(get(selectedRows), tracks.map((track) => track.key));
 	if (checked) {
 		Object.assign(keys, Object.fromEntries(tracks.map((track) => [track.key, { checked: true, partialChecked: false }])));
@@ -408,18 +408,16 @@ function toggleMusicSelection(rows: IComparisonDetailsRow[], checked: boolean) {
 }
 function getSelectedDownloadRows(rows: IComparisonDetailsRow[]): IComparisonDetailsRow[] {
 	return rows.flatMap((row) => {
-		const children = getSelectedDownloadRows(row.children ?? []);
-		if (!get(selectedRows)[row.key]?.checked)
-			return children;
-
-		return [row, ...children];
+		if (row.children.length > 0)
+			return getSelectedDownloadRows(row.children);
+		return get(selectedRows)[row.key]?.checked ? [row] : [];
 	});
 }
 function downloadRows(rows: IComparisonDetailsRow[]) {
 	if (!get(canDownload))
 		return;
-	const downloadRows = get(isMusic)
-		? uniqBy(getActionableMusicTracks(rows), (row) => `${row.type}-${row.plexServerId}-${row.plexLibraryId}-${row.plexMediaId}`)
+	const downloadRows = get(isMusic) || get(selectedMediaItem)?.type === PlexMediaType.TvShow
+		? uniqBy(getActionableLeaves(rows), (row) => `${row.type}-${row.plexServerId}-${row.plexLibraryId}-${row.plexMediaId}`)
 		: rows;
 	const downloadCommands = downloadRows.map(toDownloadMediaCommand);
 
