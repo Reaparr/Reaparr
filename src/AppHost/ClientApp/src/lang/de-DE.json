@@ -209,7 +209,8 @@
             "notifications-count": "Benachrichtigungen: {count}",
             "no-accounts": "Keine Konten verfügbar",
             "copy-version": "Reaparr-Version kopieren - { version }",
-            "update-available": "",
+            "updates": "Reaparr-Updates",
+            "update-available": "Update verfügbar: {version}",
             "navigation-menu": "Navigationsmenü",
             "more-actions": "Weitere Aktionen"
         },
@@ -219,12 +220,20 @@
         "update-available-dialog": {
             "title": "Neue Version verfügbar",
             "current-version": "Aktuell: {version}",
-            "latest-version": "Aktuell: {version}",
+            "latest-version": "Neueste Version: {version}",
             "download-update": "Update herunterladen",
             "downloading": "Update wird heruntergeladen… {percentage}%",
             "restarting": "Neustart zum Anwenden des Updates…",
-            "docker-action": "Docker-Releases anzeigen",
-            "no-releases": "Derzeit sind keine Veröffentlichungen verfügbar."
+            "changelog": "Änderungsprotokoll anzeigen",
+            "check": "Nach Updates suchen",
+            "checking": "Suche nach Updates…",
+            "up-to-date": "Reaparr ist auf dem neuesten Stand",
+            "failed": "Suche nach Updates fehlgeschlagen",
+            "rate-limited": "Der Update-Dienst hat zu viele Anfragen erhalten. Versuche es später erneut.",
+            "unavailable": "Reaparr konnte die Versionsinformationen nicht abrufen. Versuche es später erneut.",
+            "last-known": "Das zuletzt gefundene Update wird angezeigt.",
+            "retry": "Erneut versuchen",
+            "no-notes": "Für dieses Update liegen keine Versionshinweise vor."
         },
         "details-overview": {
             "total-duration": "Gesamtdauer:",

@@ -213,7 +213,8 @@
 			"notifications-count": "Notifications: {count}",
 			"no-accounts": "No Accounts available",
 			"copy-version": "Copy Reaparr version - { version }",
-			"update-available": "Update available",
+			"updates": "Reaparr updates",
+			"update-available": "Update available: {version}",
 			"navigation-menu": "Navigation menu",
 			"more-actions": "More actions"
 		},
@@ -227,8 +228,16 @@
 			"download-update": "Download Update",
 			"downloading": "Downloading Update... {percentage}%",
 			"restarting": "Restarting to Apply Update...",
-			"docker-action": "View Docker Releases",
-			"no-releases": "No releases are currently available."
+			"changelog": "View changelog",
+			"check": "Check for updates",
+			"checking": "Checking for updates…",
+			"up-to-date": "You're up to date",
+			"failed": "Unable to check for updates",
+			"rate-limited": "The update service has received too many requests. Try again later.",
+			"unavailable": "Reaparr couldn't retrieve release information. Try again later.",
+			"last-known": "Showing the last known update.",
+			"retry": "Retry",
+			"no-notes": "No release notes are available for this update."
 		},
 		"details-overview": {
 			"total-duration": "Total duration:",

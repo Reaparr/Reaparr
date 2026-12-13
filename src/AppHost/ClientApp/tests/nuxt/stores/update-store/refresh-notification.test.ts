@@ -114,12 +114,14 @@ describe('UpdateStore refresh notification consumer', () => {
 		const store = useUpdateStore();
 		const startup = subscribeSpyTo(store.setup());
 		await flushPromises();
+		expect(store.isChecking).toBe(true);
 		emitHubMessage('notifications', MessageTypes.RefreshNotification, RefreshDataType.UpdateAvailable);
 		await vi.advanceTimersByTimeAsync(250);
 		await flushPromises();
 		expect(mock.history.get.filter((req) => req.url === path)).toHaveLength(2);
 		later.resolve(undefined);
 		await flushPromises();
+		expect(store.isChecking).toBe(false);
 		expect(store.newestVersion).toBe('1.0.2');
 		initial.resolve(undefined);
 		await startup.onComplete();
@@ -139,6 +141,7 @@ describe('UpdateStore refresh notification consumer', () => {
 		});
 		const pending = subscribeSpyTo(store.checkForUpdate());
 		store.$reset();
+		expect(store.isChecking).toBe(false);
 		release(undefined);
 		await pending.onComplete();
 		expect(pending.getLastValue()?.value).toEqual(update);
@@ -178,6 +181,8 @@ describe('UpdateStore refresh notification consumer', () => {
 
 		// Assert
 		expect(failedCheck.getValues().map((result) => result.isSuccess)).toEqual([false]);
+		expect(store.updateCheckError).toBe('unavailable');
+		expect(store.isChecking).toBe(false);
 		expect(store.isUpdateAvailable).toBe(true);
 		expect(store.newestVersion).toBe('1.0.1');
 		expect(store.releaseNotes).toEqual(releaseNotes);
@@ -187,6 +192,7 @@ describe('UpdateStore refresh notification consumer', () => {
 
 		// Assert
 		expect(store.isUpdateAvailable).toBe(false);
+		expect(store.updateCheckError).toBeNull();
 		expect(store.newestVersion).toBe('1.0.0');
 		expect(store.releaseNotes).toEqual([]);
 		expect(mock.history.get.map((request) => request.url)).toEqual([path, path, path]);

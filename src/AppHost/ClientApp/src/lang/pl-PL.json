@@ -209,7 +209,8 @@
             "notifications-count": "Powiadomienia: {count}",
             "no-accounts": "Brak dostępnych kont",
             "copy-version": "Kopiuj wersję Reaparr - { version }",
-            "update-available": "",
+            "updates": "Aktualizacje Reaparr",
+            "update-available": "Dostępna aktualizacja: {version}",
             "navigation-menu": "Menu nawigacji",
             "more-actions": "Więcej działań"
         },
@@ -223,8 +224,16 @@
             "download-update": "Pobierz aktualizację",
             "downloading": "Pobieranie aktualizacji… {percentage}%",
             "restarting": "Ponowne uruchamianie w celu zastosowania aktualizacji…",
-            "docker-action": "Wyświetl wydania Dockera",
-            "no-releases": "W tej chwili nie ma dostępnych żadnych wydań."
+            "changelog": "Zobacz listę zmian",
+            "check": "Sprawdź aktualizacje",
+            "checking": "Sprawdzanie aktualizacji…",
+            "up-to-date": "Reaparr jest aktualny",
+            "failed": "Nie można sprawdzić aktualizacji",
+            "rate-limited": "Usługa aktualizacji otrzymała zbyt wiele żądań. Spróbuj ponownie później.",
+            "unavailable": "Nie udało się pobrać informacji o wydaniach. Spróbuj ponownie później.",
+            "last-known": "Wyświetlono ostatnią znaną aktualizację.",
+            "retry": "Spróbuj ponownie",
+            "no-notes": "Brak informacji o zmianach w tej aktualizacji."
         },
         "details-overview": {
             "total-duration": "Całkowity czas trwania:",

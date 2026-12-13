@@ -41,18 +41,27 @@
 					</q-tooltip>
 				</IconButton>
 				<!-- Update Button -->
-				<IconButton
-					icon="mdi-download-circle-outline"
+				<q-btn
+					flat
+					no-caps
+					:round="!updateStore.hasUpdateAvailable"
+					:icon="updateStore.updateCheckError ? 'mdi-alert-circle-outline' : 'mdi-download-circle-outline'"
+					:aria-label="updateLabel"
 					class="update-button q-mr-sm"
-					:class="{ 'update-button--pulse': updateStore.hasUpdateAvailable }"
+					data-cy="update-button"
+					:class="{ 'update-button--available': updateStore.hasUpdateAvailable, 'text-warning': updateStore.updateCheckError }"
 					@click="openUpdateDialog">
+					<span
+						v-if="updateStore.hasUpdateAvailable"
+						class="q-ml-xs update-button__version"
+						data-cy="update-version">{{ availableLabel }}</span>
 					<q-tooltip
 						anchor="bottom middle"
 						self="top middle"
 						:offset="[10, 10]">
-						{{ $t('components.app-bar.update-available') }}
+						{{ updateLabel }}
 					</q-tooltip>
-				</IconButton>
+				</q-btn>
 			</q-toolbar-title>
 
 			<ExternalLink href="https://github.com/Reaparr/Reaparr">
@@ -113,8 +122,19 @@
 				flat
 				round
 				dense
-				icon="mdi-dots-vertical"
-				:aria-label="$t('components.app-bar.more-actions')">
+				data-cy="more-actions"
+				:aria-label="overflowLabel">
+				<template #label>
+					<q-icon name="mdi-dots-vertical" />
+					<q-badge
+						v-if="updateStore.hasUpdateAvailable || updateStore.updateCheckError"
+						:key="updateStore.newestVersion"
+						floating
+						rounded
+						:color="updateStore.hasUpdateAvailable ? 'positive' : 'warning'"
+						class="app-bar__update-badge"
+						data-cy="mobile-update-badge" />
+				</template>
 				<q-list>
 					<q-item
 						v-close-popup
@@ -130,11 +150,12 @@
 					<q-item
 						v-close-popup
 						clickable
+						data-cy="update-menu-item"
 						@click="openUpdateDialog">
 						<q-item-section avatar>
 							<q-icon name="mdi-download-circle-outline" />
 						</q-item-section>
-						<q-item-section>{{ $t('components.app-bar.update-available') }}</q-item-section>
+						<q-item-section>{{ updateLabel }}</q-item-section>
 					</q-item>
 					<q-item
 						clickable
@@ -169,7 +190,7 @@
 <script setup lang="ts">
 import { useGlobalStore, useDialogStore, useUpdateStore } from '@store';
 import { DialogType } from '@enums';
-import { useClipboard } from '@vueuse/core';
+import { get, useClipboard } from '@vueuse/core';
 
 const props = defineProps<{
 	showNavigationDrawerState?: boolean;
@@ -184,6 +205,20 @@ const dialogStore = useDialogStore();
 const updateStore = useUpdateStore();
 const $q = useQuasar();
 const { copy } = useClipboard({ legacy: true });
+const { t } = useI18n();
+const availableLabel = computed(() => t('components.app-bar.update-available', { version: updateStore.newestVersion }));
+const updateLabel = computed(() => {
+	if (updateStore.updateCheckError) {
+		const failed = t('components.update-available-dialog.failed');
+		return updateStore.hasUpdateAvailable ? `${get(availableLabel)} · ${failed}` : failed;
+	}
+	if (updateStore.hasUpdateAvailable) return get(availableLabel);
+	return updateStore.isChecking ? t('components.update-available-dialog.checking') : t('components.app-bar.updates');
+});
+const overflowLabel = computed(() => {
+	const more = t('components.app-bar.more-actions');
+	return updateStore.hasUpdateAvailable || updateStore.updateCheckError ? `${more}: ${get(updateLabel)}` : more;
+});
 
 function showNavigationDrawer(): void {
 	telemetry.navigationDrawerToggled(props.showNavigationDrawerState === true);
@@ -242,6 +277,56 @@ const emit = defineEmits<{
 
 .app-bar__overflow {
   display: inline-flex;
+}
+
+.app-bar .q-toolbar__title {
+  container-type: inline-size;
+}
+
+@container (max-width: 580px) {
+  .update-button__version {
+    display: none;
+  }
+}
+
+.app-bar .update-button--available {
+  border: 1px solid var(--q-positive);
+  border-radius: 2rem;
+  padding: 0.25rem 0.75rem;
+  background: $dark-md-background-color;
+  box-shadow: 0 0 8px rgba($positive-dark-btn-color, 0.45);
+}
+
+.app-bar .app-bar__update-badge {
+  top: 0;
+  right: 0;
+  width: 0.75rem;
+  height: 0.75rem;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid white;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-bar .update-button--available {
+    animation: update-button-pulse 2.4s ease-in-out infinite;
+  }
+
+  .app-bar__overflow .app-bar__update-badge.bg-positive {
+    animation: update-pulse 1.2s ease-out 3;
+  }
+}
+
+@keyframes update-button-pulse {
+  50% {
+    background-color: rgba($positive-dark-btn-color, 0.35);
+    box-shadow: 0 0 12px 2px rgba($positive-dark-btn-color, 0.85);
+  }
+}
+
+@keyframes update-pulse {
+  from { box-shadow: 0 0 0 0 rgba($positive-dark-btn-color, 0.9); }
+  to { box-shadow: 0 0 0 0.65rem transparent; }
 }
 
 @media (max-width: $breakpoint-xs-max) {

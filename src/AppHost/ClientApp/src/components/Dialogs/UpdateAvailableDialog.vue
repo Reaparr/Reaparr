@@ -1,25 +1,32 @@
 <template>
 	<QCardDialog
 		:name="DialogType.UpdateAvailableDialog"
-		content-height="80"
+		:content-height="updateStore.releaseNotes.length ? '80' : '0'"
 		close-button
 		cy="updatedialog-cy">
 		<template #title>
 			<div class="update-dialog__title">
-				<span>{{ t('components.update-available-dialog.title') }}</span>
+				<span role="status" data-cy="update-status">{{ statusTitle }}</span>
 				<span class="update-dialog__title-versions">
 					<span class="update-dialog__title-version">
 						{{ t('components.update-available-dialog.current-version', { version: globalStore.version }) }}
 					</span>
-					<span class="update-dialog__title-version">
+					<span v-if="updateStore.hasUpdateAvailable" class="update-dialog__title-version">
 						{{ t('components.update-available-dialog.latest-version', { version: updateStore.newestVersion }) }}
 					</span>
 				</span>
 			</div>
 		</template>
 
+		<template #top-row>
+			<div v-if="updateStore.updateCheckError && !updateStore.isChecking" class="text-warning q-py-sm" data-cy="update-error">
+				{{ updateStore.updateCheckError === 'rate-limited' ? t('components.update-available-dialog.rate-limited') : t('components.update-available-dialog.unavailable') }}
+				{{ updateStore.hasUpdateAvailable ? t('components.update-available-dialog.last-known') : '' }}
+			</div>
+		</template>
+
 		<template #default>
-			<div class="update-dialog">
+			<div v-if="updateStore.releaseNotes.length" class="update-dialog">
 				<div class="update-dialog__sidebar">
 					<QScroll class="update-dialog__sidebar-scroll">
 						<div class="update-dialog__sidebar-body">
@@ -48,13 +55,7 @@
 					</QScroll>
 				</div>
 				<div class="update-dialog__content">
-					<div
-						v-if="!updateStore.hasUpdateAvailable"
-						class="update-dialog__empty">
-						{{ t('components.update-available-dialog.no-releases') }}
-					</div>
 					<q-tab-panels
-						v-else
 						v-model="releaseIndex"
 						animated
 						vertical
@@ -68,7 +69,14 @@
 								<div class="update-dialog__panel-body">
 									<div class="update-dialog__panel-header">
 										<div class="column">
-											<span class="update-dialog__panel-version">{{ release.version }}</span>
+											<ExternalLink
+												v-if="release.releaseUrl"
+												:href="release.releaseUrl"
+												cy="selected-release"
+												class="update-dialog__panel-version text-white">
+												{{ release.version }} <q-icon name="mdi-open-in-new" />
+											</ExternalLink>
+											<span v-else class="update-dialog__panel-version">{{ release.version }}</span>
 											<QDateTime
 												:text="release.releaseDate"
 												long-date
@@ -81,11 +89,15 @@
 										class="i18n-formatting update-dialog__notes">
 										<VueMarkdown :source="release.notes" />
 									</div>
+									<p v-else>{{ t('components.update-available-dialog.no-notes') }}</p>
 								</div>
 							</QScroll>
 						</q-tab-panel>
 					</q-tab-panels>
 				</div>
+			</div>
+			<div v-else-if="updateStore.hasUpdateAvailable" class="update-dialog__empty">
+				{{ t('components.update-available-dialog.no-notes') }}
 			</div>
 		</template>
 
@@ -93,6 +105,17 @@
 			<QRow
 				justify="between"
 				gutter="sm">
+				<QCol cols="auto">
+					<BaseButton
+						cy="check-for-updates"
+						flat
+						:outline="false"
+						icon="mdi-refresh"
+						:loading="updateStore.isChecking"
+						:disabled="updateStore.isChecking || updateStore.isDownloading || updateStore.isApplyingUpdate"
+						:label="updateStore.updateCheckError ? t('components.update-available-dialog.retry') : t('components.update-available-dialog.check')"
+						@click="checkForUpdates" />
+				</QCol>
 				<QCol>
 					<QLinearProgress
 						v-if="updateStore.isDownloading"
@@ -101,20 +124,23 @@
 						class="update-dialog__progress" />
 				</QCol>
 				<QCol cols="auto">
-					<!-- Update On Docker -->
-					<ExternalLinkButton
-						v-if="globalStore.isDockerMode"
-						href="https://hub.docker.com/r/reaparr/reaparr/tags"
-						icon="mdi-docker"
-						:label="t('components.update-available-dialog.docker-action')" />
-
-					<!-- Update On Desktop -->
+					<ExternalLink
+						cy="update-changelog"
+						href="https://www.reaparr.rocks/changelog">
+						<BaseButton
+							flat
+							:outline="false"
+							size="md"
+							icon="mdi-open-in-new"
+							:label="t('components.update-available-dialog.changelog')" />
+					</ExternalLink>
+				</QCol>
+				<QCol v-if="globalStore.isDesktopMode" cols="auto">
 					<BaseButton
-						v-else
 						unelevated
 						icon="mdi-update"
 						:label="desktopUpdateButtonLabel"
-						:disabled="!updateStore.hasUpdateAvailable || updateStore.isDownloading || updateStore.isApplyingUpdate"
+						:disabled="!updateStore.hasUpdateAvailable || updateStore.isChecking || updateStore.isDownloading || updateStore.isApplyingUpdate"
 						@click="runDesktopUpdate()" />
 				</QCol>
 			</QRow>
@@ -126,6 +152,7 @@
 import { useUpdateStore } from '@store';
 import { DialogType } from '@enums';
 import { useI18n } from 'vue-i18n';
+import { set } from '@vueuse/core';
 import VueMarkdown from 'vue-markdown-render';
 import QScroll from '@components/Common/QScroll.vue';
 
@@ -135,6 +162,17 @@ const telemetry = useTelemetry();
 const { t } = useI18n();
 const globalStore = useGlobalStore();
 const updateStore = useUpdateStore();
+const statusTitle = computed(() => {
+	if (updateStore.isChecking) return t('components.update-available-dialog.checking');
+	if (updateStore.updateCheckError) return t('components.update-available-dialog.failed');
+	return updateStore.hasUpdateAvailable ? t('components.update-available-dialog.title') : t('components.update-available-dialog.up-to-date');
+});
+
+watch(() => updateStore.newestVersion, () => set(releaseIndex, 0));
+
+function checkForUpdates(): void {
+	useSubscription(updateStore.checkForUpdate().subscribe());
+}
 
 const desktopUpdateButtonLabel = computed(() => {
 	if (updateStore.isApplyingUpdate) {
@@ -169,6 +207,18 @@ function runDesktopUpdate() {
 	height: 100%;
 	min-height: 0;
 	overflow: hidden;
+}
+
+@media (max-width: 599px) {
+	.update-dialog {
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: 6rem minmax(0, 1fr);
+		gap: 0;
+	}
+
+	.update-dialog__notes {
+		overflow-x: auto;
+	}
 }
 
 .update-dialog__sidebar {

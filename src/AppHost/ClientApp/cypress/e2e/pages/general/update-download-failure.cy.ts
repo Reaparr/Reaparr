@@ -7,6 +7,7 @@ describe('Desktop update download failure', () => {
 		cy.basePageSetup({ isLoggedIn: true, plexAccountCount: 0, plexServerCount: 0 }).then(() => {
 			cy.intercept({ url: '**/api/**', middleware: true }, (request) => {
 				request.on('before:response', (response) => {
+					response.headers['access-control-expose-headers'] = 'X-Reaparr-Platform';
 					response.headers['x-reaparr-platform'] = 'desktop';
 				});
 			});
