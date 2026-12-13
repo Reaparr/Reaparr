@@ -8,7 +8,8 @@ public class DownloadTaskFileBaseConfiguration : IEntityTypeConfiguration<Downlo
 
         builder.HasIndex(x => x.DownloadStatus);
 
-        // TODO:This can be removed once the EF Core issue is fixed: https://github.com/dotnet/efcore/issues/28443
+        // TODO: Map DirectoryMeta with ToJson() once EF Core can read JSON on abstract TPC base types.
+        // https://github.com/dotnet/efcore/issues/39814
         builder.Property(b => b.DirectoryMeta).HasJsonConversion().IsUnicode();
 
         builder.Property(b => b.DirectDownloadSnapshot).HasJsonConversion().IsUnicode();
