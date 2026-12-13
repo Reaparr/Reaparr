@@ -97,7 +97,8 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
             if (!_log.IsEnabled(level))
                 return;
 
-            _log.Here()
+            _log.ForContext("RequestUri", requestUri)
+                .Here()
                 .Write(
                     level,
                     "HTTP {Method} {RequestPath} {Outcome} after {AttemptCount} attempts ({RetryAttempt} of {RetryCount} retries) in {ElapsedMilliseconds} ms; status {StatusCode}, failure {FailureType}",

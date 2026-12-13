@@ -79,6 +79,7 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
         response.IsSuccessStatusCode.ShouldBe(recovers);
         var events = TestCorrelator.GetLogEventsFromContextId(capture.Id).ToArray();
         events.Select(entry => entry.Level).ShouldBe([LogEventLevel.Verbose, expected]);
+        events[1].GetStringProperty("RequestUri").ShouldBe($"http://plex.test{path}?token=private-value");
         events[1].GetIntProperty("AttemptCount").ShouldBe(2);
         events[1].GetIntProperty("RetryCount").ShouldBe(1);
         events[1].GetIntProperty("StatusCode").ShouldBe((int)response.StatusCode);
