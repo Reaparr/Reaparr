@@ -147,7 +147,7 @@ public static partial class DbContextExtensions
             AddMovies();
 
         Add(dbContext.DownloadTaskPhotoFolders, DownloadTaskType.PhotoFolder);
-        Add(dbContext.DownloadTaskPhotoImageFiles, DownloadTaskType.PhotoImage);
+        Add(dbContext.DownloadTaskPhotoImageFiles, DownloadTaskType.PhotoAsset);
         Add(dbContext.DownloadTaskMusicArtists, DownloadTaskType.MusicArtist);
         Add(dbContext.DownloadTaskMusicAlbums, DownloadTaskType.MusicAlbum);
         Add(dbContext.DownloadTaskMusicTracks, DownloadTaskType.MusicTrack);
@@ -233,7 +233,7 @@ public static partial class DbContextExtensions
         );
         await AddActiveDownloadDirectoriesAsync(
             dbContext.DownloadTaskPhotoImageFiles,
-            DownloadTaskType.PhotoImage,
+            DownloadTaskType.PhotoAsset,
             excludedKeys,
             directories,
             cancellationToken
@@ -285,7 +285,7 @@ public static partial class DbContextExtensions
         SelectTaskType(nameof(IReaparrDbContext.DownloadTaskTvShowEpisodeFile), DownloadTaskType.EpisodeData),
         SelectTaskType(nameof(IReaparrDbContext.DownloadTaskMovieFile), DownloadTaskType.MovieData),
         SelectTaskType(nameof(IReaparrDbContext.DownloadTaskPhotoFolders), DownloadTaskType.PhotoFolder),
-        SelectTaskType(nameof(IReaparrDbContext.DownloadTaskPhotoImageFiles), DownloadTaskType.PhotoImage),
+        SelectTaskType(nameof(IReaparrDbContext.DownloadTaskPhotoImageFiles), DownloadTaskType.PhotoAsset),
         SelectTaskType(nameof(IReaparrDbContext.DownloadTaskMusicArtists), DownloadTaskType.MusicArtist),
         SelectTaskType(nameof(IReaparrDbContext.DownloadTaskMusicAlbums), DownloadTaskType.MusicAlbum),
         SelectTaskType(nameof(IReaparrDbContext.DownloadTaskMusicTracks), DownloadTaskType.MusicTrack),
@@ -407,7 +407,7 @@ public static partial class DbContextExtensions
                 case DownloadTaskType.PhotoFolder:
                     return await GetPhotoFolderTaskAsync(dbContext, id, cancellationToken);
 
-                case DownloadTaskType.PhotoImage:
+                case DownloadTaskType.PhotoAsset:
                     return (await LoadFileAsync(dbContext.DownloadTaskPhotoImageFiles))?.ToGeneric();
                 case DownloadTaskType.MusicArtist:
                     return (await LoadAsync(dbContext.DownloadTaskMusicArtists.IncludeAll()))?.ToGeneric();
@@ -509,7 +509,7 @@ public static partial class DbContextExtensions
                         .Select(x => x.DownloadStatus)
                         .FirstOrDefaultAsync(cancellationToken);
 
-                case DownloadTaskType.PhotoImage:
+                case DownloadTaskType.PhotoAsset:
                     return await dbContext
                         .DownloadTaskPhotoImageFiles.Where(x => x.Id == key.Id)
                         .Select(x => x.DownloadStatus)
@@ -591,7 +591,7 @@ public static partial class DbContextExtensions
                     .DownloadTaskTvShowEpisodeFile.Include(x => x.PlexServer)
                     .Include(x => x.PlexLibrary)
                     .FirstOrDefaultAsync(x => x.Id == key.Id, cancellationToken);
-            case DownloadTaskType.PhotoImage:
+            case DownloadTaskType.PhotoAsset:
                 return await dbContext
                     .DownloadTaskPhotoImageFiles.IgnoreQueryFilters(["IsEnabled"])
                     .Include(x => x.PlexServer)
@@ -634,7 +634,7 @@ public static partial class DbContextExtensions
 
         await AddFilesAsync(dbContext.DownloadTaskMovieFile, DownloadTaskType.MovieData);
         await AddFilesAsync(dbContext.DownloadTaskTvShowEpisodeFile, DownloadTaskType.EpisodeData);
-        await AddFilesAsync(dbContext.DownloadTaskPhotoImageFiles, DownloadTaskType.PhotoImage);
+        await AddFilesAsync(dbContext.DownloadTaskPhotoImageFiles, DownloadTaskType.PhotoAsset);
         await AddFilesAsync(dbContext.DownloadTaskMusicTrackFiles, DownloadTaskType.MusicTrackData);
         await AddFilesAsync(dbContext.DownloadTaskOtherVideoFiles, DownloadTaskType.OtherVideoData);
 
@@ -1065,7 +1065,7 @@ public static partial class DbContextExtensions
                         Title = x.Title,
                         FullTitle = x.FullTitle,
                         MediaType = PlexMediaType.PhotoImage,
-                        DownloadTaskType = DownloadTaskType.PhotoImage,
+                        DownloadTaskType = DownloadTaskType.PhotoAsset,
                         DownloadStatus = x.DownloadStatus,
                         CreatedAt = x.CreatedAt,
                         PlexServerId = x.PlexServerId,
@@ -1331,7 +1331,7 @@ public static partial class DbContextExtensions
                         cancellationToken
                     );
                 break;
-            case DownloadTaskType.PhotoImage:
+            case DownloadTaskType.PhotoAsset:
                 await dbContext
                     .DownloadTaskPhotoImageFiles.Where(x => x.Id == key.Id)
                     .ExecuteUpdateAsync(
@@ -1434,7 +1434,7 @@ public static partial class DbContextExtensions
                         cancellationToken
                     );
                 break;
-            case DownloadTaskType.PhotoImage:
+            case DownloadTaskType.PhotoAsset:
                 await dbContext
                     .DownloadTaskPhotoImageFiles.Where(x => x.Id == key.Id)
                     .ExecuteUpdateAsync(
@@ -1535,7 +1535,7 @@ public static partial class DbContextExtensions
                         cancellationToken
                     );
                 break;
-            case DownloadTaskType.PhotoImage:
+            case DownloadTaskType.PhotoAsset:
                 await dbContext
                     .DownloadTaskPhotoImageFiles.Where(x => x.Id == key.Id)
                     .ExecuteUpdateAsync(
@@ -1624,7 +1624,7 @@ public static partial class DbContextExtensions
                         cancellationToken
                     );
                 break;
-            case DownloadTaskType.PhotoImage:
+            case DownloadTaskType.PhotoAsset:
                 await dbContext
                     .DownloadTaskPhotoImageFiles.Where(x => x.Id == key.Id)
                     .ExecuteUpdateAsync(
@@ -2141,7 +2141,7 @@ public static partial class DbContextExtensions
             }
             case DownloadTaskType.PhotoFolder when integration is null:
                 return await GetPhotoFolderRootKeyAsync(dbContext, key, cancellationToken);
-            case DownloadTaskType.PhotoImage when integration is null:
+            case DownloadTaskType.PhotoAsset when integration is null:
             {
                 var file = await dbContext
                     .DownloadTaskPhotoImageFiles.Where(x => x.Id == key.Id)

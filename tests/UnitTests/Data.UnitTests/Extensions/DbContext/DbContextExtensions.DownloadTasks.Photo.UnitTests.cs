@@ -71,9 +71,9 @@ public class DbContextExtensionsDownloadTasksPhotoUnitTests : BaseUnitTest
         rootFile.ToParentKey().ShouldBe(root.ToKey());
         childFile.ToParentKey().ShouldBe(child.ToKey());
         DownloadTaskType.PhotoFolder.ToPlexMediaType().ShouldBe(PlexMediaType.PhotoAlbum);
-        DownloadTaskType.PhotoImage.ToPlexMediaType().ShouldBe(PlexMediaType.PhotoImage);
+        DownloadTaskType.PhotoAsset.ToPlexMediaType().ShouldBe(PlexMediaType.PhotoImage);
         DownloadTaskType.PhotoFolder.ToDownloadTaskString().ToDownloadTaskType().ShouldBe(DownloadTaskType.PhotoFolder);
-        DownloadTaskType.PhotoImage.ToDownloadTaskString().ToDownloadTaskType().ShouldBe(DownloadTaskType.PhotoImage);
+        DownloadTaskType.PhotoAsset.ToDownloadTaskString().ToDownloadTaskType().ShouldBe(DownloadTaskType.PhotoAsset);
 
         var detail = await dbContext.GetDownloadTaskAsync(root.ToKey(), CancellationToken);
         detail.ShouldNotBeNull();

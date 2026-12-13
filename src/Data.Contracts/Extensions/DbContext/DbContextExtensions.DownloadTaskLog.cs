@@ -109,7 +109,7 @@ public static partial class DbContextExtensions
                     .ApplyTake(take ?? 0)
                     .ToListAsync(ct)
             ),
-            DownloadTaskType.PhotoImage => await Result.Try(async Task<List<DownloadTaskLogBase>> () =>
+            DownloadTaskType.PhotoAsset => await Result.Try(async Task<List<DownloadTaskLogBase>> () =>
                 await dbContext
                     .DownloadTaskPhotoImageFileLogs.Where(x => x.DownloadTaskFileId == downloadTaskKey.Id)
                     .ApplyWhere(sinceId != null, x => x.Id > sinceId)
@@ -205,7 +205,7 @@ public static partial class DbContextExtensions
                     .DownloadTaskPhotoImageFileLogs.Where(x => fileIds.Contains(x.DownloadTaskFileId))
                     .ExecuteDeleteAsync(ct);
             }),
-            DownloadTaskType.PhotoImage => await Result.Try(() =>
+            DownloadTaskType.PhotoAsset => await Result.Try(() =>
                 dbContext
                     .DownloadTaskPhotoImageFileLogs.Where(x => x.DownloadTaskFileId == downloadTaskKey.Id)
                     .ExecuteDeleteAsync(ct)
@@ -306,7 +306,7 @@ public static partial class DbContextExtensions
             );
         }
 
-        if (downloadTaskKey.Type is DownloadTaskType.PhotoImage)
+        if (downloadTaskKey.Type is DownloadTaskType.PhotoAsset)
         {
             await dbContext.DownloadTaskPhotoImageFileLogs.AddAsync(
                 new DownloadTaskPhotoImageFileLog

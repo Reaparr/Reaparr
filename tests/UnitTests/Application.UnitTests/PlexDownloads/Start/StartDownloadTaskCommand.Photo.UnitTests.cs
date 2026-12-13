@@ -33,7 +33,7 @@ public class StartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<StartD
         await dbContext.SaveChangesAsync(CancellationToken);
 
         var childKeys = await dbContext.GetDownloadableChildTaskKeys(root.ToKey(), CancellationToken);
-        childKeys.Select(x => x.Type).ShouldAllBe(x => x == DownloadTaskType.PhotoImage);
+        childKeys.Select(x => x.Type).ShouldAllBe(x => x == DownloadTaskType.PhotoAsset);
         childKeys.Count.ShouldBe(2);
         var expectedFiles = await dbContext
             .DownloadTaskPhotoImageFiles.OrderBy(x => x.Id)

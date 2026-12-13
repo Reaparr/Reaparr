@@ -18,7 +18,7 @@ public static partial class EnumMapperExtensions
         ["Track"] = DownloadTaskType.MusicTrack,
         ["TrackData"] = DownloadTaskType.MusicTrackData,
         ["PhotoFolder"] = DownloadTaskType.PhotoFolder,
-        ["PhotoImage"] = DownloadTaskType.PhotoImage,
+        ["PhotoAsset"] = DownloadTaskType.PhotoAsset,
         ["OtherVideo"] = DownloadTaskType.OtherVideo,
         ["OtherVideoData"] = DownloadTaskType.OtherVideoData,
     };
@@ -65,7 +65,7 @@ public static partial class EnumMapperExtensions
             DownloadTaskType.MusicTrack => "Track",
             DownloadTaskType.MusicTrackData => "TrackData",
             DownloadTaskType.PhotoFolder => "PhotoFolder",
-            DownloadTaskType.PhotoImage => "PhotoImage",
+            DownloadTaskType.PhotoAsset => "PhotoAsset",
             DownloadTaskType.OtherVideo => "OtherVideo",
             DownloadTaskType.OtherVideoData => "OtherVideoData",
             _ => DefaultException(),
@@ -100,7 +100,7 @@ public static partial class EnumMapperExtensions
             DownloadTaskType.MovieData
             or DownloadTaskType.EpisodeData
             or DownloadTaskType.MusicTrackData
-            or DownloadTaskType.PhotoImage
+            or DownloadTaskType.PhotoAsset
             or DownloadTaskType.OtherVideoData => true,
             var _ => throw new ArgumentOutOfRangeException(nameof(value), value, null),
         };
@@ -117,7 +117,7 @@ public static partial class EnumMapperExtensions
             DownloadTaskType.MusicAlbum => PlexMediaType.MusicAlbum,
             DownloadTaskType.MusicTrack or DownloadTaskType.MusicTrackData => PlexMediaType.MusicTrack,
             DownloadTaskType.PhotoFolder => PlexMediaType.PhotoAlbum,
-            DownloadTaskType.PhotoImage => PlexMediaType.PhotoImage,
+            DownloadTaskType.PhotoAsset => PlexMediaType.PhotoImage,
             DownloadTaskType.OtherVideo or DownloadTaskType.OtherVideoData => PlexMediaType.OtherVideos,
             DownloadTaskType.None => PlexMediaType.None,
             _ => throw new ArgumentOutOfRangeException(nameof(value), value, null),

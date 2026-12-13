@@ -70,8 +70,8 @@ public class DbContextExtensionsDownloadTaskLogPhotoUnitTests : BaseUnitTest
     [Test]
     [Arguments(DownloadTaskType.PhotoFolder, false)]
     [Arguments(DownloadTaskType.PhotoFolder, true)]
-    [Arguments(DownloadTaskType.PhotoImage, false)]
-    [Arguments(DownloadTaskType.PhotoImage, true)]
+    [Arguments(DownloadTaskType.PhotoAsset, false)]
+    [Arguments(DownloadTaskType.PhotoAsset, true)]
     public async Task ShouldReturnOrderedPhotoLogsForRequestedScope_WhenNestedAndSiblingLogsExist(
         DownloadTaskType type,
         bool incremental

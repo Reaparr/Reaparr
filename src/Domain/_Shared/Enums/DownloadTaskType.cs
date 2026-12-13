@@ -47,8 +47,9 @@ public enum DownloadTaskType
     [JsonStringEnumMemberName(nameof(PhotoFolder))]
     PhotoFolder = 11,
 
-    [JsonStringEnumMemberName(nameof(PhotoImage))] // TODO Rename to PhotoAsset as it can be an image or video file.
-    PhotoImage = 12,
+    /// <summary>Images and video clips in a photo library share one task type.</summary>
+    [JsonStringEnumMemberName(nameof(PhotoAsset))]
+    PhotoAsset = 12,
 
     [JsonStringEnumMemberName(nameof(OtherVideo))]
     OtherVideo = 14,

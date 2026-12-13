@@ -93,7 +93,7 @@ public class ReaparrDbContextExtensionsGetDownloadProgressTasksByServerAsyncUnit
             additionalRoot.DownloadTaskType.ShouldBe(DownloadTaskType.PhotoFolder);
             additionalRoot.Children.Select(x => x.ParentId).ShouldBe([rootId, rootId]);
             additionalRoot.Children.ShouldAllBe(x =>
-                x.DownloadTaskType == DownloadTaskType.PhotoImage && x.IsDownloadable
+                x.DownloadTaskType == DownloadTaskType.PhotoAsset && x.IsDownloadable
             );
         }
         allTasks.ShouldAllBe(x => serverIds.Contains(x.PlexServerId));

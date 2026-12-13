@@ -15,7 +15,7 @@ public static partial class FakeData
     )
     {
         return new Faker<DownloadTaskPhotoImageFile>()
-            .ApplyDownloadTaskFileBase(DownloadTaskType.PhotoImage)
+            .ApplyDownloadTaskFileBase(DownloadTaskType.PhotoAsset)
             .UseSeed(seed.Next())
             .Ignore(x => x.Parent)
             .Ignore(x => x.ParentId)

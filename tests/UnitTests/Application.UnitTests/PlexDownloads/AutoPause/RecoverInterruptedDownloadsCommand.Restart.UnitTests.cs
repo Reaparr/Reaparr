@@ -27,7 +27,7 @@ public class RecoverInterruptedDownloadsCommandRestartUnitTests
                     DownloadTaskType.MovieData,
                     DownloadTaskType.EpisodeData,
                     DownloadTaskType.MusicTrackData,
-                    DownloadTaskType.PhotoImage,
+                    DownloadTaskType.PhotoAsset,
                     DownloadTaskType.OtherVideoData,
                 }
                     .OrderBy(x => x)

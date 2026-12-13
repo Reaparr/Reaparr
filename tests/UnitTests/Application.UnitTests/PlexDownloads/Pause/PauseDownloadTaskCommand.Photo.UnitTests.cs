@@ -3,11 +3,11 @@ namespace Reaparr.Application.UnitTests;
 public class PauseDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<PauseDownloadTaskCommand>
 {
     [Test]
-    [Arguments(DownloadStatus.Downloading, DownloadStatus.Paused, DownloadTaskType.PhotoImage)]
-    [Arguments(DownloadStatus.DownloadFinished, DownloadStatus.MovePaused, DownloadTaskType.PhotoImage)]
-    [Arguments(DownloadStatus.Moving, DownloadStatus.MovePaused, DownloadTaskType.PhotoImage)]
-    [Arguments(DownloadStatus.MoveFinished, DownloadStatus.MoveFinished, DownloadTaskType.PhotoImage)]
-    [Arguments(DownloadStatus.Completed, DownloadStatus.Completed, DownloadTaskType.PhotoImage)]
+    [Arguments(DownloadStatus.Downloading, DownloadStatus.Paused, DownloadTaskType.PhotoAsset)]
+    [Arguments(DownloadStatus.DownloadFinished, DownloadStatus.MovePaused, DownloadTaskType.PhotoAsset)]
+    [Arguments(DownloadStatus.Moving, DownloadStatus.MovePaused, DownloadTaskType.PhotoAsset)]
+    [Arguments(DownloadStatus.MoveFinished, DownloadStatus.MoveFinished, DownloadTaskType.PhotoAsset)]
+    [Arguments(DownloadStatus.Completed, DownloadStatus.Completed, DownloadTaskType.PhotoAsset)]
     [Arguments(DownloadStatus.Downloading, DownloadStatus.Paused, DownloadTaskType.PhotoFolder)]
     public async Task ShouldPauseSelectedPhotoFilesAndPreserveFinishedMoves_WhenPausing(
         DownloadStatus before,

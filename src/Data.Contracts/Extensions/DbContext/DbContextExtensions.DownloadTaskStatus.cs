@@ -214,7 +214,7 @@ public static partial class DbContextExtensions
                             .FirstOrDefaultAsync(cancellationToken);
                         break;
                     }
-                    case DownloadTaskType.PhotoImage:
+                    case DownloadTaskType.PhotoAsset:
                         parentKey = await dbContext
                             .DownloadTaskPhotoImageFiles.Where(x => x.Id == currentParentKey.Id)
                             .ProjectToParentKey()
@@ -367,7 +367,7 @@ public static partial class DbContextExtensions
             DownloadTaskType.Episode => UpdateStatusAsync(dbContext.DownloadTaskTvShowEpisode),
             DownloadTaskType.EpisodeData => UpdateStatusAsync(dbContext.DownloadTaskTvShowEpisodeFile),
             DownloadTaskType.PhotoFolder => UpdateStatusAsync(dbContext.DownloadTaskPhotoFolders),
-            DownloadTaskType.PhotoImage => UpdateStatusAsync(dbContext.DownloadTaskPhotoImageFiles),
+            DownloadTaskType.PhotoAsset => UpdateStatusAsync(dbContext.DownloadTaskPhotoImageFiles),
             DownloadTaskType.MusicArtist => UpdateStatusAsync(dbContext.DownloadTaskMusicArtists),
             DownloadTaskType.MusicAlbum => UpdateStatusAsync(dbContext.DownloadTaskMusicAlbums),
             DownloadTaskType.MusicTrack => UpdateStatusAsync(dbContext.DownloadTaskMusicTracks),
@@ -430,7 +430,7 @@ public static partial class DbContextExtensions
                     .DownloadTaskPhotoFolders.Where(x => x.Id == key.Id)
                     .Select(x => (DownloadStatus?)x.DownloadStatus)
                     .FirstOrDefaultAsync(CancellationToken.None);
-            case DownloadTaskType.PhotoImage:
+            case DownloadTaskType.PhotoAsset:
                 return await dbContext
                     .DownloadTaskPhotoImageFiles.Where(x => x.Id == key.Id)
                     .Select(x => (DownloadStatus?)x.DownloadStatus)

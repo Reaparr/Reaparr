@@ -568,7 +568,7 @@ internal sealed class PhotoDownloadSelector
         try
         {
             var root = Path.GetFullPath(directory.DestinationRootPath);
-            var full = Path.GetFullPath(directory.GetDestinationFilePath(DownloadTaskType.PhotoImage, fileName));
+            var full = Path.GetFullPath(directory.GetDestinationFilePath(DownloadTaskType.PhotoAsset, fileName));
             var prefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
             if (!full.StartsWith(prefix, DestinationPathComparison))
                 return false;

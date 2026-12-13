@@ -157,7 +157,7 @@ public sealed partial class NotificationDispatcher
                     .Include(x => x.SonarrIntegration)
                     .Include(x => x.RadarrIntegration)
                     .FirstOrDefaultAsync(x => x.Id == taskId, CancellationToken.None),
-                DownloadTaskType.PhotoImage => await dbContext
+                DownloadTaskType.PhotoAsset => await dbContext
                     .DownloadTaskPhotoImageFiles.IgnoreQueryFilters(["IsEnabled"])
                     .Include(x => x.PlexServer)
                     .Include(x => x.PlexLibrary)

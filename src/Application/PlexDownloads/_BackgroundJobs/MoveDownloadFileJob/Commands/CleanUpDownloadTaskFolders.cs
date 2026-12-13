@@ -57,7 +57,7 @@ public class CleanUpDownloadTaskFoldersCommandHandler : ICommandHandler<CleanUpD
 
         HashSet<string>? activeDirectories = null;
         bool hasOtherActiveTasksInDirectory;
-        if (downloadTask.DownloadTaskType is DownloadTaskType.PhotoImage)
+        if (downloadTask.DownloadTaskType is DownloadTaskType.PhotoAsset)
         {
             var rawActiveDirectories = await _dbContext.GetActiveDownloadDirectoriesAsync(
                 [downloadTask.ToKey()],
@@ -88,7 +88,7 @@ public class CleanUpDownloadTaskFoldersCommandHandler : ICommandHandler<CleanUpD
             downloadTask.DownloadTaskType
         );
 
-        if (downloadTask.DownloadTaskType is DownloadTaskType.PhotoImage)
+        if (downloadTask.DownloadTaskType is DownloadTaskType.PhotoAsset)
             return DeletePhotoDirectoriesFromFilePath(filePath, protectedCategoryDirectory, activeDirectories!);
 
         // Remove empty media folders without crossing the category root or active sibling downloads.

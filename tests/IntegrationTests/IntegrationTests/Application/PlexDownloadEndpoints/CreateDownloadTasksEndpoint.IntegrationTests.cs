@@ -260,7 +260,7 @@ public class CreateDownloadTasksEndpointIntegrationTests : BaseIntegrationTests
         {
             expectedFiles.Add(
                 (
-                    DownloadTaskType.PhotoImage,
+                    DownloadTaskType.PhotoAsset,
                     photo.PlexApiRatingKey,
                     photo.PlexApiMediaId,
                     photo.PlexApiPartId,
@@ -425,7 +425,7 @@ public class CreateDownloadTasksEndpointIntegrationTests : BaseIntegrationTests
         nodes.Select(x => x.Id).Distinct().Count().ShouldBe(nodes.Count);
         var photoFolder = nodes.Single(x => x.DownloadTaskType == DownloadTaskType.PhotoFolder);
         photoFolder.Children.Count.ShouldBe(2);
-        photoFolder.Children.ShouldAllBe(x => x.DownloadTaskType == DownloadTaskType.PhotoImage);
+        photoFolder.Children.ShouldAllBe(x => x.DownloadTaskType == DownloadTaskType.PhotoAsset);
         photoFolder.Children.ShouldAllBe(x => x.ParentId == photoFolder.Id);
         nodes.Count(x => x.DownloadTaskType == DownloadTaskType.Movie).ShouldBe(3);
         nodes.Count(x => x.DownloadTaskType == DownloadTaskType.TvShow).ShouldBe(1);
@@ -676,7 +676,7 @@ public class CreateDownloadTasksEndpointIntegrationTests : BaseIntegrationTests
             GetDownloadTaskByGuidEndpoint,
             GetDownloadTaskByGuidRequest,
             ResultDTO<DownloadTaskDTO>
-        >(new GetDownloadTaskByGuidRequest(DownloadTaskType.PhotoImage) { DownloadTaskGuid = files[0].Id });
+        >(new GetDownloadTaskByGuidRequest(DownloadTaskType.PhotoAsset) { DownloadTaskGuid = files[0].Id });
         folderDto.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
         folderDto.Result.IsSuccess.ShouldBeTrue();
         folderDto.Result.Errors.Count.ShouldBe(0);
@@ -685,6 +685,19 @@ public class CreateDownloadTasksEndpointIntegrationTests : BaseIntegrationTests
         fileDto.Result.IsSuccess.ShouldBeTrue();
         fileDto.Result.Errors.Count.ShouldBe(0);
         fileDto.Result.Value.ShouldNotBeNull().Id.ShouldBe(files[0].Id);
+
+        var detailUrl = $"{ApiRoutes.DownloadController}/detail/{files[0].Id}";
+        using var detail = await client.GetAsync($"{detailUrl}?type=PhotoAsset", CancellationToken);
+        detail.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var body = System.Text.Json.JsonDocument.Parse(await detail.Content.ReadAsStringAsync(CancellationToken));
+        var task = body.RootElement.GetProperty("value");
+        task.GetProperty("id").GetGuid().ShouldBe(files[0].Id);
+        task.GetProperty("downloadTaskType").GetString().ShouldBe("PhotoAsset");
+        foreach (var invalid in new[] { "PhotoImage", "13", "Movie,TvShow", "Movie&type=TvShow" })
+        {
+            using var rejected = await client.GetAsync($"{detailUrl}?type={invalid}", CancellationToken);
+            rejected.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        }
     }
 
     [Test]

@@ -304,7 +304,7 @@ public class DownloadTaskUpdateDispatcherPhotoUnitTests : BaseUnitTest<DownloadT
             Id = Guid.NewGuid(),
             PlexServerId = 42,
             PlexLibraryId = 84,
-            Type = DownloadTaskType.PhotoImage,
+            Type = DownloadTaskType.PhotoAsset,
         };
         IReadOnlyCollection<Guid>? deletedIds = null;
         IReadOnlyCollection<DownloadPatchDTO>? upserts = null;

@@ -14,7 +14,7 @@ public class DownloadTaskDirectoryExtensionsUnitTests : BaseUnitTest
     [Arguments(DownloadTaskType.MusicTrack, "Music", "Artist/Album")]
     [Arguments(DownloadTaskType.MusicTrackData, "Music", "Artist/Album")]
     [Arguments(DownloadTaskType.PhotoFolder, "Photos", "Photos")]
-    [Arguments(DownloadTaskType.PhotoImage, "Photos", "Photos")]
+    [Arguments(DownloadTaskType.PhotoAsset, "Photos", "Photos")]
     [Arguments(DownloadTaskType.OtherVideo, "OtherVideos", "Video")]
     [Arguments(DownloadTaskType.OtherVideoData, "OtherVideos", "Video")]
     public void ShouldResolveDownloadAndDestinationDirectories(
