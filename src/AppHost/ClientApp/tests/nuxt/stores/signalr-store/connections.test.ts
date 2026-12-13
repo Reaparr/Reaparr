@@ -2,10 +2,11 @@ import { describe, beforeAll, beforeEach, test, expect, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { HubConnectionState } from '@microsoft/signalr';
 import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-test-base';
-import { useSignalrStore, useLibraryStore, useDownloadStore, useNotificationsStore } from '@store';
+import { useBackgroundJobsStore, useSignalrStore, useLibraryStore, useDownloadStore, useNotificationsStore } from '@store';
+import { BackgroundJobsPaths } from '@api/generated/BackgroundJobs';
 import { NotificationPaths, PlexLibraryPaths } from '@api/api-paths';
-import { DownloadStatus, LibrarySyncJobStatus, LogSeverity, MessageTypes, NotificationLevel, PlexMediaType, type NotificationDTO, type ServerDownloadProgressDTO } from '@dto';
-import { generateFailedResultDTO, generateLibrarySyncJobQueue, generateResultDTO } from '@mock';
+import { DownloadStatus, JobStatus, JobTypes, LibrarySyncJobStatus, LogSeverity, MessageTypes, NotificationLevel, PlexMediaType, type NotificationDTO, type ServerDownloadProgressDTO } from '@dto';
+import { generateFailedResultDTO, generateJobStatusUpdate, generateLibrarySyncJobQueue, generateResultDTO } from '@mock';
 import { flushPromises } from '@vue/test-utils';
 
 type HubName = 'progress' | 'download' | 'notifications' | 'logs';
@@ -90,6 +91,206 @@ describe('SignalrStore connections', () => {
 		expect(notificationsHub.start).toHaveBeenCalledTimes(0);
 	});
 
+	test('repairs jobs and the persisted queue on progress reconnect only and ignores the old session', async () => {
+		const signalr = useSignalrStore();
+		const jobs = useBackgroundJobsStore();
+		const library = useLibraryStore();
+		const progress = hubConnections.get('progress')!;
+		const path = BackgroundJobsPaths.getAllBackgroundJobsEndpoint();
+		const queuePath = PlexLibraryPaths.getLibrarySyncStatusEndpoint();
+		const queue = generateLibrarySyncJobQueue({ plexLibraryId: 11, plexServerId: 1, status: LibrarySyncJobStatus.Processing });
+		const job = generateJobStatusUpdate({ jobType: JobTypes.LibrarySyncJob, jobStatus: JobStatus.Started, data: {} });
+		mock.onGet(path).reply(200, generateResultDTO([job]));
+		mock.onGet(queuePath).reply(200, generateResultDTO([queue]));
+		mock.onGet(PlexLibraryPaths.getAllPlexLibrariesEndpoint()).reply(200, generateResultDTO([]));
+		await subscribeSpyTo(signalr.setup()).onComplete();
+		await subscribeSpyTo(jobs.setup()).onComplete();
+		await subscribeSpyTo(library.setup()).onComplete();
+		await subscribeSpyTo(library.setup()).onComplete();
+		expect(jobs.running.has(job.id)).toBe(true);
+		expect(library.getIsLibrarySyncing(11)).toBe(true);
+		mock.onGet(path).reply(200, generateResultDTO([]));
+		mock.onGet(queuePath).reply(200, generateResultDTO([{ ...queue, status: LibrarySyncJobStatus.Completed }]));
+		mock.resetHistory();
+		const oldHandler = progress.handlers.get(MessageTypes.JobStatusUpdate)!;
+		progress.reconnected?.();
+		await flushPromises();
+		expect(jobs.running.size).toBe(0);
+		expect(library.getLibrarySyncQueue(11)?.status).toBe(LibrarySyncJobStatus.Completed);
+		expect(mock.history.get.filter((request) => request.url === path)).toHaveLength(1);
+		expect(mock.history.get.filter((request) => request.url === queuePath)).toHaveLength(1);
+		await signalr.resetSession();
+		mock.resetHistory();
+		oldHandler(job);
+		progress.reconnected?.();
+		await flushPromises();
+		expect(jobs.running.size).toBe(0);
+		expect(mock.history.get).toHaveLength(0);
+	});
+
+	test.each(['progress', 'notifications'] as const)('shares one queue read when %s reconnects first', async (first) => {
+		const signalr = useSignalrStore();
+		const library = useLibraryStore();
+		const path = PlexLibraryPaths.getLibrarySyncStatusEndpoint();
+		mock.onGet(PlexLibraryPaths.getAllPlexLibrariesEndpoint()).reply(200, generateResultDTO([]));
+		await subscribeSpyTo(library.setup()).onComplete();
+		await subscribeSpyTo(signalr.setup()).onComplete();
+		const queue = generateLibrarySyncJobQueue({ plexLibraryId: 11, plexServerId: 1, status: LibrarySyncJobStatus.Processing });
+		const held = Promise.withResolvers<[number, unknown]>();
+		mock.onGet(path).reply(() => held.promise);
+		mock.resetHistory();
+		const second = first === 'progress' ? 'notifications' : 'progress';
+		hubConnections.get(first)!.reconnected?.();
+		await flushPromises();
+		hubConnections.get(second)!.reconnected?.();
+		await flushPromises();
+		expect(mock.history.get.filter((request) => request.url === path)).toHaveLength(1);
+		held.resolve([200, generateResultDTO([queue])]);
+		await flushPromises();
+		expect(library.getLibrarySyncQueue(11)).toEqual(queue);
+
+		mock.onGet(path).reply(200, generateResultDTO([]));
+		hubConnections.get(second)!.reconnected?.();
+		await flushPromises();
+		expect(mock.history.get.filter((request) => request.url === path)).toHaveLength(2);
+		expect(library.syncQueues).toEqual([]);
+		await signalr.resetSession();
+	});
+
+	test('Should release a failed shared queue read without losing jobs, notifications or the last queue', async () => {
+		// Arrange
+		const signalr = useSignalrStore();
+		const library = useLibraryStore();
+		const jobs = useBackgroundJobsStore();
+		const notifications = useNotificationsStore();
+		const path = PlexLibraryPaths.getLibrarySyncStatusEndpoint();
+		const previous = generateLibrarySyncJobQueue({ plexServerId: 2, plexLibraryId: 17, createdAt: '2026-02-01T12:00:00Z' });
+		const job = generateJobStatusUpdate({
+			jobType: JobTypes.LibrarySyncJob, jobStatus: JobStatus.Started, data: { libraryId: 17, serverId: 2 },
+			partial: { id: 'library-fire', jobStartTime: '2026-02-01T12:01:00Z' },
+		});
+		mock.onGet(PlexLibraryPaths.getAllPlexLibrariesEndpoint()).reply(200, generateResultDTO([]));
+		mock.onGet(path).reply(200, generateResultDTO([previous]));
+		await subscribeSpyTo(library.setup()).onComplete();
+		await subscribeSpyTo(jobs.setup()).onComplete();
+		await subscribeSpyTo(notifications.setup()).onComplete();
+		await subscribeSpyTo(signalr.setup()).onComplete();
+		const held = Promise.withResolvers<[number, unknown]>();
+		mock.onGet(path).reply(() => held.promise);
+		mock.onGet(BackgroundJobsPaths.getAllBackgroundJobsEndpoint()).reply(200, generateResultDTO([job]));
+		mock.onGet(NotificationPaths.getAllNotificationsEndpoint()).reply(200, generateResultDTO([notification(42)]));
+		mock.resetHistory();
+
+		// Act
+		hubConnections.get('progress')!.reconnected!();
+		hubConnections.get('notifications')!.reconnected!();
+		await flushPromises();
+		expect([...jobs.running.keys()]).toEqual(['library-fire']);
+		expect(notifications.getNotifications).toEqual([notification(42)]);
+		expect(mock.history.get.filter(({ url }) => url === path)).toHaveLength(1);
+		held.resolve([503, generateFailedResultDTO({ statusCode: 503 })]);
+		await flushPromises();
+		expect(library.syncQueues).toEqual([previous]);
+		const current = { ...previous, status: LibrarySyncJobStatus.Processing };
+		mock.onGet(path).reply(200, generateResultDTO([current]));
+		hubConnections.get('notifications')!.reconnected!();
+		await flushPromises();
+
+		// Assert
+		expect(library.syncQueues).toEqual([current]);
+		expect(mock.history.get.filter(({ url }) => url === path)).toHaveLength(2);
+		expect(mock.history.get.filter(({ url }) => url === BackgroundJobsPaths.getAllBackgroundJobsEndpoint())).toHaveLength(1);
+		await signalr.resetSession();
+	});
+
+	test('Should let a live completion supersede a shared recovery snapshot without replaying the old queue', async () => {
+		// Arrange
+		const signalr = useSignalrStore();
+		const library = useLibraryStore();
+		const path = PlexLibraryPaths.getLibrarySyncStatusEndpoint();
+		const running = generateLibrarySyncJobQueue({
+			plexServerId: 2, plexLibraryId: 17, status: LibrarySyncJobStatus.Processing, createdAt: '2026-02-01T12:00:00Z',
+		});
+		const completed = { ...running, status: LibrarySyncJobStatus.Completed, completedAt: '2026-02-01T12:05:00Z' };
+		mock.onGet(PlexLibraryPaths.getAllPlexLibrariesEndpoint()).reply(200, generateResultDTO([]));
+		mock.onGet(path).reply(200, generateResultDTO([running]));
+		await subscribeSpyTo(library.setup()).onComplete();
+		await subscribeSpyTo(signalr.setup()).onComplete();
+		const progress = hubConnections.get('progress')!;
+		const held = Promise.withResolvers<[number, unknown]>();
+		mock.onGet(path).reply(() => held.promise);
+		mock.resetHistory();
+
+		// Act
+		hubConnections.get('notifications')!.reconnected!();
+		progress.reconnected!();
+		await flushPromises();
+		expect(mock.history.get.filter(({ url }) => url === path)).toHaveLength(1);
+		mock.onGet(path).reply(200, generateResultDTO([completed]));
+		progress.handlers.get(MessageTypes.JobStatusUpdate)!(generateJobStatusUpdate({
+			jobType: JobTypes.LibrarySyncJob, jobStatus: JobStatus.Completed, data: { libraryId: 17, serverId: 2 },
+			partial: { id: 'finished', jobStartTime: running.createdAt },
+		}));
+		await flushPromises();
+		expect(library.syncQueues).toEqual([completed]);
+		held.resolve([200, generateResultDTO([running])]);
+		await flushPromises();
+
+		// Assert
+		expect(library.syncQueues).toEqual([completed]);
+		expect(library.getIsLibrarySyncing(17)).toBe(false);
+		expect(mock.history.get.filter(({ url }) => url === path)).toHaveLength(2);
+		await signalr.resetSession();
+	});
+
+	test('Should abort both pending snapshots on logout and ignore callbacks from replaced hubs', async () => {
+		// Arrange
+		const signalr = useSignalrStore();
+		const jobs = useBackgroundJobsStore();
+		const library = useLibraryStore();
+		const queuePath = PlexLibraryPaths.getLibrarySyncStatusEndpoint();
+		const jobsPath = BackgroundJobsPaths.getAllBackgroundJobsEndpoint();
+		const oldProgress = hubConnections.get('progress')!;
+		const oldNotifications = hubConnections.get('notifications')!;
+		await subscribeSpyTo(signalr.setup()).onComplete();
+		const queueResponse = Promise.withResolvers<[number, unknown]>();
+		const jobsResponse = Promise.withResolvers<[number, unknown]>();
+		mock.onGet(queuePath).reply(() => queueResponse.promise);
+		mock.onGet(jobsPath).reply(() => jobsResponse.promise);
+		oldProgress.reconnected!();
+		oldNotifications.reconnected!();
+		await flushPromises();
+		const requests = mock.history.get.filter(({ url }) => url === queuePath || url === jobsPath);
+		expect(requests.map(({ url }) => url).sort()).toEqual([jobsPath, queuePath].sort());
+		expect(requests.map(({ signal }) => signal?.aborted)).toEqual([false, false]);
+
+		// Act
+		await signalr.resetSession();
+		expect(requests.map(({ signal }) => signal?.aborted)).toEqual([true, true]);
+		for (const name of hubConnections.keys()) hubConnections.set(name, createHub());
+		await subscribeSpyTo(signalr.setup()).onComplete();
+		mock.resetHistory();
+		oldProgress.state = oldNotifications.state = HubConnectionState.Connected;
+		oldProgress.reconnected!();
+		oldNotifications.reconnected!();
+		await flushPromises();
+		expect(mock.history.get).toEqual([]);
+		const current = generateLibrarySyncJobQueue({ plexServerId: 7, plexLibraryId: 91, createdAt: '2026-02-02T00:00:00Z' });
+		mock.onGet(queuePath).reply(200, generateResultDTO([current]));
+		mock.onGet(jobsPath).reply(200, generateResultDTO([]));
+		hubConnections.get('progress')!.reconnected!();
+		await flushPromises();
+		queueResponse.resolve([200, generateResultDTO([])]);
+		jobsResponse.resolve([500, generateFailedResultDTO()]);
+		await flushPromises();
+
+		// Assert
+		expect(library.syncQueues).toEqual([current]);
+		expect(jobs.synchronized).toBe(true);
+		expect(mock.history.get.map(({ url }) => url).sort()).toEqual([jobsPath, queuePath].sort());
+		await signalr.resetSession();
+	});
+
 	test('Should refresh library sync status once after the notification hub reconnects', async () => {
 		// Arrange
 		const signalrStore = useSignalrStore();
@@ -106,6 +307,7 @@ describe('SignalrStore connections', () => {
 		// Assert
 		expect(mock.history.get.filter((request) => request.url === PlexLibraryPaths.getLibrarySyncStatusEndpoint())).toHaveLength(1);
 		expect(libraryStore.getLibrarySyncQueue(11)).toEqual(queue);
+		expect(mock.history.get.some((request) => request.url === BackgroundJobsPaths.getAllBackgroundJobsEndpoint())).toBe(false);
 	});
 
 	test('Should recover notifications missed before the current notification hub reconnects', async () => {

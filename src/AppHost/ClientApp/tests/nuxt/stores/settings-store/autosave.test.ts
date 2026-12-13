@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-test-base';
 import { generateResultDTO, generateSettingsModel } from '@mock';
 import { SettingsPaths } from '@api-urls';
-import { useSettingsStore } from '@store';
+import { useBackgroundJobsStore, useSettingsStore } from '@store';
 
 describe('SettingsStore autosave regressions', () => {
 	let { mock } = baseVars();
@@ -21,6 +21,20 @@ describe('SettingsStore autosave regressions', () => {
 
 	afterEach(() => {
 		vi.useRealTimers();
+	});
+
+	test('refreshes changed backend settings on reconnect without writing them back', async () => {
+		const store = useSettingsStore();
+		const settings = generateSettingsModel({ config: initialConfig });
+		const path = SettingsPaths.getUserSettingsEndpoint();
+		mock.onGet(path).reply(200, generateResultDTO(settings));
+		await subscribeSpyTo(store.setup()).onComplete();
+		const changed = { ...settings, generalSettings: { ...settings.generalSettings, firstTimeSetup: !settings.generalSettings.firstTimeSetup } };
+		mock.onGet(path).reply(200, generateResultDTO(changed));
+		await subscribeSpyTo(useBackgroundJobsStore().reconcileAfterReconnect()).onComplete();
+		await vi.advanceTimersByTimeAsync(600);
+		expect(store.generalSettings.firstTimeSetup).toBe(changed.generalSettings.firstTimeSetup);
+		expect(mock.history.put).toHaveLength(0);
 	});
 
 	test('Should only send one autosave request after setup is called twice', async () => {

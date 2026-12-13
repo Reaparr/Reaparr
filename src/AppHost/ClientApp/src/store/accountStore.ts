@@ -1,13 +1,12 @@
 import { reactive, computed, toRefs } from 'vue';
 import { acceptHMRUpdate, defineStore } from 'pinia';
-import type { Observable } from 'rxjs';
-import { forkJoin, of } from 'rxjs';
+import { forkJoin, merge, type Observable, of, type Subscription } from 'rxjs';
 import { catchError, concatMap, finalize, map, switchMap, tap } from 'rxjs/operators';
 import type { CreatePlexAccountEndpointRequest, PlexAccountDTO } from '@dto';
-import { RefreshDataType } from '@dto';
+import { JobTypes, RefreshDataType } from '@dto';
 import { StoreNames, type ISetupResult, type ResultDTO } from '@interfaces';
 import { plexAccountApi, plexServerApi } from '@api';
-import { useLibraryStore, useServerStore, useSettingsStore, useSignalrStore } from '@store';
+import { useBackgroundJobsStore, useLibraryStore, useServerStore, useSettingsStore, useSignalrStore } from '@store';
 import { cloneDeep } from 'lodash-es';
 
 interface IAccountStoreState {
@@ -31,15 +30,16 @@ export const useAccountStore = defineStore(StoreNames.AccountStore, () => {
 	const serverStore = useServerStore();
 	const libraryStore = useLibraryStore();
 	const signalRStore = useSignalrStore();
+	let refreshSubscription: Subscription | undefined;
 
 	const telemetry = useTelemetry();
 	const actions = {
 		setup(): Observable<ISetupResult> {
-			// Listen for refresh notifications
-			signalRStore
-				.getRefreshNotification(RefreshDataType.PlexAccount)
-				.pipe(concatMap(() => actions.refreshAccounts()))
-				.subscribe();
+			refreshSubscription?.unsubscribe();
+			refreshSubscription = merge(
+				signalRStore.getRefreshNotification(RefreshDataType.PlexAccount),
+				useBackgroundJobsStore().getJobInvalidation(JobTypes.InspectPlexServerJob),
+			).pipe(concatMap(() => actions.refreshAccounts())).subscribe();
 
 			return actions.refreshAccounts().pipe(
 				map((result) => ({ name: StoreNames.AccountStore, isSuccess: result.isSuccess })),
@@ -200,6 +200,7 @@ export const useAccountStore = defineStore(StoreNames.AccountStore, () => {
 			return false;
 		},
 		$reset() {
+			refreshSubscription?.unsubscribe();
 			Object.assign(state, cloneDeep(defaultState));
 		},
 	};

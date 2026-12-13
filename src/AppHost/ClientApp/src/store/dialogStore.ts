@@ -1,8 +1,8 @@
 import { acceptHMRUpdate, defineStore } from 'pinia';
 import { reactive, toRefs } from 'vue';
-import { type Observable, of, Subject } from 'rxjs';
+import { concat, defer, from, type Observable, of, Subject } from 'rxjs';
 import { filter, map, tap } from 'rxjs/operators';
-import { JobStatus } from '@dto';
+import { JobStatus, JobTypes } from '@dto';
 import { useBackgroundJobsStore } from '@store';
 import { DialogType } from '@enums';
 import { StoreNames, type IAccountDialog, type IAlert, type IConnectionDialog, type IDialogState, type IHelp, type ISetupResult } from '@interfaces';
@@ -38,9 +38,13 @@ export const useDialogStore = defineStore(StoreNames.DialogStore, () => {
 			state.dialogUpdate.next({ name, state: true, data: {} as unknown, id });
 		},
 		openOnServerInspection(): Observable<number[]> {
-			return useBackgroundJobsStore().getInspectPlexServerJobUpdate(JobStatus.Started).pipe(
+			const jobs = useBackgroundJobsStore();
+			return concat(
+				defer(() => from(jobs.running.values())).pipe(filter((job) => job.jobType === JobTypes.InspectPlexServerJob)),
+				jobs.getInspectPlexServerJobUpdate(JobStatus.Started),
+			).pipe(
 				filter(({ data }) => Array.isArray(data?.plexServerIds)),
-				map(({ data }) => data.plexServerIds),
+				map(({ data }): number[] => data.plexServerIds),
 				tap((ids) => actions.openCheckServerConnectionsDialog({
 					plexServersWithConnectionIds: Object.fromEntries(ids.map((id) => [id, []])),
 				})),

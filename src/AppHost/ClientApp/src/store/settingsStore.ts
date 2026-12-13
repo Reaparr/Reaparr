@@ -3,7 +3,8 @@ import { defineStore, acceptHMRUpdate } from 'pinia';
 import { of, Subject, type Observable, type Subscription } from 'rxjs';
 import { debounceTime, switchMap, tap, map, catchError } from 'rxjs/operators';
 import { reactive, computed, toRefs } from 'vue';
-import { PlexMediaType, type SettingsModelDTO, ViewMode } from '@dto';
+import { JobTypes, PlexMediaType, type SettingsModelDTO, ViewMode } from '@dto';
+import { useBackgroundJobsStore } from '@store';
 import { StoreNames, type ISetupResult } from '@interfaces';
 import { settingsApi } from '@api';
 import { cloneDeep } from 'lodash-es';
@@ -67,10 +68,15 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 	let settingsUpdated = new Subject<SettingsModelDTO>();
 	let settingsUpdatedSubscription: Subscription | null = null;
 	let unsubscribeStoreChanges: (() => void) | null = null;
+	let refreshSubscription: Subscription | undefined;
+	let applyingSnapshot = false;
 
 	// Actions
 	const actions = {
 		setup(): Observable<ISetupResult> {
+			refreshSubscription?.unsubscribe();
+			refreshSubscription = useBackgroundJobsStore().getJobInvalidation(JobTypes.InspectPlexServerJob)
+				.pipe(switchMap(() => actions.refreshSettings())).subscribe();
 			return actions.refreshSettings().pipe(
 				tap((settings) => {
 					if (!settings) return;
@@ -89,7 +95,12 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 		refreshSettings(): Observable<SettingsModelDTO | null> {
 			return settingsApi.getUserSettingsEndpoint().pipe(switchMap((settingsResult) => of(settingsResult?.value ?? null)), tap((settings) => {
 				if (settings) {
-					actions.setSettingsState(settings);
+					applyingSnapshot = true;
+					try {
+						actions.setSettingsState(settings);
+					} finally {
+						applyingSnapshot = false;
+					}
 				}
 			}));
 		},
@@ -174,6 +185,7 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 			}
 		},
 		$reset() {
+			refreshSubscription?.unsubscribe();
 			tearDownAutoSave();
 			actions.setSettingsState(cloneDeep(defaultState));
 			initializeAutoSave();
@@ -193,10 +205,10 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 			.subscribe();
 
 		unsubscribeStoreChanges = useSettingsStore().$subscribe((mutation, currentState) => {
-			if (mutation.type) {
+			if (mutation.type && !applyingSnapshot) {
 				settingsUpdated.next(currentState);
 			}
-		});
+		}, { flush: 'sync' });
 	}
 
 	function tearDownAutoSave() {

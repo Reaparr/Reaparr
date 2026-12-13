@@ -22,6 +22,7 @@ import type {
 	DownloadPatchDTO,
 	LibrarySyncProgressDTO,
 	NotificationDTO,
+	JobStatusUpdateDTO,
 	ServerConnectionCheckStatusProgressDTO,
 	ServerDownloadProgressDTO,
 	ServerDownloadProgressMessagePackDTO,
@@ -81,8 +82,11 @@ export const useSignalrStore = defineStore(StoreNames.SignalrStore, () => {
 	let connectionOperation: Promise<void> = Promise.resolve();
 	let setupOperation: Promise<void> | null = null;
 	let downloadRecovery: Subscription | null = null;
+	let progressRecovery: Subscription | null = null;
 	let notificationRecovery: Subscription | null = null;
+	let libraryQueueRecovery: Subscription | undefined;
 	let activeDownloadConnection: HubConnection | null = null;
+	let activeProgressConnection: HubConnection | null = null;
 
 	const actions = {
 		setup(): Observable<ISetupResult> {
@@ -195,7 +199,17 @@ export const useSignalrStore = defineStore(StoreNames.SignalrStore, () => {
 
 		progressHubConnection?.on(MessageTypes.ServerConnectionCheckStatusProgress, (data: ServerConnectionCheckStatusProgressDTO) => updateState<ServerConnectionCheckStatusProgressDTO>('serverConnectionCheckStatusProgress', data, 'plexServerConnectionId'));
 
-		progressHubConnection?.on(MessageTypes.JobStatusUpdate, (data) => backgroundStore.setStatusJobUpdate(data));
+		const progressConnection = progressHubConnection;
+		activeProgressConnection = progressConnection;
+		progressConnection?.on(MessageTypes.JobStatusUpdate, (data: JobStatusUpdateDTO) => {
+			if (activeProgressConnection === progressConnection) backgroundStore.setStatusJobUpdate(data);
+		});
+		progressConnection?.onreconnected?.(() => {
+			if (activeProgressConnection !== progressConnection || progressConnection?.state !== HubConnectionState.Connected) return;
+			recoverLibraryQueue();
+			progressRecovery?.unsubscribe();
+			progressRecovery = backgroundStore.reconcileAfterReconnect().subscribe();
+		});
 
 		progressHubConnection?.on(MessageTypes.AppUpdateDownloadProgress, (data: AppUpdateDownloadProgressDTO) => state.appUpdateDownloadProgressSubject.next(data));
 
@@ -209,10 +223,15 @@ export const useSignalrStore = defineStore(StoreNames.SignalrStore, () => {
 		const notificationConnection = notificationHubConnection;
 		notificationConnection?.onreconnected?.(() => {
 			if (notificationHubConnection !== notificationConnection || notificationConnection?.state !== HubConnectionState.Connected) return;
-			libraryStore.refreshLibrarySyncStatus().subscribe();
+			recoverLibraryQueue();
 			notificationRecovery?.unsubscribe();
 			notificationRecovery = notificationsStore.fetchNotifications(true).subscribe();
 		});
+
+		function recoverLibraryQueue() {
+			if (libraryQueueRecovery && !libraryQueueRecovery.closed) return;
+			libraryQueueRecovery = libraryStore.refreshLibrarySyncStatus().subscribe();
+		}
 	}
 
 	function setupDownloadSubscriptions(): void {
@@ -309,6 +328,11 @@ export const useSignalrStore = defineStore(StoreNames.SignalrStore, () => {
 	// region Start / Stop Hub Connections
 	async function stopHubConnections(): Promise<void> {
 		const connections = [progressHubConnection, downloadHubConnection, notificationHubConnection, logHubConnection];
+		activeProgressConnection = null;
+		progressRecovery?.unsubscribe();
+		progressRecovery = null;
+		libraryQueueRecovery?.unsubscribe();
+		libraryQueueRecovery = undefined;
 		activeDownloadConnection = null;
 		downloadRecovery?.unsubscribe();
 		downloadRecovery = null;

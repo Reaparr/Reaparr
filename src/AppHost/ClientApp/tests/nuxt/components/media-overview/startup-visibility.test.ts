@@ -5,9 +5,9 @@ import { flushPromises, type VueWrapper } from '@vue/test-utils';
 import { mountSuspended } from '@nuxt/test-utils/runtime';
 import { createI18n } from 'vue-i18n';
 import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-test-base';
-import { generatePlexLibrary, generatePlexMediaSlims, generatePlexMediaStatisticsDTO, generateResultDTO, generateSettingsModel, generateSupportedSorts, Seed } from '@mock';
-import { PlexMediaType, ViewMode, type SettingsModelDTO } from '@dto';
-import { useAccountStore, useGlobalStore, useLibraryStore, useMediaOverviewStore, useSettingsStore } from '@store';
+import { generateFailedResultDTO, generateLibrarySyncJobQueue, generatePlexAccount, generatePlexLibrary, generatePlexMediaSlims, generatePlexMediaStatisticsDTO, generateResultDTO, generateSettingsModel, generateSupportedSorts, Seed } from '@mock';
+import { LibrarySyncJobStatus, PlexMediaType, ViewMode, type SettingsModelDTO } from '@dto';
+import { useAccountStore, useBackgroundJobsStore, useGlobalStore, useLibraryStore, useMediaOverviewStore, useSettingsStore } from '@store';
 import type { ResultDTO } from '@interfaces';
 import MediaOverview from '@/components/MediaOverview/MediaOverview.vue';
 import messages from '@/lang/en-US.json';
@@ -40,7 +40,11 @@ describe('MediaOverview startup visibility', () => {
 		pinia = createPinia();
 		setActivePinia(pinia);
 	});
-	afterEach(() => wrapper?.unmount());
+	afterEach(() => {
+		wrapper?.unmount();
+		wrapper = undefined;
+		mock.restore();
+	});
 
 	function mockVisibleMedia() {
 		const movies = generatePlexMediaSlims({
@@ -98,6 +102,111 @@ describe('MediaOverview startup visibility', () => {
 		expect(mediaStore.availableGenreIds).toEqual([33]);
 		expect(wrapper.find('[data-cy="ready-media-table"]').exists()).toBe(true);
 	});
+	test('refreshes loaded pages in place on reconnect and stops when the overview closes', async () => {
+		const jobs = useBackgroundJobsStore();
+		const store = useMediaOverviewStore();
+		useSettingsStore().setSettingsState(savedVisibilitySettings());
+		useGlobalStore().pageReadyObservable.next(true);
+		mockVisibleMedia();
+		const page = (number: number, title: string) => ({
+			...generatePlexMediaStatisticsDTO(generatePlexMediaSlims({
+				config: { seed: 45046, movieCount: 1 },
+				partialData: { id: number, title, type: PlexMediaType.Movie, plexServerId: 1, plexLibraryId: 1 },
+			})),
+			page: number, pageSize: 100, mediaCount: 201, totalCount: 201, queryHash: 'movies',
+		});
+		mock.onGet('/api/PlexMedia').reply(({ params }) => [200, generateResultDTO(page(params.page, `Old ${params.page}`))]);
+		wrapper = await mountSuspended(MediaOverview, { props: { libraryId: 0 }, global: {
+			plugins: [pinia, createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })], stubs,
+		} });
+		await flushPromises();
+		await subscribeSpyTo(store.requestMediaPage(3)).onComplete();
+		store.setCurrentScrollIndex(201);
+		const table = wrapper.get('[data-cy="ready-media-table"]').element;
+		const held = Promise.withResolvers<[number, unknown]>();
+		mock.onGet('/api/PlexMedia').reply(({ params }) => params.page === 3
+			? held.promise
+			: [500, generateFailedResultDTO()]);
+		mock.resetHistory();
+
+		await subscribeSpyTo(jobs.reconcileAfterReconnect()).onComplete();
+		await flushPromises();
+		expect(mock.history.get.filter(({ url }) => url === '/api/PlexMedia').map(({ params }) => params.page)).toEqual([3]);
+		expect(store.getMediaItemsForRange(200, 201).map(({ title }) => title)).toEqual(['Old 3']);
+		expect(store.currentScrollIndex).toBe(201);
+		expect(store.loading).toBe(false);
+		expect(store.getMediaItems.map((item) => item.title)).toEqual(['Old 1', 'Old 3']);
+		expect(wrapper.get('[data-cy="ready-media-table"]').element).toBe(table);
+		held.resolve([200, generateResultDTO(page(3, 'Updated'))]);
+		await flushPromises();
+		expect(store.getMediaItemsForRange(200, 201).map(({ title }) => title)).toEqual(['Updated']);
+		expect(store.getMediaItemsForRange(0, 1).map(({ title }) => title)).toEqual(['Old 1']);
+		expect(store.totalCount).toBe(201);
+		expect(store.itemsLength).toBe(2);
+		expect(store.getMediaItems.map((item) => item.title)).toEqual(['Old 1', 'Updated']);
+		expect(store.currentScrollIndex).toBe(201);
+		expect(wrapper.get('[data-cy="ready-media-table"]').element).toBe(table);
+		expect(mock.history.get.filter((request) => request.url === '/api/PlexMedia').map((request) => request.params.page)).toEqual([3, 1]);
+		expect(mock.history.get.some((request) => request.url?.includes('/metadata'))).toBe(false);
+
+		wrapper.unmount();
+		wrapper = undefined;
+		mock.resetHistory();
+		await subscribeSpyTo(jobs.reconcileAfterReconnect()).onComplete();
+		expect(mock.history.get.some((request) => request.url === '/api/PlexMedia')).toBe(false);
+	});
+
+	test.each(['queued', 'processing', 'disabled', 'inaccessible', 'other library'] as const)(
+		'Should skip reconnect reads for a %s overview and resume once eligible', async (reason) => {
+			// Arrange
+			const jobs = useBackgroundJobsStore();
+			const media = useMediaOverviewStore();
+			const libraries = useLibraryStore();
+			const accounts = useAccountStore();
+			const library = generatePlexLibrary({ seed: new Seed(691), plexServerId: 7, type: PlexMediaType.Movie, partialData: { id: 11 } });
+			const account = generatePlexAccount({ id: 1, config: { seed: 691 }, partialData: { plexServerAccess: [7], plexLibraryAccess: [11] } });
+			useGlobalStore().pageReadyObservable.next(false);
+			useSettingsStore().setSettingsState(savedVisibilitySettings());
+			libraries.updateLibrary({ ...library, isEnabled: reason !== 'disabled' });
+			accounts.accounts = reason === 'inaccessible' ? [] : [account];
+			if (reason === 'queued' || reason === 'processing') {
+				libraries.syncQueues = [generateLibrarySyncJobQueue({
+					plexLibraryId: 11, plexServerId: 7, createdAt: '2026-01-01T00:00:00Z',
+					status: reason === 'queued' ? LibrarySyncJobStatus.Queued : LibrarySyncJobStatus.Processing,
+				})];
+			}
+			media.libraryId = reason === 'other library' ? 0 : 11;
+			media.metadataList.supportedSorts = generateSupportedSorts(PlexMediaType.Movie);
+			const page = generatePlexMediaStatisticsDTO(generatePlexMediaSlims({
+				config: { seed: 691, movieCount: 1 },
+				partialData: { id: 23, title: 'Cached', plexServerId: 7, plexLibraryId: 11, type: PlexMediaType.Movie },
+			}));
+			media.addMediaPage(page);
+			mock.onGet('/api/PlexMedia').reply(200, generateResultDTO({ ...page, mediaList: [{ ...page.mediaList[0]!, title: 'Current' }] }));
+			wrapper = await mountSuspended(MediaOverview, { props: { libraryId: 11 }, global: {
+				plugins: [pinia, createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })], stubs,
+			} });
+
+			// Act
+			await subscribeSpyTo(jobs.reconcileAfterReconnect()).onComplete();
+			await flushPromises();
+			expect(mock.history.get.map(({ url }) => url)).toEqual(['/api/BackgroundJobs']);
+			expect(media.getMediaItems.map(({ title }) => title)).toEqual(['Cached']);
+			libraries.syncQueues = [];
+			libraries.updateLibrary(library);
+			accounts.accounts = [account];
+			media.libraryId = 11;
+			await wrapper.vm.$nextTick();
+			await subscribeSpyTo(jobs.reconcileAfterReconnect()).onComplete();
+			await flushPromises();
+
+			// Assert
+			const reads = mock.history.get.filter(({ url }) => url === '/api/PlexMedia');
+			expect(reads.map(({ params }) => [params.plexLibraryId, params.page, params.mediaType])).toEqual([[11, 1, PlexMediaType.Movie]]);
+			expect(media.getMediaItems.map(({ title }) => title)).toEqual(['Current']);
+		},
+	);
+
 	test('renders the inaccessible-library banner between the overview bar and media content', async () => {
 		// Arrange
 		const library = generatePlexLibrary({ seed: new Seed(45047), plexServerId: 1, type: PlexMediaType.Movie, partialData: { id: 45047 } });

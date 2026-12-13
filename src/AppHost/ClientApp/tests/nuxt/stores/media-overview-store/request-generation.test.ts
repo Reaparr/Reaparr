@@ -268,6 +268,38 @@ describe('MediaOverviewStore - Request generation ownership', () => {
 		expect(store.getMediaItems).toEqual(newPage.mediaList);
 	});
 
+	test('Should cancel the current page and discard queued recovery pages when the user changes search', async () => {
+		// Arrange
+		const store = useMediaOverviewStore();
+		await subscribeSpyTo(store.setup()).onComplete();
+		useSettingsStore().displaySettings.allOverviewViewMode = PlexMediaType.Movie;
+		store.filterQuery = 'original';
+		store.addMediaPage(createPage('A', 'original-results', 250));
+		store.addMediaPage(createPage('B', 'original-results', 250, 2));
+		store.setCurrentScrollIndex(200);
+		const pending = new Subject<ResultDTO<PlexMediaStatisticsDTO>>();
+		const replacement = createPage('New', 'filtered-results', 1);
+		const reads = vi.spyOn(plexMediaApi, 'getAllMediaByTypeEndpoint').mockImplementation(({ q }) =>
+			q === 'original' ? pending.asObservable() : of(generateResultDTO(replacement)));
+
+		// Act
+		const recovery = subscribeSpyTo(store.refreshLoadedPages());
+		expect(reads.mock.calls.map(([query]) => [query.q, query.page])).toEqual([['original', 2]]);
+		expect(pending.observed).toBe(true);
+		await subscribeSpyTo(store.setFilterQuery('new')).onComplete();
+		expect(pending.observed).toBe(false);
+		pending.next(generateResultDTO(createPage('Late', 'original-results', 250, 2)));
+		pending.complete();
+		await recovery.onComplete();
+
+		// Assert
+		expect(reads.mock.calls.map(([query]) => [query.q, query.page])).toEqual([['original', 2], ['new', 1]]);
+		expect(store.getMediaItems).toEqual(replacement.mediaList);
+		expect(store.queryHash).toBe('filtered-results');
+		expect(store.totalCount).toBe(1);
+		expect(store.loading).toBe(false);
+	});
+
 	test('Should ignore an obsolete refresh response and preserve active loading controls', async () => {
 		// Arrange
 		const store = useMediaOverviewStore();

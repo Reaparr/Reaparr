@@ -16,6 +16,7 @@ Cypress.Commands.add('hubPublishJobStatusUpdate', <T>(type: JobTypes, status: Jo
 		jobType: type,
 		jobStatus: status,
 		data,
+		partial: type === JobTypes.CheckAllConnectionsStatusByPlexServerJob ? { id: 'connection-check-fire' } : undefined,
 	});
 	cy.hubPublish('progress', MessageTypes.JobStatusUpdate, msg).log('JobStatusUpdate', type, status, msg);
 });

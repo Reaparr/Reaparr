@@ -120,7 +120,7 @@ export const useGlobalStore = defineStore(StoreNames.GlobalStore, () => {
 			);
 		},
 		setupDependencies(): Observable<ISetupResult[]> {
-			return forkJoin([
+			const stores = [
 				useAccountStore().setup(),
 				useAlertStore().setup(),
 				useBackgroundJobsStore().setup(),
@@ -137,9 +137,11 @@ export const useGlobalStore = defineStore(StoreNames.GlobalStore, () => {
 				useServerConnectionStore().setup(),
 				useServerStore().setup(),
 				useSettingsStore().setup(),
-				useSignalrStore().setup(),
+				useMediaOverviewStore().setup(),
 				useUpdateStore().setup(),
-			]).pipe(
+			];
+			return useSignalrStore().setup().pipe(
+				switchMap((signalr) => forkJoin([of(signalr), ...stores])),
 				switchMap((results) => {
 					return useIntegrationStore().setup().pipe(
 						switchMap((integrationResult) => of([...results, integrationResult])),

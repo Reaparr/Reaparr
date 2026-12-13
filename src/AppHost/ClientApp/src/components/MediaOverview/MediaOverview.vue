@@ -178,7 +178,7 @@ import { DialogType } from '@enums';
 import { LibrarySyncJobStatus, type DownloadMediaDTO, ViewMode } from '@dto';
 import { toDownloadSelectionKind } from '@composables/conversion';
 import type { IMediaOverviewBarActions } from '@interfaces';
-import { useGlobalStore } from '@store';
+import { useBackgroundJobsStore, useGlobalStore } from '@store';
 import {
 	listenMediaOverviewDownloadCommand,
 	sendMediaOverviewDownloadCommand,
@@ -399,6 +399,13 @@ function refreshCompletedLibrary(): void {
 
 onMounted(() => {
 	resetProgress();
+	useSubscription(
+		useBackgroundJobsStore().getReconnect().pipe(
+			filter(() => mediaOverviewStore.libraryId === props.libraryId && !get(isLibraryInaccessible)
+				&& !get(isRefreshDisabled) && get(library)?.isEnabled !== false),
+			switchMap(() => mediaOverviewStore.refreshLoadedPages()),
+		).subscribe(),
+	);
 
 	// The loading overlay does not prevent mounting before settings are loaded.
 	useSubscription(

@@ -1,7 +1,6 @@
 import { acceptHMRUpdate, defineStore } from 'pinia';
 import { reactive, computed, toRefs } from 'vue';
-import type { Observable } from 'rxjs';
-import { of } from 'rxjs';
+import { merge, type Observable, of, type Subscription } from 'rxjs';
 import { concatMap, finalize, map, switchMap, tap } from 'rxjs/operators';
 import { get } from '@vueuse/core';
 import type {
@@ -12,9 +11,9 @@ import type {
 } from '@dto';
 import { StoreNames, type ISetupResult } from '@interfaces';
 import { plexServerApi, plexServerConnectionApi } from '@api';
-import { RefreshDataType } from '@dto';
+import { JobTypes, RefreshDataType } from '@dto';
 import { sortPlexServerConnections } from '@composables/common';
-import { useServerStore, useSignalrStore } from '@store';
+import { useBackgroundJobsStore, useServerStore, useSignalrStore } from '@store';
 import { cloneDeep } from 'lodash-es';
 
 interface IServerConnectionStoreState {
@@ -32,6 +31,7 @@ export const useServerConnectionStore = defineStore(StoreNames.ServerConnectionS
 
 	const signalRStore = useSignalrStore();
 	const serverStore = useServerStore();
+	let refreshSubscription: Subscription | undefined;
 
 	const telemetry = useTelemetry();
 	const actions = {
@@ -46,11 +46,11 @@ export const useServerConnectionStore = defineStore(StoreNames.ServerConnectionS
 				});
 		},
 		setup(): Observable<ISetupResult> {
-			// Listen for refresh notifications
-			signalRStore
-				.getRefreshNotification(RefreshDataType.PlexServerConnection)
-				.pipe(concatMap(() => actions.refreshPlexServerConnections()))
-				.subscribe();
+			refreshSubscription?.unsubscribe();
+			refreshSubscription = merge(
+				signalRStore.getRefreshNotification(RefreshDataType.PlexServerConnection),
+				useBackgroundJobsStore().getJobInvalidation(JobTypes.CheckAllConnectionsStatusByPlexServerJob),
+			).pipe(concatMap(() => actions.refreshPlexServerConnections())).subscribe();
 
 			return fetchAndSetPlexServerConnections().pipe(
 				switchMap((result) => of({
@@ -143,6 +143,7 @@ export const useServerConnectionStore = defineStore(StoreNames.ServerConnectionS
 				.pipe(switchMap((response) => response.isSuccess ? serverStore.refreshPlexServer(plexServerId) : of(response)));
 		},
 		$reset() {
+			refreshSubscription?.unsubscribe();
 			Object.assign(state, cloneDeep(defaultState));
 		},
 	};

@@ -1,9 +1,10 @@
 import { acceptHMRUpdate, defineStore } from 'pinia';
 import { reactive, toRefs } from 'vue';
-import { defer, forkJoin, type Observable, of } from 'rxjs';
+import { defer, forkJoin, merge, type Observable, of, type Subscription } from 'rxjs';
 import { concatMap, map, switchMap, tap, catchError } from 'rxjs/operators';
 import { get } from '@vueuse/core';
 import {
+	JobTypes,
 	type LibrarySyncProgressDTO,
 	type LibrarySyncJobQueueDTO,
 	LibrarySyncJobStatus,
@@ -46,6 +47,7 @@ export const useLibraryStore = defineStore(StoreNames.LibraryStore, () => {
 	const signalRStore = useSignalrStore();
 	const serverConnectionStore = useServerConnectionStore();
 	const backgroundJobsStore = useBackgroundJobsStore();
+	let refreshSubscription: Subscription | undefined;
 
 	const telemetry = useTelemetry();
 	let syncQueueRevision = 0;
@@ -53,20 +55,17 @@ export const useLibraryStore = defineStore(StoreNames.LibraryStore, () => {
 	const localSyncQueueRevisions = new Map<number, number>();
 	const actions = {
 		setup(): Observable<ISetupResult> {
-			// Listen for refresh notifications
-			signalRStore
-				.getRefreshNotification(RefreshDataType.PlexLibrary)
-				.pipe(concatMap(() => actions.refreshLibraries()))
-				.subscribe();
-			signalRStore
-				.getRefreshNotification(RefreshDataType.PlexLibrarySyncStatus)
-				.pipe(concatMap(() => actions.refreshLibrarySyncStatus()))
-				.subscribe();
-
-			// Job payloads identify work; the queue endpoint owns its current status.
-			backgroundJobsStore.getLibrarySyncJobUpdate()
-				.pipe(switchMap(() => actions.refreshLibrarySyncStatus()))
-				.subscribe();
+			refreshSubscription?.unsubscribe();
+			refreshSubscription = merge(
+				merge(
+					signalRStore.getRefreshNotification(RefreshDataType.PlexLibrary),
+					backgroundJobsStore.getJobInvalidation(JobTypes.InspectPlexServerJob),
+				).pipe(concatMap(() => actions.refreshLibraries())),
+				signalRStore.getRefreshNotification(RefreshDataType.PlexLibrarySyncStatus)
+					.pipe(concatMap(() => actions.refreshLibrarySyncStatus())),
+				backgroundJobsStore.getLibrarySyncJobUpdate()
+					.pipe(switchMap(() => actions.refreshLibrarySyncStatus())),
+			).subscribe();
 
 			return forkJoin([actions.refreshLibraries(), actions.refreshLibrarySyncStatus()]).pipe(switchMap(() => of({
 				name: StoreNames.LibraryStore, isSuccess: true,
@@ -236,6 +235,7 @@ export const useLibraryStore = defineStore(StoreNames.LibraryStore, () => {
 			}
 			state.libraries.push(Object.freeze(library));
 		}, $reset() {
+			refreshSubscription?.unsubscribe();
 			appliedSyncQueueRevision = ++syncQueueRevision;
 			localSyncQueueRevisions.clear();
 			Object.assign(state, cloneDeep(defaultState));
