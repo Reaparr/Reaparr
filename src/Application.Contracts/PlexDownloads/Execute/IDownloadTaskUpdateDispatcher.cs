@@ -28,6 +28,13 @@ public interface IDownloadTaskUpdateDispatcher
         CancellationToken cancellationToken = default
     );
 
+    long GetLifecycleRevision(Guid nodeId);
+
+    /// <summary>
+    /// Queues a still-paused part unless a newer pause or stop superseded the handoff.
+    /// </summary>
+    Task<Result> QueuePausedPartAsync(DownloadTaskKey key, long revision);
+
     /// <summary>
     /// Records a verified move and reports the committed transition separately from follow-up failures.
     /// </summary>

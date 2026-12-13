@@ -3,20 +3,291 @@ namespace Reaparr.Application.UnitTests;
 public class StartDownloadTaskCommandHandoffUnitTests : BaseCommandUnitTest<StartDownloadTaskCommand>
 {
     [Test]
-    [Arguments(false, false, false, DownloadStatus.Queued, DownloadStatus.Queued)]
-    [Arguments(true, false, false, DownloadStatus.Queued, DownloadStatus.Queued)]
-    [Arguments(true, true, false, DownloadStatus.Queued, DownloadStatus.Queued)]
-    [Arguments(false, false, false, DownloadStatus.Downloading, DownloadStatus.Completed)]
-    [Arguments(false, false, true, DownloadStatus.Downloading, DownloadStatus.Queued)]
-    [Arguments(false, true, true, DownloadStatus.Downloading, DownloadStatus.Queued)]
-    [Arguments(false, false, false, DownloadStatus.DownloadFinished, DownloadStatus.Queued)]
-    [Arguments(false, false, false, DownloadStatus.Completed, DownloadStatus.MovePaused)]
+    [Arguments(DownloadTaskType.Movie, DownloadStatus.Paused, DownloadStatus.Paused, DownloadStatus.Queued, false)]
+    [Arguments(DownloadTaskType.Episode, DownloadStatus.Paused, DownloadStatus.Paused, DownloadStatus.Queued, false)]
+    [Arguments(DownloadTaskType.Movie, DownloadStatus.Paused, DownloadStatus.Paused, DownloadStatus.Paused, true)]
+    [Arguments(DownloadTaskType.Episode, DownloadStatus.Paused, DownloadStatus.Paused, DownloadStatus.Paused, true)]
+    [Arguments(DownloadTaskType.MovieData, DownloadStatus.Paused, DownloadStatus.Paused, DownloadStatus.Paused, false)]
+    [Arguments(
+        DownloadTaskType.EpisodeData,
+        DownloadStatus.Paused,
+        DownloadStatus.Paused,
+        DownloadStatus.Paused,
+        false
+    )]
+    [Arguments(
+        DownloadTaskType.Movie,
+        DownloadStatus.Paused,
+        DownloadStatus.MovePaused,
+        DownloadStatus.MovePaused,
+        false
+    )]
+    [Arguments(
+        DownloadTaskType.Episode,
+        DownloadStatus.Paused,
+        DownloadStatus.Completed,
+        DownloadStatus.Completed,
+        false
+    )]
+    [Arguments(
+        DownloadTaskType.Movie,
+        DownloadStatus.Paused,
+        DownloadStatus.AutoPaused,
+        DownloadStatus.AutoPaused,
+        false
+    )]
+    [Arguments(DownloadTaskType.Episode, DownloadStatus.Stopped, DownloadStatus.Stopped, DownloadStatus.Stopped, false)]
+    [Arguments(DownloadTaskType.Movie, DownloadStatus.AutoPaused, DownloadStatus.Paused, DownloadStatus.Queued, false)]
+    public async Task ShouldQueueOnlySelectedPausedPartsAndRestoreRejectedStarts_WhenResumingMultipartDownloads(
+        DownloadTaskType selection,
+        DownloadStatus startedBefore,
+        DownloadStatus siblingBefore,
+        DownloadStatus expectedSibling,
+        bool rejectStart
+    )
+    {
+        // Arrange
+        var movie = selection is DownloadTaskType.Movie or DownloadTaskType.MovieData;
+        await SetupDatabase(31832, config =>
+        {
+            config.MovieDownloadTasksCount = movie ? 1 : 0;
+            config.IncludeMultiPartMovies = movie;
+            config.TvShowDownloadTasksCount = movie ? 0 : 1;
+            config.TvShowSeasonDownloadTasksCount = 1;
+            config.TvShowEpisodeDownloadTasksCount = 1;
+            config.IncludeMultiPartEpisodes = !movie;
+        });
+        var dbContext = IDbContext;
+        var parent = movie
+            ? (await dbContext.DownloadTaskMovie.SingleAsync(CancellationToken)).ToKey()
+            : (await dbContext.DownloadTaskTvShowEpisode.SingleAsync(CancellationToken)).ToKey();
+        var parts = await dbContext.GetDownloadableChildTaskKeys(parent, CancellationToken);
+        parts.Count.ShouldBe(2);
+        var started = parts[0];
+        var sibling = parts[1];
+        var selected = selection == parent.Type ? parent : started;
+        selected.Type.ShouldBe(selection);
+        await dbContext.SetDownloadStatus(started, startedBefore);
+        await dbContext.SetDownloadStatus(sibling, siblingBefore);
+        var before = await dbContext.GetDownloadableChildTasks(parent, CancellationToken);
+        before
+            .Select(x => (x.ToKey(), x.ParentId, x.DownloadStatus))
+            .ShouldBe([(started, parent.Id, startedBefore), (sibling, parent.Id, siblingBefore)]);
+        var error = new Error("Rejected start");
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler.Setup(x => x.IsDownloading(started, CancellationToken)).ReturnsAsync(false).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.StartDownloadTaskJob(started, CancellationToken))
+            .Returns(async () =>
+            {
+                var queued = await dbContext.GetDownloadQueueCandidatesAsync(
+                    parent.PlexServerId,
+                    [DownloadStatus.Queued],
+                    CancellationToken
+                );
+                queued.Flatten(x => x.Children).Where(x => x.IsDownloadable).Select(x => x.ToKey()).ShouldBe([started]);
+                (await dbContext.GetDownloadStatusAsync(sibling)).ShouldBe(siblingBefore);
+                return rejectStart ? Result.Fail(error) : Result.Ok();
+            })
+            .Verifiable(Times.Once());
+        if (!rejectStart)
+        {
+            scheduler
+                .Setup(x => x.GetCurrentlyDownloadingKeysByServer(parent.PlexServerId))
+                .ReturnsAsync([started])
+                .Verifiable(Times.Once());
+            Mock.Mock<IEventPublisher>()
+                .Setup(x =>
+                    x.PublishAsync(
+                        It.Is<CheckDownloadQueueEvent>(e =>
+                            e.PlexServerIds.SequenceEqual(new[] { parent.PlexServerId })
+                        ),
+                        CancellationToken
+                    )
+                )
+                .Returns(Task.CompletedTask)
+                .Verifiable(Times.Once());
+        }
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new StartDownloadTaskCommand(selected.Id));
+
+        // Assert
+        result.IsSuccess.ShouldBe(!rejectStart);
+        result.Errors.Count.ShouldBe(rejectStart ? 1 : 0);
+        if (rejectStart)
+        {
+            result.Errors.Single().ShouldBeSameAs(error);
+            scheduler.Verify(x => x.GetCurrentlyDownloadingKeysByServer(It.IsAny<int>()), Times.Never());
+            Mock.VerifyEventPublished(It.IsAny<CheckDownloadQueueEvent>, Times.Never());
+        }
+        var after = await dbContext.GetDownloadableChildTasks(parent, CancellationToken);
+        after
+            .Select(x => (x.ToKey(), x.ParentId, x.DownloadStatus))
+            .ShouldBe([
+                (started, parent.Id, rejectStart ? startedBefore : DownloadStatus.Queued),
+                (sibling, parent.Id, expectedSibling),
+            ]);
+        scheduler.Verify();
+        scheduler.Verify(
+            x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
+            Times.Once()
+        );
+        Mock.Mock<IEventPublisher>().Verify();
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<PauseDownloadTaskCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+        Mock.Mock<IMoveDownloadFileScheduler>()
+            .Verify(
+                x => x.StartMoveDownloadFileJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
+                Times.Never()
+            );
+    }
+
+    [Test]
+    [Arguments(false, false, false)]
+    [Arguments(false, true, false)]
+    [Arguments(true, false, false)]
+    [Arguments(false, false, true)]
+    [Arguments(true, false, true)]
+    public async Task ShouldRespectNewerPartAndParentState_WhenMultipartHandoffSucceeds(
+        bool pauseParent,
+        bool completeSibling,
+        bool completeStarted
+    )
+    {
+        // Arrange
+        await SetupDatabase(31833, config =>
+        {
+            config.PlexServerCount = 1;
+            config.MovieDownloadTasksCount = 1;
+            config.IncludeMultiPartMovies = true;
+            config.TvShowDownloadTasksCount = 1;
+            config.TvShowSeasonDownloadTasksCount = 1;
+            config.TvShowEpisodeDownloadTasksCount = 1;
+        });
+        var dbContext = IDbContext;
+        var parent = (await dbContext.DownloadTaskMovie.SingleAsync(CancellationToken)).ToKey();
+        var active = (await dbContext.DownloadTaskTvShowEpisodeFile.SingleAsync(CancellationToken)).ToKey();
+        active.PlexServerId.ShouldBe(parent.PlexServerId);
+        await dbContext.SetDownloadStatus(active, DownloadStatus.Downloading);
+        var parts = await dbContext.GetDownloadableChildTaskKeys(parent, CancellationToken);
+        parts.Count.ShouldBe(2);
+        var started = parts[0];
+        var sibling = parts[1];
+        await dbContext.SetDownloadStatus(started, DownloadStatus.Paused);
+        await dbContext.SetDownloadStatus(sibling, DownloadStatus.Paused);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishHandoff = new TaskCompletionSource<Result>(TaskCreationOptions.RunContinuationsAsynchronously);
+        SetupDependencies(b =>
+            b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>().SingleInstance()
+        );
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler.Setup(x => x.IsDownloading(started, CancellationToken)).ReturnsAsync(false).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.StartDownloadTaskJob(started, CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(parent.PlexServerId))
+            .ReturnsAsync([started, active])
+            .Verifiable(Times.Once());
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(new PauseDownloadTaskCommand(active.Id), CancellationToken))
+            .Returns(() =>
+            {
+                entered.SetResult();
+                return finishHandoff.Task;
+            })
+            .Verifiable(Times.Once());
+        if (pauseParent)
+        {
+            if (!completeStarted)
+            {
+                scheduler
+                    .Setup(x => x.IsDownloading(started, CancellationToken.None))
+                    .ReturnsAsync(true)
+                    .Verifiable(Times.Once());
+                scheduler
+                    .Setup(x => x.StopDownloadTaskJob(started, CancellationToken.None, true))
+                    .ReturnsAsync(Result.Ok())
+                    .Verifiable(Times.Once());
+            }
+            scheduler
+                .Setup(x => x.IsDownloading(sibling, CancellationToken.None))
+                .ReturnsAsync(false)
+                .Verifiable(Times.Once());
+        }
+        Mock.Mock<IEventPublisher>()
+            .Setup(x =>
+                x.PublishAsync(
+                    It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { parent.PlexServerId })),
+                    CancellationToken
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        // Act
+        var execution = TestHandlerExecuteAsync(new StartDownloadTaskCommand(parent.Id));
+        await entered.Task.WaitAsync(CancellationToken);
+        (await dbContext.GetDownloadStatusAsync(started)).ShouldBe(DownloadStatus.Queued);
+        (await dbContext.GetDownloadStatusAsync(sibling)).ShouldBe(DownloadStatus.Paused);
+        if (completeStarted)
+            await dbContext.SetDownloadStatus(started, DownloadStatus.Completed);
+        if (pauseParent)
+        {
+            var pause = await Mock.Create<PauseDownloadTaskCommandHandler>()
+                .ExecuteAsync(new PauseDownloadTaskCommand(parent.Id), CancellationToken.None);
+            pause.IsSuccess.ShouldBeTrue();
+            pause.Errors.Count.ShouldBe(0);
+            (await dbContext.GetDownloadStatusAsync(started)).ShouldBe(
+                completeStarted ? DownloadStatus.Completed : DownloadStatus.Paused
+            );
+        }
+        if (completeSibling)
+            await dbContext.SetDownloadStatus(sibling, DownloadStatus.Completed);
+        finishHandoff.SetResult(Result.Ok());
+        var result = await execution;
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var after = await dbContext.GetDownloadableChildTasks(parent, CancellationToken);
+        var expected = pauseParent ? DownloadStatus.Paused : DownloadStatus.Queued;
+        after
+            .Select(x => (x.ToKey(), x.ParentId, x.DownloadStatus))
+            .ShouldBe([
+                (started, parent.Id, completeStarted ? DownloadStatus.Completed : expected),
+                (sibling, parent.Id, completeSibling ? DownloadStatus.Completed : expected),
+            ]);
+        Mock.Mock<ICommandExecutor>().Verify();
+        scheduler.Verify();
+        scheduler.Verify(
+            x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
+            Times.Once()
+        );
+        Mock.Mock<IEventPublisher>().Verify();
+    }
+
+    [Test]
+    [Arguments(false, false, false, DownloadStatus.Queued, DownloadStatus.Queued, false)]
+    [Arguments(true, false, false, DownloadStatus.Queued, DownloadStatus.Queued, false)]
+    [Arguments(true, true, false, DownloadStatus.Queued, DownloadStatus.Queued, false)]
+    [Arguments(false, false, false, DownloadStatus.Downloading, DownloadStatus.Completed, false)]
+    [Arguments(false, false, true, DownloadStatus.Downloading, DownloadStatus.Queued, false)]
+    [Arguments(false, true, true, DownloadStatus.Downloading, DownloadStatus.Queued, false)]
+    [Arguments(false, false, false, DownloadStatus.DownloadFinished, DownloadStatus.Queued, false)]
+    [Arguments(false, false, false, DownloadStatus.Completed, DownloadStatus.MovePaused, false)]
+    [Arguments(false, false, false, DownloadStatus.Queued, DownloadStatus.Paused, true)]
+    [Arguments(true, false, false, DownloadStatus.Queued, DownloadStatus.Completed, true)]
     public async Task ShouldUndoOnlyProvisionalWork_WhenDownloadHandoffFails(
         bool cancelled,
         bool throwFailure,
         bool stopFails,
         DownloadStatus startedStatusDuringHandoff,
-        DownloadStatus siblingStatusDuringHandoff
+        DownloadStatus siblingStatusDuringHandoff,
+        bool startEpisode
     )
     {
         // Arrange
@@ -31,6 +302,7 @@ public class StartDownloadTaskCommandHandoffUnitTests : BaseCommandUnitTest<Star
             config.TvShowSeasonDownloadTasksCount = 1;
             config.TvShowEpisodeCount = 3;
             config.TvShowEpisodeDownloadTasksCount = 3;
+            config.IncludeMultiPartEpisodes = startEpisode;
         });
         var dbContext = IDbContext;
         await dbContext.DownloadTaskTvShowEpisodeFile.ExecuteUpdateAsync(
@@ -43,10 +315,14 @@ public class StartDownloadTaskCommandHandoffUnitTests : BaseCommandUnitTest<Star
         var startedKey = children[0].ToKey();
         var siblingKey = children[1].ToKey();
         var retainedKey = children[2].ToKey();
+        var selectionId = startEpisode ? children[0].ParentId : root.Id;
+        var siblingBefore = startEpisode ? DownloadStatus.Paused : DownloadStatus.AutoPaused;
+        if (startEpisode)
+            children[1].ParentId.ShouldBe(selectionId);
         var activeKey = (await dbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken)).ToKey();
         activeKey.PlexServerId.ShouldBe(startedKey.PlexServerId);
         await dbContext.SetDownloadStatus(startedKey, DownloadStatus.Paused);
-        await dbContext.SetDownloadStatus(siblingKey, DownloadStatus.AutoPaused);
+        await dbContext.SetDownloadStatus(siblingKey, siblingBefore);
         await dbContext.SetDownloadStatus(retainedKey, DownloadStatus.MovePaused);
         await dbContext.SetDownloadStatus(activeKey, DownloadStatus.Downloading);
         var before = await dbContext
@@ -54,7 +330,7 @@ public class StartDownloadTaskCommandHandoffUnitTests : BaseCommandUnitTest<Star
             .Select(file => new { file.Id, file.DownloadStatus })
             .ToListAsync(CancellationToken);
         before.Single(file => file.Id == startedKey.Id).DownloadStatus.ShouldBe(DownloadStatus.Paused);
-        before.Single(file => file.Id == siblingKey.Id).DownloadStatus.ShouldBe(DownloadStatus.AutoPaused);
+        before.Single(file => file.Id == siblingKey.Id).DownloadStatus.ShouldBe(siblingBefore);
         before.Single(file => file.Id == retainedKey.Id).DownloadStatus.ShouldBe(DownloadStatus.MovePaused);
         var enteredPause = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finishPause = new TaskCompletionSource<Result>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -113,11 +389,13 @@ public class StartDownloadTaskCommandHandoffUnitTests : BaseCommandUnitTest<Star
             Mock.SetupCommand(It.IsAny<UpdateScheduledDownloadLimitsCommand>).ReturnOk().Verifiable(Times.Once());
         }
 
-        // Act — let the real dispatcher queue siblings, then advance records while the old-job pause is pending.
-        var execution = TestHandlerExecuteAsync(new StartDownloadTaskCommand(root.Id));
+        // Act
+        var execution = TestHandlerExecuteAsync(new StartDownloadTaskCommand(selectionId));
         await enteredPause.Task.WaitAsync(CancellationToken);
         (await dbContext.GetDownloadStatusAsync(startedKey)).ShouldBe(DownloadStatus.Queued);
-        (await dbContext.GetDownloadStatusAsync(siblingKey)).ShouldBe(DownloadStatus.Queued);
+        (await dbContext.GetDownloadStatusAsync(siblingKey)).ShouldBe(
+            startEpisode ? DownloadStatus.Paused : DownloadStatus.Queued
+        );
         await dbContext.SetDownloadStatus(startedKey, startedStatusDuringHandoff);
         await dbContext.SetDownloadStatus(siblingKey, siblingStatusDuringHandoff);
         if (cancelled && throwFailure)
@@ -137,9 +415,7 @@ public class StartDownloadTaskCommandHandoffUnitTests : BaseCommandUnitTest<Star
             result.Errors.ShouldContain(error => error.Message.Contains("Stop failed"));
         var expectedStartedStatus = !stopFails && stillActive ? DownloadStatus.Paused : startedStatusDuringHandoff;
         var expectedSiblingStatus =
-            siblingStatusDuringHandoff == DownloadStatus.Queued
-                ? DownloadStatus.AutoPaused
-                : siblingStatusDuringHandoff;
+            siblingStatusDuringHandoff == DownloadStatus.Queued ? siblingBefore : siblingStatusDuringHandoff;
         var after = await dbContext
             .DownloadTaskTvShowEpisodeFile.OrderBy(file => file.Id)
             .Select(file => new { file.Id, file.DownloadStatus })

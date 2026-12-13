@@ -573,14 +573,16 @@ public class StartDownloadTaskCommandMovieUnitTests : BaseUnitTest<StartDownload
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-
-        // Movie tasks have no sibling-queuing side-effects; the single file task starts directly
+        result.Errors.Count.ShouldBe(0);
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Verify(x => x.StartDownloadTaskJob(movieFileTasks.Single().ToKey(), CancellationToken), Times.Once());
         Mock.Mock<IDownloadTaskScheduler>()
             .Verify(
                 x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
                 Times.Once()
             );
-        Mock.VerifyEventPublished(It.IsAny<PauseDownloadTaskCommand>, Times.Never());
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<PauseDownloadTaskCommand>(), It.IsAny<CancellationToken>()), Times.Never());
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
         Mock.VerifyEventPublished(It.IsAny<CheckDownloadQueueEvent>, Times.Once());
     }

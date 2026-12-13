@@ -144,6 +144,20 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
         outcome.LogIfFailed();
     }
 
+    public long GetLifecycleRevision(Guid nodeId) => _lifecycleRevisionByNodeId.GetValueOrDefault(nodeId);
+
+    public async Task<Result> QueuePausedPartAsync(DownloadTaskKey key, long revision)
+    {
+        var (_, outcome) = await ApplyStatusAsync(
+            key,
+            DownloadStatus.Queued,
+            null,
+            CancellationToken.None,
+            pausedPartRevision: revision
+        );
+        return outcome;
+    }
+
     public Task<(bool Committed, Result Outcome)> OnFileMovedAsync(
         DownloadTaskKey key,
         string filePath,
@@ -162,7 +176,8 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
         DownloadStatus newStatus,
         Result? errorResult,
         CancellationToken cancellationToken,
-        MovedDownloadFile? output = null
+        MovedDownloadFile? output = null,
+        long? pausedPartRevision = null
     )
     {
         var committed = false;
@@ -192,7 +207,13 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                     return Result.Ok();
                 }
 
-                if (output is not null && currentStatus != DownloadStatus.MoveFinished)
+                DownloadStatus? expectedStatus =
+                    output is not null ? DownloadStatus.MoveFinished
+                    : pausedPartRevision is not null ? DownloadStatus.Paused
+                    : null;
+                if (expectedStatus is not null && currentStatus != expectedStatus)
+                    return Result.Ok();
+                if (pausedPartRevision is { } revision && GetLifecycleRevision(key.Id) != revision)
                     return Result.Ok();
 
                 var hasStatusChanged = currentStatus != newStatus;
@@ -210,7 +231,6 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                         )
                             await PersistBufferedProgressAsync(dbContext, key, cancellationToken);
 
-                        var expectedStatus = output is not null ? DownloadStatus.MoveFinished : (DownloadStatus?)null;
                         if (await dbContext.SetDownloadStatus(key, newStatus, expectedStatus) != 1)
                         {
                             var persistedStatus = await dbContext.GetDownloadStatusAsync(key);
@@ -255,6 +275,13 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                 }
                 else
                 {
+                    // A second manual pause supersedes a pending resume even when the file is still paused.
+                    if (
+                        newStatus == DownloadStatus.Paused
+                        && key.Type is DownloadTaskType.MovieData or DownloadTaskType.EpisodeData
+                    )
+                        AdvanceLifecycleRevision(key.Id);
+
                     await dbContext.CreateDownloadClientLog(
                         key,
                         NotificationLevel.Debug,
