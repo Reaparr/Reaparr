@@ -636,6 +636,9 @@
 			}
 		},
 		"authentication-overview": {
+			"saved": "Reaparr login credentials updated.",
+			"save-failed": "Couldn’t update your Reaparr login credentials. Check your entries and try again.",
+			"refresh-failed": "Your Reaparr login credentials were saved, but the form couldn’t refresh. Reload the page.",
 			"validation": {
 				"username-is-required": "Username is required",
 				"username-length": "Username must be at least {count} characters",

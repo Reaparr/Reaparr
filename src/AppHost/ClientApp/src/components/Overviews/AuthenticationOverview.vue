@@ -82,6 +82,7 @@
 import { ref, computed, onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAuthenticationStore } from '@store';
+import { showErrorNotification, showSuccessNotification } from '@composables';
 import { get, set } from '@vueuse/core';
 import { useSubscription } from '@vueuse/rxjs';
 import { finalize } from 'rxjs';
@@ -101,6 +102,10 @@ const getUsernameRules = computed(() => [
 	}),
 ]);
 
+function showSaveError() {
+	showErrorNotification(t('components.authentication-overview.save-failed'), 5000);
+}
+
 function onUpdateCredentials() {
 	if (get(loading) || !authStore.canUpdateCredentials) return;
 	set(loading, true);
@@ -109,11 +114,17 @@ function onUpdateCredentials() {
 		finalize(() => set(loading, false)),
 	).subscribe({
 		next: (result) => {
+			if (!result) return;
 			set(isValid, result.isSuccess);
+			if (result.isSuccess) {
+				showSuccessNotification(t('components.authentication-overview.saved'), 5000);
+			} else if (result.credentialsSaved) {
+				showErrorNotification(t('components.authentication-overview.refresh-failed'));
+			} else {
+				showSaveError();
+			}
 		},
-		error: () => {
-			set(isValid, false);
-		},
+		error: showSaveError,
 	}));
 }
 

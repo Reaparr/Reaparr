@@ -73,7 +73,9 @@ export const useAuthenticationStore = defineStore(StoreNames.AuthenticationStore
 				switchMap((result) => {
 					if (!result.isSuccess) return of(result);
 					Log.info('User credentials updated', result);
-					return actions.refreshCredentials();
+					return actions.refreshCredentials().pipe(
+						map((refresh) => refresh.isSuccess ? refresh : { ...refresh, credentialsSaved: true }),
+					);
 				}),
 				catchError((err) => {
 					Log.error('User credentials update failed', err);

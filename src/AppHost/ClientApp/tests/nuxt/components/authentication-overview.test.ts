@@ -15,6 +15,14 @@ import AuthenticationOverview from '@/components/Overviews/AuthenticationOvervie
 import AuthorizationSetupPanel from '@/components/Views/Setup/Panels/AuthorizationSetupPanel.vue';
 import ValidationButton from '@/components/Buttons/ValidationButton.vue';
 import messages from '@/lang/en-US.json';
+import type * as Composables from '@composables';
+import { showErrorNotification, showSuccessNotification } from '@composables';
+
+vi.mock('@composables', async (importOriginal) => ({
+	...await importOriginal<typeof Composables>(),
+	showSuccessNotification: vi.fn(),
+	showErrorNotification: vi.fn(),
+}));
 
 const original: AppCredentialsDTO = {
 	userName: 'ExistingUser22', password: 'masked-password', isDefaultCredentials: false,
@@ -45,6 +53,8 @@ describe('AuthenticationOverview loading lifecycle', () => {
 	beforeAll(() => baseSetup());
 	beforeEach(() => {
 		mock = getAxiosMock();
+		vi.mocked(showErrorNotification).mockClear();
+		vi.mocked(showSuccessNotification).mockClear();
 		pinia = createPinia();
 		setActivePinia(pinia);
 	});
@@ -148,6 +158,23 @@ describe('AuthenticationOverview loading lifecycle', () => {
 		expect(useAuthenticationStore().currentUsername).toBe(updated.userName);
 		expectFieldsDisabled(wrapper, false);
 		expect(save.classes()).toContain('base-btn-positive');
+	});
+
+	test('Should distinguish a saved change from a failed credential refresh', async () => {
+		mock.onGet(credentialPath).replyOnce(200, generateResultDTO(original))
+			.onGet(credentialPath).reply(500, generateFailedResultDTO({ statusCode: 500 }));
+		mock.onPut(savePath).reply(200, generateResultDTO(null));
+		const wrapper = await renderCredentials();
+		await flushPromises();
+
+		await wrapper.get('[data-cy="app-username-input"]').setValue(updated.userName);
+		await wrapper.get('[data-cy="save-credentials-button"]').trigger('click');
+		await flushPromises();
+
+		expect(showSuccessNotification).not.toHaveBeenCalled();
+		expect(showErrorNotification).toHaveBeenCalledExactlyOnceWith(
+			wrapper.vm.$t('components.authentication-overview.refresh-failed'),
+		);
 	});
 
 	test('Should release an empty cancelled load and allow saving after API requests resume', async () => {

@@ -630,6 +630,9 @@
             }
         },
         "authentication-overview": {
+            "saved": "Reaparr-Anmeldedaten aktualisiert.",
+            "save-failed": "Die Reaparr-Anmeldedaten konnten nicht aktualisiert werden. Prüfen Sie Ihre Eingaben und versuchen Sie es erneut.",
+            "refresh-failed": "Ihre Reaparr-Anmeldedaten wurden gespeichert, aber das Formular konnte nicht aktualisiert werden. Laden Sie die Seite neu.",
             "validation": {
                 "username-is-required": "Benutzername ist erforderlich",
                 "username-length": "Der Benutzername muss mindestens {count} Zeichen lang sein",
