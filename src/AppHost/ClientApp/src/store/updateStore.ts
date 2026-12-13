@@ -1,5 +1,5 @@
 import { acceptHMRUpdate, defineStore } from 'pinia';
-import { concatMap, finalize, of, type Observable, switchMap, tap } from 'rxjs';
+import { concatMap, defer, finalize, of, type Observable, switchMap, tap } from 'rxjs';
 import { updateApi } from '@api';
 import type { ReleaseNoteDTO } from '@api/generated/data-contracts';
 import { RefreshDataType } from '@api/generated/data-contracts';
@@ -8,7 +8,8 @@ import { cloneDeep } from 'lodash-es';
 import { useSignalrStore } from '@store';
 
 interface IUpdateStoreState {
-	updateCheckError: string | null;
+	isChecking: boolean;
+	updateCheckError: 'rate-limited' | 'unavailable' | null;
 	hasUpdateAvailable: boolean;
 	newestVersion: string;
 	releaseNotes: ReleaseNoteDTO[];
@@ -19,6 +20,7 @@ interface IUpdateStoreState {
 
 export const useUpdateStore = defineStore(StoreNames.UpdateStore, () => {
 	const defaultState: IUpdateStoreState = {
+		isChecking: false,
 		updateCheckError: null,
 		hasUpdateAvailable: false,
 		newestVersion: '?',
@@ -46,14 +48,26 @@ export const useUpdateStore = defineStore(StoreNames.UpdateStore, () => {
 			return actions.checkForUpdate().pipe(switchMap(() => of({ name: StoreNames.UpdateStore, isSuccess: true })));
 		},
 		checkForUpdate() {
-			const generation = ++checkGeneration;
-			return updateApi.checkForUpdateEndpoint().pipe(tap(({ isSuccess, value }) => {
-				if (generation === checkGeneration && isSuccess && value) {
-					state.hasUpdateAvailable = value.isUpdateAvailable;
-					state.newestVersion = value.newestVersion;
-					state.releaseNotes = value.releaseNotes;
-				}
-			}));
+			return defer(() => {
+				const generation = ++checkGeneration;
+				state.isChecking = true;
+				return updateApi.checkForUpdateEndpoint().pipe(
+					tap(({ isSuccess, value, statusCode }) => {
+						if (generation !== checkGeneration) return;
+						if (!isSuccess || !value) {
+							state.updateCheckError = statusCode === 429 ? 'rate-limited' : 'unavailable';
+							return;
+						}
+						state.updateCheckError = null;
+						state.hasUpdateAvailable = value.isUpdateAvailable;
+						state.newestVersion = value.newestVersion;
+						state.releaseNotes = value.releaseNotes;
+					}),
+					finalize(() => {
+						if (generation === checkGeneration) state.isChecking = false;
+					}),
+				);
+			});
 		},
 		downloadUpdate() {
 			state.isDownloading = true;

@@ -209,7 +209,8 @@
             "notifications-count": "Notifications : {count}",
             "no-accounts": "Pas de compte disponible",
             "copy-version": "Copier la version Reaparr - { version }",
-            "update-available": "",
+            "updates": "Mises à jour de Reaparr",
+            "update-available": "Mise à jour disponible : {version}",
             "navigation-menu": "Menu de navigation",
             "more-actions": "Plus d’actions"
         },
@@ -223,8 +224,16 @@
             "download-update": "Télécharger la mise à jour",
             "downloading": "Téléchargement de la mise à jour… {percentage}%",
             "restarting": "Redémarrage pour appliquer la mise à jour…",
-            "docker-action": "Afficher les versions Docker",
-            "no-releases": "Aucune version n'est disponible pour le moment."
+            "changelog": "Voir le journal des modifications",
+            "check": "Rechercher des mises à jour",
+            "checking": "Recherche de mises à jour…",
+            "up-to-date": "Reaparr est à jour",
+            "failed": "Impossible de rechercher des mises à jour",
+            "rate-limited": "Le service de mise à jour a reçu trop de requêtes. Réessayez plus tard.",
+            "unavailable": "Reaparr n’a pas pu récupérer les informations de version. Réessayez plus tard.",
+            "last-known": "La dernière mise à jour connue est affichée.",
+            "retry": "Réessayer",
+            "no-notes": "Aucune note de version n’est disponible pour cette mise à jour."
         },
         "details-overview": {
             "total-duration": "Durée totale:",
