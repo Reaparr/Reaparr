@@ -1370,6 +1370,10 @@
     },
     "pages": {
         "downloads": {
+            "delete-selected": "Zatrzymaj i usuń zaznaczone",
+            "delete-title": "Usunąć zaznaczone zadania pobierania ({count})?",
+            "delete-text": "Reaparr zatrzyma aktywne pobieranie i usunie zaznaczone zadania wraz z częściowo pobranymi plikami. Ukończone pliki pozostaną na dysku.",
+            "delete-failed": "Nie udało się potwierdzić usunięcia. Spróbuj ponownie lub anuluj i odśwież kolejkę.",
             "no-downloads": "Obecnie nie ma żadnych trwających procesów pobierania"
         },
         "error": {

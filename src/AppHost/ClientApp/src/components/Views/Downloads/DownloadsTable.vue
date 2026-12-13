@@ -7,7 +7,16 @@
 		<template #header>
 			<QRow
 				align="center"
-				class="download-server-header full-width">
+				class="download-server-header full-width"
+				:class="{ 'download-server-header--selected': selectedIds.length }">
+				<div
+					v-if="selectedIds.length"
+					class="download-server-header__selection">
+					<DeleteButton
+						cy="delete-selected-downloads"
+						:label="t('pages.downloads.delete-selected')"
+						@click.stop="$emit('delete-selected', plexServer.id, selectedIds)" />
+				</div>
 				<!-- Download Server Title -->
 				<QCol class="download-server-header__title row items-center">
 					<QStatus :value="serverConnectionStore.isServerConnected(plexServer.id)" />
@@ -28,8 +37,8 @@
 					class="download-server-header__actions q-py-none q-ml-auto">
 					<QRow
 						align="center"
-						no-gutters
-						class="q-gutter-sm">
+						justify="end"
+						class="download-server-header__buttons">
 						<!-- Clean Download Tasks -->
 						<QCol cols="auto">
 							<IconButton
@@ -181,6 +190,7 @@
 								:data-cy="`download-node-toggle-${entry.node.data.id}`"
 								@click.stop="toggleMobileNode(entry.node)" />
 							<q-checkbox
+								:data-cy="`tree-select-${entry.node.key}`"
 								:model-value="getMobileSelectionValue(entry.node)"
 								:aria-label="`${t('general.commands.selection')} ${entry.node.data.title}`"
 								@update:model-value="toggleMobileSelection(entry.node, $event === true)" />
@@ -336,6 +346,7 @@ const nodes = computed((): DownloadTreeNode[] => {
 	return mapToTreeNodes(props.downloadRows);
 });
 const mobileNodes = computed(() => flattenNodes(get(nodes)));
+const selectedIds = computed(() => downloadStore.getSelectedDownloadTaskIds(props.plexServer.id));
 const hasCompletedDownloads = computed((): boolean => {
 	return containsCompletedTasks(props.downloadRows);
 });
@@ -458,48 +469,17 @@ function getMobileSelectionValue(node: DownloadTreeNode): boolean | null {
 }
 function toggleMobileSelection(node: DownloadTreeNode, selected: boolean): void {
 	const current = downloadStore.getSelectedDownloadTasks(props.plexServer.id);
-	const checkedKeys = getCheckedKeys(current, get(nodes));
+	const checkedKeys = new Set(Object.keys(current).filter((key) => current[key]?.checked));
 
 	for (const key of getNodeAndDescendantKeys(node)) {
 		if (selected) checkedKeys.add(key);
 		else checkedKeys.delete(key);
 	}
 
-	if (!selected) {
-		for (const key of getAncestorKeys(get(nodes), String(node.key)))
-			checkedKeys.delete(key);
-	}
-
 	downloadStore.updateSelectedDownloadTasks(props.plexServer.id, normalizeSelectionKeys(get(nodes), checkedKeys));
 }
 function getNodeAndDescendantKeys(node: DownloadTreeNode): string[] {
 	return [String(node.key), ...(node.children ?? []).flatMap(getNodeAndDescendantKeys)];
-}
-function getAncestorKeys(tree: DownloadTreeNode[], targetKey: string, ancestors: string[] = []): string[] {
-	for (const node of tree) {
-		if (String(node.key) === targetKey)
-			return ancestors;
-
-		const found = getAncestorKeys(node.children ?? [], targetKey, [...ancestors, String(node.key)]);
-		if (found.length > 0)
-			return found;
-	}
-
-	return [];
-}
-function getCheckedKeys(selection: Record<string, {
-	checked: boolean;
-	partialChecked: boolean;
-}>, tree: DownloadTreeNode[]): Set<string> {
-	const checkedKeys = new Set<string>();
-	for (const node of tree) {
-		if (selection[String(node.key)]?.checked) {
-			getNodeAndDescendantKeys(node).forEach((key) => checkedKeys.add(key));
-		} else {
-			getCheckedKeys(selection, node.children ?? []).forEach((key) => checkedKeys.add(key));
-		}
-	}
-	return checkedKeys;
 }
 function normalizeSelectionKeys(tree: DownloadTreeNode[], checkedKeys: Set<string>): Record<string, {
 	checked: boolean;
@@ -628,6 +608,7 @@ function getAllIds(nodes: IDownloadTableNode[]): string[] {
 
 defineEmits<{
 	(e: 'selected', payload: ISelection): void;
+	(e: 'delete-selected', serverId: number, ids: string[]): void;
 }>();
 </script>
 
@@ -645,6 +626,34 @@ defineEmits<{
   padding-inline: 16px;
   transform: translate(-50%, -50%);
   flex-wrap: nowrap;
+}
+
+.download-server-header__buttons {
+  gap: 0.5rem;
+}
+
+@media (min-width: $breakpoint-md-min) {
+  .download-server-header--selected {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+
+    .download-server-header__title {
+      position: static;
+      grid-column: 2;
+      min-width: 0;
+      transform: none;
+
+      .title {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+    }
+
+    .download-server-header__actions {
+      min-width: max-content;
+    }
+  }
 }
 
 .inaccessible-item-text {
@@ -674,7 +683,11 @@ defineEmits<{
     }
   }
 
-  .download-server-header__actions .q-btn {
+  .download-server-header__selection {
+    flex-basis: 100%;
+  }
+
+  .download-server-header .q-btn {
     min-width: 44px;
     min-height: 44px;
   }

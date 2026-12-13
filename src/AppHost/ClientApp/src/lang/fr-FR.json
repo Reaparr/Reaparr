@@ -1371,6 +1371,10 @@
     },
     "pages": {
         "downloads": {
+            "delete-selected": "Arrêter et supprimer la sélection",
+            "delete-title": "Supprimer {count} tâche de téléchargement ? | Supprimer {count} tâches de téléchargement ?",
+            "delete-text": "Reaparr arrêtera les téléchargements en cours et supprimera les tâches sélectionnées et leurs fichiers partiels. Les fichiers entièrement téléchargés seront conservés.",
+            "delete-failed": "Impossible de confirmer la suppression. Réessayez ou annulez et actualisez la file d’attente.",
             "no-downloads": "Il n'y a actuellement aucun téléchargement en progréssion"
         },
         "error": {

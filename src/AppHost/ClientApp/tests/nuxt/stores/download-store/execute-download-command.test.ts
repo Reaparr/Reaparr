@@ -2,9 +2,9 @@ import { describe, beforeAll, beforeEach, test, expect, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-test-base';
 import { DownloadActions, DownloadStatus, PlexMediaType, type ServerDownloadProgressDTO } from '@dto';
-import { generateFailedResultDTO, generateResultDTO } from '@mock';
+import { generateFailedResultDTO, generatePlexServer, generateResultDTO } from '@mock';
 import { DownloadPaths } from '@api-urls';
-import { useDownloadStore } from '@store';
+import { useDownloadStore, useServerStore } from '@store';
 
 import { FrontendTelemetryAction, FrontendTelemetryEvent } from '@composables/telemetry/events';
 
@@ -97,6 +97,68 @@ describe('DownloadStore.executeDownloadCommand()', () => {
 		expect(store.serverDownloads).toEqual([]);
 		expect(mock.history.get).toHaveLength(1);
 	});
+	test.each([7, 8])('Should delete and clear only the selection on server %i when both tables are checked', async (serverId) => {
+		// Arrange
+		const store = useDownloadStore();
+		useServerStore().servers = [generatePlexServer({ id: 7 }), generatePlexServer({ id: 8 })];
+		const checked = { checked: true, partialChecked: false };
+		const completed = queue()[0]!.downloads[0]!;
+		const paused = { ...completed, id: 'paused', status: DownloadStatus.Paused };
+		const added = { ...completed, id: 'new', status: DownloadStatus.Queued };
+		const parent = { ...paused, id: 'parent', children: [paused] };
+		const downloads = [
+			{ id: 7, downloadableTasksCount: 1, downloads: [parent] },
+			{ id: 8, downloadableTasksCount: 1, downloads: [completed] },
+		];
+		mock.onGet(DownloadPaths.getAllDownloadTasksEndpoint()).reply(200, generateResultDTO({ downloads, patchSequenceByServer: {} }));
+		await subscribeSpyTo(store.setup()).onComplete();
+		store.updateSelectedDownloadTasks(7, { parent: checked, paused: checked });
+		store.updateSelectedDownloadTasks(8, { retained: checked });
+		const confirmed = store.getSelectedDownloadTaskIds(serverId);
+		parent.children.push(added);
+		await subscribeSpyTo(store.fetchDownloadList()).onComplete();
+		mock.onDelete(DownloadPaths.deleteDownloadTaskEndpoint()).reply(200, generateResultDTO(null));
+		const otherServerId = serverId === 7 ? 8 : 7;
+		const expected = serverId === 7 ? paused.id : completed.id;
+		const retained = serverId === 7 ? completed.id : paused.id;
+
+		// Act
+		await subscribeSpyTo(store.deleteSelectedDownloads(serverId, confirmed)).onComplete();
+
+		// Assert
+		expect(confirmed).toEqual([expected]);
+		expect(mock.history.delete).toHaveLength(1);
+		expect(JSON.parse(mock.history.delete[0]!.data)).toEqual([expected]);
+		expect(store.getSelectedDownloadTasks(serverId)).toEqual({});
+		expect(store.getSelectedDownloadTaskIds(otherServerId)).toEqual([retained]);
+	});
+
+	test('Should exclude removed and newly selected tasks and preserve both tables on failure', async () => {
+		// Arrange
+		const store = useDownloadStore();
+		const first = queue()[0]!;
+		const task = first.downloads[0]!;
+		first.downloads.push({ ...task, id: 'removed' }, { ...task, id: 'new' });
+		store.serverDownloads = [first, { id: 8, downloadableTasksCount: 1, downloads: [{ ...task, id: 'other' }] }];
+		const checked = { checked: true, partialChecked: false };
+		store.updateSelectedDownloadTasks(7, { retained: checked, removed: checked });
+		store.updateSelectedDownloadTasks(8, { other: checked });
+		const confirmed = store.getSelectedDownloadTaskIds(7);
+		store.updateDownloadPatch({ serverId: 7, sequence: 1, deletedIds: ['removed'], upserts: [] });
+		store.updateSelectedDownloadTasks(7, { retained: checked, removed: checked, new: checked });
+		mock.onDelete(DownloadPaths.deleteDownloadTaskEndpoint()).reply(503, generateFailedResultDTO({ statusCode: 503, errors: [] }));
+
+		// Act
+		const result = subscribeSpyTo(store.deleteSelectedDownloads(7, confirmed));
+		await result.onComplete();
+
+		// Assert
+		expect(result.getLastValue()?.isSuccess).toBe(false);
+		expect(JSON.parse(mock.history.delete[0]!.data)).toEqual(['retained']);
+		expect(store.getSelectedDownloadTaskIds(7)).toEqual(['retained', 'new']);
+		expect(store.getSelectedDownloadTaskIds(8)).toEqual(['other']);
+	});
+
 	test('Should capture an ID-only control action after validation', async () => {
 		const store = useDownloadStore();
 		const failure = generateFailedResultDTO({ statusCode: 503, errors: [] });

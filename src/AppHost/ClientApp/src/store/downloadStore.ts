@@ -198,11 +198,10 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 				return [x, ...x.children.flatMap(getLeafs)];
 			};
 
-			const allSelection: IPTreeTableSelectionKeys = downloads.flatMap(getLeafs).reduce((a, v) => ({
-				...a, [v.id]: {
-					checked: true, partialChecked: false,
-				},
-			}), {});
+			const allSelection: IPTreeTableSelectionKeys = {};
+			for (const task of downloads.flatMap(getLeafs)) {
+				allSelection[task.id] = { checked: true, partialChecked: false };
+			}
 			state.selected.push({
 				plexServerId: serverId,
 				allSelection,
@@ -234,6 +233,16 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 				maxSelectionCount: current.maxSelectionCount,
 				selection,
 			});
+		},
+		deleteSelectedDownloads(serverId: number, confirmedIds: string[]): Observable<BaseResultDTO> {
+			// A queue refresh while the dialog is open must never expand the confirmed selection.
+			const confirmed = new Set(confirmedIds);
+			const ids = getters.getSelectedDownloadTaskIds(serverId).filter((id) => confirmed.has(id));
+			return actions.executeDownloadCommand(DownloadActions.Delete, ids, serverId).pipe(
+				tap((result) => {
+					if (result.isSuccess) state.selected = state.selected.filter((item) => item.plexServerId !== serverId);
+				}),
+			);
 		},
 		$reset() {
 			pendingSnapshot = null;
@@ -407,7 +416,21 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 		getTotalDownloadsCount: computed((): number => {
 			return sum(state.serverDownloads.flatMap((x) => x.downloadableTasksCount));
 		}),
-		hasSelected: computed(() => state.selected.some((x) => Object.keys(x?.selection ?? {}).length > 0)),
+		getSelectedDownloadTaskIds(serverId: number): string[] {
+			const selection = getters.getDownloadSelection(serverId)?.selection;
+			if (!selection) return [];
+
+			const ids: string[] = [];
+			// Only leaves are deletion targets. A parent can gain unchecked children after a refresh.
+			function collectCheckedTasks(tasks: DownloadProgressDTO[]): void {
+				for (const task of tasks) {
+					if (task.children.length) collectCheckedTasks(task.children);
+					else if (selection?.[task.id]?.checked) ids.push(task.id);
+				}
+			}
+			collectCheckedTasks(getters.getDownloadsByServerId(serverId));
+			return ids;
+		},
 		getSelectedDownloadTasks(serverId: number): IPTreeTableSelectionKeys {
 			return getters.getDownloadSelection(serverId)?.selection ?? {};
 		},

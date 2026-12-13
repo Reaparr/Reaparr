@@ -443,6 +443,101 @@ describe('Downloads page', () => {
 			cy.getCy(`column-status-${active.id}`).first().scrollIntoView().should('have.text', DownloadStatus.Queued);
 		});
 	});
+	it('Should stop and delete only checked downloads from the clicked table when two servers have selections', () => {
+		cy.viewport(1280, 800);
+		cy.basePageSetup({
+			seed: 47594, plexAccountCount: 1, plexServerCount: 2, movieDownloadTask: 4, tvShowDownloadTask: 0, isLoggedIn: true,
+		}).then((data) => {
+			const server = cloneDeep(data.serverDownloadProgress[0]!);
+			const [parent, active, retained, completed] = server.downloads;
+			active!.status = DownloadStatus.Downloading;
+			retained!.status = DownloadStatus.Paused;
+			completed!.status = DownloadStatus.Completed;
+			parent!.children = [active!, retained!];
+			server.downloads = [parent!, completed!];
+			const otherTask = { ...completed!, id: 'a0fdd12e-8ec2-4c64-b348-b7174aeeeb22', title: 'Other server movie' };
+			const otherServer = {
+				id: data.plexServers.find((item) => item.id !== server.id)!.id,
+				downloadableTasksCount: 1,
+				downloads: [otherTask],
+			};
+			cy.intercept('GET', DownloadPaths.getAllDownloadTasksEndpoint(), (request) => {
+				request.reply({ body: generateResultDTO({ downloads: [server, otherServer], patchSequenceByServer: {} }) });
+			}).as('bulkQueue');
+			let attempts = 0;
+			cy.intercept('DELETE', DownloadPaths.deleteDownloadTaskEndpoint(), (request) => {
+				if (++attempts === 3) {
+					expect(request.body).to.deep.equal([otherTask.id]);
+					otherServer.downloads = [];
+					request.reply({ body: generateResultDTO(null) });
+					return;
+				}
+				expect(request.body).to.deep.equal([active!.id, completed!.id]);
+				if (attempts === 1) {
+					request.reply({ statusCode: 503, body: generateFailedResultDTO({ statusCode: 503, errors: [] }) });
+					return;
+				}
+				parent!.children = [retained!];
+				server.downloads = [parent!];
+				request.reply({ body: generateResultDTO(null) });
+			}).as('bulkDelete');
+
+			cy.visit(route('/downloads'));
+			cy.wait('@bulkQueue');
+			cy.getCy('delete-selected-downloads').should('not.exist');
+			cy.getCy(`tree-select-${parent!.id}`).click();
+			const getTopLeftAction = () => cy.getCy(`tree-select-${parent!.id}`).closest('.downloads-table')
+				.find('[data-cy="delete-selected-downloads"]').should('be.visible').should(($button) => {
+					const header = $button.closest('.download-server-header')[0]!.getBoundingClientRect();
+					const button = $button[0]!.getBoundingClientRect();
+					expect(button.left).to.be.closeTo(header.left, 1);
+					expect(button.top).to.be.closeTo(header.top, 5);
+					expect(button.right).to.be.at.most(header.right + 1);
+				});
+			getTopLeftAction();
+			cy.getCy(`tree-select-${parent!.id}`).click();
+			cy.getCy('delete-selected-downloads').should('not.exist');
+			cy.getCy(`tree-select-${parent!.id}`).click();
+			cy.getCy(`column-title-${parent!.id}`).closest('tr').find('button[data-pc-group-section="rowactionbutton"]').click();
+			cy.getCy(`tree-select-${retained!.id}`).click();
+			cy.getCy(`tree-select-${completed!.id}`).click();
+			cy.getCy(`tree-select-${parent!.id}`).should('have.attr', 'aria-checked', 'mixed');
+			cy.getCy(`tree-select-${otherTask.id}`).click();
+			cy.getCy('delete-selected-downloads').should('have.length', 2);
+			getTopLeftAction().click();
+			cy.getCy('confirmation-dialog').should('contain.text', 'Delete 2 download tasks?');
+			cy.getCy('confirmation-dialog-cancel-button').click();
+			cy.getCy('confirmation-dialog').should('not.exist');
+			cy.get('@bulkDelete.all').should('have.length', 0);
+
+			cy.viewport(390, 844);
+			cy.getCy('download-mobile-list').should('be.visible');
+			cy.getCy(`tree-select-${retained!.id}`).should('have.attr', 'aria-checked', 'false');
+			getTopLeftAction().click();
+			cy.getCy('confirmation-dialog-confirmation-button').click();
+			cy.wait('@bulkDelete').its('response.statusCode').should('eq', 503);
+			cy.getCy('confirmation-dialog').should('be.visible').and('contain.text', 'Delete 2 download tasks?');
+			cy.getCy('confirmation-dialog-confirmation-button').should('not.be.disabled').click();
+			cy.wait('@bulkDelete').its('response.statusCode').should('eq', 200);
+			cy.wait('@bulkQueue');
+			cy.getCy('confirmation-dialog').should('not.exist');
+			cy.getCy('delete-selected-downloads').should('have.length', 1);
+			cy.getCy(`column-title-${active!.id}`).should('not.exist');
+			cy.getCy(`column-title-${completed!.id}`).should('not.exist');
+			cy.getCy(`column-title-${retained!.id}`).should('be.visible');
+			cy.getCy(`tree-select-${otherTask.id}`).should('have.attr', 'aria-checked', 'true');
+			cy.getCy('delete-selected-downloads').click();
+			cy.getCy('confirmation-dialog').should('contain.text', 'Delete 1 download task?');
+			cy.getCy('confirmation-dialog-confirmation-button').click();
+			cy.wait('@bulkDelete').its('response.statusCode').should('eq', 200);
+			cy.wait('@bulkQueue');
+			cy.getCy(`column-title-${otherTask.id}`).should('not.exist');
+			cy.getCy(`column-title-${retained!.id}`).should('exist');
+			cy.getCy('delete-selected-downloads').should('not.exist');
+			cy.get('@bulkDelete.all').should('have.length', 3);
+		});
+	});
+
 	it('Should retain failed clear and delete actions and recover through retry and reload', () => {
 		cy.viewport(1280, 800);
 		cy.basePageSetup({
