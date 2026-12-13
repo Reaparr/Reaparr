@@ -577,7 +577,12 @@ public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<Cr
     }
 
     [Test]
-    public async Task ShouldQueueOnlyMissingEpisodes_WhenRequestingTheWholeShowAfterOneEpisode()
+    [Arguments(1, 2)]
+    [Arguments(2, 1)]
+    public async Task ShouldQueueOnlyMissingEpisodes_WhenRequestingTheWholeShowAfterOneEpisode(
+        int seasonCount,
+        int episodesPerSeason
+    )
     {
         // Arrange
         await SetupDatabase(62505, config =>
@@ -585,15 +590,17 @@ public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<Cr
             config.PlexServerCount = 1;
             config.PlexTvShowLibraryCount = 1;
             config.TvShowCount = 1;
-            config.TvShowSeasonCount = 1;
-            config.TvShowEpisodeCount = 2;
+            config.TvShowSeasonCount = seasonCount;
+            config.TvShowEpisodeCount = episodesPerSeason;
         });
         using var db = IDbContext;
         var show = await db
             .PlexTvShows.Include(x => x.Seasons)
                 .ThenInclude(x => x.Episodes)
             .SingleAsync(CancellationToken);
-        var episodes = show.Seasons.Single().Episodes.OrderBy(x => x.Id).ToList();
+        show.Seasons.Count.ShouldBe(seasonCount);
+        show.Seasons.ShouldAllBe(season => season.Episodes.Count == episodesPerSeason);
+        var episodes = show.Seasons.SelectMany(x => x.Episodes).OrderBy(x => x.Id).ToList();
         var episodeSelection = new DownloadMediaDTO
         {
             Type = PlexMediaType.Episode,
@@ -624,8 +631,12 @@ public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<Cr
         var initial = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
             new CreateDownloadTasksCommand(new CreateDownloadTasksRequest([episodeSelection]))
         );
+        initial.IsSuccess.ShouldBeTrue();
+        initial.Errors.Count.ShouldBe(0);
         initial.Value.Episodes.ShouldBe(1);
         var firstFile = await db.DownloadTaskTvShowEpisodeFile.SingleAsync(CancellationToken);
+        firstFile.PlexApiRatingKey.ShouldBe(episodes[0].PlexApiRatingKey);
+        firstFile.DownloadStatus.ShouldBe(DownloadStatus.Queued);
         var wholeShow = new CreateDownloadTasksCommand(
             new CreateDownloadTasksRequest([
                 episodeSelection with
@@ -641,13 +652,32 @@ public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<Cr
         var repeated = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(wholeShow);
 
         // Assert
-        (filled.Value.TvShows, filled.Value.Seasons, filled.Value.Episodes, filled.Value.Total).ShouldBe((0, 0, 1, 1));
+        filled.IsSuccess.ShouldBeTrue();
+        filled.Errors.Count.ShouldBe(0);
+        (filled.Value.TvShows, filled.Value.Seasons, filled.Value.Episodes, filled.Value.Total).ShouldBe(
+            (0, seasonCount - 1, 1, seasonCount)
+        );
+        repeated.IsSuccess.ShouldBeTrue();
+        repeated.Errors.Count.ShouldBe(0);
         repeated.Value.Total.ShouldBe(0);
         var root = await db.DownloadTaskTvShow.IncludeAll().SingleAsync(CancellationToken);
-        var children = root.Children.Single().Children.OrderBy(x => x.PlexApiRatingKey).ToList();
-        children.Select(x => x.PlexApiRatingKey).ShouldBe(episodes.Select(x => x.PlexApiRatingKey).Order());
+        filled.Value.RootTaskIds.ShouldBe([root.Id]);
+        repeated.Value.RootTaskIds.ShouldBe([root.Id]);
+        root.Children.Count.ShouldBe(seasonCount);
+        foreach (var season in show.Seasons)
+        {
+            var queuedSeason = root.Children.Single(x => x.PlexApiRatingKey == season.PlexApiRatingKey);
+            queuedSeason
+                .Children.Select(x => x.PlexApiRatingKey)
+                .Order()
+                .ShouldBe(season.Episodes.Select(x => x.PlexApiRatingKey).Order());
+        }
+        var children = root.Children.SelectMany(x => x.Children).ToList();
+        children
+            .Single(x => x.PlexApiRatingKey == episodes[0].PlexApiRatingKey)
+            .Children.Single()
+            .Id.ShouldBe(firstFile.Id);
         var files = children.Select(x => x.Children.Single().Id).Order().ToList();
-        files.ShouldContain(firstFile.Id);
         var loggedFiles = await db
             .DownloadTaskTvShowEpisodeFileLogs.Select(x => x.DownloadTaskFileId)
             .ToListAsync(CancellationToken);
@@ -723,6 +753,10 @@ public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<Cr
 
     private void UseTvGenerators()
     {
+        var episodePipeline = new ValidationPipeline<
+            GenerateDownloadTaskTvShowEpisodesCommand,
+            Result<DownloadTaskCreationReport>
+        >([new GenerateDownloadTaskTvShowEpisodesCommandValidator()]);
         var executor = Mock.Mock<ICommandExecutor>();
         executor
             .Setup(x => x.Send(It.IsAny<ICommand<Result<DownloadTaskCreationReport>>>(), CancellationToken))
@@ -730,14 +764,19 @@ public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<Cr
                 async (ICommand<Result<DownloadTaskCreationReport>> command, CancellationToken ct) =>
                 {
                     using var context = IDbContext;
+                    if (command is GenerateDownloadTaskTvShowEpisodesCommand episodes)
+                    {
+                        var handler = new GenerateDownloadTaskTvShowEpisodesCommandHandler(Serilog.Log.Logger, context);
+                        return await episodePipeline.ExecuteAsync(
+                            episodes,
+                            () => handler.ExecuteAsync(episodes, ct),
+                            ct
+                        );
+                    }
+
                     return await (
                         command switch
                         {
-                            GenerateDownloadTaskTvShowEpisodesCommand e =>
-                                new GenerateDownloadTaskTvShowEpisodesCommandHandler(
-                                    Serilog.Log.Logger,
-                                    context
-                                ).ExecuteAsync(e, ct),
                             GenerateDownloadTaskTvShowSeasonsCommand s =>
                                 new GenerateDownloadTaskTvShowSeasonsCommandHandler(
                                     Serilog.Log.Logger,
