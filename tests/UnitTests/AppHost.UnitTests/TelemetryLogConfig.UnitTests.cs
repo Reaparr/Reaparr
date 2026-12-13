@@ -201,25 +201,26 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         app.MapGet(PROBE_PATH, Respond);
         app.MapGet("/identity", Respond);
         await app.StartAsync(CancellationToken);
-        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        using var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient();
+        client.BaseAddress = new Uri(app.Urls.Single());
 
         // Act
         var pollingPath = pollingRoute.Replace("{integrationId:guid}", IDENTITY, StringComparison.Ordinal);
-        await SendAsync(pollingPath, "fast-poll");
-        await SendAsync(pollingPath, "slow-poll");
-        await SendAsync(pollingPath, "failed-poll", 503);
-        await SendAsync(PROBE_PATH, "ordinary-api");
+        await SendAsync(client, pollingPath, "fast-poll");
+        await SendAsync(client, pollingPath, "slow-poll");
+        await SendAsync(client, pollingPath, "failed-poll", 503);
+        await SendAsync(client, PROBE_PATH, "ordinary-api");
         using (
             source
                 .StartActivity(nameof(TelemetryActivity.ScheduledConnectionCheck), ActivityKind.Consumer)
                 .ShouldNotBeNull()
         )
         {
-            await SendAsync("/identity", "scheduled-success");
-            await SendAsync("/identity", "scheduled-failure", 503);
+            await SendAsync(client, "/identity", "scheduled-success");
+            await SendAsync(client, "/identity", "scheduled-failure", 503);
         }
         using (source.StartActivity(nameof(TelemetryActivity.ConnectionCheck)).ShouldNotBeNull())
-            await SendAsync("/identity", "manual-success");
+            await SendAsync(client, "/identity", "manual-success");
 
         await app.StopAsync(CancellationToken);
         tracer.ForceFlush().ShouldBeTrue();
@@ -234,11 +235,11 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         exported.ShouldContain("scheduled-failure");
         exported.ShouldContain("manual-success");
 
-        async Task SendAsync(string path, string probe, int status = 200)
+        async Task SendAsync(HttpClient http, string path, string probe, int status = 200)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, path);
             request.Headers.Add("X-Probe", probe);
-            using var response = await client.SendAsync(request, CancellationToken);
+            using var response = await http.SendAsync(request, CancellationToken);
             ((int)response.StatusCode).ShouldBe(status);
         }
 

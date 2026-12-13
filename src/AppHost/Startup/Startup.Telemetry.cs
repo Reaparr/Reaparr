@@ -89,8 +89,6 @@ public static partial class Startup
 
     internal sealed class RoutineRequestProcessor : BaseProcessor<Activity>
     {
-        public RoutineRequestProcessor() { }
-
         public override void OnEnd(Activity data)
         {
             if (
