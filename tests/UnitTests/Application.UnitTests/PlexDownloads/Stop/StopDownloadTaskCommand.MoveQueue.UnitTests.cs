@@ -147,6 +147,9 @@ public class StopDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Sto
         Mock.Mock<IDownloadTaskScheduler>()
             .Verify(x => x.IsDownloading(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()), Times.Never());
         Mock.Mock<ICommandExecutor>()
-            .Verify(x => x.Send(It.IsAny<DeleteDownloadTaskFilesCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+            .Verify(
+                x => x.Send(It.IsAny<DeleteDownloadTaskFilesCommand>(), It.IsAny<CancellationToken>()),
+                Times.Never()
+            );
     }
 }

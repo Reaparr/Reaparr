@@ -67,7 +67,9 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
             () => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable),
             () => new HttpResponseMessage(recovers ? HttpStatusCode.OK : HttpStatusCode.ServiceUnavailable)
         );
-        using var client = new HttpMessageInvoker(new DefaultHttpClientRetryHandler(logger) { InnerHandler = terminal });
+        using var client = new HttpMessageInvoker(
+            new DefaultHttpClientRetryHandler(logger) { InnerHandler = terminal }
+        );
         using var request = new HttpRequestMessage(HttpMethod.Get, $"http://plex.test{path}?token=private-value");
         request.SetRetryCount(1);
         request.SetBufferJsonResponse();

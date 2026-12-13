@@ -72,9 +72,11 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
         var library = sectionsResult.Value.Find(x => x.Key == original.Key);
         if (library is null)
         {
-            return ResultExtensions.Create404NotFoundResult(
-                $"Plex library {original.Name} with id {original.Id} and section key {original.Key} could not be found on server with id {original.PlexServerId}"
-            ).LogIfFailed();
+            return ResultExtensions
+                .Create404NotFoundResult(
+                    $"Plex library {original.Name} with id {original.Id} and section key {original.Key} could not be found on server with id {original.PlexServerId}"
+                )
+                .LogIfFailed();
         }
 
         library.Id = original.Id;
@@ -114,56 +116,60 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
         if (ct.IsCancellationRequested)
             return ResultExtensions.TaskIsCancelled(nameof(GetLibraryMediaFromPlexApiCommand)).LogIfFailed();
 
-        return Result.Try(Result<LibraryMetadata> () =>
-        {
-            var media = OrderMedia(mediaResult.Value, mediaType);
-            var isMusic = mediaType.IsMusicType();
-            var metadata = new LibraryMetadata(library)
+        return Result
+            .Try(Result<LibraryMetadata> () =>
             {
-                Countries = media.SelectMany(x => x.Country).ToPlexCountry(),
-                GenresVideo = isMusic ? [] : media.SelectMany(x => x.Genre).ToPlexGenreVideo(),
-                GenresAudio = isMusic ? media.SelectMany(x => x.Genre).ToPlexGenreAudio() : [],
-                Actors = media.SelectMany(x => x.Role).ToPlexActor(),
-                PhotoClipCount =
-                    mediaType == PlexMediaType.PhotoImage
-                        ? media.Count(x => x.Type is PlexMediaType.OtherVideos or PlexMediaType.Movie)
-                        : 0,
-            };
-            if (ct.IsCancellationRequested)
-                return ResultExtensions.TaskIsCancelled(nameof(GetLibraryMediaFromPlexApiCommand)).LogIfFailed();
+                var media = OrderMedia(mediaResult.Value, mediaType);
+                var isMusic = mediaType.IsMusicType();
+                var metadata = new LibraryMetadata(library)
+                {
+                    Countries = media.SelectMany(x => x.Country).ToPlexCountry(),
+                    GenresVideo = isMusic ? [] : media.SelectMany(x => x.Genre).ToPlexGenreVideo(),
+                    GenresAudio = isMusic ? media.SelectMany(x => x.Genre).ToPlexGenreAudio() : [],
+                    Actors = media.SelectMany(x => x.Role).ToPlexActor(),
+                    PhotoClipCount =
+                        mediaType == PlexMediaType.PhotoImage
+                            ? media.Count(x => x.Type is PlexMediaType.OtherVideos or PlexMediaType.Movie)
+                            : 0,
+                };
+                if (ct.IsCancellationRequested)
+                    return ResultExtensions.TaskIsCancelled(nameof(GetLibraryMediaFromPlexApiCommand)).LogIfFailed();
 
-            switch (mediaType)
-            {
-                case PlexMediaType.Movie:
-                    library.Movies.AddRange(media.ToPlexMovies());
-                    break;
-                case PlexMediaType.TvShow:
-                    library.TvShows.AddRange(media.ToPlexTvShows());
-                    break;
-                case PlexMediaType.MusicArtist:
-                    library.Music.AddRange(media.ToPlexMusicArtists());
-                    break;
-                case PlexMediaType.MusicAlbum:
-                    library.Albums.AddRange(media.ToPlexMusicAlbums());
-                    break;
-                case PlexMediaType.MusicTrack:
-                    library.Tracks.AddRange(media.ToPlexMusicTracks());
-                    break;
-                case PlexMediaType.PhotoAlbum:
-                    library.PhotoAlbums.AddRange(media.ToPlexPhotoAlbums());
-                    break;
-                case PlexMediaType.PhotoImage:
-                    library.PhotoMediaData.AddRange(media.ToPlexPhotoMediaDataList());
-                    break;
-                case PlexMediaType.OtherVideos:
-                    library.OtherVideos.AddRange(media.ToPlexOtherVideos());
-                    break;
-                default:
-                    return Result.Fail("Type {PlexMediaType} is not supported for library retrieval", mediaType).LogError();
-            }
+                switch (mediaType)
+                {
+                    case PlexMediaType.Movie:
+                        library.Movies.AddRange(media.ToPlexMovies());
+                        break;
+                    case PlexMediaType.TvShow:
+                        library.TvShows.AddRange(media.ToPlexTvShows());
+                        break;
+                    case PlexMediaType.MusicArtist:
+                        library.Music.AddRange(media.ToPlexMusicArtists());
+                        break;
+                    case PlexMediaType.MusicAlbum:
+                        library.Albums.AddRange(media.ToPlexMusicAlbums());
+                        break;
+                    case PlexMediaType.MusicTrack:
+                        library.Tracks.AddRange(media.ToPlexMusicTracks());
+                        break;
+                    case PlexMediaType.PhotoAlbum:
+                        library.PhotoAlbums.AddRange(media.ToPlexPhotoAlbums());
+                        break;
+                    case PlexMediaType.PhotoImage:
+                        library.PhotoMediaData.AddRange(media.ToPlexPhotoMediaDataList());
+                        break;
+                    case PlexMediaType.OtherVideos:
+                        library.OtherVideos.AddRange(media.ToPlexOtherVideos());
+                        break;
+                    default:
+                        return Result
+                            .Fail("Type {PlexMediaType} is not supported for library retrieval", mediaType)
+                            .LogError();
+                }
 
-            return Result.Ok(metadata);
-        }).LogIfFailed();
+                return Result.Ok(metadata);
+            })
+            .LogIfFailed();
     }
 
     private static List<LibraryMediaItemDTO> OrderMedia(List<LibraryMediaItemDTO> inventory, PlexMediaType mediaType)

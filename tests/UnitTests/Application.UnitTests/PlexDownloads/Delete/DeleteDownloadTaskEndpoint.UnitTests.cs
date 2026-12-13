@@ -173,11 +173,13 @@ public class DeleteDownloadTaskEndpointUnitTests
             .ReturnsAsync(failure)
             .Verifiable(Times.Once());
         Mock.Mock<ITelemetry>()
-            .Setup(x => x.DownloadDeletionProcessed(
-                request.DownloadTaskIds,
-                It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.SequenceEqual(new[] { show, movie })),
-                failure
-            ))
+            .Setup(x =>
+                x.DownloadDeletionProcessed(
+                    request.DownloadTaskIds,
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.SequenceEqual(new[] { show, movie })),
+                    failure
+                )
+            )
             .Verifiable(Times.Once());
 
         // Act
@@ -190,7 +192,10 @@ public class DeleteDownloadTaskEndpointUnitTests
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<ITelemetry>().Verify();
         Mock.Mock<ICommandExecutor>()
-            .Verify(x => x.Send(It.IsAny<DeleteDownloadTasksByKeyCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+            .Verify(
+                x => x.Send(It.IsAny<DeleteDownloadTasksByKeyCommand>(), It.IsAny<CancellationToken>()),
+                Times.Never()
+            );
         (await dbContext.DownloadTaskMovie.SingleAsync(CancellationToken)).ToKey().ShouldBe(movie);
         (await dbContext.DownloadTaskTvShow.SingleAsync(CancellationToken)).ToKey().ShouldBe(show);
     }

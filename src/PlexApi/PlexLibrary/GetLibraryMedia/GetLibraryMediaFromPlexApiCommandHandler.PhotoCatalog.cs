@@ -47,18 +47,19 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
         {
             state = new PhotoAssetState(item.Metadata.ToPlexPhotoMediaData(item.MediaType!.Value));
             if (!catalog.PartIds.Add(state.Entity.PlexApiPartId))
-                return Result.Fail(
-                    "Plex returned duplicate photo part identity {PlexApiPartId}",
-                    state.Entity.PlexApiPartId
-                ).LogError();
+                return Result
+                    .Fail("Plex returned duplicate photo part identity {PlexApiPartId}", state.Entity.PlexApiPartId)
+                    .LogError();
             catalog.Assets.Add(ratingKey, state);
         }
         else if (!AreEquivalentPhotoAssets(state.Entity, item))
         {
-            return Result.Fail(
-                "Plex returned conflicting single-file representations for photo asset {PlexApiRatingKey}",
-                ratingKey
-            ).LogError();
+            return Result
+                .Fail(
+                    "Plex returned conflicting single-file representations for photo asset {PlexApiRatingKey}",
+                    ratingKey
+                )
+                .LogError();
         }
 
         if (albumKey.HasValue)
@@ -83,7 +84,9 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
                 if (item.RatingKey <= 0)
                     return Result.Fail("Plex returned a photo asset without a positive rating key").LogError();
                 if (media is not { Count: 1 } || media[0].Parts.Count != 1)
-                    return Result.Fail("Plex photo assets must contain exactly one Media item with exactly one Part").LogError();
+                    return Result
+                        .Fail("Plex photo assets must contain exactly one Media item with exactly one Part")
+                        .LogError();
 
                 var mediaItem = media[0];
                 var part = mediaItem.Parts[0];
@@ -92,7 +95,9 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
                     || part.Id is not (> 0 and <= int.MaxValue)
                     || string.IsNullOrWhiteSpace(part.Key)
                 )
-                    return Result.Fail("Plex returned a photo asset without valid single-file transfer identity").LogError();
+                    return Result
+                        .Fail("Plex returned a photo asset without valid single-file transfer identity")
+                        .LogError();
                 if (IsPhotoChildrenKey(metadata.Key) || item.MediaType == PlexMediaType.PhotoAlbum)
                     return Result.Fail("Plex returned a photo album with asset parts").LogError();
                 return item.MediaType is PlexMediaType.PhotoImage or PlexMediaType.OtherVideos

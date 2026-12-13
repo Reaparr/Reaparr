@@ -182,7 +182,9 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
         if (state.CompletedFolderParents.Contains(identity))
             return Result.Ok();
         if (!state.ActiveFolderParents.Add(identity))
-            return Result.Fail("Plex returned a cyclic photo folder navigation path at '{Identity}'", identity).LogError();
+            return Result
+                .Fail("Plex returned a cyclic photo folder navigation path at '{Identity}'", identity)
+                .LogError();
 
         var pageResult = await ReadPhotoChildrenAsync(
             state,
