@@ -48,7 +48,7 @@ public sealed class AllJobListener : IJobListener
                 JobStatusUpdateMapper.ToJobType(context.JobDetail.Key.Group),
                 status,
                 context.GetPayloadAsJson(),
-                context.JobDetail.Key.Name,
+                context.FireInstanceId,
                 context.FireTimeUtc.UtcDateTime
             );
             await _progressHubService.SendJobStatusUpdateAsync(update);

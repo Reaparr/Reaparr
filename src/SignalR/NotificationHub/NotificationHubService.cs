@@ -6,12 +6,12 @@ namespace Reaparr.SignalR;
 public class NotificationHubService : INotificationHubService
 {
     private readonly ILogger _log;
-    private readonly IHubContext<NotificationHub, INotificationHub> _hub;
+    private readonly IHubContext<NotificationHub, INotificationHubClient> _hub;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="NotificationHubService"/> class.
     /// </summary>
-    public NotificationHubService(ILogger log, IHubContext<NotificationHub, INotificationHub> hub)
+    public NotificationHubService(ILogger log, IHubContext<NotificationHub, INotificationHubClient> hub)
     {
         _log = log.ForContext<NotificationHubService>();
         _hub = hub;

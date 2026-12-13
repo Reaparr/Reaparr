@@ -36,7 +36,13 @@ public static partial class QuartzExtensions
     )
         where TPayload : class
     {
-        var update = new JobStatusUpdate<TPayload>(context.GetJobType(), status, payload);
+        var update = new JobStatusUpdate<TPayload>(
+            context.GetJobType(),
+            status,
+            payload,
+            context.FireInstanceId,
+            context.FireTimeUtc.UtcDateTime
+        );
         context.Result = status is JobStatus.Failed or JobStatus.Cancelled
             ? new BackgroundJobResult(status) { CronUpdate = update }
             : update;

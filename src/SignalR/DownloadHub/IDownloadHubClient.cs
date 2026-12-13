@@ -1,6 +1,6 @@
 namespace Reaparr.SignalR;
 
-public interface IDownloadHub
+public interface IDownloadHubClient
 {
     /// <summary>
     ///  Sends a server download progress update to the front-end.

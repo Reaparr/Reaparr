@@ -15,6 +15,7 @@ public class CheckAllConnectionsStatusByPlexServerJobUnitTests : BaseUnitTest<Ch
         context.SetupGet(x => x.JobDetail).Returns(jobDetail.Object);
         context.SetupGet(x => x.MergedJobDataMap).Returns(new JobDataMap());
         context.SetupGet(x => x.FireInstanceId).Returns("connection-check-test");
+        context.SetupGet(x => x.FireTimeUtc).Returns(DateTimeOffset.UnixEpoch);
         context.SetupProperty(x => x.Result);
         return context;
     }
@@ -45,7 +46,15 @@ public class CheckAllConnectionsStatusByPlexServerJobUnitTests : BaseUnitTest<Ch
             .ThrowsAsync(exception)
             .Verifiable(Times.Once());
         Mock.Mock<IProgressHubService>()
-            .Setup(x => x.SendJobStatusUpdateAsync(It.IsAny<JobStatusUpdate<CheckAllConnectionStatusUpdateDTO>>()))
+            .Setup(x =>
+                x.SendJobStatusUpdateAsync(
+                    It.Is<JobStatusUpdate<CheckAllConnectionStatusUpdateDTO>>(value =>
+                        value.Id == "connection-check-test"
+                        && value.JobStartTime == DateTime.UnixEpoch
+                        && value.Status == JobStatus.Started
+                    )
+                )
+            )
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
         ResultBase? capturedResult = null;

@@ -16,6 +16,7 @@ public class GetAllBackgroundJobsEndpointUnitTests
     {
         var executionContexts = executingJobs.ToList();
         var scheduler = Mock.Mock<IScheduler>();
+        scheduler.SetupGet(x => x.SchedulerName).Returns("Reaparr Scheduler");
         scheduler.SetupGet(x => x.SchedulerInstanceId).Returns("test-scheduler");
         var firingItems = executionContexts
             .Select(context =>
@@ -62,10 +63,11 @@ public class GetAllBackgroundJobsEndpointUnitTests
     private static IJobExecutionContext CreateExecutingJob(JobStatusUpdate<string> update)
     {
         var jobDetail = new Mock<IJobDetail>();
-        jobDetail.SetupGet(x => x.Key).Returns(new JobKey(update.Id, update.JobType.ToString()));
+        jobDetail.SetupGet(x => x.Key).Returns(new JobKey($"job-{update.Id}", update.JobType.ToString()));
         jobDetail.SetupGet(x => x.JobDataMap).Returns(CreateJobDataMap(update));
         var context = new Mock<IJobExecutionContext>();
         context.SetupGet(x => x.JobDetail).Returns(jobDetail.Object);
+        context.SetupGet(x => x.FireInstanceId).Returns(update.Id);
         context.SetupGet(x => x.MergedJobDataMap).Returns(CreateJobDataMap(update));
         context
             .SetupGet(x => x.FireTimeUtc)
@@ -158,6 +160,7 @@ public class GetAllBackgroundJobsEndpointUnitTests
     public async Task ShouldReturnJobStatusUpdate_WhenABackgroundJobIsRunning()
     {
         // Arrange
+        await SetupDatabase(69101);
         var jobUpdate = new JobStatusUpdate<string>(JobTypes.DownloadJob, JobStatus.Started, Guid.NewGuid().ToString());
         SetupScheduler([CreateExecutingJob(jobUpdate)]);
 
@@ -185,6 +188,7 @@ public class GetAllBackgroundJobsEndpointUnitTests
     public async Task ShouldReturnTypedJobStatusUpdate_WhenABackgroundJobIsRunning()
     {
         // Arrange
+        await SetupDatabase(69102);
         var downloadJobUpdatePayload = new DownloadJobUpdateDTO
         {
             Id = new DownloadTaskKey
@@ -275,5 +279,31 @@ public class GetAllBackgroundJobsEndpointUnitTests
             actual.JobStartTime.ShouldBe(expected.JobStartTime);
             actual.JsonString.ShouldBe(ExpectedPayloadJson(expected));
         }
+    }
+
+    [Test]
+    public async Task ShouldOmitFinishedFiresButIgnoreOutcomesFromAnEarlierSchedulerInstance()
+    {
+        await SetupDatabase(69103);
+        var finished = new JobStatusUpdate<string>(JobTypes.CheckForUpdateJob, JobStatus.Started, "{}", "finished");
+        var active = new JobStatusUpdate<string>(JobTypes.CheckForUpdateJob, JobStatus.Started, "{}", "active");
+        SetupScheduler([CreateExecutingJob(finished), CreateExecutingJob(active)]);
+        await IDbContext.ExecuteSqlInterpolatedAsync(
+            $"""
+            INSERT INTO QRTZ_EXECUTION_HISTORY
+                (SCHED_NAME, ENTRY_ID, INSTANCE_NAME, FIRE_INSTANCE_ID, JOB_NAME, JOB_GROUP, TRIGGER_NAME, TRIGGER_GROUP, FIRED_TIME, RUN_TIME, SUCCEEDED)
+            VALUES
+                ('Reaparr Scheduler', 'old', 'previous', {active.Id}, 'job-active', 'CheckForUpdateJob', 'a', 'jobs', 1, 1, 1),
+                ('Reaparr Scheduler', 'new', 'test-scheduler', {finished.Id}, 'job-finished', 'CheckForUpdateJob', 'b', 'jobs', 2, 1, 0)
+            """,
+            CancellationToken
+        );
+
+        var result = await TestEndpointHandleAsync(new GetAllBackgroundJobsEndpointRequest());
+
+        result.Response.ShouldNotBeNull();
+        result.Response.IsSuccess.ShouldBeTrue();
+        result.Response.Value.ShouldNotBeNull();
+        result.Response.Value.Select(x => x.Id).ShouldBe([active.Id]);
     }
 }

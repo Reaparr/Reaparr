@@ -26,7 +26,7 @@ public class SignalRLogConfigUnitTests : BaseUnitTest
         var liveEvents = new ConcurrentQueue<LiveLogEventDTO>();
         var client = new Mock<IClientProxy>();
         client
-            .Setup(x => x.SendCoreAsync(nameof(ILogHub.LogEvent), It.IsAny<object?[]>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.SendCoreAsync("LogEvent", It.IsAny<object?[]>(), It.IsAny<CancellationToken>()))
             .Callback<string, object?[], CancellationToken>(
                 (_, arguments, _) => liveEvents.Enqueue((LiveLogEventDTO)arguments[0]!)
             )

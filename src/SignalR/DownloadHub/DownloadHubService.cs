@@ -6,12 +6,12 @@ namespace Reaparr.SignalR;
 public class DownloadHubService : IDownloadHubService
 {
     private readonly ILogger _log;
-    private readonly IHubContext<DownloadHub, IDownloadHub> _hub;
+    private readonly IHubContext<DownloadHub, IDownloadHubClient> _hub;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DownloadHubService"/> class.
     /// </summary>
-    public DownloadHubService(ILogger log, IHubContext<DownloadHub, IDownloadHub> hub)
+    public DownloadHubService(ILogger log, IHubContext<DownloadHub, IDownloadHubClient> hub)
     {
         _log = log.ForContext<DownloadHubService>();
         _hub = hub;
