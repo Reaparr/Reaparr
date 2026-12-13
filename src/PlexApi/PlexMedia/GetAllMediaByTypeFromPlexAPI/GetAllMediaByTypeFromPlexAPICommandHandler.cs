@@ -38,38 +38,14 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
     {
         var plexLibrary = command.PlexLibrary;
         var mediaType = command.MediaType;
-        var batchSize = command.BatchSize;
-        var index = 0;
-        var pageSize = 0;
-
-        void ReducePageSize(HttpRequestMessage request)
-        {
-            // The count request uses size zero. A single item cannot be split further.
-            if (pageSize <= 1)
-                return;
-
-            var previousSize = pageSize;
-            pageSize /= 2;
-            batchSize = pageSize;
-            request.RequestUri = new Url(request.RequestUri!).SetQueryParam("X-Plex-Container-Size", pageSize).ToUri();
-            _log.Here()
-                .Warning(
-                    "Plex library {PlexLibraryId} timed out fetching {MediaType} at offset {Offset}; reducing page size from {PreviousSize} to {PageSize}",
-                    plexLibrary.Id,
-                    mediaType,
-                    index,
-                    previousSize,
-                    pageSize
-                );
-        }
-
+        var paging = new LibraryPaging(command, _log);
         var clientResult = await _plexApiClientFactory.CreateClientAsync(
             plexLibrary.PlexServerId,
             new PlexApiClientOptions
             {
                 Timeout = 30,
                 RetryCount = 3,
-                OnTimeoutRetry = ReducePageSize,
+                OnTimeoutRetry = paging.ReducePageSize,
             },
             cancellationToken: ct
         );
@@ -115,15 +91,15 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
                 or PlexMediaType.MusicTrack
                 or PlexMediaType.OtherVideos;
 
-        while (index < totalSize)
+        while (mediaList.Count < totalSize)
         {
-            pageSize = Math.Min(batchSize, totalSize - index);
+            paging.StartPage(mediaList.Count, totalSize);
             var pageResponse = await client
                 .Content.ListContentAsync(
                     libraryKey,
                     xPlexPmsApiVersion: includeStreams ? "1.0" : default(Option<string>),
-                    xPlexContainerStart: index,
-                    xPlexContainerSize: pageSize,
+                    xPlexContainerStart: paging.Offset,
+                    xPlexContainerSize: paging.Size,
                     type: (MediaType)mediaType.ToPlexMetadataTypeId(),
                     sort: "titleSort:asc",
                     includeMeta: BoolInt.True,
@@ -141,7 +117,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
                     .Fail<List<LibraryMediaItemDTO>>("Plex returned an invalid library media page")
                     .LogIfFailed();
 
-            if (page.Offset is { } offset && offset != index)
+            if (page.Offset is { } offset && offset != paging.Offset)
                 return Result
                     .Fail<List<LibraryMediaItemDTO>>("Plex returned a library media page at an unexpected offset")
                     .LogIfFailed();
@@ -149,7 +125,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
             var items = (page.Metadata ?? []).Select(static item => item.ToMediaItemDTO()).ToList();
             if (page.TotalSize.HasValue)
                 totalSize = page.TotalSize.Value;
-            if (items.Count != Math.Min(pageSize, totalSize - index))
+            if (items.Count != Math.Min(paging.Size, totalSize - paging.Offset))
                 return Result
                     .Fail<List<LibraryMediaItemDTO>>("Plex returned an incomplete library media page")
                     .LogIfFailed();
@@ -166,8 +142,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
                 mediaList.Add(item);
             }
 
-            index = mediaList.Count;
-            await SendProgress(plexLibrary.Id, mediaType, startTime, index, totalSize);
+            await SendProgress(plexLibrary.Id, mediaType, startTime, mediaList.Count, totalSize);
 
             if (ct.IsCancellationRequested)
             {
@@ -183,6 +158,50 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
             );
 
         return Result.Ok(mediaList);
+    }
+
+    private sealed class LibraryPaging
+    {
+        private readonly GetAllMediaByTypeFromPlexApiCommand _command;
+        private readonly ILogger _log;
+        private int _batchSize;
+
+        public LibraryPaging(GetAllMediaByTypeFromPlexApiCommand command, ILogger log)
+        {
+            _command = command;
+            _log = log;
+            _batchSize = command.BatchSize;
+        }
+
+        public int Offset { get; private set; }
+        public int Size { get; private set; }
+
+        public void StartPage(int offset, int totalSize)
+        {
+            Offset = offset;
+            Size = Math.Min(_batchSize, totalSize - offset);
+        }
+
+        public void ReducePageSize(HttpRequestMessage request)
+        {
+            // The count request uses size zero. A single item cannot be split further.
+            if (Size <= 1)
+                return;
+
+            var previousSize = Size;
+            Size /= 2;
+            _batchSize = Size;
+            request.RequestUri = new Url(request.RequestUri!).SetQueryParam("X-Plex-Container-Size", Size).ToUri();
+            _log.Here()
+                .Warning(
+                    "Plex library {PlexLibraryId} timed out fetching {MediaType} at offset {Offset}; reducing page size from {PreviousSize} to {PageSize}",
+                    _command.PlexLibrary.Id,
+                    _command.MediaType,
+                    Offset,
+                    previousSize,
+                    Size
+                );
+        }
     }
 
     private async Task SendProgress(
