@@ -372,11 +372,38 @@ describe('MediaComparisonDetailsDialog - missing Music leaves and request lifeti
 		expect(download).toHaveBeenCalledExactlyOnceWith([{ ...expectedTracks[0], mediaIds: [88] }]);
 	});
 
+	test('Should submit only the displayed upgrade when it is the only comparison in a season', async () => {
+		// Arrange
+		const response = new Subject<PlexMediaComparisonDetailsDTO>();
+		const { wrapper, dialog, download } = await render([response]);
+		dialog.vm.$emit('opened', artist(PlexMediaType.TvShow));
+		response.next(details([row({
+			title: 'Season 1', type: PlexMediaType.Season, state: PlexMediaComparisonState.HigherQuality,
+			children: [row({ title: 'Upgrade', type: PlexMediaType.Episode, plexMediaId: 81, state: PlexMediaComparisonState.HigherQuality })],
+		})], PlexMediaType.TvShow));
+		await flushPromises();
+		await expandAll(wrapper);
+
+		// Act
+		const episode = wrapper.get('tr[aria-level="2"] [role="checkbox"]');
+		await episode.trigger('click');
+		await submit(wrapper).trigger('click');
+		await action(wrapper, 'Season 1').trigger('click');
+		await episode.trigger('click');
+
+		// Assert
+		const expected = [{ type: PlexMediaType.Episode, mediaIds: [81], plexServerId: 3, plexLibraryId: 4, selectionKind: null, qualities: [], keepCompletedInDownloadFolder: false }];
+		expect(download.mock.calls.map(([commands]) => commands)).toEqual([expected, expected]);
+		expect(wrapper.get('tr[aria-level="1"] [role="checkbox"]').attributes('aria-checked')).toBe('false');
+		expect(submit(wrapper).attributes('disabled')).toBeDefined();
+	});
+
 	test.each([PlexMediaType.Movie, PlexMediaType.TvShow])('Should preserve %s selection, quality columns and row download controls', async (type) => {
 		// Arrange
 		const response = new Subject<PlexMediaComparisonDetailsDTO>();
 		const { wrapper, dialog, download } = await render([response]);
-		const videoRow = row({ title: 'Video upgrade', type, state: PlexMediaComparisonState.HigherQuality, ownedQuality: VideoQuality.HD, remoteQuality: VideoQuality.FullHD });
+		const rowType = type === PlexMediaType.TvShow ? PlexMediaType.Episode : type;
+		const videoRow = row({ title: 'Video upgrade', type: rowType, state: PlexMediaComparisonState.HigherQuality, ownedQuality: VideoQuality.HD, remoteQuality: VideoQuality.FullHD });
 		dialog.vm.$emit('opened', artist(type));
 		response.next(details([videoRow], type));
 		await flushPromises();
@@ -392,7 +419,7 @@ describe('MediaComparisonDetailsDialog - missing Music leaves and request lifeti
 		expect(wrapper.text()).toContain('Available quality');
 		expect(wrapper.findAllComponents(MediaVideoQuality).map((quality) => quality.props('quality'))).toEqual([VideoQuality.HD, VideoQuality.FullHD]);
 		expect(download.mock.calls.map(([commands]) => commands)).toEqual([
-			[{ ...expectedTracks[0], type, mediaIds: [7] }], [{ ...expectedTracks[0], type, mediaIds: [7] }],
+			[{ ...expectedTracks[0], type: rowType, mediaIds: [7] }], [{ ...expectedTracks[0], type: rowType, mediaIds: [7] }],
 		]);
 	});
 
