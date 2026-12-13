@@ -20,7 +20,7 @@ public class LogExtensionsUnitTests : BaseUnitTest
         var runtimeInfo = Mock.Container.Resolve<IAppRuntimeInfo>();
         var pathProvider = Mock.Container.Resolve<IPathProvider>();
 
-        return new TestLogConfig(runtimeInfo, pathProvider, Mock.Container.Resolve<IAppBuildInfo>())
+        return new ConsoleTestLogConfig(runtimeInfo, pathProvider, Mock.Container.Resolve<IAppBuildInfo>())
             .GetLogger(logEventLevel)
             .ForContext<LogExtensionsUnitTests>();
     }
@@ -165,14 +165,22 @@ public class LogExtensionsUnitTests : BaseUnitTest
         entry.GetStringProperty("FilePath").ShouldBe("/downloads/media.txt");
         entry.GetStringProperty("MethodName").ShouldBe("ReadLine");
         entry.GetIntProperty("LineNumber").ShouldBe(42);
-        Path.GetFileName(entry.GetStringProperty("CallerFilePath")).ShouldBe("LogExtensions.UnitTests.cs");
-        var callerLine = entry.GetIntProperty("CallerLineNumber");
+        Path.GetFileName(entry.GetStringProperty("LogFilePath")).ShouldBe("LogExtensions.UnitTests.cs");
+        var callerLine = entry.GetIntProperty("LogLineNumber");
         (callerLine is > 0).ShouldBeTrue();
         entry
             .ToLiveLogEvent()
             .SourceContext.ShouldBe(
                 $"LogExtensions.UnitTests.cs:{callerLine}.{nameof(ShouldPreserveCallerLocation_WhenMessagePropertiesDescribeAnotherFile)}()"
             );
+
+        using var console = new StringWriter(System.Globalization.CultureInfo.InvariantCulture);
+        ConsoleTestLogConfig.RenderConsole(entry, console);
+        var output = console.ToString();
+        output.ShouldContain("LogExtensions.UnitTests.cs");
+        output.ShouldContain(callerLine.GetValueOrDefault().ToString(System.Globalization.CultureInfo.InvariantCulture));
+        output.ShouldContain(nameof(ShouldPreserveCallerLocation_WhenMessagePropertiesDescribeAnotherFile));
+        output.ShouldContain("media.txt");
     }
 
     [Test]
@@ -272,5 +280,13 @@ public class LogExtensionsUnitTests : BaseUnitTest
         {
             LogFactory.CloseAndFlush();
         }
+    }
+
+    private sealed class ConsoleTestLogConfig : TestLogConfig
+    {
+        public ConsoleTestLogConfig(IAppRuntimeInfo runtimeInfo, IPathProvider pathProvider, IAppBuildInfo buildInfo)
+            : base(runtimeInfo, pathProvider, buildInfo) { }
+
+        public static void RenderConsole(LogEvent entry, TextWriter output) => ConsoleTemplate.Format(entry, output);
     }
 }

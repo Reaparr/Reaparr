@@ -16,10 +16,10 @@ public class SlimLogConfig
 
     public static string SourceContext => nameof(SourceContext);
 
-    private const string TEMPLATE_TEXT =
+    private static readonly string _templateText =
         "{@t:HH:mm:ss} [{@l}] "
-        + "{#if CallerFileName is not null}"
-        + "[{CallerFileName}:{CallerLineNumber}.{CallerMethodName}()]"
+        + $"{{#if {FileName} is not null}}"
+        + $"[{{{FileName}}}:{{{LineNumber}}}.{{{MethodName}}}()]"
         + "{#else}"
         + "[{SourceContext}]"
         + "{#end} => {@m}\n{@x}\n"
@@ -27,11 +27,11 @@ public class SlimLogConfig
 
     // Keep interactive console/debug output colorized, but leave redirected CI/test output plain text.
     protected static readonly ExpressionTemplate ConsoleTemplate = new(
-        TEMPLATE_TEXT,
+        _templateText,
         theme: LogThemes.SystemColored.ToTemplateTheme()
     );
 
-    protected static readonly ExpressionTemplate FileTemplate = new(TEMPLATE_TEXT);
+    protected static readonly ExpressionTemplate FileTemplate = new(_templateText);
 
     /// <summary>
     /// Interactive sinks (Console/Debug) are useful for local development but noisy in tests/CI.

@@ -226,6 +226,8 @@ Prefer Reaparr-specific skills over generic skills when both apply.
 - Use Serilog `ILogger` according to existing conventions.
 - For command handlers and services, prefer assigning contextual loggers with `log.ForContext<T>()` when that is the local pattern.
 - Every `_log` usage must include `.Here()` before the log-level call.
+- Preserve existing logging during refactoring, simplification, and optimization unless the user explicitly requests its removal. Move each diagnostic with its code, keeping its severity, structured fields, exception and caller context. A progress update, telemetry event or possible caller log is not a replacement.
+- Log every new failure at its origin: `return Result.Fail("...").LogError();`. Use `.LogIfFailed()` for cancellations, status-bearing results and failures captured by `Result.Try`. Never assume a caller will log the result. Preserving diagnostic context takes priority over avoiding duplicate logs.
 - When consuming an unexpected failure at a best-effort boundary, record a diagnostic rather than swallowing it. If exception details may contain secrets or payloads, log only safe context; expected shutdown cancellation is not a failure.
 
 Good:
@@ -256,10 +258,10 @@ This is the required backend standard, not a preference:
 ```csharp
 var accountsResult = await dbContext.GetPlexAccountsWithAccessAsync(serverId, cancellationToken);
 if (accountsResult.IsCancelledOrFailed)
-    return accountsResult.ToResult();
+    return accountsResult.LogIfFailed().ToResult();
 ```
 
-3. Use `LogIfFailed()` where the failure is consumed or owned, not repeatedly at every forwarding layer. Preserve original errors, exceptions, metadata, and successful payloads; do not manufacture replacement results for telemetry.
+3. Use `LogIfFailed()` when receiving or consuming an unsuccessful result. A pure forwarding layer may pass through a result already logged at its origin; this is not permission to remove existing logs. Preserve original errors, exceptions, metadata, and successful payloads; do not manufacture replacement results for telemetry.
 4. Use `Result.Try` only at a necessary exception-to-result boundary around work that can actually throw and is not already contained. Keep that boundary at its existing owner; an outer boundary already covers its internal calls.
 
 ```csharp
@@ -274,14 +276,14 @@ Preserve caller cancellation versus unexpected timeout/failure semantics, persis
 
 ### Handle cancelled and failed results together
 
-Use `IsCancelledOrFailed` with `LogIfFailed()` when this layer owns or consumes the failure:
+Use `IsCancelledOrFailed` with `LogIfFailed()` for unsuccessful operations:
 
 ```csharp
 if (insertResult.IsCancelledOrFailed)
     return insertResult.LogIfFailed();
 ```
 
-`LogIfFailed()` logs cancellation as a warning and other failures as errors, while preserving the original result and its errors. Use the same combined guard for generic and merged results; do not expand it into separate `IsCancelled`/`LogWarning()` and `IsFailed`/`LogError()` guards.
+`LogIfFailed()` preserves the result and its errors. Reaparr logs cancellations, HTTP 408 timeouts and `PlexServerOfflineError` as warnings, and other failures as errors. Use the same combined guard for generic and merged results instead of separate logging branches.
 
 When converting a generic result to the enclosing method's non-generic `Result` return type, append `.ToResult()` without a type parameter:
 
@@ -299,6 +301,7 @@ Read `.Value` only after the guard establishes success. Propagate handled cancel
 - Use existing `ResultExtensions` helpers for validation, not-found, conflict, timeout, and other expected failures so API metadata remains intact.
 - For best-effort work that intentionally continues after failure or cancellation, call `result.LogIfFailed()` without introducing an early return.
 - When using `Result.Try`, inspect its returned result. Do not assume wrapping an operation is sufficient by itself.
+- Before finishing, account for every removed logging call in the diff and verify that each new failure path logs at its origin, including early returns.
 
 ### Cancellation-token use with Results
 
