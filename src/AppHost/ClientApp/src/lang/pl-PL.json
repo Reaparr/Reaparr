@@ -585,6 +585,9 @@
             "title": "Opcje przeglądu mediów"
         },
         "background-activity-toggle-button": {
+            "title": "Aktywność w tle",
+            "sync-failed": "Informacje o aktywności w tle mogą być nieaktualne.",
+            "retry": "Spróbuj ponownie",
             "checking-plex-server-connections": "Sprawdzanie połączeń z serwerem Plex",
             "no-active-background-activity": "Brak aktywnych działań w tle.",
             "syncing-media": "Synchronizacja danych multimedialnych z serwera Plex"

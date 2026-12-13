@@ -21,7 +21,7 @@ import {
 	useSignalrStore,
 } from '@store';
 
-type HubName = 'progress' | 'download' | 'notifications';
+type HubName = 'progress' | 'download' | 'notifications' | 'logs';
 
 interface MockHub {
 	state: HubConnectionState;
@@ -59,6 +59,7 @@ describe('SignalrStore message routing', () => {
 		hubConnections.set('progress', createHub());
 		hubConnections.set('download', createHub());
 		hubConnections.set('notifications', createHub());
+		hubConnections.set('logs', createHub());
 	});
 
 	test('Should route LibraryProgress message to library store update method', async () => {
@@ -92,15 +93,13 @@ describe('SignalrStore message routing', () => {
 			jobStatus: JobStatus.Started,
 			data: { plexServerIds: [2, 3] },
 		});
-		const setStatusJobUpdateSpy = vi.spyOn(backgroundJobsStore, 'setStatusJobUpdate');
 
 		// Act
 		await subscribeSpyTo(signalrStore.setup()).onComplete();
 		emitHubMessage('progress', MessageTypes.JobStatusUpdate, update);
 
 		// Assert
-		expect(setStatusJobUpdateSpy).toHaveBeenCalledTimes(1);
-		expect(setStatusJobUpdateSpy).toHaveBeenCalledWith(update);
+		expect(backgroundJobsStore.running.get(update.id)).toEqual(update);
 	});
 
 	test('Should route Notification message to notifications store update method', async () => {

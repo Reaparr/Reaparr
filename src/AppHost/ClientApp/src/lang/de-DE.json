@@ -585,6 +585,9 @@
             "title": "Medienübersicht Optionen"
         },
         "background-activity-toggle-button": {
+            "title": "Hintergrundaktivitäten",
+            "sync-failed": "Die Hintergrundaktivitäten sind möglicherweise nicht aktuell.",
+            "retry": "Erneut versuchen",
             "checking-plex-server-connections": "Überprüfen der Plex-Serververbindungen",
             "no-active-background-activity": "Keine aktiven Hintergrundaktivitäten.",
             "syncing-media": "Mediendaten vom Plex-Server synchronisieren"

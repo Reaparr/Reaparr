@@ -6,6 +6,7 @@
 		fab-mini
 		rounded
 		data-cy="background-activity-button"
+		:aria-label="syncFailed ? t('components.background-activity-toggle-button.sync-failed') : t('components.background-activity-toggle-button.title')"
 		:menu-offset="[0, 6]">
 		<template #label>
 			<QGlowBadge
@@ -14,13 +15,20 @@
 				data-cy="background-activity-button-badge" />
 			<div class="activity-icon-container">
 				<QSpinnerOval
-					v-if="loading"
+					v-if="loading && !syncFailed"
 					class="spinner"
 					color="primary"
 					data-cy="background-activity-button-loading"
 					:size="`${size + 2}px`" />
 
+				<q-icon
+					v-if="syncFailed"
+					class="activity-icon"
+					name="mdi-alert-circle-outline"
+					color="warning"
+					data-cy="background-activity-sync-warning" />
 				<svg
+					v-else
 					class="activity-icon"
 					fill="currentColor"
 					:viewBox="`0 0 48 48`"
@@ -35,6 +43,17 @@
 		</template>
 		<template #default>
 			<q-list>
+				<q-item
+					v-if="syncFailed"
+					v-close-popup
+					clickable
+					data-cy="background-activity-retry"
+					@click="retrySync">
+					<q-item-section>
+						{{ t('components.background-activity-toggle-button.sync-failed') }}
+						<strong>{{ t('components.background-activity-toggle-button.retry') }}</strong>
+					</q-item-section>
+				</q-item>
 				<q-item
 					v-for="(item, index) in menuItems"
 					:key="index"
@@ -51,21 +70,35 @@
 </template>
 
 <script setup lang="ts">
-import { get, set } from '@vueuse/core';
-import { JobStatus, JobTypes, LibrarySyncJobStatus } from '@dto';
+import { get } from '@vueuse/core';
 import { useSubscription } from '@vueuse/rxjs';
+import { JobTypes, LibrarySyncJobStatus, type CheckAllConnectionStatusUpdateDTO } from '@dto';
 import { useBackgroundJobsStore, useDialogStore, useLibraryStore } from '@store';
 import { useI18n } from '#imports';
 
 const size = 32;
 
-const checkPlexServerConnections = ref<Record<string, number[]>>({});
-
 const { t } = useI18n();
 const backgroundJobStore = useBackgroundJobsStore();
 const dialogStore = useDialogStore();
 const libraryStore = useLibraryStore();
-const isCheckingPlexServerConnections = ref(false);
+const syncFailed = computed(() => backgroundJobStore.synchronized === false);
+
+function retrySync() {
+	useSubscription(backgroundJobStore.setup().subscribe());
+}
+
+const connectionChecks = computed(() => [...backgroundJobStore.running.values()]
+	.filter((job) => job.jobType === JobTypes.CheckAllConnectionsStatusByPlexServerJob));
+const isCheckingPlexServerConnections = computed(() => get(connectionChecks).length > 0);
+const checkPlexServerConnections = computed(() => {
+	const servers: Record<string, number[]> = {};
+	for (const job of get(connectionChecks)) {
+		const data: CheckAllConnectionStatusUpdateDTO | null = job.data;
+		Object.assign(servers, data?.plexServersWithConnectionIds);
+	}
+	return servers;
+});
 
 const hasActiveLibrarySync = computed(() => libraryStore.syncQueues.some((queue) =>
 	queue.status === LibrarySyncJobStatus.Queued || queue.status === LibrarySyncJobStatus.Processing));
@@ -97,7 +130,7 @@ const menuItems = computed(() => {
 		});
 	}
 
-	if (items.length === 0) {
+	if (items.length === 0 && !get(syncFailed)) {
 		items.push({
 			label: t('components.background-activity-toggle-button.no-active-background-activity'),
 			icon: 'mdi-server-network',
@@ -106,24 +139,6 @@ const menuItems = computed(() => {
 	}
 
 	return items;
-});
-
-onMounted(() => {
-	useSubscription(
-		backgroundJobStore.getCheckPlexServerConnectionsJobUpdate()
-			.subscribe(({ status, data }) => {
-				if (status === JobStatus.Started) {
-					set(isCheckingPlexServerConnections, true);
-					set(checkPlexServerConnections, data?.plexServersWithConnectionIds ?? {});
-					return;
-				}
-
-				if ([JobStatus.Completed, JobStatus.Failed, JobStatus.Cancelled].includes(status)) {
-					set(isCheckingPlexServerConnections, false);
-					set(checkPlexServerConnections, {});
-				}
-			}),
-	);
 });
 </script>
 

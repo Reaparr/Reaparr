@@ -586,6 +586,9 @@
             "title": "Options de présentation des médias"
         },
         "background-activity-toggle-button": {
+            "title": "Activité en arrière-plan",
+            "sync-failed": "L’activité en arrière-plan n’est peut-être pas à jour.",
+            "retry": "Réessayer",
             "checking-plex-server-connections": "Vérification des connexions au serveur Plex",
             "no-active-background-activity": "Aucune activité d'arrière-plan active.",
             "syncing-media": "Synchronisation des données multimédias à partir du serveur Plex"

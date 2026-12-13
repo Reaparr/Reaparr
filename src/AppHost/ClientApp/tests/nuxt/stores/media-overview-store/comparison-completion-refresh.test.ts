@@ -96,6 +96,7 @@ describe('MediaOverviewStore.refreshCurrentMediaDataWhenComparisonCompleted()', 
 		};
 		const backgroundJobsStore = useBackgroundJobsStore();
 		await subscribeSpyTo(backgroundJobsStore.setup()).onComplete();
+		await subscribeSpyTo(mediaOverviewStore.setup()).onComplete();
 
 		// Act
 		for (const jobStatus of [JobStatus.Started, JobStatus.Failed, JobStatus.Cancelled]) {
@@ -103,6 +104,9 @@ describe('MediaOverviewStore.refreshCurrentMediaDataWhenComparisonCompleted()', 
 				jobType: JobTypes.LibraryComparisonJob, jobStatus, data: notification,
 			}));
 		}
+		backgroundJobsStore.setStatusJobUpdate(generateJobStatusUpdate({
+			jobType: JobTypes.LibraryComparisonJob, jobStatus: JobStatus.Completed, data: notification, partial: { jsonString: '{' },
+		}));
 		backgroundJobsStore.setStatusJobUpdate(generateJobStatusUpdate({
 			jobType: JobTypes.LibraryComparisonJob,
 			jobStatus: JobStatus.Completed,

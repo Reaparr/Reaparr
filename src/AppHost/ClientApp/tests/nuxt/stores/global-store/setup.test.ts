@@ -11,7 +11,10 @@ import {
 	PlexServerPaths,
 	SettingsPaths,
 } from '@api/api-paths';
-import { useGlobalStore } from '@store';
+import { useBackgroundJobsStore, useGlobalStore } from '@store';
+import { BackgroundJobsPaths } from '@api/generated/BackgroundJobs';
+import { generateJobStatusUpdate } from '@factories';
+import { JobStatus, JobTypes } from '@dto';
 import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '~~/tests/_base/base';
 
 describe('GlobalService.setup()', () => {
@@ -33,6 +36,8 @@ describe('GlobalService.setup()', () => {
 			plexServerCount: 3,
 		};
 		const globalStore = useGlobalStore();
+		const running = generateJobStatusUpdate({ jobType: JobTypes.CheckAllConnectionsStatusByPlexServerJob, jobStatus: JobStatus.Started, data: {} });
+		mock.onGet(BackgroundJobsPaths.getAllBackgroundJobsEndpoint()).reply(200, generateResultDTO([running]));
 
 		mock.onGet(DownloadPaths.getAllDownloadTasksEndpoint()).reply(200, generateResultDTO({ downloads: [], patchSequenceByServer: {} }));
 		mock.onGet(PlexAccountPaths.getAllPlexAccountsEndpoint()).reply(200, generateResultDTO([]));
@@ -50,5 +55,6 @@ describe('GlobalService.setup()', () => {
 
 		// Assert
 		expect(setupResult.receivedComplete()).toEqual(true);
+		expect([...useBackgroundJobsStore().running.keys()]).toEqual([running.id]);
 	});
 });

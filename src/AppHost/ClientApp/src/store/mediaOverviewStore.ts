@@ -5,6 +5,7 @@ import { computed, markRaw, reactive, toRefs } from 'vue';
 import { get, set } from '@vueuse/core';
 import { useRouteQuery } from '@vueuse/router';
 import {
+	JobStatus,
 	PlexMediaComparisonState,
 	type PlexMediaMetadataDTO,
 	type PlexMediaSlimDTO,
@@ -16,12 +17,12 @@ import {
 	SortDirection,
 } from '@dto';
 import type { IMediaOverviewSort } from '@composables/event-bus';
-import { type IMetaDataMediaFilter, type ISelection, type ISortOption, StoreNames } from '@interfaces';
+import { type IMetaDataMediaFilter, type ISelection, type ISetupResult, type ISortOption, StoreNames } from '@interfaces';
 import { plexLibraryApi, plexMediaApi } from '@api';
 
-import { catchError, concatMap, defaultIfEmpty, every, filter, map, shareReplay, switchMap, takeUntil, tap } from 'rxjs/operators';
-import { BehaviorSubject, defer, finalize, forkJoin, type Observable, of, range, Subject } from 'rxjs';
-import { useLibraryStore, useSettingsStore } from '@store';
+import { catchError, concatMap, defaultIfEmpty, every, filter, last, map, shareReplay, switchMap, takeUntil, tap } from 'rxjs/operators';
+import { BehaviorSubject, defer, finalize, forkJoin, from, type Observable, of, range, Subject, type Subscription } from 'rxjs';
+import { useBackgroundJobsStore, useLibraryStore, useSettingsStore } from '@store';
 import {
 	createDefaultMediaOverviewSort,
 	getVideoQualityColor,
@@ -127,6 +128,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 	const mediaPages = new Map<number, readonly PlexMediaSlimDTO[]>();
 	const pendingPages = new Map<number, Observable<PlexMediaStatisticsDTO | null>>();
 	const comparisonRefreshKeysInFlight = new Map<string, number>();
+	let jobSubscription: Subscription | undefined;
 
 	const searchQuery = useRouteQuery('q', '', { mode: 'replace' });
 	const countryIdQuery = useRouteQuery('countryId', 0, { mode: 'replace' });
@@ -169,6 +171,15 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 
 	const telemetry = useTelemetry();
 	const actions = {
+		setup(): Observable<ISetupResult> {
+			const jobs = useBackgroundJobsStore();
+			jobSubscription?.unsubscribe();
+			jobSubscription = jobs.getLibraryComparisonJobUpdate(JobStatus.Completed).pipe(
+				filter(({ data }) => Array.isArray(data?.affectedLibraryIds)),
+				switchMap(({ data }) => actions.refreshCurrentMediaDataWhenComparisonCompleted(data)),
+			).subscribe();
+			return of({ name: StoreNames.MediaOverviewStore, isSuccess: true });
+		},
 		cancelPendingRequests() {
 			Log.debug('Cancelling pending media requests');
 			invalidateMetadataGeneration();
@@ -205,6 +216,18 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			state.availableQualityIds = [];
 			state.mediaPagesVersion++;
 		},
+		refreshLoadedPages(): Observable<PlexMediaStatisticsDTO | null> {
+			const generation = requestGeneration;
+			const currentPage = actions.getPageForIndex(Math.max(0, state.currentScrollIndex - 1));
+			const pages = [...mediaPages.keys()];
+			const index = pages.indexOf(currentPage);
+			if (index > 0) pages.unshift(...pages.splice(index, 1));
+			return from(pages).pipe(
+				concatMap((page) => requestMediaPageForGeneration(page, state.pageSize, true, generation)),
+				last(null, null),
+				takeUntil(cancelSubject$),
+			);
+		},
 		refreshCurrentMediaDataWhenComparisonCompleted(notification: LibraryComparisonCompletedDTO): Observable<PlexMediaStatisticsDTO | null> {
 			const mediaType = get(getters.getMediaType);
 			const libraryId = state.libraryId;
@@ -218,21 +241,9 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 				return of(null);
 			}
 
-			const pagesToRefresh = Array.from(mediaPages.keys());
-			if (pagesToRefresh.length === 0) {
-				return of(null);
-			}
-
 			const generation = requestGeneration;
 			comparisonRefreshKeysInFlight.set(refreshKey, generation);
-			Log.debug('Refreshing previously requested media pages after comparison completed', {
-				libraryId,
-				mediaType,
-				pages: pagesToRefresh,
-			});
-
-			const requests = pagesToRefresh.map((page) => requestMediaPageForGeneration(page, state.pageSize, true, generation));
-			return forkJoin(requests).pipe(
+			return actions.refreshLoadedPages().pipe(
 				finalize(() => {
 					if (comparisonRefreshKeysInFlight.get(refreshKey) === generation) {
 						comparisonRefreshKeysInFlight.delete(refreshKey);

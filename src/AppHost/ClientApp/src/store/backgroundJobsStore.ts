@@ -1,12 +1,11 @@
 import Log from 'consola';
 import { acceptHMRUpdate, defineStore } from 'pinia';
-import { reactive } from 'vue';
-import type { Observable } from 'rxjs';
-import { ReplaySubject, forkJoin, of } from 'rxjs';
-import { catchError, filter, map, take, switchMap, tap } from 'rxjs/operators';
+import { reactive, toRefs } from 'vue';
+import { defer, merge, type Observable, of, Subject } from 'rxjs';
+import { catchError, filter, finalize, map, shareReplay, takeUntil } from 'rxjs/operators';
 import { StoreNames, type ISetupResult } from '@interfaces';
 import type {
-	CheckAllConnectionStatusUpdateDTO, InspectPlexServerJobUpdateDTO,
+	InspectPlexServerJobUpdateDTO,
 	JobStatusUpdateDTO as ApiJobStatusUpdateDTO, LibraryComparisonCompletedDTO,
 } from '@dto';
 import {
@@ -15,87 +14,107 @@ import {
 } from '@dto';
 import type { JobStatusUpdateDTO } from '@api';
 import { backgroundJobsApi } from '@api';
-import { cloneDeep } from 'lodash-es';
 
 interface IBackgroundJobsStore {
-	jobStatusObservable: ReplaySubject<JobStatusUpdateDTO>;
+	running: Map<string, JobStatusUpdateDTO>;
+	synchronized: boolean | null;
 }
 
 export const useBackgroundJobsStore = defineStore(StoreNames.BackgroundJobsStore, () => {
-	// State
-	const defaultState: IBackgroundJobsStore = {
-		jobStatusObservable: new ReplaySubject<JobStatusUpdateDTO>(),
-	};
-
-	const state = reactive<IBackgroundJobsStore>(cloneDeep(defaultState));
-
-	const accountStore = useAccountStore();
-	const serverStore = useServerStore();
-	const libraryStore = useLibraryStore();
-	const settingsStore = useSettingsStore();
-	const connectionStore = useServerConnectionStore();
-	const mediaOverviewStore = useMediaOverviewStore();
+	const state = reactive<IBackgroundJobsStore>({ running: new Map(), synchronized: null });
+	let live = new Subject<JobStatusUpdateDTO>();
+	let reconnected = new Subject<void>();
+	const reset = new Subject<void>();
+	const finished = new Set<string>();
+	let pending: Observable<ISetupResult> | null = null;
 
 	// Actions
 	const actions = {
 		setup(): Observable<ISetupResult> {
-			// Refresh accounts, servers, and settings on completion of the RefreshPlexServersAccessJob
-			getters
-				.getInspectPlexServerJobUpdate(JobStatus.Completed)
-				.pipe(
-					switchMap(() =>
-						forkJoin([
-							accountStore.refreshAccounts(),
-							serverStore.refreshPlexServers(),
-							libraryStore.refreshLibraries(),
-							settingsStore.refreshSettings(),
-						]),
-					),
-				)
-				.subscribe();
-
-			// Refresh the server connections on completion of the CheckPlexServerConnectionsJob
-			getters
-				.getCheckPlexServerConnectionsJobUpdate(JobStatus.Completed)
-				.pipe(switchMap(() => connectionStore.refreshPlexServerConnections()))
-				.subscribe();
-
-			getters.getLibraryComparisonJobUpdate(JobStatus.Completed).pipe(
-				filter((value) => Array.isArray(value.data?.affectedLibraryIds)),
-				switchMap((value) => mediaOverviewStore.refreshCurrentMediaDataWhenComparisonCompleted(value.data)),
-			).subscribe();
-
-			return backgroundJobsApi.getAllBackgroundJobsEndpoint().pipe(
-				tap((response) => {
-					for (const update of response.value ?? []) {
-						actions.setStatusJobUpdate(update);
-					}
-				}),
-				map((response) => ({
-					name: StoreNames.BackgroundJobsStore,
-					isSuccess: !!response?.isSuccess,
-				})),
-				catchError((error) => {
-					Log.error('Failed to setup background jobs store', error);
-					return of({ name: StoreNames.BackgroundJobsStore, isSuccess: false });
-				}),
-				take(1),
-			);
+			return defer(() => pending ?? synchronize());
+		},
+		reconcileAfterReconnect(): Observable<ISetupResult> {
+			return defer(() => {
+				// A restarted scheduler can reuse fire IDs from a previous connection.
+				finished.clear();
+				// Feature snapshots can recover independently, even if the scheduler read fails.
+				const request = synchronize();
+				reconnected.next();
+				return request;
+			});
 		},
 
 		setStatusJobUpdate(update: ApiJobStatusUpdateDTO) {
-			const updateWithData = {
-				...update,
-				data: parseJobUpdateData(update),
-			};
-			Log.debug(updateWithData);
-			state.jobStatusObservable.next(updateWithData);
+			if (!update.id || finished.has(update.id)) return;
+			const event = { ...update, data: parseJobUpdateData(update) };
+			if (update.status === JobStatus.Started) {
+				const current = state.running.get(update.id);
+				// The connection check supplies its server IDs after the initial start.
+				if (current && (update.jsonString === '{}' || current.jsonString === update.jsonString)) return;
+				state.running.set(update.id, event);
+				if (current) return;
+			} else if (update.status === JobStatus.Completed || update.status === JobStatus.Cancelled || update.status === JobStatus.Failed) {
+				state.running.delete(update.id);
+				finished.add(update.id);
+				if (finished.size > 512) finished.delete(finished.values().next().value!);
+			} else {
+				return;
+			}
+			live.next(event);
 		},
 
 		$reset() {
-			Object.assign(state, cloneDeep(defaultState));
+			reset.next();
+			live.complete();
+			reconnected.complete();
+			live = new Subject<JobStatusUpdateDTO>();
+			reconnected = new Subject<void>();
+			state.running.clear();
+			state.synchronized = null;
+			finished.clear();
+			pending = null;
 		},
 	};
+
+	function synchronize(): Observable<ISetupResult> {
+		const initial = new Map(state.running);
+		const request: Observable<ISetupResult> = backgroundJobsApi.getAllBackgroundJobsEndpoint().pipe(
+			takeUntil(reset),
+			map(({ isSuccess, value }) => {
+				if (pending !== request) return { name: StoreNames.BackgroundJobsStore, isSuccess: false };
+				if (!isSuccess || !Array.isArray(value)) {
+					state.synchronized = false;
+					Log.warn('Could not refresh running background jobs');
+					return { name: StoreNames.BackgroundJobsStore, isSuccess: false };
+				}
+				const running = new Map<string, JobStatusUpdateDTO>();
+				for (const row of value) {
+					if (!row.id || row.status !== JobStatus.Started || finished.has(row.id)) continue;
+					const current = state.running.get(row.id);
+					const keepDetails = current && current.jobType === row.jobType && current.jobStartTime === row.jobStartTime && row.jsonString === '{}';
+					running.set(row.id, keepDetails ? current : { ...row, data: parseJobUpdateData(row) });
+				}
+				// Keep starts and richer payloads received while the HTTP request was in flight.
+				for (const [id, job] of state.running) {
+					if (initial.get(id) !== job) running.set(id, job);
+				}
+				state.running = running;
+				state.synchronized = true;
+				return { name: StoreNames.BackgroundJobsStore, isSuccess: true };
+			}),
+			catchError((error) => {
+				if (pending === request) state.synchronized = false;
+				Log.error('Failed to refresh running background jobs', error);
+				return of({ name: StoreNames.BackgroundJobsStore, isSuccess: false });
+			}),
+			finalize(() => {
+				if (pending === request) pending = null;
+			}),
+			shareReplay({ bufferSize: 1, refCount: true }),
+		);
+		pending = request;
+		return request;
+	}
 
 	function parseJobUpdateData(update: ApiJobStatusUpdateDTO): unknown {
 		const jsonString = update.jsonString?.trim();
@@ -106,7 +125,7 @@ export const useBackgroundJobsStore = defineStore(StoreNames.BackgroundJobsStore
 		try {
 			return JSON.parse(jsonString);
 		} catch (e) {
-			Log.error('setStatusJobUpdate => Failed to parse job update\'s jsonString', e, update);
+			Log.warn('Invalid background job payload', update.id, e);
 			return null;
 		}
 	}
@@ -114,12 +133,10 @@ export const useBackgroundJobsStore = defineStore(StoreNames.BackgroundJobsStore
 	// Getters
 	const getters = {
 		getJobStatusUpdate: (jobType: JobTypes, status: JobStatus | null = null): Observable<JobStatusUpdateDTO> =>
-			state.jobStatusObservable.pipe(filter((x) => x.jobType === jobType && (status ? x.status === status : true))),
-		getCheckPlexServerConnectionsJobUpdate: (
-			status: JobStatus | null = null,
-		): Observable<JobStatusUpdateDTO<CheckAllConnectionStatusUpdateDTO>> =>
-			getters.getJobStatusUpdate(JobTypes.CheckAllConnectionsStatusByPlexServerJob, status),
-
+			live.pipe(filter((x) => x.jobType === jobType && (status === null || x.status === status))),
+		getJobInvalidation: (jobType: JobTypes): Observable<void | JobStatusUpdateDTO> =>
+			merge(reconnected, getters.getJobStatusUpdate(jobType, JobStatus.Completed)),
+		getReconnect: () => reconnected.asObservable(),
 		getInspectPlexServerJobUpdate: (status: JobStatus | null = null): Observable<JobStatusUpdateDTO<InspectPlexServerJobUpdateDTO>> =>
 			getters.getJobStatusUpdate(JobTypes.InspectPlexServerJob, status),
 
@@ -130,6 +147,7 @@ export const useBackgroundJobsStore = defineStore(StoreNames.BackgroundJobsStore
 	};
 
 	return {
+		...toRefs(state),
 		...actions,
 		...getters,
 	};

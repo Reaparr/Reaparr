@@ -1,14 +1,13 @@
 import { defineStore, acceptHMRUpdate } from 'pinia';
 import { reactive, computed, toRefs } from 'vue';
-import type { Observable } from 'rxjs';
-import { of } from 'rxjs';
+import { merge, type Observable, of, type Subscription } from 'rxjs';
 import { catchError, concatMap, map, switchMap, tap } from 'rxjs/operators';
 import type { PlexServerDTO } from '@dto';
 import { StoreNames, type ISetupResult } from '@interfaces';
 import { plexServerApi } from '@api';
-import { RefreshDataType, SortDirection } from '@dto';
+import { JobTypes, RefreshDataType, SortDirection } from '@dto';
 import { cloneDeep, orderBy } from 'lodash-es';
-import { useAlertStore, useServerConnectionStore, useSettingsStore, useSignalrStore } from '@store';
+import { useAlertStore, useBackgroundJobsStore, useServerConnectionStore, useSettingsStore, useSignalrStore } from '@store';
 import { getSortOrder } from '@composables';
 
 interface IServerStoreState {
@@ -25,16 +24,17 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 	const serverConnectionStore = useServerConnectionStore();
 	const settingsStore = useSettingsStore();
 	const signalRStore = useSignalrStore();
+	let refreshSubscription: Subscription | undefined;
 
 	// Actions
 	const telemetry = useTelemetry();
 	const actions = {
 		setup(): Observable<ISetupResult> {
-			// Listen for refresh notifications
-			signalRStore
-				.getRefreshNotification(RefreshDataType.PlexServer)
-				.pipe(concatMap(() => actions.refreshPlexServers()))
-				.subscribe();
+			refreshSubscription?.unsubscribe();
+			refreshSubscription = merge(
+				signalRStore.getRefreshNotification(RefreshDataType.PlexServer),
+				useBackgroundJobsStore().getJobInvalidation(JobTypes.InspectPlexServerJob),
+			).pipe(concatMap(() => actions.refreshPlexServers())).subscribe();
 
 			return fetchAndSetPlexServers().pipe(
 				map((result) => ({
@@ -130,6 +130,7 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 			);
 		},
 		$reset() {
+			refreshSubscription?.unsubscribe();
 			Object.assign(state, cloneDeep(defaultState));
 		},
 	};

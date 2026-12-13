@@ -591,6 +591,9 @@
 			"title": "Media Overview Options"
 		},
 		"background-activity-toggle-button": {
+			"title": "Background activity",
+			"sync-failed": "Background activity may be out of date.",
+			"retry": "Retry",
 			"checking-plex-server-connections": "Checking Plex server connections",
 			"no-active-background-activity": "No active background activities.",
 			"syncing-media": "Syncing media data from Plex server"
