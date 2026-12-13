@@ -3,8 +3,57 @@ using Reaparr.PlexApi.Contracts;
 
 namespace Reaparr.PlexApi.UnitTests;
 
-public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseUnitTest<GetLibraryMediaFromPlexApiCommandHandler>
+public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseCommandUnitTest<GetLibraryMediaFromPlexApiCommand>
 {
+    [Test]
+    public async Task ShouldRejectMissingLibraryBeforeRetrieval()
+    {
+        // Arrange
+        var command = new GetLibraryMediaFromPlexApiCommand(null!);
+
+        // Act
+        var result = await TestHandlerExecuteAsync<LibraryMetadata>(command);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Has400BadRequestError().ShouldBeTrue();
+        result.Errors.Count.ShouldBe(2);
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<ILibrarySyncProgressStore>().VerifyNoOtherCalls();
+        Mock.Mock<IPlexApiClientFactory>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ShouldReportCancellationWithoutContactingPlex_WhenAlreadyCancelled()
+    {
+        // Arrange
+        var library = CreateLibrary(PlexMediaType.Movie);
+        var handler = Mock.Create<GetLibraryMediaFromPlexApiCommandHandler>();
+        var progress = Mock.Mock<ILibrarySyncProgressStore>();
+        Result? published = null;
+        progress.Setup(x => x.StartAsync(library.Id, library.Type, null))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        progress.Setup(x => x.UpdateErrorAsync(library.Id, It.IsAny<Result>()))
+            .Callback<int, Result>((_, error) => published = error)
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await handler.ExecuteAsync(new GetLibraryMediaFromPlexApiCommand(library), new CancellationToken(canceled: true));
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        published.ShouldNotBeNull().Errors.Single().ShouldBeSameAs(result.Errors[0]);
+        library.Movies.ShouldBeEmpty();
+        progress.Verify();
+        progress.VerifyNoOtherCalls();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<IPlexApiClientFactory>().VerifyNoOtherCalls();
+    }
+
     [Test]
     public async Task ShouldPublishOriginalErrorWithoutFetchingMedia_WhenSectionRetrievalFails()
     {
@@ -29,7 +78,7 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseUnitTest<Ge
             .Verifiable(Times.Once());
 
         // Act
-        var result = await Sut.ExecuteAsync(new GetLibraryMediaFromPlexApiCommand(library), CancellationToken);
+        var result = await TestHandlerExecuteAsync<LibraryMetadata>(new GetLibraryMediaFromPlexApiCommand(library));
 
         // Assert
         result.IsFailed.ShouldBeTrue();
@@ -63,7 +112,7 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseUnitTest<Ge
             .Verifiable(Times.Once());
 
         // Act
-        var result = await Sut.ExecuteAsync(new GetLibraryMediaFromPlexApiCommand(library), CancellationToken);
+        var result = await TestHandlerExecuteAsync<LibraryMetadata>(new GetLibraryMediaFromPlexApiCommand(library));
 
         // Assert
         result.Has404NotFoundError().ShouldBeTrue();
@@ -107,7 +156,7 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseUnitTest<Ge
             .Verifiable(Times.Once());
 
         // Act
-        var result = await Sut.ExecuteAsync(new GetLibraryMediaFromPlexApiCommand(library), CancellationToken);
+        var result = await TestHandlerExecuteAsync<LibraryMetadata>(new GetLibraryMediaFromPlexApiCommand(library));
 
         // Assert
         result.IsFailed.ShouldBeTrue();
@@ -122,13 +171,164 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseUnitTest<Ge
     }
 
     [Test]
-    [Arguments(PlexMediaType.Movie, PlexMediaType.Movie)]
-    [Arguments(PlexMediaType.TvShow, PlexMediaType.TvShow)]
-    [Arguments(PlexMediaType.MusicArtist, PlexMediaType.MusicArtist)]
-    [Arguments(PlexMediaType.OtherVideos, PlexMediaType.OtherVideos)]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldInitializeProgressBeforeReportingCancellation_WhenPreflightDoesNotComplete(
+        bool duringTotals
+    )
+    {
+        // Arrange
+        var library = CreateLibrary(PlexMediaType.Movie);
+        var cancelled = ResultExtensions.TaskIsCancelled("library preflight");
+        var executor = Mock.Mock<ICommandExecutor>();
+        var progress = Mock.Mock<ILibrarySyncProgressStore>();
+        var sections = executor.Setup(x =>
+            x.Send(new GetLibrarySectionsCommand(library.PlexServerId), CancellationToken)
+        );
+        if (duringTotals)
+        {
+            sections.ReturnsAsync(Result.Ok(new List<PlexLibrary> { library })).Verifiable(Times.Once());
+            executor
+                .Setup(x => x.Send(new GetLibraryMediaTotalsCommand(library), CancellationToken))
+                .ReturnsAsync(cancelled.ToResult<IReadOnlyDictionary<PlexMediaType, int>>())
+                .Verifiable(Times.Once());
+        }
+        else
+            sections.ReturnsAsync(cancelled.ToResult<List<PlexLibrary>>()).Verifiable(Times.Once());
+
+        var updates = new List<string>();
+        progress
+            .Setup(x => x.StartAsync(library.Id, library.Type, null))
+            .Callback(() => updates.Add("start"))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        progress
+            .Setup(x =>
+                x.UpdateErrorAsync(
+                    library.Id,
+                    It.Is<Result>(r => r.Errors.Count == 1 && r.Errors[0] == cancelled.Errors[0])
+                )
+            )
+            .Callback(() => updates.Add("error"))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync<LibraryMetadata>(new GetLibraryMediaFromPlexApiCommand(library));
+
+        // Assert
+        result.IsCancelled.ShouldBeTrue();
+        result.Errors.ShouldBe(cancelled.Errors);
+        library.Movies.ShouldBeEmpty();
+        updates.ShouldBe(["start", "error"]);
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+        progress.Verify();
+        progress.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ShouldRetrieveSelectedSectionWithUnknownTotals_WhenOnlyPreflightFails()
+    {
+        // Arrange
+        var original = CreateLibrary(PlexMediaType.Movie);
+        var unrelated = CreateLibrary(PlexMediaType.Movie);
+        unrelated.Key = "18";
+        var selected = CreateLibrary(PlexMediaType.Movie);
+        selected.Id = 0;
+        selected.PlexServerId = 0;
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(new GetLibrarySectionsCommand(original.PlexServerId), CancellationToken))
+            .ReturnsAsync(Result.Ok(new List<PlexLibrary> { unrelated, selected }))
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x => x.Send(new GetLibraryMediaTotalsCommand(selected), CancellationToken))
+            .ReturnsAsync(Result.Fail<IReadOnlyDictionary<PlexMediaType, int>>("Totals unavailable"))
+            .Verifiable(Times.Once());
+        var movie = FakeData.GetLibraryMediaItemDTO(new Seed(9121), mediaType: PlexMediaType.Movie).Generate();
+        executor
+            .Setup(x =>
+                x.Send(new GetAllMediaByTypeFromPlexApiCommand(selected, PlexMediaType.Movie), CancellationToken)
+            )
+            .ReturnsAsync(Result.Ok(new List<LibraryMediaItemDTO> { movie }))
+            .Verifiable(Times.Once());
+        var progress = Mock.Mock<ILibrarySyncProgressStore>();
+        progress
+            .Setup(x =>
+                x.StartAsync(
+                    original.Id,
+                    original.Type,
+                    It.Is<IReadOnlyDictionary<PlexMediaType, int>>(t => t.Count == 0)
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync<LibraryMetadata>(new GetLibraryMediaFromPlexApiCommand(original));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        result.Value.Library.ShouldBeSameAs(selected);
+        selected.Movies.Single().PlexApiRatingKey.ShouldBe(movie.RatingKey);
+        (selected.Id, selected.PlexServerId).ShouldBe((original.Id, original.PlexServerId));
+        unrelated.Movies.ShouldBeEmpty();
+        original.Movies.ShouldBeEmpty();
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+        progress.Verify();
+        progress.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ShouldNotPublishDescendants_WhenCancellationArrivesWithSuccessfulInventory()
+    {
+        // Arrange
+        var item = FakeData.GetLibraryMediaItemDTO(new Seed(9122)).Generate() with
+        {
+            Type = PlexMediaType.MusicTrack,
+            RatingKey = 202,
+            ParentRatingKey = "101",
+        };
+        var library = CreateDescendantLibrary(PlexMediaType.MusicTrack, item);
+        var existing = library.Tracks.Single();
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        var token = cancellation.Token;
+        var handler = Mock.Create<GetLibraryMediaFromPlexApiCommandHandler>();
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x =>
+                x.Send(new GetAllMediaByTypeFromPlexApiCommand(library, PlexMediaType.MusicTrack), token)
+            )
+            .Callback(cancellation.Cancel)
+            .ReturnsAsync(Result.Ok(new List<LibraryMediaItemDTO> { item }))
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await handler.ExecuteAsync(
+            new GetLibraryMediaFromPlexApiCommand(library, PlexMediaType.MusicTrack),
+            token
+        );
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        library.Tracks.Single().ShouldBeSameAs(existing);
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+        Mock.Mock<ILibrarySyncProgressStore>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments(PlexMediaType.Movie)]
+    [Arguments(PlexMediaType.TvShow)]
+    [Arguments(PlexMediaType.MusicArtist)]
+    [Arguments(PlexMediaType.OtherVideos)]
     public async Task ShouldReturnNaturallySortedRootsWithoutFetchingDescendants_WhenLibraryIsSupported(
-        PlexMediaType type,
-        PlexMediaType rootType
+        PlexMediaType type
     )
     {
         // Arrange
@@ -137,7 +337,7 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseUnitTest<Ge
         section.Id = 0;
         section.PlexServerId = 0;
         var sources = FakeData
-            .GetLibraryMediaItemDTO(new Seed(9101), mediaType: rootType)
+            .GetLibraryMediaItemDTO(new Seed(9101), mediaType: type)
             .RuleFor(x => x.Title, "Root")
             .RuleFor(x => x.Guid, string.Empty)
             .Generate(3);
@@ -156,14 +356,14 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseUnitTest<Ge
                 It.Is<GetAllMediaByTypeFromPlexApiCommand>(x =>
                     x.PlexLibrary.Id == original.Id
                     && x.PlexLibrary.PlexServerId == original.PlexServerId
-                    && x.MediaType == rootType
+                    && x.MediaType == type
                 )
             )
             .ReturnsAsync(Result.Ok(sources))
             .Verifiable(Times.Once());
 
         // Act
-        var result = await Sut.ExecuteAsync(new GetLibraryMediaFromPlexApiCommand(original), CancellationToken);
+        var result = await TestHandlerExecuteAsync<LibraryMetadata>(new GetLibraryMediaFromPlexApiCommand(original));
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
@@ -188,38 +388,14 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseUnitTest<Ge
             .Value.Actors.Select(x => (x.Key, x.Name))
             .ShouldBe(actors.Select(x => (x.Key, x.Name)), ignoreOrder: true);
         var library = result.Value.Library;
-        if (type == PlexMediaType.PhotoAlbum)
+        var media = type switch
         {
-            library
-                .PhotoAlbums.Select(x => (x.PlexApiRatingKey, x.Title))
-                .ShouldBe([(101, "Item 1"), (102, "Item 2"), (110, "Item 10")]);
-        }
-        else
-        {
-            var media = type switch
-            {
-                PlexMediaType.Movie => library.Movies.Select(x => (x.PlexApiRatingKey, x.Title, x.SortIndex)),
-                PlexMediaType.TvShow => library.TvShows.Select(x => (x.PlexApiRatingKey, x.Title, x.SortIndex)),
-                PlexMediaType.MusicArtist => library.Music.Select(x => (x.PlexApiRatingKey, x.Title, x.SortIndex)),
-                _ => library.OtherVideos.Select(x => (x.PlexApiRatingKey, x.Title, x.SortIndex)),
-            };
-            media.ShouldBe([(101, "Item 1", 1), (102, "Item 2", 2), (110, "Item 10", 3)]);
-        }
-        if (type == PlexMediaType.PhotoAlbum)
-        {
-            var source = sources.Single(x => x.RatingKey == 101);
-            var album = library.PhotoAlbums.Single(x => x.PlexApiRatingKey == 101);
-            (album.Title, album.SearchTitle, album.Summary, album.HasThumb, album.AddedAt, album.UpdatedAt).ShouldBe(
-                (
-                    source.Title,
-                    source.SearchTitle,
-                    source.Summary,
-                    !string.IsNullOrEmpty(source.Thumb),
-                    source.AddedAt,
-                    source.UpdatedAt
-                )
-            );
-        }
+            PlexMediaType.Movie => library.Movies.Select(x => (x.PlexApiRatingKey, x.Title, x.SortIndex)),
+            PlexMediaType.TvShow => library.TvShows.Select(x => (x.PlexApiRatingKey, x.Title, x.SortIndex)),
+            PlexMediaType.MusicArtist => library.Music.Select(x => (x.PlexApiRatingKey, x.Title, x.SortIndex)),
+            _ => library.OtherVideos.Select(x => (x.PlexApiRatingKey, x.Title, x.SortIndex)),
+        };
+        media.ShouldBe([(101, "Item 1", 1), (102, "Item 2", 2), (110, "Item 10", 3)]);
         library.Albums.ShouldBeEmpty();
         library.Tracks.ShouldBeEmpty();
         library.PhotoMediaData.ShouldBeEmpty();
@@ -229,7 +405,7 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseUnitTest<Ge
             .Verify(
                 x =>
                     x.Send(
-                        It.Is<GetAllMediaByTypeFromPlexApiCommand>(c => c.MediaType != rootType),
+                        It.Is<GetAllMediaByTypeFromPlexApiCommand>(c => c.MediaType != type),
                         It.IsAny<CancellationToken>()
                     ),
                 Times.Never()
@@ -244,18 +420,14 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseUnitTest<Ge
     }
 
     [Test]
+    [Arguments(PlexMediaType.Movie)]
+    [Arguments(PlexMediaType.TvShow)]
     [Arguments(PlexMediaType.MusicArtist)]
     [Arguments(PlexMediaType.OtherVideos)]
     public async Task ShouldReturnEmptyRootsWithoutFetchingDescendants_WhenRootCollectionIsEmpty(PlexMediaType type)
     {
         // Arrange
         var library = CreateLibrary(type);
-        var rootType = type switch
-        {
-            PlexMediaType.MusicArtist => PlexMediaType.MusicArtist,
-            PlexMediaType.PhotoAlbum => PlexMediaType.PhotoAlbum,
-            _ => PlexMediaType.OtherVideos,
-        };
         Mock.SetupCommand(() => It.Is<GetLibrarySectionsCommand>(x => x.PlexServerId == library.PlexServerId))
             .ReturnsAsync(Result.Ok(new List<PlexLibrary> { library }))
             .Verifiable(Times.Once());
@@ -263,20 +435,20 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseUnitTest<Ge
         SetupProgressTotalsCommand(library);
 
         Mock.SetupCommand(() =>
-                It.Is<GetAllMediaByTypeFromPlexApiCommand>(x =>
-                    x.PlexLibrary.Id == library.Id && x.MediaType == rootType
-                )
+                It.Is<GetAllMediaByTypeFromPlexApiCommand>(x => x.PlexLibrary.Id == library.Id && x.MediaType == type)
             )
             .ReturnsAsync(Result.Ok(new List<LibraryMediaItemDTO>()))
             .Verifiable(Times.Once());
 
         // Act
-        var result = await Sut.ExecuteAsync(new GetLibraryMediaFromPlexApiCommand(library), CancellationToken);
+        var result = await TestHandlerExecuteAsync<LibraryMetadata>(new GetLibraryMediaFromPlexApiCommand(library));
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
         result.Value.Library.Type.ShouldBe(type);
+        result.Value.Library.Movies.ShouldBeEmpty();
+        result.Value.Library.TvShows.ShouldBeEmpty();
         result.Value.Library.Music.ShouldBeEmpty();
         result.Value.Library.Albums.ShouldBeEmpty();
         result.Value.Library.Tracks.ShouldBeEmpty();
@@ -313,26 +485,207 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseUnitTest<Ge
                     x.PlexLibrary == library && x.MediaType == PlexMediaType.MusicTrack
                 )
             )
-            .ReturnsAsync(Result.Ok(new List<LibraryMediaItemDTO> { source }))
+            .ReturnsAsync(
+                Result.Ok(
+                    new List<LibraryMediaItemDTO>
+                    {
+                        source with
+                        {
+                            SortTitle = "Track 10",
+                        },
+                        source with
+                        {
+                            RatingKey = 301,
+                            ParentRatingKey = "201",
+                            SortTitle = "Track 3",
+                        },
+                        source with
+                        {
+                            RatingKey = 302,
+                            SortTitle = "Track 2",
+                        },
+                    }
+                )
+            )
             .Verifiable(Times.Once());
 
         // Act
-        var result = await Sut.ExecuteAsync(
-            new GetLibraryMediaFromPlexApiCommand(library, PlexMediaType.MusicTrack),
-            CancellationToken
+        var result = await TestHandlerExecuteAsync<LibraryMetadata>(
+            new GetLibraryMediaFromPlexApiCommand(library, PlexMediaType.MusicTrack)
         );
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
-        var track = result.Value.Library.Tracks.ShouldHaveSingleItem();
-        (track.PlexApiRatingKey, track.ParentKey).ShouldBe((300, 200));
+        result
+            .Value.Library.Tracks.Select(x => (x.PlexApiRatingKey, x.ParentKey, x.SortIndex))
+            .ShouldBe([(302, 200, 1), (301, 201, 1), (300, 200, 2)]);
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x => x.Send(It.IsAny<GetDetailMetadataByRatingKeysCommand>(), It.IsAny<CancellationToken>()),
                 Times.Never()
             );
+    }
+
+    [Test]
+    [Arguments(PlexMediaType.MusicAlbum)]
+    [Arguments(PlexMediaType.MusicTrack)]
+    public async Task ShouldRankSiblingsByMappedParent_WhenPlexMixesLocalGuidsAndRatingKeys(PlexMediaType type)
+    {
+        // Arrange
+        var library = CreateLibrary(PlexMediaType.MusicArtist);
+        var template = FakeData.GetLibraryMediaItemDTO(new Seed(9123)).Generate() with { Type = type };
+        var inventory = new List<LibraryMediaItemDTO>
+        {
+            template with
+            {
+                RatingKey = 10,
+                SortTitle = "Item 10",
+                ParentRatingKey = "",
+                ParentGuid = "local://200",
+            },
+            template with
+            {
+                RatingKey = 4,
+                SortTitle = "Item 4",
+                ParentRatingKey = "0200",
+            },
+            template with
+            {
+                RatingKey = 3,
+                SortTitle = "Item 3",
+                ParentRatingKey = "",
+                ParentGuid = "local://201",
+            },
+            template with
+            {
+                RatingKey = 2,
+                SortTitle = "Item 2",
+                ParentRatingKey = "200",
+            },
+        };
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(new GetAllMediaByTypeFromPlexApiCommand(library, type), CancellationToken))
+            .ReturnsAsync(Result.Ok(inventory))
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync<LibraryMetadata>(new GetLibraryMediaFromPlexApiCommand(library, type));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        var ranks =
+            type == PlexMediaType.MusicAlbum
+                ? library.Albums.Select(x => (x.PlexApiRatingKey, x.ParentKey, x.SortIndex))
+                : library.Tracks.Select(x => (x.PlexApiRatingKey, x.ParentKey, x.SortIndex));
+        ranks.ShouldBe([(2, 200, 1), (3, 201, 1), (4, 200, 2), (10, 200, 3)]);
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+        Mock.Mock<ILibrarySyncProgressStore>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments("invalid")]
+    [Arguments("17")]
+    public async Task ShouldReportPhotoFailureBeforeReadingInventory_WhenSectionOrClientIsUnavailable(string key)
+    {
+        // Arrange
+        var library = CreateLibrary(PlexMediaType.PhotoAlbum);
+        library.Key = key;
+        var factory = Mock.Mock<IPlexApiClientFactory>();
+        var expectedError = key == "invalid" ? "Photo library key 'invalid' is not numeric" : "Client unavailable";
+        Mock.SetupCommand(() => It.Is<GetLibrarySectionsCommand>(x => x.PlexServerId == library.PlexServerId))
+            .ReturnsAsync(Result.Ok(new List<PlexLibrary> { library }))
+            .Verifiable(Times.Once());
+        SetupProgressTotalsCommand(library);
+        Mock.Mock<ILibrarySyncProgressStore>()
+            .Setup(x =>
+                x.UpdateErrorAsync(
+                    library.Id,
+                    It.Is<Result>(r => r.Errors.Count == 1 && r.Errors[0].Message == expectedError)
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        if (key == "17")
+            factory
+                .Setup(x => x.CreateClientAsync(library.PlexServerId, 30, 1, null, CancellationToken))
+                .ReturnsAsync(Result.Fail<OpenPlexApi.Client.IPlexClient>(expectedError))
+                .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync<LibraryMetadata>(new GetLibraryMediaFromPlexApiCommand(library));
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Single().Message.ShouldBe(expectedError);
+        library.PhotoMediaData.ShouldBeEmpty();
+        library.PhotoAlbums.ShouldBeEmpty();
+        factory.Verify();
+        factory.VerifyNoOtherCalls();
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<ILibrarySyncProgressStore>().Verify();
+        Mock.Mock<ILibrarySyncProgressStore>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments(PlexMediaType.PhotoAlbum)]
+    [Arguments(PlexMediaType.PhotoImage)]
+    public async Task ShouldReturnOnlyRequestedPhotoInventory_WithoutRefreshingTheSection(PlexMediaType type)
+    {
+        // Arrange
+        var library = CreateLibrary(PlexMediaType.PhotoAlbum);
+        var source = FakeData.GetLibraryMediaItemDTO(new Seed(9124)).Generate();
+        var items = new List<LibraryMediaItemDTO>
+        {
+            source with
+            {
+                RatingKey = 10,
+                SortTitle = "Photo 10",
+                Type = type,
+            },
+            source with
+            {
+                RatingKey = 2,
+                SortTitle = "Photo 2",
+                Type = type == PlexMediaType.PhotoImage ? PlexMediaType.OtherVideos : type,
+            },
+        };
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(new GetAllMediaByTypeFromPlexApiCommand(library, type), CancellationToken))
+            .ReturnsAsync(Result.Ok(items))
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync<LibraryMetadata>(new GetLibraryMediaFromPlexApiCommand(library, type));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        result.Value.Library.ShouldBeSameAs(library);
+        if (type == PlexMediaType.PhotoAlbum)
+        {
+            library.PhotoAlbums.Select(x => x.PlexApiRatingKey).ShouldBe([2, 10]);
+            library.PhotoMediaData.ShouldBeEmpty();
+            result.Value.PhotoClipCount.ShouldBe(0);
+        }
+        else
+        {
+            library.PhotoAlbums.ShouldBeEmpty();
+            library
+                .PhotoMediaData.Select(x => (x.PlexApiRatingKey, x.AssetKind))
+                .ShouldBe([(2, PhotoAssetKind.VideoClip), (10, PhotoAssetKind.Image)]);
+            result.Value.PhotoClipCount.ShouldBe(1);
+        }
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+        Mock.Mock<ILibrarySyncProgressStore>().VerifyNoOtherCalls();
+        Mock.Mock<IPlexApiClientFactory>().VerifyNoOtherCalls();
     }
 
     [Test]
@@ -361,9 +714,8 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseUnitTest<Ge
             .Verifiable(Times.Once());
 
         // Act
-        var result = await Sut.ExecuteAsync(
-            new GetLibraryMediaFromPlexApiCommand(library, mediaType),
-            CancellationToken
+        var result = await TestHandlerExecuteAsync<LibraryMetadata>(
+            new GetLibraryMediaFromPlexApiCommand(library, mediaType)
         );
 
         // Assert
@@ -374,8 +726,8 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseUnitTest<Ge
         library.Tracks.ShouldBe(tracks);
         library.PhotoMediaData.ShouldBe(photos);
         Mock.Mock<ICommandExecutor>().Verify();
-        Mock.Mock<ILibrarySyncProgressStore>()
-            .Verify(x => x.UpdateErrorAsync(It.IsAny<int>(), It.IsAny<Result>()), Times.Never());
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<ILibrarySyncProgressStore>().VerifyNoOtherCalls();
     }
 
     private static PlexLibrary CreateDescendantLibrary(PlexMediaType mediaType, LibraryMediaItemDTO template)
@@ -432,7 +784,7 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseUnitTest<Ge
             .ReturnsAsync(Result.Ok<IReadOnlyDictionary<PlexMediaType, int>>(totals))
             .Verifiable(Times.Once());
         Mock.Mock<ILibrarySyncProgressStore>()
-            .Setup(x => x.StartAsync(library.Id, library.Type, It.IsAny<IReadOnlyDictionary<PlexMediaType, int>>()))
+            .Setup(x => x.StartAsync(library.Id, library.Type, totals))
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
     }

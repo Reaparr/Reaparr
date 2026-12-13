@@ -24,19 +24,22 @@ public static partial class PlexMediaDataMapper
 
         var media = source.Media[0];
         var part = media.Parts[0];
-        var sourcePath = string.IsNullOrWhiteSpace(part.File) ? null : part.File;
+        var (kind, sourcePath, size, duration) = GetPhotoAssetFields(
+            source.Type,
+            part.File,
+            part.Size,
+            part.Duration,
+            media.Duration
+        );
 
         return new PlexPhotoMediaData
         {
-            Id = 0,
             PlexLibraryId = 0,
             PlexServerId = 0,
             PlexApiRatingKey = source.RatingKey,
             PlexApiMediaId = media.Id,
             PlexApiPartId = part.Id,
-            AssetKind = source.Type is PlexMediaType.OtherVideos or PlexMediaType.Movie
-                ? PhotoAssetKind.VideoClip
-                : PhotoAssetKind.Image,
+            AssetKind = kind,
             Title = source.Title,
             SearchTitle = source.SearchTitle,
             Summary = summary,
@@ -47,20 +50,31 @@ public static partial class PlexMediaDataMapper
             SourcePath = sourcePath,
             OriginalFilename = sourcePath.GetSourcePathLeafName(),
             Key = part.Key,
-            Size = Math.Max(0, part.Size),
+            Size = size,
             Container = string.IsNullOrWhiteSpace(part.Container) ? media.Container : part.Container,
             Width = media.Width > 0 ? media.Width : null,
             Height = media.Height > 0 ? media.Height : null,
-            Duration = (part.Duration, media.Duration) switch
-            {
-                (> 0, _) => part.Duration,
-                (_, > 0) => media.Duration,
-                _ => null,
-            },
+            Duration = duration,
             VideoCodec = string.IsNullOrWhiteSpace(media.VideoCodec) ? null : media.VideoCodec,
             AudioCodec = string.IsNullOrWhiteSpace(media.AudioCodec) ? null : media.AudioCodec,
         };
     }
+
+    internal static (PhotoAssetKind Kind, string? SourcePath, long Size, int? Duration) GetPhotoAssetFields(
+        PlexMediaType type,
+        string? file,
+        long? size,
+        int? partDuration,
+        int? mediaDuration
+    ) =>
+        (
+            type is PlexMediaType.OtherVideos or PlexMediaType.Movie ? PhotoAssetKind.VideoClip : PhotoAssetKind.Image,
+            string.IsNullOrWhiteSpace(file) ? null : file,
+            Math.Max(0, size ?? 0),
+            partDuration > 0 ? partDuration
+            : mediaDuration > 0 ? mediaDuration
+            : null
+        );
 
     private static DateTime? ParseOriginalDate(string? value) =>
         DateTimeOffset.TryParse(

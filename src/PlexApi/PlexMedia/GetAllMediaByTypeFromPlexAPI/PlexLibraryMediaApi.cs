@@ -34,41 +34,39 @@ internal static class PlexLibraryMediaApi
     internal static async Task<Result<List<PlexLibraryMediaItem>>> ReadPhotoPagesAsync(
         Func<int, Task<Result<PhotoMetadataPage?>>> readPage,
         PlexMediaType missingType,
-        string description
+        string description,
+        CancellationToken ct
     )
     {
         var items = new List<PlexLibraryMediaItem>();
         var offset = 0;
         long? total = null;
-        var windows = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string>? windows = null;
         while (true)
         {
+            if (ct.IsCancellationRequested)
+                return ResultExtensions.TaskIsCancelled(nameof(GetLibraryMediaFromPlexApiCommand)).LogIfFailed();
+
             var response = await readPage(offset);
             if (response.IsCancelledOrFailed)
-                return response.ToResult<List<PlexLibraryMediaItem>>();
+                return response.LogIfFailed().ToResult<List<PlexLibraryMediaItem>>();
             var page = response.Value;
             if (page is null || page.Offset is < 0 || page.Size is < 0 || page.TotalSize is < 0)
-                return Result
-                    .Fail<List<PlexLibraryMediaItem>>($"Plex returned invalid {description} pagination values")
-                    .LogError();
+                return Result.Fail<List<PlexLibraryMediaItem>>(
+                    $"Plex returned invalid {description} pagination values"
+                ).LogError();
             if ((page.Offset ?? offset) != offset)
-                return Result
-                    .Fail<List<PlexLibraryMediaItem>>($"Plex returned an unexpected {description} offset")
-                    .LogError();
+                return Result.Fail<List<PlexLibraryMediaItem>>($"Plex returned an unexpected {description} offset").LogError();
             if (offset > 0 && page.Offset is null && page.TotalSize is null)
-                return Result
-                    .Fail<List<PlexLibraryMediaItem>>(
-                        $"Plex returned unpaged {description} metadata after pagination started"
-                    )
-                    .LogError();
+                return Result.Fail<List<PlexLibraryMediaItem>>(
+                    $"Plex returned unpaged {description} metadata after pagination started"
+                ).LogError();
             if (total.HasValue && page.TotalSize != total)
-                return Result
-                    .Fail<List<PlexLibraryMediaItem>>(
-                        $"Plex changed or omitted the {description} total during enumeration"
-                    )
-                    .LogError();
+                return Result.Fail<List<PlexLibraryMediaItem>>(
+                    $"Plex changed or omitted the {description} total during enumeration"
+                ).LogError();
 
-            var window = new List<PlexLibraryMediaItem>();
+            var window = offset == 0 ? items : new List<PlexLibraryMediaItem>();
             AppendPhotoItems(window, page.Directory, PlexLibraryMediaItemOrigin.Directory, missingType);
             AppendPhotoItems(window, page.Metadata, PlexLibraryMediaItemOrigin.Metadata, missingType);
             AppendPhotoItems(window, page.Photo, PlexLibraryMediaItemOrigin.Photo, missingType);
@@ -76,31 +74,33 @@ internal static class PlexLibraryMediaApi
             var end = (long)offset + window.Count;
             total ??= page.TotalSize;
             if (page.Size.HasValue && page.Size != window.Count)
-                return Result
-                    .Fail<List<PlexLibraryMediaItem>>(
-                        $"Plex returned a {description} size inconsistent with its item window"
-                    )
-                    .LogError();
+                return Result.Fail<List<PlexLibraryMediaItem>>(
+                    $"Plex returned a {description} size inconsistent with its item window"
+                ).LogError();
             if (end > total || end > int.MaxValue)
-                return Result
-                    .Fail<List<PlexLibraryMediaItem>>(
-                        $"Plex returned a {description} window beyond its reported total or paging range"
-                    )
-                    .LogError();
+                return Result.Fail<List<PlexLibraryMediaItem>>(
+                    $"Plex returned a {description} window beyond its reported total or paging range"
+                ).LogError();
             if (window.Count == 0 && end < total)
-                return Result
-                    .Fail<List<PlexLibraryMediaItem>>($"Plex returned an incomplete {description} page")
-                    .LogError();
-            if (
-                window.Count > 0
-                && !windows.Add(string.Join("\u001f", window.Select(WindowItemIdentity).Order(StringComparer.Ordinal)))
-            )
-                return Result
-                    .Fail<List<PlexLibraryMediaItem>>($"Plex returned a repeated nonempty {description} window")
-                    .LogError();
+                return Result.Fail<List<PlexLibraryMediaItem>>($"Plex returned an incomplete {description} page").LogError();
 
-            items.AddRange(window);
-            if (window.Count == 0 || end == total || (page.Offset is null && page.TotalSize is null))
+            var complete = window.Count == 0 || end == total || (page.Offset is null && page.TotalSize is null);
+            if (offset == 0 && complete)
+                return Result.Ok(items);
+
+            if (window.Count > 0)
+            {
+                windows ??= [];
+                var identity = string.Join("\u001f", window.Select(WindowItemIdentity).Order(StringComparer.Ordinal));
+                if (!windows.Add(identity))
+                    return Result.Fail<List<PlexLibraryMediaItem>>(
+                        $"Plex returned a repeated nonempty {description} window"
+                    ).LogError();
+            }
+
+            if (offset > 0)
+                items.AddRange(window);
+            if (complete)
                 return Result.Ok(items);
             offset = (int)end;
         }
@@ -150,10 +150,17 @@ internal static class PlexLibraryMediaApi
             "photoalbum" or "album" => PlexMediaType.PhotoAlbum,
             _ => null,
         };
+        var ratingKey = int.TryParse(
+            metadata.RatingKey,
+            NumberStyles.Integer,
+            CultureInfo.InvariantCulture,
+            out var key
+        )
+            ? key
+            : 0;
         var shape =
             metadata.Media is { Count: > 0 } ? PlexLibraryMediaItemShape.Asset
-            : int.TryParse(metadata.RatingKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ratingKey)
-            && ratingKey > 0
+            : ratingKey > 0
             && !string.IsNullOrWhiteSpace(metadata.Key)
             && type is null or "" or "photo" or "image" or "photoalbum" or "album" or "directory"
                 ? PlexLibraryMediaItemShape.Album
@@ -162,7 +169,7 @@ internal static class PlexLibraryMediaApi
             && (origin == PlexLibraryMediaItemOrigin.Directory || type is null or "" or "folder" or "directory")
                 ? PlexLibraryMediaItemShape.Folder
             : PlexLibraryMediaItemShape.Unknown;
-        return new PlexLibraryMediaItem(metadata, origin, mediaType, shape);
+        return new PlexLibraryMediaItem(metadata, origin, mediaType, shape, ratingKey);
     }
 
     internal enum PlexLibraryMediaItemOrigin
@@ -262,7 +269,8 @@ internal static class PlexLibraryMediaApi
         PhotoMetadataItem Metadata,
         PlexLibraryMediaItemOrigin Origin,
         PlexMediaType? MediaType,
-        PlexLibraryMediaItemShape Shape
+        PlexLibraryMediaItemShape Shape,
+        int RatingKey
     );
 }
 

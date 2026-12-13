@@ -79,7 +79,7 @@ public static partial class PlexMediaDataMapper
     /// </summary>
     /// <param name="originalSource"> The original source to get the ParentKey from.</param>
     /// <returns>The ParentKey if found and otherwise -1.</returns>
-    private static int GetParentKey(this LibraryMediaItemDTO originalSource)
+    internal static int GetParentKey(this LibraryMediaItemDTO originalSource)
     {
         if (int.TryParse(originalSource.ParentRatingKey, out var parentKey))
             return parentKey;
