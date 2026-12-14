@@ -73,7 +73,7 @@ public static partial class PlexMediaDataMapper
         var code = stream.LanguageCode;
         var tag = stream.LanguageTag;
         if (
-            stream.StreamType == StreamType.Audio
+            stream.StreamType is StreamType.Audio or StreamType.Lyrics
             && string.IsNullOrWhiteSpace(code)
             && string.IsNullOrWhiteSpace(tag)
             && StreamLanguageMapper.FindByName(stream.Language) is { } language

@@ -1,7 +1,8 @@
 namespace Reaparr.Application.Contracts;
 
 /// <summary>
-/// Available filter IDs and stream languages for the current library scope.
+/// Available filter IDs and stream languages for the current library scope. Music libraries use
+/// <see cref="LyricsLanguages"/> instead of subtitles.
 /// </summary>
 public record PlexMediaFilterMetadataDTO
 {
@@ -13,4 +14,6 @@ public record PlexMediaFilterMetadataDTO
     public required List<string> AudioLanguages { get; init; } = [];
 
     public required List<string> SubtitleLanguages { get; init; } = [];
+
+    public required List<string> LyricsLanguages { get; init; } = [];
 }

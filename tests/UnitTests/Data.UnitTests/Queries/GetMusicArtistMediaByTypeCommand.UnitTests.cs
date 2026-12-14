@@ -406,6 +406,91 @@ public class GetMusicArtistMediaByTypeCommandUnitTests : BaseCommandUnitTest<Get
     }
 
     [Test]
+    public async Task ShouldMatchAudioAndLyricsLanguagesOnTheSameTrackDataVersion()
+    {
+        // Arrange
+        await SetupDatabase(73122, config =>
+        {
+            config.PlexMusicLibraryCount = 1;
+            config.MusicArtistCount = 1;
+            config.MusicAlbumCount = 1;
+            config.MusicTrackCount = 1;
+        });
+        var dbContext = IDbContext;
+        var artist = await dbContext.PlexMusicArtists.SingleAsync(CancellationToken);
+        var track = await dbContext.PlexMusicTracks.SingleAsync(CancellationToken);
+        var data = await dbContext.PlexMusicTrackData.SingleAsync(CancellationToken);
+        var en = new StreamLanguage { LanguageCode = "eng", LanguageTag = "en" };
+        var fr = new StreamLanguage { LanguageCode = "fra", LanguageTag = "fr" };
+        var enTagAlias = new StreamLanguage { LanguageCode = "", LanguageTag = "en" };
+        dbContext.StreamLanguages.AddRange(en, fr, enTagAlias);
+        await dbContext.SaveChangesAsync(CancellationToken);
+        dbContext.PlexMusicTrackDataStreams.AddRange(
+            new PlexMusicTrackDataStream
+            {
+                PlexApiStreamId = 1,
+                MediaDataId = data.Id,
+                StreamType = StreamType.Audio,
+                LanguageId = en.Id,
+            },
+            new PlexMusicTrackDataStream
+            {
+                PlexApiStreamId = 2,
+                MediaDataId = data.Id,
+                StreamType = StreamType.Lyrics,
+                LanguageId = fr.Id,
+            }
+        );
+        var secondData = FakeData.GetPlexMusicTrackMediaData(new Seed(73124)).Generate();
+        secondData.PlexTrackId = track.Id;
+        secondData.PlexLibraryId = data.PlexLibraryId;
+        secondData.PlexServerId = data.PlexServerId;
+        dbContext.PlexMusicTrackData.Add(secondData);
+        await dbContext.SaveChangesAsync(CancellationToken);
+        var secondDataId = secondData.Id;
+        dbContext.PlexMusicTrackDataStreams.AddRange(
+            new PlexMusicTrackDataStream
+            {
+                PlexApiStreamId = 3,
+                MediaDataId = secondDataId,
+                StreamType = StreamType.Audio,
+                LanguageId = fr.Id,
+            },
+            new PlexMusicTrackDataStream
+            {
+                PlexApiStreamId = 4,
+                MediaDataId = secondDataId,
+                StreamType = StreamType.Lyrics,
+                LanguageId = enTagAlias.Id,
+            }
+        );
+        await dbContext.SaveChangesAsync(CancellationToken);
+        var command = new GetMusicArtistMediaByTypeCommand(
+            new MediaQueryFilter
+            {
+                MediaType = PlexMediaType.MusicArtist,
+                PlexLibraryId = artist.PlexLibraryId,
+                FilterOfflineMedia = false,
+                FilterOwnedMedia = false,
+                AudioLanguage = "en",
+                LyricsLanguage = "en",
+                Parameters = new FlexQueryParameters { Page = 1, PageSize = 10 },
+            }
+        );
+
+        // Act
+        var result = await TestHandlerExecuteAsync<PagedMediaQueryResult>(command);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.Value.TotalCount.ShouldBe(0);
+        result.Value.Items.ShouldBeEmpty();
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<ApplyComparisonStateCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Test]
     public void ShouldRejectVideoQualitySort_WhenOnlyVideoQualitySortIsRequestedForMusic()
     {
         // Arrange

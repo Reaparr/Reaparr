@@ -71,7 +71,30 @@ public static partial class PlexMediaExtensions
     }
 
     /// <summary>
-    /// Applies quality, audio language and subtitle language constraints to the same file.
+    /// Keeps artists with at least one track matching the selected audio and lyrics languages.
+    /// </summary>
+    public static IQueryable<PlexMusicArtist> WhereStreamLanguagesMatch(
+        this IQueryable<PlexMusicArtist> artists,
+        IReaparrDbContext context,
+        MediaQueryFilter filter
+    )
+    {
+        if (!filter.HasLanguageFilter)
+            return artists;
+
+        var parts = MatchingParts(
+            context.PlexMusicTrackData,
+            context.PlexMusicTrackDataStreams,
+            context.StreamLanguages,
+            filter
+        );
+        return artists.Where(artist =>
+            artist.Albums.Any(album => album.Tracks.Any(track => parts.Any(part => part.PlexTrackId == track.Id)))
+        );
+    }
+
+    /// <summary>
+    /// Applies quality and all requested stream languages to the same file.
     /// Different versions of a title cannot satisfy separate parts of the filter.
     /// </summary>
     private static IQueryable<TPart> MatchingParts<TPart, TStream>(
@@ -89,6 +112,8 @@ public static partial class PlexMediaExtensions
             parts = WithStream(parts, streams, languages, StreamType.Audio, audio);
         if (filter.SubtitleLanguage is { } subtitle)
             parts = WithStream(parts, streams, languages, StreamType.Subtitle, subtitle);
+        if (filter.LyricsLanguage is { } lyrics)
+            parts = WithStream(parts, streams, languages, StreamType.Lyrics, lyrics);
         return parts;
     }
 
@@ -108,7 +133,10 @@ public static partial class PlexMediaExtensions
     {
         // Resolve language IDs independently so the stream probe can use (LanguageId, StreamType, MediaDataId).
         var undetermined = StreamLanguageCode.Undetermined.ToCode();
-        var equivalents = StreamLanguageMapper.GetEquivalentIdentifiers(language);
+        var equivalents =
+            type == StreamType.Lyrics && language == undetermined
+                ? ["", undetermined]
+                : StreamLanguageMapper.GetEquivalentIdentifiers(language);
         var languageIds = languages
             .Where(x =>
                 equivalents.Contains(

@@ -23,8 +23,10 @@ public record MediaQueryFilter
 
     public string? AudioLanguage { get; init; }
     public string? SubtitleLanguage { get; init; }
+    public string? LyricsLanguage { get; init; }
     public VideoQuality? StreamQuality { get; init; }
-    public bool HasLanguageFilter => AudioLanguage is not null || SubtitleLanguage is not null;
+    public bool HasLanguageFilter =>
+        AudioLanguage is not null || SubtitleLanguage is not null || LyricsLanguage is not null;
 
     public required FlexQueryParameters Parameters { get; init; }
 
@@ -49,6 +51,7 @@ public record MediaQueryFilter
             $"ComparisonState={ComparisonState?.ToString() ?? string.Empty}",
             $"AudioLanguage={AudioLanguage}",
             $"SubtitleLanguage={SubtitleLanguage}",
+            $"LyricsLanguage={LyricsLanguage}",
             $"StreamQuality={StreamQuality}",
             "Query=",
             $"{nameof(FlexQueryParameters.Filter)}={parameters.Filter ?? string.Empty}",

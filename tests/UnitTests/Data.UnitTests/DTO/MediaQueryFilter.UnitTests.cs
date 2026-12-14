@@ -82,6 +82,25 @@ public class MediaQueryFilterUnitTests : BaseUnitTest<MediaQueryFilterUnitTests>
         hashes.Distinct().Count().ShouldBe(hashes.Length);
     }
 
+    [Test]
+    public void ShouldSeparateMusicFilters_WhenCachingArtistPages()
+    {
+        // Arrange
+        var artist = CreateFilter() with { MediaType = PlexMediaType.MusicArtist };
+
+        // Act
+        var hashes = new[]
+        {
+            artist.QueryHash,
+            (artist with { AudioLanguage = "eng" }).QueryHash,
+            (artist with { LyricsLanguage = "eng" }).QueryHash,
+            (artist with { LyricsLanguage = "fra" }).QueryHash,
+        };
+
+        // Assert
+        hashes.Distinct().Count().ShouldBe(hashes.Length);
+    }
+
     private static MediaQueryFilter CreateFilter(
         int? page = null,
         int? pageSize = null,

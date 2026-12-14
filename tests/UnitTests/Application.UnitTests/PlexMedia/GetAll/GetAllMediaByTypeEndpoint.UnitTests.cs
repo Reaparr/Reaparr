@@ -304,7 +304,7 @@ public class GetAllMediaByTypeEndpointUnitTests
 
     [Test]
     [Arguments(PlexMediaType.PhotoAlbum, "en")]
-    [Arguments(PlexMediaType.MusicArtist, "fra")]
+    [Arguments(PlexMediaType.MusicArtist, "und")]
     [Arguments(PlexMediaType.Movie, "UND")]
     [Arguments(PlexMediaType.TvShow, " ")]
     public void ShouldRejectUnsupportedStreamLanguages_WhenLanguageOrMediaTypeIsInvalid(
@@ -327,6 +327,57 @@ public class GetAllMediaByTypeEndpointUnitTests
         result
             .Errors.Select(x => x.PropertyName)
             .ShouldBe([nameof(request.AudioLanguage), nameof(request.SubtitleLanguage)]);
+    }
+
+    [Test]
+    public async Task ShouldRequestUndeterminedLyrics_WhenMusicLanguageIsUntagged()
+    {
+        // Arrange
+        var request = new GetAllMediaByTypeRequest { MediaType = PlexMediaType.MusicArtist, LyricsLanguage = " UND " };
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(It.Is<GetMediaOverviewCommand>(c => c.Filter.LyricsLanguage == "und"), CancellationToken)
+            )
+            .ReturnsAsync(Result.Ok(new PagedMediaQueryResult()))
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestEndpointHandleAsync(request);
+
+        // Assert
+        result.IsValid.ShouldBeTrue();
+        result.StatusCode.ShouldBe(200);
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
+    [Arguments(PlexMediaType.Movie, "en", null, nameof(GetAllMediaByTypeRequest.LyricsLanguage))]
+    [Arguments(PlexMediaType.MusicArtist, null, "fra", nameof(GetAllMediaByTypeRequest.SubtitleLanguage))]
+    [Arguments(PlexMediaType.Movie, " UND ", null, nameof(GetAllMediaByTypeRequest.LyricsLanguage))]
+    [Arguments(PlexMediaType.MusicArtist, " ", null, nameof(GetAllMediaByTypeRequest.LyricsLanguage))]
+    public async Task ShouldRejectInvalidMusicFiltersWithoutDispatch_WhenValidatingRequest(
+        PlexMediaType type,
+        string? lyrics,
+        string? subtitle,
+        string property
+    )
+    {
+        // Arrange
+        var request = new GetAllMediaByTypeRequest
+        {
+            MediaType = type,
+            LyricsLanguage = lyrics,
+            SubtitleLanguage = subtitle,
+        };
+
+        // Act
+        var result = await TestEndpointHandleAsync(request);
+
+        // Assert
+        result.IsValid.ShouldBeFalse();
+        result.ValidationResult.ShouldNotBeNull().Errors.Select(x => x.PropertyName).ShouldBe([property]);
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<GetMediaOverviewCommand>(), It.IsAny<CancellationToken>()), Times.Never());
     }
 
     [Test]
