@@ -128,6 +128,40 @@ describe('SignalrStore connections', () => {
 		expect(mock.history.get).toHaveLength(0);
 	});
 
+
+	test('defers queue recovery for overlapping reconnects and clears stale queue state', async () => {
+		// Arrange
+		const signalr = useSignalrStore();
+		const library = useLibraryStore();
+		const path = PlexLibraryPaths.getLibrarySyncStatusEndpoint();
+		const staleQueue = generateLibrarySyncJobQueue({ plexLibraryId: 11, plexServerId: 1, status: LibrarySyncJobStatus.Processing });
+		mock.onGet(PlexLibraryPaths.getAllPlexLibrariesEndpoint()).reply(200, generateResultDTO([]));
+		mock.onGet(path).reply(200, generateResultDTO([staleQueue]));
+		await subscribeSpyTo(library.setup()).onComplete();
+		await subscribeSpyTo(signalr.setup()).onComplete();
+		const held = Promise.withResolvers<[number, unknown]>();
+		mock.onGet(path).reply(() => held.promise);
+		mock.resetHistory();
+		const progress = hubConnections.get('progress')!;
+		const notifications = hubConnections.get('notifications')!;
+
+		// Act
+		progress.reconnected!();
+		await flushPromises();
+		notifications.reconnected!();
+		progress.reconnected!();
+		await flushPromises();
+		expect(library.syncQueues).toEqual([staleQueue]);
+		expect(mock.history.get.filter(({ url }) => url === path)).toHaveLength(1);
+		mock.onGet(path).reply(200, generateResultDTO([]));
+		held.resolve([200, generateResultDTO([staleQueue])]);
+		await flushPromises();
+
+		// Assert
+		expect(mock.history.get.filter(({ url }) => url === path)).toHaveLength(2);
+		expect(library.syncQueues).toEqual([]);
+		await signalr.resetSession();
+	});
 	test.each(['progress', 'notifications'] as const)('shares one queue read when %s reconnects first', async (first) => {
 		const signalr = useSignalrStore();
 		const library = useLibraryStore();
