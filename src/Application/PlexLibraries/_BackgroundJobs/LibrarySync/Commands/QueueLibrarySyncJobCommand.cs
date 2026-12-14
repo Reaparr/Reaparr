@@ -7,7 +7,8 @@ public record QueueLibrarySyncJobCommand(
     List<int> PlexLibraryIds,
     bool ForceLibrarySync = false,
     bool ForceMediaRefresh = false,
-    TelemetryTrigger Trigger = TelemetryTrigger.Manual
+    TelemetryTrigger Trigger = TelemetryTrigger.Manual,
+    IReadOnlySet<int>? CancelledLibraryIdsToResume = null
 ) : ICommand<Result>;
 
 public class QueueLibrarySyncJobCommandValidator : AbstractValidator<QueueLibrarySyncJobCommand>
@@ -147,7 +148,11 @@ public class QueueLibrarySyncJobCommandHandler : ICommandHandler<QueueLibrarySyn
                 shouldDispatch = true;
 
             var reset =
-                item.Status is LibrarySyncJobStatus.Failed or LibrarySyncJobStatus.Cancelled
+                item.Status == LibrarySyncJobStatus.Failed
+                || (
+                    item.Status == LibrarySyncJobStatus.Cancelled
+                    && (command.CancelledLibraryIdsToResume is null || command.CancelledLibraryIdsToResume.Contains(library.Id))
+                )
                 || (
                     item.Status == LibrarySyncJobStatus.Completed
                     && (command.ForceLibrarySync || item.CompletedAt <= cutoff || library.SyncedAt is null)
