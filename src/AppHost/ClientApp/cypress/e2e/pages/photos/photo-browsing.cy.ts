@@ -405,6 +405,57 @@ describe('Photos browsing', () => {
 		cy.getCy('media-overview-bar-download-button').should('be.visible');
 	});
 
+	it('previews and creates the displayed photo while its wraparound neighbor is pending and after it arrives', { defaultCommandTimeout: 15000 }, () => {
+		setupPage();
+		const assets = Array.from({ length: 201 }, (_, index) => ({ ...asset, id: assetId + index, title: `Photo ${String(index + 1).padStart(3, '0')}` }));
+		setupPhotoApi(assets);
+		let release!: () => void;
+		const pending = new Cypress.Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let requested = false;
+		cy.intercept({ method: 'GET', pathname: '/api/PlexPhoto/assets', query: { page: '3' } }, (request) => {
+			requested = true;
+			return pending.then(() => request.reply({ statusCode: 200, ...headers,
+				body: generateResultDTO({ items: [assets[200]!], page: 3, pageSize: 100, totalCount: 201, totalBytes: 201 * asset.size }),
+			}));
+		}).as('lastPage');
+		cy.intercept('POST', '**/api/Download/preview', (request) => {
+			const id = request.body.downloadMedias[0].mediaIds[0];
+			const item = assets.find((candidate) => candidate.id === id)!;
+			request.reply({ statusCode: 200, ...headers, body: generateResultDTO({
+				previews: [{ key: `asset-${id}`, title: item.title, type: PlexMediaType.PhotoImage, size: item.size, qualities: [], children: [] }],
+				totalSize: item.size, expanded: {},
+			}) });
+		}).as('viewerPreview');
+		cy.intercept('POST', '**/api/Download/create', {
+			statusCode: 200, body: generateResultDTO({ movies: 0, tvShows: 0, seasons: 0, episodes: 0, musicArtists: 0, musicAlbums: 0, musicTracks: 0, photoFolders: 1, photoImages: 1, otherVideos: 0, total: 2 }), ...headers,
+		}).as('viewerCreate');
+		cy.visit(route(`/photos/${libraryId}?view=assets`));
+		cy.wait('@photoAssets');
+		cy.getCy('photo-asset-41-502').focus().type('{enter}');
+		cy.getCy('photo-viewer-image').should('have.attr', 'alt', 'Photo 002');
+		cy.getCy('photo-viewer-previous').click();
+		cy.getCy('photo-viewer-image').should('have.attr', 'alt', 'Photo 001');
+		cy.wrap(null).should(() => expect(requested).to.equal(true));
+		const download = (id: number) => {
+			const expected = { plexServerId: serverId, plexLibraryId: libraryId, mediaIds: [id], type: PlexMediaType.PhotoImage, selectionKind: PhotoItemKind.Asset, qualities: [] };
+			cy.getCy('photo-viewer-download').click();
+			cy.wait('@viewerPreview').its('request.body.downloadMedias').should('have.length', 1).its('0').should('deep.include', expected);
+			cy.getCy('download-confirmation-submit').find('button').first().click();
+			cy.wait('@viewerCreate').its('request.body.downloadMedias').should('have.length', 1).its('0').should('deep.include', expected);
+			cy.getCy('download-confirmation-dialog').should('not.exist');
+		};
+		download(501);
+		cy.then(() => release());
+		cy.wait('@lastPage');
+		cy.getCy('photo-viewer-image').should('have.attr', 'alt', 'Photo 001');
+		download(501);
+		cy.getCy('photo-viewer-next').click();
+		cy.getCy('photo-viewer-image').should('have.attr', 'alt', 'Photo 002');
+		download(502);
+	});
+
 	it('wraps an image-first carousel across uncached ranges and returns focus to the last viewed image', () => {
 		setupPage();
 		const assets = Array.from({ length: 101 }, (_, index) => ({ ...asset, id: assetId + index, title: `Photo ${String(index + 1).padStart(3, '0')}` }));

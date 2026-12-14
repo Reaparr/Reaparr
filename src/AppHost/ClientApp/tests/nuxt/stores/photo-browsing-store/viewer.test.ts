@@ -206,6 +206,96 @@ describe('PhotoBrowsingStore - bounded viewer sequence', () => {
 		expect(vi.mocked(media.releasePhotoImageUrl).mock.calls.map(([url]) => url).sort()).toEqual(previousUrls.sort());
 	});
 
+	test.each(['success', 'reverse', 'failure', 'unresolved', 'resolve', 'close', 'disabled'])('keeps the active photo and inspection aligned at a delayed boundary: %s', async (scenario) => {
+		const first = Array.from({ length: 100 }, (_, index) => asset(index + 1));
+		const second = new Subject<ResultDTO<PhotoAssetPageDTO>>();
+		setupAssets(first, 201);
+		vi.mocked(plexPhotoApi.getPhotoAssetsEndpoint).mockImplementation((query) => query?.page === 1
+			? of(generateResultDTO({ items: first, page: 1, pageSize: 100, totalCount: 201, totalBytes: 201 }))
+			: second.asObservable());
+		const store = usePhotoBrowsingStore();
+		await subscribeSpyTo(store.activate(route(), owner)).onComplete();
+		await subscribeSpyTo(store.openAsset(first[98]!, 98)).onComplete();
+		expect(store.current?.id).toBe(99);
+		const next = subscribeSpyTo(store.showAsset(99));
+		expect(second.observed).toBe(true);
+		expect(store.current?.id).toBe(100);
+		expect(store.inspectionIdentity).toEqual({ libraryId: 7, assetId: 100 });
+		expect(store.slides.find((slide) => slide.index === store.index)?.asset.id).toBe(100);
+		if (scenario === 'reverse') await subscribeSpyTo(store.showAsset(98)).onComplete();
+		if (['unresolved', 'resolve', 'close', 'disabled'].includes(scenario)) {
+			if (scenario === 'disabled') await subscribeSpyTo(store.setup()).onComplete();
+			const pending = subscribeSpyTo(store.showAsset(100));
+			expect(store.dialog.open).toBe(true);
+			expect(store.index).toBe(100);
+			expect(store.current).toBeNull();
+			expect(store.inspectionIdentity).toBeNull();
+			if (scenario === 'close') store.closeAssetDialog();
+			if (scenario === 'disabled') {
+				useLibraryStore().updateLibrary({ id: 7, plexServerId: 1, type: PlexMediaType.PhotoAlbum, isEnabled: false } as PlexLibraryDTO);
+				await nextTick();
+			}
+			if (scenario === 'unresolved') second.error(new Error('Page unavailable'));
+			else {
+				second.next(generateResultDTO({ items: [asset(101), asset(102)], page: 2, pageSize: 100, totalCount: 201, totalBytes: 201 }));
+				second.complete();
+			}
+			await pending.onComplete();
+			if (scenario === 'resolve') {
+				expect(store.dialog.open).toBe(true);
+				expect(store.current?.id).toBe(101);
+				expect(store.inspectionIdentity).toEqual({ libraryId: 7, assetId: 101 });
+			} else {
+				expect(store.dialog.open).toBe(false);
+				expect(store.current).toBeNull();
+				expect(store.slides).toEqual([]);
+				if (scenario !== 'disabled') expect(store.focusIndex).toBe(99);
+			}
+			return;
+		}
+		if (scenario === 'failure') second.error(new Error('Neighbor unavailable'));
+		else {
+			second.next(generateResultDTO({ items: [asset(101)], page: 2, pageSize: 100, totalCount: 201, totalBytes: 201 }));
+			second.complete();
+		}
+		await next.onComplete();
+		const expected = scenario === 'reverse' ? 99 : 100;
+		expect(store.index).toBe(expected - 1);
+		expect(store.current?.id).toBe(expected);
+		expect(store.inspectionIdentity).toEqual({ libraryId: 7, assetId: expected });
+		expect(store.slides.find((slide) => slide.index === store.index)?.asset.id).toBe(expected);
+	});
+
+	test.each([false, true])('keeps the displayed slide focusable when wraparound fills the cache, early close: %s', async (earlyClose) => {
+		const items = Array.from({ length: 601 }, (_, index) => asset(index + 1));
+		const lastPage = new Subject<ResultDTO<PhotoAssetPageDTO>>();
+		setupAssets(items.slice(0, 100), items.length);
+		vi.mocked(plexPhotoApi.getPhotoAssetsEndpoint).mockImplementation((query) => {
+			const page = query?.page ?? 1;
+			if (page === 7) return lastPage.asObservable();
+			return of(generateResultDTO({ items: items.slice((page - 1) * 100, page * 100), page, pageSize: 100, totalCount: 601, totalBytes: 601 }));
+		});
+		const store = usePhotoBrowsingStore();
+		await subscribeSpyTo(store.activate(route(), owner)).onComplete();
+		await subscribeSpyTo(store.requestRange(0, 600)).onComplete();
+		await subscribeSpyTo(store.openAsset(items[1]!, 1)).onComplete();
+		const navigation = subscribeSpyTo(store.showAsset(0));
+		expect(store.dialog.open).toBe(true);
+		expect(store.current?.id).toBe(1);
+		expect(lastPage.observed).toBe(true);
+		if (earlyClose) store.closeAssetDialog();
+		lastPage.next(generateResultDTO({ items: [items[600]!], page: 7, pageSize: 100, totalCount: 601, totalBytes: 601 }));
+		lastPage.complete();
+		await navigation.onComplete();
+		if (!earlyClose) {
+			expect(store.slides.map((slide) => slide.asset.id)).toEqual([1, 601, 2]);
+			store.closeAssetDialog();
+		}
+		expect(store.focusIndex).toBe(0);
+		expect(store.scrollIndex).toBe(0);
+		expect(store.overviewItemAt(0)).toMatchObject({ asset: { id: 1 } });
+	});
+
 	test('keeps a page-boundary navigation alive while resizing the viewer', async () => {
 		// Arrange
 		const pageOne = Array.from({ length: 100 }, (_, index) => asset(index + 1));

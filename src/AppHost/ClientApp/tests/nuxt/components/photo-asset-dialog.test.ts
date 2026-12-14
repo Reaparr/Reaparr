@@ -289,6 +289,22 @@ describe('PhotoAssetDialog - image-first viewer', () => {
 		expect(store.dialog.asset).toBeNull();
 	});
 
+	test('targets the visible slide and leaves only Close when the next slide is unresolved', async () => {
+		const wrapper = await render();
+		store.index = 1;
+		await nextTick();
+		expect(wrapper.get('[data-cy="photo-asset-dialog"]').attributes('aria-label')).toBe('Asset 1');
+		await wrapper.get('[data-cy="photo-viewer-download"]').trigger('click');
+		expect(wrapper.emitted('download')).toEqual([[{ kind: PhotoItemKind.Asset, index: 1, asset: store.slides[1]!.asset }]]);
+		store.index = 3;
+		await nextTick();
+		expect(wrapper.find('[data-cy="photo-viewer-download"]').exists()).toBe(false);
+		expect(wrapper.find('[data-cy="photo-viewer-details-action"]').exists()).toBe(false);
+		expect(wrapper.find('[data-cy="photo-viewer-zoom"]').exists()).toBe(false);
+		await wrapper.get('[data-cy="photo-asset-dialog-close"]').trigger('click');
+		expect(store.closeAssetDialog).toHaveBeenCalledOnce();
+	});
+
 	test('Should render viewer actions in a bottom Dock and execute each action once', async () => {
 		// Arrange
 		const wrapper = await render();

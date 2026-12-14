@@ -294,6 +294,7 @@ export const usePhotoBrowsingStore = defineStore(StoreNames.PhotoBrowsingStore, 
 	let browseCancel$ = new Subject<void>();
 	let selectionCancel$ = new Subject<void>();
 	let viewerCancel$ = new Subject<void>();
+	let viewerRangeCancel$ = new Subject<void>();
 	let refreshInFlight = false;
 	let sortMetadataRequestKey = '';
 	let sortMetadataRequest$: Observable<boolean> | null = null;
@@ -314,6 +315,7 @@ export const usePhotoBrowsingStore = defineStore(StoreNames.PhotoBrowsingStore, 
 	const imagePreloadChanges$ = new Subject<void>();
 	const imagePreloadSessions$ = new Subject<void>();
 	let viewerDirection = 1;
+	let lastDisplayed: PhotoAssetBrowseDTO | null = null;
 
 	const feedMaps: Record<Surface, Map<number, PageItem>> = {
 		albums: shallowReactive(new Map<number, PhotoAlbumBrowseDTO>()),
@@ -468,7 +470,7 @@ export const usePhotoBrowsingStore = defineStore(StoreNames.PhotoBrowsingStore, 
 		},
 
 		closeAssetDialog(): void {
-			const lastOverviewIndex = state.current ? findOverviewIndex(state.current) : -1;
+			const lastOverviewIndex = lastDisplayed ? findOverviewIndex(lastDisplayed) : -1;
 			if (lastOverviewIndex >= 0) {
 				state.focusIndex = lastOverviewIndex;
 				actions.setScrollIndex(lastOverviewIndex);
@@ -724,6 +726,7 @@ export const usePhotoBrowsingStore = defineStore(StoreNames.PhotoBrowsingStore, 
 			rangeCancellers.clear();
 			scrollHistory.clear();
 			slideVersions.clear();
+			lastDisplayed = null;
 			Object.assign(state, cloneDeep(defaultState));
 			lifecycle$ = new Subject<void>();
 		},
@@ -1085,6 +1088,12 @@ export const usePhotoBrowsingStore = defineStore(StoreNames.PhotoBrowsingStore, 
 		while (remaining > RANGE_CACHE_LIMIT && cacheOrder.length > 0) {
 			const oldest = cacheOrder.shift()!;
 			if (!feedMaps[oldest.surface].has(oldest.index)) continue;
+			// Keep the viewer's three rows focusable even when a wraparound prefetch fills the cache.
+			if (state.dialog.open && oldest.surface === activeAssetSurface()
+				&& (oldest.index === state.index || state.slides.some((slide) => slide.index === oldest.index))) {
+				cacheOrder.push(oldest);
+				continue;
+			}
 			feedMaps[oldest.surface].delete(oldest.index);
 			remaining -= 1;
 			const pageNumber = Math.floor(oldest.index / PAGE_SIZE) + 1;
@@ -1216,6 +1225,9 @@ export const usePhotoBrowsingStore = defineStore(StoreNames.PhotoBrowsingStore, 
 
 	function cancelViewerLoads(): void {
 		viewerGeneration += 1;
+		viewerRangeCancel$.next();
+		viewerRangeCancel$.complete();
+		viewerRangeCancel$ = new Subject<void>();
 		cancelViewerImageLoads();
 	}
 
@@ -1276,7 +1288,7 @@ export const usePhotoBrowsingStore = defineStore(StoreNames.PhotoBrowsingStore, 
 			state.breadcrumbs = [];
 			state.contextMissing = false;
 		}
-		if (state.current?.plexLibraryId === libraryId && state.dialog.open) closeViewerForInvalidAsset();
+		if (state.dialog.open && (lastDisplayed?.plexLibraryId === libraryId || state.libraryId === libraryId)) closeViewerForInvalidAsset();
 		purgeInspectionForLibrary(libraryId);
 	}
 
@@ -1961,6 +1973,7 @@ export const usePhotoBrowsingStore = defineStore(StoreNames.PhotoBrowsingStore, 
 		slideVersions.clear();
 		state.slides = [];
 		state.current = null;
+		lastDisplayed = null;
 		state.index = 0;
 		state.count = 0;
 		state.detailsOpen = false;
@@ -1968,7 +1981,7 @@ export const usePhotoBrowsingStore = defineStore(StoreNames.PhotoBrowsingStore, 
 		state.navigating = false;
 	}
 	function closeViewerForInvalidAsset(): void {
-		const lastOverviewIndex = state.current ? findOverviewIndex(state.current) : -1;
+		const lastOverviewIndex = lastDisplayed ? findOverviewIndex(lastDisplayed) : -1;
 		if (lastOverviewIndex >= 0) state.focusIndex = lastOverviewIndex;
 		clearViewer();
 		state.dialog.open = false;
@@ -1983,6 +1996,19 @@ export const usePhotoBrowsingStore = defineStore(StoreNames.PhotoBrowsingStore, 
 	function setViewerPosition(index: number, count: number): void {
 		viewerDirection = index === normalizeAssetIndex(state.index - 1, count) ? -1 : 1;
 		state.index = index;
+	}
+
+	function selectViewerAsset(asset: PhotoAssetBrowseDTO | null): void {
+		if (asset) lastDisplayed = asset;
+		if (state.current?.id !== asset?.id || state.current?.plexLibraryId !== asset?.plexLibraryId) {
+			inspectionGeneration += 1;
+			state.inspectionIdentity = asset ? { libraryId: asset.plexLibraryId, assetId: asset.id } : null;
+			state.dialog.asset = null;
+			state.inspectionAlbums = null;
+			state.dialog.error = false;
+			state.dialog.loading = false;
+		}
+		state.current = asset;
 	}
 
 	function showAssetInternal(indexValue: number, fallbackAsset?: PhotoAssetBrowseDTO): Observable<void> {
@@ -2000,7 +2026,7 @@ export const usePhotoBrowsingStore = defineStore(StoreNames.PhotoBrowsingStore, 
 		const context = currentContext(false);
 		if (!context) {
 			if (!fallbackAsset) return of(undefined);
-			state.current = fallbackAsset;
+			selectViewerAsset(fallbackAsset);
 			state.index = 0;
 			state.count = 1;
 			state.navigating = true;
@@ -2022,6 +2048,8 @@ export const usePhotoBrowsingStore = defineStore(StoreNames.PhotoBrowsingStore, 
 		state.detailsOpen = false;
 		setViewerPosition(targetIndex, count);
 		state.count = count || 1;
+		const visible = state.slides.find((slide) => slide.index === targetIndex);
+		selectViewerAsset(visible?.asset ?? null);
 		const targetOverview = assetOverviewIndex(targetIndex);
 		const needed = new Set<number>([targetOverview]);
 		for (const neighbor of desiredAssetIndexes(targetIndex, count || 1)) needed.add(assetOverviewIndex(neighbor));
@@ -2030,6 +2058,7 @@ export const usePhotoBrowsingStore = defineStore(StoreNames.PhotoBrowsingStore, 
 			.map((overviewIndex) => actions.requestRange(overviewIndex, overviewIndex + 1));
 		const fetch$ = requests.length > 0 ? forkJoin(requests).pipe(map(() => undefined)) : of(undefined);
 		return fetch$.pipe(
+			takeUntil(viewerRangeCancel$),
 			switchMap(() => {
 				if (generation !== viewerGeneration || !isCurrentContext(context)) return of(undefined);
 				const countNow = assetSequenceCount() || (fallbackAsset ? 1 : 0);
@@ -2041,22 +2070,15 @@ export const usePhotoBrowsingStore = defineStore(StoreNames.PhotoBrowsingStore, 
 					const candidate = feedMaps[activeAssetSurface()].get(sequenceIndex) as PhotoAssetBrowseDTO | undefined;
 					if (candidate) assets.push({ asset: candidate, index: sequenceIndex });
 				}
-				if (assets.length === 0 && fallbackAsset) assets.push({ asset: fallbackAsset, index: normalized });
-				const active = assets.find((entry) => entry.index === normalized) ?? assets[0];
+				if (fallbackAsset && !assets.some((entry) => entry.index === normalized)) {
+					assets.unshift({ asset: fallbackAsset, index: normalized });
+				}
+				const active = assets.find((entry) => entry.index === normalized);
 				if (!active) {
-					state.current = null;
-					state.slides = [];
+					closeViewerForInvalidAsset();
 					return of(undefined);
 				}
-				if (state.current?.id !== active.asset.id || state.current?.plexLibraryId !== active.asset.plexLibraryId) {
-					inspectionGeneration += 1;
-					state.inspectionIdentity = { libraryId: active.asset.plexLibraryId, assetId: active.asset.id };
-					state.dialog.asset = null;
-					state.inspectionAlbums = null;
-					state.dialog.error = false;
-					state.dialog.loading = false;
-				}
-				state.current = active.asset;
+				selectViewerAsset(active.asset);
 				const nextKeys = new Set(assets.map(({ asset }) => slideKey(asset)));
 				for (const old of state.slides) {
 					if (!nextKeys.has(slideKey(old.asset))) {
