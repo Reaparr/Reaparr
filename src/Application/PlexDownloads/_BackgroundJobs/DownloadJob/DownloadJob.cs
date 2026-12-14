@@ -182,7 +182,10 @@ public class DownloadJob : IJob
             {
                 var failedStatus =
                     startResult.HasPlex401UnauthorizedError()
-                    || (clientType == PlexDownloadClientType.Direct && DirectPlexDownloadClient.HasAuthenticationFailure(startResult))
+                    || (
+                        clientType == PlexDownloadClientType.Direct
+                        && DirectPlexDownloadClient.HasAuthenticationFailure(startResult)
+                    )
                         ? DownloadStatus.AuthError
                     : startResult.Has404NotFoundError() ? DownloadStatus.SourceUnavailable
                     : startResult.IsServerUnreachable() ? DownloadStatus.ServerUnreachable

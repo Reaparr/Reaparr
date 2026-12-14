@@ -53,9 +53,13 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
         var snapshot = await dispatcher.GetSnapshotAsync(CancellationToken);
         var root = snapshot.Downloads.Single().Downloads.Single();
         var child = root.Children.Single();
-        (root.Id, root.Status, child.Id, child.Status, child.DataReceived).ShouldBe((file.ParentId, current, file.Id, current, 5000L));
+        (root.Id, root.Status, child.Id, child.Status, child.DataReceived).ShouldBe(
+            (file.ParentId, current, file.Id, current, 5000L)
+        );
         dispatcher.GetLifecycleRevision(file.Id).ShouldBe(0L);
-        (await db.DownloadTaskMovieFileLogs.Where(x => x.Status == pause).ToListAsync(CancellationToken)).ShouldBeEmpty();
+        (
+            await db.DownloadTaskMovieFileLogs.Where(x => x.Status == pause).ToListAsync(CancellationToken)
+        ).ShouldBeEmpty();
     }
 
     [Test]

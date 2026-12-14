@@ -704,8 +704,9 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
     }
 
     private static bool HasUnauthorizedTransfer(Result result) =>
-        result.Errors.OfType<ExceptionalError>().Any(error =>
-            error.Exception is HttpRequestException { StatusCode: HttpStatusCode.Unauthorized });
+        result
+            .Errors.OfType<ExceptionalError>()
+            .Any(error => error.Exception is HttpRequestException { StatusCode: HttpStatusCode.Unauthorized });
 
     internal static bool HasAuthenticationFailure(Result result) =>
         result.Has401UnauthorizedError() || HasUnauthorizedTransfer(result);

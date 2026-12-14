@@ -93,7 +93,9 @@ public class RefreshPlexAccountAccessCommandHandler
             var applied = await _dbContext.ExecuteTransactionAsync<(bool Applied, RevokedAccess? Revoked)>(
                 async (ctx, ct) =>
                 {
-                    var current = await ctx.PlexAccounts.AsTracking().SingleOrDefaultAsync(x => x.Id == plexAccount.Id, ct);
+                    var current = await ctx
+                        .PlexAccounts.AsTracking()
+                        .SingleOrDefaultAsync(x => x.Id == plexAccount.Id, ct);
                     if (current is null || current.GetAuthToken != plexAccount.GetAuthToken)
                         return (false, null);
 
@@ -124,8 +126,15 @@ public class RefreshPlexAccountAccessCommandHandler
                         Mode.WaitForAll,
                         cancellationToken
                     );
-                _log.Here().Warning("Revoked access for Plex account {PlexAccountName} after token rejection", revoked.Server.PlexAccountName);
-                var revocationCancelResult = await CancelSyncJobsWithoutEnabledAccess(revoked.LibraryIds, cancellationToken);
+                _log.Here()
+                    .Warning(
+                        "Revoked access for Plex account {PlexAccountName} after token rejection",
+                        revoked.Server.PlexAccountName
+                    );
+                var revocationCancelResult = await CancelSyncJobsWithoutEnabledAccess(
+                    revoked.LibraryIds,
+                    cancellationToken
+                );
                 if (revocationCancelResult.IsCancelledOrFailed)
                 {
                     _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, revocationCancelResult);
@@ -258,7 +267,11 @@ public class RefreshPlexAccountAccessCommandHandler
         bool WasValidated
     );
 
-    private async Task<RevokedAccess> RevokeAllAccess(PlexAccount plexAccount, bool wasValidated, CancellationToken cancellationToken)
+    private async Task<RevokedAccess> RevokeAllAccess(
+        PlexAccount plexAccount,
+        bool wasValidated,
+        CancellationToken cancellationToken
+    )
     {
         var plexServers = await _dbContext
             .PlexAccountServers.Include(x => x.PlexServer)
@@ -289,8 +302,15 @@ public class RefreshPlexAccountAccessCommandHandler
                 ),
             cancellationToken
         );
-        await _dbContext.PlexAccountServers.Where(x => x.PlexAccountId == plexAccount.Id).ExecuteDeleteAsync(cancellationToken);
-        return new RevokedAccess(serverAccessRapport, libraryAccess.Response, libraryAccess.AffectedLibraryIds, wasValidated);
+        await _dbContext
+            .PlexAccountServers.Where(x => x.PlexAccountId == plexAccount.Id)
+            .ExecuteDeleteAsync(cancellationToken);
+        return new RevokedAccess(
+            serverAccessRapport,
+            libraryAccess.Response,
+            libraryAccess.AffectedLibraryIds,
+            wasValidated
+        );
     }
 
     private async Task<Result> CancelSyncJobsWithoutEnabledAccess(
