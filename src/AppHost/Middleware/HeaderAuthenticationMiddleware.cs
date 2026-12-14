@@ -136,7 +136,7 @@ public class HeaderAuthenticationMiddleware
 
         if (_headerAuthentication.EnableLogging)
             _log.Here()
-                .Debug(
+                .Verbose(
                     "User authenticated via header. User: {UserName}, IP: {RemoteIp}, Header: {HeaderName}",
                     user.UserName,
                     context.Connection.RemoteIpAddress,
