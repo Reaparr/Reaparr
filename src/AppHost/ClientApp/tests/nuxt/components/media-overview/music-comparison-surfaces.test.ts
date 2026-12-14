@@ -160,6 +160,44 @@ describe('Music comparison overview surfaces', () => {
 		expect(wrapper.find('.mdi-music-note-off-outline').exists()).toBe(type === PlexMediaType.MusicArtist || type === PlexMediaType.MusicTrack);
 	});
 
+	test.each([
+		['nl', 'nld', true],
+		['dut', 'nld', true],
+		['nld', 'nld', true],
+		['nn', 'nno', true],
+		['pt-br', 'por', false],
+		['es-419', 'es-419', true],
+		['und', 'nld', false],
+		['bad_tag', 'nld', false],
+	] as const)('Should compare language aliases for %s and %s without rewriting the selection', async (selected, option, expectedSelected) => {
+		// Arrange
+		const mediaOverviewStore = useMediaOverviewStore();
+		useSettingsStore().displaySettings.allOverviewViewMode = PlexMediaType.Movie;
+		mediaOverviewStore.libraryId = 0;
+		mediaOverviewStore.metadataList.supportedSorts = generateSupportedSorts(PlexMediaType.Movie);
+		mediaOverviewStore.availableAudioLanguages = [option];
+		mediaOverviewStore.availableSubtitleLanguages = [option];
+		mediaOverviewStore.metadata.audioLanguage = selected;
+		mediaOverviewStore.metadata.subtitleLanguage = selected;
+		const wrapper = await mountSuspended(MediaFilterMenu, {
+			global: { plugins: plugins(), stubs: {
+				QMenu: menuShell,
+				QVirtualScroll: { props: ['items'], template: '<div><slot v-for="item in items" :key="item.id" :item="item" /></div>' },
+			} },
+		});
+		mounted.push(wrapper);
+
+		for (const category of [MediaMetaDataTypes.AudioLanguage, MediaMetaDataTypes.SubtitleLanguage]) {
+			await wrapper.get(`[data-cy="media-filter-menu-category-${category}"]`).trigger('click');
+			const languageOption = wrapper.get(`[data-cy="media-filter-language-${category}-${option}"]`);
+			expect(languageOption.attributes('aria-pressed')).toBe(String(expectedSelected));
+			expect(languageOption.find('.mdi-check').exists()).toBe(expectedSelected);
+			await wrapper.get('[data-cy="media-filter-back"]').trigger('click');
+		}
+		expect(mediaOverviewStore.metadata.audioLanguage).toBe(selected);
+		expect(mediaOverviewStore.metadata.subtitleLanguage).toBe(selected);
+	});
+
 	test.each([false, true])('Should offer Music states without upgrades for owned=%s', async (owned) => {
 		// Arrange
 		const seed = new Seed(624);
