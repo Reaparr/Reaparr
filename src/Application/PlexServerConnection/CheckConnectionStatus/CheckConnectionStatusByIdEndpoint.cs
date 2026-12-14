@@ -41,6 +41,7 @@ public class CheckConnectionStatusByIdEndpoint : Endpoint<CheckConnectionStatusB
             x.Produces(StatusCodes.Status200OK, typeof(ResultDTO<PlexServerStatusDTO>))
                 .Produces(StatusCodes.Status400BadRequest, typeof(BaseResultDTO))
                 .Produces(StatusCodes.Status404NotFound, typeof(BaseResultDTO))
+                .Produces(StatusCodes.Status409Conflict, typeof(BaseResultDTO))
                 .Produces(StatusCodes.Status500InternalServerError, typeof(BaseResultDTO))
         );
     }
@@ -68,45 +69,45 @@ public class CheckConnectionStatusByIdEndpoint : Endpoint<CheckConnectionStatusB
             return acquired.ToResult<PlexServerStatus>().LogIfFailed();
         try
         {
-            var saved = await _dbContext.ExecuteTransactionAsync<(PlexServerStatus? Status, bool? Transition)>(
+            var saved = await _dbContext.ExecuteTransactionAsync<(
+                PlexServerStatus? Status,
+                bool? Transition,
+                bool Replaced
+            )>(
                 async (db, token) =>
                 {
-                    var connectionExists = await db.PlexServerConnections.AnyAsync(
-                        x => x.Id == status.PlexServerConnectionId && x.PlexServerId == status.PlexServerId,
-                        token
-                    );
-                    if (!connectionExists)
-                        return (null, null);
-
-                    var wasOnline = await db.IsServerOnline(status.PlexServerId);
-                    var updated = await db
-                        .PlexServerStatuses.Where(x => x.PlexServerConnectionId == status.PlexServerConnectionId)
-                        .ExecuteUpdateAsync(
-                            setters =>
-                                setters
-                                    .SetProperty(x => x.IsSuccessful, status.IsSuccessful)
-                                    .SetProperty(x => x.StatusCode, status.StatusCode)
-                                    .SetProperty(x => x.StatusMessage, status.StatusMessage)
-                                    .SetProperty(x => x.LastChecked, status.LastChecked)
-                                    .SetProperty(x => x.PlexServerId, status.PlexServerId),
+                    var connection = await db
+                        .PlexServerConnections.AsTracking()
+                        .Include(x => x.LatestConnectionStatus)
+                        .SingleOrDefaultAsync(
+                            x => x.Id == status.PlexServerConnectionId && x.PlexServerId == status.PlexServerId,
                             token
                         );
-                    if (updated == 0)
-                    {
-                        db.PlexServerStatuses.Add(status);
-                        await db.SaveChangesAsync(token);
-                    }
+                    if (connection is null)
+                        return (null, null, false);
+                    if (connection.Url != status.PlexServerConnection?.Url)
+                        return (null, null, true);
 
+                    var wasOnline = await db.IsServerOnline(status.PlexServerId);
+                    var persisted = connection.ApplyProbe(status);
+                    await db.SaveChangesAsync(token);
                     var online = await db.IsServerOnline(status.PlexServerId);
                     return (
-                        status,
-                        wasOnline != online && !await db.IsServerDisabled(status.PlexServerId) ? online : null
+                        persisted,
+                        wasOnline != online && !await db.IsServerDisabled(status.PlexServerId) ? online : null,
+                        false
                     );
                 },
                 ct
             );
             if (saved.IsCancelledOrFailed)
                 return saved.ToResult<PlexServerStatus>().LogIfFailed();
+
+            if (saved.Value.Replaced)
+                return Result
+                    .Fail<PlexServerStatus>("The connection address changed during the check. Test it again.")
+                    .AddStatusCode(System.Net.HttpStatusCode.Conflict, "Connection changed")
+                    .LogWarning();
 
             if (saved.Value.Transition is { } transition)
                 await _eventPublisher.PublishAsync(
@@ -115,8 +116,8 @@ public class CheckConnectionStatusByIdEndpoint : Endpoint<CheckConnectionStatusB
                     CancellationToken.None
                 );
 
-            return saved.Value.Status is { } persisted
-                ? Result.Ok(persisted)
+            return saved.Value.Status is { } current
+                ? Result.Ok(current)
                 : ResultExtensions
                     .EntityNotFound(nameof(PlexServerConnection), status.PlexServerConnectionId)
                     .ToResult<PlexServerStatus>()

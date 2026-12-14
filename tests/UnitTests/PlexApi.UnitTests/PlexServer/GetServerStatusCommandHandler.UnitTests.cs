@@ -76,6 +76,7 @@ public class GetServerStatusCommandHandlerUnitTests : BaseUnitTest<GetServerStat
         result.Value.StatusMessage.ShouldBe("The Plex server is online!");
         result.Value.PlexServerId.ShouldBe(connection.PlexServerId);
         result.Value.PlexServerConnectionId.ShouldBe(connection.Id);
+        result.Value.PlexServerConnection.ShouldNotBeNull().Url.ShouldBe(connection.Url);
     }
 
     [Test]
@@ -111,6 +112,7 @@ public class GetServerStatusCommandHandlerUnitTests : BaseUnitTest<GetServerStat
         result.IsSuccess.ShouldBeTrue();
         result.Value.IsSuccessful.ShouldBeFalse();
         result.Value.StatusCode.ShouldBe(502);
+        result.Value.PlexServerConnection.ShouldNotBeNull().Url.ShouldBe(connection.Url);
         result.Value.StatusMessage.ShouldBe("The Plex server could not be reached, most likely it's offline.");
     }
 

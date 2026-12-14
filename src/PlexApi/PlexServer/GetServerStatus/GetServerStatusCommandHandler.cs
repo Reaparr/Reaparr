@@ -48,6 +48,7 @@ public class GetServerStatusCommandHandler : ICommandHandler<GetServerStatusComm
                 IsSuccessful = responseResult.IsSuccess,
                 PlexServerId = connection.PlexServerId,
                 PlexServerConnectionId = connection.Id,
+                PlexServerConnection = connection,
             }
         );
     }

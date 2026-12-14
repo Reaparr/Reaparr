@@ -126,35 +126,15 @@ public class CheckAllConnectionsStatusByPlexServerHandler
                             continue;
                         }
 
-                        hasSuccessfulCurrentProbe = true;
-                        var status = probe.Value;
-                        if (connection.LatestConnectionStatus is { } existing)
+                        if (connection.Url != probe.Value.PlexServerConnection?.Url)
                         {
-                            if (existing.LastChecked <= status.LastChecked)
-                            {
-                                existing.IsSuccessful = status.IsSuccessful;
-                                existing.StatusCode = status.StatusCode;
-                                existing.StatusMessage = status.StatusMessage;
-                                existing.LastChecked = status.LastChecked;
-                            }
-                            status = existing;
-                        }
-                        else
-                        {
-                            // Keep the probe detached so a transaction retry never reuses a generated ID.
-                            status = new PlexServerStatus
-                            {
-                                PlexServerId = status.PlexServerId,
-                                PlexServerConnectionId = status.PlexServerConnectionId,
-                                IsSuccessful = status.IsSuccessful,
-                                StatusCode = status.StatusCode,
-                                StatusMessage = status.StatusMessage,
-                                LastChecked = status.LastChecked,
-                            };
-                            dbContext.PlexServerStatuses.Add(status);
+                            if (connection.LatestConnectionStatus is { } replacement)
+                                reconciledStatuses.Add(replacement);
+                            continue;
                         }
 
-                        reconciledStatuses.Add(status);
+                        hasSuccessfulCurrentProbe = true;
+                        reconciledStatuses.Add(connection.ApplyProbe(probe.Value));
                     }
 
                     foreach (var (connectionId, connection) in currentConnections)
@@ -200,7 +180,7 @@ public class CheckAllConnectionsStatusByPlexServerHandler
 
         await _notificationHubService.SendRefreshNotificationAsync([RefreshDataType.PlexServerConnection]);
 
-        if (!hasCurrentProbeResult)
+        if (!hasCurrentProbeResult && statuses.Count == 0)
             return Result.Ok(statuses);
 
         if (!changed)

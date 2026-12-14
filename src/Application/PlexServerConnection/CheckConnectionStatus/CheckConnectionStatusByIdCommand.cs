@@ -95,3 +95,33 @@ public class CheckConnectionStatusByIdCommandHandler
         return serverStatusResult.LogIfFailed();
     }
 }
+
+internal static class PlexServerConnectionProbeExtensions
+{
+    internal static PlexServerStatus ApplyProbe(this PlexServerConnection connection, PlexServerStatus probe)
+    {
+        var existing = connection.LatestConnectionStatus;
+        if (existing is null)
+        {
+            // Keep the detached probe and its original connection out of the tracked graph on retries.
+            connection.LatestConnectionStatus = new PlexServerStatus
+            {
+                PlexServerId = connection.PlexServerId,
+                PlexServerConnectionId = connection.Id,
+                IsSuccessful = probe.IsSuccessful,
+                StatusCode = probe.StatusCode,
+                StatusMessage = probe.StatusMessage,
+                LastChecked = probe.LastChecked,
+            };
+            return connection.LatestConnectionStatus;
+        }
+        if (existing.LastChecked <= probe.LastChecked)
+        {
+            existing.IsSuccessful = probe.IsSuccessful;
+            existing.StatusCode = probe.StatusCode;
+            existing.StatusMessage = probe.StatusMessage;
+            existing.LastChecked = probe.LastChecked;
+        }
+        return existing;
+    }
+}
