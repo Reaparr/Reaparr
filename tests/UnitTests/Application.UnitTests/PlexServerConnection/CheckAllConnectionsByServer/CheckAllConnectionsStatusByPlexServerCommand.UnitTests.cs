@@ -738,6 +738,69 @@ public class CheckAllConnectionsStatusByPlexServerCommandUnitTests
     }
 
     [Test]
+    public async Task ShouldPublishRecoveryOnce_WhenAnotherBatchCommitsDuringProbe()
+    {
+        await SetupDatabase(523200, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexServerConnectionPerServerCount = 1;
+        });
+        var db = IDbContext;
+        var target = await db.PlexServerConnections.SingleAsync(CancellationToken);
+        await db.PlexServerStatuses.ExecuteDeleteAsync(CancellationToken);
+        var first = new TaskCompletionSource<Result<PlexServerStatus>>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var status = FakeData.GetPlexServerStatus(new Seed(523200), true, target.PlexServerId, target.Id).Generate();
+        var probe = new CheckConnectionStatusByIdCommand(target.Id);
+        Mock.Mock<ICommandExecutor>()
+            .SetupSequence(x => x.Send(probe, CancellationToken))
+            .Returns(() =>
+            {
+                entered.SetResult();
+                return first.Task;
+            })
+            .ReturnsAsync(Result.Ok(status))
+            .ReturnsAsync(Result.Ok(status));
+        Mock.Mock<INotificationHubService>()
+            .Setup(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Exactly(3));
+        var publisher = Mock.Mock<IEventPublisher>();
+        publisher
+            .Setup(x =>
+                x.PublishAsync(
+                    new ServerOnlineStatusChangedNotification(target.PlexServerId, true),
+                    Mode.WaitForAll,
+                    CancellationToken.None
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        var command = new CheckAllConnectionsStatusByPlexServerCommand(target.PlexServerId);
+        var other = Mock.Create<CheckAllConnectionsStatusByPlexServerHandler>();
+
+        var delayed = Sut.ExecuteAsync(command, CancellationToken);
+        await entered.Task.WaitAsync(CancellationToken);
+        var winner = await other.ExecuteAsync(command, CancellationToken);
+        first.SetResult(Result.Ok(status));
+        var resumed = await delayed;
+        var repeated = await other.ExecuteAsync(command, CancellationToken);
+
+        foreach (var result in new[] { winner, resumed, repeated })
+        {
+            result.IsSuccess.ShouldBeTrue();
+            result.Errors.Count.ShouldBe(0);
+            result.Value.Single().PlexServerConnectionId.ShouldBe(target.Id);
+        }
+        (await db.PlexServerStatuses.SingleAsync(CancellationToken)).IsSuccessful.ShouldBeTrue();
+        publisher.Verify();
+        publisher.VerifyNoOtherCalls();
+        Mock.Mock<INotificationHubService>().Verify();
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task ShouldRetainNewerStatusWrittenDuringBulkProbes(bool insert)

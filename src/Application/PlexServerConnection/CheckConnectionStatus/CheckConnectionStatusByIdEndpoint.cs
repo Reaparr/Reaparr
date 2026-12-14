@@ -16,18 +16,21 @@ public class CheckConnectionStatusByIdEndpoint : Endpoint<CheckConnectionStatusB
     private readonly ICommandExecutor _commandExecutor;
     private readonly ITelemetry _telemetry;
     private readonly IReaparrDbContext _dbContext;
+    private readonly IEventPublisher _eventPublisher;
 
     public CheckConnectionStatusByIdEndpoint(
         ILogger log,
         ICommandExecutor commandExecutor,
         ITelemetry telemetry,
-        IReaparrDbContext dbContext
+        IReaparrDbContext dbContext,
+        IEventPublisher eventPublisher
     )
     {
         _log = log.ForContext<CheckConnectionStatusByIdEndpoint>();
         _commandExecutor = commandExecutor;
         _telemetry = telemetry;
         _dbContext = dbContext;
+        _eventPublisher = eventPublisher;
     }
 
     public override void Configure()
@@ -59,46 +62,69 @@ public class CheckConnectionStatusByIdEndpoint : Endpoint<CheckConnectionStatusB
 
     private async Task<Result<PlexServerStatus>> SaveStatusAsync(PlexServerStatus status, CancellationToken ct)
     {
-        var saved = await _dbContext.ExecuteTransactionAsync<PlexServerStatus?>(
-            async (db, token) =>
-            {
-                var connectionExists = await db.PlexServerConnections.AnyAsync(
-                    x => x.Id == status.PlexServerConnectionId && x.PlexServerId == status.PlexServerId,
-                    token
-                );
-                if (!connectionExists)
-                    return null;
-
-                var updated = await db
-                    .PlexServerStatuses.Where(x => x.PlexServerConnectionId == status.PlexServerConnectionId)
-                    .ExecuteUpdateAsync(
-                        setters =>
-                            setters
-                                .SetProperty(x => x.IsSuccessful, status.IsSuccessful)
-                                .SetProperty(x => x.StatusCode, status.StatusCode)
-                                .SetProperty(x => x.StatusMessage, status.StatusMessage)
-                                .SetProperty(x => x.LastChecked, status.LastChecked)
-                                .SetProperty(x => x.PlexServerId, status.PlexServerId),
+        var gate = ServerOnlineStatusChangedNotification.GetObservationGate(status.PlexServerId);
+        var acquired = await Result.Try(() => gate.WaitAsync(ct));
+        if (acquired.IsCancelledOrFailed)
+            return acquired.ToResult<PlexServerStatus>().LogIfFailed();
+        try
+        {
+            var saved = await _dbContext.ExecuteTransactionAsync<(PlexServerStatus? Status, bool? Transition)>(
+                async (db, token) =>
+                {
+                    var connectionExists = await db.PlexServerConnections.AnyAsync(
+                        x => x.Id == status.PlexServerConnectionId && x.PlexServerId == status.PlexServerId,
                         token
                     );
-                if (updated == 0)
-                {
-                    db.PlexServerStatuses.Add(status);
-                    await db.SaveChangesAsync(token);
-                }
+                    if (!connectionExists)
+                        return (null, null);
 
-                return status;
-            },
-            ct
-        );
-        if (saved.IsCancelledOrFailed)
-            return saved.ToResult<PlexServerStatus>().LogIfFailed();
+                    var wasOnline = await db.IsServerOnline(status.PlexServerId);
+                    var updated = await db
+                        .PlexServerStatuses.Where(x => x.PlexServerConnectionId == status.PlexServerConnectionId)
+                        .ExecuteUpdateAsync(
+                            setters =>
+                                setters
+                                    .SetProperty(x => x.IsSuccessful, status.IsSuccessful)
+                                    .SetProperty(x => x.StatusCode, status.StatusCode)
+                                    .SetProperty(x => x.StatusMessage, status.StatusMessage)
+                                    .SetProperty(x => x.LastChecked, status.LastChecked)
+                                    .SetProperty(x => x.PlexServerId, status.PlexServerId),
+                            token
+                        );
+                    if (updated == 0)
+                    {
+                        db.PlexServerStatuses.Add(status);
+                        await db.SaveChangesAsync(token);
+                    }
 
-        return saved.Value is { } persisted
-            ? Result.Ok(persisted)
-            : ResultExtensions
-                .EntityNotFound(nameof(PlexServerConnection), status.PlexServerConnectionId)
-                .ToResult<PlexServerStatus>()
-                .LogWarning();
+                    var online = await db.IsServerOnline(status.PlexServerId);
+                    return (
+                        status,
+                        wasOnline != online && !await db.IsServerDisabled(status.PlexServerId) ? online : null
+                    );
+                },
+                ct
+            );
+            if (saved.IsCancelledOrFailed)
+                return saved.ToResult<PlexServerStatus>().LogIfFailed();
+
+            if (saved.Value.Transition is { } transition)
+                await _eventPublisher.PublishAsync(
+                    new ServerOnlineStatusChangedNotification(status.PlexServerId, transition),
+                    Mode.WaitForAll,
+                    CancellationToken.None
+                );
+
+            return saved.Value.Status is { } persisted
+                ? Result.Ok(persisted)
+                : ResultExtensions
+                    .EntityNotFound(nameof(PlexServerConnection), status.PlexServerConnectionId)
+                    .ToResult<PlexServerStatus>()
+                    .LogWarning();
+        }
+        finally
+        {
+            gate.Release();
+        }
     }
 }

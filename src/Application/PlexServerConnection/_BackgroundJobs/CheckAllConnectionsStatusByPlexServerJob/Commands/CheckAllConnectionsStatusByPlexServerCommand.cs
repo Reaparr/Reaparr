@@ -74,8 +74,6 @@ public class CheckAllConnectionsStatusByPlexServerHandler
                 .LogIfFailed();
         }
 
-        var previousResult = await _dbContext.IsServerOnline(plexServerId);
-
         // Retain the snapshotted connection id with each result so a result for a removed
         // connection can be reconciled without affecting results for surviving connections.
         var connectionTasks = connections.Select(async plexServerConnection =>
@@ -93,105 +91,119 @@ public class CheckAllConnectionsStatusByPlexServerHandler
             return Result.Merge(connectionResults.Select(x => x.Result).ToArray()).ToResult();
 
         var snapshottedConnectionIds = connections.Select(x => x.Id).ToHashSet();
-        var reconciliationResult = await _dbContext.ExecuteTransactionAsync(
-            async (dbContext, transactionToken) =>
-            {
-                var currentConnections = await dbContext
-                    .PlexServerConnections.AsTracking()
-                    .Include(x => x.LatestConnectionStatus)
-                    .Where(x => x.PlexServerId == plexServerId)
-                    .ToDictionaryAsync(x => x.Id, transactionToken);
-
-                var reconciledStatuses = new List<PlexServerStatus>(currentConnections.Count);
-                var currentProbeFailures = new List<Result<PlexServerStatus>>();
-                var hasSuccessfulCurrentProbe = false;
-                foreach (var (connectionId, probe) in connectionResults)
+        var gate = ServerOnlineStatusChangedNotification.GetObservationGate(plexServerId);
+        var acquired = await Result.Try(() => gate.WaitAsync(cancellationToken));
+        if (acquired.IsCancelledOrFailed)
+            return acquired.ToResult<List<PlexServerStatus>>().LogIfFailed();
+        List<PlexServerStatus> statuses;
+        List<Result<PlexServerStatus>> failures;
+        bool hasCurrentProbeResult;
+        bool currentOnlineStatus;
+        bool changed;
+        try
+        {
+            var reconciliationResult = await _dbContext.ExecuteTransactionAsync(
+                async (dbContext, transactionToken) =>
                 {
-                    if (!currentConnections.TryGetValue(connectionId, out var connection))
-                        continue;
+                    var currentConnections = await dbContext
+                        .PlexServerConnections.AsTracking()
+                        .Include(x => x.LatestConnectionStatus)
+                        .Where(x => x.PlexServerId == plexServerId)
+                        .ToDictionaryAsync(x => x.Id, transactionToken);
 
-                    if (probe.IsFailed)
+                    var wasOnline = currentConnections.Values.Any(x => x.LatestConnectionStatus?.IsSuccessful == true);
+                    var reconciledStatuses = new List<PlexServerStatus>(currentConnections.Count);
+                    var currentProbeFailures = new List<Result<PlexServerStatus>>();
+                    var hasSuccessfulCurrentProbe = false;
+                    foreach (var (connectionId, probe) in connectionResults)
                     {
-                        currentProbeFailures.Add(probe);
-                        continue;
-                    }
+                        if (!currentConnections.TryGetValue(connectionId, out var connection))
+                            continue;
 
-                    hasSuccessfulCurrentProbe = true;
-                    var status = probe.Value;
-                    if (connection.LatestConnectionStatus is { } existing)
-                    {
-                        if (existing.LastChecked <= status.LastChecked)
+                        if (probe.IsFailed)
                         {
-                            existing.IsSuccessful = status.IsSuccessful;
-                            existing.StatusCode = status.StatusCode;
-                            existing.StatusMessage = status.StatusMessage;
-                            existing.LastChecked = status.LastChecked;
+                            currentProbeFailures.Add(probe);
+                            continue;
                         }
-                        status = existing;
-                    }
-                    else
-                    {
-                        // Keep the probe detached so a transaction retry never reuses a generated ID.
-                        status = new PlexServerStatus
+
+                        hasSuccessfulCurrentProbe = true;
+                        var status = probe.Value;
+                        if (connection.LatestConnectionStatus is { } existing)
                         {
-                            PlexServerId = status.PlexServerId,
-                            PlexServerConnectionId = status.PlexServerConnectionId,
-                            IsSuccessful = status.IsSuccessful,
-                            StatusCode = status.StatusCode,
-                            StatusMessage = status.StatusMessage,
-                            LastChecked = status.LastChecked,
-                        };
-                        dbContext.PlexServerStatuses.Add(status);
+                            if (existing.LastChecked <= status.LastChecked)
+                            {
+                                existing.IsSuccessful = status.IsSuccessful;
+                                existing.StatusCode = status.StatusCode;
+                                existing.StatusMessage = status.StatusMessage;
+                                existing.LastChecked = status.LastChecked;
+                            }
+                            status = existing;
+                        }
+                        else
+                        {
+                            // Keep the probe detached so a transaction retry never reuses a generated ID.
+                            status = new PlexServerStatus
+                            {
+                                PlexServerId = status.PlexServerId,
+                                PlexServerConnectionId = status.PlexServerConnectionId,
+                                IsSuccessful = status.IsSuccessful,
+                                StatusCode = status.StatusCode,
+                                StatusMessage = status.StatusMessage,
+                                LastChecked = status.LastChecked,
+                            };
+                            dbContext.PlexServerStatuses.Add(status);
+                        }
+
+                        reconciledStatuses.Add(status);
                     }
 
-                    reconciledStatuses.Add(status);
-                }
+                    foreach (var (connectionId, connection) in currentConnections)
+                    {
+                        if (
+                            !snapshottedConnectionIds.Contains(connectionId)
+                            && connection.LatestConnectionStatus is { } status
+                        )
+                            reconciledStatuses.Add(status);
+                    }
 
-                foreach (var (connectionId, connection) in currentConnections)
-                {
-                    if (
-                        !snapshottedConnectionIds.Contains(connectionId)
-                        && connection.LatestConnectionStatus is { } status
-                    )
-                        reconciledStatuses.Add(status);
-                }
+                    if (hasSuccessfulCurrentProbe)
+                        await dbContext.SaveChangesAsync(transactionToken);
 
-                if (hasSuccessfulCurrentProbe)
-                    await dbContext.SaveChangesAsync(transactionToken);
+                    var online = hasSuccessfulCurrentProbe ? await dbContext.IsServerOnline(plexServerId) : wasOnline;
+                    return (
+                        Statuses: reconciledStatuses,
+                        Failures: currentProbeFailures,
+                        HasCurrentProbeResult: hasSuccessfulCurrentProbe,
+                        Online: online,
+                        Changed: wasOnline != online && !await dbContext.IsServerDisabled(plexServerId)
+                    );
+                },
+                cancellationToken
+            );
+            if (reconciliationResult.IsCancelledOrFailed)
+                return reconciliationResult.ToResult<List<PlexServerStatus>>().LogIfFailed();
 
-                return (
-                    Statuses: reconciledStatuses,
-                    Failures: currentProbeFailures,
-                    HasCurrentProbeResult: hasSuccessfulCurrentProbe
+            (statuses, failures, hasCurrentProbeResult, currentOnlineStatus, changed) = reconciliationResult.Value;
+            if (changed)
+                await _eventPublisher.PublishAsync(
+                    new ServerOnlineStatusChangedNotification(plexServerId, currentOnlineStatus),
+                    Mode.WaitForAll,
+                    CancellationToken.None
                 );
-            },
-            cancellationToken
-        );
-        if (reconciliationResult.IsCancelledOrFailed)
-            return reconciliationResult.ToResult<List<PlexServerStatus>>().LogIfFailed();
-
-        var (statuses, failures, hasCurrentProbeResult) = reconciliationResult.Value;
+        }
+        finally
+        {
+            gate.Release();
+        }
         if (failures.Count > 0)
             return Result.Merge(failures.ToArray()).ToResult().LogIfFailed();
 
         await _notificationHubService.SendRefreshNotificationAsync([RefreshDataType.PlexServerConnection]);
 
-        // Compare previous and current online status. If every snapshotted connection was
-        // removed, there was no current probe to justify publishing an offline transition.
-        var currentOnlineStatus = statuses.Any(status => status.IsSuccessful);
-
         if (!hasCurrentProbeResult)
             return Result.Ok(statuses);
 
-        if (previousResult != currentOnlineStatus)
-        {
-            await _eventPublisher.PublishAsync(
-                new ServerOnlineStatusChangedNotification(plexServerId, currentOnlineStatus),
-                Mode.WaitForAll,
-                cancellationToken
-            );
-        }
-        else
+        if (!changed)
         {
             _log.Here()
                 .Verbose(

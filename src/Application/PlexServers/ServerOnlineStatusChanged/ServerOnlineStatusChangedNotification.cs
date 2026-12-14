@@ -2,6 +2,15 @@ namespace Reaparr.Application;
 
 public record ServerOnlineStatusChangedNotification : IEvent
 {
+    // Both probe routes serialize the write and its post-commit delivery, never the network probes.
+    private static readonly SemaphoreSlim[] _observationGates = Enumerable
+        .Range(0, 64)
+        .Select(_ => new SemaphoreSlim(1, 1))
+        .ToArray();
+
+    internal static SemaphoreSlim GetObservationGate(int serverId) =>
+        _observationGates[serverId % _observationGates.Length];
+
     public ServerOnlineStatusChangedNotification(int plexServerId, bool isOnline)
     {
         PlexServerId = plexServerId;
