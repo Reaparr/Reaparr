@@ -128,7 +128,6 @@ describe('SignalrStore connections', () => {
 		expect(mock.history.get).toHaveLength(0);
 	});
 
-
 	test('defers queue recovery for overlapping reconnects and clears stale queue state', async () => {
 		// Arrange
 		const signalr = useSignalrStore();
