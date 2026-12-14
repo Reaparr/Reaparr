@@ -452,6 +452,20 @@ public class GetMusicArtistMediaByTypeCommandUnitTests : BaseCommandUnitTest<Get
                 Parameters = new FlexQueryParameters { Page = 1, PageSize = 10 },
             }
         );
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<ApplyComparisonStateCommand>(c =>
+                        c.MediaType == PlexMediaType.MusicArtist
+                        && c.PlexLibraryId == artist.PlexLibraryId
+                        && c.Items.Count == 1
+                        && c.Items.Single().Id == artist.Id
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
 
         // Act
         var result = await TestHandlerExecuteAsync<PagedMediaQueryResult>(command);
@@ -461,8 +475,7 @@ public class GetMusicArtistMediaByTypeCommandUnitTests : BaseCommandUnitTest<Get
         result.Errors.Count.ShouldBe(0);
         result.Value.TotalCount.ShouldBe(1);
         result.Value.Items.Select(x => x.Id).ShouldBe([artist.Id]);
-        Mock.Mock<ICommandExecutor>()
-            .Verify(x => x.Send(It.IsAny<ApplyComparisonStateCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+        Mock.Mock<ICommandExecutor>().Verify();
     }
 
     [Test]
