@@ -19,6 +19,51 @@ public class GenerateDownloadTaskTvShowsCommandHandlerUnitTests
     }
 
     [Test]
+    public async Task ShouldLeaveExistingRootAlone_WhenShowNoLongerHasSeasons()
+    {
+        await SetupDatabase(5958, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexTvShowLibraryCount = 1;
+            config.TvShowCount = 1;
+            config.TvShowSeasonCount = 1;
+            config.TvShowEpisodeCount = 1;
+        });
+        var db = IDbContext;
+        var show = await db.PlexTvShows.SingleAsync(CancellationToken);
+        var root = show.MapToDownloadTask(null);
+        root.DownloadStatus = DownloadStatus.Paused;
+        db.DownloadTaskTvShow.Add(root);
+        await db.SaveChangesAsync(CancellationToken);
+        (await db.PlexTvShowSeason.ExecuteDeleteAsync(CancellationToken)).ShouldBe(1);
+        var selection = new DownloadMediaDTO
+        {
+            Type = PlexMediaType.TvShow,
+            SelectionKind = null,
+            PlexLibraryId = show.PlexLibraryId,
+            PlexServerId = show.PlexServerId,
+            MediaIds = [show.Id],
+            Qualities = [],
+        };
+        var validator = new GenerateDownloadTaskTvShowsCommandValidator();
+        var command = new GenerateDownloadTaskTvShowsCommand([selection]);
+        (await validator.ValidateAsync(command, CancellationToken)).IsValid.ShouldBeTrue();
+        var invalid = new GenerateDownloadTaskTvShowsCommand([selection with { MediaIds = [] }]);
+        (await validator.ValidateAsync(invalid, CancellationToken)).IsValid.ShouldBeFalse();
+
+        var result = await Sut.ExecuteAsync(command, CancellationToken);
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.Value.Total.ShouldBe(0);
+        result.Value.RootTaskIds.ShouldBeEmpty();
+        using var after = IDbContext;
+        var retained = await after.DownloadTaskTvShow.SingleAsync(CancellationToken);
+        (retained.Id, retained.DownloadStatus).ShouldBe((root.Id, DownloadStatus.Paused));
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldHaveInsertedValidDownloadTaskTvShowsInDatabase_WhenGivenValidPlexTvShows()
     {
         // Arrange

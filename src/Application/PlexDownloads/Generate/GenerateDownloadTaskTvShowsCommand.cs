@@ -72,8 +72,10 @@ public class GenerateDownloadTaskTvShowsCommandHandler
             var mediaIds = downloadMediaDto.MediaIds.Distinct().ToList();
             var plexTvShows = await _dbContext
                 .PlexTvShows.Include(x => x.Seasons)
-                .Where(x => mediaIds.Contains(x.Id))
+                .Where(x => mediaIds.Contains(x.Id) && x.Seasons.Any())
                 .ToListAsync(cancellationToken);
+            if (plexTvShows.Count == 0)
+                continue;
 
             var seasonsIds = new List<DownloadMediaDTO>();
             var tvShowsToInsert = new List<DownloadTaskTvShow>();
