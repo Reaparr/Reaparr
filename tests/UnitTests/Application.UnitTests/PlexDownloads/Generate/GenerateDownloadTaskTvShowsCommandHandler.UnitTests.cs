@@ -19,7 +19,9 @@ public class GenerateDownloadTaskTvShowsCommandHandlerUnitTests
     }
 
     [Test]
-    public async Task ShouldLeaveExistingRootAlone_WhenShowNoLongerHasSeasons()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldLeaveExistingRootAlone_WhenShowHasNoEpisodes(bool keepSeason)
     {
         await SetupDatabase(5958, config =>
         {
@@ -35,7 +37,10 @@ public class GenerateDownloadTaskTvShowsCommandHandlerUnitTests
         root.DownloadStatus = DownloadStatus.Paused;
         db.DownloadTaskTvShow.Add(root);
         await db.SaveChangesAsync(CancellationToken);
-        (await db.PlexTvShowSeason.ExecuteDeleteAsync(CancellationToken)).ShouldBe(1);
+        if (keepSeason)
+            (await db.PlexTvShowEpisodes.ExecuteDeleteAsync(CancellationToken)).ShouldBe(1);
+        else
+            (await db.PlexTvShowSeason.ExecuteDeleteAsync(CancellationToken)).ShouldBe(1);
         var selection = new DownloadMediaDTO
         {
             Type = PlexMediaType.TvShow,

@@ -71,8 +71,8 @@ public class GenerateDownloadTaskTvShowsCommandHandler
         {
             var mediaIds = downloadMediaDto.MediaIds.Distinct().ToList();
             var plexTvShows = await _dbContext
-                .PlexTvShows.Include(x => x.Seasons)
-                .Where(x => mediaIds.Contains(x.Id) && x.Seasons.Any())
+                .PlexTvShows.Include(x => x.Seasons.Where(season => season.Episodes.Any()))
+                .Where(x => mediaIds.Contains(x.Id))
                 .ToListAsync(cancellationToken);
             if (plexTvShows.Count == 0)
                 continue;
@@ -82,6 +82,9 @@ public class GenerateDownloadTaskTvShowsCommandHandler
 
             foreach (var tvShow in plexTvShows)
             {
+                if (tvShow.Seasons.Count == 0)
+                    continue;
+
                 // Check if the tvShowDownloadTask has already been created
                 var downloadTaskTvShow = await _dbContext
                     .DownloadTaskTvShow.AsTracking()
@@ -118,6 +121,9 @@ public class GenerateDownloadTaskTvShowsCommandHandler
                     }
                 );
             }
+            if (seasonsIds.Count == 0)
+                continue;
+
             // Insert the tvShowDownloadTask into the database
             _dbContext.DownloadTaskTvShow.AddRange(tvShowsToInsert);
             await _dbContext.SaveChangesAsync(cancellationToken);
@@ -126,9 +132,6 @@ public class GenerateDownloadTaskTvShowsCommandHandler
                 TvShows = report.TvShows + tvShowsToInsert.Count,
                 RootTaskIds = report.RootTaskIds.Concat(tvShowsToInsert.Select(x => x.Id)).Distinct().ToArray(),
             };
-
-            if (seasonsIds.Count == 0)
-                continue;
 
             // Create seasons downloadTasks
             var seasonsResult = await _commandExecutor.Send(

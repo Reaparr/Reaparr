@@ -74,7 +74,7 @@ public class GenerateDownloadTaskTvShowSeasonsCommandHandler
 
             var plexTvShowSeasons = await _dbContext
                 .PlexTvShowSeason.IncludeAll()
-                .Where(x => downloadMediaDto.MediaIds.Contains(x.Id))
+                .Where(x => downloadMediaDto.MediaIds.Contains(x.Id) && x.Episodes.Any())
                 .ToListAsync(cancellationToken);
 
             foreach (var season in plexTvShowSeasons)
