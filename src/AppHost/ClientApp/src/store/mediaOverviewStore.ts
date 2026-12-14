@@ -1,7 +1,7 @@
 import Log from 'consola';
-import { cloneDeep, isNumber, sortBy, uniqueId } from 'lodash-es';
+import { cloneDeep, isNumber, sortBy } from 'lodash-es';
 import { acceptHMRUpdate, defineStore } from 'pinia';
-import { computed, markRaw, reactive, toRefs } from 'vue';
+import { computed, markRaw, reactive, type Ref, toRefs } from 'vue';
 import { get, set } from '@vueuse/core';
 import { useRouteQuery } from '@vueuse/router';
 import {
@@ -51,6 +51,11 @@ interface IMediaOverviewStoreState {
 	loading: boolean;
 	navLoading: boolean;
 	filterMetadataLoading: boolean;
+	filterMetadataError: boolean;
+	metadataLoading: boolean;
+	metadataError: boolean;
+	rolesLoading: boolean;
+	rolesError: boolean;
 	isDetailView: boolean;
 	allMovieCount: number;
 	allTvShowCount: number;
@@ -59,15 +64,23 @@ interface IMediaOverviewStoreState {
 	allFileSize: number;
 	metadata: IMetaDataMediaFilter;
 	metadataList: PlexMediaMetadataDTO;
-	availableRoleIds: number[];
+	roles: PlexMediaMetadataDTO['roles'] | null;
 	availableCountryIds: number[];
 	availableGenreIds: number[];
 	availableQualityIds: number[];
+	availableAudioLanguages: string[];
+	availableSubtitleLanguages: string[];
 	// Meant to update to signify a reactive change in the mediaPages
 	mediaPagesVersion: number;
 	currentScrollIndex: number;
 	scrollCommand: BehaviorSubject<{ index: number; highlight: boolean }>;
 }
+
+const VIDEO_MEDIA_TYPES: readonly PlexMediaType[] = [
+	PlexMediaType.Movie,
+	PlexMediaType.TvShow,
+	PlexMediaType.OtherVideos,
+];
 
 export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, () => {
 	const defaultState: IMediaOverviewStoreState = {
@@ -88,6 +101,11 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 		loading: false,
 		navLoading: false,
 		filterMetadataLoading: false,
+		filterMetadataError: false,
+		metadataLoading: false,
+		metadataError: false,
+		rolesLoading: false,
+		rolesError: false,
 		isDetailView: false,
 		allMovieCount: 0,
 		allTvShowCount: 0,
@@ -100,6 +118,8 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			genreId: 0,
 			qualityId: 0,
 			comparisonState: null,
+			audioLanguage: '',
+			subtitleLanguage: '',
 		},
 		metadataList: {
 			mediaCount: 0,
@@ -113,10 +133,12 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			qualities: [],
 			supportedSorts: [],
 		},
-		availableRoleIds: [],
+		roles: null,
 		availableCountryIds: [],
 		availableGenreIds: [],
 		availableQualityIds: [],
+		availableAudioLanguages: [],
+		availableSubtitleLanguages: [],
 		mediaPagesVersion: 0,
 		currentScrollIndex: 0,
 		scrollCommand: new BehaviorSubject<{ index: number; highlight: boolean }>({ index: 0, highlight: false }),
@@ -125,9 +147,13 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 	const state = reactive<IMediaOverviewStoreState>(cloneDeep(defaultState));
 	const settingsStore = useSettingsStore();
 	const libraryStore = useLibraryStore();
+	const telemetry = useTelemetry();
+	const { $i18n } = useNuxtApp();
+	const languageNames = computed(() => new Intl.DisplayNames(get($i18n.locale), { type: 'language' }));
 	const mediaPages = new Map<number, readonly PlexMediaSlimDTO[]>();
 	const pendingPages = new Map<number, Observable<PlexMediaStatisticsDTO | null>>();
 	const comparisonRefreshKeysInFlight = new Map<string, number>();
+	const selectedSources = new Map<number, Pick<PlexMediaSlimDTO, 'plexLibraryId' | 'plexServerId' | 'type'>>();
 	let jobSubscription: Subscription | undefined;
 
 	const searchQuery = useRouteQuery('q', '', { mode: 'replace' });
@@ -138,6 +164,8 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 	const comparisonStateQuery = useRouteQuery<string>('comparisonState', '', { mode: 'replace' });
 	const scrollIndexQuery = useRouteQuery('scrollIndex', 0, { mode: 'replace' });
 	const sortQuery = useRouteQuery('sort', '', { mode: 'replace' });
+	const audioLanguageQuery = useRouteQuery<string>('audioLanguage', '', { mode: 'replace' });
+	const subtitleLanguageQuery = useRouteQuery<string>('subtitleLanguage', '', { mode: 'replace' });
 
 	let requestGeneration = 0;
 	let cancelSubject$ = new Subject<void>();
@@ -151,25 +179,6 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 
 	// Media requests can be replaced by search/filter refreshes without interrupting
 	// the library lookup and metadata required by the active initialization.
-
-	const selectedSources = new Map<number, Pick<PlexMediaSlimDTO, 'plexLibraryId' | 'plexServerId' | 'type'>>();
-	function rememberSelection(selection: ISelection) {
-		const missing = new Set(selection.keys);
-		for (const id of selectedSources.keys()) {
-			if (!missing.delete(id)) selectedSources.delete(id);
-		}
-		if (missing.size > 0) {
-			for (const row of get(getters.getMediaItems)) {
-				if (!missing.delete(row.id)) continue;
-				const { plexServerId, plexLibraryId, type } = row;
-				selectedSources.set(row.id, { plexServerId, plexLibraryId, type });
-				if (missing.size === 0) break;
-			}
-		}
-		state.selection = selection;
-	}
-
-	const telemetry = useTelemetry();
 	const actions = {
 		setup(): Observable<ISetupResult> {
 			const jobs = useBackgroundJobsStore();
@@ -202,7 +211,6 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			state.lastMediaItemViewed = null;
 			state.pendingMediaHighlightId = null;
 			state.navLoading = false;
-			state.filterMetadataLoading = false;
 			state.isDetailView = false;
 			state.allMovieCount = 0;
 			state.allTvShowCount = 0;
@@ -210,10 +218,11 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			state.allEpisodeCount = 0;
 			state.allFileSize = 0;
 			state.metadataList = cloneDeep(defaultState.metadataList);
-			state.availableRoleIds = [];
 			state.availableCountryIds = [];
 			state.availableGenreIds = [];
 			state.availableQualityIds = [];
+			state.availableAudioLanguages = [];
+			state.availableSubtitleLanguages = [];
 			state.mediaPagesVersion++;
 		},
 		refreshLoadedPages(): Observable<PlexMediaStatisticsDTO | null> {
@@ -288,21 +297,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 						return of(null);
 					}
 
-					const filterMetadataRequest = actions.refreshFilterMetadata();
-					const mediaRequest = actions.refreshMetaData().pipe(
-						filter(() => isRequestGenerationActive(generation)),
-						switchMap((result) => {
-							if (!hasSuccessfulSortMetadata(result)) {
-								state.loading = false;
-								state.mediaLoadError = true;
-								return of(null);
-							}
-
-							return refreshMediaDataForGeneration(generation);
-						}),
-						defaultIfEmpty(null),
-					);
-					return forkJoin([filterMetadataRequest, mediaRequest]).pipe(map(([, requestMediaResult]) => requestMediaResult));
+					return loadOverview(generation).pipe(map(([media]) => media));
 				}),
 			);
 		},
@@ -310,24 +305,22 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			const requestId = ++metadataRequestId;
 			const cancelSubject = metadataCancelSubject$;
 			const metadataGeneration = metadataRequestGeneration;
-			const query = {
-				mediaType: get(getters.getMediaType),
-				...(state.libraryId === 0
-					? {
-							filterOwnedMedia: settingsStore.generalSettings.hideMediaFromOwnedServers,
-							filterOfflineMedia: settingsStore.generalSettings.hideMediaFromOfflineServers,
-						}
-					: {}),
-			};
-			return plexLibraryApi.getLibraryMediaMetadata(state.libraryId, query).pipe(
+			state.metadataLoading = true;
+			state.metadataError = false;
+			return plexLibraryApi.getLibraryMediaMetadata(state.libraryId, { excludeRoles: true, ...metadataScope() }).pipe(
 				takeUntil(cancelSubject),
 				tap((result) => {
-					if (isMetadataGenerationActive(metadataGeneration)
-						&& requestId === metadataRequestId && result.isSuccess && result.value) {
-						state.metadataList = Object.freeze(result.value);
-						if (result.value.supportedSorts.length > 0) {
-							normalizeMetadataState();
-						}
+					if (!isMetadataGenerationActive(metadataGeneration) || requestId !== metadataRequestId) return;
+					if (!result.isSuccess || !result.value?.supportedSorts.length) {
+						state.metadataError = true;
+						return;
+					}
+					state.metadataList = Object.freeze(result.value);
+					normalizeMetadataState();
+				}),
+				finalize(() => {
+					if (isMetadataGenerationActive(metadataGeneration) && requestId === metadataRequestId) {
+						state.metadataLoading = false;
 					}
 				}),
 			);
@@ -337,25 +330,20 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			const cancelSubject = metadataCancelSubject$;
 			const metadataGeneration = metadataRequestGeneration;
 			state.filterMetadataLoading = true;
-			const query = {
-				mediaType: get(getters.getMediaType),
-				...(state.libraryId === 0
-					? {
-							filterOwnedMedia: settingsStore.generalSettings.hideMediaFromOwnedServers,
-							filterOfflineMedia: settingsStore.generalSettings.hideMediaFromOfflineServers,
-						}
-					: {}),
-			};
-			return plexLibraryApi.getMetadataFilter(state.libraryId, query).pipe(
+			state.filterMetadataError = false;
+			return plexLibraryApi.getMetadataFilter(state.libraryId, { excludeRoles: true, ...metadataScope() }).pipe(
 				takeUntil(cancelSubject),
 				tap((result) => {
-					if (isMetadataGenerationActive(metadataGeneration)
-						&& requestId === filterMetadataRequestId && result.isSuccess && result.value) {
-						state.availableRoleIds = result.value.roles ?? [];
-						state.availableCountryIds = result.value.countries ?? [];
-						state.availableGenreIds = result.value.genres ?? [];
-						state.availableQualityIds = result.value.qualities ?? [];
+					if (!isMetadataGenerationActive(metadataGeneration) || requestId !== filterMetadataRequestId) return;
+					if (!result.isSuccess || !result.value) {
+						state.filterMetadataError = true;
+						return;
 					}
+					state.availableCountryIds = result.value.countries ?? [];
+					state.availableGenreIds = result.value.genres ?? [];
+					state.availableQualityIds = result.value.qualities ?? [];
+					state.availableAudioLanguages = result.value.audioLanguages ?? [];
+					state.availableSubtitleLanguages = result.value.subtitleLanguages ?? [];
 				}),
 				finalize(() => {
 					if (isMetadataGenerationActive(metadataGeneration) && requestId === filterMetadataRequestId) {
@@ -364,28 +352,36 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 				}),
 			);
 		},
+		loadRoles(): Observable<void> {
+			if (state.roles !== null || state.rolesLoading) return of(undefined);
+			const generation = metadataRequestGeneration;
+			state.rolesLoading = true;
+			state.rolesError = false;
+			return plexLibraryApi.getLibraryMediaMetadata(state.libraryId, metadataScope()).pipe(
+				takeUntil(metadataCancelSubject$),
+				tap((result) => {
+					if (!isMetadataGenerationActive(generation)) return;
+					if (!result.isSuccess || !result.value) {
+						state.rolesError = true;
+						return;
+					}
+					state.roles = markRaw(result.value.roles);
+				}),
+				map(() => undefined),
+				finalize(() => {
+					if (isMetadataGenerationActive(generation)) state.rolesLoading = false;
+				}),
+			);
+		},
+		retryFilterMetadata() {
+			return forkJoin([
+				state.metadataError ? actions.refreshMetaData() : of(null),
+				state.filterMetadataError ? actions.refreshFilterMetadata() : of(null),
+			]);
+		},
 		refreshMediaDataWithMetadata() {
 			invalidateMetadataGeneration();
-			const generation = invalidateRequestGeneration();
-			const metadataRequest = actions.refreshMetaData().pipe(
-				shareReplay({ bufferSize: 1, refCount: true }),
-			);
-			const filterMetadataRequest = actions.refreshFilterMetadata();
-			const mediaRequest = metadataRequest.pipe(
-				switchMap((result) => {
-					if (!isRequestGenerationActive(generation)) {
-						return of(null);
-					}
-					if (!hasSuccessfulSortMetadata(result)) {
-						state.loading = false;
-						state.mediaLoadError = true;
-						return of(null);
-					}
-					return refreshMediaDataForGeneration(generation);
-				}),
-				defaultIfEmpty(null),
-			);
-			return forkJoin([mediaRequest, metadataRequest, filterMetadataRequest]);
+			return loadOverview(invalidateRequestGeneration());
 		},
 		refreshMediaData(): Observable<PlexMediaStatisticsDTO | null> {
 			return refreshMediaDataForGeneration(invalidateRequestGeneration());
@@ -427,8 +423,9 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 
 			state.allMovieCount = data.totalMovieCount;
 			state.allTvShowCount = data.totalTvShowCount;
-			state.allSeasonCount = data.totalSeasonCount;
-			state.allEpisodeCount = data.totalEpisodeCount;
+			const isTvOverview = get(getters.getMediaType) === PlexMediaType.TvShow;
+			state.allSeasonCount = isTvOverview ? data.seasonCount : data.totalSeasonCount;
+			state.allEpisodeCount = isTvOverview ? data.episodeCount : data.totalEpisodeCount;
 			state.allFileSize = data.totalMediaSize;
 
 			// navigationIndexes are identical across all pages — only set once
@@ -532,6 +529,12 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			);
 		},
 
+		setAudioLanguageFilter(audioLanguage?: string | null): Observable<PlexMediaStatisticsDTO | null> {
+			return setStreamLanguageFilter('audioLanguage', audioLanguageQuery, audioLanguage);
+		},
+		setSubtitleLanguageFilter(subtitleLanguage?: string | null): Observable<PlexMediaStatisticsDTO | null> {
+			return setStreamLanguageFilter('subtitleLanguage', subtitleLanguageQuery, subtitleLanguage);
+		},
 		setComparisonStateFilter(comparisonState?: PlexMediaComparisonState | null): Observable<PlexMediaStatisticsDTO | null> {
 			return of(comparisonState).pipe(
 				map(normalizeComparisonState),
@@ -545,13 +548,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 		},
 
 		resetMetaDataFilterState() {
-			state.metadata = {
-				countryId: 0,
-				roleId: 0,
-				genreId: 0,
-				qualityId: 0,
-				comparisonState: null,
-			};
+			state.metadata = { ...defaultState.metadata };
 		},
 		clearMetaDataFilter() {
 			actions.resetMetaDataFilterState();
@@ -560,6 +557,8 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			set(genreIdQuery, undefined);
 			set(qualityIdQuery, undefined);
 			set(comparisonStateQuery, undefined);
+			set(audioLanguageQuery, undefined);
+			set(subtitleLanguageQuery, undefined);
 		},
 		applyRouteQueryState() {
 			const search = String(get(searchQuery)).trim();
@@ -568,7 +567,12 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			const roleId = Number(get(roleIdQuery));
 			const qualityId = Number(get(qualityIdQuery));
 			const comparisonState = String(get(comparisonStateQuery)).trim();
+			const mediaType = get(getters.getMediaType);
+			const canNormalizeLanguages = mediaType !== PlexMediaType.None;
 			const scrollIndex = Number(get(scrollIndexQuery));
+
+			state.metadata.audioLanguage = restoreStreamLanguage(audioLanguageQuery, canNormalizeLanguages);
+			state.metadata.subtitleLanguage = restoreStreamLanguage(subtitleLanguageQuery, canNormalizeLanguages);
 
 			if (search) {
 				state.filterQuery = search;
@@ -592,7 +596,6 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 
 			const parsedComparisonState = Object.values(PlexMediaComparisonState)
 				.find((candidate) => candidate === comparisonState) ?? null;
-			const mediaType = get(getters.getMediaType);
 			const canNormalizeComparison = hasSortCapabilities() && mediaType !== PlexMediaType.None;
 			state.metadata.comparisonState = parsedComparisonState && canNormalizeComparison
 				? normalizeComparisonState(parsedComparisonState)
@@ -725,6 +728,52 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 		},
 	};
 
+	function rememberSelection(selection: ISelection): void {
+		const missing = new Set(selection.keys);
+		for (const id of selectedSources.keys()) {
+			if (!missing.delete(id)) selectedSources.delete(id);
+		}
+		if (missing.size > 0) {
+			for (const row of get(getters.getMediaItems)) {
+				if (!missing.delete(row.id)) continue;
+				const { plexServerId, plexLibraryId, type } = row;
+				selectedSources.set(row.id, { plexServerId, plexLibraryId, type });
+				if (missing.size === 0) break;
+			}
+		}
+		state.selection = selection;
+	}
+
+	function metadataScope() {
+		const mediaType = get(getters.getMediaType);
+		if (state.libraryId !== 0) return { mediaType };
+		return {
+			mediaType,
+			filterOwnedMedia: settingsStore.generalSettings.hideMediaFromOwnedServers,
+			filterOfflineMedia: settingsStore.generalSettings.hideMediaFromOfflineServers,
+		};
+	}
+
+	function loadOverview(generation: number) {
+		const metadata = actions.refreshMetaData().pipe(shareReplay({ bufferSize: 1, refCount: true }));
+		const filters = actions.refreshFilterMetadata();
+		// Title is supported by every family. Restored custom sorts must be validated before the first request.
+		const media = state.sortedState.field === SortType.Title
+			? refreshMediaDataForGeneration(generation)
+			: metadata.pipe(
+					switchMap((result) => {
+						if (!isRequestGenerationActive(generation)) return of(null);
+						if (!hasSuccessfulSortMetadata(result)) {
+							state.loading = false;
+							state.mediaLoadError = true;
+							return of(null);
+						}
+						return refreshMediaDataForGeneration(generation);
+					}),
+				);
+		return forkJoin([media.pipe(defaultIfEmpty(null)), metadata, filters, state.metadata.roleId ? actions.loadRoles() : of(null)]);
+	}
+
 	function isRequestGenerationActive(generation: number): boolean {
 		return generation === requestGeneration;
 	}
@@ -766,6 +815,12 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 		filterMetadataRequestId++;
 		metadataRequestId++;
 		state.filterMetadataLoading = false;
+		state.filterMetadataError = false;
+		state.metadataLoading = false;
+		state.metadataError = false;
+		state.roles = null;
+		state.rolesLoading = false;
+		state.rolesError = false;
 		previousCancelSubject.next();
 		previousCancelSubject.complete();
 	}
@@ -842,7 +897,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			);
 		}
 
-		if (!hasSortCapabilities()) {
+		if (!hasSortCapabilities() && (state.sortedState.field !== SortType.Title || (!state.metadataLoading && !state.metadataError))) {
 			return loadSortCapabilitiesForPage(page, size, forceRefresh, generation);
 		}
 
@@ -856,6 +911,8 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			qualityId: get(getters.getSupportsVideoQuality) && state.metadata.qualityId > 0 ? state.metadata.qualityId : undefined,
 			comparisonState: normalizeComparisonState(state.metadata.comparisonState) ?? undefined,
 			roleId: state.metadata.roleId > 0 ? state.metadata.roleId : undefined,
+			audioLanguage: normalizeStreamLanguage(state.metadata.audioLanguage) || undefined,
+			subtitleLanguage: normalizeStreamLanguage(state.metadata.subtitleLanguage) || undefined,
 			mediaType,
 			plexLibraryId: state.libraryId > 0 ? state.libraryId : undefined,
 			filterOwnedMedia: settingsStore.generalSettings.hideMediaFromOwnedServers,
@@ -922,6 +979,38 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 		return value;
 	}
 
+	function setStreamLanguageFilter(
+		field: 'audioLanguage' | 'subtitleLanguage',
+		query: Ref<string>,
+		value?: string | null,
+	): Observable<PlexMediaStatisticsDTO | null> {
+		return of(normalizeStreamLanguage(value)).pipe(
+			tap((next) => {
+				state.metadata[field] = next;
+				set(query, next || undefined);
+			}),
+			switchMap(() => actions.refreshMediaData()),
+		);
+	}
+
+	function parseStreamLanguage(value?: string | null): string {
+		const normalized = value?.trim().toLowerCase() ?? '';
+		return normalized === 'und' ? '' : normalized;
+	}
+
+	function normalizeStreamLanguage(value?: string | null): string {
+		return get(getters.getSupportsStreamLanguages) ? parseStreamLanguage(value) : '';
+	}
+
+	function restoreStreamLanguage(query: Ref<string>, canNormalize: boolean): string {
+		const value = String(get(query));
+		const next = canNormalize ? normalizeStreamLanguage(value) : parseStreamLanguage(value);
+		if (!next) {
+			set(query, undefined);
+		}
+		return next;
+	}
+
 	function hasSortCapabilities(): boolean {
 		return state.metadataList.supportedSorts.length > 0;
 	}
@@ -951,7 +1040,20 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 
 		state.metadata.comparisonState = normalizeComparisonState(state.metadata.comparisonState);
 		set(comparisonStateQuery, state.metadata.comparisonState ?? undefined);
+		state.metadata.audioLanguage = normalizeStreamLanguage(state.metadata.audioLanguage);
+		state.metadata.subtitleLanguage = normalizeStreamLanguage(state.metadata.subtitleLanguage);
+		set(audioLanguageQuery, state.metadata.audioLanguage || undefined);
+		set(subtitleLanguageQuery, state.metadata.subtitleLanguage || undefined);
 		normalizeUnsupportedSort();
+	}
+
+	function languageName(code: string): string {
+		try {
+			return get(languageNames).of(code) ?? code;
+		} catch (error) {
+			if (error instanceof RangeError) return code;
+			throw error;
+		}
 	}
 
 	function getRequestSort(): string {
@@ -971,7 +1073,9 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 				|| state.metadata.roleId > 0
 				|| state.metadata.genreId > 0
 				|| state.metadata.qualityId > 0
-				|| state.metadata.comparisonState !== null;
+				|| state.metadata.comparisonState !== null
+				|| !!state.metadata.audioLanguage
+				|| !!state.metadata.subtitleLanguage;
 		}),
 		hasNoFilterResults: computed((): boolean => {
 			return get(getters.hasActiveFilter) && state.metadataList.mediaCount > 0 && get(getters.getMediaItems).length === 0;
@@ -989,6 +1093,8 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			qualityId: state.metadata.qualityId,
 			comparisonState: state.metadata.comparisonState,
 			roleId: state.metadata.roleId,
+			audioLanguage: state.metadata.audioLanguage,
+			subtitleLanguage: state.metadata.subtitleLanguage,
 			filterOwnedMedia: settingsStore.generalSettings.hideMediaFromOwnedServers,
 			filterOfflineMedia: settingsStore.generalSettings.hideMediaFromOfflineServers,
 		}),
@@ -1059,8 +1165,14 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			return state.sortedState;
 		}),
 		getMediaType: computed((): PlexMediaType => state.libraryId === 0 ? settingsStore.displaySettings.allOverviewViewMode : libraryStore.getLibrary(state.libraryId)?.type ?? PlexMediaType.None),
-		getSupportsVideoQuality: computed(() => getSupportedSortFields().includes(SortType.VideoQuality)),
-		getSupportsComparison: computed(() => getSupportedSortFields().includes(SortType.ComparisonState)),
+		getSupportsVideoQuality: computed((): boolean => hasSortCapabilities()
+			? getSupportedSortFields().includes(SortType.VideoQuality)
+			: VIDEO_MEDIA_TYPES.includes(get(getters.getMediaType))),
+		getSupportsStreamLanguages: computed((): boolean => VIDEO_MEDIA_TYPES.includes(get(getters.getMediaType))),
+		getLanguageOptions: (codes: string[]) => sortBy(codes.map((code) => ({ code, label: languageName(code) })), 'label'),
+		getSupportsComparison: computed((): boolean => hasSortCapabilities()
+			? getSupportedSortFields().includes(SortType.ComparisonState)
+			: [PlexMediaType.Movie, PlexMediaType.TvShow, PlexMediaType.MusicArtist].includes(get(getters.getMediaType))),
 		getIsSorted: computed((): boolean => {
 			if (state.sortedState.sort === SortDirection.NoSort) {
 				return false;
@@ -1071,7 +1183,6 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			supportedFields?: readonly SortType[],
 			activeSort: IMediaOverviewSort = state.sortedState,
 		): ISortOption[] => {
-			const { $i18n } = useNuxtApp();
 			const { t } = $i18n;
 			const labels: Record<SortType, string> = {
 				[SortType.Title]: t('general.sort.title'),
@@ -1099,10 +1210,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			state.metadataList.genres.filter((x) => state.availableGenreIds.includes(x.id)),
 			(x) => x.name,
 		)),
-		getRoles: computed(() => sortBy(
-			state.metadataList.roles.filter((x) => state.availableRoleIds.includes(x.id)),
-			(x) => x.name,
-		)),
+		getRoles: computed(() => sortBy(state.roles ?? [], 'name')),
 		getCountries: computed(() => sortBy(
 			state.metadataList.countries.filter((x) => state.availableCountryIds.includes(x.id)),
 			(x) => x.name,
@@ -1139,16 +1247,16 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 				result.push({
 					text: state.metadataList.countries.find((x) => x.id === state.metadata.countryId)?.name ?? '',
 					key: 'countryId',
-					id: uniqueId(),
+					id: 'media-filter-chip-countryId',
 					unset: actions.setCountryFilter(),
 				});
 			}
 
 			if (state.metadata.roleId > 0) {
 				result.push({
-					text: state.metadataList.roles.find((x) => x.id === state.metadata.roleId)?.name ?? '',
+					text: state.roles?.find((x) => x.id === state.metadata.roleId)?.name ?? $i18n.t('components.media-filter-menu.meta-data.roles'),
 					key: 'roleId',
-					id: uniqueId(),
+					id: 'media-filter-chip-roleId',
 					unset: actions.setRoleFilter(),
 				});
 			}
@@ -1157,7 +1265,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 				result.push({
 					text: state.metadataList.genres.find((x) => x.id === state.metadata.genreId)?.name ?? '',
 					key: 'genreId',
-					id: uniqueId(),
+					id: 'media-filter-chip-genreId',
 					unset: actions.setGenreFilter(),
 				});
 			}
@@ -1168,7 +1276,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 					text: translateVideoQuality(quality),
 					key: 'qualityId',
 					color: getVideoQualityColor(quality),
-					id: uniqueId(),
+					id: 'media-filter-chip-qualityId',
 					unset: actions.setQualityFilter(),
 				});
 			}
@@ -1177,8 +1285,24 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 				result.push({
 					text: get(getters.getComparisonStateOptions).find((x) => x.value === state.metadata.comparisonState)?.label ?? '',
 					key: 'comparisonState',
-					id: uniqueId(),
+					id: 'media-filter-chip-comparisonState',
 					unset: actions.setComparisonStateFilter(),
+				});
+			}
+			if (state.metadata.audioLanguage) {
+				result.push({
+					text: `${$i18n.t('components.media-filter-menu.meta-data.audio-language')}: ${languageName(state.metadata.audioLanguage)}`,
+					key: 'audioLanguage',
+					id: 'media-filter-chip-audioLanguage',
+					unset: actions.setAudioLanguageFilter(),
+				});
+			}
+			if (state.metadata.subtitleLanguage) {
+				result.push({
+					text: `${$i18n.t('components.media-filter-menu.meta-data.subtitle-language')}: ${languageName(state.metadata.subtitleLanguage)}`,
+					key: 'subtitleLanguage',
+					id: 'media-filter-chip-subtitleLanguage',
+					unset: actions.setSubtitleLanguageFilter(),
 				});
 			}
 

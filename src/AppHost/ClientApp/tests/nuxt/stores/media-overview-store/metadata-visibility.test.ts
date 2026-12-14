@@ -47,6 +47,8 @@ function filterMetadataFor(scopeId: number): PlexMediaFilterMetadataDTO {
 		genres: [scopeId],
 		qualities: [scopeId],
 		roles: [scopeId],
+		audioLanguages: [],
+		subtitleLanguages: [],
 	};
 }
 
@@ -130,17 +132,77 @@ describe('MediaOverviewStore metadata visibility scope', () => {
 		const filterRequest = mock.history.get.find((request) => request.url === '/api/PlexLibrary/0/metadata-filter');
 		expect(metadataRequest?.params).toEqual({
 			mediaType: PlexMediaType.Movie,
+			excludeRoles: true,
 			filterOwnedMedia: owned,
 			filterOfflineMedia: offline,
 		});
 		expect(filterRequest?.params).toEqual({
 			mediaType: PlexMediaType.Movie,
+			excludeRoles: true,
 			filterOwnedMedia: owned,
 			filterOfflineMedia: offline,
 		});
 	});
 
-	test('Should keep direct-library metadata query shape unchanged', async () => {
+	test('Should load scoped roles once on demand and discard late results when scope changes', async () => {
+		// Arrange
+		const store = useMediaOverviewStore();
+		const settings = useSettingsStore();
+		settings.displaySettings.allOverviewViewMode = PlexMediaType.Movie;
+		settings.generalSettings.hideMediaFromOwnedServers = true;
+		settings.generalSettings.hideMediaFromOfflineServers = false;
+		const { mediaMetadataRequests } = setupControlledRequests();
+
+		// Act
+		const first = subscribeSpyTo(store.loadRoles());
+		await subscribeSpyTo(store.loadRoles()).onComplete();
+		expect(plexLibraryApi.getLibraryMediaMetadata).toHaveBeenCalledExactlyOnceWith(0, {
+			mediaType: PlexMediaType.Movie, filterOwnedMedia: true, filterOfflineMedia: false,
+		});
+		store.$reset();
+		await first.onComplete();
+		store.libraryId = 42;
+		const second = subscribeSpyTo(store.loadRoles());
+		mediaMetadataRequests[0]!.next(generateResultDTO(metadataFor(1, PlexMediaType.Movie)));
+		expect(store.rolesLoading).toBe(true);
+		expect(store.getRoles).toEqual([]);
+		const roles = [{ id: 8, name: 'Zoe' }, { id: 7, name: 'Ada' }];
+		mediaMetadataRequests[1]!.next(generateResultDTO({ ...metadataFor(2, PlexMediaType.Movie), roles }));
+		mediaMetadataRequests[1]!.complete();
+		await second.onComplete();
+		await subscribeSpyTo(store.loadRoles()).onComplete();
+
+		// Assert
+		expect(store.getRoles.map((role) => role.name)).toEqual(['Ada', 'Zoe']);
+		expect(roles.map((role) => role.id)).toEqual([8, 7]);
+		expect(mediaMetadataRequests).toHaveLength(2);
+	});
+
+	test('Should retry only failed filter metadata without reloading current media when retrying', async () => {
+		// Arrange
+		const store = useMediaOverviewStore();
+		useSettingsStore().displaySettings.allOverviewViewMode = PlexMediaType.Movie;
+		mock.onGet('/api/PlexMedia').reply(200, generateResultDTO(mediaFor(5)));
+		mock.onGet('/api/PlexLibrary/0/metadata').reply(200, generateResultDTO(metadataFor(5, PlexMediaType.Movie)));
+		mock.onGet('/api/PlexLibrary/0/metadata-filter').networkErrorOnce();
+		mock.onGet('/api/PlexLibrary/0/metadata-filter').reply(200, generateResultDTO(filterMetadataFor(5)));
+
+		// Act
+		await subscribeSpyTo(store.initializeLibrary(0)).onComplete();
+		expect(store.filterMetadataError).toBe(true);
+		expect(store.mediaLoadError).toBe(false);
+		expect(store.getMediaItems.map((item) => item.id)).toEqual([5]);
+		mock.resetHistory();
+		await subscribeSpyTo(store.retryFilterMetadata()).onComplete();
+
+		// Assert
+		expect(mock.history.get.map((request) => request.url)).toEqual(['/api/PlexLibrary/0/metadata-filter']);
+		expect(store.filterMetadataError).toBe(false);
+		expect(store.getGenres).toEqual([{ id: 5, name: 'Genre 5' }]);
+		expect(store.getMediaItems.map((item) => item.id)).toEqual([5]);
+	});
+
+	test('Should omit roles and aggregate flags from direct-library metadata', async () => {
 		// Arrange
 		const settingsStore = useSettingsStore();
 		settingsStore.generalSettings.hideMediaFromOwnedServers = true;
@@ -164,8 +226,8 @@ describe('MediaOverviewStore metadata visibility scope', () => {
 		// Assert
 		const metadataRequest = mock.history.get.find((request) => request.url === `/api/PlexLibrary/${library.id}/metadata`);
 		const filterRequest = mock.history.get.find((request) => request.url === `/api/PlexLibrary/${library.id}/metadata-filter`);
-		expect(metadataRequest?.params).toEqual({ mediaType: PlexMediaType.Movie });
-		expect(filterRequest?.params).toEqual({ mediaType: PlexMediaType.Movie });
+		expect(metadataRequest?.params).toEqual({ mediaType: PlexMediaType.Movie, excludeRoles: true });
+		expect(filterRequest?.params).toEqual({ mediaType: PlexMediaType.Movie, excludeRoles: true });
 	});
 
 	test('Should update media, metadata counts, quality rows, and filter ids when all-library visibility changes', async () => {
@@ -181,18 +243,24 @@ describe('MediaOverviewStore metadata visibility scope', () => {
 		const first = subscribeSpyTo(store.refreshMediaDataWithMetadata());
 		mediaMetadataRequests[0]!.next(generateResultDTO(metadataFor(1, PlexMediaType.Movie)));
 		mediaRequests[0]!.next(generateResultDTO(mediaFor(1)));
-		filterMetadataRequests[0]!.next(generateResultDTO(filterMetadataFor(1)));
+		filterMetadataRequests[0]!.next(generateResultDTO({
+			...filterMetadataFor(1), audioLanguages: ['eng', 'fra'], subtitleLanguages: ['eng', 'nld'],
+		}));
 		mediaRequests[0]!.complete();
 		mediaMetadataRequests[0]!.complete();
 		filterMetadataRequests[0]!.complete();
 		await first.onComplete();
+		expect(store.availableAudioLanguages).toEqual(['eng', 'fra']);
+		expect(store.availableSubtitleLanguages).toEqual(['eng', 'nld']);
 
 		settingsStore.generalSettings.hideMediaFromOwnedServers = true;
 		settingsStore.generalSettings.hideMediaFromOfflineServers = true;
 		const second = subscribeSpyTo(store.refreshMediaDataWithMetadata());
 		mediaMetadataRequests[1]!.next(generateResultDTO(metadataFor(2, PlexMediaType.Movie)));
 		mediaRequests[1]!.next(generateResultDTO(mediaFor(2)));
-		filterMetadataRequests[1]!.next(generateResultDTO(filterMetadataFor(2)));
+		filterMetadataRequests[1]!.next(generateResultDTO({
+			...filterMetadataFor(2), audioLanguages: ['fra'], subtitleLanguages: ['nld'],
+		}));
 		mediaRequests[1]!.complete();
 		mediaMetadataRequests[1]!.complete();
 		filterMetadataRequests[1]!.complete();
@@ -205,11 +273,13 @@ describe('MediaOverviewStore metadata visibility scope', () => {
 		expect(store.metadataList.qualities[0]?.id).toBe(2);
 		expect(store.availableQualityIds).toEqual([2]);
 		expect(store.availableGenreIds).toEqual([2]);
+		expect(store.availableAudioLanguages).toEqual(['fra']);
+		expect(store.availableSubtitleLanguages).toEqual(['nld']);
 		expect(store.filterQuery).toBe('keep-this-search');
 		expect(store.metadata.genreId).toBe(77);
 	});
 
-	test('Should load metadata once before media when visibility refresh starts without sort capabilities', async () => {
+	test('Should display title-sorted media before metadata arrives without duplicate requests', async () => {
 		// Arrange
 		const settingsStore = useSettingsStore();
 		settingsStore.displaySettings.allOverviewViewMode = PlexMediaType.Movie;
@@ -220,11 +290,14 @@ describe('MediaOverviewStore metadata visibility scope', () => {
 		const refresh = subscribeSpyTo(store.refreshMediaDataWithMetadata());
 		expect(store.metadataList.supportedSorts).toEqual([]);
 		expect(mediaMetadataRequests).toHaveLength(1);
-		expect(mediaRequests).toHaveLength(0);
-		mediaMetadataRequests[0]!.next(generateResultDTO(metadataFor(5, PlexMediaType.Movie)));
-		expect(mediaMetadataRequests).toHaveLength(1);
 		expect(mediaRequests).toHaveLength(1);
 		mediaRequests[0]!.next(generateResultDTO(mediaFor(5)));
+		expect(store.loading).toBe(false);
+		expect(store.getMediaItems.map((item) => item.id)).toEqual([5]);
+		expect(store.metadataLoading).toBe(true);
+		expect(store.getSupportsComparison).toBe(true);
+		expect(store.getSupportsVideoQuality).toBe(true);
+		mediaMetadataRequests[0]!.next(generateResultDTO(metadataFor(5, PlexMediaType.Movie)));
 		filterMetadataRequests[0]!.next(generateResultDTO(filterMetadataFor(5)));
 		mediaRequests[0]!.complete();
 		mediaMetadataRequests[0]!.complete();
@@ -246,6 +319,7 @@ describe('MediaOverviewStore metadata visibility scope', () => {
 		const store = useMediaOverviewStore();
 		const { mediaMetadataRequests, filterMetadataRequests, mediaRequests } = setupControlledRequests();
 
+		// Act
 		const visibilityRefresh = subscribeSpyTo(store.refreshMediaDataWithMetadata());
 		mediaMetadataRequests[0]!.next(generateResultDTO(metadataFor(2, PlexMediaType.Movie)));
 		const searchRefresh = subscribeSpyTo(store.setFilterQuery('new-query'));

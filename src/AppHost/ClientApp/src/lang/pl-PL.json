@@ -695,12 +695,20 @@
         },
         "media-filter-menu": {
             "all": "Wszystko",
+            "no-languages": "Nie znaleziono pasujących języków.",
+            "no-options": "Nie znaleziono pasujących opcji.",
+            "load-error": "Nie udało się wczytać opcji filtra.",
+            "retry": "Spróbuj ponownie",
+            "search": "Szukaj: {category}",
+            "favorite": "Ulubione: {name}",
             "meta-data": {
                 "country": "Kraj",
                 "genre": "Genre",
                 "roles": "Role",
                 "quality": "Jakość",
-                "comparison-state": "Porównanie mediów"
+                "comparison-state": "Porównanie mediów",
+                "audio-language": "Język audio",
+                "subtitle-language": "Język napisów"
             }
         },
         "alert-display-debug": {

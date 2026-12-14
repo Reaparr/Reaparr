@@ -216,6 +216,28 @@ describe('MediaOverviewStore.setMedia()', () => {
 		]);
 	});
 
+	test('Should display matched TV counts instead of library totals on every filtered page', () => {
+		// Arrange
+		useSettingsStore().displaySettings.allOverviewViewMode = PlexMediaType.TvShow;
+		const store = useMediaOverviewStore();
+		store.metadata.subtitleLanguage = 'eng';
+		const shows = generatePlexMediaSlims({
+			config: { seed: 589, tvShowCount: 2 },
+			partialData: { plexServerId: 1, plexLibraryId: 27, type: PlexMediaType.TvShow },
+		});
+
+		// Act / Assert
+		for (const [index, show] of shows.entries()) {
+			store.addMediaPage({
+				...generatePlexMediaStatisticsDTO([show]), page: index + 1, pageSize: 1, queryHash: 'english',
+				mediaCount: 2, totalCount: 2, totalTvShowCount: 2,
+				seasonCount: 11, episodeCount: 151, totalSeasonCount: 20, totalEpisodeCount: 277,
+			});
+			expect([store.allTvShowCount, store.allSeasonCount, store.allEpisodeCount]).toEqual([2, 11, 151]);
+		}
+		expect(store.getMediaItems.map((item) => item.id)).toEqual(shows.map((show) => show.id));
+	});
+
 	test('Should correctly set TV show counts from statistics DTO', async () => {
 		// Arrange
 		const store = useMediaOverviewStore();

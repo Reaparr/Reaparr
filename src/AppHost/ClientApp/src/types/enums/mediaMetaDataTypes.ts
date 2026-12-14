@@ -5,4 +5,6 @@ export enum MediaMetaDataTypes {
 	Country = 'country',
 	Quality = 'quality',
 	ComparisonState = 'comparisonState',
+	AudioLanguage = 'audioLanguage',
+	SubtitleLanguage = 'subtitleLanguage',
 }

@@ -5,6 +5,7 @@
 		:size="size"
 		:style="styles"
 		:class="{ 'q-chip-background': hasBackground }"
+		:data-cy="cy"
 		outline>
 		<QText
 			:text-color="textColor"
@@ -23,11 +24,13 @@ const props = withDefaults(defineProps<{
 	size?: string;
 	clickable?: boolean;
 	hasBackground?: boolean;
+	cy?: string;
 }>(), {
 	color: 'primary',
 	size: 'md',
 	clickable: false,
 	hasBackground: false,
+	cy: undefined,
 });
 
 const styles = computed(() => {

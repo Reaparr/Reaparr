@@ -126,14 +126,14 @@
 						<QCol cols="auto">
 							<QAlert
 								type="warning">
-								<template v-if="mediaOverviewStore.allMediaMode">
-									{{ t('components.media-overview.no-media-items-available') }}
-								</template>
-								<template v-else-if="mediaOverviewStore.hasNoSearchResults">
+								<template v-if="mediaOverviewStore.hasNoSearchResults">
 									{{ t('components.media-overview.no-search-results', { query: mediaOverviewStore.filterQuery }) }}
 								</template>
 								<template v-else-if="mediaOverviewStore.hasNoFilterResults">
 									{{ t('components.media-overview.no-filter-results') }}
+								</template>
+								<template v-else-if="mediaOverviewStore.allMediaMode">
+									{{ t('components.media-overview.no-media-items-available') }}
 								</template>
 								<template v-else-if="library?.syncedAt === null">
 									{{ t('components.media-overview.library-not-yet-synced') }}
@@ -392,7 +392,7 @@ function onOptionsClosed(hasChanged: boolean, visibilityChanged: boolean) {
 function refreshCompletedLibrary(): void {
 	useSubscription(
 		libraryStore.refreshLibrary(props.libraryId).pipe(
-			switchMap(() => mediaOverviewStore.refreshMediaData()),
+			switchMap(() => mediaOverviewStore.refreshMediaDataWithMetadata()),
 		).subscribe(),
 	);
 }

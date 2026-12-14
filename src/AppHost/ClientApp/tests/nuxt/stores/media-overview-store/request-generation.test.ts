@@ -143,7 +143,7 @@ describe('MediaOverviewStore - Request generation ownership', () => {
 		expect(store.availableCountryIds).toEqual([40]);
 		expect(store.availableGenreIds).toEqual([41]);
 		expect(store.availableQualityIds).toEqual([42]);
-		expect(store.availableRoleIds).toEqual([43]);
+		expect(store.roles).toBeNull();
 		expect(store.getMediaItems).toEqual(secondPage.mediaList);
 	});
 
@@ -154,15 +154,10 @@ describe('MediaOverviewStore - Request generation ownership', () => {
 		const library = createLibrary(7);
 		libraryStore.updateLibrary(library);
 		const initialMetadataResponse = new Subject<ResultDTO<PlexMediaMetadataDTO>>();
-		const queryMetadataResponse = new Subject<ResultDTO<PlexMediaMetadataDTO>>();
 		const filterMetadataResponse = new Subject<ResultDTO<PlexMediaFilterMetadataDTO>>();
 		const initialMediaResponse = new Subject<ResultDTO<PlexMediaStatisticsDTO>>();
 		const queryMediaResponse = new Subject<ResultDTO<PlexMediaStatisticsDTO>>();
-		let metadataCall = 0;
-		const metadataRequest = vi.spyOn(plexLibraryApi, 'getLibraryMediaMetadata').mockImplementation(() =>
-			metadataCall++ === 0
-				? initialMetadataResponse.asObservable()
-				: queryMetadataResponse.asObservable());
+		const metadataRequest = vi.spyOn(plexLibraryApi, 'getLibraryMediaMetadata').mockReturnValue(initialMetadataResponse.asObservable());
 		const filterMetadataRequest = vi.spyOn(plexLibraryApi, 'getMetadataFilter').mockReturnValue(filterMetadataResponse.asObservable());
 		vi.spyOn(plexLibraryApi, 'getPlexLibraryByIdEndpoint').mockReturnValue(of(generateResultDTO(library)));
 		const queryPage = createPage('Q', 'query-new', 0);
@@ -175,22 +170,19 @@ describe('MediaOverviewStore - Request generation ownership', () => {
 		const query = subscribeSpyTo(store.setFilterQuery('new-query'));
 
 		// Assert
-		expect(metadataRequest).toHaveBeenCalledTimes(2);
+		expect(metadataRequest).toHaveBeenCalledTimes(1);
 		expect(filterMetadataRequest).toHaveBeenCalledTimes(1);
-		expect(mediaRequest).not.toHaveBeenCalled();
+		expect(mediaRequest.mock.calls.map(([query]) => query.q)).toEqual(['', 'new-query']);
 		expect(initialMediaResponse.observers).toHaveLength(0);
 
 		expect(store.loading).toBe(true);
 		expect(store.mediaLoadError).toBe(false);
 		// Act
-		initialMetadataResponse.next(generateResultDTO(createMetadata(11, PlexMediaType.Movie)));
+		initialMetadataResponse.next(generateResultDTO(createMetadata(42, PlexMediaType.Movie)));
 		initialMetadataResponse.complete();
-		expect(mediaRequest).not.toHaveBeenCalled();
 		expect(store.loading).toBe(true);
 		expect(store.mediaLoadError).toBe(false);
-		queryMetadataResponse.next(generateResultDTO(createMetadata(42, PlexMediaType.Movie)));
-		queryMetadataResponse.complete();
-		expect(mediaRequest).toHaveBeenCalledTimes(1);
+		expect(mediaRequest).toHaveBeenCalledTimes(2);
 		queryMediaResponse.next(generateResultDTO(queryPage));
 		queryMediaResponse.complete();
 		await query.onComplete();
@@ -204,7 +196,7 @@ describe('MediaOverviewStore - Request generation ownership', () => {
 		expect(store.availableCountryIds).toEqual([40]);
 		expect(store.availableGenreIds).toEqual([41]);
 		expect(store.availableQualityIds).toEqual([42]);
-		expect(store.availableRoleIds).toEqual([43]);
+		expect(store.roles).toBeNull();
 		expect(store.getMediaItems).toEqual(queryPage.mediaList);
 		expect(store.loading).toBe(false);
 		expect(store.mediaLoadError).toBe(false);
@@ -247,7 +239,7 @@ describe('MediaOverviewStore - Request generation ownership', () => {
 		firstMediaResponse.complete();
 		expect(store.libraryId).toBe(secondLibrary.id);
 		expect(store.metadataList.mediaCount).toBe(0);
-		expect(store.availableRoleIds).toEqual([]);
+		expect(store.roles).toBeNull();
 		expect(store.getMediaItems).toEqual([]);
 		secondLibraryResponse.next(generateResultDTO(secondLibrary));
 		secondLibraryResponse.complete();
@@ -264,7 +256,7 @@ describe('MediaOverviewStore - Request generation ownership', () => {
 		expect(store.libraryId).toBe(secondLibrary.id);
 		expect(store.metadataList.mediaCount).toBe(22);
 		expect(store.availableCountryIds).toEqual([20]);
-		expect(store.availableRoleIds).toEqual([23]);
+		expect(store.availableGenreIds).toEqual([21]);
 		expect(store.getMediaItems).toEqual(newPage.mediaList);
 	});
 

@@ -1,20 +1,25 @@
 <template>
 	<q-menu
+		class="media-filter-popup"
 		:offset="[0, 12]"
-		@hide="menuIndex = MediaMetaDataTypes.None">
-		<q-list class="media-filter-menu-list">
+		:no-esc-dismiss="showMenuSearch"
+		@hide="goBackToMainMenu">
+		<q-list
+			class="media-filter-menu-list"
+			@keyup.esc="closeSearch">
 			<!-- Categories -->
 			<template v-if="menuIndex === MediaMetaDataTypes.None">
 				<q-item
 					v-close-popup
+					data-cy="media-filter-menu-all"
 					clickable
 					@click="clearMetadataFilter()">
 					<q-item-section>{{ t('components.media-filter-menu.all') }}</q-item-section>
 				</q-item>
 				<q-separator />
 				<q-item
-					v-for="(item, index) in menuItems"
-					:key="index"
+					v-for="item in menuItems"
+					:key="item.type"
 					:data-cy="`media-filter-menu-category-${item.type}`"
 					clickable
 					@click="onMenuOpen(item.type)">
@@ -24,6 +29,7 @@
 			<!-- Menu Level 2 -->
 			<template v-else>
 				<q-item
+					data-cy="media-filter-back"
 					clickable
 					@click="goBackToMainMenu()">
 					<q-item-section avatar>
@@ -31,95 +37,99 @@
 							size="2em"
 							name="mdi-chevron-left" />
 					</q-item-section>
-					<q-item-section>
-						{{ menuItems.find((item) => item.type === menuIndex)?.text }}
-					</q-item-section>
+					<q-item-section>{{ categoryLabel }}</q-item-section>
 					<q-item-section side>
 						<IconButton
+							ref="searchButton"
+							cy="media-filter-search"
+							:aria-label="searchLabel"
+							:aria-expanded="showMenuSearch"
 							icon="mdi-magnify"
 							@click.stop="toggleMenuSearch" />
 					</q-item-section>
 				</q-item>
 				<!-- Search Input -->
-				<q-item
-					v-if="showMenuSearch"
-					clickable>
+				<q-item v-if="showMenuSearch">
 					<q-input
 						v-model="menuFilterQuery"
+						:aria-label="searchLabel"
+						autofocus
 						color="red"
 						class="full-width"
 						dense />
 				</q-item>
 				<q-separator />
 				<div
-					v-if="mediaOverviewStore.filterMetadataLoading"
+					v-if="optionsLoading"
+					data-cy="media-filter-loading"
 					class="q-pa-md text-center">
 					<QSpinnerDots
 						size="2em"
 						color="primary" />
 				</div>
+				<div
+					v-else-if="optionsError"
+					class="q-pa-md text-center"
+					role="alert">
+					<div>{{ t('components.media-filter-menu.load-error') }}</div>
+					<q-btn
+						flat
+						data-cy="media-filter-retry"
+						:label="t('components.media-filter-menu.retry')"
+						@click="retryOptions" />
+				</div>
+				<q-item v-else-if="!hasOptions">
+					<q-item-section role="status">
+						{{ isLanguageMenu ? t('components.media-filter-menu.no-languages') : t('components.media-filter-menu.no-options') }}
+					</q-item-section>
+				</q-item>
+				<QVirtualScroll
+					v-else-if="menuIndex !== MediaMetaDataTypes.Quality && menuIndex !== MediaMetaDataTypes.ComparisonState"
+					:key="menuFilterQuery"
+					v-slot="{ item: option }"
+					class="media-filter-options"
+					data-cy="media-filter-options"
+					:items="visibleOptions"
+					:virtual-scroll-item-size="48">
+					<div
+						:key="option.id"
+						class="row no-wrap items-center q-pr-sm">
+						<q-item
+							class="col"
+							:data-cy="isLanguageMenu ? `media-filter-language-${menuIndex}-${option.id}` : `media-filter-${menuIndex}-${option.id}`"
+							:aria-pressed="option.id === filterOptions.selected"
+							role="button"
+							clickable
+							@click="selectOption(option.id)">
+							<q-item-section avatar>
+								<q-icon
+									v-if="option.id === filterOptions.selected"
+									name="mdi-check" />
+							</q-item-section>
+							<q-item-section>{{ option.name }}</q-item-section>
+						</q-item>
+						<IconButton
+							:cy="`media-filter-favorite-${menuIndex}-${option.id}`"
+							:aria-label="t('components.media-filter-menu.favorite', { name: option.name })"
+							:aria-pressed="isFavorite(option)"
+							:icon="isFavorite(option) ? 'mdi-star' : 'mdi-star-outline'"
+							:class="isFavorite(option) ? 'text-amber' : 'text-grey-5'"
+							size="md"
+							@click="toggleFavorite(option)" />
+					</div>
+				</QVirtualScroll>
 				<QScroll
 					v-else
 					:fit="false"
 					width="100%"
 					:height="'260px'">
-					<!-- Show Genres Sub-Menu -->
-					<template v-if="menuIndex === MediaMetaDataTypes.Genres">
-						<q-item
-							v-for="genre in mediaOverviewStore.getGenres.filter(x => x.name.toLowerCase().includes(menuFilterQuery.toLowerCase()))"
-							:key="genre.id"
-							clickable
-							@click="useSubscription(mediaOverviewStore.setGenreFilter(genre.id).subscribe())">
-							<q-item-section avatar>
-								<q-icon
-									v-if="genre.id === mediaOverviewStore.metadata.genreId"
-									name="mdi-check" />
-							</q-item-section>
-							<q-item-section>
-								{{ genre.name }}
-							</q-item-section>
-						</q-item>
-					</template>
-
-					<!-- Show Countries Sub-Menu -->
-					<template v-if="menuIndex === MediaMetaDataTypes.Country">
-						<q-item
-							v-for="country in mediaOverviewStore.getCountries.filter(x => x.name.toLowerCase().includes(menuFilterQuery.toLowerCase()))"
-							:key="country.id"
-							clickable
-							@click="useSubscription(mediaOverviewStore.setCountryFilter(country.id).subscribe())">
-							<q-item-section avatar>
-								<q-icon
-									v-if="country.id === mediaOverviewStore.metadata.countryId"
-									name="mdi-check" />
-							</q-item-section>
-							<q-item-section>{{ country.name }}</q-item-section>
-						</q-item>
-					</template>
-
-					<!-- Show Roles Sub-Menu -->
-					<template v-if="menuIndex === MediaMetaDataTypes.Roles">
-						<q-item
-							v-for="role in mediaOverviewStore.getRoles.filter(x => x.name.toLowerCase().includes(menuFilterQuery.toLowerCase()))"
-							:key="role.id"
-							clickable
-							@click="useSubscription(mediaOverviewStore.setRoleFilter(role.id).subscribe())">
-							<q-item-section avatar>
-								<q-icon
-									v-if="role.id === mediaOverviewStore.metadata.roleId"
-									name="mdi-check" />
-							</q-item-section>
-							<q-item-section>{{ role.name }}</q-item-section>
-						</q-item>
-					</template>
-
 					<!-- Show Quality Sub-Menu -->
 					<template v-if="menuIndex === MediaMetaDataTypes.Quality">
 						<q-item
-							v-for="qualityDto in mediaOverviewStore.getQualities.filter(x => x.name.toLowerCase().includes(menuFilterQuery.toLowerCase()))"
+							v-for="qualityDto in qualityOptions"
 							:key="qualityDto.name"
 							clickable
-							@click="useSubscription(mediaOverviewStore.setQualityFilter(qualityDto.id).subscribe())">
+							@click="selectQuality(qualityDto.id)">
 							<q-item-section avatar>
 								<q-icon
 									v-if="qualityDto.id === mediaOverviewStore.metadata.qualityId"
@@ -137,7 +147,7 @@
 							v-for="comparisonState in comparisonStateOptions"
 							:key="comparisonState.value"
 							clickable
-							@click="useSubscription(mediaOverviewStore.setComparisonStateFilter(comparisonState.value).subscribe())">
+							@click="selectComparisonState(comparisonState.value)">
 							<q-item-section avatar>
 								<q-icon
 									v-if="comparisonState.value === mediaOverviewStore.metadata.comparisonState"
@@ -162,14 +172,12 @@
 
 <script setup lang="ts">
 import { get, set } from '@vueuse/core';
+import { useSubscription } from '@vueuse/rxjs';
+import { type IMediaFilterOption, useMediaFilterFavorites } from '@composables';
 import { PlexMediaComparisonState, PlexMediaType } from '@dto';
 import { MediaMetaDataTypes } from '@enums';
-import IconButton from '@components/Buttons/IconButton.vue';
+import type IconButton from '@components/Buttons/IconButton.vue';
 import { useLibraryStore, useMediaOverviewStore, useServerStore } from '@store';
-
-const menuIndex = ref<MediaMetaDataTypes>(MediaMetaDataTypes.None);
-const showMenuSearch = ref(false);
-const menuFilterQuery = ref<string>('');
 
 const telemetry = useTelemetry();
 const mediaOverviewStore = useMediaOverviewStore();
@@ -177,44 +185,76 @@ const libraryStore = useLibraryStore();
 const serverStore = useServerStore();
 const { t } = useI18n();
 
-const menuItems = computed((): { text: string; type: MediaMetaDataTypes }[] => [
-	{
-		text: t('components.media-filter-menu.meta-data.country'),
-		type: MediaMetaDataTypes.Country,
-	},
-	{
-		text: t('components.media-filter-menu.meta-data.genre'),
-		type: MediaMetaDataTypes.Genres,
-	},
-	{
-		text: t('components.media-filter-menu.meta-data.roles'),
-		type: MediaMetaDataTypes.Roles,
-	},
-	{
-		text: t('components.media-filter-menu.meta-data.quality'),
-		type: MediaMetaDataTypes.Quality,
-	},
-	{
-		text: t('components.media-filter-menu.meta-data.comparison-state'),
-		type: MediaMetaDataTypes.ComparisonState,
-	},
-].filter((item) => {
+const menuIndex = ref<MediaMetaDataTypes>(MediaMetaDataTypes.None);
+const showMenuSearch = ref(false);
+const searchButton = useTemplateRef<InstanceType<typeof IconButton>>('searchButton');
+const menuFilterQuery = ref<string>('');
+const { isFavorite, toggleFavorite, pinFavorites } = useMediaFilterFavorites(menuIndex);
+
+const normalizedQuery = computed(() => get(menuFilterQuery).trim().toLowerCase());
+const menuItems = computed((): { text: string; type: MediaMetaDataTypes }[] => {
 	const isMovieOrTv = [PlexMediaType.Movie, PlexMediaType.TvShow].includes(mediaOverviewStore.getMediaType);
-	switch (item.type) {
-		case MediaMetaDataTypes.Quality:
-			return mediaOverviewStore.getSupportsVideoQuality && (isMovieOrTv || mediaOverviewStore.availableQualityIds.length > 0);
-		case MediaMetaDataTypes.ComparisonState:
-			return mediaOverviewStore.getSupportsComparison;
-		case MediaMetaDataTypes.Country:
-			return isMovieOrTv || mediaOverviewStore.availableCountryIds.length > 0;
-		case MediaMetaDataTypes.Genres:
-			return isMovieOrTv || mediaOverviewStore.availableGenreIds.length > 0;
-		case MediaMetaDataTypes.Roles:
-			return isMovieOrTv || mediaOverviewStore.availableRoleIds.length > 0;
-		default:
-			return false;
-	}
-}));
+	return [
+		{
+			text: t('components.media-filter-menu.meta-data.country'),
+			type: MediaMetaDataTypes.Country,
+		},
+		{
+			text: t('components.media-filter-menu.meta-data.genre'),
+			type: MediaMetaDataTypes.Genres,
+		},
+		{
+			text: t('components.media-filter-menu.meta-data.roles'),
+			type: MediaMetaDataTypes.Roles,
+		},
+		{
+			text: t('components.media-filter-menu.meta-data.quality'),
+			type: MediaMetaDataTypes.Quality,
+		},
+		{
+			text: t('components.media-filter-menu.meta-data.comparison-state'),
+			type: MediaMetaDataTypes.ComparisonState,
+		},
+		{
+			text: t('components.media-filter-menu.meta-data.audio-language'),
+			type: MediaMetaDataTypes.AudioLanguage,
+		},
+		{
+			text: t('components.media-filter-menu.meta-data.subtitle-language'),
+			type: MediaMetaDataTypes.SubtitleLanguage,
+		},
+	].filter((item) => {
+		switch (item.type) {
+			case MediaMetaDataTypes.Quality:
+				return mediaOverviewStore.getSupportsVideoQuality;
+			case MediaMetaDataTypes.ComparisonState:
+				return mediaOverviewStore.getSupportsComparison;
+			case MediaMetaDataTypes.AudioLanguage:
+			case MediaMetaDataTypes.SubtitleLanguage:
+				return mediaOverviewStore.getSupportsStreamLanguages;
+			case MediaMetaDataTypes.Country:
+				return isMovieOrTv || mediaOverviewStore.availableCountryIds.length > 0;
+			case MediaMetaDataTypes.Genres:
+				return isMovieOrTv || mediaOverviewStore.availableGenreIds.length > 0;
+			case MediaMetaDataTypes.Roles:
+				return isMovieOrTv || mediaOverviewStore.metadataList.roleCount > 0;
+			default:
+				return false;
+		}
+	});
+});
+const categoryLabel = computed(() => get(menuItems).find((item) => item.type === get(menuIndex))?.text);
+const searchLabel = computed(() => t('components.media-filter-menu.search', { category: get(categoryLabel) }));
+const optionsLoading = computed(() => {
+	if (get(menuIndex) === MediaMetaDataTypes.ComparisonState) return false;
+	if (get(menuIndex) === MediaMetaDataTypes.Roles) return mediaOverviewStore.rolesLoading;
+	return mediaOverviewStore.filterMetadataLoading || (!get(isLanguageMenu) && mediaOverviewStore.metadataLoading);
+});
+const optionsError = computed(() => {
+	if (get(menuIndex) === MediaMetaDataTypes.ComparisonState) return false;
+	if (get(menuIndex) === MediaMetaDataTypes.Roles) return mediaOverviewStore.rolesError;
+	return mediaOverviewStore.filterMetadataError || (!get(isLanguageMenu) && mediaOverviewStore.metadataError);
+});
 const isOwnedLibrary = computed(() => {
 	if (mediaOverviewStore.allMediaMode)
 		return false;
@@ -251,22 +291,112 @@ const possibleComparisonStates = computed((): PlexMediaComparisonState[] => {
 	];
 });
 const comparisonStateOptions = computed(() => {
+	const query = get(normalizedQuery);
 	return mediaOverviewStore.getComparisonStateOptions.filter((x) => {
 		if (!get(possibleComparisonStates).includes(x.value))
 			return false;
 
-		return x.label.toLowerCase().includes(get(menuFilterQuery).toLowerCase());
+		return !query || x.label.toLowerCase().includes(query);
 	});
 });
 
-withDefaults(defineProps<{
-	libraryId?: number;
-}>(), {
-	libraryId: 0,
+const isLanguageMenu = computed(() => get(menuIndex) === MediaMetaDataTypes.AudioLanguage || get(menuIndex) === MediaMetaDataTypes.SubtitleLanguage);
+const filterOptions = computed(() => {
+	const { metadata } = mediaOverviewStore;
+	switch (get(menuIndex)) {
+		case MediaMetaDataTypes.Genres:
+			return { items: mediaOverviewStore.getGenres, selected: metadata.genreId };
+		case MediaMetaDataTypes.Country:
+			return { items: mediaOverviewStore.getCountries, selected: metadata.countryId };
+		case MediaMetaDataTypes.Roles:
+			return { items: mediaOverviewStore.getRoles, selected: metadata.roleId };
+		case MediaMetaDataTypes.AudioLanguage:
+		case MediaMetaDataTypes.SubtitleLanguage: {
+			const audio = get(menuIndex) === MediaMetaDataTypes.AudioLanguage;
+			const codes = audio ? mediaOverviewStore.availableAudioLanguages : mediaOverviewStore.availableSubtitleLanguages;
+			return {
+				items: mediaOverviewStore.getLanguageOptions(codes).map(({ code, label }) => ({ id: code, name: label })),
+				selected: audio ? metadata.audioLanguage : metadata.subtitleLanguage,
+			};
+		}
+		default:
+			return { items: [], selected: null };
+	}
 });
+
+const matches = computed<IMediaFilterOption[]>(() => {
+	const { items } = get(filterOptions);
+	const query = get(normalizedQuery);
+	if (!query) return items;
+	return items.filter(({ name, id }) => name.toLowerCase().includes(query)
+		|| (typeof id === 'string' && id.includes(query)));
+});
+const visibleOptions = computed(() => pinFavorites(get(matches)));
+
+const qualityOptions = computed(() => {
+	const query = get(normalizedQuery);
+	return mediaOverviewStore.getQualities.filter((item) => !query || item.name.toLowerCase().includes(query));
+});
+const hasOptions = computed(() => {
+	if (get(menuIndex) === MediaMetaDataTypes.Quality) return get(qualityOptions).length > 0;
+	if (get(menuIndex) === MediaMetaDataTypes.ComparisonState) return get(comparisonStateOptions).length > 0;
+	return get(visibleOptions).length > 0;
+});
+
+watch(() => get(menuIndex) === MediaMetaDataTypes.Roles && mediaOverviewStore.roles === null && !mediaOverviewStore.rolesLoading && !mediaOverviewStore.rolesError, (needsRoles) => {
+	if (needsRoles) useSubscription(mediaOverviewStore.loadRoles().subscribe());
+});
+
+function retryOptions(): void {
+	if (get(menuIndex) === MediaMetaDataTypes.Roles) {
+		useSubscription(mediaOverviewStore.loadRoles().subscribe());
+	} else {
+		useSubscription(mediaOverviewStore.retryFilterMetadata().subscribe());
+	}
+}
+
+function selectQuality(qualityId: number): void {
+	useSubscription(mediaOverviewStore.setQualityFilter(qualityId).subscribe());
+}
+
+function selectComparisonState(comparisonState: PlexMediaComparisonState): void {
+	useSubscription(mediaOverviewStore.setComparisonStateFilter(comparisonState).subscribe());
+}
+
+function selectOption(id: number | string): void {
+	if (typeof id === 'string') {
+		const request = get(menuIndex) === MediaMetaDataTypes.AudioLanguage
+			? mediaOverviewStore.setAudioLanguageFilter(id)
+			: mediaOverviewStore.setSubtitleLanguageFilter(id);
+		useSubscription(request.subscribe());
+		return;
+	}
+	switch (get(menuIndex)) {
+		case MediaMetaDataTypes.Genres:
+			useSubscription(mediaOverviewStore.setGenreFilter(id).subscribe());
+			break;
+		case MediaMetaDataTypes.Country:
+			useSubscription(mediaOverviewStore.setCountryFilter(id).subscribe());
+			break;
+		case MediaMetaDataTypes.Roles:
+			useSubscription(mediaOverviewStore.setRoleFilter(id).subscribe());
+			break;
+	}
+}
 
 function onMenuOpen(category: MediaMetaDataTypes) {
 	set(menuIndex, category);
+	set(menuFilterQuery, '');
+}
+function closeSearch(event: KeyboardEvent) {
+	if (!get(showMenuSearch) || event.isComposing) return;
+	event.stopPropagation();
+	if (get(menuFilterQuery)) {
+		set(menuFilterQuery, '');
+		return;
+	}
+	set(showMenuSearch, false);
+	get(searchButton)?.$el.focus();
 }
 function toggleMenuSearch() {
 	set(showMenuSearch, !get(showMenuSearch));
@@ -289,14 +419,20 @@ function clearMetadataFilter() {
 </script>
 
 <style lang="scss">
+.media-filter-popup {
+  width: min(400px, calc(100vw - 32px));
+}
+
 .media-filter-menu-list {
-  min-width: 400px;
+  overflow-wrap: anywhere;
+}
+
+.media-filter-options {
+  height: 260px;
 }
 
 @media (max-width: $breakpoint-sm-max) {
   .media-filter-menu-list {
-    width: min(400px, calc(100vw - 32px));
-    min-width: min(400px, calc(100vw - 32px));
     max-height: min(70dvh, 600px);
     overflow-y: auto;
   }

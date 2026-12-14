@@ -1635,10 +1635,12 @@ export interface PlexMediaDataDTO {
 }
 
 export interface PlexMediaFilterMetadataDTO {
+  audioLanguages?: ListOfString;
   countries: ListOfInt32;
   genres: ListOfInt32;
   qualities: ListOfInt32;
   roles: ListOfInt32;
+  subtitleLanguages?: ListOfString;
 }
 
 export interface PlexMediaMetadataDTO {

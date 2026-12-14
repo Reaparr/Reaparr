@@ -24,7 +24,18 @@ describe('MediaOverviewStore - Filter / Search', () => {
 	beforeEach(() => {
 		mock = getAxiosMock();
 		setActivePinia(createPinia());
+		set(useRouteQuery<string>('audioLanguage', ''), undefined);
+		set(useRouteQuery<string>('subtitleLanguage', ''), undefined);
 	});
+
+	function mockEmptyMetadataAndMedia() {
+		mock.onGet('/api/PlexMedia').reply(200, generateResultDTO(generatePlexMediaStatisticsDTO([])));
+		mock.onGet(/\/api\/PlexLibrary\/0\/metadata/).reply((request) => [200, generateResultDTO({
+			mediaCount: 0, countryCount: 0, genreCount: 0, roleCount: 0, qualityCount: 0,
+			countries: [], genres: [], roles: [], qualities: [],
+			supportedSorts: generateSupportedSorts(request.params.mediaType as PlexMediaType),
+		})]);
+	}
 
 	async function loadMovies(store: ReturnType<typeof useMediaOverviewStore>, count = 20) {
 		const type = PlexMediaType.Movie;
@@ -124,6 +135,112 @@ describe('MediaOverviewStore - Filter / Search', () => {
 		expect(store.filterQuery).toBe('');
 		expect(get(useRouteQuery('q', ''))).toBe('');
 		expect(mock.history.get.filter((request) => request.url === '/api/PlexMedia').at(-1)).toMatchObject({ params: { q: '' } });
+	});
+
+	test('Should combine language filters in requests, restore them from route, and clear them', async () => {
+		// Arrange
+		useSettingsStore().displaySettings.allOverviewViewMode = PlexMediaType.Movie;
+		const audioLanguageQuery = useRouteQuery<string>('audioLanguage', '');
+		const subtitleLanguageQuery = useRouteQuery<string>('subtitleLanguage', '');
+		set(audioLanguageQuery, 'eng');
+		set(subtitleLanguageQuery, 'nld');
+		const store = useMediaOverviewStore();
+		mockEmptyMetadataAndMedia();
+
+		// Act
+		store.applyRouteQueryState();
+		await subscribeSpyTo(store.refreshMediaData()).onComplete();
+		await subscribeSpyTo(store.setAudioLanguageFilter('ENG')).onComplete();
+		await subscribeSpyTo(store.setSubtitleLanguageFilter('nld')).onComplete();
+
+		// Assert
+		expect(mock.history.get.at(-1)?.params).toMatchObject({ audioLanguage: 'eng', subtitleLanguage: 'nld' });
+		const chipKeys = store.getFilterChips.map(({ key }) => key);
+		expect(chipKeys).toContain('audioLanguage');
+		expect(chipKeys).toContain('subtitleLanguage');
+		expect(store.getFilterChips.map(({ text }) => text)).toEqual(['Audio language: English', 'Subtitle language: Dutch']);
+		expect(store.metadata.audioLanguage).toBe('eng');
+		expect(store.metadata.subtitleLanguage).toBe('nld');
+		await subscribeSpyTo(store.initializeLibrary(0)).onComplete();
+		expect(store.metadata.audioLanguage).toBe('eng');
+		expect(store.metadata.subtitleLanguage).toBe('nld');
+
+		// Act
+		store.clearMetaDataFilter();
+		await subscribeSpyTo(store.refreshMediaData()).onComplete();
+		expect(mock.history.get.at(-1)?.params.audioLanguage).toBeUndefined();
+		expect(mock.history.get.at(-1)?.params.subtitleLanguage).toBeUndefined();
+		expect(get(useRouteQuery('audioLanguage', ''))).toBe('');
+		expect(get(useRouteQuery('subtitleLanguage', ''))).toBe('');
+		setActivePinia(createPinia());
+		useSettingsStore().displaySettings.allOverviewViewMode = PlexMediaType.Movie;
+		const reopened = useMediaOverviewStore();
+		await subscribeSpyTo(reopened.initializeLibrary(0)).onComplete();
+
+		// Assert
+		expect(reopened.metadata.audioLanguage).toBe('');
+		expect(reopened.metadata.subtitleLanguage).toBe('');
+	});
+
+	test('Should clear language filters when switching to an unsupported all-media type', async () => {
+		// Arrange
+		const settings = useSettingsStore();
+		settings.displaySettings.allOverviewViewMode = PlexMediaType.Movie;
+		const store = useMediaOverviewStore();
+		mockEmptyMetadataAndMedia();
+
+		// Act
+		await subscribeSpyTo(store.setAudioLanguageFilter('eng')).onComplete();
+		await subscribeSpyTo(store.setSubtitleLanguageFilter('nld')).onComplete();
+		settings.displaySettings.allOverviewViewMode = PlexMediaType.MusicArtist;
+		await subscribeSpyTo(store.initializeLibrary(0)).onComplete();
+
+		// Assert
+		expect(store.metadata.audioLanguage).toBe('');
+		expect(store.metadata.subtitleLanguage).toBe('');
+	});
+
+	test('Should strip und and unsupported language filters from route query and requests', async () => {
+		// Arrange
+		const settings = useSettingsStore();
+		settings.displaySettings.allOverviewViewMode = PlexMediaType.Movie;
+		const audioLanguageQuery = useRouteQuery<string>('audioLanguage', '');
+		const subtitleLanguageQuery = useRouteQuery<string>('subtitleLanguage', '');
+		set(audioLanguageQuery, 'UND');
+		set(subtitleLanguageQuery, ' und ');
+		const store = useMediaOverviewStore();
+		mockEmptyMetadataAndMedia();
+
+		// Act
+		store.applyRouteQueryState();
+		await subscribeSpyTo(store.refreshMediaData()).onComplete();
+
+		// Assert
+		expect(store.metadata.audioLanguage).toBe('');
+		expect(store.metadata.subtitleLanguage).toBe('');
+		expect(get(audioLanguageQuery)).toBe('');
+		expect(get(subtitleLanguageQuery)).toBe('');
+		expect(mock.history.get.filter((request) => request.url === '/api/PlexMedia').at(-1)?.params).toMatchObject({
+			audioLanguage: undefined,
+			subtitleLanguage: undefined,
+		});
+
+		// Act: setting 'und' on video or any language on music must not send language params
+		await subscribeSpyTo(store.setAudioLanguageFilter('und')).onComplete();
+		expect(store.metadata.audioLanguage).toBe('');
+		expect(mock.history.get.filter((request) => request.url === '/api/PlexMedia').at(-1)?.params.audioLanguage).toBeUndefined();
+
+		settings.displaySettings.allOverviewViewMode = PlexMediaType.MusicArtist;
+		await subscribeSpyTo(store.setAudioLanguageFilter('eng')).onComplete();
+		await subscribeSpyTo(store.setSubtitleLanguageFilter('nld')).onComplete();
+
+		// Assert
+		expect(store.metadata.audioLanguage).toBe('');
+		expect(store.metadata.subtitleLanguage).toBe('');
+		expect(mock.history.get.filter((request) => request.url === '/api/PlexMedia').at(-1)?.params).toMatchObject({
+			audioLanguage: undefined,
+			subtitleLanguage: undefined,
+		});
 	});
 
 	test('setFilterQuery should request media from the backend', async () => {

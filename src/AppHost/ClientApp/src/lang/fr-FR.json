@@ -696,12 +696,20 @@
         },
         "media-filter-menu": {
             "all": "Tous",
+            "no-languages": "Aucune langue correspondante.",
+            "no-options": "Aucune option correspondante.",
+            "load-error": "Impossible de charger les options du filtre.",
+            "retry": "Réessayer",
+            "search": "Rechercher : {category}",
+            "favorite": "Favori : {name}",
             "meta-data": {
                 "country": "Pays",
                 "genre": "Genre",
                 "roles": "Les rôles",
                 "quality": "Qualité",
-                "comparison-state": "Comparaison des médias"
+                "comparison-state": "Comparaison des médias",
+                "audio-language": "Langue audio",
+                "subtitle-language": "Langue des sous-titres"
             }
         },
         "alert-display-debug": {
