@@ -11,6 +11,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         await SetupDatabase(55200, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 2;
         });
         var dbContext = IDbContext;
@@ -143,6 +144,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         await SetupDatabase(55201, config =>
         {
             config.PlexServerCount = 2;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 2;
         });
         var dbContext = IDbContext;
@@ -273,6 +275,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         await SetupDatabase(55202, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 2;
         });
         var dbContext = IDbContext;
@@ -346,6 +349,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         await SetupDatabase(55203, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 2;
         });
         var dbContext = IDbContext;
@@ -440,6 +444,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         await SetupDatabase(55204, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
@@ -545,6 +550,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         await SetupDatabase(55205, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
@@ -680,6 +686,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         await SetupDatabase(55207, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
@@ -737,19 +744,27 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
     }
 
     [Test]
-    public async Task ShouldNotClaimDisabledLibrary_WhenEnabledLibraryIsQueued()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldSkipHigherPriorityLibrary_WhenDisabledOrInaccessible(bool disabled)
     {
         // Arrange
         await SetupDatabase(55208, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 2;
         });
         var dbContext = IDbContext;
         var libraries = await dbContext.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
-        await dbContext
-            .PlexLibraries.Where(x => x.Id == libraries[1].Id)
-            .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsEnabled, false), CancellationToken);
+        if (disabled)
+            await dbContext
+                .PlexLibraries.Where(x => x.Id == libraries[1].Id)
+                .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsEnabled, false), CancellationToken);
+        else
+            await dbContext
+                .PlexAccountLibraries.Where(x => x.PlexLibraryId == libraries[1].Id)
+                .ExecuteDeleteAsync(CancellationToken);
         dbContext.LibrarySyncJobQueues.AddRange(
             libraries.Select(
                 (library, index) =>
@@ -828,6 +843,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         await SetupDatabase(55209, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 2;
         });
         var dbContext = IDbContext;
@@ -911,6 +927,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         await SetupDatabase(55210, config =>
         {
             config.PlexServerCount = 2;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;

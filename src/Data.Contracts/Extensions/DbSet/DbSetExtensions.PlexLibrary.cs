@@ -7,6 +7,26 @@ public static class DbSetExtensionsPlexLibrary
     public static IQueryable<PlexLibrary> IgnoreIsEnabledFilter(this IQueryable<PlexLibrary> query) =>
         query.IgnoreQueryFilters(["IsEnabled"]);
 
+    public static IQueryable<PlexAccountServer> WhereHasSyncToken(this IQueryable<PlexAccountServer> query) =>
+        query.Where(link =>
+            link.PlexAccount!.IsEnabled && link.PlexAccount.IsValidated && !string.IsNullOrWhiteSpace(link.AuthToken)
+        );
+
+    public static IQueryable<PlexLibrary> WhereCanSync(this IQueryable<PlexLibrary> query, IReaparrDbContext dbContext)
+    {
+        var accounts = dbContext.PlexAccountServers.WhereHasSyncToken();
+        return query.Where(library =>
+            library.IsEnabled
+            && library.PlexServer!.IsEnabled
+            && library.PlexAccountLibraries.Any(access =>
+                access.PlexServerId == library.PlexServerId
+                && accounts.Any(account =>
+                    account.PlexServerId == library.PlexServerId && account.PlexAccountId == access.PlexAccountId
+                )
+            )
+        );
+    }
+
     public static Task<(long Movies, long Shows, long Seasons, long Episodes)> GetMediaTotalsAsync(
         this IQueryable<PlexLibrary> libraries,
         CancellationToken cancellationToken

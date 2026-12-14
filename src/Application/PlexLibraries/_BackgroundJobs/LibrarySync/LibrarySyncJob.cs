@@ -119,7 +119,7 @@ public class LibrarySyncJob : IJob
                 using var syncLease = await _mediaOverviewRebuildCoordinator.AcquireLibrarySyncLeaseAsync(
                     cancellationToken
                 );
-                var claimed = await UpdateQueueItemAsync(LibrarySyncJobStatus.Processing, requireEnabledServer: true);
+                var claimed = await UpdateQueueItemAsync(LibrarySyncJobStatus.Processing);
                 if (claimed != 1)
                 {
                     shouldDispatch = false;
@@ -227,8 +227,7 @@ public class LibrarySyncJob : IJob
     private async Task<int> UpdateQueueItemAsync(
         LibrarySyncJobStatus status,
         string? errorMessage = null,
-        bool isServerOffline = false,
-        bool requireEnabledServer = false
+        bool isServerOffline = false
     )
     {
         var query = _dbContext
@@ -238,10 +237,8 @@ public class LibrarySyncJob : IJob
                 && x.PlexLibraryId == _libraryId
                 && x.Status == LibrarySyncJobStatus.Processing
             );
-        if (requireEnabledServer)
-            query = query.Where(x =>
-                _dbContext.PlexServers.Any(server => server.Id == x.PlexServerId && server.IsEnabled)
-            );
+        if (status == LibrarySyncJobStatus.Processing)
+            query = query.WhereCanSync(_dbContext);
 
         return status switch
         {

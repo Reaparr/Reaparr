@@ -51,7 +51,8 @@ public class CheckPlexLibrariesForUpdatesJob : IJob
                 }
 
                 var accountMappings = await _dbContext
-                    .PlexAccountServers.Where(x => enabledServerIds.Contains(x.PlexServerId))
+                    .PlexAccountServers.WhereHasSyncToken()
+                    .Where(x => enabledServerIds.Contains(x.PlexServerId))
                     .GroupBy(x => x.PlexServerId)
                     .Select(x => new { PlexServerId = x.Key, PlexAccountId = x.Min(y => y.PlexAccountId) })
                     .ToDictionaryAsync(x => x.PlexServerId, x => x.PlexAccountId, cancellationToken);
@@ -62,8 +63,8 @@ public class CheckPlexLibrariesForUpdatesJob : IJob
                     if (!accountMappings.TryGetValue(serverId, out var accountId) || accountId <= 0)
                     {
                         _log.Here()
-                            .Warning(
-                                "No Plex account-server token mapping found for PlexServer with id {PlexServerId}; skipping refresh",
+                            .Verbose(
+                                "No eligible Plex account for PlexServer with id {PlexServerId}; skipping refresh",
                                 serverId
                             );
                         continue;
@@ -95,7 +96,8 @@ public class CheckPlexLibrariesForUpdatesJob : IJob
                 }
 
                 var outdatedLibraryIds = await _dbContext
-                    .PlexLibraries.Where(x => serversWithTokenMappings.Contains(x.PlexServerId) && x.Outdated)
+                    .PlexLibraries.WhereCanSync(_dbContext)
+                    .Where(x => serversWithTokenMappings.Contains(x.PlexServerId) && x.Outdated)
                     .Select(x => x.Id)
                     .ToListAsync(cancellationToken);
 

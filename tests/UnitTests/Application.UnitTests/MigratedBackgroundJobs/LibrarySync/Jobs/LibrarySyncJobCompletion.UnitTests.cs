@@ -182,6 +182,7 @@ public class LibrarySyncJobCompletionUnitTests : BaseUnitTest<LibrarySyncJob>
         await SetupDatabase(55109, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 2;
         });
         var dbContext = IDbContext;

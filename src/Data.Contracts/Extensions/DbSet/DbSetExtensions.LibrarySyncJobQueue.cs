@@ -5,6 +5,17 @@ public static class DbSetExtensionsLibrarySyncJobQueue
     public static IQueryable<LibrarySyncJobQueue> IgnoreIsEnabledFilter(this IQueryable<LibrarySyncJobQueue> query) =>
         query.IgnoreQueryFilters(["IsEnabled"]);
 
+    public static IQueryable<LibrarySyncJobQueue> WhereCanSync(
+        this IQueryable<LibrarySyncJobQueue> query,
+        IReaparrDbContext dbContext
+    )
+    {
+        var libraries = dbContext.PlexLibraries.WhereCanSync(dbContext);
+        return query.Where(job =>
+            libraries.Any(library => library.Id == job.PlexLibraryId && library.PlexServerId == job.PlexServerId)
+        );
+    }
+
     /// <summary>
     /// Resets completed, failed, or cancelled library sync jobs to queued for the specified library IDs.
     /// </summary>

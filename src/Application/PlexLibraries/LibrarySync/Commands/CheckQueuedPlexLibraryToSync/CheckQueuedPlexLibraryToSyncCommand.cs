@@ -29,12 +29,10 @@ public class CheckQueuedPlexLibraryToSyncCommandHandler : ICommandHandler<CheckQ
     )
     {
         // Group queued libraries by server
-        var librariesByServer = await _dbContext
-            .LibrarySyncJobQueues.Where(x =>
-                x.Status == LibrarySyncJobStatus.Queued
-                && x.PlexLibrary!.IsEnabled
-                && _dbContext.PlexServers.Any(server => server.Id == x.PlexServerId)
-            )
+        var queued = _dbContext
+            .LibrarySyncJobQueues.WhereCanSync(_dbContext)
+            .Where(x => x.Status == LibrarySyncJobStatus.Queued);
+        var librariesByServer = await queued
             .GroupBy(x => x.PlexServerId)
             .ToListAsync(cancellationToken: cancellationToken);
 
@@ -67,13 +65,8 @@ public class CheckQueuedPlexLibraryToSyncCommandHandler : ICommandHandler<CheckQ
                     );
 
                 // Mark all queued libraries for this server as waiting for the server to come online
-                await _dbContext
-                    .LibrarySyncJobQueues.Where(x =>
-                        x.PlexServerId == serverId
-                        && x.Status == LibrarySyncJobStatus.Queued
-                        && x.PlexLibrary!.IsEnabled
-                        && _dbContext.PlexServers.Any(server => server.Id == x.PlexServerId)
-                    )
+                await queued
+                    .Where(x => x.PlexServerId == serverId)
                     .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsServerOffline, true), cancellationToken);
 
                 continue;
@@ -96,14 +89,8 @@ public class CheckQueuedPlexLibraryToSyncCommandHandler : ICommandHandler<CheckQ
                     );
                 continue;
             }
-            await _dbContext
-                .LibrarySyncJobQueues.Where(x =>
-                    x.PlexServerId == serverId
-                    && x.Status == LibrarySyncJobStatus.Queued
-                    && x.IsServerOffline
-                    && x.PlexLibrary!.IsEnabled
-                    && _dbContext.PlexServers.Any(server => server.Id == x.PlexServerId)
-                )
+            await queued
+                .Where(x => x.PlexServerId == serverId && x.IsServerOffline)
                 .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsServerOffline, false), cancellationToken);
 
             var nextLibrary = serverGroup.OrderBy(x => x.Priority).First();
@@ -139,12 +126,11 @@ public class CheckQueuedPlexLibraryToSyncCommandHandler : ICommandHandler<CheckQ
         }
 
         var claimed = await _dbContext
-            .LibrarySyncJobQueues.Where(x =>
+            .LibrarySyncJobQueues.WhereCanSync(_dbContext)
+            .Where(x =>
                 x.PlexServerId == serverId
                 && x.PlexLibraryId == libraryId
                 && x.Status == LibrarySyncJobStatus.Queued
-                && x.PlexLibrary!.IsEnabled
-                && _dbContext.PlexServers.Any(server => server.Id == x.PlexServerId)
                 && !_dbContext.LibrarySyncJobQueues.Any(other =>
                     other.PlexServerId == x.PlexServerId
                     && other.Status == LibrarySyncJobStatus.Processing
