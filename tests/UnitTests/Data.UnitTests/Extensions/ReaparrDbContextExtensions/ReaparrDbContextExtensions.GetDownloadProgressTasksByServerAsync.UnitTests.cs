@@ -88,7 +88,7 @@ public class ReaparrDbContextExtensionsGetDownloadProgressTasksByServerAsyncUnit
             var additionalRoot = allTasks.Single(x => x.Id == rootId);
             additionalRoot.ParentId.ShouldBe(Guid.Empty);
             (additionalRoot.DataTotal, additionalRoot.DataReceived, additionalRoot.Percentage).ShouldBe(
-                (300L, 225L, 62.5m)
+                (300L, 225L, 75m)
             );
             additionalRoot.DownloadTaskType.ShouldBe(DownloadTaskType.PhotoFolder);
             additionalRoot.Children.Select(x => x.ParentId).ShouldBe([rootId, rootId]);

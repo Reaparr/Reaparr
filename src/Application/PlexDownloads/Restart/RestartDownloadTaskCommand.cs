@@ -21,18 +21,21 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
     private readonly ICommandExecutor _commandExecutor;
     private readonly IDownloadTaskUpdateDispatcher _downloadTaskUpdateDispatcher;
     private readonly IEventPublisher _eventPublisher;
+    private readonly INotificationHubService _notificationHubService;
 
     public RestartDownloadTaskCommandHandler(
         IReaparrDbContext dbContext,
         ICommandExecutor commandExecutor,
         IDownloadTaskUpdateDispatcher downloadTaskUpdateDispatcher,
-        IEventPublisher eventPublisher
+        IEventPublisher eventPublisher,
+        INotificationHubService notificationHubService
     )
     {
         _dbContext = dbContext;
         _commandExecutor = commandExecutor;
         _downloadTaskUpdateDispatcher = downloadTaskUpdateDispatcher;
         _eventPublisher = eventPublisher;
+        _notificationHubService = notificationHubService;
     }
 
     public async Task<Result> ExecuteAsync(RestartDownloadTaskCommand command, CancellationToken cancellationToken)
@@ -56,6 +59,7 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
             $"Restart requested for download task group {downloadTaskKey.Id}. {childKeys.Count} child task(s) will be processed."
         );
 
+        var musicSourceReplaced = false;
         foreach (var childKey in childKeys)
         {
             var downloadTask = await _dbContext.GetDownloadTaskAsync(childKey, cancellationToken);
@@ -122,12 +126,13 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
                 case DownloadTaskType.MusicTrackData:
                     var refreshMusicResult = await RefreshMusicDownloadTask(childKey, cancellationToken);
                     if (refreshMusicResult.IsCancelled)
-                        return refreshMusicResult.LogWarning();
+                        return refreshMusicResult.ToResult().LogWarning();
                     if (refreshMusicResult.IsFailed)
                     {
                         refreshMusicResult.LogError();
                         continue;
                     }
+                    musicSourceReplaced |= refreshMusicResult.Value;
                     break;
                 case DownloadTaskType.OtherVideoData:
                     var refreshOtherVideoResult = await RefreshOtherVideoDownloadTask(childKey, cancellationToken);
@@ -162,6 +167,10 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
             DownloadStatus.Queued,
             $"Restart workflow complete for group {downloadTaskKey.Id}; queue check published."
         );
+
+        // Progress patches do not carry the replacement filename.
+        if (musicSourceReplaced)
+            await _notificationHubService.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks);
 
         return Result.Ok();
     }
@@ -444,7 +453,7 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
         return Result.Ok();
     }
 
-    private async Task<Result> RefreshMusicDownloadTask(
+    private async Task<Result<bool>> RefreshMusicDownloadTask(
         DownloadTaskKey downloadTaskKey,
         CancellationToken cancellationToken
     )
@@ -454,31 +463,91 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
             cancellationToken
         );
         if (downloadTask is null)
-            return ResultExtensions.EntityNotFound(nameof(DownloadTaskMusicTrackFile), downloadTaskKey.Id).LogError();
+            return ResultExtensions
+                .EntityNotFound(nameof(DownloadTaskMusicTrackFile), downloadTaskKey.Id)
+                .LogError()
+                .ToResult<bool>();
 
-        var source = await _dbContext
+        var sources = _dbContext
             .PlexMusicTrackData.Where(x =>
-                x.PlexApiMediaId == downloadTask.PlexApiMediaId
-                && x.PlexApiPartId == downloadTask.PlexApiPartId
+                x.PlexLibraryId == downloadTask.PlexLibraryId
+                && x.PlexServerId == downloadTask.PlexServerId
                 && x.PlexTrack!.PlexServerId == downloadTask.PlexServerId
-                && x.PlexTrack.PlexLibraryId == downloadTask.PlexLibraryId
-                && x.PlexTrack.PlexApiRatingKey == downloadTask.PlexApiRatingKey
             )
             .Select(x => new
             {
-                FileName = x.OriginalFilename.GetFileName(),
-                FullTitle = $"{x.PlexTrack!.PlexAlbum!.PlexArtist!.Title}/{x.PlexTrack.PlexAlbum.Title}/{x.PlexTrack.Title}",
+                x.PlexTrack!.PlexApiRatingKey,
+                x.PlexApiMediaId,
+                x.PlexApiPartId,
+                x.OriginalFilename,
                 x.Key,
                 x.Size,
-                Quality = x.VideoQuality,
                 x.AudioQuality,
-                MusicArtistFolder = x.PlexTrack.PlexAlbum!.PlexArtist!.Title.SanitizeFolderName(),
-                MusicAlbumFolder = x.PlexTrack.PlexAlbum.Title.SanitizeFolderName(),
-            })
-            .FirstOrDefaultAsync(cancellationToken);
-
+                Track = x.PlexTrack.Title,
+                Album = x.PlexTrack.PlexAlbum!.Title,
+                Artist = x.PlexTrack.PlexAlbum.PlexArtist!.Title,
+                AlbumKey = x.PlexTrack.PlexAlbum.PlexApiRatingKey,
+                ArtistKey = x.PlexTrack.PlexAlbum.PlexArtist.PlexApiRatingKey,
+            });
+        var source = await sources.FirstOrDefaultAsync(
+            x =>
+                x.PlexApiRatingKey == downloadTask.PlexApiRatingKey
+                && x.PlexApiMediaId == downloadTask.PlexApiMediaId
+                && x.PlexApiPartId == downloadTask.PlexApiPartId,
+            cancellationToken
+        );
+        var replacing = source is null;
         if (source is null)
-            return await HandleUnavailableMusicSourceAsync(downloadTaskKey, downloadTask, cancellationToken);
+        {
+            // A saved part cannot be mapped safely if the original track had multiple files.
+            var track = await _dbContext
+                .DownloadTaskMusicTracks.AsTracking()
+                .Include(x => x.Parent)
+                    .ThenInclude(x => x!.Parent)
+                .SingleOrDefaultAsync(x => x.Id == downloadTask.ParentId && x.Children.Count == 1, cancellationToken);
+            if (track is null)
+                return await HandleUnavailableMusicSourceAsync(downloadTaskKey, downloadTask, cancellationToken);
+
+            var album = track.Parent!;
+            var artist = album.Parent!;
+            var candidates = sources.Where(x => x.AudioQuality == downloadTask.AudioQuality);
+            var originalTrackExists = await _dbContext.PlexMusicTracks.AnyAsync(
+                x =>
+                    x.PlexLibraryId == downloadTask.PlexLibraryId
+                    && x.PlexServerId == downloadTask.PlexServerId
+                    && x.PlexApiRatingKey == downloadTask.PlexApiRatingKey,
+                cancellationToken
+            );
+            candidates = originalTrackExists
+                ? candidates.Where(x => x.PlexApiRatingKey == downloadTask.PlexApiRatingKey)
+                : candidates.Where(x =>
+                    x.AlbumKey == album.PlexApiRatingKey
+                    && x.ArtistKey == artist.PlexApiRatingKey
+                    && x.Track == track.Title
+                    && x.Album == album.Title
+                    && x.Artist == artist.Title
+                );
+            var matches = await candidates.Take(2).ToListAsync(cancellationToken);
+            if (matches.Count != 1)
+                return await HandleUnavailableMusicSourceAsync(downloadTaskKey, downloadTask, cancellationToken);
+
+            source = matches[0];
+            if (source.PlexApiRatingKey != downloadTask.PlexApiRatingKey)
+            {
+                if (
+                    await _dbContext.DownloadTaskMusicTracks.AnyAsync(
+                        x =>
+                            x.ParentId == album.Id && x.Id != track.Id && x.PlexApiRatingKey == source.PlexApiRatingKey,
+                        cancellationToken
+                    )
+                )
+                    return await HandleUnavailableMusicSourceAsync(downloadTaskKey, downloadTask, cancellationToken);
+                _dbContext.Entry(track).CurrentValues.SetValues(new { source.PlexApiRatingKey });
+            }
+        }
+
+        var fileName = source.OriginalFilename.GetFileName();
+        var oldPartId = downloadTask.PlexApiPartId;
 
         var result = await Result.Try(async Task () =>
         {
@@ -487,14 +556,16 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
             entry.CurrentValues.SetValues(
                 new
                 {
-                    Title = source.FileName,
-                    FullTitle = $"{source.FullTitle}/{source.FileName}",
+                    source.PlexApiRatingKey,
+                    source.PlexApiMediaId,
+                    source.PlexApiPartId,
+                    Title = fileName,
+                    FullTitle = $"{source.Artist}/{source.Album}/{source.Track}/{fileName}",
                     DownloadStatus = DownloadStatus.Queued,
                     CreatedAt = DateTime.UtcNow,
                     DataTotal = source.Size,
-                    source.FileName,
+                    FileName = fileName,
                     FileLocationUrl = source.Key,
-                    source.Quality,
                     source.AudioQuality,
                     DataReceived = 0L,
                     DownloadSpeed = 0L,
@@ -511,22 +582,29 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
             downloadTask.DirectoryMeta.MovieFolder = string.Empty;
             downloadTask.DirectoryMeta.TvShowFolder = string.Empty;
             downloadTask.DirectoryMeta.SeasonFolder = string.Empty;
-            downloadTask.DirectoryMeta.MusicArtistFolder = source.MusicArtistFolder;
-            downloadTask.DirectoryMeta.MusicAlbumFolder = source.MusicAlbumFolder;
+            downloadTask.DirectoryMeta.MusicArtistFolder = source.Artist.SanitizeFolderName();
+            downloadTask.DirectoryMeta.MusicAlbumFolder = source.Album.SanitizeFolderName();
             downloadTask.DirectoryMeta.OtherVideoFolder = string.Empty;
             await _dbContext.SaveChangesAsync(cancellationToken);
         });
-        if (result.IsFailed)
-            return result.LogIfFailed();
+        if (result.IsCancelledOrFailed)
+            return result.LogIfFailed().ToResult<bool>();
+        if (replacing)
+            await _dbContext.CreateDownloadClientLog(
+                downloadTaskKey,
+                NotificationLevel.Information,
+                DownloadStatus.Queued,
+                $"Replaced unavailable Plex part {oldPartId} with {source.PlexApiPartId} ({fileName})."
+            );
         await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
             downloadTaskKey,
             DownloadStatus.Queued,
             cancellationToken
         );
-        return Result.Ok();
+        return Result.Ok(replacing);
     }
 
-    private async Task<Result> HandleUnavailableMusicSourceAsync(
+    private async Task<Result<bool>> HandleUnavailableMusicSourceAsync(
         DownloadTaskKey downloadTaskKey,
         DownloadTaskMusicTrackFile downloadTask,
         CancellationToken cancellationToken
@@ -543,7 +621,7 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
             DownloadStatus.SourceUnavailable,
             $"Could not find the original source media for download task \"{downloadTaskKey}\" with title \"{downloadTask.FullTitle}\""
         );
-        return Result.Fail("Could not find the original source media").LogError();
+        return Result.Fail<bool>("Could not find a unique compatible source for the music download").LogError();
     }
 
     private async Task<Result> RefreshOtherVideoDownloadTask(

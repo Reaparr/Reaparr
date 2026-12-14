@@ -388,7 +388,7 @@ public class DbContextExtensionsDownloadTasksPhotoUnitTests : BaseUnitTest
         root.DownloadTaskType.ShouldBe(DownloadTaskType.PhotoFolder);
         root.DataTotal.ShouldBe(3000);
         root.DataReceived.ShouldBe(2250);
-        root.Percentage.ShouldBe(62.5m);
+        root.Percentage.ShouldBe(75m);
         root.DownloadStatus.ShouldBe(DownloadStatus.Downloading);
         root.Children.Select(x => (x.Id, x.ParentId, x.IsDownloadable))
             .OrderBy(x => x.Id)

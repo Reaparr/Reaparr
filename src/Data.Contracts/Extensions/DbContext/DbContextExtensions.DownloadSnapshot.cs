@@ -200,7 +200,6 @@ public static partial class DbContextExtensions
                     statuses.Add(progress.Status);
                     dto.DataReceived += progress.DataReceived;
                     dto.DataTotal += progress.DataTotal;
-                    dto.Percentage += progress.Percentage;
                     row.DownloadSpeed = Math.Max(row.DownloadSpeed, child.DownloadSpeed);
                     row.TransferSpeed = Math.Max(row.TransferSpeed, child.TransferSpeed);
                     row.TransferBytes += child.TransferBytes;
@@ -210,7 +209,6 @@ public static partial class DbContextExtensions
                     return dto;
 
                 dto.Status = DownloadTaskActions.Aggregate(statuses);
-                dto.Percentage /= statuses.Count;
             }
 
             var phase = dto.Status.ToDownloadTaskPhase();
@@ -222,9 +220,8 @@ public static partial class DbContextExtensions
                 DownloadTaskPhase.FileTransfer => row.TransferSpeed,
                 _ => row.DownloadSpeed,
             };
-            if (row.IsFile)
-                dto.Percentage =
-                    phase == DownloadTaskPhase.Completed ? 100m : DataFormat.GetPercentage(bytes, dto.DataTotal);
+            dto.Percentage =
+                phase == DownloadTaskPhase.Completed ? 100m : DataFormat.GetPercentage(bytes, dto.DataTotal);
             if (phase == DownloadTaskPhase.Completed)
                 dto.TimeRemaining = 0;
             else if (transferring || !row.IsFile)

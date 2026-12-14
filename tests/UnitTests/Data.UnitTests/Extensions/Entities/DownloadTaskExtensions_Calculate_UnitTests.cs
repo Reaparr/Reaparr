@@ -55,6 +55,45 @@ public class DownloadTaskExtensionsCalculateUnitTests : BaseUnitTest
     }
 
     [Test]
+    public async Task ShouldWeightNestedMusicProgressByBytes_WhenCalculatingArtistProgress()
+    {
+        // Arrange
+        await SetupDatabase(72873, config =>
+        {
+            config.PlexMusicLibraryCount = 1;
+            config.MusicArtistDownloadTasksCount = 1;
+            config.MusicAlbumDownloadTasksCount = 2;
+            config.MusicTrackDownloadTasksCount = 1;
+            config.MusicTrackFileDownloadTasksCount = 1;
+        });
+
+        var dbContext = IDbContext;
+        var artist = await dbContext.DownloadTaskMusicArtists.AsTracking().IncludeAll().SingleAsync(CancellationToken);
+        var files = artist.Children.SelectMany(album => album.Children).SelectMany(track => track.Children).ToArray();
+        files[0].DownloadStatus = DownloadStatus.Completed;
+        files[1].DownloadStatus = DownloadStatus.SourceUnavailable;
+        files[0].DataTotal = 395_291_861;
+        files[0].DataReceived = 395_291_861;
+        files[1].DataTotal = 20_001_556;
+        files[1].DataReceived = 0;
+        await dbContext.SaveChangesAsync(CancellationToken);
+
+        // Act
+        var progress = artist.ToGeneric();
+        var snapshot = await dbContext.GetDownloadSnapshotByServerAsync(artist.PlexServerId, CancellationToken);
+
+        // Assert
+        progress.DataReceived.ShouldBe(395_291_861);
+        progress.DataTotal.ShouldBe(415_293_417);
+        progress.Percentage.ShouldBe(95.18m);
+        progress.DownloadStatus.ShouldBe(DownloadStatus.SourceUnavailable);
+        progress.Children.Select(x => x.Percentage).Order().ShouldBe([0m, 100m]);
+        var row = snapshot.Single().Downloads.Single(x => x.Id == artist.Id);
+        (row.DataReceived, row.DataTotal, row.Percentage).ShouldBe((395_291_861L, 415_293_417L, 95.18m));
+        row.Status.ShouldBe(DownloadStatus.SourceUnavailable);
+    }
+
+    [Test]
     public async Task ShouldCalculateRootTimeRemaining_FromTotalReceivedAndTotalSize()
     {
         // Arrange
@@ -105,6 +144,7 @@ public class DownloadTaskExtensionsCalculateUnitTests : BaseUnitTest
 
         // Assert
         result.DownloadStatus.ShouldBe(DownloadStatus.Moving);
+        result.Percentage.ShouldBe(50m);
         result.TimeRemaining.ShouldBe(10);
     }
 

@@ -16,9 +16,13 @@ public static partial class DownloadTaskExtensions
         downloadTask.FileDataTransferred = downloadTask.Children.Select(x => x.FileDataTransferred).Sum();
         downloadTask.DataReceived = downloadTask.Children.Select(x => x.DataReceived).Sum();
         downloadTask.DataTotal = downloadTask.Children.Select(x => x.DataTotal).Sum();
-        downloadTask.Percentage = downloadTask.Children.Average(x => x.Percentage);
         downloadTask.DownloadStatus = DownloadTaskActions.Aggregate(
             downloadTask.Children.Select(x => x.DownloadStatus).ToList()
+        );
+        downloadTask.Percentage = DownloadTaskPhaseExtensions.Percentage(
+            downloadTask.DownloadTaskPhase,
+            downloadTask,
+            downloadTask
         );
         downloadTask.TimeRemaining = DownloadTaskPhaseExtensions.TimeRemaining(
             downloadTask.DownloadTaskPhase,
@@ -28,6 +32,14 @@ public static partial class DownloadTaskExtensions
 
         return downloadTask;
     }
+
+    private static decimal GetParentPercentage(DownloadTaskParentBase parent) =>
+        parent.DownloadStatus.ToDownloadTaskPhase() switch
+        {
+            DownloadTaskPhase.Completed => 100m,
+            DownloadTaskPhase.FileTransfer => DataFormat.GetPercentage(parent.FileDataTransferred, parent.DataTotal),
+            _ => DataFormat.GetPercentage(parent.DataReceived, parent.DataTotal),
+        };
 
     public static IDownloadTaskProgress Calculate(this DownloadTaskMovie downloadTask)
     {
@@ -43,11 +55,11 @@ public static partial class DownloadTaskExtensions
         downloadTask.FileDataTransferred = downloadTask.Children.Select(x => x.FileDataTransferred).Sum();
         downloadTask.DataReceived = downloadTask.Children.Select(x => x.DataReceived).Sum();
         downloadTask.DataTotal = downloadTask.Children.Select(x => x.DataTotal).Sum();
-        downloadTask.Percentage = downloadTask.Children.Average(x => x.Percentage);
         downloadTask.TimeRemaining = downloadTask.Children.Sum(x => x.TimeRemaining);
         downloadTask.DownloadStatus = DownloadTaskActions.Aggregate(
             downloadTask.Children.Select(x => x.DownloadStatus).ToList()
         );
+        downloadTask.Percentage = GetParentPercentage(downloadTask);
 
         return downloadTask;
     }
@@ -72,11 +84,11 @@ public static partial class DownloadTaskExtensions
         downloadTask.FileDataTransferred = downloadTask.Children.Select(x => x.FileDataTransferred).Sum();
         downloadTask.DataReceived = downloadTask.Children.Select(x => x.DataReceived).Sum();
         downloadTask.DataTotal = downloadTask.Children.Select(x => x.DataTotal).Sum();
-        downloadTask.Percentage = downloadTask.Children.Average(x => x.Percentage);
         downloadTask.TimeRemaining = downloadTask.Children.Sum(x => x.TimeRemaining);
         downloadTask.DownloadStatus = DownloadTaskActions.Aggregate(
             downloadTask.Children.Select(x => x.DownloadStatus).ToList()
         );
+        downloadTask.Percentage = GetParentPercentage(downloadTask);
 
         return downloadTask;
     }
@@ -101,11 +113,11 @@ public static partial class DownloadTaskExtensions
         downloadTask.FileDataTransferred = downloadTask.Children.Select(x => x.FileDataTransferred).Sum();
         downloadTask.DataReceived = downloadTask.Children.Select(x => x.DataReceived).Sum();
         downloadTask.DataTotal = downloadTask.Children.Select(x => x.DataTotal).Sum();
-        downloadTask.Percentage = downloadTask.Children.Average(x => x.Percentage);
         downloadTask.TimeRemaining = downloadTask.Children.Sum(x => x.TimeRemaining);
         downloadTask.DownloadStatus = DownloadTaskActions.Aggregate(
             downloadTask.Children.Select(x => x.DownloadStatus).ToList()
         );
+        downloadTask.Percentage = GetParentPercentage(downloadTask);
 
         return downloadTask;
     }
@@ -127,11 +139,11 @@ public static partial class DownloadTaskExtensions
         downloadTask.FileDataTransferred = downloadTask.Children.Select(x => x.FileDataTransferred).Sum();
         downloadTask.DataReceived = downloadTask.Children.Select(x => x.DataReceived).Sum();
         downloadTask.DataTotal = downloadTask.Children.Select(x => x.DataTotal).Sum();
-        downloadTask.Percentage = downloadTask.Children.Average(x => x.Percentage);
         downloadTask.TimeRemaining = downloadTask.Children.Sum(x => x.TimeRemaining);
         downloadTask.DownloadStatus = DownloadTaskActions.Aggregate(
             downloadTask.Children.Select(x => x.DownloadStatus).ToList()
         );
+        downloadTask.Percentage = GetParentPercentage(downloadTask);
 
         return downloadTask;
     }
@@ -150,11 +162,11 @@ public static partial class DownloadTaskExtensions
         downloadTask.FileDataTransferred = downloadTask.Children.Select(x => x.FileDataTransferred).Sum();
         downloadTask.DataReceived = downloadTask.Children.Select(x => x.DataReceived).Sum();
         downloadTask.DataTotal = downloadTask.Children.Select(x => x.DataTotal).Sum();
-        downloadTask.Percentage = downloadTask.Children.Average(x => x.Percentage);
         downloadTask.TimeRemaining = downloadTask.Children.Sum(x => x.TimeRemaining);
         downloadTask.DownloadStatus = DownloadTaskActions.Aggregate(
             downloadTask.Children.Select(x => x.DownloadStatus).ToList()
         );
+        downloadTask.Percentage = GetParentPercentage(downloadTask);
 
         return downloadTask;
     }

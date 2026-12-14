@@ -179,8 +179,8 @@ public class DownloadTaskUpdateDispatcherPhotoUnitTests : BaseUnitTest<DownloadT
             rootPatch.DataReceived.ShouldBe(expectedReceived);
             rootPatch.DownloadSpeed.ShouldBe(progressOnly && status != DownloadStatus.Paused ? 100 : 0);
             rootPatch.Percentage.ShouldBe(
-                status == DownloadStatus.MovePaused ? 6.25m
-                : progressOnly ? 12.5m
+                status == DownloadStatus.MovePaused ? 8.33m
+                : progressOnly ? 16.67m
                 : 0m
             );
         }
