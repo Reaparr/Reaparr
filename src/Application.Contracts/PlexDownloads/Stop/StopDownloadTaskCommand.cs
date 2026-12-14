@@ -14,4 +14,6 @@ public record StopDownloadTaskCommand(Guid DownloadTaskGuid, bool DeleteFiles = 
     }
 
     public DownloadTaskKey? ResolvedKey { get; }
+
+    public IReadOnlySet<Guid>? SelectedDescendantIds { get; init; }
 }

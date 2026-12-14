@@ -50,6 +50,8 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
             return ResultExtensions.EntityNotFound(nameof(DownloadTaskGeneric), command.DownloadTaskGuid).LogError();
 
         var downloadTasks = selection.GetDownloadableChildTaskKeys();
+        if (command.SelectedDescendantIds is { } selected)
+            downloadTasks.RemoveAll(x => !selected.Contains(x.Id));
         var filesById = (
             await _dbContext.GetDownloadTaskFilesAsync(downloadTasks, includeDisabledLibraries: true, cancellationToken)
         ).ToDictionary(x => x.Id);

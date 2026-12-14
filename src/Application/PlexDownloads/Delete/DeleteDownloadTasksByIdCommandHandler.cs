@@ -32,7 +32,10 @@ public class DeleteDownloadTasksByKeyCommandHandler : ICommandHandler<DeleteDown
         var orphanParentCandidates = await GetOrphanParentCandidatesAsync(affectedRootIds, ct);
 
         // Group by type so each delete targets its own task table.
-        var byType = command.Keys.ToLookup(k => k.Type, k => k.Id);
+        var direct = command.PruneOnlyParentIds is { } pruneOnly
+            ? command.Keys.Where(x => !pruneOnly.Contains(x.Id)).ToList()
+            : command.Keys;
+        var byType = direct.ToLookup(k => k.Type, k => k.Id);
 
         await DeleteAsync(_dbContext.DownloadTaskMovie, DownloadTaskType.Movie);
         await DeleteAsync(_dbContext.DownloadTaskMovieFile, DownloadTaskType.MovieData);
@@ -65,7 +68,7 @@ public class DeleteDownloadTasksByKeyCommandHandler : ICommandHandler<DeleteDown
 
         // Notify front-end as well
         var notified = new HashSet<(Guid Id, DownloadTaskType Type)>();
-        foreach (var key in command.Keys)
+        foreach (var key in direct)
         {
             await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(key, DownloadStatus.Deleted, ct);
 

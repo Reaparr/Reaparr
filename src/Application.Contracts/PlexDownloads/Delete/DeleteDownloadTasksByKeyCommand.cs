@@ -11,4 +11,7 @@ namespace Reaparr.Application.Contracts;
 /// Callers are responsible for stopping active downloads and cleaning up files on disk
 /// <em>before</em> dispatching this command.
 /// </remarks>
-public record DeleteDownloadTasksByKeyCommand(List<DownloadTaskKey> Keys) : ICommand<Result>;
+public record DeleteDownloadTasksByKeyCommand(List<DownloadTaskKey> Keys) : ICommand<Result>
+{
+    public IReadOnlySet<Guid>? PruneOnlyParentIds { get; init; }
+}
