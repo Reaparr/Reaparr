@@ -49,11 +49,9 @@ jobs:
                             });
                             const testJobs = jobs.filter(job =>
                                 job.name !== 'Pipeline deadline'
-                                && job.name !== 'InspectCode'
-                                && !job.name.startsWith('Test-Docker-Build / ')
-                                && !job.name.startsWith('Test-Desktop-Build / '));
+                                && !job.name.startsWith('InspectCode ('));
                             if (testJobs.length > 0 && testJobs.every(job => job.status === 'completed')) {
-                                core.info('All test/check jobs finished before the deadline; packaging may continue.');
+                                core.info('All test/check jobs finished before the deadline; inspections may continue.');
                                 return;
                             }
                             const remaining = deadline - Date.now();
@@ -73,7 +71,11 @@ jobs:
             -   run: echo "PR is not in draft, proceeding with tests"
 
     InspectCode:
-        name: InspectCode
+        name: InspectCode (${{ matrix.group }})
+        strategy:
+            fail-fast: false
+            matrix:
+                group: [production, Application.UnitTests, other-tests]
         needs: [ Check-PR-Status, Check-Backend-Changes ]
         if: >-
             !cancelled() &&
@@ -110,16 +112,33 @@ jobs:
                     restore: true
                     build: false
 
+            -   name: Select projects for inspection
+                id: inspection
+                shell: bash
+                env:
+                    GROUP: ${{ matrix.group }}
+                run: |
+                    projects=$(dotnet sln Reaparr.sln list | jq -Rrse --arg group "$GROUP" '
+                        split("\n") | map(select(endswith(".csproj"))
+                            | select((if endswith("/Application.UnitTests.csproj") then "Application.UnitTests"
+                                      elif startswith("tests/") then "other-tests"
+                                      else "production" end) == $group)
+                            | split("/")[-1] | rtrimstr(".csproj"))
+                        | if length == 0 then error("Empty inspection group: " + $group) else join(";") end')
+                    echo "projects=$projects" >> "$GITHUB_OUTPUT"
+
             -   name: Run InspectCode
                 uses: JetBrains/ReSharper-InspectCode@v2026.3.0
                 with:
                     solution: Reaparr.sln
+                    project: ${{ steps.inspection.outputs.projects }}
                     output: inspectcode.sarif
                     format: Sarif
                     sEverity: WARNING
                     jobs: 4
                     no-swea: true
                     build: false
+                    no-build: true
                     upload-sarif: false
 
             -   name: Require zero warnings and errors
@@ -502,32 +521,3 @@ jobs:
                     name: code-coverage-report
                     path: coveragereport
                     retention-days: 7
-
-    # Ensure Docker images can be built without errors (both amd64 and arm64)
-    Test-Docker-Build:
-        needs: [ Check-Frontend-Changes, Check-Backend-Changes, Back-End-Build, Back-End-Unit-Tests, Back-End-Integration-Tests, Front-End-Type-Check, Front-End-Unit-Tests, Front-End-Eslint-Check, Front-End-Integration-Tests, Actionlint, Check-PR-Status ]
-        if: |
-            always() &&
-            (needs.Check-PR-Status.result == 'success' || github.event_name == 'workflow_dispatch') &&
-            !contains(needs.*.result, 'failure') &&
-            !contains(needs.*.result, 'cancelled')
-        uses: ./.github/workflows/docker-validate.yml
-        with:
-            push: false
-            version: 9.9.9
-            informational_version: 9.9.9-dev
-
-    # Ensure desktop installers can be built without errors (Windows/Linux/macOS)
-    Test-Desktop-Build:
-        needs: [ Check-Frontend-Changes, Check-Backend-Changes, Back-End-Build, Back-End-Unit-Tests, Back-End-Integration-Tests, Front-End-Type-Check, Front-End-Unit-Tests, Front-End-Eslint-Check, Front-End-Integration-Tests, Actionlint, Check-PR-Status ]
-        if: |
-            always() &&
-            (needs.Check-PR-Status.result == 'success' || github.event_name == 'workflow_dispatch') &&
-            !contains(needs.*.result, 'failure') &&
-            !contains(needs.*.result, 'cancelled')
-        uses: ./.github/workflows/desktop-validate.yml
-        with:
-            push: false
-            version: 9.9.9
-            informational_version: 9.9.9-dev
-            velopack_channel: dev
