@@ -727,6 +727,107 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
     }
 
     [Test]
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task ShouldKeepTvTreesSeparate_WhenServersShareRatingKeys(bool reverse, bool existing)
+    {
+        await SetupDatabase(67891, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexTvShowLibraryCount = 1;
+            config.TvShowCount = 1;
+            config.TvShowSeasonCount = 1;
+            config.TvShowEpisodeCount = 1;
+        });
+        using var db = IDbContext;
+        var shows = await db
+            .PlexTvShows.AsTracking()
+            .Include(x => x.Seasons)
+                .ThenInclude(x => x.Episodes)
+            .OrderBy(x => x.PlexServerId)
+            .ToArrayAsync(CancellationToken);
+        shows.Select(x => x.PlexServerId).Distinct().Count().ShouldBe(2);
+        db.Entry(shows[1]).CurrentValues.SetValues(new { shows[0].PlexApiRatingKey });
+        await db.SaveChangesAsync(CancellationToken);
+        var selections = shows
+            .Select(show => new DownloadMediaDTO
+            {
+                Type = PlexMediaType.Episode,
+                SelectionKind = null,
+                PlexServerId = show.PlexServerId,
+                PlexLibraryId = show.PlexLibraryId,
+                MediaIds = [show.Seasons.Single().Episodes.Single().Id],
+                Qualities = [],
+            })
+            .ToList();
+        if (reverse)
+            selections.Reverse();
+        Guid? previous = null;
+        if (existing)
+        {
+            var initial = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
+                new GenerateDownloadTaskTvShowEpisodesCommand([selections[0]])
+            );
+            initial.IsSuccess.ShouldBeTrue();
+            previous = initial.Value.RootTaskIds.Single();
+            var completed = await db.DownloadTaskTvShow.AsTracking().IncludeAll().SingleAsync(CancellationToken);
+            completed.SetDownloadStatus(DownloadStatus.Completed);
+            await db.SaveChangesAsync(CancellationToken);
+        }
+
+        var command = new GenerateDownloadTaskTvShowEpisodesCommand(selections);
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(command);
+        var repeat = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(command);
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.Value.Episodes.ShouldBe(existing ? 1 : 2);
+        repeat.IsSuccess.ShouldBeTrue();
+        repeat.Errors.Count.ShouldBe(0);
+        repeat.Value.Total.ShouldBe(0);
+        using var after = IDbContext;
+        var roots = await after
+            .DownloadTaskTvShow.IncludeAll()
+            .ToDictionaryAsync(x => x.PlexServerId, CancellationToken);
+        roots.Keys.Order().ShouldBe(shows.Select(x => x.PlexServerId));
+        var expectedIds = roots.Values.Select(x => x.Id).Order().ToArray();
+        result.Value.RootTaskIds.Order().ShouldBe(expectedIds);
+        repeat.Value.RootTaskIds.Order().ShouldBe(expectedIds);
+        if (previous.HasValue)
+            roots[selections[0].PlexServerId].Id.ShouldBe(previous.Value);
+        var logs = await after.DownloadTaskTvShowEpisodeFileLogs.ToDictionaryAsync(
+            x => x.DownloadTaskFileId,
+            CancellationToken
+        );
+        logs.Count.ShouldBe(2);
+        var snapshots = await after.GetDownloadSnapshotByServerAsync(cancellationToken: CancellationToken);
+        snapshots.Count.ShouldBe(2);
+        foreach (var show in shows)
+        {
+            var root = roots[show.PlexServerId];
+            var season = root.Children.Single();
+            var episode = season.Children.Single();
+            var file = episode.Children.Single();
+            var expectedStatus = root.Id == previous ? DownloadStatus.Completed : DownloadStatus.Queued;
+            foreach (var node in new DownloadTaskBase[] { root, season, episode, file })
+                (node.PlexServerId, node.PlexLibraryId, node.DownloadStatus).ShouldBe(
+                    (show.PlexServerId, show.PlexLibraryId, expectedStatus)
+                );
+            root.PlexApiRatingKey.ShouldBe(show.PlexApiRatingKey);
+            episode.PlexApiRatingKey.ShouldBe(show.Seasons.Single().Episodes.Single().PlexApiRatingKey);
+            var log = logs[file.Id];
+            (log.DownloadTaskTvShowId, log.DownloadTaskTvShowSeasonId, log.DownloadTaskTvShowEpisodeId).ShouldBe(
+                (root.Id, season.Id, episode.Id)
+            );
+            var snapshot = snapshots.Single(x => x.Id == show.PlexServerId).Downloads.Single();
+            (snapshot.Id, snapshot.Status, snapshot.MediaId).ShouldBe((root.Id, expectedStatus, (int?)show.Id));
+            snapshot.Children.Single().Children.Single().Children.Single().Id.ShouldBe(file.Id);
+        }
+    }
+
+    [Test]
     public async Task ShouldGenerateDownloadTasksForMultipleTvShows_WhenEpisodesFromDifferentShowsRequested()
     {
         // Arrange

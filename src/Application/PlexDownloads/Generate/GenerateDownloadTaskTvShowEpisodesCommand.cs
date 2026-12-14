@@ -230,7 +230,9 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
         var downloadTaskTvShow = _tvShowDownloads
             .AsQueryable()
             .WhereIntegrationOwnershipMatches(integration)
-            .FirstOrDefault(x => x.PlexApiRatingKey == plexTvShow.PlexApiRatingKey);
+            .FirstOrDefault(x =>
+                x.PlexServerId == plexTvShow.PlexServerId && x.PlexApiRatingKey == plexTvShow.PlexApiRatingKey
+            );
 
         // Check if the tvShowDownloadTask has already been created in the database
         if (downloadTaskTvShow is null)
