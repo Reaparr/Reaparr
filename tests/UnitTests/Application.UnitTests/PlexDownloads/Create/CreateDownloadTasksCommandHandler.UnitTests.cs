@@ -864,11 +864,14 @@ public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<Cr
     }
 
     [Test]
-    [Arguments(1, 2)]
-    [Arguments(2, 1)]
+    [Arguments(1, 2, false)]
+    [Arguments(2, 1, false)]
+    [Arguments(1, 2, true)]
+    [Arguments(2, 1, true)]
     public async Task ShouldQueueOnlyMissingEpisodes_WhenRequestingTheWholeShowAfterOneEpisode(
         int seasonCount,
-        int episodesPerSeason
+        int episodesPerSeason,
+        bool firstCompleted
     )
     {
         // Arrange
@@ -924,6 +927,12 @@ public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<Cr
         var firstFile = await db.DownloadTaskTvShowEpisodeFile.SingleAsync(CancellationToken);
         firstFile.PlexApiRatingKey.ShouldBe(episodes[0].PlexApiRatingKey);
         firstFile.DownloadStatus.ShouldBe(DownloadStatus.Queued);
+        if (firstCompleted)
+        {
+            var completed = await db.DownloadTaskTvShow.AsTracking().IncludeAll().SingleAsync(CancellationToken);
+            completed.SetDownloadStatus(DownloadStatus.Completed);
+            await db.SaveChangesAsync(CancellationToken);
+        }
         var wholeShow = new CreateDownloadTasksCommand(
             new CreateDownloadTasksRequest([
                 episodeSelection with
@@ -950,6 +959,12 @@ public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<Cr
         var root = await db.DownloadTaskTvShow.IncludeAll().SingleAsync(CancellationToken);
         filled.Value.RootTaskIds.ShouldBe([root.Id]);
         repeated.Value.RootTaskIds.ShouldBe([root.Id]);
+        root.DownloadStatus.ShouldBe(DownloadStatus.Queued);
+        root.Children.Single(x => x.Children.Any(e => e.PlexApiRatingKey == episodes[1].PlexApiRatingKey))
+            .DownloadStatus.ShouldBe(DownloadStatus.Queued);
+        (await db.GetDownloadStatusAsync(firstFile.ToKey())).ShouldBe(
+            firstCompleted ? DownloadStatus.Completed : DownloadStatus.Queued
+        );
         root.Children.Count.ShouldBe(seasonCount);
         foreach (var season in show.Seasons)
         {

@@ -59,7 +59,8 @@ public class ClearCompletedDownloadTasksByDownloadTaskIdEndpointUnitTests
                 (ClearCompletedDownloadTasksByDownloadTaskKeyCommand command, CancellationToken ct) =>
                     new ClearCompletedDownloadTasksByDownloadTaskKeyCommandHandler(
                         dbContext,
-                        Mock.Mock<ICommandExecutor>().Object
+                        Mock.Mock<ICommandExecutor>().Object,
+                        Mock.Mock<IDownloadTaskUpdateDispatcher>().Object
                     ).ExecuteAsync(command, ct)
             )
             .Verifiable(Times.Once());
@@ -144,7 +145,8 @@ public class ClearCompletedDownloadTasksByDownloadTaskIdEndpointUnitTests
                 (ClearCompletedDownloadTasksByDownloadTaskKeyCommand command, CancellationToken ct) =>
                     new ClearCompletedDownloadTasksByDownloadTaskKeyCommandHandler(
                         dbContext,
-                        Mock.Mock<ICommandExecutor>().Object
+                        Mock.Mock<ICommandExecutor>().Object,
+                        Mock.Mock<IDownloadTaskUpdateDispatcher>().Object
                     ).ExecuteAsync(command, ct)
             )
             .Verifiable(Times.Once());
@@ -203,7 +205,7 @@ public class ClearCompletedDownloadTasksByDownloadTaskIdEndpointUnitTests
             config.PlexTvShowLibraryCount = 1;
             config.TvShowDownloadTasksCount = 1;
             config.TvShowSeasonDownloadTasksCount = 1;
-            config.TvShowEpisodeDownloadTasksCount = 1;
+            config.TvShowEpisodeDownloadTasksCount = 2;
         });
 
         var dbContext = IDbContext;
@@ -215,6 +217,8 @@ public class ClearCompletedDownloadTasksByDownloadTaskIdEndpointUnitTests
             .ToListAsync(CancellationToken);
 
         tvShowDownloadTasks.SetDownloadStatus(DownloadStatus.Completed);
+        var orphan = tvShowDownloadTasks.Single().Children.Single().Children.Last();
+        dbContext.DownloadTaskTvShowEpisodeFile.Remove(orphan.Children.Single());
         await dbContext.SaveChangesAsync(CancellationToken);
 
         var episodeFileId = tvShowDownloadTasks
@@ -233,7 +237,7 @@ public class ClearCompletedDownloadTasksByDownloadTaskIdEndpointUnitTests
                 )
             )
             .Returns(Task.CompletedTask)
-            .Verifiable(Times.Exactly(4));
+            .Verifiable(Times.Exactly(5));
 
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<DeleteDownloadTasksByKeyCommand>(), It.IsAny<CancellationToken>()))
@@ -252,7 +256,8 @@ public class ClearCompletedDownloadTasksByDownloadTaskIdEndpointUnitTests
                 (ClearCompletedDownloadTasksByDownloadTaskKeyCommand command, CancellationToken ct) =>
                     new ClearCompletedDownloadTasksByDownloadTaskKeyCommandHandler(
                         dbContext,
-                        Mock.Mock<ICommandExecutor>().Object
+                        Mock.Mock<ICommandExecutor>().Object,
+                        Mock.Mock<IDownloadTaskUpdateDispatcher>().Object
                     ).ExecuteAsync(command, ct)
             );
 
@@ -263,6 +268,9 @@ public class ClearCompletedDownloadTasksByDownloadTaskIdEndpointUnitTests
         // Assert
         result.ShouldNotBeNull();
         result.IsSuccess.ShouldBeTrue();
+        result.Value.ShouldNotBeNull().Count.ShouldBe(1);
+        (await dbContext.DownloadTaskTvShow.AnyAsync(CancellationToken)).ShouldBeFalse();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x =>
@@ -275,7 +283,7 @@ public class ClearCompletedDownloadTasksByDownloadTaskIdEndpointUnitTests
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x => x.Send(It.IsAny<DeleteDownloadTasksByKeyCommand>(), It.IsAny<CancellationToken>()),
-                Times.Once()
+                Times.Never()
             );
     }
 }

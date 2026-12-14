@@ -96,6 +96,8 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
 
         var rootTaskIds = new HashSet<Guid>();
         var downloadTasks = new List<DownloadTaskTvShowEpisodeFile>();
+        var changedSeasons = new HashSet<DownloadTaskTvShowSeason>();
+        var changedShows = new HashSet<DownloadTaskTvShow>();
         foreach (var tvShowEpisode in plexEpisodes)
         {
             var plexTvShow = tvShowEpisode.TvShow!;
@@ -164,8 +166,24 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
                 continue;
             }
 
+            if (processResult.Value.Count > 0)
+            {
+                episodeDownloadTask.DownloadStatus = DownloadTaskActions.Aggregate(
+                    episodeDownloadTask.Children.Select(x => x.DownloadStatus).ToList()
+                );
+                changedSeasons.Add(downloadTaskTvShowSeason);
+                changedShows.Add(downloadTaskTvShow);
+            }
+
             downloadTasks.AddRange(processResult.Value);
         }
+
+        foreach (var season in changedSeasons)
+            season.DownloadStatus = DownloadTaskActions.Aggregate(
+                season.Children.Select(x => x.DownloadStatus).ToList()
+            );
+        foreach (var show in changedShows)
+            show.DownloadStatus = DownloadTaskActions.Aggregate(show.Children.Select(x => x.DownloadStatus).ToList());
 
         var saveResult = await Result.Try(() => _dbContext.SaveChangesAsync(ct));
         if (saveResult.IsFailed)

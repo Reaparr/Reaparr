@@ -49,6 +49,26 @@ public class ClearCompletedDownloadTasksByDownloadTaskKeyCommandMediaTypesUnitTe
             DownloadStatus.Queued
         );
         var requestedKeys = before.Select(x => x.ToKey()).ToList();
+        if (type == DownloadTaskType.TvShow)
+        {
+            Mock.Mock<IDownloadTaskUpdateDispatcher>()
+                .Setup(x => x.OnStatusChangedAsync(completedKey, DownloadStatus.Deleted, CancellationToken))
+                .Returns(Task.CompletedTask)
+                .Verifiable(Times.Once());
+            var clear = new ClearCompletedDownloadTasksByDownloadTaskKeyCommand(requestedKeys);
+            var cleared = await TestHandlerExecuteAsync<int>(clear);
+            cleared.IsSuccess.ShouldBeTrue();
+            cleared.Errors.Count.ShouldBe(0);
+            cleared.Value.ShouldBe(1);
+            (await TestHandlerExecuteAsync<int>(clear)).Value.ShouldBe(0);
+            (await dbContext.GetDownloadTaskKeysAsync(requestedKeys.Select(x => x.Id).ToList(), CancellationToken))
+                .OrderBy(x => x.Id)
+                .ShouldBe(requestedKeys.Where(x => x != completedKey).OrderBy(x => x.Id));
+            Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+            Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
+            Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+            return;
+        }
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
                 x.Send(

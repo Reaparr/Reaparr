@@ -685,6 +685,7 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
         episode.ShouldNotBeNull();
         episodeDownloadTask.ShouldNotBeNull();
         episodeDownloadTask.UpdateInitProperty(nameof(episodeDownloadTask.PlexApiRatingKey), episode.PlexApiRatingKey);
+        tvShowDownloadTask.SetDownloadStatus(DownloadStatus.Completed);
 
         await dbContext.SaveChangesAsync(CancellationToken);
 
@@ -717,6 +718,12 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
 
         // Verify the existing episode download task still exists
         downloadTaskEpisodes.ShouldContain(x => x.PlexApiRatingKey == episodeDownloadTask.PlexApiRatingKey);
+        (await dbContext.GetDownloadStatusAsync(episodeDownloadTask.ToKey())).ShouldBe(DownloadStatus.Queued);
+        (await dbContext.GetDownloadStatusAsync(seasonDownloadTask.ToKey())).ShouldBe(DownloadStatus.Queued);
+        (await dbContext.GetDownloadStatusAsync(tvShowDownloadTask.ToKey())).ShouldBe(DownloadStatus.Queued);
+        (await dbContext.GetDownloadStatusAsync(episodeDownloadTask.Children.Single().ToKey())).ShouldBe(
+            DownloadStatus.Completed
+        );
     }
 
     [Test]
