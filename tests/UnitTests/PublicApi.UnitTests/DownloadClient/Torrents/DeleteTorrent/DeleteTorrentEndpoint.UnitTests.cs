@@ -346,7 +346,9 @@ public class DeleteTorrentEndpointUnitTests : BaseEndpointUnitTest<DeleteTorrent
             .Verify(
                 x =>
                     x.Send(
-                        It.Is<StopDownloadTaskCommand>(cmd => cmd.ResolvedKey == downloadingTask.ToKey() && cmd.DeleteFiles),
+                        It.Is<StopDownloadTaskCommand>(cmd =>
+                            cmd.ResolvedKey == downloadingTask.ToKey() && cmd.DeleteFiles
+                        ),
                         CancellationToken
                     ),
                 Times.Once

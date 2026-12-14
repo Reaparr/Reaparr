@@ -138,13 +138,15 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseCommandUnitTest<Get
             PhotoResponseMode.NestedSource => "/photos/Family/Trip/photo.jpg",
             _ => "/photos/Family/photo.jpg",
         };
-        var photoFolder = mode
-            is PhotoResponseMode.UnmappedAsset
-                or PhotoResponseMode.MissingSource
-                or PhotoResponseMode.EquivalentWindowsPaths
-                or PhotoResponseMode.EquivalentUncPaths
-            ? null
-            : mode == PhotoResponseMode.NestedSource ? "Family/Trip" : "Family";
+        var photoFolder =
+            mode
+                is PhotoResponseMode.UnmappedAsset
+                    or PhotoResponseMode.MissingSource
+                    or PhotoResponseMode.EquivalentWindowsPaths
+                    or PhotoResponseMode.EquivalentUncPaths
+                ? null
+            : mode == PhotoResponseMode.NestedSource ? "Family/Trip"
+            : "Family";
         library
             .PhotoMediaData.OrderBy(x => x.PlexApiRatingKey)
             .Select(x =>
@@ -444,7 +446,8 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseCommandUnitTest<Get
         result.IsFailed.ShouldBeTrue();
         result.Errors.Count.ShouldBe(1);
         result.Errors[0].Message.ShouldContain(expectedError);
-        var origin = TestCorrelator.GetLogEventsFromContextId(logs.Id)
+        var origin = TestCorrelator
+            .GetLogEventsFromContextId(logs.Id)
             .First(entry => entry.Level == LogEventLevel.Error && entry.RenderMessage().Contains(expectedError));
         var source = origin.GetStringProperty(SlimLogConfig.FileName);
         source.ShouldBeOneOf(
