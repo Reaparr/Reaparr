@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using Quartz;
+using Serilog.Events;
+using Serilog.Sinks.TestCorrelator;
 
 namespace Reaparr.Application.UnitTests;
 
@@ -43,13 +45,15 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
     }
 
     [Test]
-    [Arguments(LibrarySyncJobStatus.Completed, false)]
-    [Arguments(LibrarySyncJobStatus.Failed, false)]
-    [Arguments(LibrarySyncJobStatus.Cancelled, false)]
-    [Arguments(LibrarySyncJobStatus.Failed, true)]
+    [Arguments(LibrarySyncJobStatus.Completed, false, false)]
+    [Arguments(LibrarySyncJobStatus.Failed, false, false)]
+    [Arguments(LibrarySyncJobStatus.Cancelled, false, false)]
+    [Arguments(LibrarySyncJobStatus.Failed, true, false)]
+    [Arguments(LibrarySyncJobStatus.Failed, false, true)]
     public async Task ShouldPersistOutcomeAndContinueQueue_WhenRefreshEnds(
         LibrarySyncJobStatus expectedStatus,
-        bool throws
+        bool throws,
+        bool returnsUnexpectedException
     )
     {
         // Arrange
@@ -98,6 +102,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
             new { PlexLibraryId = nextLibrary.Id, Status = LibrarySyncJobStatus.Queued },
         ]);
         var context = SetupJobContext(library.PlexServerId, library.Id);
+        var unexpectedException = new InvalidOperationException("Refresh failed unexpectedly");
         var refreshResult = expectedStatus switch
         {
             LibrarySyncJobStatus.Completed => Result.Ok(library),
@@ -115,6 +120,10 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
             );
         if (throws)
             refreshSetup.ThrowsAsync(new InvalidOperationException("Refresh failed")).Verifiable(Times.Once());
+        else if (returnsUnexpectedException)
+            refreshSetup
+                .ReturnsAsync(Result.Fail<PlexLibrary>(new ExceptionalError(unexpectedException)))
+                .Verifiable(Times.Once());
         else
             refreshSetup.ReturnsAsync(refreshResult).Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
@@ -145,6 +154,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
                 .Verifiable(Times.Once());
         }
         SetupBeginJob();
+        using var logContext = TestCorrelator.CreateContext();
         Mock.Mock<ITelemetry>()
             .Setup(x =>
                 x.LibrarySyncFinished(
@@ -177,7 +187,9 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
                 expectedStatus == LibrarySyncJobStatus.Failed
                     ? throws
                         ? "Refresh failed"
-                        : "Unauthorized"
+                        : returnsUnexpectedException
+                            ? unexpectedException.Message
+                            : "Unauthorized"
                     : null
             );
         after[0].IsServerOffline.ShouldBeFalse();
@@ -194,6 +206,18 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
                 _ => JobStatus.Failed,
             }
         );
+        var errors = TestCorrelator.GetLogEventsFromContextId(logContext.Id)
+            .Where(x => x.Level == LogEventLevel.Error)
+            .ToList();
+        if (returnsUnexpectedException)
+        {
+            var logged = errors.ShouldHaveSingleItem();
+            logged.Exception.ShouldBeSameAs(unexpectedException);
+            logged.Properties["LibraryId"].ToString().ShouldBe(library.Id.ToString());
+            logged.Properties["ServerId"].ToString().ShouldBe(library.PlexServerId.ToString());
+        }
+        else if (!throws)
+            errors.ShouldBeEmpty();
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<INotificationHubService>().Verify();
         Mock.Mock<ITelemetry>().Verify();
