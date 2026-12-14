@@ -75,7 +75,8 @@ public static class DownloadMediaExtensions
             var merged = group.First() with { Qualities = group.SelectMany(x => x.Qualities).ToList() };
             if (
                 !musicOnly
-                && group.Key.Type is not (PlexMediaType.TvShow or PlexMediaType.Season or PlexMediaType.Episode)
+                && group.Key.Type is not (PlexMediaType.TvShow or PlexMediaType.Season or PlexMediaType.Episode
+                    or PlexMediaType.Movie or PlexMediaType.OtherVideos)
             )
             {
                 result.Add(
