@@ -60,6 +60,25 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
         );
 
         var musicSourceReplaced = false;
+        try
+        {
+            return await RestartChildrenAsync(downloadTaskKey, childKeys, () => musicSourceReplaced = true, cancellationToken);
+        }
+        finally
+        {
+            // Progress patches omit filenames, even when a later child or queue publication fails.
+            if (musicSourceReplaced)
+                await _notificationHubService.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks);
+        }
+    }
+
+    private async Task<Result> RestartChildrenAsync(
+        DownloadTaskKey downloadTaskKey,
+        List<DownloadTaskKey> childKeys,
+        Action onMusicSourceReplaced,
+        CancellationToken cancellationToken
+    )
+    {
         foreach (var childKey in childKeys)
         {
             var downloadTask = await _dbContext.GetDownloadTaskAsync(childKey, cancellationToken);
@@ -124,15 +143,14 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
                     }
                     break;
                 case DownloadTaskType.MusicTrackData:
-                    var refreshMusicResult = await RefreshMusicDownloadTask(childKey, cancellationToken);
+                    var refreshMusicResult = await RefreshMusicDownloadTask(childKey, onMusicSourceReplaced, cancellationToken);
                     if (refreshMusicResult.IsCancelled)
-                        return refreshMusicResult.ToResult().LogWarning();
+                        return refreshMusicResult.LogWarning();
                     if (refreshMusicResult.IsFailed)
                     {
                         refreshMusicResult.LogError();
                         continue;
                     }
-                    musicSourceReplaced |= refreshMusicResult.Value;
                     break;
                 case DownloadTaskType.OtherVideoData:
                     var refreshOtherVideoResult = await RefreshOtherVideoDownloadTask(childKey, cancellationToken);
@@ -167,10 +185,6 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
             DownloadStatus.Queued,
             $"Restart workflow complete for group {downloadTaskKey.Id}; queue check published."
         );
-
-        // Progress patches do not carry the replacement filename.
-        if (musicSourceReplaced)
-            await _notificationHubService.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks);
 
         return Result.Ok();
     }
@@ -453,8 +467,9 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
         return Result.Ok();
     }
 
-    private async Task<Result<bool>> RefreshMusicDownloadTask(
+    private async Task<Result> RefreshMusicDownloadTask(
         DownloadTaskKey downloadTaskKey,
+        Action onMusicSourceReplaced,
         CancellationToken cancellationToken
     )
     {
@@ -463,10 +478,7 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
             cancellationToken
         );
         if (downloadTask is null)
-            return ResultExtensions
-                .EntityNotFound(nameof(DownloadTaskMusicTrackFile), downloadTaskKey.Id)
-                .LogError()
-                .ToResult<bool>();
+            return ResultExtensions.EntityNotFound(nameof(DownloadTaskMusicTrackFile), downloadTaskKey.Id).LogError();
 
         var sources = _dbContext
             .PlexMusicTrackData.Where(x =>
@@ -588,23 +600,26 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
             await _dbContext.SaveChangesAsync(cancellationToken);
         });
         if (result.IsCancelledOrFailed)
-            return result.LogIfFailed().ToResult<bool>();
+            return result.LogIfFailed();
         if (replacing)
+        {
+            onMusicSourceReplaced();
             await _dbContext.CreateDownloadClientLog(
                 downloadTaskKey,
                 NotificationLevel.Information,
                 DownloadStatus.Queued,
                 $"Replaced unavailable Plex part {oldPartId} with {source.PlexApiPartId} ({fileName})."
             );
+        }
         await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
             downloadTaskKey,
             DownloadStatus.Queued,
             cancellationToken
         );
-        return Result.Ok(replacing);
+        return Result.Ok();
     }
 
-    private async Task<Result<bool>> HandleUnavailableMusicSourceAsync(
+    private async Task<Result> HandleUnavailableMusicSourceAsync(
         DownloadTaskKey downloadTaskKey,
         DownloadTaskMusicTrackFile downloadTask,
         CancellationToken cancellationToken
@@ -621,7 +636,7 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
             DownloadStatus.SourceUnavailable,
             $"Could not find the original source media for download task \"{downloadTaskKey}\" with title \"{downloadTask.FullTitle}\""
         );
-        return Result.Fail<bool>("Could not find a unique compatible source for the music download").LogError();
+        return Result.Fail("Could not find a unique compatible source for the music download").LogError();
     }
 
     private async Task<Result> RefreshOtherVideoDownloadTask(
