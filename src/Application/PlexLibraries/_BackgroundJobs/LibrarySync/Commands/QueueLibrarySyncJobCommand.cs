@@ -95,7 +95,8 @@ public class QueueLibrarySyncJobCommandHandler : ICommandHandler<QueueLibrarySyn
     {
         // Read eligibility only after entering the SQLite write transaction that owns the queue changes.
         var libraries = await dbContext
-            .PlexLibraries.Where(x => command.PlexLibraryIds.Contains(x.Id))
+            .PlexLibraries.WhereCanSync(dbContext)
+            .Where(x => command.PlexLibraryIds.Contains(x.Id))
             .Select(x => new
             {
                 x.Id,

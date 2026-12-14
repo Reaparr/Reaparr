@@ -62,6 +62,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         await SetupDatabase(55100, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 2;
         });
         var dbContext = IDbContext;
@@ -209,6 +210,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         await SetupDatabase(55108, config =>
         {
             config.PlexServerCount = 2;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
@@ -325,6 +327,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         await SetupDatabase(55103, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 2;
         });
         var dbContext = IDbContext;
@@ -446,6 +449,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         await SetupDatabase(55104, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
@@ -526,6 +530,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         await SetupDatabase(55102, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
@@ -577,6 +582,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         await SetupDatabase(55105, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
@@ -653,6 +659,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         await SetupDatabase(55106, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
@@ -728,6 +735,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         await SetupDatabase(55107, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
@@ -815,6 +823,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         await SetupDatabase(55109, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
@@ -860,6 +869,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         await SetupDatabase(55110, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
@@ -899,13 +909,16 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
     }
 
     [Test]
-    public async Task ShouldRequeueWithoutSyncing_WhenParentServerIsDisabledWhileWaitingForLease()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldRequeueWithoutSyncing_WhenServerDisabledOrAccessLostDuringLeaseWait(bool disableServer)
     {
         // Arrange
         var coordinator = new MediaOverviewRebuildCoordinator();
         await SetupDatabase(55111, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
@@ -945,9 +958,13 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         using (await coordinator.AcquireRebuildLeaseAsync(CancellationToken))
         {
             execution = Sut.Execute(context.Object, context.Object.CancellationToken).AsTask();
-            await dbContext
-                .PlexServers.Where(x => x.Id == library.PlexServerId)
-                .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsEnabled, false), CancellationToken);
+            await leaseRequested.Task.WaitAsync(CancellationToken);
+            if (disableServer)
+                await dbContext
+                    .PlexServers.Where(x => x.Id == library.PlexServerId)
+                    .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsEnabled, false), CancellationToken);
+            else
+                await dbContext.PlexAccountServers.ExecuteDeleteAsync(CancellationToken);
         }
         await execution;
 
@@ -969,6 +986,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         await SetupDatabase(55112, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
@@ -1053,6 +1071,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         await SetupDatabase(55113, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
@@ -1084,6 +1103,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
             .Throws(requeueException)
             .Returns(dbContext.LibrarySyncJobQueues);
         database.SetupGet(x => x.PlexLibraries).Returns(dbContext.PlexLibraries);
+        database.SetupGet(x => x.PlexAccountServers).Returns(dbContext.PlexAccountServers);
         database.SetupGet(x => x.PlexServers).Returns(dbContext.PlexServers);
         database.SetupGet(x => x.PlexServerStatuses).Returns(dbContext.PlexServerStatuses);
         database.Setup(x => x.Dispose());

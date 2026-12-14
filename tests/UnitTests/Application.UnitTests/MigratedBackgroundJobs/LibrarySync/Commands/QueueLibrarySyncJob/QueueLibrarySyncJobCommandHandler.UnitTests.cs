@@ -8,12 +8,68 @@ namespace Reaparr.Application.UnitTests;
 public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<QueueLibrarySyncJobCommand>
 {
     [Test]
+    [Arguments(false, true, "token")]
+    [Arguments(true, false, "token")]
+    [Arguments(true, true, " ")]
+    public async Task ShouldRejectSplitAccessUntilOneAccountIsEligible(bool enabled, bool validated, string token)
+    {
+        await SetupDatabase(3047, config =>
+        {
+            config.PlexAccountCount = 2;
+            config.PlexMovieLibraryCount = 1;
+        });
+        var db = IDbContext;
+        var library = await db.PlexLibraries.SingleAsync(CancellationToken);
+        var first = await db.PlexAccounts.OrderBy(x => x.Id).Select(x => x.Id).FirstAsync(CancellationToken);
+        await db.PlexAccountLibraries.Where(x => x.PlexAccountId != first).ExecuteDeleteAsync(CancellationToken);
+        await db
+            .PlexAccounts.Where(x => x.Id == first)
+            .ExecuteUpdateAsync(
+                s => s.SetProperty(x => x.IsEnabled, enabled).SetProperty(x => x.IsValidated, validated),
+                CancellationToken
+            );
+        await db
+            .PlexAccountServers.Where(x => x.PlexAccountId == first)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.AuthToken, token), CancellationToken);
+        var command = new QueueLibrarySyncJobCommand(
+            [library.Id],
+            ForceLibrarySync: true,
+            Trigger: TelemetryTrigger.Scheduled
+        );
+
+        (await TestHandlerExecuteAsync(command)).IsSuccess.ShouldBeTrue();
+        (await db.LibrarySyncJobQueues.ToListAsync(CancellationToken)).ShouldBeEmpty();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+
+        await db
+            .PlexAccounts.IgnoreQueryFilters()
+            .Where(x => x.Id == first)
+            .ExecuteUpdateAsync(
+                s => s.SetProperty(x => x.IsEnabled, true).SetProperty(x => x.IsValidated, true),
+                CancellationToken
+            );
+        await db
+            .PlexAccountServers.Where(x => x.PlexAccountId == first)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.AuthToken, "restored"), CancellationToken);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<CheckQueuedPlexLibraryToSyncCommand>(), CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        (await TestHandlerExecuteAsync(command)).IsSuccess.ShouldBeTrue();
+        var queued = await db.LibrarySyncJobQueues.SingleAsync(CancellationToken);
+        queued.PlexLibraryId.ShouldBe(library.Id);
+        queued.Status.ShouldBe(LibrarySyncJobStatus.Queued);
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
     public async Task ShouldPersistForceMediaRefresh_WhenQueuingNewLibrary()
     {
         // Arrange
         await SetupDatabase(3000, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
         var library = IDbContext.PlexLibraries.First();
@@ -59,6 +115,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3001, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 2;
         });
 
@@ -97,6 +154,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3002, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -153,6 +211,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3003, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -201,6 +260,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3013, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -232,6 +292,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3033, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -266,6 +327,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3012, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -324,6 +386,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3034, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -379,6 +442,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3024, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -431,6 +495,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3022, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -472,6 +537,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3023, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -530,6 +596,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3014, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -571,6 +638,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3015, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -618,6 +686,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3016, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -671,6 +740,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3018, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 2;
         });
 
@@ -723,6 +793,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3004, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -771,6 +842,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3005, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -831,6 +903,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3006, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -859,6 +932,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3007, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexTvShowLibraryCount = 1;
         });
 
@@ -887,6 +961,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3009, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -917,6 +992,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3010, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -943,6 +1019,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3019, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 2;
         });
 
@@ -1028,6 +1105,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3020, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -1073,6 +1151,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3011, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 3;
             config.PlexTvShowLibraryCount = 2;
         });
@@ -1183,6 +1262,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3040, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -1242,6 +1322,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3041, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -1300,6 +1381,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3042, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
         var library = IDbContext.PlexLibraries.Single();
@@ -1347,6 +1429,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3046, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
         var library = IDbContext.PlexLibraries.Single();
@@ -1391,6 +1474,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3045, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 3;
         });
         using var dbContext = IDbContext;
@@ -1505,6 +1589,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3043, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 2;
         });
         using var dbContext = IDbContext;
@@ -1667,6 +1752,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         await SetupDatabase(3044, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
         using var dbContext = IDbContext;
