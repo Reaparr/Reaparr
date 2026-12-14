@@ -56,7 +56,7 @@ public class ValidatePlexTokenEndpointUnitTests
         value.IsUnAuthorized.ShouldBeFalse();
         value.IsValidated.ShouldBeTrue();
         value.ValidatedAt.ShouldNotBeNull();
-        value.ValidatedAt?.ShouldBe(DateTime.UtcNow, TimeSpan.FromSeconds(5));
+        value.ValidatedAt.ShouldBe(commandResult.ValidatedAt);
         value.Is2Fa.ShouldBeFalse();
         value.Email.ShouldBe(testAccountDTO.Email);
         value.Username.ShouldBe(testAccountDTO.Username);
@@ -129,6 +129,79 @@ public class ValidatePlexTokenEndpointUnitTests
 
         Mock.Mock<INotificationHubService>()
             .Verify(x => x.SendRefreshNotificationAsync(RefreshDataType.PlexAccount), Times.Once());
+    }
+
+    [Test]
+    [Arguments(false, false, false)]
+    [Arguments(true, false, false)]
+    [Arguments(false, true, false)]
+    [Arguments(true, true, false)]
+    [Arguments(true, false, true)]
+    public async Task ShouldApplyOnlyCurrentTokenValidation_WhenEditingAccount(bool accepted, bool replaced, bool sameToken)
+    {
+        // Arrange
+        await SetupDatabase(93206, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexServerCount = 1;
+        });
+        using var db = IDbContext;
+        var account = await db.PlexAccounts.SingleAsync(CancellationToken);
+        var link = await db.PlexAccountServers.SingleAsync(CancellationToken);
+        var submitted = sameToken || replaced ? "Saved-Token" : "saved-token";
+        var checkedAt = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        DateTime? previous = accepted ? null : checkedAt.AddDays(-1);
+        await db.PlexAccounts.ExecuteUpdateAsync(p => p.SetProperty(x => x.Password, string.Empty)
+            .SetProperty(x => x.CustomAuthenticationToken, "Saved-Token")
+            .SetProperty(x => x.AuthenticationToken, "saved-token")
+            .SetProperty(x => x.IsValidated, !accepted).SetProperty(x => x.ValidatedAt, previous), CancellationToken);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.Is<ValidatePlexTokenCommand>(c => c.AuthenticationToken == submitted), CancellationToken))
+            .Returns(async () =>
+            {
+                if (replaced)
+                {
+                    using var editor = IDbContext;
+                    await editor.PlexAccounts.ExecuteUpdateAsync(p => p.SetProperty(x => x.CustomAuthenticationToken, "replacement"), CancellationToken);
+                }
+                return accepted
+                    ? Result.Ok(new ValidatePlexTokenCommandResult
+                    {
+                        ClientId = account.ClientId, Username = account.Username, Email = account.Email,
+                        Title = account.Title, PlexId = account.PlexId, Uuid = account.Uuid,
+                        AuthenticationToken = submitted, IsValidated = true, ValidatedAt = checkedAt, Is2Fa = false,
+                    })
+                    : Result.Fail<ValidatePlexTokenCommandResult>("Unauthorized").AddPlex401UnauthorizedError();
+            }).Verifiable(Times.Once());
+        Mock.Mock<INotificationHubService>().Setup(x => x.SendRefreshNotificationAsync(RefreshDataType.PlexAccount))
+            .Returns(Task.CompletedTask).Verifiable(sameToken ? Times.Once() : Times.Never());
+
+        // Act
+        var result = await TestEndpointHandleAsync(new ValidatePlexTokenEndpointRequest
+        {
+            PlexAccountId = account.Id, DisplayName = account.DisplayName, ManualAuthenticationToken = submitted,
+        });
+
+        // Assert
+        result.IsValid.ShouldBeTrue();
+        result.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        var response = result.Response.ShouldNotBeNull();
+        response.IsSuccess.ShouldBeTrue();
+        response.Errors.ShouldBeEmpty();
+        var value = response.Value.ShouldNotBeNull();
+        (value.IsValidated, value.IsUnAuthorized, value.CustomAuthenticationToken).ShouldBe((accepted, !accepted, accepted ? submitted : string.Empty));
+        var persisted = await db.PlexAccounts.AsNoTracking().SingleAsync(CancellationToken);
+        persisted.GetAuthToken.ShouldBe(replaced ? "replacement" : "Saved-Token");
+        persisted.IsValidated.ShouldBe(sameToken || !accepted);
+        persisted.ValidatedAt.ShouldBe(sameToken ? checkedAt : previous);
+        var access = await db.GetPlexServerTokenAsync(link.PlexServerId, CancellationToken);
+        access.IsSuccess.ShouldBe(sameToken || !accepted);
+        if (access.IsSuccess)
+            (access.Value.PlexAccountId, access.Value.AuthToken).ShouldBe((account.Id, link.AuthToken));
+        else
+            access.HasPlex401UnauthorizedError().ShouldBeTrue();
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<INotificationHubService>().Verify();
     }
 
     [Test]
@@ -236,7 +309,7 @@ public class ValidatePlexTokenEndpointUnitTests
         value.IsUnAuthorized.ShouldBeFalse();
         value.IsValidated.ShouldBeTrue();
         value.ValidatedAt.ShouldNotBeNull();
-        value.ValidatedAt?.ShouldBe(DateTime.UtcNow, TimeSpan.FromSeconds(5));
+        value.ValidatedAt.ShouldBe(commandResult.ValidatedAt);
         value.Is2Fa.ShouldBeTrue();
         value.Email.ShouldBe(testAccountDTO.Email);
         value.Username.ShouldBe(testAccountDTO.Username);
