@@ -157,6 +157,156 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
     }
 
     [Test]
+    [Arguments("same-track", true)]
+    [Arguments("reimport", true)]
+    [Arguments("ambiguous", false)]
+    [Arguments("different-quality", false)]
+    [Arguments("different-album", false)]
+    [Arguments("different-artist", false)]
+    [Arguments("different-title", false)]
+    [Arguments("multipart", false)]
+    [Arguments("already-queued", false)]
+    public async Task ShouldRecoverOnlyUniqueCompatibleMusicSources_WhenOriginalPartDisappears(
+        string scenario,
+        bool recovered
+    )
+    {
+        // Arrange
+        await SetupDatabase(88360, c =>
+        {
+            c.PlexMusicLibraryCount = 1;
+            c.MusicArtistCount = 1;
+            c.MusicAlbumCount = 1;
+            c.MusicTrackCount = scenario == "ambiguous" ? 2 : 1;
+            c.MusicArtistDownloadTasksCount = 1;
+            c.MusicAlbumDownloadTasksCount = 1;
+            c.MusicTrackDownloadTasksCount = scenario == "already-queued" ? 2 : 1;
+            c.MusicTrackFileDownloadTasksCount = scenario == "multipart" ? 2 : 1;
+        });
+        var dbContext = IDbContext;
+        var files = await dbContext
+            .DownloadTaskMusicTrackFiles.AsTracking()
+            .Include(x => x.Parent)
+                .ThenInclude(x => x!.Parent)
+                    .ThenInclude(x => x!.Parent)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        var file = files[0];
+        var track = file.Parent!;
+        var album = track.Parent!;
+        var artist = album.Parent!;
+        var sources = await dbContext
+            .PlexMusicTrackData.AsTracking()
+            .Include(x => x.PlexTrack)
+                .ThenInclude(x => x!.PlexAlbum)
+                    .ThenInclude(x => x!.PlexArtist)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        foreach (var item in sources)
+            item.PlexTrack!.Title = "Kids";
+        var source = sources[0];
+        var sourceAlbum = source.PlexTrack!.PlexAlbum!;
+        var sourceArtist = sourceAlbum.PlexArtist!;
+        var oldKey = scenario == "same-track" ? source.PlexApiRatingKey : -1;
+        if (scenario == "already-queued")
+            dbContext.Entry(files[1].Parent!).CurrentValues.SetValues(new { source.PlexApiRatingKey });
+        dbContext
+            .Entry(artist)
+            .CurrentValues.SetValues(
+                new
+                {
+                    PlexApiRatingKey = scenario == "different-artist" ? -2 : sourceArtist.PlexApiRatingKey,
+                    sourceArtist.Title,
+                }
+            );
+        dbContext
+            .Entry(album)
+            .CurrentValues.SetValues(
+                new
+                {
+                    PlexApiRatingKey = scenario == "different-album" ? -3 : sourceAlbum.PlexApiRatingKey,
+                    sourceAlbum.Title,
+                }
+            );
+        dbContext
+            .Entry(track)
+            .CurrentValues.SetValues(
+                new { PlexApiRatingKey = oldKey, Title = scenario == "different-title" ? "Another song" : "Kids" }
+            );
+        dbContext
+            .Entry(file)
+            .CurrentValues.SetValues(
+                new
+                {
+                    PlexApiRatingKey = oldKey,
+                    PlexApiMediaId = -4,
+                    PlexApiPartId = -5,
+                    FileName = "03 - Kids.flac",
+                    FileLocationUrl = "/library/parts/old/file.flac",
+                    DataTotal = 20001556L,
+                    DataReceived = 128L,
+                    AudioQuality = scenario == "different-quality" ? AudioQuality.MP3_128Kbps : source.AudioQuality,
+                }
+            );
+        await dbContext.SaveChangesAsync(CancellationToken);
+        dbContext.ClearChangeTracker();
+        var before = await dbContext.DownloadTaskMusicTrackFiles.SingleAsync(x => x.Id == file.Id, CancellationToken);
+        (before.PlexApiRatingKey, before.PlexApiMediaId, before.PlexApiPartId).ShouldBe((oldKey, -4, -5));
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
+        if (recovered)
+            Mock.Mock<INotificationHubService>()
+                .Setup(x => x.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks))
+                .Returns(Task.CompletedTask)
+                .Verifiable(Times.Once());
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<StopDownloadTaskCommand>(c => c.DownloadTaskGuid == file.Id && c.DeleteFiles),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        Mock.Mock<IEventPublisher>()
+            .Setup(x =>
+                x.PublishAsync(
+                    It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { file.PlexServerId })),
+                    CancellationToken
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new RestartDownloadTaskCommand(file.Id));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var after = await dbContext
+            .DownloadTaskMusicTrackFiles.Include(x => x.Parent)
+            .SingleAsync(x => x.Id == file.Id, CancellationToken);
+        after.DownloadStatus.ShouldBe(recovered ? DownloadStatus.Queued : DownloadStatus.SourceUnavailable);
+        after.ParentId.ShouldBe(track.Id);
+        after.Parent!.PlexApiRatingKey.ShouldBe(recovered ? source.PlexApiRatingKey : oldKey);
+        after.PlexApiRatingKey.ShouldBe(recovered ? source.PlexApiRatingKey : oldKey);
+        after.PlexApiMediaId.ShouldBe(recovered ? source.PlexApiMediaId : before.PlexApiMediaId);
+        after.PlexApiPartId.ShouldBe(recovered ? source.PlexApiPartId : before.PlexApiPartId);
+        after.FileLocationUrl.ShouldBe(recovered ? source.Key : before.FileLocationUrl);
+        after.FileName.ShouldBe(recovered ? source.OriginalFilename.GetFileName() : before.FileName);
+        after.DataTotal.ShouldBe(recovered ? source.Size : before.DataTotal);
+        after.DataReceived.ShouldBe(recovered ? 0L : before.DataReceived);
+        after.AudioQuality.ShouldBe(before.AudioQuality);
+        Mock.Mock<INotificationHubService>()
+            .Verify(
+                x => x.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks),
+                recovered ? Times.Once() : Times.Never()
+            );
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<IEventPublisher>().Verify();
+    }
+
+    [Test]
     public async Task ShouldPreserveMusicProgressAndPropagateCancellation_WhenRestartStopIsCancelled()
     {
         // Arrange
