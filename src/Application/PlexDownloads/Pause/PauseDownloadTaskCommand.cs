@@ -131,7 +131,9 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
                 // A rename can finish during cancellation. Never turn its final output back into a cleanup candidate.
                 if (
                     await _dbContext.GetDownloadStatusAsync(downloadTaskKey)
-                        is null or DownloadStatus.Completed or DownloadStatus.MoveFinished
+                    is null
+                        or DownloadStatus.Completed
+                        or DownloadStatus.MoveFinished
                 )
                     continue;
 

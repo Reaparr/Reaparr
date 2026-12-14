@@ -90,7 +90,8 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
             config.OverrideServices = builder =>
             {
                 var factory = new Mock<IHttpClientFactory>();
-                factory.Setup(x => x.CreateClient(It.IsAny<string>()))
+                factory
+                    .Setup(x => x.CreateClient(It.IsAny<string>()))
                     .Returns(() => new HttpClient(new AuthenticationProbeHandler(fallback, credentialsUpdated.Task)));
                 builder.RegisterInstance(factory.Object).As<IHttpClientFactory>();
             };
@@ -104,32 +105,51 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         var request = new StartDownloadTaskEndpointRequest { DownloadTaskGuid = file.Id };
 
         // Act
-        var start = await client.PUTAsync<StartDownloadTaskEndpoint, StartDownloadTaskEndpointRequest, BaseResultDTO>(request);
+        var start = await client.PUTAsync<StartDownloadTaskEndpoint, StartDownloadTaskEndpointRequest, BaseResultDTO>(
+            request
+        );
         start.Result.IsSuccess.ShouldBeTrue();
         await WaitForDownloadStatusAsync(container, key, DownloadStatus.AuthError, CancellationToken);
-        await WaitForDatabaseConditionAsync(async token => !await scheduler.IsDownloading(key, token), CancellationToken);
+        await WaitForDatabaseConditionAsync(
+            async token => !await scheduler.IsDownloading(key, token),
+            CancellationToken
+        );
 
         // Assert
         (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.AuthError);
-        var logs = await db.DownloadTaskMovieFileLogs.Where(x => x.DownloadTaskFileId == file.Id).ToListAsync(CancellationToken);
-        logs.ShouldContain(x => x.Status == DownloadStatus.AuthError && x.LogLevel == NotificationLevel.Error && x.Message.Contains("401"));
+        var logs = await db
+            .DownloadTaskMovieFileLogs.Where(x => x.DownloadTaskFileId == file.Id)
+            .ToListAsync(CancellationToken);
+        logs.ShouldContain(x =>
+            x.Status == DownloadStatus.AuthError && x.LogLevel == NotificationLevel.Error && x.Message.Contains("401")
+        );
         logs.ShouldNotContain(x => x.Status == DownloadStatus.DownloadClientError || x.Status == DownloadStatus.Error);
         (await db.PlexAccounts.SingleAsync(CancellationToken)).IsValidated.ShouldBeTrue();
         credentialsUpdated.SetResult();
-        var retry = await client.PUTAsync<StartDownloadTaskEndpoint, StartDownloadTaskEndpointRequest, BaseResultDTO>(request);
+        var retry = await client.PUTAsync<StartDownloadTaskEndpoint, StartDownloadTaskEndpointRequest, BaseResultDTO>(
+            request
+        );
         retry.Result.IsSuccess.ShouldBeTrue();
         await WaitForDownloadStatusAsync(container, key, DownloadStatus.SourceUnavailable, CancellationToken);
-        await WaitForDatabaseConditionAsync(async token => !await scheduler.IsDownloading(key, token), CancellationToken);
+        await WaitForDatabaseConditionAsync(
+            async token => !await scheduler.IsDownloading(key, token),
+            CancellationToken
+        );
         (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.SourceUnavailable);
     }
 
     private sealed class AuthenticationProbeHandler(bool fallback, Task credentialsUpdated) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
         {
-            var status = credentialsUpdated.IsCompleted ? HttpStatusCode.NotFound
+            var status =
+                credentialsUpdated.IsCompleted ? HttpStatusCode.NotFound
                 : fallback && !request.RequestUri!.Query.Contains("download=1", StringComparison.Ordinal)
-                    ? HttpStatusCode.Forbidden : HttpStatusCode.Unauthorized;
+                    ? HttpStatusCode.Forbidden
+                : HttpStatusCode.Unauthorized;
             return Task.FromResult(new HttpResponseMessage(status));
         }
     }

@@ -207,12 +207,18 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                     return Result.Ok();
                 }
 
-                var pausing = newStatus is DownloadStatus.Paused or DownloadStatus.AutoPaused
-                    or DownloadStatus.MovePaused or DownloadStatus.AutoMovePaused;
+                var pausing =
+                    newStatus
+                    is DownloadStatus.Paused
+                        or DownloadStatus.AutoPaused
+                        or DownloadStatus.MovePaused
+                        or DownloadStatus.AutoMovePaused;
                 if (pausing && currentStatus is DownloadStatus.MoveFinished or DownloadStatus.Completed)
                     return Result.Ok();
-                if (newStatus is DownloadStatus.Paused or DownloadStatus.AutoPaused
-                    && currentStatus.Value.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer)
+                if (
+                    newStatus is DownloadStatus.Paused or DownloadStatus.AutoPaused
+                    && currentStatus.Value.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer
+                )
                     return Result.Ok();
 
                 var expectedStatus =

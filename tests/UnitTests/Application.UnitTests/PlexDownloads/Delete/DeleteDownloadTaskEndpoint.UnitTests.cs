@@ -65,7 +65,8 @@ public class DeleteDownloadTaskEndpointUnitTests
 
         // Act
         var endpointResult = await TestEndpointHandleAsync(
-            new DeleteDownloadTaskEndpointRequest { DownloadTaskIds = [episodeFileId] }, AddFileServices
+            new DeleteDownloadTaskEndpointRequest { DownloadTaskIds = [episodeFileId] },
+            AddFileServices
         );
         var result = endpointResult.Response;
 
@@ -134,7 +135,8 @@ public class DeleteDownloadTaskEndpointUnitTests
 
         // Act
         var endpointResult = await TestEndpointHandleAsync(
-            new DeleteDownloadTaskEndpointRequest { DownloadTaskIds = [movieId] }, AddFileServices
+            new DeleteDownloadTaskEndpointRequest { DownloadTaskIds = [movieId] },
+            AddFileServices
         );
         var result = endpointResult.Response;
 
@@ -249,7 +251,9 @@ public class DeleteDownloadTaskEndpointUnitTests
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task ShouldKeepCompletedBytesAndNewChildren_WhenSelectionChangesBeforeParentDeletion(bool initiallyEmpty)
+    public async Task ShouldKeepCompletedBytesAndNewChildren_WhenSelectionChangesBeforeParentDeletion(
+        bool initiallyEmpty
+    )
     {
         // Arrange
         await SetupDatabase(45218, config =>
@@ -273,35 +277,55 @@ public class DeleteDownloadTaskEndpointUnitTests
         added.FileName = "next.mkv";
         added.DownloadStatus = DownloadStatus.Queued;
         var executor = Mock.Mock<ICommandExecutor>();
-        executor.Setup(x => x.Send(It.Is<StopDownloadTaskCommand>(c => c.ResolvedKey == show.ToKey()), CancellationToken))
-            .Returns(async (StopDownloadTaskCommand command, CancellationToken ct) =>
-            {
-                if (!initiallyEmpty)
-                    original.DownloadStatus = DownloadStatus.Completed;
-                db.DownloadTaskTvShowEpisodeFile.Add(added);
-                await db.SaveChangesAsync(ct);
-                var scheduler = Mock.Mock<IDownloadTaskScheduler>();
-                scheduler.Setup(x => x.IsDownloading(added.ToKey(), ct)).ReturnsAsync(true);
-                if (!initiallyEmpty)
+        executor
+            .Setup(x => x.Send(It.Is<StopDownloadTaskCommand>(c => c.ResolvedKey == show.ToKey()), CancellationToken))
+            .Returns(
+                async (StopDownloadTaskCommand command, CancellationToken ct) =>
                 {
-                    scheduler.Setup(x => x.IsDownloading(original.ToKey(), ct)).ReturnsAsync(false).Verifiable(Times.Once());
-                    Mock.Mock<IMoveDownloadFileScheduler>().Setup(x => x.IsDownloadFileMoving(original.ToKey(), ct))
-                        .ReturnsAsync(false).Verifiable(Times.Once());
+                    if (!initiallyEmpty)
+                        original.DownloadStatus = DownloadStatus.Completed;
+                    db.DownloadTaskTvShowEpisodeFile.Add(added);
+                    await db.SaveChangesAsync(ct);
+                    var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+                    scheduler.Setup(x => x.IsDownloading(added.ToKey(), ct)).ReturnsAsync(true);
+                    if (!initiallyEmpty)
+                    {
+                        scheduler
+                            .Setup(x => x.IsDownloading(original.ToKey(), ct))
+                            .ReturnsAsync(false)
+                            .Verifiable(Times.Once());
+                        Mock.Mock<IMoveDownloadFileScheduler>()
+                            .Setup(x => x.IsDownloadFileMoving(original.ToKey(), ct))
+                            .ReturnsAsync(false)
+                            .Verifiable(Times.Once());
+                    }
+                    var stop = Mock.Create<StopDownloadTaskCommandHandler>();
+                    return await stop.ExecuteAsync(command, ct);
                 }
-                var stop = Mock.Create<StopDownloadTaskCommandHandler>();
-                return await stop.ExecuteAsync(command, ct);
-            }).Verifiable(Times.Once());
-        executor.Setup(x => x.Send(It.IsAny<DeleteDownloadTasksByKeyCommand>(), CancellationToken))
-            .Returns(async (DeleteDownloadTasksByKeyCommand command, CancellationToken ct) =>
-            {
-                return await new DeleteDownloadTasksByKeyCommandHandler(db, Mock.Mock<IDownloadTaskUpdateDispatcher>().Object)
-                    .ExecuteAsync(command, ct);
-            }).Verifiable(Times.Once());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>().Setup(x => x.OnStatusChangedAsync(original.ToKey(), DownloadStatus.Deleted, CancellationToken))
-            .Returns(Task.CompletedTask).Verifiable(initiallyEmpty ? Times.Never() : Times.Once());
+            )
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x => x.Send(It.IsAny<DeleteDownloadTasksByKeyCommand>(), CancellationToken))
+            .Returns(
+                async (DeleteDownloadTasksByKeyCommand command, CancellationToken ct) =>
+                {
+                    return await new DeleteDownloadTasksByKeyCommandHandler(
+                        db,
+                        Mock.Mock<IDownloadTaskUpdateDispatcher>().Object
+                    ).ExecuteAsync(command, ct);
+                }
+            )
+            .Verifiable(Times.Once());
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Setup(x => x.OnStatusChangedAsync(original.ToKey(), DownloadStatus.Deleted, CancellationToken))
+            .Returns(Task.CompletedTask)
+            .Verifiable(initiallyEmpty ? Times.Never() : Times.Once());
 
         // Act
-        var response = await TestEndpointHandleAsync(new DeleteDownloadTaskEndpointRequest { DownloadTaskIds = [show.Id] }, AddFileServices);
+        var response = await TestEndpointHandleAsync(
+            new DeleteDownloadTaskEndpointRequest { DownloadTaskIds = [show.Id] },
+            AddFileServices
+        );
 
         // Assert
         response.Response.ShouldNotBeNull().IsSuccess.ShouldBeTrue();
@@ -310,7 +334,8 @@ public class DeleteDownloadTaskEndpointUnitTests
         var child = remaining.Children.Single().Children.Single().Children.Single();
         (child.Id, child.DownloadStatus).ShouldBe((addedId, DownloadStatus.Queued));
         Mock.Mock<IFile>().Verify(x => x.Delete(It.IsAny<string>()), Times.Never());
-        Mock.Mock<IDownloadTaskScheduler>().Verify(x => x.IsDownloading(added.ToKey(), It.IsAny<CancellationToken>()), Times.Never());
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Verify(x => x.IsDownloading(added.ToKey(), It.IsAny<CancellationToken>()), Times.Never());
         Mock.Mock<IDownloadTaskScheduler>().Verify();
         Mock.Mock<IMoveDownloadFileScheduler>().Verify();
         executor.Verify();
@@ -342,7 +367,8 @@ public class DeleteDownloadTaskEndpointUnitTests
 
         // Act
         var endpointResult = await TestEndpointHandleAsync(
-            new DeleteDownloadTaskEndpointRequest { DownloadTaskIds = [missingId] }, AddFileServices
+            new DeleteDownloadTaskEndpointRequest { DownloadTaskIds = [missingId] },
+            AddFileServices
         );
         var result = endpointResult.Response;
 

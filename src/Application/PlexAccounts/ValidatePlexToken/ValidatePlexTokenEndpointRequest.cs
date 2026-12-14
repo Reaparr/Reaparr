@@ -122,12 +122,7 @@ public class ValidatePlexTokenEndpoint
 
         if (validateResult.IsSuccess)
         {
-            await PersistValidationResult(
-                req,
-                validateResult.Value.IsValidated,
-                validateResult.Value.ValidatedAt,
-                ct
-            );
+            await PersistValidationResult(req, validateResult.Value.IsValidated, validateResult.Value.ValidatedAt, ct);
 
             _log.Here()
                 .Information(
@@ -175,12 +170,18 @@ public class ValidatePlexTokenEndpoint
             return;
 
         // Match GetAuthToken in the write itself: a draft or a superseded token cannot validate this row.
-        var updated = await _dbContext.PlexAccounts
-            .Where(x => x.Id == request.PlexAccountId
+        var updated = await _dbContext
+            .PlexAccounts.Where(x =>
+                x.Id == request.PlexAccountId
                 && (x.Username != "" && x.Password != "" ? x.AuthenticationToken : x.CustomAuthenticationToken)
-                    == request.ManualAuthenticationToken)
-            .ExecuteUpdateAsync(p => p.SetProperty(x => x.IsValidated, isValidated)
-                .SetProperty(x => x.ValidatedAt, isValidated ? validatedAt : null), ct);
+                    == request.ManualAuthenticationToken
+            )
+            .ExecuteUpdateAsync(
+                p =>
+                    p.SetProperty(x => x.IsValidated, isValidated)
+                        .SetProperty(x => x.ValidatedAt, isValidated ? validatedAt : null),
+                ct
+            );
         if (updated != 0)
             await _notificationHubService.SendRefreshNotificationAsync(RefreshDataType.PlexAccount);
     }

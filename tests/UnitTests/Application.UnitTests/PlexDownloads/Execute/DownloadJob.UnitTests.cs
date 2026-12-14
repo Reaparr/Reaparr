@@ -752,7 +752,11 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
                 )
             ),
             "probe401" => Result.Fail("Unauthorized").Add401UnauthorizedError(),
-            "transfer401" => Result.Fail(new ExceptionalError(new HttpRequestException("Unauthorized", null, System.Net.HttpStatusCode.Unauthorized))),
+            "transfer401" => Result.Fail(
+                new ExceptionalError(
+                    new HttpRequestException("Unauthorized", null, System.Net.HttpStatusCode.Unauthorized)
+                )
+            ),
             "disk" => Result.Fail(new ExceptionalError(new IOException("Disk write failed."))),
             _ => Result.Fail("Client failed to start"),
         };
