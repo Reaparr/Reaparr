@@ -61,6 +61,203 @@ public class GetTvShowMediaOverviewCommandUnitTests : BaseCommandUnitTest<GetMed
     }
 
     [Test]
+    [Arguments(true, 1)]
+    [Arguments(true, 2)]
+    [Arguments(false, 2)]
+    [Arguments(true, 3)]
+    public async Task ShouldCountAllShowsWithMatchingSubtitlesOnEveryEpisodeBeforePaging_WhenSubtitleFilterIsSet(
+        bool allLibraries,
+        int page
+    )
+    {
+        // Arrange
+        await SetupDatabase(84591, config =>
+        {
+            config.PlexTvShowLibraryCount = 1;
+            config.TvShowCount = 3;
+            config.TvShowSeasonCount = 1;
+            config.TvShowEpisodeCount = 2;
+        });
+        var dbContext = IDbContext;
+        var shows = await dbContext.PlexTvShows.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var libraryId = shows[0].PlexLibraryId;
+        var parts = await dbContext
+            .PlexTvShowEpisodeData.OrderBy(x => x.PlexTvShowEpisode!.TvShowId)
+            .ThenBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        parts.Count.ShouldBe(6);
+        dbContext.MediaOverviewTvShowSnapshots.AddRange(
+            shows.Select((show, i) => CreateSnapshot(show.Id, i, libraryId))
+        );
+        var dutch = new StreamLanguage { LanguageCode = "und", LanguageTag = "nl" };
+        dbContext.StreamLanguages.Add(dutch);
+        await dbContext.SaveChangesAsync(CancellationToken);
+        foreach (var part in parts)
+            dbContext.PlexTvShowEpisodeDataStreams.Add(
+                new PlexTvShowEpisodeDataStream
+                {
+                    MediaDataId = part.Id,
+                    PlexApiStreamId = 1,
+                    StreamType = part == parts[0] ? StreamType.Audio : StreamType.Subtitle,
+                    LanguageId = dutch.Id,
+                }
+            );
+        await dbContext.SaveChangesAsync(CancellationToken);
+        var expectedIds = shows.Skip(page).Take(1).Select(x => x.Id).ToList();
+        var expectedScopeLibraryId = allLibraries ? (int?)null : libraryId;
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<ApplyComparisonStateCommand>(command =>
+                        command.MediaType == PlexMediaType.TvShow
+                        && command.PlexLibraryId == expectedScopeLibraryId
+                        && command.Items.Select(item => item.Id).SequenceEqual(expectedIds)
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        var filter = CreateFilter(allLibraries ? 0 : libraryId, page, 1) with { SubtitleLanguage = "nl" };
+
+        // Act
+        var result = await TestHandlerExecuteAsync<PagedMediaQueryResult>(new GetMediaOverviewTvShowCommand(filter));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.Value.Items.Select(x => x.Id).ShouldBe(expectedIds);
+        (result.Value.TotalCount, result.Value.EpisodeCount, result.Value.SeasonCount).ShouldBe((2, 4, 2));
+        result.Value.MediaSize.ShouldBe(shows[1].MediaSize + shows[2].MediaSize);
+        result
+            .Value.NavigationIndexes.First()
+            .Label.ShouldBe(MediaNavigationIndexBuilder.GetTitleLabel(shows[1].SearchTitle));
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldExcludeZeroEpisodeShowsAndSplitQualityLanguageFiles_WhenFilteringTvShowsByQualityAndLanguage()
+    {
+        // Arrange
+        await SetupDatabase(84593, config =>
+        {
+            config.PlexTvShowLibraryCount = 1;
+            config.TvShowCount = 3;
+            config.TvShowSeasonCount = 1;
+            config.TvShowEpisodeCount = 2;
+        });
+        var dbContext = IDbContext;
+        var shows = await dbContext.PlexTvShows.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        shows.Count.ShouldBe(3);
+        var libraryId = shows[0].PlexLibraryId;
+        dbContext.MediaOverviewTvShowSnapshots.AddRange(
+            shows.Select((show, i) => CreateSnapshot(show.Id, i, libraryId))
+        );
+
+        // Show 0 has zero episodes and must never match universal episode quantification.
+        await dbContext.PlexTvShowEpisodes.Where(x => x.TvShowId == shows[0].Id).ExecuteDeleteAsync(CancellationToken);
+
+        var remainingParts = await dbContext
+            .PlexTvShowEpisodeData.OrderBy(x => x.PlexTvShowEpisode!.TvShowId)
+            .ThenBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        remainingParts.Count.ShouldBe(4);
+        await dbContext.PlexTvShowEpisodeData.ExecuteUpdateAsync(
+            x => x.SetProperty(y => y.VideoQuality, VideoQuality.FullHD),
+            CancellationToken
+        );
+
+        // Show 1 episode 2 splits FullHD (Japanese) and HD (English) across separate files.
+        var splitEpisodePart = remainingParts[1];
+        var splitAlternate = FakeData.GetPlexTvShowEpisodeMediaData(new Seed(84594)).Generate();
+        splitAlternate.PlexTvShowEpisodeId = splitEpisodePart.PlexTvShowEpisodeId;
+        splitAlternate.PlexServerId = splitEpisodePart.PlexServerId;
+        splitAlternate.PlexLibraryId = libraryId;
+        dbContext.PlexTvShowEpisodeData.Add(splitAlternate);
+
+        var engCode = new StreamLanguage { LanguageCode = "eng", LanguageTag = "en" };
+        var engTagFallback = new StreamLanguage { LanguageCode = "und", LanguageTag = "en" };
+        var japanese = new StreamLanguage { LanguageCode = "jpn", LanguageTag = "ja" };
+        dbContext.StreamLanguages.AddRange(engCode, engTagFallback, japanese);
+        await dbContext.SaveChangesAsync(CancellationToken);
+        await dbContext
+            .PlexTvShowEpisodeData.Where(x => x.Id == splitAlternate.Id)
+            .ExecuteUpdateAsync(x => x.SetProperty(y => y.VideoQuality, VideoQuality.HD), CancellationToken);
+
+        dbContext.PlexTvShowEpisodeDataStreams.AddRange(
+            // Show 1: episode 1 matches FullHD+English, episode 2 has FullHD+Japanese and HD+English.
+            new PlexTvShowEpisodeDataStream
+            {
+                MediaDataId = remainingParts[0].Id,
+                PlexApiStreamId = 1,
+                StreamType = StreamType.Audio,
+                LanguageId = engCode.Id,
+            },
+            new PlexTvShowEpisodeDataStream
+            {
+                MediaDataId = splitEpisodePart.Id,
+                PlexApiStreamId = 1,
+                StreamType = StreamType.Audio,
+                LanguageId = japanese.Id,
+            },
+            new PlexTvShowEpisodeDataStream
+            {
+                MediaDataId = splitAlternate.Id,
+                PlexApiStreamId = 1,
+                StreamType = StreamType.Audio,
+                LanguageId = engCode.Id,
+            },
+            // Show 2: every episode has a single FullHD file with English (via code and tag fallback).
+            new PlexTvShowEpisodeDataStream
+            {
+                MediaDataId = remainingParts[2].Id,
+                PlexApiStreamId = 1,
+                StreamType = StreamType.Audio,
+                LanguageId = engCode.Id,
+            },
+            new PlexTvShowEpisodeDataStream
+            {
+                MediaDataId = remainingParts[3].Id,
+                PlexApiStreamId = 1,
+                StreamType = StreamType.Audio,
+                LanguageId = engTagFallback.Id,
+            }
+        );
+        await dbContext.SaveChangesAsync(CancellationToken);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<ApplyComparisonStateCommand>(command =>
+                        command.MediaType == PlexMediaType.TvShow
+                        && command.PlexLibraryId == libraryId
+                        && command.Items.Count == 1
+                        && command.Items[0].Id == shows[2].Id
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        var filter = CreateFilter(libraryId, page: 1, pageSize: 10) with
+        {
+            AudioLanguage = "eng",
+            StreamQuality = VideoQuality.FullHD,
+        };
+
+        // Act
+        var result = await TestHandlerExecuteAsync<PagedMediaQueryResult>(new GetMediaOverviewTvShowCommand(filter));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.Value.TotalCount.ShouldBe(1);
+        result.Value.Items.Select(x => x.Id).ShouldBe([shows[2].Id]);
+        result.Value.SeasonCount.ShouldBe(shows[2].ChildCount);
+        result.Value.EpisodeCount.ShouldBe(shows[2].GrandChildCount);
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
     public async Task ShouldBuildNavigationIndexesFromFullOrderedSnapshot_WhenFirstPageIsBounded()
     {
         // Arrange

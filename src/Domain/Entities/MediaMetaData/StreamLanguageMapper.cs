@@ -8,11 +8,13 @@ public static class StreamLanguageMapper
 
     private static readonly FrozenDictionary<string, Definition> _byName;
     private static readonly FrozenDictionary<string, Definition> _byIdentifier;
+    private static readonly FrozenDictionary<string, string[]> _equivalentsByCanonical;
 
     static StreamLanguageMapper()
     {
         var names = new Dictionary<string, Definition>(StringComparer.OrdinalIgnoreCase);
         var identifiers = new Dictionary<string, Definition>(StringComparer.OrdinalIgnoreCase);
+        var equivalents = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
 
         void Add(string name, string code, string tag, string? alternateCode = null, string? alternateName = null)
         {
@@ -27,6 +29,14 @@ public static class StreamLanguageMapper
             identifiers.Add(tag, language);
             if (alternateCode is not null)
                 identifiers.Add(alternateCode, language);
+
+            var canonical = GetCanonicalIdentifier(language);
+            equivalents[canonical] = tag.Contains('-')
+                ? [tag]
+                : new[] { code, tag, alternateCode }
+                    .OfType<string>()
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
         }
 
         Add("Afrikaans", "afr", "af");
@@ -100,6 +110,7 @@ public static class StreamLanguageMapper
 
         _byName = names.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
         _byIdentifier = identifiers.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+        _equivalentsByCanonical = equivalents.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
     }
 
     public static Definition? FindByName(ReadOnlySpan<char> name) =>
@@ -109,4 +120,19 @@ public static class StreamLanguageMapper
         _byIdentifier.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(identifier, out var language)
             ? language
             : null;
+
+    public static string CanonicalizeIdentifier(string identifier)
+    {
+        var normalized = identifier.Trim().ToLowerInvariant();
+        return FindByIdentifier(normalized) is { } language ? GetCanonicalIdentifier(language) : normalized;
+    }
+
+    public static IReadOnlyList<string> GetEquivalentIdentifiers(string identifier)
+    {
+        var canonical = CanonicalizeIdentifier(identifier);
+        return _equivalentsByCanonical.TryGetValue(canonical, out var equivalents) ? equivalents : [canonical];
+    }
+
+    private static string GetCanonicalIdentifier(Definition language) =>
+        language.Tag.Contains('-') ? language.Tag : language.Code;
 }

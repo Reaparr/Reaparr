@@ -62,7 +62,7 @@ public sealed class GetTvShowMediaByTypeCommandHandler
         if (libraryIds.Count == 0)
             return Result.Ok(response);
 
-        var tvShowQuery = _dbContext.PlexTvShows.ApplyFilter(options);
+        var tvShowQuery = _dbContext.PlexTvShows.ApplyFilter(options).WhereStreamLanguagesMatch(_dbContext, filter);
         var sortType = options.Sort.Count == 0 ? SortType.Title : options.Sort[0].Field.ToSortType();
         if (options.Sort.Any(sort => sort.Field.ToSortType() == SortType.ComparisonState))
         {
@@ -78,6 +78,12 @@ public sealed class GetTvShowMediaByTypeCommandHandler
 
             var candidates = candidatesResult.Value;
             SetComparisonSummary(response, candidates, sortType);
+            foreach (var candidate in candidates)
+            {
+                response.SeasonCount += candidate.Item.ChildCount;
+                response.EpisodeCount += candidate.Item.GrandChildCount;
+            }
+
             var pageCandidates = GetComparisonPage(candidates, response);
             var pageMetadata = await LoadTvShowPageMetadataAsync(
                 pageCandidates.Select(x => x.Id).ToHashSet(),
@@ -102,6 +108,12 @@ public sealed class GetTvShowMediaByTypeCommandHandler
 
                 var candidates = candidatesResult.Value;
                 response.TotalCount = candidates.Count;
+                foreach (var candidate in candidates)
+                {
+                    response.SeasonCount += candidate.Item.ChildCount;
+                    response.EpisodeCount += candidate.Item.GrandChildCount;
+                }
+
                 response.MediaSize = candidates.Sum(x => x.Item.MediaSize);
                 response.TotalMediaSize = response.MediaSize;
 
@@ -121,8 +133,20 @@ public sealed class GetTvShowMediaByTypeCommandHandler
             }
             else
             {
-                response.TotalCount = await sortedTvShowQuery.CountAsync(cancellationToken);
-                response.MediaSize = await sortedTvShowQuery.SumAsync(x => x.MediaSize, cancellationToken);
+                var aggregate = await tvShowQuery
+                    .GroupBy(_ => 1)
+                    .Select(group => new
+                    {
+                        Count = group.Count(),
+                        MediaSize = group.Sum(show => show.MediaSize),
+                        Seasons = group.Sum(show => show.ChildCount),
+                        Episodes = group.Sum(show => show.GrandChildCount),
+                    })
+                    .FirstOrDefaultAsync(cancellationToken);
+                response.TotalCount = aggregate?.Count ?? 0;
+                response.SeasonCount = aggregate?.Seasons ?? 0;
+                response.EpisodeCount = aggregate?.Episodes ?? 0;
+                response.MediaSize = aggregate?.MediaSize ?? 0;
                 response.TotalMediaSize = response.MediaSize;
 
                 var materialized = await sortedTvShowQuery

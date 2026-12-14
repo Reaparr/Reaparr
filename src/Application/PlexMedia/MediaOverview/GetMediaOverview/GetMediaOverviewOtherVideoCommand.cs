@@ -101,25 +101,15 @@ public sealed class GetMediaOverviewOtherVideoCommandHandler
 
         timing.RecordPhase("SnapshotExists");
 
-        var candidates = context.PlexOtherVideos.ApplyFilter(options);
+        var candidates = context.PlexOtherVideos.ApplyFilter(options).WhereStreamLanguagesMatch(context, filter);
         var snapshots = context.MediaOverviewOtherVideoSnapshots.Where(snapshot =>
             allowedLibraryIds.Contains(snapshot.PlexLibraryId)
             && candidates.Any(otherVideo => otherVideo.Id == snapshot.PlexOtherVideoId)
         );
-        var orderedSnapshots = snapshots.ApplyRankOrder(sort.Value);
-        var ids = await orderedSnapshots
-            .Skip((filter.Page - 1) * filter.PageSize)
-            .Take(filter.PageSize)
-            .Select(x => x.PlexOtherVideoId)
-            .ToListAsync(cancellationToken);
-        timing.RecordPhase("PageIds");
-        var aggregate = await snapshots
-            .GroupBy(_ => 1)
-            .Select(group => new { Count = group.Count(), MediaSize = group.Sum(x => x.MediaSize) })
-            .FirstOrDefaultAsync(cancellationToken);
-        var totalCount = aggregate?.Count ?? 0;
-        var mediaSize = aggregate?.MediaSize ?? 0;
-        timing.RecordPhase("Aggregate");
+        var rows = snapshots.ApplyRankOrder(sort.Value).SelectNavigationRows(sort.Value);
+        var page = await MediaNavigationIndexBuilder.BuildPageAsync(rows, sort.Value.Field, filter, cancellationToken);
+        var ids = page.Ids;
+        timing.RecordPhase("RankedPage");
         var items = await context
             .PlexOtherVideos.Where(x => ids.Contains(x.Id))
             .Select(x => new PlexMediaSlimDTO
@@ -165,16 +155,11 @@ public sealed class GetMediaOverviewOtherVideoCommandHandler
             options,
             allowedLibraryIds,
             items,
-            totalCount,
-            mediaSize,
+            page.Count,
+            page.MediaSize,
             cancellationToken
         );
-        var navigationRows = snapshots.SelectNavigationRows(sort.Value);
-        result.NavigationIndexes = await MediaNavigationIndexBuilder.BuildAsync(
-            navigationRows,
-            sort.Value,
-            cancellationToken
-        );
+        result.NavigationIndexes = page.NavigationIndexes;
 
         timing.RecordPhase("Statistics");
 

@@ -267,6 +267,170 @@ public class GetMovieMediaOverviewCommandUnitTests : BaseCommandUnitTest<GetMedi
     }
 
     [Test]
+    [Arguments("eng", null, 3, 0)]
+    [Arguments(null, "nld", 4, 0)]
+    [Arguments("eng", "nld", 2, 1)]
+    public async Task ShouldMatchLanguagesOnOneFileBeforePaging_WhenLanguageFiltersAreSet(
+        string? audio,
+        string? subtitle,
+        int expectedCount,
+        int firstMovie
+    )
+    {
+        // Arrange
+        await SetupDatabase(84589, config =>
+        {
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 4;
+        });
+        var dbContext = IDbContext;
+        var parts = await dbContext.PlexMovieData.OrderBy(x => x.PlexMovieId).ToListAsync(CancellationToken);
+        parts.Count.ShouldBe(4);
+        var libraryId = parts[0].PlexLibraryId;
+        dbContext.MediaOverviewMovieSnapshots.AddRange(
+            parts.Select((part, i) => CreateMovieSnapshot(part.PlexMovieId, i, libraryId))
+        );
+        var alternate = FakeData.GetPlexMovieMediaData(new Seed(84590)).Generate();
+        alternate.PlexMovieId = parts[0].PlexMovieId;
+        alternate.PlexServerId = parts[0].PlexServerId;
+        alternate.PlexLibraryId = libraryId;
+        dbContext.PlexMovieData.Add(alternate);
+        var english = new StreamLanguage { LanguageCode = "eng", LanguageTag = "en" };
+        var dutch = new StreamLanguage { LanguageCode = "nld", LanguageTag = "nl" };
+        dbContext.StreamLanguages.AddRange(english, dutch);
+        await dbContext.SaveChangesAsync(CancellationToken);
+
+        foreach (var part in parts.Take(3))
+            dbContext.PlexMovieDataStreams.Add(
+                new PlexMovieDataStream
+                {
+                    MediaDataId = part.Id,
+                    PlexApiStreamId = 1,
+                    StreamType = StreamType.Audio,
+                    LanguageId = english.Id,
+                }
+            );
+        foreach (var part in parts.Skip(1).Append(alternate))
+            dbContext.PlexMovieDataStreams.Add(
+                new PlexMovieDataStream
+                {
+                    MediaDataId = part.Id,
+                    PlexApiStreamId = 2,
+                    StreamType = StreamType.Subtitle,
+                    LanguageId = dutch.Id,
+                }
+            );
+        await dbContext.SaveChangesAsync(CancellationToken);
+        var expectedMovieId = parts[firstMovie].PlexMovieId;
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<ApplyComparisonStateCommand>(command =>
+                        command.MediaType == PlexMediaType.Movie
+                        && command.PlexLibraryId == libraryId
+                        && command.Items.Count == 1
+                        && command.Items[0].Id == expectedMovieId
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        var filter = new MediaQueryFilter
+        {
+            MediaType = PlexMediaType.Movie,
+            PlexLibraryId = libraryId,
+            FilterOfflineMedia = false,
+            FilterOwnedMedia = false,
+            AudioLanguage = audio,
+            SubtitleLanguage = subtitle,
+            Parameters = new FlexQueryParameters { Page = 1, PageSize = 1 },
+        };
+
+        // Act
+        var result = await TestHandlerExecuteAsync<PagedMediaQueryResult>(new GetMediaOverviewMovieCommand(filter));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.Value.TotalCount.ShouldBe(expectedCount);
+        result.Value.Items.Select(x => x.Id).ShouldBe([expectedMovieId]);
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldMatchEquivalentLanguageCodesAndTags_WhenFilteringByCanonicalLanguage()
+    {
+        // Arrange
+        await SetupDatabase(84592, config =>
+        {
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 4;
+        });
+        var dbContext = IDbContext;
+        var parts = await dbContext.PlexMovieData.OrderBy(x => x.PlexMovieId).ToListAsync(CancellationToken);
+        parts.Count.ShouldBe(4);
+        var libraryId = parts[0].PlexLibraryId;
+        dbContext.MediaOverviewMovieSnapshots.AddRange(
+            parts.Select((part, i) => CreateMovieSnapshot(part.PlexMovieId, i, libraryId))
+        );
+        var languages = new[]
+        {
+            new StreamLanguage { LanguageCode = "nld", LanguageTag = "nl" },
+            new StreamLanguage { LanguageCode = "dut", LanguageTag = "nl" },
+            new StreamLanguage { LanguageCode = "und", LanguageTag = "nl" },
+            new StreamLanguage { LanguageCode = "eng", LanguageTag = "en" },
+        };
+        dbContext.StreamLanguages.AddRange(languages);
+        await dbContext.SaveChangesAsync(CancellationToken);
+
+        for (var i = 0; i < parts.Count; i++)
+            dbContext.PlexMovieDataStreams.Add(
+                new PlexMovieDataStream
+                {
+                    MediaDataId = parts[i].Id,
+                    PlexApiStreamId = 1,
+                    StreamType = StreamType.Audio,
+                    LanguageId = languages[i].Id,
+                }
+            );
+        await dbContext.SaveChangesAsync(CancellationToken);
+        var expectedMovieIds = parts.Take(3).Select(x => x.PlexMovieId).ToList();
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<ApplyComparisonStateCommand>(command =>
+                        command.MediaType == PlexMediaType.Movie
+                        && command.PlexLibraryId == libraryId
+                        && command.Items.Select(item => item.Id).SequenceEqual(expectedMovieIds)
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        var filter = new MediaQueryFilter
+        {
+            MediaType = PlexMediaType.Movie,
+            PlexLibraryId = libraryId,
+            FilterOfflineMedia = false,
+            FilterOwnedMedia = false,
+            AudioLanguage = "nld",
+            Parameters = new FlexQueryParameters { Page = 1, PageSize = 10 },
+        };
+
+        // Act
+        var result = await TestHandlerExecuteAsync<PagedMediaQueryResult>(new GetMediaOverviewMovieCommand(filter));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.Value.TotalCount.ShouldBe(3);
+        result.Value.Items.Select(x => x.Id).ShouldBe(expectedMovieIds);
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
     public async Task ShouldFilterSnapshotRowsBeforePaging()
     {
         await SetupDatabase(84002, config =>

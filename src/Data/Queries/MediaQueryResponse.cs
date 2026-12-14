@@ -27,18 +27,10 @@ internal static class MediaQueryResponse
         response.MovieCount = filter.MediaType == PlexMediaType.Movie ? response.TotalCount : 0;
         response.TvShowCount = filter.MediaType == PlexMediaType.TvShow ? response.TotalCount : 0;
         response.MediaCount = response.TotalCount;
-        if (hasUserFilters)
+        if (filter.MediaType == PlexMediaType.TvShow && !hasUserFilters)
         {
-            response.SeasonCount = response
-                .Items.Where(item => item.Type == PlexMediaType.TvShow)
-                .Sum(item => item.ChildCount);
-            response.EpisodeCount = response
-                .Items.Where(item => item.Type == PlexMediaType.TvShow)
-                .Sum(item => item.GrandChildCount);
-            return;
+            response.SeasonCount = response.TotalSeasonCount;
+            response.EpisodeCount = response.TotalEpisodeCount;
         }
-
-        response.SeasonCount = filter.MediaType == PlexMediaType.TvShow ? response.TotalSeasonCount : 0;
-        response.EpisodeCount = filter.MediaType == PlexMediaType.TvShow ? response.TotalEpisodeCount : 0;
     }
 }

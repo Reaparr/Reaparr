@@ -89,31 +89,32 @@ public sealed class GetMediaOverviewTvShowCommandHandler
 
         timing.RecordPhase("SnapshotExists");
 
-        var candidates = context.PlexTvShows.ApplyFilter(options);
-        var snapshots = context.MediaOverviewTvShowSnapshots.Where(snapshot =>
-            allowedLibraryIds.Contains(snapshot.PlexLibraryId)
-            && candidates.Any(tvShow => tvShow.Id == snapshot.PlexTvShowId)
-        );
-        var orderedSnapshots = ApplyOrder(snapshots, sort.Value.Field, sort.Value.Direction);
-        var ids = await orderedSnapshots
-            .Skip((filter.Page - 1) * filter.PageSize)
-            .Take(filter.PageSize)
-            .Select(x => x.PlexTvShowId)
-            .ToListAsync(cancellationToken);
-        timing.RecordPhase("PageIds");
-        var aggregate = await snapshots
+        var candidates = context.PlexTvShows.ApplyFilter(options).WhereStreamLanguagesMatch(context, filter);
+        var snapshots = context.MediaOverviewTvShowSnapshots.Where(x => allowedLibraryIds.Contains(x.PlexLibraryId));
+        var field = sort.Value.Field;
+        var rows = ApplyOrder(snapshots, field, sort.Value.Direction)
             .Join(
-                context.PlexTvShows,
+                candidates,
                 snapshot => snapshot.PlexTvShowId,
-                tvShow => tvShow.Id,
-                (_, tvShow) => tvShow.MediaSize
-            )
-            .GroupBy(_ => 1)
-            .Select(group => new { Count = group.Count(), MediaSize = group.Sum() })
-            .FirstOrDefaultAsync(cancellationToken);
-        var totalCount = aggregate?.Count ?? 0;
-        var mediaSize = aggregate?.MediaSize ?? 0;
-        timing.RecordPhase("Aggregate");
+                show => show.Id,
+                (_, show) =>
+                    new MediaNavigationIndexRow
+                    {
+                        MediaId = show.Id,
+                        MediaSize = show.MediaSize,
+                        SeasonCount = show.ChildCount,
+                        EpisodeCount = show.GrandChildCount,
+                        SearchTitle = field == SortType.Title ? show.SearchTitle : null,
+                        Year = field == SortType.Year ? show.Year : null,
+                        QualityValue = field == SortType.VideoQuality ? (int?)show.VideoQuality : null,
+                        Duration = field == SortType.Duration ? show.Duration : null,
+                        AddedAt = field == SortType.AddedAt ? show.AddedAt : default,
+                        UpdatedAt = field == SortType.UpdatedAt ? show.UpdatedAt : null,
+                    }
+            );
+        var page = await MediaNavigationIndexBuilder.BuildPageAsync(rows, field, filter, cancellationToken);
+        var ids = page.Ids;
+        timing.RecordPhase("RankedPage");
         var items = await context
             .PlexTvShows.Where(x => ids.Contains(x.Id))
             .Select(x => new PlexMediaSlimDTO
@@ -169,16 +170,12 @@ public sealed class GetMediaOverviewTvShowCommandHandler
             options,
             allowedLibraryIds,
             items,
-            totalCount,
-            mediaSize,
-            cancellationToken
+            page.Count,
+            page.MediaSize,
+            cancellationToken,
+            (page.Seasons, page.Episodes)
         );
-        result.NavigationIndexes = await BuildNavigationIndexesAsync(
-            orderedSnapshots,
-            context.PlexTvShows,
-            sort.Value.Field,
-            cancellationToken
-        );
+        result.NavigationIndexes = page.NavigationIndexes;
         timing.RecordPhase("Statistics");
         if (items.Count > 0)
         {
@@ -210,34 +207,6 @@ public sealed class GetMediaOverviewTvShowCommandHandler
             .ToList();
         timing.RecordPhase("Metadata");
         return Result.Ok(result);
-    }
-
-    private static Task<List<MediaNavigationIndexDTO>> BuildNavigationIndexesAsync(
-        IQueryable<MediaOverviewTvShowSnapshot> orderedSnapshots,
-        IQueryable<PlexTvShow> tvShows,
-        SortType sortType,
-        CancellationToken cancellationToken
-    )
-    {
-        var navigationRows = orderedSnapshots
-            .Join(
-                tvShows,
-                snapshot => snapshot.PlexTvShowId,
-                tvShow => tvShow.Id,
-                (_, tvShow) =>
-                    new MediaNavigationIndexRow
-                    {
-                        SearchTitle = tvShow.SearchTitle,
-                        Year = tvShow.Year,
-                        QualityValue = (int?)tvShow.VideoQuality,
-                        Duration = tvShow.Duration,
-                        AddedAt = tvShow.AddedAt,
-                        UpdatedAt = tvShow.UpdatedAt,
-                        MediaSize = tvShow.MediaSize,
-                    }
-            )
-            .AsAsyncEnumerable();
-        return MediaNavigationIndexBuilder.BuildAsync(navigationRows, sortType, cancellationToken);
     }
 
     private static IQueryable<MediaOverviewTvShowSnapshot> ApplyOrder(

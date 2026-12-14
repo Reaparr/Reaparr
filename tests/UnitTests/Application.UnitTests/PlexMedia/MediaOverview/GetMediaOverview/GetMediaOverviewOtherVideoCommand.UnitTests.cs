@@ -48,6 +48,57 @@ public class GetMediaOverviewOtherVideoCommandUnitTests : BaseCommandUnitTest<Ge
         AssertFilteredOtherVideoPage(result, filter, fixture, sort);
     }
 
+    [Test]
+    public async Task ShouldFilterOtherVideosByAudioTagAndQuality_WhenFilteringInSelectedLibrary()
+    {
+        // Arrange
+        var fixture = await ArrangeFilteredOtherVideoPageAsync();
+        var dbContext = IDbContext;
+        var language = new StreamLanguage { LanguageCode = "", LanguageTag = "pt-br" };
+        dbContext.StreamLanguages.Add(language);
+        await dbContext.SaveChangesAsync(CancellationToken);
+        var ids = await dbContext
+            .PlexOtherVideoData.Where(x =>
+                x.Id == fixture.SelectedData.Id
+                || x.VideoQuality == VideoQuality.HD
+                || x.PlexLibraryId != fixture.LibraryId
+            )
+            .Select(x => x.Id)
+            .ToListAsync(CancellationToken);
+        dbContext.PlexOtherVideoDataStreams.AddRange(
+            ids.Select(id => new PlexOtherVideoDataStream
+            {
+                MediaDataId = id,
+                PlexApiStreamId = 1,
+                StreamType = StreamType.Audio,
+                LanguageId = language.Id,
+            })
+        );
+        await dbContext.SaveChangesAsync(CancellationToken);
+        var filter = new MediaQueryFilter
+        {
+            MediaType = PlexMediaType.OtherVideos,
+            PlexLibraryId = fixture.LibraryId,
+            FilterOfflineMedia = false,
+            FilterOwnedMedia = false,
+            AudioLanguage = "pt-br",
+            StreamQuality = VideoQuality.FullHD,
+            Parameters = new FlexQueryParameters { Page = 1, PageSize = 10 },
+        };
+
+        // Act
+        var result = await TestHandlerExecuteAsync<PagedMediaQueryResult>(
+            new GetMediaOverviewOtherVideoCommand(filter)
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.Value.Items.Select(x => x.Id).ShouldBe([fixture.SelectedVideo.Id]);
+        result.Value.TotalCount.ShouldBe(1);
+        result.Value.NavigationIndexes.Select(x => (x.Label, x.Index)).ShouldBe([("C", 0)]);
+    }
+
     private async Task<OtherVideoOverviewFixture> ArrangeFilteredOtherVideoPageAsync()
     {
         await SetupDatabase(84203, config =>
