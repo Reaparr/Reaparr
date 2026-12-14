@@ -20,18 +20,24 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
     private readonly IReaparrDbContext _dbContext;
     private readonly ICommandExecutor _commandExecutor;
     private readonly ITelemetry _telemetry;
+    private readonly IFile _file;
+    private readonly IDownloadTaskUpdateDispatcher _dispatcher;
 
     public DeleteDownloadTaskEndpoint(
         ILogger log,
         IReaparrDbContext dbContext,
         ICommandExecutor commandExecutor,
-        ITelemetry telemetry
+        ITelemetry telemetry,
+        IFile file,
+        IDownloadTaskUpdateDispatcher dispatcher
     )
     {
         _log = log.ForContext<DeleteDownloadTaskEndpoint>();
         _dbContext = dbContext;
         _commandExecutor = commandExecutor;
         _telemetry = telemetry;
+        _file = file;
+        _dispatcher = dispatcher;
     }
 
     public override void Configure()
@@ -59,9 +65,27 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
             return;
         }
 
+        var descendants = new HashSet<Guid>();
+        var selectedFiles = new List<DownloadTaskKey>();
+        var expanded = new HashSet<Guid>();
+        foreach (var parent in keys.Where(x => x.Type is DownloadTaskType.TvShow or DownloadTaskType.Season
+            or DownloadTaskType.MusicArtist or DownloadTaskType.MusicAlbum))
+        {
+            if (descendants.Contains(parent.Id))
+                continue;
+            var tree = await _dbContext.GetDownloadTaskAsync(parent.Id, parent.Type, includeDisabledLibraries: true, ct);
+            if (tree is null)
+                continue;
+            CollectChildren(tree, descendants, selectedFiles);
+            expanded.Add(parent.Id);
+        }
+
         HashSet<Guid>? photoIds = null;
         foreach (var key in keys)
         {
+            // A second Stop on an explicitly selected child would also remove its plain file.
+            if (descendants.Contains(key.Id))
+                continue;
             var photo = key.Type is DownloadTaskType.PhotoFolder or DownloadTaskType.PhotoAsset;
             if (photo)
             {
@@ -75,7 +99,10 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
             // Pause also settles waiting folder children and keeps their resume data if file cleanup fails.
             var stopResult = photo
                 ? await _commandExecutor.Send(new PauseDownloadTaskCommand(key.Id), ct)
-                : await _commandExecutor.Send(new StopDownloadTaskCommand(key), ct);
+                : await _commandExecutor.Send(new StopDownloadTaskCommand(key)
+                {
+                    SelectedDescendantIds = expanded.Contains(key.Id) ? descendants : null,
+                }, ct);
             if (stopResult.IsCancelledOrFailed)
             {
                 _telemetry.DownloadDeletionProcessed(req.DownloadTaskIds, keys, stopResult);
@@ -136,9 +163,146 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
             }
         }
 
-        var deleteResult = await _commandExecutor.Send(new DeleteDownloadTasksByKeyCommand(keys), ct);
+        if (selectedFiles.Count > 0)
+        {
+            var cleanup = await DeletePausedPartials(selectedFiles, ct);
+            if (cleanup.IsCancelledOrFailed)
+            {
+                _telemetry.DownloadDeletionProcessed(req.DownloadTaskIds, keys, cleanup);
+                await Send.FluentResult(cleanup, ct);
+                return;
+            }
+        }
+
+        // Delete only the observed leaves. Orphan pruning keeps a parent if another request added a child.
+        var deleteKeys = expanded.Count == 0 ? keys : keys
+            .Where(x => !descendants.Contains(x.Id)).Concat(selectedFiles).ToList();
+        var deleteResult = await _commandExecutor.Send(new DeleteDownloadTasksByKeyCommand(deleteKeys)
+        {
+            PruneOnlyParentIds = expanded.Count == 0 ? null : expanded,
+        }, ct);
 
         _telemetry.DownloadDeletionProcessed(req.DownloadTaskIds, keys, deleteResult);
         await Send.FluentResult(deleteResult, ct);
+    }
+
+    private static void CollectChildren(DownloadTaskGeneric parent, HashSet<Guid> descendants, List<DownloadTaskKey> files)
+    {
+        foreach (var child in parent.Children)
+        {
+            if (!descendants.Add(child.Id))
+                continue;
+            if (child.IsDownloadable)
+                files.Add(child.ToKey());
+            else
+                CollectChildren(child, descendants, files);
+        }
+    }
+
+    private async Task<Result> DeletePausedPartials(List<DownloadTaskKey> selectedFiles, CancellationToken ct)
+    {
+        var candidates = await _dbContext.GetDownloadTaskKeysByStatusAsync(
+            selectedFiles, [DownloadStatus.Paused, DownloadStatus.AutoPaused], ct);
+        if (candidates.Count == 0)
+            return Result.Ok();
+
+        var removed = new List<DownloadTaskFileBase>();
+        // Serialize the ownership check with queue changes. Never replay a filesystem operation on a DB retry.
+        var transaction = await _dbContext.ExecuteTransactionOnceAsync(async (db, token) =>
+        {
+            var files = await db.GetDownloadTaskFilesAsync(candidates, includeDisabledLibraries: true, token);
+            var unique = new Dictionary<string, DownloadTaskFileBase>(StringComparer.OrdinalIgnoreCase);
+            var shared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in files)
+            {
+                if (file.DownloadStatus is not (DownloadStatus.Paused or DownloadStatus.AutoPaused)
+                    || !Path.IsPathFullyQualified(file.DirectoryMeta.DownloadRootPath)
+                    || string.IsNullOrWhiteSpace(file.FileName) || Path.GetFileName(file.FileName) != file.FileName)
+                    continue;
+                var category = Path.GetFullPath(file.DirectoryMeta.GetDownloadCategoryDirectory(file.DownloadTaskType));
+                var path = Path.GetFullPath(file.DownloadFilePath);
+                if (!path.StartsWith(category + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                    || (file.DirectDownloadSnapshot is { } snapshot && snapshot.Chunks.Count > 0
+                        && Path.GetFullPath(snapshot.FileName + snapshot.DownloadingFileExtension) != path))
+                    continue;
+                if (!unique.TryAdd(path, file))
+                    shared.Add(path);
+            }
+            if (unique.Count == 0)
+                return;
+
+            await ProtectOwners(db.DownloadTaskTvShowEpisodeFile, DownloadTaskType.EpisodeData);
+            await ProtectOwners(db.DownloadTaskMusicTrackFiles, DownloadTaskType.MusicTrackData);
+            await ProtectOwners(db.DownloadTaskMovieFile, DownloadTaskType.MovieData);
+            await ProtectOwners(db.DownloadTaskOtherVideoFiles, DownloadTaskType.OtherVideoData);
+            await ProtectOwners(db.DownloadTaskPhotoImageFiles, DownloadTaskType.PhotoAsset);
+            foreach (var (path, file) in unique)
+            {
+                if (shared.Contains(path) || !_file.Exists(path))
+                    continue;
+                await db.ResetDownloadTaskProgress(file.ToKey(), DownloadStatus.Stopped, token);
+                _file.Delete(path);
+                removed.Add(file);
+            }
+
+            async Task ProtectOwners<T>(IQueryable<T> query, DownloadTaskType type) where T : DownloadTaskFileBase
+            {
+                var owners = await query.IgnoreQueryFilters().Select(x => new { x.Id, x.DirectoryMeta, x.FileName, x.DirectDownloadSnapshot }).ToListAsync(token);
+                foreach (var owner in owners)
+                {
+                    var directory = owner.DirectoryMeta.GetDownloadDirectory(type);
+                    if (!string.IsNullOrEmpty(directory))
+                    {
+                        Protect(Path.Combine(directory, owner.FileName));
+                        var partial = Path.GetFullPath(Path.Combine(directory, owner.FileName.AddReaparrTempSuffixToFileName()));
+                        if (unique.TryGetValue(partial, out var selected) && selected.Id != owner.Id)
+                            shared.Add(partial);
+                    }
+                    if (!string.IsNullOrEmpty(owner.DirectoryMeta.DestinationRootPath))
+                        Protect(owner.DirectoryMeta.GetDestinationFilePath(type, owner.FileName));
+                    if (owner.DirectDownloadSnapshot is { } snapshot && !string.IsNullOrEmpty(snapshot.FileName))
+                    {
+                        Protect(snapshot.FileName);
+                        var saved = Path.GetFullPath(snapshot.FileName + snapshot.DownloadingFileExtension);
+                        if (unique.TryGetValue(saved, out var selected) && selected.Id != owner.Id)
+                            shared.Add(saved);
+                    }
+                }
+            }
+
+            void Protect(string path)
+            {
+                var normalized = Path.GetFullPath(path);
+                if (unique.ContainsKey(normalized))
+                    shared.Add(normalized);
+            }
+        }, CancellationToken.None);
+        if (transaction.IsCancelledOrFailed && removed.Count > 0)
+        {
+            // A database rollback cannot undo an unlink. Reconcile only the original, still-paused files.
+            var recovery = await _dbContext.ExecuteTransactionOnceAsync(async (db, token) =>
+            {
+                var previous = removed.ToDictionary(x => x.ToKey());
+                var remaining = await db.GetDownloadTaskFilesAsync(previous.Keys.ToList(), includeDisabledLibraries: true, token);
+                foreach (var current in remaining)
+                {
+                    var key = current.ToKey();
+                    if (!previous.TryGetValue(key, out var original) || current.DownloadStatus != original.DownloadStatus
+                        || current.DownloadFilePath != original.DownloadFilePath || current.DataReceived != original.DataReceived
+                        || current.PlexApiPartId != original.PlexApiPartId || _file.Exists(current.DownloadFilePath))
+                        continue;
+                    await db.ResetDownloadTaskProgress(key, DownloadStatus.Stopped, token);
+                }
+            }, CancellationToken.None);
+            if (recovery.IsCancelledOrFailed)
+                return Result.Merge(transaction, recovery).LogIfFailed();
+        }
+        foreach (var item in removed)
+        {
+            var key = item.ToKey();
+            await _dbContext.DetermineDownloadStatus(key, CancellationToken.None);
+            _dispatcher.NotifyFileTransferProgress(key);
+        }
+        return transaction.LogIfFailed();
     }
 }

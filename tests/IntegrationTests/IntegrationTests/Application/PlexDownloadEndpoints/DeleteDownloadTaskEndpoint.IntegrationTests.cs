@@ -3,6 +3,179 @@ namespace Reaparr.IntegrationTests;
 public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
 {
     [Test]
+    [Arguments(DownloadTaskType.TvShow, DownloadStatus.Paused)]
+    [Arguments(DownloadTaskType.Season, DownloadStatus.AutoPaused)]
+    [Arguments(DownloadTaskType.MusicArtist, DownloadStatus.AutoPaused)]
+    [Arguments(DownloadTaskType.MusicAlbum, DownloadStatus.Paused)]
+    public async Task ShouldRemoveOnlyOwnedPartial_WhenDeletingPausedParent(DownloadTaskType type, DownloadStatus status)
+    {
+        // Arrange
+        using var container = await CreateContainer(45215, config => config.DatabaseOptions = options =>
+        {
+            options.PlexServerCount = 1;
+            options.PlexTvShowLibraryCount = 1;
+            options.PlexMusicLibraryCount = 1;
+            options.TvShowDownloadTasksCount = 2;
+            options.TvShowSeasonDownloadTasksCount = 1;
+            options.TvShowEpisodeDownloadTasksCount = 3;
+            options.MusicArtistDownloadTasksCount = 2;
+            options.MusicAlbumDownloadTasksCount = 1;
+            options.MusicTrackDownloadTasksCount = 3;
+            options.MusicTrackFileDownloadTasksCount = 1;
+        });
+        using var db = container.DbContext;
+        await db.PlexServers.ExecuteUpdateAsync(p => p.SetProperty(x => x.IsDownloadsPausedByUser, true), CancellationToken);
+        var music = type is DownloadTaskType.MusicArtist or DownloadTaskType.MusicAlbum;
+        var roots = music
+            ? await db.DownloadTaskMusicArtists.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken)
+            : await db.DownloadTaskTvShow.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken);
+        var rootType = music ? DownloadTaskType.MusicArtist : DownloadTaskType.TvShow;
+        var target = (await db.GetDownloadTaskAsync(roots[0], rootType, true, CancellationToken)).ShouldNotBeNull();
+        var sibling = (await db.GetDownloadTaskAsync(roots[1], rootType, true, CancellationToken)).ShouldNotBeNull();
+        var files = await db.GetDownloadTaskFilesAsync(target.GetDownloadableChildTaskKeys(), CancellationToken);
+        var outside = (await db.GetDownloadTaskFilesAsync(sibling.GetDownloadableChildTaskKeys(), CancellationToken))[0];
+        var partial = files[0];
+        var completed = files[1];
+        var shared = files[2];
+        var fs = container.Resolve<IFileSystem>();
+        var index = 0;
+        foreach (var item in files.Append(outside))
+        {
+            item.DirectoryMeta.DownloadRootPath = container.PathProvider.DefaultDownloadsDestinationFolder;
+            item.DirectoryMeta.DestinationRootPath = Path.Combine(item.DirectoryMeta.DownloadRootPath, "final");
+            item.DirectoryMeta.TvShowFolder = item.DirectoryMeta.MusicArtistFolder = "parent";
+            item.DirectoryMeta.SeasonFolder = item.DirectoryMeta.MusicAlbumFolder = "child";
+            item.FileName = item == outside ? shared.FileName : $"part-{++index}.bin";
+            item.DownloadStatus = item == completed ? DownloadStatus.Completed : status;
+            item.DataReceived = 3;
+            item.DirectDownloadSnapshot = null;
+            db.Entry(item).State = EntityState.Modified;
+            fs.Directory.CreateDirectory(item.DownloadDirectory);
+            fs.Directory.CreateDirectory(item.DestinationDirectory);
+        }
+        await db.SaveChangesAsync(CancellationToken);
+        outside.DownloadFilePath.ShouldBe(shared.DownloadFilePath);
+        var plain = partial.DownloadFilePath.RemoveReapTempSuffix();
+        byte[] bytes = [1, 4, 7];
+        foreach (var path in new[] { partial.DownloadFilePath, plain, completed.DestinationFilePath, completed.DownloadFilePath, shared.DownloadFilePath })
+            await fs.File.WriteAllBytesAsync(path, bytes, CancellationToken);
+        using var client = container.GetApiClient();
+        await client.SignIn();
+        var parent = type == rootType ? target : target.Children.Single();
+
+        // Act
+        var result = await DeleteAsync(client, [parent.Id, partial.ToParentKey()!.Id, partial.Id, shared.Id, parent.Id]);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        fs.File.Exists(partial.DownloadFilePath).ShouldBeFalse();
+        foreach (var path in new[] { plain, completed.DestinationFilePath, completed.DownloadFilePath, shared.DownloadFilePath })
+            (await fs.File.ReadAllBytesAsync(path, CancellationToken)).ShouldBe(bytes);
+        (await db.GetDownloadTaskKeysAsync(files.Select(x => x.Id).Append(parent.Id).ToList(), CancellationToken)).ShouldBeEmpty();
+        (await db.GetDownloadStatusAsync(outside.ToKey())).ShouldBe(status);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldKeepRowsAndOnlyResetRemovedBytes_WhenParentDeleteFailsThenRetries(bool databaseFailure)
+    {
+        // Arrange
+        var file = new Mock<IFile>();
+        using var container = await CreateContainer(45216, config =>
+        {
+            config.DatabaseOptions = options =>
+            {
+                options.PlexServerCount = 1;
+                options.PlexTvShowLibraryCount = 1;
+                options.TvShowDownloadTasksCount = 1;
+                options.TvShowSeasonDownloadTasksCount = 1;
+                options.TvShowEpisodeDownloadTasksCount = 2;
+            };
+            config.OverrideServices = builder => builder.RegisterInstance(file.Object).As<IFile>();
+        });
+        using var db = container.DbContext;
+        await db.PlexServers.ExecuteUpdateAsync(p => p.SetProperty(x => x.IsDownloadsPausedByUser, true), CancellationToken);
+        var show = await db.DownloadTaskTvShow.SingleAsync(CancellationToken);
+        var files = await db.DownloadTaskTvShowEpisodeFile.AsTracking().ToListAsync(CancellationToken);
+        var fs = container.Resolve<IFileSystem>();
+        var attempted = new List<string>();
+        byte[] bytes = [2, 5, 9];
+        foreach (var item in files)
+        {
+            item.DirectoryMeta.DownloadRootPath = container.PathProvider.DefaultDownloadsDestinationFolder;
+            item.DownloadStatus = DownloadStatus.Paused;
+            item.DataReceived = bytes.Length;
+            item.Percentage = 30;
+            item.FileName = $"{item.Id}.bin";
+            item.DirectDownloadSnapshot = new DirectDownloadSnapshot
+            {
+                FileName = item.DownloadFilePath.RemoveReapTempSuffix(), DownloadingFileExtension = FilePathExtensions.TempDownloadFileSuffix,
+                TotalFileSize = 10, SaveProgress = 30, Status = 1, Urls = [], IsSupportDownloadInRange = true, Chunks = [],
+            };
+            db.Entry(item).State = EntityState.Modified;
+            fs.Directory.CreateDirectory(item.DownloadDirectory);
+            var path = item.DownloadFilePath;
+            await fs.File.WriteAllBytesAsync(path, bytes, CancellationToken);
+            file.Setup(x => x.Exists(path)).Returns(() => fs.File.Exists(path));
+            file.Setup(x => x.Delete(path)).Callback(() =>
+            {
+                attempted.Add(path);
+                if (!databaseFailure && attempted.Count == 2)
+                    throw new IOException("Partial is locked");
+                fs.File.Delete(path);
+            });
+        }
+        await db.SaveChangesAsync(CancellationToken);
+        using var client = container.GetApiClient();
+        await client.SignIn();
+
+        // Act
+        if (databaseFailure)
+            await ((DbContext)db).Database.ExecuteSqlRawAsync(
+                "CREATE TRIGGER FailSecondReset BEFORE UPDATE OF DataReceived ON DownloadTaskTvShowEpisodeFile "
+                + "WHEN NEW.DataReceived = 0 AND EXISTS (SELECT 1 FROM DownloadTaskTvShowEpisodeFile WHERE DataReceived = 0) "
+                + "BEGIN SELECT RAISE(ABORT, 'Reset rejected'); END;", CancellationToken);
+        var failure = await DeleteAsync(client, [show.Id]);
+
+        // Assert
+        failure.IsSuccess.ShouldBeFalse();
+        failure.Errors.ShouldNotBeEmpty();
+        attempted.Count.ShouldBe(databaseFailure ? 1 : 2);
+        (await db.DownloadTaskTvShow.SingleAsync(CancellationToken)).Id.ShouldBe(show.Id);
+        var retained = await db.DownloadTaskTvShowEpisodeFile.AsNoTracking().ToListAsync(CancellationToken);
+        var lost = retained.Single(x => x.DownloadFilePath == attempted[0]);
+        var untouched = retained.Single(x => x.Id != lost.Id);
+        fs.File.Exists(attempted[0]).ShouldBeFalse();
+        (lost.DownloadStatus, lost.DataReceived, lost.Percentage).ShouldBe((DownloadStatus.Stopped, 0L, 0m));
+        lost.DirectDownloadSnapshot.ShouldBeNull();
+        (untouched.DownloadStatus, untouched.DataReceived, untouched.Percentage).ShouldBe((DownloadStatus.Paused, 3L, 30m));
+        untouched.DirectDownloadSnapshot.ShouldNotBeNull().SaveProgress.ShouldBe(30);
+        (await fs.File.ReadAllBytesAsync(untouched.DownloadFilePath, CancellationToken)).ShouldBe(bytes);
+        if (databaseFailure)
+            await ((DbContext)db).Database.ExecuteSqlRawAsync("DROP TRIGGER FailSecondReset", CancellationToken);
+        var retry = await DeleteAsync(client, [show.Id]);
+        retry.IsSuccess.ShouldBeTrue();
+        retry.Errors.ShouldBeEmpty();
+        attempted.Count.ShouldBe(databaseFailure ? 2 : 3);
+        attempted[^1].ShouldBe(untouched.DownloadFilePath);
+        fs.File.Exists(untouched.DownloadFilePath).ShouldBeFalse();
+        (await db.DownloadTaskTvShowEpisodeFile.CountAsync(CancellationToken)).ShouldBe(0);
+        (await db.DownloadTaskTvShow.CountAsync(CancellationToken)).ShouldBe(0);
+    }
+
+    private async Task<BaseResultDTO> DeleteAsync(HttpClient client, Guid[] ids)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Delete, ApiRoutes.DownloadController + "/delete")
+        {
+            Content = JsonContent.Create(ids),
+        };
+        using var response = await client.SendAsync(request, CancellationToken);
+        return (await response.Content.ReadFromJsonAsync<BaseResultDTO>(CancellationToken)).ShouldNotBeNull();
+    }
+
+    [Test]
     public async Task ShouldDeleteOnlySelectedDownloadAndKeepCompletedFile_WhenLibraryIsDisabled()
     {
         // Arrange
