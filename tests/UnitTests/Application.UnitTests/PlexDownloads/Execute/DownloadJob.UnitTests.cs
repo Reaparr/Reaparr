@@ -722,6 +722,8 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
     [Arguments("generic", DownloadStatus.DownloadClientError)]
     [Arguments("http", DownloadStatus.DownloadClientError)]
     [Arguments("disk", DownloadStatus.StorageError)]
+    [Arguments("probe401", DownloadStatus.AuthError)]
+    [Arguments("transfer401", DownloadStatus.AuthError)]
     public async Task ShouldSetExpectedStatus_WhenClientStartFails(string failureKind, DownloadStatus expectedStatus)
     {
         // Arrange
@@ -749,6 +751,8 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
                     new HttpIOException(HttpRequestError.ResponseEnded, "The response ended prematurely.")
                 )
             ),
+            "probe401" => Result.Fail("Unauthorized").Add401UnauthorizedError(),
+            "transfer401" => Result.Fail(new ExceptionalError(new HttpRequestException("Unauthorized", null, System.Net.HttpStatusCode.Unauthorized))),
             "disk" => Result.Fail(new ExceptionalError(new IOException("Disk write failed."))),
             _ => Result.Fail("Client failed to start"),
         };

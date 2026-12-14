@@ -446,6 +446,7 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
     [Arguments("paused")]
     [Arguments("disabled")]
     [Arguments("task stopped")]
+    [Arguments("authentication rejected")]
     [Arguments("shutdown")]
     public async Task ShouldNotRetryStorageError_WhenTaskOrServerIsStoppedBeforeCooldownExpires(string stopReason)
     {
@@ -492,6 +493,8 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
             );
         if (stopReason == "task stopped")
             await IDbContext.SetDownloadStatus(file.ToKey(), DownloadStatus.Stopped);
+        if (stopReason == "authentication rejected")
+            await IDbContext.SetDownloadStatus(file.ToKey(), DownloadStatus.AuthError);
         _clock.DrainTimeReads();
 
         // Act

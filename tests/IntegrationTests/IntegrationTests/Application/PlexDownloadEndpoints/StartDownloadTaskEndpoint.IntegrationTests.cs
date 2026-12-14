@@ -70,6 +70,70 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         logs.ShouldNotContain(x => x.Status == DownloadStatus.Paused);
     }
 
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldRequireManualStart_WhenDirectProbeRejectsCredentials(bool fallback)
+    {
+        // Arrange
+        var credentialsUpdated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var container = await CreateContainer(8936, config =>
+        {
+            config.DatabaseOptions = x =>
+            {
+                x.PlexAccountCount = 1;
+                x.PlexServerCount = 1;
+                x.PlexMovieLibraryCount = 1;
+                x.MovieCount = 1;
+                x.MovieDownloadTasksCount = 1;
+            };
+            config.OverrideServices = builder =>
+            {
+                var factory = new Mock<IHttpClientFactory>();
+                factory.Setup(x => x.CreateClient(It.IsAny<string>()))
+                    .Returns(() => new HttpClient(new AuthenticationProbeHandler(fallback, credentialsUpdated.Task)));
+                builder.RegisterInstance(factory.Object).As<IHttpClientFactory>();
+            };
+        });
+        using var db = container.DbContext;
+        var file = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var scheduler = container.Resolve<IDownloadTaskScheduler>();
+        var key = file.ToKey();
+        using var client = container.GetApiClient();
+        await client.SignIn();
+        var request = new StartDownloadTaskEndpointRequest { DownloadTaskGuid = file.Id };
+
+        // Act
+        var start = await client.PUTAsync<StartDownloadTaskEndpoint, StartDownloadTaskEndpointRequest, BaseResultDTO>(request);
+        start.Result.IsSuccess.ShouldBeTrue();
+        await WaitForDownloadStatusAsync(container, key, DownloadStatus.AuthError, CancellationToken);
+        await WaitForDatabaseConditionAsync(async token => !await scheduler.IsDownloading(key, token), CancellationToken);
+
+        // Assert
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.AuthError);
+        var logs = await db.DownloadTaskMovieFileLogs.Where(x => x.DownloadTaskFileId == file.Id).ToListAsync(CancellationToken);
+        logs.ShouldContain(x => x.Status == DownloadStatus.AuthError && x.LogLevel == NotificationLevel.Error && x.Message.Contains("401"));
+        logs.ShouldNotContain(x => x.Status == DownloadStatus.DownloadClientError || x.Status == DownloadStatus.Error);
+        (await db.PlexAccounts.SingleAsync(CancellationToken)).IsValidated.ShouldBeTrue();
+        credentialsUpdated.SetResult();
+        var retry = await client.PUTAsync<StartDownloadTaskEndpoint, StartDownloadTaskEndpointRequest, BaseResultDTO>(request);
+        retry.Result.IsSuccess.ShouldBeTrue();
+        await WaitForDownloadStatusAsync(container, key, DownloadStatus.SourceUnavailable, CancellationToken);
+        await WaitForDatabaseConditionAsync(async token => !await scheduler.IsDownloading(key, token), CancellationToken);
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.SourceUnavailable);
+    }
+
+    private sealed class AuthenticationProbeHandler(bool fallback, Task credentialsUpdated) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var status = credentialsUpdated.IsCompleted ? HttpStatusCode.NotFound
+                : fallback && !request.RequestUri!.Query.Contains("download=1", StringComparison.Ordinal)
+                    ? HttpStatusCode.Forbidden : HttpStatusCode.Unauthorized;
+            return Task.FromResult(new HttpResponseMessage(status));
+        }
+    }
+
     private sealed class TimeoutProbeHandler(bool fallback) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(

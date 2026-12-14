@@ -2284,7 +2284,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
     [Arguments(CompletionFailureKind.Storage, DomainDownloadStatus.StorageError)]
     [Arguments(CompletionFailureKind.UnauthorizedStorage, DomainDownloadStatus.StorageError)]
     [Arguments(CompletionFailureKind.HttpRequest, DomainDownloadStatus.Error)]
-    [Arguments(CompletionFailureKind.HttpUnauthorized, DomainDownloadStatus.Error)]
+    [Arguments(CompletionFailureKind.HttpUnauthorized, DomainDownloadStatus.AuthError)]
     [Arguments(CompletionFailureKind.HttpIoException, DomainDownloadStatus.Error)]
     [Arguments(CompletionFailureKind.Argument, DomainDownloadStatus.Error)]
     [Arguments(CompletionFailureKind.NotSupported, DomainDownloadStatus.Error)]
