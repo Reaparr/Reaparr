@@ -66,7 +66,7 @@ describe('Desktop update availability refresh', () => {
 			cy.intercept('POST', UpdatePaths.applyUpdateEndpoint()).as('applyAttempt');
 			cy.getCy('update-button').should('have.attr', 'aria-label', 'Reaparr updates');
 			cy.getCy('update-button').click();
-			cy.getCy('update-status').should('have.text', "You're up to date");
+			cy.getCy('update-status').should('have.text', 'You\'re up to date');
 			cy.getCy('updatedialog-cy').contains('button', 'Download').should('be.disabled');
 			cy.getCy('updatedialog-cy').find('[data-cy="dialog-close-button"]').click();
 			cy.get('@downloadAttempt.all').should('be.empty');
@@ -148,7 +148,7 @@ describe('Docker dev update checks', () => {
 			});
 		});
 		cy.basePageSetup({ isLoggedIn: true, plexAccountCount: 0, plexServerCount: 0 }).then(() => {
-			const retry = Promise.withResolvers<void>();
+			const retry = Promise.withResolvers<undefined>();
 			cy.intercept('GET', UpdatePaths.checkForUpdateEndpoint(), (request) => {
 				const response = responses.shift();
 				if (!response) throw new Error('Unexpected update check');
@@ -165,7 +165,7 @@ describe('Docker dev update checks', () => {
 			cy.getCy('check-for-updates').contains('Retry').click();
 			cy.getCy('update-status').should('have.text', 'Checking for updates…');
 			cy.getCy('check-for-updates').should('be.disabled');
-			cy.then(() => retry.resolve());
+			cy.then(() => retry.resolve(undefined));
 			cy.wait('@checkUpdate');
 			cy.getCy('update-error').should('not.exist');
 			cy.getCy('updatedialog-cy').should('contain.text', currentVersion).and('contain.text', newestVersion);
@@ -189,7 +189,7 @@ describe('Docker dev update checks', () => {
 			cy.getCy('check-for-updates').click();
 			cy.wait('@checkUpdate');
 			cy.getCy('update-error').should('not.exist');
-			cy.getCy('update-status').should('have.text', "You're up to date");
+			cy.getCy('update-status').should('have.text', 'You\'re up to date');
 			cy.getCy('dialog-close-button').filter(':visible').click();
 			cy.getCy('mobile-update-badge').should('not.exist');
 			cy.get('@checkUpdate.all').should('have.length', 4);

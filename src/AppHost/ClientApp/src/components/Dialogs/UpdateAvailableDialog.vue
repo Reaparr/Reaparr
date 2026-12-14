@@ -89,7 +89,9 @@
 										class="i18n-formatting update-dialog__notes">
 										<VueMarkdown :source="release.notes" />
 									</div>
-									<p v-else>{{ t('components.update-available-dialog.no-notes') }}</p>
+									<p v-else>
+										{{ t('components.update-available-dialog.no-notes') }}
+									</p>
 								</div>
 							</QScroll>
 						</q-tab-panel>

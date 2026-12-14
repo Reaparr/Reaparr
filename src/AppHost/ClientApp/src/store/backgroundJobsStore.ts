@@ -139,7 +139,7 @@ export const useBackgroundJobsStore = defineStore(StoreNames.BackgroundJobsStore
 	const getters = {
 		getJobStatusUpdate: (jobType: JobTypes, status: JobStatus | null = null): Observable<JobStatusUpdateDTO> =>
 			live.pipe(filter((x) => x.jobType === jobType && (status === null || x.status === status))),
-		getJobInvalidation: (jobType: JobTypes): Observable<void | JobStatusUpdateDTO> =>
+		getJobInvalidation: (jobType: JobTypes) =>
 			merge(reconnected, getters.getJobStatusUpdate(jobType, JobStatus.Completed)),
 		getReconnect: () => reconnected.asObservable(),
 		getReconciled: () => reconciled.asObservable(),
