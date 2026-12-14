@@ -264,6 +264,29 @@ public class AddOrUpdatePlexLibrariesCommandHandler
             // ReSharper disable once TemplateIsNotCompileTimeConstantProblem
             _log.Here().InformationMsg(rapport.ToString());
 
+        // Restored account access need not change Plex's content timestamp.
+        if (existingLibraries.Count > 0 && revocationErrors.Count == 0)
+        {
+            var refreshedIds = rapportList
+                .SelectMany(x => x.Data)
+                .Where(x => x.State != PlexAccessState.Revoked)
+                .Select(x => x.PlexLibraryId)
+                .ToList();
+            var grantedIds = rapportList.SelectMany(x => x.GetGranted).Select(x => x.PlexLibraryId).ToList();
+            var pending = await _dbContext
+                .LibrarySyncJobQueues.Where(x =>
+                    refreshedIds.Contains(x.PlexLibraryId)
+                    && (
+                        x.Status == LibrarySyncJobStatus.Failed
+                        || x.Status == LibrarySyncJobStatus.Queued
+                        || (x.Status == LibrarySyncJobStatus.Cancelled && grantedIds.Contains(x.PlexLibraryId))
+                    )
+                )
+                .Select(x => x.PlexLibraryId)
+                .ToListAsync(cancellationToken);
+            changedPlexLibraryIds.UnionWith(pending);
+        }
+
         var libraryIdsToSync = newPlexLibraries.Select(x => x.Id).Concat(changedPlexLibraryIds).Distinct().ToList();
 
         if (libraryIdsToSync.Count > 0 && revocationErrors.Count == 0)
