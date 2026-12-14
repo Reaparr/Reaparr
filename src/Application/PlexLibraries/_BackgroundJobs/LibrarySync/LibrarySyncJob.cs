@@ -148,9 +148,19 @@ public class LibrarySyncJob : IJob
         LibrarySyncJobStatus status;
         if (result.IsCancelledOrFailed)
         {
-            // The refresh pipeline logs returned errors at their source. Only exceptions caught here are new.
+            // The command executor converts unexpected exceptions into errors without logging them.
             if (!refreshReturned)
                 result.LogIfFailed();
+            else if (!result.IsCancelled && !result.HasStatusCode(HttpCodes.Status408RequestTimeout))
+            {
+                foreach (var error in result.Errors.OfType<IExceptionalError>())
+                    _log.Here().Error(
+                        error.Exception,
+                        "Unexpected exception returned while syncing library {LibraryId} on server {ServerId}",
+                        _libraryId,
+                        _serverId
+                    );
+            }
             if (result.IsCancelled)
             {
                 status = LibrarySyncJobStatus.Cancelled;
