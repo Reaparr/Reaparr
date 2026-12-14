@@ -51,12 +51,12 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
         var incomingArtistKeys = new HashSet<int>(incomingArtists.Count);
         incomingArtists.RemoveAll(artist => !incomingArtistKeys.Add(artist.PlexApiRatingKey));
         var incomingAlbumKeys = new HashSet<int>();
-        var incomingTrackKeys = new HashSet<int>();
+        var incomingTracks = new Dictionary<int, PlexMusicTrack>();
         foreach (var artist in incomingArtists)
         {
             artist.Albums = artist.Albums.Where(album => incomingAlbumKeys.Add(album.PlexApiRatingKey)).ToList();
             foreach (var album in artist.Albums)
-                album.Tracks = album.Tracks.Where(track => incomingTrackKeys.Add(track.PlexApiRatingKey)).ToList();
+                album.Tracks = album.Tracks.Where(track => incomingTracks.TryAdd(track.PlexApiRatingKey, track)).ToList();
         }
 
         var artists = new List<PlexMusicArtist>();
@@ -129,6 +129,8 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
             var createdTracks = new List<(PlexMusicTrack Incoming, PlexMusicTrack Stored)>();
             var refreshedMediaData = new List<PlexMusicTrackMediaData>();
             var createdMediaData = new List<(PlexMusicTrackMediaData Incoming, PlexMusicTrackMediaData Stored)>();
+            if (currentTracks.Count > 0)
+                await RecoverLyricsLanguagesAsync(ctx, library.Id, incomingTracks, ct);
             foreach (var incomingArtist in incomingArtists)
             {
                 artistByKey.TryGetValue(incomingArtist.PlexApiRatingKey, out var artist);
@@ -343,6 +345,58 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
         library.Tracks.AddRange(tracks);
         _log.Here().Verbose("Synchronized Music library {PlexLibraryId}: {@Report}", library.Id, result.Value);
         return result;
+    }
+
+    private static async Task RecoverLyricsLanguagesAsync(
+        IReaparrDbContext dbContext,
+        int libraryId,
+        IReadOnlyDictionary<int, PlexMusicTrack> incomingTracks,
+        CancellationToken ct
+    )
+    {
+        // Older imports discarded the language name, leaving both identifiers empty.
+        var unidentified = await dbContext
+            .PlexMusicTrackDataStreams.AsTracking()
+            .Where(stream =>
+                stream.StreamType == StreamType.Lyrics
+                && stream.Language.LanguageCode == ""
+                && stream.Language.LanguageTag == ""
+                && stream.PlexMusicTrackMediaData!.PlexLibraryId == libraryId
+            )
+            .Select(stream => new
+            {
+                Stream = stream,
+                stream.PlexMusicTrackMediaData!.PlexApiMediaId,
+                stream.PlexMusicTrackMediaData!.PlexApiPartId,
+                stream.PlexMusicTrackMediaData!.PlexTrack!.PlexApiRatingKey,
+                stream.PlexMusicTrackMediaData!.PlexTrack!.UpdatedAt,
+            })
+            .ToListAsync(ct);
+        if (unidentified.Count == 0)
+            return;
+
+        var recovered = new List<(PlexMusicTrackDataStream Stream, StreamLanguage Language)>();
+        foreach (var row in unidentified)
+        {
+            if (!incomingTracks.TryGetValue(row.PlexApiRatingKey, out var track) || track.UpdatedAt != row.UpdatedAt)
+                continue;
+
+            var part = track.MediaDataList.FirstOrDefault(data =>
+                DataKey(data) == (row.PlexApiMediaId, row.PlexApiPartId)
+            );
+            var language = part?.Streams.FirstOrDefault(stream =>
+                stream.StreamType == StreamType.Lyrics && stream.PlexApiStreamId == row.Stream.PlexApiStreamId
+            )?.Language;
+            if (language is not null && StreamLanguageMapper.FindByIdentifier(language.LanguageCode) is not null
+                && language.LanguageCode != StreamLanguageCode.Undetermined.ToCode())
+                recovered.Add((row.Stream, language));
+        }
+        if (recovered.Count == 0)
+            return;
+
+        var ids = await dbContext.InsertOrIgnoreStreamLanguagesAsync(recovered.Select(x => x.Language), ct);
+        foreach (var (stream, language) in recovered)
+            dbContext.Entry(stream).Property(nameof(stream.LanguageId)).CurrentValue = ids[(language.LanguageCode, language.LanguageTag)];
     }
 
     private static Task ReconcileMusicTrackStreamsAsync(

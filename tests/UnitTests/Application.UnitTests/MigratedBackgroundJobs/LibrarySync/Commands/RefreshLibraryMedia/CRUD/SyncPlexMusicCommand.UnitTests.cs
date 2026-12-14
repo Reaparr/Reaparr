@@ -610,6 +610,150 @@ public class SyncPlexMusicCommandUnitTests : BaseCommandUnitTest<SyncPlexMusicCo
     }
 
     [Test]
+    public async Task ShouldReconcileNameOnlyLyricsOnceWhenTrackTimestampIsUnchanged()
+    {
+        // Arrange
+        await SetupDatabase(713465, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMusicLibraryCount = 1;
+            config.MusicArtistCount = 1;
+            config.MusicAlbumCount = 1;
+            config.MusicTrackCount = 1;
+        });
+        var db = IDbContext;
+        var library = db.PlexLibraries.First();
+        var storedArtist = await db
+            .PlexMusicArtists.AsNoTracking()
+            .Where(x => x.PlexLibraryId == library.Id)
+            .Include(x => x.Albums)
+                .ThenInclude(x => x.Tracks)
+                    .ThenInclude(x => x.MediaDataList)
+            .SingleAsync(CancellationToken);
+        var storedData = storedArtist.Albums.Single().Tracks.Single().MediaDataList.Single();
+        const int streamId = 7134651;
+        db.PlexMusicTrackDataStreams.Add(
+            new PlexMusicTrackDataStream
+            {
+                Id = 0,
+                MediaDataId = storedData.Id,
+                PlexApiStreamId = streamId,
+                StreamType = StreamType.Lyrics,
+                LanguageId = 0,
+                IsExternal = false,
+                SidecarFormat = "lrc",
+                Language = new StreamLanguage
+                {
+                    Id = 0,
+                    LanguageCode = "",
+                    LanguageTag = "",
+                },
+            }
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        var originalId = await db.PlexMusicTrackDataStreams.Select(x => x.Id).SingleAsync(CancellationToken);
+        var artist = ToIncomingArtist(db, storedArtist);
+        var incomingData = artist.Albums.Single().Tracks.Single().MediaDataList.Single();
+        incomingData.Streams.Add(
+            new PlexMusicTrackDataStream
+            {
+                Id = 0,
+                MediaDataId = 0,
+                PlexApiStreamId = streamId,
+                StreamType = StreamType.Lyrics,
+                LanguageId = 0,
+                IsExternal = false,
+                SidecarFormat = "lrc",
+                Language = new StreamLanguage
+                {
+                    Id = 0,
+                    LanguageCode = "fra",
+                    LanguageTag = "fr",
+                },
+            }
+        );
+        library.Music.Add(artist);
+
+        // Act
+        var firstResult = await TestHandlerExecuteAsync<CrudMusicReport>(
+            new SyncPlexMusicCommand(new InsertMediaMetaDataCommandResponse(library))
+        );
+
+        // Assert
+        firstResult.IsSuccess.ShouldBeTrue(firstResult.ToString());
+        firstResult.Errors.Count.ShouldBe(0);
+        firstResult.Value.ShouldBe(
+            new CrudMusicReport
+            {
+                UnchangedArtists = 1,
+                UnchangedAlbums = 1,
+                UnchangedTracks = 1,
+            }
+        );
+        var firstStream = await db.PlexMusicTrackDataStreams.AsNoTracking()
+            .Select(x => new
+            {
+                x.Id,
+                x.MediaDataId,
+                x.PlexApiStreamId,
+                x.StreamType,
+                LanguageCode = x.Language.LanguageCode,
+                LanguageTag = x.Language.LanguageTag,
+                x.IsExternal,
+                x.SidecarFormat,
+            })
+            .SingleAsync(CancellationToken);
+        firstStream.ShouldBe(
+            new
+            {
+                Id = originalId,
+                MediaDataId = storedData.Id,
+                PlexApiStreamId = streamId,
+                StreamType = StreamType.Lyrics,
+                LanguageCode = "fra",
+                LanguageTag = "fr",
+                IsExternal = (bool?)false,
+                SidecarFormat = (string?)"lrc",
+            }
+        );
+
+        library.Music.Clear();
+        library.Music.Add(artist);
+
+        // Act
+        var secondResult = await TestHandlerExecuteAsync<CrudMusicReport>(
+            new SyncPlexMusicCommand(new InsertMediaMetaDataCommandResponse(library))
+        );
+
+        // Assert
+        secondResult.IsSuccess.ShouldBeTrue(secondResult.ToString());
+        secondResult.Errors.Count.ShouldBe(0);
+        secondResult.Value.ShouldBe(
+            new CrudMusicReport
+            {
+                UnchangedArtists = 1,
+                UnchangedAlbums = 1,
+                UnchangedTracks = 1,
+            }
+        );
+        (
+            await db.PlexMusicTrackDataStreams.AsNoTracking()
+                .Select(x => new
+                {
+                    x.Id,
+                    x.MediaDataId,
+                    x.PlexApiStreamId,
+                    x.StreamType,
+                    LanguageCode = x.Language.LanguageCode,
+                    LanguageTag = x.Language.LanguageTag,
+                    x.IsExternal,
+                    x.SidecarFormat,
+                })
+                .ToListAsync(CancellationToken)
+        ).ShouldBe([firstStream]);
+    }
+
+    [Test]
     public async Task ShouldReconcileMusicStreamLifecycleWithoutChurn()
     {
         // Arrange
