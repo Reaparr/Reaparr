@@ -16,4 +16,6 @@ public record PlexMediaFilterMetadataDTO
     public required List<string> SubtitleLanguages { get; init; } = [];
 
     public required List<string> LyricsLanguages { get; init; } = [];
+
+    public required Dictionary<string, List<string>> LanguageEquivalents { get; init; } = [];
 }

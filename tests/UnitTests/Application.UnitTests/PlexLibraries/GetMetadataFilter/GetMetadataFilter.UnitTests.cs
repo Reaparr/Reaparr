@@ -184,6 +184,9 @@ public class GetMetadataFilterUnitTests
         var direct = directResponse.Value.ShouldNotBeNull();
         direct.AudioLanguages.ShouldBe(["eng", "es-419", "nld", "pt-br"]);
         direct.SubtitleLanguages.ShouldBe(["es-419", "fra", "pt-br"]);
+        direct.LanguageEquivalents["nld"].ShouldBe(["nld", "nl", "dut"]);
+        direct.LanguageEquivalents["pt-br"].ShouldBe(["pt-br"]);
+        direct.LanguageEquivalents["es-419"].ShouldBe(["es-419"]);
         allResult.IsValid.ShouldBeTrue();
         allResult.StatusCode.ShouldBe(200);
         var allResponse = allResult.Response.ShouldNotBeNull();
@@ -192,6 +195,9 @@ public class GetMetadataFilterUnitTests
         var all = allResponse.Value.ShouldNotBeNull();
         all.AudioLanguages.ShouldBe(["deu", "eng", "es-419", "nld", "pt-br"]);
         all.SubtitleLanguages.ShouldBe(["es-419", "fra", "pt-br"]);
+        all.LanguageEquivalents["nld"].ShouldBe(["nld", "nl", "dut"]);
+        all.LanguageEquivalents["pt-br"].ShouldBe(["pt-br"]);
+        all.LanguageEquivalents.Keys.Order().ShouldBe(all.AudioLanguages.Concat(all.SubtitleLanguages).Distinct().Order());
 
         var fixture = new MetadataScopeTestFixture(dbContext, CancellationToken);
         await fixture.DisableLibraryAsync(libraries[0]);
@@ -206,6 +212,7 @@ public class GetMetadataFilterUnitTests
         var disabled = disabledResponse.Value.ShouldNotBeNull();
         disabled.AudioLanguages.ShouldBeEmpty();
         disabled.SubtitleLanguages.ShouldBeEmpty();
+        disabled.LanguageEquivalents.ShouldBeEmpty();
 
         var remaining = await TestEndpointHandleAsync(new GetMetadataFilterRequest { MediaType = mediaType });
         var options = remaining.Response.ShouldNotBeNull().Value.ShouldNotBeNull();

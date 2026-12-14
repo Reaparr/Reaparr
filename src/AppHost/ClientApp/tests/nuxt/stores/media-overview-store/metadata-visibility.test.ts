@@ -49,6 +49,7 @@ function filterMetadataFor(scopeId: number): PlexMediaFilterMetadataDTO {
 		roles: [scopeId],
 		audioLanguages: [],
 		subtitleLanguages: [],
+		languageEquivalents: {},
 	};
 }
 
