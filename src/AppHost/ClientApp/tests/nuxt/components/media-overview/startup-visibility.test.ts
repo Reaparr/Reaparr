@@ -102,6 +102,54 @@ describe('MediaOverview startup visibility', () => {
 		expect(mediaStore.availableGenreIds).toEqual([33]);
 		expect(wrapper.find('[data-cy="ready-media-table"]').exists()).toBe(true);
 	});
+	test.each(['during', 'after'])('restarts with matching metadata when settings arrive %s page recovery', async (timing) => {
+		const settings = useSettingsStore();
+		const store = useMediaOverviewStore();
+		const initial = savedVisibilitySettings();
+		initial.generalSettings.hideMediaFromOwnedServers = false;
+		initial.generalSettings.hideMediaFromOfflineServers = false;
+		mock.onGet('/api/Settings').replyOnce(200, generateResultDTO(initial));
+		await subscribeSpyTo(settings.setup()).onComplete();
+		useGlobalStore().pageReadyObservable.next(true);
+		mockVisibleMedia();
+		const page = (number: number, queryHash: string) => ({
+			...generatePlexMediaStatisticsDTO(generatePlexMediaSlims({
+				config: { seed: 45046, movieCount: 1 },
+				partialData: { id: number, title: `${queryHash} ${number}`, type: PlexMediaType.Movie, plexServerId: 1, plexLibraryId: 1 },
+			})),
+			page: number, pageSize: 100, mediaCount: 201, totalCount: 201, queryHash,
+		});
+		mock.onGet('/api/PlexMedia').reply(({ params }) => [200, generateResultDTO(page(params.page, 'old'))]);
+		wrapper = await mountSuspended(MediaOverview, { props: { libraryId: 0 }, global: {
+			plugins: [pinia, createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })], stubs,
+		} });
+		await flushPromises();
+		await subscribeSpyTo(store.requestMediaPage(2)).onComplete();
+		const snapshot = Promise.withResolvers<[number, unknown]>();
+		const held = Promise.withResolvers<[number, unknown]>();
+		mock.onGet('/api/Settings').replyOnce(() => snapshot.promise);
+		mock.onGet('/api/PlexMedia').reply(({ params }) => {
+			if (!params.filterOwnedMedia && timing === 'during') return held.promise;
+			return [200, generateResultDTO(page(params.page, params.filterOwnedMedia ? 'new' : 'old'))];
+		});
+		mock.resetHistory();
+		await subscribeSpyTo(useBackgroundJobsStore().reconcileAfterReconnect()).onComplete();
+		await flushPromises();
+		expect(mock.history.get.filter(({ url }) => url === '/api/PlexMedia').map(({ params }) => params.page))
+			.toEqual(timing === 'during' ? [1] : [1, 2]);
+
+		snapshot.resolve([200, generateResultDTO(savedVisibilitySettings())]);
+		await flushPromises();
+		held.resolve([200, generateResultDTO(page(1, 'stale'))]);
+		await flushPromises();
+
+		const updated = mock.history.get.filter(({ params }) => params?.filterOwnedMedia);
+		expect(updated.map(({ url }) => url).sort()).toEqual(['/api/PlexLibrary/0/metadata', '/api/PlexLibrary/0/metadata-filter', '/api/PlexMedia']);
+		expect(updated.every(({ params }) => params.filterOfflineMedia && params.mediaType === PlexMediaType.Movie)).toBe(true);
+		expect(store.getMediaItems.map(({ title }) => title)).toEqual(['new 1']);
+		expect(store.queryHash).toBe('new');
+	});
+
 	test('refreshes loaded pages in place on reconnect and stops when the overview closes', async () => {
 		const jobs = useBackgroundJobsStore();
 		const store = useMediaOverviewStore();

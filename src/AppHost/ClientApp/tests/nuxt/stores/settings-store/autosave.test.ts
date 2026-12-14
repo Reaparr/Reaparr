@@ -37,6 +37,67 @@ describe('SettingsStore autosave regressions', () => {
 		expect(mock.history.put).toHaveLength(0);
 	});
 
+	test.each([0, 600])('preserves local edits when a reconnect snapshot arrives after %i ms', async (delay) => {
+		const store = useSettingsStore();
+		const settings = generateSettingsModel({ config: initialConfig });
+		const server = { machineIdentifier: 'original', plexServerName: 'Old', downloadSpeedLimit: 0, allowStreamDownloader: false };
+		settings.serverSettings.data = [server];
+		const path = SettingsPaths.getUserSettingsEndpoint();
+		mock.onGet(path).replyOnce(200, generateResultDTO(settings));
+		mock.onPut(SettingsPaths.updateUserSettingsEndpoint()).reply((request) => [200, generateResultDTO(JSON.parse(request.data))]);
+		await subscribeSpyTo(store.setup()).onComplete();
+		const response = Promise.withResolvers<[number, unknown]>();
+		mock.onGet(path).replyOnce(() => response.promise);
+		const refresh = subscribeSpyTo(store.refreshSettings());
+		store.generalSettings.disableAnimatedBackground = false;
+		store.updateDownloadLimit('original', 700);
+		await vi.advanceTimersByTimeAsync(delay);
+		const remote = generateSettingsModel({ config: initialConfig });
+		remote.generalSettings.hideMediaFromOwnedServers = true;
+		remote.serverSettings.data = [{ ...server, machineIdentifier: 'new' }, { ...server, plexServerName: 'Renamed' }];
+		response.resolve([200, generateResultDTO(remote)]);
+		await refresh.onComplete();
+		await vi.advanceTimersByTimeAsync(600);
+
+		expect(store.generalSettings).toEqual({ ...remote.generalSettings, disableAnimatedBackground: false });
+		expect(store.serverSettings.data).toEqual([remote.serverSettings.data[0], { ...server, plexServerName: 'Renamed', downloadSpeedLimit: 700 }]);
+		expect(mock.history.put).toHaveLength(1);
+		const saved = JSON.parse(mock.history.put[0]!.data);
+		expect(saved.generalSettings.disableAnimatedBackground).toBe(false);
+		expect(saved.serverSettings.data.at(-1).downloadSpeedLimit).toBe(700);
+		if (delay === 0) expect(saved.generalSettings.hideMediaFromOwnedServers).toBe(true);
+
+		mock.onGet(path).replyOnce(200, generateResultDTO(remote));
+		await subscribeSpyTo(store.refreshSettings()).onComplete();
+		expect(store.generalSettings.disableAnimatedBackground).toBe(true);
+		expect(store.getServerSettings('original')?.downloadSpeedLimit).toBe(0);
+	});
+
+	test('keeps edits during an in-flight save without pinning fields changed only by the backend', async () => {
+		const store = useSettingsStore();
+		const settings = generateSettingsModel({ config: initialConfig });
+		const path = SettingsPaths.getUserSettingsEndpoint();
+		mock.onGet(path).replyOnce(200, generateResultDTO(settings));
+		const save = Promise.withResolvers<[number, unknown]>();
+		mock.onPut(SettingsPaths.updateUserSettingsEndpoint()).replyOnce(() => save.promise);
+		await subscribeSpyTo(store.setup()).onComplete();
+		store.generalSettings.disableAnimatedBackground = false;
+		await vi.advanceTimersByTimeAsync(500);
+		const remote = generateSettingsModel({ config: initialConfig });
+		remote.generalSettings.hideMediaFromOwnedServers = true;
+		mock.onGet(path).replyOnce(200, generateResultDTO(remote));
+		await subscribeSpyTo(store.refreshSettings()).onComplete();
+		expect(store.generalSettings.disableAnimatedBackground).toBe(false);
+		expect(store.generalSettings.hideMediaFromOwnedServers).toBe(true);
+
+		save.resolve([200, generateResultDTO(JSON.parse(mock.history.put[0]!.data))]);
+		await vi.advanceTimersByTimeAsync(600);
+		mock.onGet(path).replyOnce(200, generateResultDTO(settings));
+		await subscribeSpyTo(store.refreshSettings()).onComplete();
+		expect(store.generalSettings).toEqual(settings.generalSettings);
+		expect(mock.history.put).toHaveLength(1);
+	});
+
 	test('Should only send one autosave request after setup is called twice', async () => {
 		// Arrange
 		const settingsStore = useSettingsStore();
