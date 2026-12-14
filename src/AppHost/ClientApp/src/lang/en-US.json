@@ -702,6 +702,7 @@
 		"media-filter-menu": {
 			"all": "All",
 			"no-languages": "No matching languages found.",
+			"undetermined": "Undetermined",
 			"no-options": "No matching options found.",
 			"load-error": "Could not load filter options.",
 			"retry": "Retry",
@@ -714,7 +715,8 @@
 				"quality": "Quality",
 				"comparison-state": "Media Comparison",
 				"audio-language": "Audio language",
-				"subtitle-language": "Subtitle language"
+				"subtitle-language": "Subtitle language",
+				"lyrics-language": "Lyrics language"
 			}
 		},
 		"alert-display-debug": {

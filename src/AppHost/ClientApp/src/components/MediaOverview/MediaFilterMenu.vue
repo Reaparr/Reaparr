@@ -223,6 +223,10 @@ const menuItems = computed((): { text: string; type: MediaMetaDataTypes }[] => {
 			text: t('components.media-filter-menu.meta-data.subtitle-language'),
 			type: MediaMetaDataTypes.SubtitleLanguage,
 		},
+		{
+			text: t('components.media-filter-menu.meta-data.lyrics-language'),
+			type: MediaMetaDataTypes.LyricsLanguage,
+		},
 	].filter((item) => {
 		switch (item.type) {
 			case MediaMetaDataTypes.Quality:
@@ -230,8 +234,11 @@ const menuItems = computed((): { text: string; type: MediaMetaDataTypes }[] => {
 			case MediaMetaDataTypes.ComparisonState:
 				return mediaOverviewStore.getSupportsComparison;
 			case MediaMetaDataTypes.AudioLanguage:
+				return mediaOverviewStore.getSupportsAudioLanguage;
 			case MediaMetaDataTypes.SubtitleLanguage:
-				return mediaOverviewStore.getSupportsStreamLanguages;
+				return mediaOverviewStore.getSupportsSubtitleLanguage;
+			case MediaMetaDataTypes.LyricsLanguage:
+				return mediaOverviewStore.getSupportsLyricsFilters;
 			case MediaMetaDataTypes.Country:
 				return isMovieOrTv || mediaOverviewStore.availableCountryIds.length > 0;
 			case MediaMetaDataTypes.Genres:
@@ -300,7 +307,7 @@ const comparisonStateOptions = computed(() => {
 	});
 });
 
-const isLanguageMenu = computed(() => get(menuIndex) === MediaMetaDataTypes.AudioLanguage || get(menuIndex) === MediaMetaDataTypes.SubtitleLanguage);
+const isLanguageMenu = computed(() => [MediaMetaDataTypes.AudioLanguage, MediaMetaDataTypes.SubtitleLanguage, MediaMetaDataTypes.LyricsLanguage].includes(get(menuIndex)));
 const filterOptions = computed(() => {
 	const { metadata } = mediaOverviewStore;
 	switch (get(menuIndex)) {
@@ -311,18 +318,19 @@ const filterOptions = computed(() => {
 		case MediaMetaDataTypes.Roles:
 			return { items: mediaOverviewStore.getRoles, selected: metadata.roleId };
 		case MediaMetaDataTypes.AudioLanguage:
-		case MediaMetaDataTypes.SubtitleLanguage: {
-			const audio = get(menuIndex) === MediaMetaDataTypes.AudioLanguage;
-			const codes = audio ? mediaOverviewStore.availableAudioLanguages : mediaOverviewStore.availableSubtitleLanguages;
-			return {
-				items: mediaOverviewStore.getLanguageOptions(codes).map(({ code, label }) => ({ id: code, name: label })),
-				selected: audio ? metadata.audioLanguage : metadata.subtitleLanguage,
-			};
-		}
+			return languageOptions(mediaOverviewStore.availableAudioLanguages, metadata.audioLanguage);
+		case MediaMetaDataTypes.SubtitleLanguage:
+			return languageOptions(mediaOverviewStore.availableSubtitleLanguages, metadata.subtitleLanguage);
+		case MediaMetaDataTypes.LyricsLanguage:
+			return languageOptions(mediaOverviewStore.availableLyricsLanguages, metadata.lyricsLanguage);
 		default:
 			return { items: [], selected: null };
 	}
 });
+
+function languageOptions(codes: string[], selected: string) {
+	return { items: mediaOverviewStore.getLanguageOptions(codes).map(({ code, label }) => ({ id: code, name: label })), selected };
+}
 
 const matches = computed<IMediaFilterOption[]>(() => {
 	const { items } = get(filterOptions);
@@ -365,9 +373,12 @@ function selectComparisonState(comparisonState: PlexMediaComparisonState): void 
 
 function selectOption(id: number | string): void {
 	if (typeof id === 'string') {
-		const request = get(menuIndex) === MediaMetaDataTypes.AudioLanguage
+		const category = get(menuIndex);
+		const request = category === MediaMetaDataTypes.AudioLanguage
 			? mediaOverviewStore.setAudioLanguageFilter(id)
-			: mediaOverviewStore.setSubtitleLanguageFilter(id);
+			: category === MediaMetaDataTypes.LyricsLanguage
+				? mediaOverviewStore.setLyricsLanguageFilter(id)
+				: mediaOverviewStore.setSubtitleLanguageFilter(id);
 		useSubscription(request.subscribe());
 		return;
 	}

@@ -70,6 +70,7 @@ interface IMediaOverviewStoreState {
 	availableQualityIds: number[];
 	availableAudioLanguages: string[];
 	availableSubtitleLanguages: string[];
+	availableLyricsLanguages: string[];
 	// Meant to update to signify a reactive change in the mediaPages
 	mediaPagesVersion: number;
 	currentScrollIndex: number;
@@ -120,6 +121,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			comparisonState: null,
 			audioLanguage: '',
 			subtitleLanguage: '',
+			lyricsLanguage: '',
 		},
 		metadataList: {
 			mediaCount: 0,
@@ -139,6 +141,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 		availableQualityIds: [],
 		availableAudioLanguages: [],
 		availableSubtitleLanguages: [],
+		availableLyricsLanguages: [],
 		mediaPagesVersion: 0,
 		currentScrollIndex: 0,
 		scrollCommand: new BehaviorSubject<{ index: number; highlight: boolean }>({ index: 0, highlight: false }),
@@ -166,6 +169,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 	const sortQuery = useRouteQuery('sort', '', { mode: 'replace' });
 	const audioLanguageQuery = useRouteQuery<string>('audioLanguage', '', { mode: 'replace' });
 	const subtitleLanguageQuery = useRouteQuery<string>('subtitleLanguage', '', { mode: 'replace' });
+	const lyricsLanguageQuery = useRouteQuery<string>('lyricsLanguage', '', { mode: 'replace' });
 
 	let requestGeneration = 0;
 	let cancelSubject$ = new Subject<void>();
@@ -223,6 +227,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			state.availableQualityIds = [];
 			state.availableAudioLanguages = [];
 			state.availableSubtitleLanguages = [];
+			state.availableLyricsLanguages = [];
 			state.mediaPagesVersion++;
 		},
 		refreshLoadedPages(): Observable<PlexMediaStatisticsDTO | null> {
@@ -344,6 +349,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 					state.availableQualityIds = result.value.qualities ?? [];
 					state.availableAudioLanguages = result.value.audioLanguages ?? [];
 					state.availableSubtitleLanguages = result.value.subtitleLanguages ?? [];
+					state.availableLyricsLanguages = result.value.lyricsLanguages ?? [];
 				}),
 				finalize(() => {
 					if (isMetadataGenerationActive(metadataGeneration) && requestId === filterMetadataRequestId) {
@@ -535,6 +541,9 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 		setSubtitleLanguageFilter(subtitleLanguage?: string | null): Observable<PlexMediaStatisticsDTO | null> {
 			return setStreamLanguageFilter('subtitleLanguage', subtitleLanguageQuery, subtitleLanguage);
 		},
+		setLyricsLanguageFilter(lyricsLanguage?: string | null): Observable<PlexMediaStatisticsDTO | null> {
+			return setStreamLanguageFilter('lyricsLanguage', lyricsLanguageQuery, lyricsLanguage);
+		},
 		setComparisonStateFilter(comparisonState?: PlexMediaComparisonState | null): Observable<PlexMediaStatisticsDTO | null> {
 			return of(comparisonState).pipe(
 				map(normalizeComparisonState),
@@ -559,6 +568,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			set(comparisonStateQuery, undefined);
 			set(audioLanguageQuery, undefined);
 			set(subtitleLanguageQuery, undefined);
+			set(lyricsLanguageQuery, undefined);
 		},
 		applyRouteQueryState() {
 			const search = String(get(searchQuery)).trim();
@@ -571,8 +581,10 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			const canNormalizeLanguages = mediaType !== PlexMediaType.None;
 			const scrollIndex = Number(get(scrollIndexQuery));
 
-			state.metadata.audioLanguage = restoreStreamLanguage(audioLanguageQuery, canNormalizeLanguages);
-			state.metadata.subtitleLanguage = restoreStreamLanguage(subtitleLanguageQuery, canNormalizeLanguages);
+			state.metadata.audioLanguage = restoreStreamLanguage(audioLanguageQuery, !canNormalizeLanguages || get(getters.getSupportsAudioLanguage));
+			state.metadata.subtitleLanguage = restoreStreamLanguage(subtitleLanguageQuery, !canNormalizeLanguages || get(getters.getSupportsSubtitleLanguage));
+			const allowLyrics = !canNormalizeLanguages || get(getters.getSupportsLyricsFilters);
+			state.metadata.lyricsLanguage = restoreStreamLanguage(lyricsLanguageQuery, allowLyrics, true);
 
 			if (search) {
 				state.filterQuery = search;
@@ -911,8 +923,9 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			qualityId: get(getters.getSupportsVideoQuality) && state.metadata.qualityId > 0 ? state.metadata.qualityId : undefined,
 			comparisonState: normalizeComparisonState(state.metadata.comparisonState) ?? undefined,
 			roleId: state.metadata.roleId > 0 ? state.metadata.roleId : undefined,
-			audioLanguage: normalizeStreamLanguage(state.metadata.audioLanguage) || undefined,
-			subtitleLanguage: normalizeStreamLanguage(state.metadata.subtitleLanguage) || undefined,
+			audioLanguage: normalizeStreamLanguage('audioLanguage', state.metadata.audioLanguage) || undefined,
+			subtitleLanguage: normalizeStreamLanguage('subtitleLanguage', state.metadata.subtitleLanguage) || undefined,
+			lyricsLanguage: normalizeStreamLanguage('lyricsLanguage', state.metadata.lyricsLanguage) || undefined,
 			mediaType,
 			plexLibraryId: state.libraryId > 0 ? state.libraryId : undefined,
 			filterOwnedMedia: settingsStore.generalSettings.hideMediaFromOwnedServers,
@@ -979,12 +992,14 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 		return value;
 	}
 
+	type LanguageField = 'audioLanguage' | 'subtitleLanguage' | 'lyricsLanguage';
+
 	function setStreamLanguageFilter(
-		field: 'audioLanguage' | 'subtitleLanguage',
+		field: LanguageField,
 		query: Ref<string>,
 		value?: string | null,
 	): Observable<PlexMediaStatisticsDTO | null> {
-		return of(normalizeStreamLanguage(value)).pipe(
+		return of(normalizeStreamLanguage(field, value)).pipe(
 			tap((next) => {
 				state.metadata[field] = next;
 				set(query, next || undefined);
@@ -993,18 +1008,20 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 		);
 	}
 
-	function parseStreamLanguage(value?: string | null): string {
+	function parseStreamLanguage(value: string | null | undefined, allowUndetermined: boolean): string {
 		const normalized = value?.trim().toLowerCase() ?? '';
-		return normalized === 'und' ? '' : normalized;
+		return normalized === 'und' && !allowUndetermined ? '' : normalized;
 	}
 
-	function normalizeStreamLanguage(value?: string | null): string {
-		return get(getters.getSupportsStreamLanguages) ? parseStreamLanguage(value) : '';
+	function normalizeStreamLanguage(field: LanguageField, value?: string | null): string {
+		const supported = field === 'audioLanguage'
+			? get(getters.getSupportsAudioLanguage)
+			: field === 'lyricsLanguage' ? get(getters.getSupportsLyricsFilters) : get(getters.getSupportsSubtitleLanguage);
+		return supported ? parseStreamLanguage(value, field === 'lyricsLanguage') : '';
 	}
 
-	function restoreStreamLanguage(query: Ref<string>, canNormalize: boolean): string {
-		const value = String(get(query));
-		const next = canNormalize ? normalizeStreamLanguage(value) : parseStreamLanguage(value);
+	function restoreStreamLanguage(query: Ref<string>, supported: boolean, allowUndetermined = false): string {
+		const next = supported ? parseStreamLanguage(String(get(query)), allowUndetermined) : '';
 		if (!next) {
 			set(query, undefined);
 		}
@@ -1040,14 +1057,17 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 
 		state.metadata.comparisonState = normalizeComparisonState(state.metadata.comparisonState);
 		set(comparisonStateQuery, state.metadata.comparisonState ?? undefined);
-		state.metadata.audioLanguage = normalizeStreamLanguage(state.metadata.audioLanguage);
-		state.metadata.subtitleLanguage = normalizeStreamLanguage(state.metadata.subtitleLanguage);
+		state.metadata.audioLanguage = normalizeStreamLanguage('audioLanguage', state.metadata.audioLanguage);
+		state.metadata.subtitleLanguage = normalizeStreamLanguage('subtitleLanguage', state.metadata.subtitleLanguage);
+		state.metadata.lyricsLanguage = normalizeStreamLanguage('lyricsLanguage', state.metadata.lyricsLanguage);
+		set(lyricsLanguageQuery, state.metadata.lyricsLanguage || undefined);
 		set(audioLanguageQuery, state.metadata.audioLanguage || undefined);
 		set(subtitleLanguageQuery, state.metadata.subtitleLanguage || undefined);
 		normalizeUnsupportedSort();
 	}
 
 	function languageName(code: string): string {
+		if (code === 'und') return $i18n.t('components.media-filter-menu.undetermined');
 		try {
 			return get(languageNames).of(code) ?? code;
 		} catch (error) {
@@ -1075,7 +1095,8 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 				|| state.metadata.qualityId > 0
 				|| state.metadata.comparisonState !== null
 				|| !!state.metadata.audioLanguage
-				|| !!state.metadata.subtitleLanguage;
+				|| !!state.metadata.subtitleLanguage
+				|| !!state.metadata.lyricsLanguage;
 		}),
 		hasNoFilterResults: computed((): boolean => {
 			return get(getters.hasActiveFilter) && state.metadataList.mediaCount > 0 && get(getters.getMediaItems).length === 0;
@@ -1095,6 +1116,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			roleId: state.metadata.roleId,
 			audioLanguage: state.metadata.audioLanguage,
 			subtitleLanguage: state.metadata.subtitleLanguage,
+			lyricsLanguage: state.metadata.lyricsLanguage,
 			filterOwnedMedia: settingsStore.generalSettings.hideMediaFromOwnedServers,
 			filterOfflineMedia: settingsStore.generalSettings.hideMediaFromOfflineServers,
 		}),
@@ -1168,7 +1190,9 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 		getSupportsVideoQuality: computed((): boolean => hasSortCapabilities()
 			? getSupportedSortFields().includes(SortType.VideoQuality)
 			: VIDEO_MEDIA_TYPES.includes(get(getters.getMediaType))),
-		getSupportsStreamLanguages: computed((): boolean => VIDEO_MEDIA_TYPES.includes(get(getters.getMediaType))),
+		getSupportsSubtitleLanguage: computed((): boolean => VIDEO_MEDIA_TYPES.includes(get(getters.getMediaType))),
+		getSupportsAudioLanguage: computed((): boolean => VIDEO_MEDIA_TYPES.includes(get(getters.getMediaType)) || get(getters.getMediaType) === PlexMediaType.MusicArtist),
+		getSupportsLyricsFilters: computed((): boolean => get(getters.getMediaType) === PlexMediaType.MusicArtist),
 		getLanguageOptions: (codes: string[]) => sortBy(codes.map((code) => ({ code, label: languageName(code) })), 'label'),
 		getSupportsComparison: computed((): boolean => hasSortCapabilities()
 			? getSupportedSortFields().includes(SortType.ComparisonState)
@@ -1303,6 +1327,14 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 					key: 'subtitleLanguage',
 					id: 'media-filter-chip-subtitleLanguage',
 					unset: actions.setSubtitleLanguageFilter(),
+				});
+			}
+			if (state.metadata.lyricsLanguage) {
+				result.push({
+					text: `${$i18n.t('components.media-filter-menu.meta-data.lyrics-language')}: ${languageName(state.metadata.lyricsLanguage)}`,
+					key: 'lyricsLanguage',
+					id: 'media-filter-chip-lyricsLanguage',
+					unset: actions.setLyricsLanguageFilter(),
 				});
 			}
 

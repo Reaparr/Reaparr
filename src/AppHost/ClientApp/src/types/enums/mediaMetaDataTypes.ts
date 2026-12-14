@@ -7,4 +7,5 @@ export enum MediaMetaDataTypes {
 	ComparisonState = 'comparisonState',
 	AudioLanguage = 'audioLanguage',
 	SubtitleLanguage = 'subtitleLanguage',
+	LyricsLanguage = 'lyricsLanguage',
 }

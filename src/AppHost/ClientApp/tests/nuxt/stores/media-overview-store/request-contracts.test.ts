@@ -566,6 +566,7 @@ describe('MediaOverviewStore - Request Contracts', () => {
 			comparisonState: PlexMediaComparisonState.Missing,
 			audioLanguage: 'eng',
 			subtitleLanguage: 'nld',
+			lyricsLanguage: 'fra',
 		};
 		store.addMediaPage(statistics);
 
@@ -575,6 +576,7 @@ describe('MediaOverviewStore - Request Contracts', () => {
 		// Assert
 		expect(store.metadata).toEqual({
 			countryId: 0, roleId: 0, genreId: 0, qualityId: 0, comparisonState: null, audioLanguage: '', subtitleLanguage: '',
+			lyricsLanguage: '',
 		});
 		expect(store.getMediaItems).toEqual(statistics.mediaList);
 	});
@@ -590,6 +592,7 @@ describe('MediaOverviewStore - Request Contracts', () => {
 			comparisonState: PlexMediaComparisonState.Missing,
 			audioLanguage: 'eng',
 			subtitleLanguage: 'nld',
+			lyricsLanguage: 'fra',
 		};
 
 		// Act
@@ -598,6 +601,7 @@ describe('MediaOverviewStore - Request Contracts', () => {
 		// Assert
 		expect(store.metadata).toEqual({
 			countryId: 0, roleId: 0, genreId: 0, qualityId: 0, comparisonState: null, audioLanguage: '', subtitleLanguage: '',
+			lyricsLanguage: '',
 		});
 		expect(mock.history.get.filter((x) => x.url === '/api/PlexMedia')).toHaveLength(0);
 	});
