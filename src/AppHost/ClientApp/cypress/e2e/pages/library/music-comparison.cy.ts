@@ -142,33 +142,25 @@ function assertMissingPreview(libraryId: number, serverId: number, ids: number[]
 }
 
 describe('Actual Music comparison frontend integration', () => {
-	it('combines audio and lyrics language filters and clears them', () => {
+	it('offers only audio language for music and clears the selected language', () => {
 		setupMusic().then(({ library }) => {
 			cy.visit(route(`/music/${library.id}`));
 			cy.getPageData();
 			cy.wait('@musicBrowse');
 			visibleCy('media-overview-filter-btn').click();
+			visibleCy('media-filter-menu-category-audioLanguage').should('be.visible');
 			cy.getCy('media-filter-menu-category-subtitleLanguage').should('not.exist');
+			cy.getCy('media-filter-menu-category-lyricsLanguage').should('not.exist');
 			visibleCy('media-filter-menu-category-audioLanguage').click();
 			visibleCy('media-filter-language-audioLanguage-eng').click();
-			cy.wait('@musicBrowse').its('request.query.audioLanguage').should('eq', 'eng');
+			cy.wait('@musicBrowse').its('request.query').should((query) => {
+				expect(query.audioLanguage).to.equal('eng');
+				expect(query).not.to.have.property('lyricsLanguage');
+				expect(query).not.to.have.property('subtitleLanguage');
+			});
+			cy.location('search').should('include', 'audioLanguage=eng');
 			cy.get('.media-filter-menu-list').should('not.exist');
-			visibleCy('media-overview-filter-btn').click();
-			visibleCy('media-filter-menu-category-lyricsLanguage').click();
-			visibleCy('media-filter-language-lyricsLanguage-nld').click();
-			cy.wait('@musicBrowse').its('request.query').should('include', {
-				audioLanguage: 'eng', lyricsLanguage: 'nld',
-			}).and('not.have.property', 'subtitleLanguage');
-			cy.location('search').should('include', 'lyricsLanguage=nld').and('include', 'audioLanguage=eng');
-			cy.get('.media-filter-menu-list').should('not.exist');
-			visibleCy('media-filter-chip-lyricsLanguage').should('contain.text', 'Dutch');
-			visibleCy('media-overview-filter-btn').click();
-			visibleCy('media-filter-menu-category-lyricsLanguage').click();
-			visibleCy('media-filter-language-lyricsLanguage-und').should('contain.text', 'Undetermined').click();
-			cy.wait('@musicBrowse').its('request.query').should('include', { audioLanguage: 'eng', lyricsLanguage: 'und' });
-			cy.location('search').should('include', 'lyricsLanguage=und');
-			cy.get('.media-filter-menu-list').should('not.exist');
-			visibleCy('media-filter-chip-lyricsLanguage').should('contain.text', 'Undetermined');
+			visibleCy('media-filter-chip-audioLanguage').should('contain.text', 'English');
 			visibleCy('media-overview-filter-btn').click();
 			visibleCy('media-filter-menu-all').click();
 			cy.wait('@musicBrowse').its('request.query').should((query) => {
