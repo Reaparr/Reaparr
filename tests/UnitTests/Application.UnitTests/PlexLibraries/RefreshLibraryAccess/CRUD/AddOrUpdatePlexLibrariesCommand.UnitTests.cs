@@ -799,7 +799,10 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
                 x =>
                     x.Send(
                         It.Is<QueueLibrarySyncJobCommand>(c =>
-                            c.PlexLibraryIds.Count == 1 && c.PlexLibraryIds[0] == library.Id
+                            c.PlexLibraryIds.Count == 1
+                            && c.PlexLibraryIds[0] == library.Id
+                            && c.CancelledLibraryIdsToResume != null
+                            && c.CancelledLibraryIdsToResume.SetEquals(new[] { library.Id })
                         ),
                         CancellationToken
                     ),

@@ -680,6 +680,127 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
     }
 
     [Test]
+    public async Task ShouldResumeOnlyGrantedCancelledLibrary_WhenAdmissionIsRestrictedToGrants()
+    {
+        // Arrange
+        await SetupDatabase(3050, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 2;
+        });
+        var db = IDbContext;
+        var libraries = await db.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var granted = libraries[0];
+        var stillCancelled = libraries[1];
+        db.LibrarySyncJobQueues.AddRange(
+            libraries.Select(library => new LibrarySyncJobQueue
+            {
+                PlexServerId = library.PlexServerId,
+                PlexLibraryId = library.Id,
+                Priority = 1,
+                Status = LibrarySyncJobStatus.Cancelled,
+                CreatedAt = DateTime.UtcNow.AddHours(-1),
+            })
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        var command = new QueueLibrarySyncJobCommand(
+            [granted.Id, stillCancelled.Id],
+            CancelledLibraryIdsToResume: new HashSet<int> { granted.Id }
+        );
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<CheckQueuedPlexLibraryToSyncCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(command);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var queueStates = await db.LibrarySyncJobQueues.OrderBy(x => x.PlexLibraryId)
+            .Select(x => new { x.PlexLibraryId, x.Status, x.StartedAt, x.CompletedAt })
+            .ToListAsync(CancellationToken);
+        queueStates.ShouldBe([
+            new { PlexLibraryId = granted.Id, Status = LibrarySyncJobStatus.Queued, StartedAt = (DateTime?)null, CompletedAt = (DateTime?)null },
+            new { PlexLibraryId = stillCancelled.Id, Status = LibrarySyncJobStatus.Cancelled, StartedAt = (DateTime?)null, CompletedAt = (DateTime?)null },
+        ]);
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.LibrarySyncQueued(
+                    It.Is<(int PlexLibraryId, int PlexServerId, DateTime CreatedAt, bool ForceMediaRefresh)>(a =>
+                        a.PlexLibraryId == granted.Id && a.PlexServerId == granted.PlexServerId && !a.ForceMediaRefresh
+                    ),
+                    granted.Type,
+                    false,
+                    TelemetryTrigger.Manual
+                ),
+                Times.Once()
+            );
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.LibrarySyncQueued(
+                    It.IsAny<(int PlexLibraryId, int PlexServerId, DateTime CreatedAt, bool ForceMediaRefresh)>(),
+                    It.IsAny<PlexMediaType>(),
+                    It.IsAny<bool>(),
+                    It.IsAny<TelemetryTrigger>()
+                ),
+                Times.Once()
+            );
+    }
+
+    [Test]
+    public async Task ShouldKeepCancellationCommittedBeforeAdmission_WhenLibraryWasNotGranted()
+    {
+        // Arrange
+        await SetupDatabase(3051, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
+        });
+        var db = IDbContext;
+        var library = await db.PlexLibraries.SingleAsync(CancellationToken);
+        var queueItem = new LibrarySyncJobQueue
+        {
+            PlexServerId = library.PlexServerId,
+            PlexLibraryId = library.Id,
+            Priority = 1,
+            Status = LibrarySyncJobStatus.Queued,
+            CreatedAt = DateTime.UnixEpoch,
+        };
+        db.LibrarySyncJobQueues.Add(queueItem);
+        await db.SaveChangesAsync(CancellationToken);
+        var admission = new QueueLibrarySyncJobCommand([library.Id], CancelledLibraryIdsToResume: new HashSet<int>());
+        await db.LibrarySyncJobQueues.Where(x => x.PlexLibraryId == library.Id)
+            .ExecuteUpdateAsync(x => x.SetProperty(y => y.Status, LibrarySyncJobStatus.Cancelled), CancellationToken);
+
+        // Act
+        var result = await TestHandlerExecuteAsync(admission);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var persisted = await db.LibrarySyncJobQueues.AsNoTracking().SingleAsync(CancellationToken);
+        persisted.PlexLibraryId.ShouldBe(library.Id);
+        persisted.Status.ShouldBe(LibrarySyncJobStatus.Cancelled);
+        persisted.CreatedAt.ShouldBe(queueItem.CreatedAt);
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.LibrarySyncQueued(
+                    It.IsAny<(int PlexLibraryId, int PlexServerId, DateTime CreatedAt, bool ForceMediaRefresh)>(),
+                    It.IsAny<PlexMediaType>(),
+                    It.IsAny<bool>(),
+                    It.IsAny<TelemetryTrigger>()
+                ),
+                Times.Never()
+            );
+    }
+
+    [Test]
     public async Task ShouldSkipCompletedLibraries_WhenCompletedAtIsMissing()
     {
         // Arrange
