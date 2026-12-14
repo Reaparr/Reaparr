@@ -281,9 +281,13 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
         var audio = new SortedSet<string>(StringComparer.Ordinal);
         var text = new SortedSet<string>(StringComparer.Ordinal);
 
-        void AddLanguage(string code, StreamType type)
+        var regionalIdentifiers = StreamLanguageMapper.GetRegionalIdentifiers();
+        void AddLanguage(string code, string tag, StreamType type)
         {
-            if (code == "" || code == undetermined)
+            var identifier = regionalIdentifiers.Contains(tag, StringComparer.OrdinalIgnoreCase)
+                ? tag
+                : code == "" || code == undetermined ? tag : code;
+            if (identifier == "" || identifier == undetermined)
             {
                 if (type == StreamType.Lyrics)
                     text.Add(undetermined);
@@ -291,7 +295,7 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
             }
 
             var target = type == StreamType.Audio ? audio : text;
-            target.Add(StreamLanguageMapper.CanonicalizeIdentifier(code));
+            target.Add(StreamLanguageMapper.CanonicalizeIdentifier(identifier));
         }
 
         StreamLanguageOptions BuildLanguageOptions() =>
@@ -307,31 +311,25 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
                 .Select(stream => new
                 {
                     stream.StreamType,
-                    Code = stream.Language.LanguageCode == "" || stream.Language.LanguageCode == undetermined
-                        ? stream.Language.LanguageTag
-                        : stream.Language.LanguageCode,
+                    stream.Language.LanguageCode,
+                    stream.Language.LanguageTag,
                 })
                 .Distinct()
                 .ToListAsync(ct);
-
             foreach (var row in rows)
-                AddLanguage(row.Code, row.StreamType);
+                AddLanguage(row.LanguageCode, row.LanguageTag, row.StreamType);
 
             return BuildLanguageOptions();
         }
 
         // Probe the (LanguageId, StreamType, MediaDataId) index once per known language for both stream kinds.
         var matches = await _dbContext
-            .StreamLanguages.Select(language => new
-            {
-                language.Id,
-                Code = language.LanguageCode == "" || language.LanguageCode == undetermined
-                    ? language.LanguageTag
-                    : language.LanguageCode,
-            })
+            .StreamLanguages
             .Select(language => new
             {
-                language.Code,
+                language.Id,
+                language.LanguageCode,
+                language.LanguageTag,
                 HasAudio = streams.Any(stream =>
                     stream.LanguageId == language.Id && stream.StreamType == StreamType.Audio
                 ),
@@ -343,9 +341,9 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
         foreach (var row in matches)
         {
             if (row.HasAudio)
-                AddLanguage(row.Code, StreamType.Audio);
+                AddLanguage(row.LanguageCode, row.LanguageTag, StreamType.Audio);
             if (row.HasText)
-                AddLanguage(row.Code, textType);
+                AddLanguage(row.LanguageCode, row.LanguageTag, textType);
         }
 
         return BuildLanguageOptions();

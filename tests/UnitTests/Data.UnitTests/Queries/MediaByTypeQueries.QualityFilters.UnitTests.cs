@@ -6,6 +6,106 @@ namespace Reaparr.Data.UnitTests;
 public class GetMovieMediaByTypeCommandQualityFiltersUnitTests : BaseCommandUnitTest<GetMovieMediaByTypeCommand>
 {
     [Test]
+    public async Task ShouldMatchRegionalAudioAndSubtitleOnlyByRecognizedLanguageTag_WhenLanguageCodeIsPresent()
+    {
+        // Arrange
+        await SetupDatabase(70590, config =>
+        {
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 3;
+        });
+        var dbContext = IDbContext;
+        var movies = await dbContext.PlexMovieData.OrderBy(x => x.PlexMovieId).ToListAsync(CancellationToken);
+        movies.Count.ShouldBe(3);
+        var regionalLanguage = new StreamLanguage { LanguageCode = "por", LanguageTag = "pt-br" };
+        var baseLanguage = new StreamLanguage { LanguageCode = "por", LanguageTag = "pt" };
+        var tagOnlyLanguage = new StreamLanguage { LanguageCode = "", LanguageTag = "pt-br" };
+        var regionalSpanish = new StreamLanguage { LanguageCode = "spa", LanguageTag = "es-419" };
+        var baseSpanish = new StreamLanguage { LanguageCode = "spa", LanguageTag = "es" };
+        var tagOnlySpanish = new StreamLanguage { LanguageCode = "", LanguageTag = "es-419" };
+        dbContext.StreamLanguages.AddRange(regionalLanguage, baseLanguage, tagOnlyLanguage, regionalSpanish, baseSpanish, tagOnlySpanish);
+        await dbContext.SaveChangesAsync(CancellationToken);
+        dbContext.PlexMovieDataStreams.AddRange(
+            new PlexMovieDataStream
+            {
+                MediaDataId = movies[0].Id,
+                PlexApiStreamId = 1,
+                LanguageId = regionalLanguage.Id,
+                StreamType = StreamType.Audio,
+            },
+            new PlexMovieDataStream
+            {
+                MediaDataId = movies[0].Id,
+                PlexApiStreamId = 4,
+                LanguageId = regionalSpanish.Id,
+                StreamType = StreamType.Subtitle,
+            },
+            new PlexMovieDataStream
+            {
+                MediaDataId = movies[1].Id,
+                PlexApiStreamId = 2,
+                LanguageId = tagOnlyLanguage.Id,
+                StreamType = StreamType.Audio,
+            },
+            new PlexMovieDataStream
+            {
+                MediaDataId = movies[1].Id,
+                PlexApiStreamId = 5,
+                LanguageId = tagOnlySpanish.Id,
+                StreamType = StreamType.Subtitle,
+            },
+            new PlexMovieDataStream
+            {
+                MediaDataId = movies[2].Id,
+                PlexApiStreamId = 3,
+                LanguageId = baseLanguage.Id,
+                StreamType = StreamType.Audio,
+            },
+            new PlexMovieDataStream
+            {
+                MediaDataId = movies[2].Id,
+                PlexApiStreamId = 6,
+                LanguageId = baseSpanish.Id,
+                StreamType = StreamType.Subtitle,
+            }
+        );
+        await dbContext.SaveChangesAsync(CancellationToken);
+        var filter = new MediaQueryFilter
+        {
+            MediaType = PlexMediaType.Movie,
+            PlexLibraryId = movies[0].PlexLibraryId,
+            FilterOfflineMedia = false,
+            FilterOwnedMedia = false,
+            AudioLanguage = "pt-br",
+            SubtitleLanguage = "es-419",
+            Parameters = new FlexQueryParameters(),
+        };
+
+        // Act
+        var matchingMovies = await dbContext
+            .PlexMovies.WhereStreamLanguagesMatch(dbContext, filter)
+            .OrderBy(movie => movie.Id)
+            .Select(movie => movie.Id)
+            .ToListAsync(CancellationToken);
+        var baseLanguageMovies = await dbContext
+            .PlexMovies.WhereStreamLanguagesMatch(
+                dbContext,
+                filter with
+                {
+                    AudioLanguage = "por",
+                    SubtitleLanguage = null,
+                }
+            )
+            .OrderBy(movie => movie.Id)
+            .Select(movie => movie.Id)
+            .ToListAsync(CancellationToken);
+
+        // Assert
+        matchingMovies.ShouldBe([movies[0].PlexMovieId, movies[1].PlexMovieId]);
+        baseLanguageMovies.ShouldBe([movies[2].PlexMovieId]);
+    }
+
+    [Test]
     public async Task ShouldExcludeMoviesWithoutKnownSubtitles_WhenQueryingWithoutSnapshots()
     {
         // Arrange

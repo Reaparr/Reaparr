@@ -406,6 +406,66 @@ public class GetMusicArtistMediaByTypeCommandUnitTests : BaseCommandUnitTest<Get
     }
 
     [Test]
+    public async Task ShouldMatchRegionalAudioAndLyricsByRecognizedLanguageTag_WhenLanguageCodeIsPresent()
+    {
+        // Arrange
+        await SetupDatabase(73125, config =>
+        {
+            config.PlexMusicLibraryCount = 1;
+            config.MusicArtistCount = 1;
+            config.MusicAlbumCount = 1;
+            config.MusicTrackCount = 1;
+        });
+        var dbContext = IDbContext;
+        var artist = await dbContext.PlexMusicArtists.SingleAsync(CancellationToken);
+        var data = await dbContext.PlexMusicTrackData.SingleAsync(CancellationToken);
+        var brazilianPortuguese = new StreamLanguage { LanguageCode = "por", LanguageTag = "pt-br" };
+        var latinSpanish = new StreamLanguage { LanguageCode = "spa", LanguageTag = "es-419" };
+        dbContext.StreamLanguages.AddRange(brazilianPortuguese, latinSpanish);
+        await dbContext.SaveChangesAsync(CancellationToken);
+        dbContext.PlexMusicTrackDataStreams.AddRange(
+            new PlexMusicTrackDataStream
+            {
+                PlexApiStreamId = 1,
+                MediaDataId = data.Id,
+                StreamType = StreamType.Audio,
+                LanguageId = brazilianPortuguese.Id,
+            },
+            new PlexMusicTrackDataStream
+            {
+                PlexApiStreamId = 2,
+                MediaDataId = data.Id,
+                StreamType = StreamType.Lyrics,
+                LanguageId = latinSpanish.Id,
+            }
+        );
+        await dbContext.SaveChangesAsync(CancellationToken);
+        var command = new GetMusicArtistMediaByTypeCommand(
+            new MediaQueryFilter
+            {
+                MediaType = PlexMediaType.MusicArtist,
+                PlexLibraryId = artist.PlexLibraryId,
+                FilterOfflineMedia = false,
+                FilterOwnedMedia = false,
+                AudioLanguage = "pt-br",
+                LyricsLanguage = "es-419",
+                Parameters = new FlexQueryParameters { Page = 1, PageSize = 10 },
+            }
+        );
+
+        // Act
+        var result = await TestHandlerExecuteAsync<PagedMediaQueryResult>(command);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.Value.TotalCount.ShouldBe(1);
+        result.Value.Items.Select(x => x.Id).ShouldBe([artist.Id]);
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<ApplyComparisonStateCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Test]
     public async Task ShouldMatchAudioAndLyricsLanguagesOnTheSameTrackDataVersion()
     {
         // Arrange

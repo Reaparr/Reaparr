@@ -18,6 +18,7 @@ public static class StreamLanguageMapper
     private static readonly FrozenDictionary<string, Definition> _byIdentifier;
     private static readonly FrozenDictionary<string, Definition> _torznabAliases;
     private static readonly FrozenDictionary<string, string[]> _equivalentsByCanonical;
+    private static readonly string[] _regionalIdentifiers;
 
     static StreamLanguageMapper()
     {
@@ -81,6 +82,11 @@ public static class StreamLanguageMapper
         _byName = names.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
         _byIdentifier = identifiers.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
         _equivalentsByCanonical = equivalents.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+        _regionalIdentifiers = identifiers.Values
+            .Where(language => language.Tag.Contains('-'))
+            .Select(language => language.Tag)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
     }
 
     public static string ToCode(this StreamLanguageCode language) => _byLanguage[language].Code;
@@ -115,6 +121,8 @@ public static class StreamLanguageMapper
 
         return language?.TorznabName;
     }
+
+    public static IReadOnlyList<string> GetRegionalIdentifiers() => _regionalIdentifiers;
 
     public static string CanonicalizeIdentifier(string identifier)
     {
