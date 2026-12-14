@@ -164,6 +164,7 @@ public class LifecycleCommandOwnershipUnitTests : BaseUnitTest
         await SetupDatabase(71603, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
         var setupContext = IDbContext;
