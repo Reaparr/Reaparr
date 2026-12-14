@@ -307,6 +307,81 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldNotifyOnceForCommittedMusicReplacements_WhenLaterWorkFails(bool failPublication)
+    {
+        await SetupDatabase(88361, c =>
+        {
+            c.PlexMusicLibraryCount = 1;
+            c.MusicArtistCount = 1;
+            c.MusicAlbumCount = 1;
+            c.MusicTrackCount = 2;
+            c.MusicArtistDownloadTasksCount = 1;
+            c.MusicAlbumDownloadTasksCount = 1;
+            c.MusicTrackDownloadTasksCount = 2;
+            c.MusicTrackFileDownloadTasksCount = 1;
+        });
+        var db = IDbContext;
+        var album = await db.DownloadTaskMusicAlbums.SingleAsync(CancellationToken);
+        var keys = await db.GetDownloadableChildTaskKeys(album.ToKey(), CancellationToken);
+        keys.Count.ShouldBe(2);
+        var sources = await db.PlexMusicTrackData.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var files = await db.DownloadTaskMusicTrackFiles.AsTracking().ToDictionaryAsync(x => x.Id, CancellationToken);
+        for (var index = 0; index < keys.Count; index++)
+        {
+            var source = sources[index];
+            db.Entry(files[keys[index].Id]).CurrentValues.SetValues(new
+            {
+                source.PlexApiRatingKey,
+                source.AudioQuality,
+                PlexApiMediaId = -1,
+                PlexApiPartId = -1,
+                FileName = "old.flac",
+            });
+        }
+        await db.SaveChangesAsync(CancellationToken);
+        db.ClearChangeTracker();
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
+        var stopFailure = Result.Fail("Second stop failed");
+        foreach (var key in keys)
+            Mock.Mock<ICommandExecutor>()
+                .Setup(x => x.Send(It.Is<StopDownloadTaskCommand>(c => c.DownloadTaskGuid == key.Id), CancellationToken))
+                .ReturnsAsync(!failPublication && key == keys[1] ? stopFailure : Result.Ok())
+                .Verifiable(Times.Once());
+        var publicationFailure = new InvalidOperationException("Queue publication failed");
+        if (failPublication)
+            Mock.Mock<IEventPublisher>()
+                .Setup(x => x.PublishAsync(It.IsAny<CheckDownloadQueueEvent>(), CancellationToken))
+                .ThrowsAsync(publicationFailure)
+                .Verifiable(Times.Once());
+        Mock.Mock<INotificationHubService>()
+            .Setup(x => x.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        var command = new RestartDownloadTaskCommand(album.Id);
+        if (failPublication)
+        {
+            var thrown = await Should.ThrowAsync<InvalidOperationException>(() => TestHandlerExecuteAsync(command));
+            thrown.ShouldBeSameAs(publicationFailure);
+        }
+        else
+        {
+            var result = await TestHandlerExecuteAsync(command);
+            result.ShouldBeSameAs(stopFailure);
+            Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
+        }
+
+        var stored = await db.DownloadTaskMusicTrackFiles.ToDictionaryAsync(x => x.Id, CancellationToken);
+        stored[keys[0].Id].FileName.ShouldBe(sources[0].OriginalFilename.GetFileName());
+        stored[keys[1].Id].FileName.ShouldBe(failPublication ? sources[1].OriginalFilename.GetFileName() : "old.flac");
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<IEventPublisher>().Verify();
+        Mock.Mock<INotificationHubService>().Verify();
+    }
+
+    [Test]
     public async Task ShouldPreserveMusicProgressAndPropagateCancellation_WhenRestartStopIsCancelled()
     {
         // Arrange
