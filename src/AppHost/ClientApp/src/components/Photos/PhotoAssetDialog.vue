@@ -87,7 +87,6 @@
 							</span>
 						</QCarouselControl>
 						<Dock
-							v-if="activeAsset"
 							position="bottom"
 							:model="dockItems"
 							class="photo-asset-dialog__dock"
@@ -457,7 +456,7 @@ useEventListener(carouselSurface, 'lostpointercapture', endPointerDrag);
 useEventListener(window, 'keydown', onKeyDown, { capture: true });
 
 const activeSlide = computed(() => photoStore.slides.find((slide) => slide.index === photoStore.index) ?? null);
-const activeAsset = computed<PhotoAssetBrowseDTO | null>(() => photoStore.current ?? get(activeSlide)?.asset ?? null);
+const activeAsset = computed<PhotoAssetBrowseDTO | null>(() => get(activeSlide)?.asset ?? null);
 const detailsAsset = computed<PhotoAssetInspectionDTO | null>(() => photoStore.dialog.asset);
 const dockItems = computed<PhotoDockItem[]>(() => {
 	const asset = get(activeAsset);
@@ -484,14 +483,13 @@ const dockItems = computed<PhotoDockItem[]>(() => {
 			dataCy: 'photo-viewer-download',
 			action: downloadCurrentAsset,
 		});
+		items.push({
+			label: t('components.photo-browser.details'),
+			icon: 'mdi-information-outline',
+			dataCy: 'photo-viewer-details-action',
+			action: openDetails,
+		});
 	}
-
-	items.push({
-		label: t('components.photo-browser.details'),
-		icon: 'mdi-information-outline',
-		dataCy: 'photo-viewer-details-action',
-		action: openDetails,
-	});
 
 	return items;
 });
