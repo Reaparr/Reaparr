@@ -88,6 +88,7 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
                             AudioLanguages = [],
                             SubtitleLanguages = [],
                             LyricsLanguages = [],
+                            LanguageEquivalents = [],
                         }
                     ),
                     ct
@@ -136,6 +137,7 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
                         AudioLanguages = languages.AudioLanguages,
                         SubtitleLanguages = languages.SubtitleLanguages,
                         LyricsLanguages = languages.LyricsLanguages,
+                        LanguageEquivalents = GetLanguageEquivalents(languages),
                     }
                 ),
                 ct
@@ -186,6 +188,7 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
                         AudioLanguages = languages.AudioLanguages,
                         SubtitleLanguages = languages.SubtitleLanguages,
                         LyricsLanguages = languages.LyricsLanguages,
+                        LanguageEquivalents = GetLanguageEquivalents(languages),
                     }
                 ),
                 ct
@@ -217,6 +220,17 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
         List<string> SubtitleLanguages,
         List<string> LyricsLanguages
     );
+
+    private static Dictionary<string, List<string>> GetLanguageEquivalents(StreamLanguageOptions languages) =>
+        languages
+            .AudioLanguages.Concat(languages.SubtitleLanguages)
+            .Concat(languages.LyricsLanguages)
+            .Distinct(StringComparer.Ordinal)
+            .ToDictionary(
+                identifier => identifier,
+                identifier => StreamLanguageMapper.GetEquivalentIdentifiers(identifier).ToList(),
+                StringComparer.Ordinal
+            );
 
     private Task<StreamLanguageOptions> GetLanguagesForMediaType(
         PlexMediaType mediaType,
@@ -284,9 +298,10 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
         var regionalIdentifiers = StreamLanguageMapper.GetRegionalIdentifiers();
         void AddLanguage(string code, string tag, StreamType type)
         {
-            var identifier = regionalIdentifiers.Contains(tag, StringComparer.OrdinalIgnoreCase)
-                ? tag
-                : code == "" || code == undetermined ? tag : code;
+            var identifier =
+                regionalIdentifiers.Contains(tag, StringComparer.OrdinalIgnoreCase) ? tag
+                : code == "" || code == undetermined ? tag
+                : code;
             if (identifier == "" || identifier == undetermined)
             {
                 if (type == StreamType.Lyrics)
@@ -324,8 +339,7 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
 
         // Probe the (LanguageId, StreamType, MediaDataId) index once per known language for both stream kinds.
         var matches = await _dbContext
-            .StreamLanguages
-            .Select(language => new
+            .StreamLanguages.Select(language => new
             {
                 language.Id,
                 language.LanguageCode,

@@ -1638,6 +1638,7 @@ export interface PlexMediaFilterMetadataDTO {
   audioLanguages?: ListOfString;
   countries: ListOfInt32;
   genres: ListOfInt32;
+  languageEquivalents?: Record<string, ListOfString>;
   lyricsLanguages?: ListOfString;
   qualities: ListOfInt32;
   roles: ListOfInt32;

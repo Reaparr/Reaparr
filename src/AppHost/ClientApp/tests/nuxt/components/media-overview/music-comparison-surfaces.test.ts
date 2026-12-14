@@ -161,15 +161,16 @@ describe('Music comparison overview surfaces', () => {
 	});
 
 	test.each([
-		['nl', 'nld', true],
-		['dut', 'nld', true],
-		['nld', 'nld', true],
-		['nn', 'nno', true],
-		['pt-br', 'por', false],
-		['es-419', 'es-419', true],
-		['und', 'nld', false],
-		['bad_tag', 'nld', false],
-	] as const)('Should compare language aliases for %s and %s without rewriting the selection', async (selected, option, expectedSelected) => {
+		['nl', 'nld', ['nl', 'nld', 'dut'], true],
+		['dut', 'nld', ['nl', 'nld', 'dut'], true],
+		['nld', 'nld', ['nl', 'nld', 'dut'], true],
+		['nn', 'nno', ['nn', 'nno'], true],
+		['pt-br', 'por', ['por'], false],
+		['es-419', 'es-419', ['es-419'], true],
+		['und', 'nld', ['nl', 'nld', 'dut'], false],
+		['bad_tag', 'nld', ['nl', 'nld', 'dut'], false],
+		['cmn', 'zho', ['zho'], false],
+	] as const)('Should compare language aliases for %s and %s without rewriting the selection', async (selected, option, equivalenceGroup, expectedSelected) => {
 		// Arrange
 		const mediaOverviewStore = useMediaOverviewStore();
 		useSettingsStore().displaySettings.allOverviewViewMode = PlexMediaType.Movie;
@@ -177,6 +178,7 @@ describe('Music comparison overview surfaces', () => {
 		mediaOverviewStore.metadataList.supportedSorts = generateSupportedSorts(PlexMediaType.Movie);
 		mediaOverviewStore.availableAudioLanguages = [option];
 		mediaOverviewStore.availableSubtitleLanguages = [option];
+		mediaOverviewStore.languageEquivalents = { [option]: [...equivalenceGroup] };
 		mediaOverviewStore.metadata.audioLanguage = selected;
 		mediaOverviewStore.metadata.subtitleLanguage = selected;
 		const wrapper = await mountSuspended(MediaFilterMenu, {

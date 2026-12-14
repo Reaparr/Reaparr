@@ -71,6 +71,7 @@ interface IMediaOverviewStoreState {
 	availableAudioLanguages: string[];
 	availableSubtitleLanguages: string[];
 	availableLyricsLanguages: string[];
+	languageEquivalents: Record<string, string[]>;
 	// Meant to update to signify a reactive change in the mediaPages
 	mediaPagesVersion: number;
 	currentScrollIndex: number;
@@ -142,6 +143,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 		availableAudioLanguages: [],
 		availableSubtitleLanguages: [],
 		availableLyricsLanguages: [],
+		languageEquivalents: {},
 		mediaPagesVersion: 0,
 		currentScrollIndex: 0,
 		scrollCommand: new BehaviorSubject<{ index: number; highlight: boolean }>({ index: 0, highlight: false }),
@@ -228,6 +230,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			state.availableAudioLanguages = [];
 			state.availableSubtitleLanguages = [];
 			state.availableLyricsLanguages = [];
+			state.languageEquivalents = {};
 			state.mediaPagesVersion++;
 		},
 		refreshLoadedPages(): Observable<PlexMediaStatisticsDTO | null> {
@@ -350,6 +353,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 					state.availableAudioLanguages = result.value.audioLanguages ?? [];
 					state.availableSubtitleLanguages = result.value.subtitleLanguages ?? [];
 					state.availableLyricsLanguages = result.value.lyricsLanguages ?? [];
+					state.languageEquivalents = result.value.languageEquivalents ?? {};
 				}),
 				finalize(() => {
 					if (isMetadataGenerationActive(metadataGeneration) && requestId === filterMetadataRequestId) {
