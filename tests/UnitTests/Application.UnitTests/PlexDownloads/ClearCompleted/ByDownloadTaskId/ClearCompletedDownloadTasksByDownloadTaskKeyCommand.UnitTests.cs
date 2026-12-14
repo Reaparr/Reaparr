@@ -185,11 +185,12 @@ public class ClearCompletedDownloadTasksByDownloadTaskKeyCommandUnitTests
     }
 
     [Test]
-    public async Task ShouldDispatchDeleteCommand_WhenEpisodeFileKeyIsCompleted()
+    public async Task ShouldRemoveOnlyCompletedFile_WhenAncestorsAreStale()
     {
         // Arrange
         await SetupDatabase(55005, config =>
         {
+            config.IncludeMultiPartEpisodes = true;
             config.PlexServerCount = 1;
             config.PlexTvShowLibraryCount = 1;
             config.TvShowDownloadTasksCount = 1;
@@ -206,35 +207,34 @@ public class ClearCompletedDownloadTasksByDownloadTaskKeyCommandUnitTests
             .ToListAsync(CancellationToken);
 
         tvShowTasks.SetDownloadStatus(DownloadStatus.Completed);
+        var show = tvShowTasks.Single();
+        var episode = show.Children.Single().Children.Single();
+        var completed = episode.Children.First();
+        var pending = episode.Children.Last();
+        pending.DownloadStatus = DownloadStatus.Queued;
         await dbContext.SaveChangesAsync(CancellationToken);
-
-        var episodeFileKey = await dbContext
-            .DownloadTaskTvShowEpisodeFile.ProjectToKey()
-            .SingleAsync(CancellationToken);
-
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<DeleteDownloadTasksByKeyCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok())
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Setup(x => x.OnStatusChangedAsync(completed.ToKey(), DownloadStatus.Deleted, CancellationToken))
+            .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
 
         // Act
         var result = await Sut.ExecuteAsync(
-            new ClearCompletedDownloadTasksByDownloadTaskKeyCommand([episodeFileKey]),
+            new ClearCompletedDownloadTasksByDownloadTaskKeyCommand([show.ToKey(), episode.ToKey(), completed.ToKey()]),
             CancellationToken
         );
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        result.Value.ShouldBeGreaterThan(0);
-        Mock.Mock<ICommandExecutor>()
-            .Verify(
-                x =>
-                    x.Send(
-                        It.Is<DeleteDownloadTasksByKeyCommand>(cmd => cmd.Keys.Any(k => k.Id == episodeFileKey.Id)),
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.Once()
-            );
+        result.Errors.Count.ShouldBe(0);
+        result.Value.ShouldBe(1);
+        using var after = IDbContext;
+        var survivor = await after.DownloadTaskTvShow.IncludeAll().SingleAsync(CancellationToken);
+        survivor.Id.ShouldBe(show.Id);
+        var file = survivor.Children.Single().Children.Single().Children.Single();
+        (file.Id, file.ParentId, file.DownloadStatus).ShouldBe((pending.Id, episode.Id, DownloadStatus.Queued));
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
     }
 
     [Test]
@@ -252,7 +252,10 @@ public class ClearCompletedDownloadTasksByDownloadTaskKeyCommandUnitTests
 
         var dbContext = IDbContext;
         var movieTask = await dbContext.DownloadTaskMovie.AsTracking().SingleAsync(CancellationToken);
-        var tvShowTask = await dbContext.DownloadTaskTvShow.AsTracking().SingleAsync(CancellationToken);
+        var tvShowTask = await dbContext.DownloadTaskTvShow.AsTracking().IncludeAll().SingleAsync(CancellationToken);
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Setup(x => x.OnStatusChangedAsync(It.IsAny<DownloadTaskKey>(), DownloadStatus.Deleted, CancellationToken))
+            .Returns(Task.CompletedTask);
 
         movieTask.SetDownloadStatus(DownloadStatus.Completed);
         tvShowTask.SetDownloadStatus(DownloadStatus.Completed);
@@ -278,13 +281,13 @@ public class ClearCompletedDownloadTasksByDownloadTaskKeyCommandUnitTests
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Value.ShouldBe(2);
+        (await dbContext.DownloadTaskTvShow.AnyAsync(CancellationToken)).ShouldBeFalse();
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x =>
                     x.Send(
                         It.Is<DeleteDownloadTasksByKeyCommand>(cmd =>
-                            cmd.Keys.Count == taskKeys.Count
-                            && taskKeys.TrueForAll(k => cmd.Keys.Any(ck => Equals(ck, k)))
+                            cmd.Keys.SequenceEqual(new[] { movieTask.ToKey() })
                         ),
                         It.IsAny<CancellationToken>()
                     ),

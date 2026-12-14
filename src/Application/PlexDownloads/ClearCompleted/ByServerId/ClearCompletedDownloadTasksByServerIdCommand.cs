@@ -41,19 +41,41 @@ public class ClearCompletedDownloadTasksByServerIdCommandHandler
 
         totalRowsDeleted += await _dbContext
             .DownloadTaskTvShow.Where(x =>
-                x.DownloadStatus == DownloadStatus.Completed && x.PlexServerId == plexServerId
+                x.DownloadStatus == DownloadStatus.Completed
+                && x.PlexServerId == plexServerId
+                && !x.Children.Any(s =>
+                    s.PlexServerId != plexServerId
+                    || s.DownloadStatus != DownloadStatus.Completed
+                    || s.Children.Any(e =>
+                        e.PlexServerId != plexServerId
+                        || e.DownloadStatus != DownloadStatus.Completed
+                        || e.Children.Any(f =>
+                            f.PlexServerId != plexServerId || f.DownloadStatus != DownloadStatus.Completed
+                        )
+                    )
+                )
             )
             .ExecuteDeleteAsync(ct);
 
         totalRowsDeleted += await _dbContext
             .DownloadTaskTvShowSeason.Where(x =>
-                x.DownloadStatus == DownloadStatus.Completed && x.PlexServerId == plexServerId
+                x.DownloadStatus == DownloadStatus.Completed
+                && x.PlexServerId == plexServerId
+                && !x.Children.Any(e =>
+                    e.PlexServerId != plexServerId
+                    || e.DownloadStatus != DownloadStatus.Completed
+                    || e.Children.Any(f =>
+                        f.PlexServerId != plexServerId || f.DownloadStatus != DownloadStatus.Completed
+                    )
+                )
             )
             .ExecuteDeleteAsync(ct);
 
         totalRowsDeleted += await _dbContext
             .DownloadTaskTvShowEpisode.Where(x =>
-                x.DownloadStatus == DownloadStatus.Completed && x.PlexServerId == plexServerId
+                x.DownloadStatus == DownloadStatus.Completed
+                && x.PlexServerId == plexServerId
+                && !x.Children.Any(f => f.PlexServerId != plexServerId || f.DownloadStatus != DownloadStatus.Completed)
             )
             .ExecuteDeleteAsync(ct);
 

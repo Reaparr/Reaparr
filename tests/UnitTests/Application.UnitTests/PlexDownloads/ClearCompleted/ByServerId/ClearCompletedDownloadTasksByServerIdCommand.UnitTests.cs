@@ -4,6 +4,89 @@ public class ClearCompletedDownloadTasksByServerIdCommandUnitTests
     : BaseCommandUnitTest<ClearCompletedDownloadTasksByServerIdCommand>
 {
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldPreserveQueuedFilesAndLogs_WhenCompletedAncestorsAreStale(bool sameEpisode)
+    {
+        await SetupDatabase(88119, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexTvShowLibraryCount = 1;
+            config.TvShowDownloadTasksCount = 3;
+            config.TvShowSeasonDownloadTasksCount = 1;
+            config.TvShowEpisodeDownloadTasksCount = sameEpisode ? 1 : 2;
+            config.IncludeMultiPartEpisodes = sameEpisode;
+        });
+        using var db = IDbContext;
+        var roots = await db
+            .DownloadTaskTvShow.AsTracking()
+            .IncludeAll()
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        var mixed = roots[0];
+        var finished = roots[1];
+        var foreign = roots[2];
+        var libraries = await db
+            .PlexLibraries.Where(x => x.Type == PlexMediaType.TvShow)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        new[] { mixed, finished }.SetRelationshipIds(libraries[0].PlexServerId, libraries[0].Id);
+        new[] { foreign }.SetRelationshipIds(libraries[1].PlexServerId, libraries[1].Id);
+        roots.SetDownloadStatus(DownloadStatus.Completed);
+        var season = mixed.Children.Single();
+        var files = season.Children.SelectMany(x => x.Children).ToArray();
+        files.Length.ShouldBe(2);
+        var pending = files[1];
+        pending.DownloadStatus = DownloadStatus.Queued;
+        await db.SaveChangesAsync(CancellationToken);
+        await db.CreateDownloadClientLog(
+            pending.ToKey(),
+            NotificationLevel.Information,
+            DownloadStatus.Queued,
+            "Still queued"
+        );
+        var command = new ClearCompletedDownloadTasksByServerIdCommand(mixed.PlexServerId);
+
+        var result = await TestHandlerExecuteAsync<int>(command);
+        var repeat = await TestHandlerExecuteAsync<int>(command);
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.Value.ShouldBe(2);
+        repeat.IsSuccess.ShouldBeTrue();
+        repeat.Value.ShouldBe(0);
+        using var after = IDbContext;
+        (await after.DownloadTaskTvShow.Select(x => x.Id).ToListAsync(CancellationToken))
+            .Order()
+            .ShouldBe(new[] { mixed.Id, foreign.Id }.Order());
+        var retained = await after.DownloadTaskTvShowEpisodeFile.ToListAsync(CancellationToken);
+        retained
+            .Where(x => x.PlexServerId == foreign.PlexServerId)
+            .Select(x => x.Id)
+            .Order()
+            .ShouldBe(foreign.Children.Single().Children.SelectMany(x => x.Children).Select(x => x.Id).Order());
+        var queued = retained.Single(x => x.PlexServerId == mixed.PlexServerId);
+        (queued.Id, queued.ParentId, queued.DownloadStatus).ShouldBe(
+            (pending.Id, pending.ParentId, DownloadStatus.Queued)
+        );
+        var log = await after.DownloadTaskTvShowEpisodeFileLogs.SingleAsync(
+            x => x.Message == "Still queued",
+            CancellationToken
+        );
+        (
+            log.DownloadTaskFileId,
+            log.DownloadTaskTvShowEpisodeId,
+            log.DownloadTaskTvShowSeasonId,
+            log.DownloadTaskTvShowId
+        ).ShouldBe((pending.Id, pending.ParentId, season.Id, mixed.Id));
+        var snapshot = (await after.GetDownloadSnapshotByServerAsync(mixed.PlexServerId, CancellationToken)).Single();
+        snapshot.DownloadableTasksCount.ShouldBe(1);
+        var root = snapshot.Downloads.Single();
+        (root.Id, root.Status).ShouldBe((mixed.Id, DownloadStatus.Queued));
+        root.Children.Single().Children.Single().Children.Single().Id.ShouldBe(pending.Id);
+    }
+
+    [Test]
     public async Task ShouldClearOnlyCompletedPhotosOnRequestedServer_WhenClearingServer()
     {
         // Arrange
