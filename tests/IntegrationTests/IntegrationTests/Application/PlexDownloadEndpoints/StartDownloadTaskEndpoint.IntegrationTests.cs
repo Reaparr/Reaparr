@@ -11,6 +11,79 @@ namespace Reaparr.IntegrationTests;
 public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
 {
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldPersistRetryableStatus_WhenDirectUrlProbeTimesOut(bool fallback)
+    {
+        using var container = await CreateContainer(8935, config =>
+        {
+            config.DatabaseOptions = x =>
+            {
+                x.PlexAccountCount = 1;
+                x.PlexServerCount = 1;
+                x.PlexMovieLibraryCount = 1;
+                x.MovieCount = 1;
+                x.MovieDownloadTasksCount = 1;
+            };
+            config.OverrideServices = builder =>
+            {
+                var factory = new Mock<IHttpClientFactory>();
+                factory
+                    .Setup(x => x.CreateClient(It.IsAny<string>()))
+                    .Returns(() => new HttpClient(new TimeoutProbeHandler(fallback)));
+                builder.RegisterInstance(factory.Object).As<IHttpClientFactory>();
+            };
+        });
+        using var before = container.DbContext;
+        var file = await before.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        file.DownloadStatus.ShouldBe(DownloadStatus.Queued);
+        using var client = container.GetApiClient();
+        await client.SignIn();
+
+        var start = await client.PUTAsync<StartDownloadTaskEndpoint, StartDownloadTaskEndpointRequest, BaseResultDTO>(
+            new StartDownloadTaskEndpointRequest { DownloadTaskGuid = file.Id }
+        );
+
+        start.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        start.Result.IsSuccess.ShouldBeTrue();
+        start.Result.Errors.Count.ShouldBe(0);
+        await WaitForDownloadStatusAsync(container, file.ToKey(), DownloadStatus.ServerUnreachable, CancellationToken);
+        var scheduler = container.Resolve<IDownloadTaskScheduler>();
+        var key = file.ToKey();
+        await WaitForDatabaseConditionAsync(
+            async token => !await scheduler.IsDownloading(key, token),
+            CancellationToken
+        );
+        using var after = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+        var persisted = await after.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        (persisted.Id, persisted.DownloadStatus, persisted.DataReceived).ShouldBe(
+            (file.Id, DownloadStatus.ServerUnreachable, 0L)
+        );
+        var logs = await after
+            .DownloadTaskMovieFileLogs.Where(x => x.DownloadTaskFileId == file.Id)
+            .ToListAsync(CancellationToken);
+        logs.ShouldContain(x =>
+            x.Status == DownloadStatus.ServerUnreachable
+            && x.LogLevel == NotificationLevel.Error
+            && x.Message.Contains("Direct download URL probe timed out")
+        );
+        logs.ShouldNotContain(x => x.Status == DownloadStatus.Paused);
+    }
+
+    private sealed class TimeoutProbeHandler(bool fallback) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
+        {
+            if (fallback && !request.RequestUri!.Query.Contains("download=1", StringComparison.Ordinal))
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
+            return Task.FromException<HttpResponseMessage>(new TaskCanceledException("Request timed out"));
+        }
+    }
+
+    [Test]
     public async Task ShouldSetServerUnreachable_WhenDirectDownloadFailsMidDownload()
     {
         // Arrange

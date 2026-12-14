@@ -153,6 +153,18 @@ public class GetDirectDownloadUrlCommandHandler
             cancellationToken
         );
 
+        if (responseResult.IsCancelled)
+        {
+            if (cancellationToken.IsCancellationRequested || !responseResult.Has408RequestTimeout())
+                return responseResult.ToResult<ProbeResult>();
+
+            return Result.Fail<ProbeResult>(
+                new Error("Direct download URL probe timed out.")
+                    .WithMetadata(ResultExtensions.StatusCodeName, (int)HttpStatusCode.RequestTimeout)
+                    .CausedBy(responseResult.Errors)
+            );
+        }
+
         if (responseResult.IsFailed && responseResult.IsServerUnreachable())
             return Result.Fail<ProbeResult>(responseResult.Errors);
 

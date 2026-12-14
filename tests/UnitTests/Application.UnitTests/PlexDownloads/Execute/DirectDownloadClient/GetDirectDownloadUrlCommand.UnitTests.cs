@@ -430,6 +430,49 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
         result.Value.DownloadUrl.ShouldContain("download=1");
     }
 
+    [Test]
+    [Arguments(false, "transport")]
+    [Arguments(true, "transport")]
+    [Arguments(false, "http")]
+    [Arguments(true, "http")]
+    [Arguments(false, "cancel")]
+    [Arguments(true, "cancel")]
+    public async Task ShouldDistinguishCallerCancellationFromRetryableTimeout_WhenProbing(bool fallback, string outcome)
+    {
+        await SetupDatabase(90212, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+            config.MovieDownloadTasksCount = 1;
+        });
+        var file = await IDbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var handler = new ParallelProbeHandler();
+        using var client = new HttpClient(handler);
+        Mock.Mock<IHttpClientFactory>().Setup(x => x.CreateClient(It.IsAny<string>())).Returns(client);
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        if (fallback)
+            handler.DefaultProbeResult.SetResult(HttpStatusCode.Forbidden);
+        var execution = CreateSut()
+            .ExecuteAsync(new GetDirectDownloadUrlCommand(file.PlexServerId, file.FileLocationUrl), caller.Token);
+        await Task.WhenAll(handler.DefaultProbeStarted.Task, handler.FallbackProbeStarted.Task)
+            .WaitAsync(CancellationToken);
+        var selected = fallback ? handler.FallbackProbeResult : handler.DefaultProbeResult;
+        if (outcome == "cancel")
+            await caller.CancelAsync();
+        else if (outcome == "http")
+            selected.SetResult(HttpStatusCode.RequestTimeout);
+        else
+            selected.SetException(new TaskCanceledException("Request timed out"));
+
+        var result = await execution;
+
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBe(outcome == "cancel");
+        result.IsServerUnreachable().ShouldBe(outcome != "cancel");
+        result.ToResult().FindStatusCode().ShouldBe(outcome == "cancel" ? 0 : 408);
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
+    }
+
     private GetDirectDownloadUrlCommandHandler CreateSut() =>
         Mock.Create<GetDirectDownloadUrlCommandHandler>(new TypedParameter(typeof(IReaparrDbContext), IDbContext));
 
