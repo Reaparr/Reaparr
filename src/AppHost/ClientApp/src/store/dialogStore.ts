@@ -16,7 +16,6 @@ import type {
 } from '@dto';
 import { cloneDeep } from 'lodash-es';
 
-
 interface IDialogStoreState {
 	dialogUpdate: Subject<IDialogState>;
 }
