@@ -2,7 +2,8 @@ import Log from 'consola';
 import { defineStore, acceptHMRUpdate } from 'pinia';
 import { of, Subject, type Observable, type Subscription } from 'rxjs';
 import { debounceTime, switchMap, tap, map, catchError } from 'rxjs/operators';
-import { reactive, computed, toRefs } from 'vue';
+import { reactive, computed, ref, toRefs } from 'vue';
+import { get, set } from '@vueuse/core';
 import { JobTypes, PlexMediaType, type SettingsModelDTO, ViewMode } from '@dto';
 import { useBackgroundJobsStore } from '@store';
 import { StoreNames, type ISetupResult } from '@interfaces';
@@ -65,6 +66,7 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 		},
 	};
 	const state = reactive<SettingsModelDTO>(cloneDeep(defaultState));
+	const loaded = ref(false);
 	let settingsUpdated = new Subject<SettingsModelDTO>();
 	let settingsUpdatedSubscription: Subscription | null = null;
 	let unsubscribeStoreChanges: (() => void) | null = null;
@@ -74,6 +76,7 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 	// Actions
 	const actions = {
 		setup(): Observable<ISetupResult> {
+			set(loaded, false);
 			refreshSubscription?.unsubscribe();
 			refreshSubscription = useBackgroundJobsStore().getJobInvalidation(JobTypes.InspectPlexServerJob)
 				.pipe(switchMap(() => actions.refreshSettings())).subscribe();
@@ -93,16 +96,19 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 			);
 		},
 		refreshSettings(): Observable<SettingsModelDTO | null> {
-			return settingsApi.getUserSettingsEndpoint().pipe(switchMap((settingsResult) => of(settingsResult?.value ?? null)), tap((settings) => {
-				if (settings) {
+			return settingsApi.getUserSettingsEndpoint().pipe(
+				map((result) => result.isSuccess ? result.value ?? null : null),
+				tap((settings) => {
+					if (!settings) return;
 					applyingSnapshot = true;
 					try {
 						actions.setSettingsState(settings);
+						set(loaded, true);
 					} finally {
 						applyingSnapshot = false;
 					}
-				}
-			}));
+				}),
+			);
 		},
 		saveSettings: (): Observable<SettingsModelDTO | null> => settingsApi.updateUserSettingsEndpoint(state).pipe(switchMap((settingsResult) => of(settingsResult?.value ?? null)), tap((settings) => {
 			if (settings) {
@@ -185,6 +191,7 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 			}
 		},
 		$reset() {
+			set(loaded, false);
 			refreshSubscription?.unsubscribe();
 			tearDownAutoSave();
 			actions.setSettingsState(cloneDeep(defaultState));
@@ -224,6 +231,7 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 
 	// Getters
 	const getters = {
+		hasLoadedSettings: computed(() => get(loaded)),
 		confirmedDownloadSchedule: computed(() => state.downloadManagerSettings.downloadSchedule),
 		debugMode: computed(() => state.debugSettings.debugModeEnabled),
 		shouldMaskServerNames: computed(() => state.debugSettings.maskServerNames),

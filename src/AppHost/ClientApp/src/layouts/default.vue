@@ -52,8 +52,6 @@ import {
 	useAuthenticationStore,
 } from '@store';
 
-const pendingPageCallbacks = new Set<ReturnType<typeof setTimeout>>();
-
 const showNotificationsDrawerState = ref(false);
 const pageLoading = ref(true);
 const pageApiLoading = ref(true);
@@ -75,9 +73,14 @@ const isLoading = computed((): boolean => get(pageLoading) || get(pageApiLoading
 const isEmptyLayout = computed((): boolean => route.fullPath.includes('setup') || route.fullPath.includes('login'),
 );
 
-watch(() => authStore.isLoggedIn, (isLoggedIn) => {
-	if (!isLoggedIn) clearPendingPageCallbacks();
-}, { flush: 'sync' });
+watch(() => !get(isLoading) && authStore.isLoggedIn && settingsStore.hasLoadedSettings && !get(isEmptyLayout), (ready) => {
+	if (!ready) return;
+	if (settingsStore.generalSettings.firstTimeSetup) {
+		router.push('/setup').catch((error) => Log.error('Failed to navigate to setup', error));
+	} else if (!settingsStore.generalSettings.hasBeenInvitedToDiscord) {
+		dialogStore.openDialog(DialogType.DiscordServerInviteDialog);
+	}
+}, { flush: 'post' });
 watch(() => $q.screen.gt.sm, (isDesktop) => {
 	set(showNavigationDrawerState, isDesktop);
 	set(showNotificationsDrawerState, false);
@@ -89,7 +92,6 @@ watch(() => route.fullPath, () => {
 	}
 });
 
-onScopeDispose(clearPendingPageCallbacks);
 onScopeDispose(nuxtApp.hook('page:start', () => {
 	Log.debug('page:start');
 	set(pageLoading, true);
@@ -97,18 +99,6 @@ onScopeDispose(nuxtApp.hook('page:start', () => {
 onScopeDispose(nuxtApp.hook('page:finish', () => {
 	Log.debug('page:finish');
 	set(pageLoading, false);
-	if (authStore.isLoggedIn) {
-		const timer = setTimeout(() => {
-			pendingPageCallbacks.delete(timer);
-			if (!authStore.isLoggedIn) return;
-			if (settingsStore.generalSettings.firstTimeSetup && !route.fullPath.includes('setup')) {
-				router.push('/setup').catch((error) => Log.error('Failed to navigate to setup', error));
-			} else if (!settingsStore.generalSettings.hasBeenInvitedToDiscord && !route.fullPath.includes('setup')) {
-				dialogStore.openDialog(DialogType.DiscordServerInviteDialog);
-			}
-		}, 1000);
-		pendingPageCallbacks.add(timer);
-	}
 }));
 
 function toggleNavigationsDrawer() {
@@ -116,12 +106,6 @@ function toggleNavigationsDrawer() {
 }
 function toggleNotificationsDrawer() {
 	set(showNotificationsDrawerState, !get(showNotificationsDrawerState));
-}
-function clearPendingPageCallbacks(): void {
-	for (const timer of pendingPageCallbacks) {
-		clearTimeout(timer);
-	}
-	pendingPageCallbacks.clear();
 }
 
 onMounted(() => {
