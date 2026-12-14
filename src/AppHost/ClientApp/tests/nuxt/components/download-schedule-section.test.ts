@@ -28,11 +28,9 @@ describe('DownloadScheduleSection reset confirmation', () => {
 			days: { Monday: { '09:00': 5000, '10:00': null }, Sunday: { '23:30': 1000 } },
 		};
 		mock.onGet(SettingsPaths.getUserSettingsEndpoint()).reply(200, generateResultDTO(settings));
-		mock.onPut(SettingsPaths.updateUserSettingsEndpoint()).replyOnce((request) => [200, generateResultDTO(JSON.parse(request.data))]);
 		await subscribeSpyTo(store.setup()).onComplete();
-		// Drain initialization writes from the native store before exercising the component.
 		await vi.advanceTimersByTimeAsync(600);
-		mock.resetHistory();
+		expect(mock.history.put).toEqual([]);
 		vi.useRealTimers();
 		container = document.createElement('div');
 		document.body.append(container);
