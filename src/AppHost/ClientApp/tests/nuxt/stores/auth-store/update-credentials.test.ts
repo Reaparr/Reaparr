@@ -55,6 +55,7 @@ describe('AuthenticationStore.updateCredentials()', () => {
 		// Assert
 		expect(failedSave.getLastValue().isSuccess).toBe(false);
 		expect(failedSave.getLastValue().errors).toEqual(failure.errors);
+		expect(failedSave.getLastValue()).not.toHaveProperty('credentialsSaved');
 		expect(store.currentUsername).toBe(original.userName);
 		expect(store.currentPassword).toBe(original.password);
 		expect(store.username).toBe('Invalid Username');
@@ -86,6 +87,22 @@ describe('AuthenticationStore.updateCredentials()', () => {
 		expect(JSON.stringify(capture.mock.calls)).not.toContain(original.password);
 		expect(JSON.stringify(capture.mock.calls)).not.toContain(updated.password);
 		expect(JSON.stringify(capture.mock.calls)).not.toContain(updated.userName);
+	});
+
+	test('Should report saved credentials when refreshing after a successful PUT throws', async () => {
+		// Arrange
+		const store = useAuthenticationStore();
+		mock.onGet(AuthenticationPaths.getAppCredentials()).reply(500, null);
+		mock.onPut(AuthenticationPaths.updateCredentialsEndpoint()).reply(200, generateResultDTO(null));
+		await subscribeSpyTo(store.setup()).onComplete();
+		store.username = 'UpdatedUser22';
+
+		// Act
+		const result = subscribeSpyTo(store.updateCredentials());
+		await result.onComplete();
+
+		// Assert
+		expect(result.getLastValue()).toMatchObject({ isSuccess: false, credentialsSaved: true });
 	});
 
 	test('Should emit no edit intention or write when credentials are unchanged', async () => {
