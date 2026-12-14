@@ -321,7 +321,19 @@ const filterOptions = computed(() => {
 });
 
 function languageOptions(codes: string[], selected: string) {
-	return { items: mediaOverviewStore.getLanguageOptions(codes).map(({ code, label }) => ({ id: code, name: label })), selected };
+	const items = mediaOverviewStore.getLanguageOptions(codes).map(({ code, label }) => ({ id: code, name: label }));
+	if (!selected || codes.includes(selected)) return { items, selected };
+	const canonical = canonicalLanguageIdentifier(selected);
+	return { items, selected: codes.find((code) => canonicalLanguageIdentifier(code) === canonical) };
+}
+
+function canonicalLanguageIdentifier(identifier: string): string {
+	try {
+		return Intl.getCanonicalLocales(identifier)[0] ?? identifier;
+	} catch (error) {
+		if (error instanceof RangeError) return identifier;
+		throw error;
+	}
 }
 
 const matches = computed<IMediaFilterOption[]>(() => {
