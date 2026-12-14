@@ -114,6 +114,10 @@ public class CheckAllConnectionsStatusByPlexServerCommandUnitTests
                                 plexServerId: 1,
                                 plexServerConnectionId: req.PlexServerConnectionId
                             )
+                            .RuleFor(
+                                x => x.PlexServerConnection,
+                                _ => connections.Single(c => c.Id == req.PlexServerConnectionId)
+                            )
                             .Generate()
                     )
             )
@@ -228,6 +232,10 @@ public class CheckAllConnectionsStatusByPlexServerCommandUnitTests
                                 plexServerId: 1,
                                 plexServerConnectionId: req.PlexServerConnectionId
                             )
+                            .RuleFor(
+                                x => x.PlexServerConnection,
+                                _ => connections.Single(c => c.Id == req.PlexServerConnectionId)
+                            )
                             .Generate()
                     )
             )
@@ -292,6 +300,10 @@ public class CheckAllConnectionsStatusByPlexServerCommandUnitTests
                                 isSuccessful: false,
                                 plexServerId: 1,
                                 plexServerConnectionId: req.PlexServerConnectionId
+                            )
+                            .RuleFor(
+                                x => x.PlexServerConnection,
+                                _ => connections.Single(c => c.Id == req.PlexServerConnectionId)
                             )
                             .Generate()
                     )
@@ -373,6 +385,10 @@ public class CheckAllConnectionsStatusByPlexServerCommandUnitTests
                                 plexServerId: 1,
                                 plexServerConnectionId: req.PlexServerConnectionId
                             )
+                            .RuleFor(
+                                x => x.PlexServerConnection,
+                                _ => connections.Single(c => c.Id == req.PlexServerConnectionId)
+                            )
                             .Generate()
                     )
             )
@@ -443,7 +459,9 @@ public class CheckAllConnectionsStatusByPlexServerCommandUnitTests
                             .ToResult<PlexServerStatus>();
                     }
 
-                    return Result.Ok(FakeData.GetPlexServerStatus(new Seed(523190), true, 1, survivorId).Generate());
+                    var probe = FakeData.GetPlexServerStatus(new Seed(523190), true, 1, survivorId).Generate();
+                    probe.PlexServerConnection = connections[1];
+                    return Result.Ok(probe);
                 }
             )
             .Verifiable(Times.Exactly(2));
@@ -738,6 +756,63 @@ public class CheckAllConnectionsStatusByPlexServerCommandUnitTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldUseOnlyKnownReplacementHealth_WhenAllProbedAddressesChanged(bool checkedReplacement)
+    {
+        await SetupDatabase(523201, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexServerConnectionPerServerCount = 1;
+        });
+        var db = IDbContext;
+        var target = await db.PlexServerConnections.SingleAsync(CancellationToken);
+        var probe = FakeData.GetPlexServerStatus(new Seed(523201), true, target.PlexServerId, target.Id).Generate();
+        probe.PlexServerConnection = target;
+        var checkedAt = probe.LastChecked.AddMinutes(1);
+        Mock.SetupCommand(It.IsAny<CheckConnectionStatusByIdCommand>)
+            .Returns(async () =>
+            {
+                await db.PlexServerConnections.ExecuteUpdateAsync(
+                    x => x.SetProperty(y => y.Url, "https://changed.example.test"),
+                    CancellationToken
+                );
+                if (checkedReplacement)
+                    await db.PlexServerStatuses.ExecuteUpdateAsync(
+                        x => x.SetProperty(y => y.LastChecked, checkedAt).SetProperty(y => y.IsSuccessful, false),
+                        CancellationToken
+                    );
+                else
+                    await db.PlexServerStatuses.ExecuteDeleteAsync(CancellationToken);
+                return Result.Ok(probe);
+            });
+        Mock.Mock<INotificationHubService>()
+            .Setup(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()))
+            .Returns(Task.CompletedTask);
+
+        var result = await Sut.ExecuteAsync(
+            new CheckAllConnectionsStatusByPlexServerCommand(target.PlexServerId),
+            CancellationToken
+        );
+
+        if (checkedReplacement)
+        {
+            result.Errors.Single().ShouldBeOfType<PlexServerOfflineError>();
+            var current = result.ValueOrDefault.ShouldNotBeNull().Single();
+            (current.PlexServerConnectionId, current.IsSuccessful, current.LastChecked).ShouldBe(
+                (target.Id, false, checkedAt)
+            );
+        }
+        else
+        {
+            result.IsSuccess.ShouldBeTrue();
+            result.Value.ShouldBeEmpty();
+        }
+        (await db.IsServerOnline(target.PlexServerId)).ShouldBeFalse();
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldPublishRecoveryOnce_WhenAnotherBatchCommitsDuringProbe()
     {
         await SetupDatabase(523200, config =>
@@ -753,6 +828,7 @@ public class CheckAllConnectionsStatusByPlexServerCommandUnitTests
         );
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var status = FakeData.GetPlexServerStatus(new Seed(523200), true, target.PlexServerId, target.Id).Generate();
+        status.PlexServerConnection = target;
         var probe = new CheckConnectionStatusByIdCommand(target.Id);
         Mock.Mock<ICommandExecutor>()
             .SetupSequence(x => x.Send(probe, CancellationToken))
@@ -836,6 +912,7 @@ public class CheckAllConnectionsStatusByPlexServerCommandUnitTests
             IsSuccessful = false,
             StatusCode = 503,
             StatusMessage = "Older bulk result",
+            PlexServerConnection = target,
         };
         var executor = Mock.Mock<ICommandExecutor>();
         executor
@@ -911,6 +988,7 @@ public class CheckAllConnectionsStatusByPlexServerCommandUnitTests
                     IsSuccessful = false,
                     StatusCode = 503,
                     StatusMessage = "Other connection offline",
+                    PlexServerConnection = other,
                 }
             )
         );
