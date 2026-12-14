@@ -124,6 +124,35 @@ public class PlexMediaDataMapperStreamsUnitTests : BaseUnitTest
     }
 
     [Test]
+    [Arguments("French", "", "", "fra", "fr")]
+    [Arguments("French", "", "nl", "", "nl")]
+    [Arguments("", "", "", "", "")]
+    public void ShouldUseLyricsNameOnlyWhenIdentifiersAreMissing(
+        string name,
+        string code,
+        string tag,
+        string expectedCode,
+        string expectedTag
+    )
+    {
+        // Arrange
+        var part = CreatePart(
+            CreateStream(203, null, StreamType.Lyrics, null, "lrc") with
+            {
+                Language = name,
+                LanguageCode = code,
+                LanguageTag = tag,
+            }
+        );
+
+        // Act
+        var lyrics = part.ToPlexMusicTrackDataStreams().Single();
+
+        // Assert
+        (lyrics.Language.LanguageCode, lyrics.Language.LanguageTag).ShouldBe((expectedCode, expectedTag));
+    }
+
+    [Test]
     public void ShouldNormalizeFormatAndUseVerifiedCodecFallbacks_WhenMappingSidecarStreams()
     {
         // Arrange

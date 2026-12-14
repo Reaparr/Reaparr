@@ -42,6 +42,9 @@ public record GetAllMediaByTypeRequest
     [QueryParam, BindFrom("subtitleLanguage")]
     public string? SubtitleLanguage { get; init; }
 
+    [QueryParam, BindFrom("lyricsLanguage")]
+    public string? LyricsLanguage { get; init; }
+
     [QueryParam, BindFrom("comparisonState")]
     public PlexMediaComparisonState? ComparisonState { get; init; }
 
@@ -91,8 +94,25 @@ public class GetAllMediaByTypeRequestValidator : Validator<GetAllMediaByTypeRequ
         RuleFor(x => x.QualityId)
             .Null()
             .When(x => x.MediaType is PlexMediaType.PhotoAlbum or PlexMediaType.MusicArtist);
-        RuleFor(x => x.AudioLanguage).Must(IsSupportedStreamLanguage);
-        RuleFor(x => x.SubtitleLanguage).Must(IsSupportedStreamLanguage);
+        RuleFor(x => x.AudioLanguage)
+            .Must(
+                (request, language) =>
+                    IsSupportedStreamLanguage(language, request.MediaType != PlexMediaType.PhotoAlbum)
+            );
+        RuleFor(x => x.SubtitleLanguage)
+            .Must(
+                (request, language) =>
+                    IsSupportedStreamLanguage(
+                        language,
+                        request.MediaType is PlexMediaType.Movie or PlexMediaType.TvShow or PlexMediaType.OtherVideos
+                    )
+            );
+        RuleFor(x => x.LyricsLanguage)
+            .Must(
+                (request, language) =>
+                    language is null
+                    || (request.MediaType == PlexMediaType.MusicArtist && !string.IsNullOrWhiteSpace(language))
+            );
         RuleFor(x => x.ComparisonState).IsInEnum().When(x => x.ComparisonState.HasValue);
         RuleFor(x => x.ComparisonState).Null().When(x => !x.MediaType.SupportsComparison());
         RuleFor(x => x.ComparisonState)
@@ -111,10 +131,10 @@ public class GetAllMediaByTypeRequestValidator : Validator<GetAllMediaByTypeRequ
             .WithMessage("Sort fields must be supported media sort types.");
     }
 
-    private static bool IsSupportedStreamLanguage(GetAllMediaByTypeRequest request, string? language) =>
+    private static bool IsSupportedStreamLanguage(string? language, bool supported) =>
         language is null
         || (
-            request.MediaType is PlexMediaType.Movie or PlexMediaType.TvShow or PlexMediaType.OtherVideos
+            supported
             && !string.IsNullOrWhiteSpace(language)
             && !string.Equals(
                 language.Trim(),
@@ -166,6 +186,9 @@ public class GetAllMediaByTypeEndpoint : Endpoint<GetAllMediaByTypeRequest, Plex
                         : null,
                     SubtitleLanguage = req.SubtitleLanguage is not null
                         ? StreamLanguageMapper.CanonicalizeIdentifier(req.SubtitleLanguage)
+                        : null,
+                    LyricsLanguage = req.LyricsLanguage is not null
+                        ? StreamLanguageMapper.CanonicalizeIdentifier(req.LyricsLanguage)
                         : null,
                     StreamQuality =
                         req.QualityId is > 0 && (req.AudioLanguage != null || req.SubtitleLanguage != null)

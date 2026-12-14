@@ -64,7 +64,7 @@ public sealed class GetMusicArtistMediaByTypeCommandHandler
             options.Sort.Add(new SortNode { Field = SortType.Title.ToSortValue(), Descending = false });
 
         var sortType = options.Sort.Count == 0 ? SortType.Title : options.Sort[0].Field.ToSortType();
-        var artists = _dbContext.PlexMusicArtists.ApplyFilter(options);
+        var artists = _dbContext.PlexMusicArtists.WhereStreamLanguagesMatch(_dbContext, filter).ApplyFilter(options);
         var sortByComparison = options.Sort.Any(sort => sort.Field.ToSortType() == SortType.ComparisonState);
         if (sortByComparison || filter.ComparisonState.HasValue)
         {

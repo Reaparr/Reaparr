@@ -87,6 +87,7 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
                             Qualities = [],
                             AudioLanguages = [],
                             SubtitleLanguages = [],
+                            LyricsLanguages = [],
                         }
                     ),
                     ct
@@ -134,6 +135,7 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
                         Qualities = qualities,
                         AudioLanguages = languages.AudioLanguages,
                         SubtitleLanguages = languages.SubtitleLanguages,
+                        LyricsLanguages = languages.LyricsLanguages,
                     }
                 ),
                 ct
@@ -183,6 +185,7 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
                         Qualities = qualities,
                         AudioLanguages = languages.AudioLanguages,
                         SubtitleLanguages = languages.SubtitleLanguages,
+                        LyricsLanguages = languages.LyricsLanguages,
                     }
                 ),
                 ct
@@ -209,7 +212,11 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
                 .Distinct()
                 .ToListAsync(ct);
 
-    private sealed record StreamLanguageOptions(List<string> AudioLanguages, List<string> SubtitleLanguages);
+    private sealed record StreamLanguageOptions(
+        List<string> AudioLanguages,
+        List<string> SubtitleLanguages,
+        List<string> LyricsLanguages
+    );
 
     private Task<StreamLanguageOptions> GetLanguagesForMediaType(
         PlexMediaType mediaType,
@@ -218,13 +225,24 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
     )
     {
         if (libraryIds.Count == 0)
-            return Task.FromResult(new StreamLanguageOptions([], []));
+            return Task.FromResult(new StreamLanguageOptions([], [], []));
 
         var singleLibraryScope = libraryIds.Count == 1;
+        if (mediaType == PlexMediaType.MusicArtist)
+            return GetLanguagesForStreamsAsync(
+                _dbContext.PlexMusicTrackDataStreams.Where(x =>
+                    libraryIds.Contains(x.PlexMusicTrackMediaData!.PlexLibraryId)
+                ),
+                singleLibraryScope,
+                StreamType.Lyrics,
+                ct
+            );
+
         if (mediaType == PlexMediaType.Movie)
             return GetLanguagesForStreamsAsync(
                 _dbContext.PlexMovieDataStreams.Where(x => libraryIds.Contains(x.PlexMovieMediaData!.PlexLibraryId)),
                 singleLibraryScope,
+                StreamType.Subtitle,
                 ct
             );
 
@@ -234,6 +252,7 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
                     libraryIds.Contains(x.PlexTvShowEpisodeMediaData!.PlexLibraryId)
                 ),
                 singleLibraryScope,
+                StreamType.Subtitle,
                 ct
             );
 
@@ -243,28 +262,48 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
                     libraryIds.Contains(x.PlexOtherVideoMediaData!.PlexLibraryId)
                 ),
                 singleLibraryScope,
+                StreamType.Subtitle,
                 ct
             );
 
-        return Task.FromResult(new StreamLanguageOptions([], []));
+        return Task.FromResult(new StreamLanguageOptions([], [], []));
     }
 
     private async Task<StreamLanguageOptions> GetLanguagesForStreamsAsync<TStream>(
         IQueryable<TStream> streams,
         bool singleLibraryScope,
+        StreamType textType,
         CancellationToken ct
     )
         where TStream : BasePlexMediaDataStream
     {
         var undetermined = StreamLanguageCode.Undetermined.ToCode();
         var audio = new SortedSet<string>(StringComparer.Ordinal);
-        var subtitle = new SortedSet<string>(StringComparer.Ordinal);
+        var text = new SortedSet<string>(StringComparer.Ordinal);
+
+        void AddLanguage(string code, StreamType type)
+        {
+            if (code == "" || code == undetermined)
+            {
+                if (type == StreamType.Lyrics)
+                    text.Add(undetermined);
+                return;
+            }
+
+            var target = type == StreamType.Audio ? audio : text;
+            target.Add(StreamLanguageMapper.CanonicalizeIdentifier(code));
+        }
+
+        StreamLanguageOptions BuildLanguageOptions() =>
+            textType == StreamType.Lyrics
+                ? new StreamLanguageOptions(audio.ToList(), [], text.ToList())
+                : new StreamLanguageOptions(audio.ToList(), text.ToList(), []);
 
         if (singleLibraryScope)
         {
             // Scope from the single library's media data so absent global languages do not scan other libraries.
             var rows = await streams
-                .Where(stream => stream.StreamType == StreamType.Audio || stream.StreamType == StreamType.Subtitle)
+                .Where(stream => stream.StreamType == StreamType.Audio || stream.StreamType == textType)
                 .Select(stream => new
                 {
                     stream.StreamType,
@@ -272,20 +311,13 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
                         ? stream.Language.LanguageTag
                         : stream.Language.LanguageCode,
                 })
-                .Where(row => row.Code != "" && row.Code != undetermined)
                 .Distinct()
                 .ToListAsync(ct);
 
             foreach (var row in rows)
-            {
-                var canonical = StreamLanguageMapper.CanonicalizeIdentifier(row.Code);
-                if (row.StreamType == StreamType.Audio)
-                    audio.Add(canonical);
-                else
-                    subtitle.Add(canonical);
-            }
+                AddLanguage(row.Code, row.StreamType);
 
-            return new StreamLanguageOptions(audio.ToList(), subtitle.ToList());
+            return BuildLanguageOptions();
         }
 
         // Probe the (LanguageId, StreamType, MediaDataId) index once per known language for both stream kinds.
@@ -297,30 +329,26 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
                     ? language.LanguageTag
                     : language.LanguageCode,
             })
-            .Where(language => language.Code != "" && language.Code != undetermined)
             .Select(language => new
             {
                 language.Code,
                 HasAudio = streams.Any(stream =>
                     stream.LanguageId == language.Id && stream.StreamType == StreamType.Audio
                 ),
-                HasSubtitle = streams.Any(stream =>
-                    stream.LanguageId == language.Id && stream.StreamType == StreamType.Subtitle
-                ),
+                HasText = streams.Any(stream => stream.LanguageId == language.Id && stream.StreamType == textType),
             })
-            .Where(row => row.HasAudio || row.HasSubtitle)
+            .Where(row => row.HasAudio || row.HasText)
             .ToListAsync(ct);
 
         foreach (var row in matches)
         {
-            var canonical = StreamLanguageMapper.CanonicalizeIdentifier(row.Code);
             if (row.HasAudio)
-                audio.Add(canonical);
-            if (row.HasSubtitle)
-                subtitle.Add(canonical);
+                AddLanguage(row.Code, StreamType.Audio);
+            if (row.HasText)
+                AddLanguage(row.Code, textType);
         }
 
-        return new StreamLanguageOptions(audio.ToList(), subtitle.ToList());
+        return BuildLanguageOptions();
     }
 
     private async Task<List<int>> GetQualitiesForMediaType(

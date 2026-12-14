@@ -64,6 +64,86 @@ public class GetMediaOverviewMusicCommandUnitTests : BaseCommandUnitTest<GetMedi
         AssertFilteredArtistPage(result, filter, fixture, sort);
     }
 
+    [Test]
+    [Arguments(false, "und", "nl", "nld")]
+    [Arguments(true, "und", "nl", "nld")]
+    [Arguments(false, "", "", "und")]
+    [Arguments(true, "und", "und", "und")]
+    public async Task ShouldFilterArtistSnapshotsBeforePaging_WhenMatchingMusicStreams(
+        bool allLibraries,
+        string code,
+        string tag,
+        string lyricsLanguage
+    )
+    {
+        // Arrange
+        var fixture = await ArrangeFilteredArtistPageAsync();
+        var db = IDbContext;
+        var parts = await db
+            .PlexMusicTrackData.Where(x => x.PlexLibraryId == fixture.LibraryId)
+            .GroupBy(x => x.PlexTrack!.PlexAlbum!.PlexArtistId)
+            .OrderBy(group => group.Key)
+            .Select(group => group.Min(x => x.Id))
+            .ToListAsync(CancellationToken);
+        parts.Count.ShouldBe(4);
+        var english = new StreamLanguage { LanguageCode = "eng", LanguageTag = "en" };
+        var lyrics = new StreamLanguage { LanguageCode = code, LanguageTag = tag };
+        db.StreamLanguages.AddRange(english, lyrics);
+        await db.SaveChangesAsync(CancellationToken);
+        foreach (var partId in parts.Skip(1).Take(2))
+        {
+            db.PlexMusicTrackDataStreams.AddRange(
+                new PlexMusicTrackDataStream
+                {
+                    MediaDataId = partId,
+                    PlexApiStreamId = 1,
+                    StreamType = StreamType.Audio,
+                    LanguageId = english.Id,
+                },
+                new PlexMusicTrackDataStream
+                {
+                    MediaDataId = partId,
+                    PlexApiStreamId = 2,
+                    StreamType = StreamType.Lyrics,
+                    LanguageId = lyrics.Id,
+                }
+            );
+        }
+        await db.SaveChangesAsync(CancellationToken);
+        var filter = new MediaQueryFilter
+        {
+            MediaType = PlexMediaType.MusicArtist,
+            PlexLibraryId = allLibraries ? 0 : fixture.LibraryId,
+            FilterOfflineMedia = false,
+            FilterOwnedMedia = false,
+            AudioLanguage = "eng",
+            LyricsLanguage = lyricsLanguage,
+            Parameters = new FlexQueryParameters { Page = 2, PageSize = 1 },
+        };
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<ApplyComparisonStateCommand>(command =>
+                        command.Items.Count == 1 && command.Items[0].Id == fixture.SelectedArtist.Id
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync<PagedMediaQueryResult>(new GetMediaOverviewMusicCommand(filter));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.Count.ShouldBe(0);
+        result.Value.Items.Select(x => x.Id).ShouldBe([fixture.SelectedArtist.Id]);
+        (result.Value.TotalCount, result.Value.MediaCount, result.Value.MediaSize).ShouldBe((2, 2, 500L));
+        result.Value.NavigationIndexes.Select(x => (x.Label, x.Index)).ShouldBe([("B", 0), ("C", 1)]);
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
     private async Task<MusicOverviewFixture> ArrangeFilteredArtistPageAsync()
     {
         await SetupDatabase(84201, config =>

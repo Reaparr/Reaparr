@@ -266,6 +266,147 @@ public class GetMetadataFilterUnitTests
         var metadata = response.Value.ShouldNotBeNull();
         metadata.AudioLanguages.ShouldBeEmpty();
         metadata.SubtitleLanguages.ShouldBeEmpty();
+        metadata.LyricsLanguages.ShouldBeEmpty();
+    }
+
+    [Test]
+    public async Task ShouldReturnDistinctArtistAudioAndLyricsLanguagesInScope_WhenBrowsingMusicMetadata()
+    {
+        // Arrange
+        await SetupDatabase(8266, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexServerCount = 2;
+            config.PlexMusicLibraryCount = 1;
+            config.MusicArtistCount = 1;
+            config.MusicAlbumCount = 1;
+            config.MusicTrackCount = 1;
+        });
+        var dbContext = IDbContext;
+        var languages = new[]
+        {
+            new StreamLanguage { LanguageCode = "eng", LanguageTag = "en" },
+            new StreamLanguage { LanguageCode = "und", LanguageTag = "nl" },
+            new StreamLanguage { LanguageCode = "", LanguageTag = "fr" },
+            new StreamLanguage { LanguageCode = "", LanguageTag = "" },
+            new StreamLanguage { LanguageCode = "und", LanguageTag = "und" },
+            new StreamLanguage { LanguageCode = "deu", LanguageTag = "de" },
+        };
+        dbContext.StreamLanguages.AddRange(languages);
+        await dbContext.SaveChangesAsync(CancellationToken);
+        var mediaData = await dbContext.PlexMusicTrackData.OrderBy(x => x.PlexLibraryId).ToListAsync(CancellationToken);
+        mediaData.Count.ShouldBe(2);
+        dbContext.PlexMusicTrackDataStreams.AddRange(
+            new PlexMusicTrackDataStream
+            {
+                MediaDataId = mediaData[0].Id,
+                PlexApiStreamId = 1,
+                LanguageId = languages[0].Id,
+                StreamType = StreamType.Audio,
+            },
+            new PlexMusicTrackDataStream
+            {
+                MediaDataId = mediaData[0].Id,
+                PlexApiStreamId = 2,
+                LanguageId = languages[0].Id,
+                StreamType = StreamType.Audio,
+            },
+            new PlexMusicTrackDataStream
+            {
+                MediaDataId = mediaData[0].Id,
+                PlexApiStreamId = 3,
+                LanguageId = languages[1].Id,
+                StreamType = StreamType.Audio,
+            },
+            new PlexMusicTrackDataStream
+            {
+                MediaDataId = mediaData[0].Id,
+                PlexApiStreamId = 4,
+                LanguageId = languages[2].Id,
+                StreamType = StreamType.Lyrics,
+            },
+            new PlexMusicTrackDataStream
+            {
+                MediaDataId = mediaData[0].Id,
+                PlexApiStreamId = 5,
+                LanguageId = languages[3].Id,
+                StreamType = StreamType.Lyrics,
+            },
+            new PlexMusicTrackDataStream
+            {
+                MediaDataId = mediaData[0].Id,
+                PlexApiStreamId = 6,
+                LanguageId = languages[4].Id,
+                StreamType = StreamType.Lyrics,
+            },
+            new PlexMusicTrackDataStream
+            {
+                MediaDataId = mediaData[0].Id,
+                PlexApiStreamId = 7,
+                LanguageId = languages[2].Id,
+                StreamType = StreamType.Subtitle,
+            },
+            new PlexMusicTrackDataStream
+            {
+                MediaDataId = mediaData[1].Id,
+                PlexApiStreamId = 8,
+                LanguageId = languages[5].Id,
+                StreamType = StreamType.Audio,
+            },
+            new PlexMusicTrackDataStream
+            {
+                MediaDataId = mediaData[1].Id,
+                PlexApiStreamId = 9,
+                LanguageId = languages[5].Id,
+                StreamType = StreamType.Lyrics,
+            }
+        );
+        await dbContext.SaveChangesAsync(CancellationToken);
+
+        // Act
+        var directResult = await TestEndpointHandleAsync(
+            new GetMetadataFilterRequest
+            {
+                PlexLibraryId = mediaData[0].PlexLibraryId,
+                MediaType = PlexMediaType.MusicArtist,
+            }
+        );
+        var directResultAllScopes = await TestEndpointHandleAsync(
+            new GetMetadataFilterRequest
+            {
+                PlexLibraryId = mediaData[1].PlexLibraryId,
+                MediaType = PlexMediaType.MusicArtist,
+            }
+        );
+        var allResult = await TestEndpointHandleAsync(
+            new GetMetadataFilterRequest { MediaType = PlexMediaType.MusicArtist }
+        );
+
+        // Assert
+        directResult.IsValid.ShouldBeTrue();
+        directResult.StatusCode.ShouldBe(200);
+        var directResponse = directResult.Response.ShouldNotBeNull();
+        directResponse.IsSuccess.ShouldBeTrue();
+        directResponse.Errors.Count.ShouldBe(0);
+        var direct = directResponse.Value.ShouldNotBeNull();
+        direct.AudioLanguages.ShouldBe(["eng", "nld"]);
+        direct.SubtitleLanguages.ShouldBeEmpty();
+        direct.LyricsLanguages.ShouldBe(["fra", "und"]);
+        directResultAllScopes.IsValid.ShouldBeTrue();
+        directResultAllScopes.StatusCode.ShouldBe(200);
+        var directAllScopes = directResultAllScopes.Response.ShouldNotBeNull().Value.ShouldNotBeNull();
+        directAllScopes.AudioLanguages.ShouldBe(["deu"]);
+        directAllScopes.SubtitleLanguages.ShouldBeEmpty();
+        directAllScopes.LyricsLanguages.ShouldBe(["deu"]);
+        allResult.IsValid.ShouldBeTrue();
+        allResult.StatusCode.ShouldBe(200);
+        var allResponse = allResult.Response.ShouldNotBeNull();
+        allResponse.IsSuccess.ShouldBeTrue();
+        allResponse.Errors.Count.ShouldBe(0);
+        var all = allResponse.Value.ShouldNotBeNull();
+        all.AudioLanguages.ShouldBe(["deu", "eng", "nld"]);
+        all.SubtitleLanguages.ShouldBeEmpty();
+        all.LyricsLanguages.ShouldBe(["deu", "fra", "und"]);
     }
 
     private static async Task<int> GetMediaDataIdAsync(
