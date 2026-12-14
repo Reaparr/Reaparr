@@ -198,6 +198,7 @@ const props = defineProps<{
 
 const refreshSubmitting = ref(false);
 const refreshAttemptActive = ref(false);
+let pendingSettingsRefresh = false;
 
 const { t } = useI18n();
 const settingsStore = useSettingsStore();
@@ -260,6 +261,7 @@ watch(
 				&& currentKey !== previousKey;
 			if (get(refreshAttemptActive) || isCompletedReplacement) {
 				set(refreshAttemptActive, false);
+				pendingSettingsRefresh = false;
 				refreshCompletedLibrary();
 			}
 			return;
@@ -400,6 +402,12 @@ function refreshCompletedLibrary(): void {
 const canReadMedia = computed(() => mediaOverviewStore.libraryId === props.libraryId && !get(isLibraryInaccessible)
 	&& !get(isRefreshDisabled) && get(library)?.isEnabled !== false);
 
+watch(canReadMedia, (eligible) => {
+	if (!eligible || !pendingSettingsRefresh) return;
+	pendingSettingsRefresh = false;
+	useSubscription(mediaOverviewStore.refreshMediaDataWithMetadata().subscribe());
+});
+
 onMounted(() => {
 	resetProgress();
 	useSubscription(
@@ -410,7 +418,11 @@ onMounted(() => {
 	);
 	useSubscription(
 		settingsStore.getMediaQuerySettingsChanged().pipe(
-			filter(({ visibility }) => get(canReadMedia) && (visibility || mediaOverviewStore.allMediaMode)),
+			filter(({ visibility }) => {
+				if (mediaOverviewStore.libraryId !== props.libraryId || (!visibility && !mediaOverviewStore.allMediaMode)) return false;
+				pendingSettingsRefresh = !get(canReadMedia);
+				return !pendingSettingsRefresh;
+			}),
 			switchMap(({ mediaType }) => mediaType && mediaOverviewStore.allMediaMode
 				? mediaOverviewStore.initializeLibrary(0)
 				: mediaOverviewStore.refreshMediaDataWithMetadata()),
