@@ -383,12 +383,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         CancellationToken cancellationToken
     )
     {
-        var unauthorized = result
-            .Errors.OfType<ExceptionalError>()
-            .Select(error => error.Exception)
-            .OfType<HttpRequestException>()
-            .Any(exception => exception.StatusCode == HttpStatusCode.Unauthorized);
-        if (!unauthorized)
+        if (!HasUnauthorizedTransfer(result))
             return;
 
         var publishResult = await Result.Try(() =>
@@ -708,8 +703,16 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         return Result.Ok().WithSuccess(new VerifiedDownload(_filename, verifiedFileSize));
     }
 
+    private static bool HasUnauthorizedTransfer(Result result) =>
+        result.Errors.OfType<ExceptionalError>().Any(error =>
+            error.Exception is HttpRequestException { StatusCode: HttpStatusCode.Unauthorized });
+
+    internal static bool HasAuthenticationFailure(Result result) =>
+        result.Has401UnauthorizedError() || HasUnauthorizedTransfer(result);
+
     private static Domain.DownloadStatus GetFailureStatus(Result result) =>
-        result.Has404NotFoundError() ? Domain.DownloadStatus.SourceUnavailable
+        result.HasPlex401UnauthorizedError() || HasAuthenticationFailure(result) ? Domain.DownloadStatus.AuthError
+        : result.Has404NotFoundError() ? Domain.DownloadStatus.SourceUnavailable
         : result.IsServerUnreachable() ? Domain.DownloadStatus.ServerUnreachable
         : result.HasStorageError() ? Domain.DownloadStatus.StorageError
         : Domain.DownloadStatus.Error;
