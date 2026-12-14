@@ -61,7 +61,7 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         );
         await db.SaveChangesAsync(CancellationToken);
         var sink = new DeliveryLogSink();
-        await using var logger = new LoggerConfiguration().WriteTo.Sink(sink).CreateLogger();
+        await using var logger = new LoggerConfiguration().MinimumLevel.Verbose().WriteTo.Sink(sink).CreateLogger();
         var factory = new Mock<IHttpClientFactory>();
         factory
             .Setup(x => x.CreateClient(HttpClientModule.NotificationClientName))
@@ -72,7 +72,7 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
                             transportFailure
                                 ? Task.FromException<HttpResponseMessage>(new HttpRequestException("private-exception"))
                                 : Task.FromResult(
-                                    new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                                    new HttpResponseMessage(HttpStatusCode.FailedDependency)
                                     {
                                         Content = new StringContent("private-response"),
                                     }
@@ -93,12 +93,13 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         dispatcher.TrackInstanceReady().ShouldBeTrue();
         var entry = await sink.Delivery.Task.WaitAsync(TimeSpan.FromSeconds(25), CancellationToken);
 
+        entry.Level.ShouldBe(Serilog.Events.LogEventLevel.Verbose);
         entry.Exception.ShouldBeNull();
         entry.Properties["DestinationId"].ShouldBe(new Serilog.Events.ScalarValue(id));
         entry.Properties["EventType"].ShouldBe(new Serilog.Events.ScalarValue(NotificationEvent.InstanceReady));
         entry
             .Properties[transportFailure ? "ErrorType" : "StatusCode"]
-            .ShouldBe(new Serilog.Events.ScalarValue(transportFailure ? nameof(HttpRequestException) : 503));
+            .ShouldBe(new Serilog.Events.ScalarValue(transportFailure ? nameof(HttpRequestException) : 424));
         entry.RenderMessage().ShouldNotContain("private-");
     }
 
@@ -354,7 +355,7 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         }
 
         dispatcher.TrackReaparrUpdateAvailable(update);
-        await ExpectUpdate(receiver, deadline.Token, "/first", "2.0.0"); // first attempt returns 503
+        await ExpectUpdate(receiver, deadline.Token, "/first", "2.0.0");
         dispatcher.TrackReaparrUpdateAvailable(update);
         await ExpectUpdate(receiver, deadline.Token, "/first", "2.0.0");
         var second = Destination("second");

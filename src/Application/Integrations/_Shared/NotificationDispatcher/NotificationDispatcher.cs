@@ -346,7 +346,7 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
                     );
                     if (!response.IsSuccessStatusCode)
                         _log.Here()
-                            .Warning(
+                            .Verbose(
                                 "Notification {EventType} delivery to {DestinationId} returned HTTP {StatusCode}",
                                 work.EventType,
                                 id,
@@ -362,7 +362,7 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
                 catch (Exception exception)
                 {
                     _log.Here()
-                        .Warning(
+                        .Verbose(
                             "Notification {EventType} delivery to {DestinationId} failed: {ErrorType}",
                             work.EventType,
                             id,
