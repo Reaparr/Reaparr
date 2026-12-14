@@ -696,6 +696,7 @@
         "media-filter-menu": {
             "all": "Wszystko",
             "no-languages": "Nie znaleziono pasujących języków.",
+            "undetermined": "Nieokreślony",
             "no-options": "Nie znaleziono pasujących opcji.",
             "load-error": "Nie udało się wczytać opcji filtra.",
             "retry": "Spróbuj ponownie",
@@ -708,7 +709,8 @@
                 "quality": "Jakość",
                 "comparison-state": "Porównanie mediów",
                 "audio-language": "Język audio",
-                "subtitle-language": "Język napisów"
+                "subtitle-language": "Język napisów",
+                "lyrics-language": "Język tekstu utworu"
             }
         },
         "alert-display-debug": {

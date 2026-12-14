@@ -8,4 +8,5 @@ export interface IMetaDataMediaFilter {
 	comparisonState: PlexMediaComparisonState | null;
 	audioLanguage: string;
 	subtitleLanguage: string;
+	lyricsLanguage: string;
 }

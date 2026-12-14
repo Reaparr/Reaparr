@@ -73,7 +73,7 @@ function setupMusic(owned = false) {
 		cy.intercept('GET', PlexLibraryPaths.getAllPlexLibrariesEndpoint(), { statusCode: 200, body: generateResultDTO(plexLibraries), ...headers });
 		cy.intercept('GET', PlexLibraryPaths.getPlexLibraryByIdEndpoint(library.id), { statusCode: 200, body: generateResultDTO(library), ...headers });
 		cy.intercept('GET', PlexLibraryPaths.getLibraryMediaMetadata(library.id, { excludeRoles: true, mediaType: library.type }), { statusCode: 200, body: generateResultDTO({ countries: [], countryCount: 0, genres: [], genreCount: 0, roles: [], roleCount: 0, qualities: [], qualityCount: 0, mediaCount: 1, supportedSorts: generateSupportedSorts(library.type) }), ...headers });
-		cy.intercept('GET', PlexLibraryPaths.getMetadataFilter(library.id, { excludeRoles: true, mediaType: library.type }), { statusCode: 200, body: generateResultDTO({ countries: [], genres: [], roles: [], qualities: [], audioLanguages: [], subtitleLanguages: [] }), ...headers });
+		cy.intercept('GET', PlexLibraryPaths.getMetadataFilter(library.id, { excludeRoles: true, mediaType: library.type }), { statusCode: 200, body: generateResultDTO({ countries: [], genres: [], roles: [], qualities: [], audioLanguages: ['eng'], subtitleLanguages: [], lyricsLanguages: ['nld', 'und'] }), ...headers });
 		cy.intercept('GET', '**/api/FolderPath', { statusCode: 200, body: generateResultDTO([
 			{ id: 81, displayName: 'Music default', directory: '/owned/music/default', mediaType: PlexMediaType.MusicArtist, folderType: FolderType.MusicFolder, isDefault: true, isValid: true },
 		]), ...headers });
@@ -142,6 +142,41 @@ function assertMissingPreview(libraryId: number, serverId: number, ids: number[]
 }
 
 describe('Actual Music comparison frontend integration', () => {
+	it('combines audio and lyrics language filters and clears them', () => {
+		setupMusic().then(({ library }) => {
+			cy.visit(route(`/music/${library.id}`));
+			cy.getPageData();
+			cy.wait('@musicBrowse');
+			visibleCy('media-overview-filter-btn').click();
+			cy.getCy('media-filter-menu-category-subtitleLanguage').should('not.exist');
+			visibleCy('media-filter-menu-category-audioLanguage').click();
+			visibleCy('media-filter-language-audioLanguage-eng').click();
+			cy.wait('@musicBrowse').its('request.query.audioLanguage').should('eq', 'eng');
+			cy.get('.media-filter-menu-list').should('not.exist');
+			visibleCy('media-overview-filter-btn').click();
+			visibleCy('media-filter-menu-category-lyricsLanguage').click();
+			visibleCy('media-filter-language-lyricsLanguage-nld').click();
+			cy.wait('@musicBrowse').its('request.query').should('include', {
+				audioLanguage: 'eng', lyricsLanguage: 'nld',
+			}).and('not.have.property', 'subtitleLanguage');
+			cy.location('search').should('include', 'lyricsLanguage=nld').and('include', 'audioLanguage=eng');
+			cy.get('.media-filter-menu-list').should('not.exist');
+			visibleCy('media-filter-chip-lyricsLanguage').should('contain.text', 'Dutch');
+			visibleCy('media-overview-filter-btn').click();
+			visibleCy('media-filter-menu-category-lyricsLanguage').click();
+			visibleCy('media-filter-language-lyricsLanguage-und').should('contain.text', 'Undetermined').click();
+			cy.wait('@musicBrowse').its('request.query').should('include', { audioLanguage: 'eng', lyricsLanguage: 'und' });
+			cy.location('search').should('include', 'lyricsLanguage=und');
+			cy.get('.media-filter-menu-list').should('not.exist');
+			visibleCy('media-filter-chip-lyricsLanguage').should('contain.text', 'Undetermined');
+			visibleCy('media-overview-filter-btn').click();
+			visibleCy('media-filter-menu-all').click();
+			cy.wait('@musicBrowse').its('request.query').should((query) => {
+				expect(query).not.to.have.property('audioLanguage');
+				expect(query).not.to.have.property('lyricsLanguage');
+			});
+		});
+	});
 	it('offers only applicable remote Music filters and downloads missing leaves from a partial album', () => {
 		cy.viewport(1280, 800);
 		setupMusic().then((state) => {

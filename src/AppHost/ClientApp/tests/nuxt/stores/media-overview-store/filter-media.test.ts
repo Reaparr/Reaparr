@@ -26,6 +26,7 @@ describe('MediaOverviewStore - Filter / Search', () => {
 		setActivePinia(createPinia());
 		set(useRouteQuery<string>('audioLanguage', ''), undefined);
 		set(useRouteQuery<string>('subtitleLanguage', ''), undefined);
+		set(useRouteQuery<string>('lyricsLanguage', ''), undefined);
 	});
 
 	function mockEmptyMetadataAndMedia() {
@@ -182,7 +183,34 @@ describe('MediaOverviewStore - Filter / Search', () => {
 		expect(reopened.metadata.subtitleLanguage).toBe('');
 	});
 
-	test('Should clear language filters when switching to an unsupported all-media type', async () => {
+	test.each(['jpn', 'und'])('Should restore and request music audio with lyrics language %s', async (lyricsLanguage) => {
+		// Arrange
+		useSettingsStore().displaySettings.allOverviewViewMode = PlexMediaType.MusicArtist;
+		const audioLanguageQuery = useRouteQuery<string>('audioLanguage', '');
+		const lyricsLanguageQuery = useRouteQuery<string>('lyricsLanguage', '');
+		set(audioLanguageQuery, 'eng');
+		set(lyricsLanguageQuery, lyricsLanguage);
+		mockEmptyMetadataAndMedia();
+		const store = useMediaOverviewStore();
+
+		// Act
+		store.applyRouteQueryState();
+		await subscribeSpyTo(store.refreshMediaData()).onComplete();
+
+		// Assert
+		expect(store.metadata.audioLanguage).toBe('eng');
+		expect(store.metadata.lyricsLanguage).toBe(lyricsLanguage);
+		expect(store.getFilterChips.map(({ key }) => key)).toContain('audioLanguage');
+		expect(store.getFilterChips.map(({ key }) => key)).toContain('lyricsLanguage');
+		expect(store.getFilterChips.map(({ key }) => key)).not.toContain('subtitleLanguage');
+		expect(mock.history.get.filter((request) => request.url === '/api/PlexMedia').at(-1)?.params).toMatchObject({
+			audioLanguage: 'eng',
+			lyricsLanguage,
+			subtitleLanguage: undefined,
+		});
+	});
+
+	test('Should retain audio but clear subtitles when switching to music', async () => {
 		// Arrange
 		const settings = useSettingsStore();
 		settings.displaySettings.allOverviewViewMode = PlexMediaType.Movie;
@@ -196,7 +224,7 @@ describe('MediaOverviewStore - Filter / Search', () => {
 		await subscribeSpyTo(store.initializeLibrary(0)).onComplete();
 
 		// Assert
-		expect(store.metadata.audioLanguage).toBe('');
+		expect(store.metadata.audioLanguage).toBe('eng');
 		expect(store.metadata.subtitleLanguage).toBe('');
 	});
 
@@ -225,12 +253,12 @@ describe('MediaOverviewStore - Filter / Search', () => {
 			subtitleLanguage: undefined,
 		});
 
-		// Act: setting 'und' on video or any language on music must not send language params
+		// Act: neither undetermined languages nor photo filters belong in the request.
 		await subscribeSpyTo(store.setAudioLanguageFilter('und')).onComplete();
 		expect(store.metadata.audioLanguage).toBe('');
 		expect(mock.history.get.filter((request) => request.url === '/api/PlexMedia').at(-1)?.params.audioLanguage).toBeUndefined();
 
-		settings.displaySettings.allOverviewViewMode = PlexMediaType.MusicArtist;
+		settings.displaySettings.allOverviewViewMode = PlexMediaType.PhotoAlbum;
 		await subscribeSpyTo(store.setAudioLanguageFilter('eng')).onComplete();
 		await subscribeSpyTo(store.setSubtitleLanguageFilter('nld')).onComplete();
 

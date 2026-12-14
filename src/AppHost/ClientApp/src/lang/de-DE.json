@@ -696,6 +696,7 @@
         "media-filter-menu": {
             "all": "Alle",
             "no-languages": "Keine passenden Sprachen gefunden.",
+            "undetermined": "Unbestimmt",
             "no-options": "Keine passenden Optionen gefunden.",
             "load-error": "Filteroptionen konnten nicht geladen werden.",
             "retry": "Erneut versuchen",
@@ -708,7 +709,8 @@
                 "quality": "Qualität",
                 "comparison-state": "Medienvergleich",
                 "audio-language": "Audiosprache",
-                "subtitle-language": "Untertitelsprache"
+                "subtitle-language": "Untertitelsprache",
+                "lyrics-language": "Liedtextsprache"
             }
         },
         "alert-display-debug": {

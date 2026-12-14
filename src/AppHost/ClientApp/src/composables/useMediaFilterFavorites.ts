@@ -15,7 +15,7 @@ export function useMediaFilterFavorites(category: MaybeRefOrGetter<MediaMetaData
 
 	const prefix = computed(() => {
 		const active = toValue(category);
-		return active === MediaMetaDataTypes.AudioLanguage || active === MediaMetaDataTypes.SubtitleLanguage
+		return [MediaMetaDataTypes.AudioLanguage, MediaMetaDataTypes.SubtitleLanguage, MediaMetaDataTypes.LyricsLanguage].includes(active)
 			? 'language:'
 			: `${active}:name:`;
 	});

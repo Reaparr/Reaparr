@@ -697,6 +697,7 @@
         "media-filter-menu": {
             "all": "Tous",
             "no-languages": "Aucune langue correspondante.",
+            "undetermined": "Indéterminée",
             "no-options": "Aucune option correspondante.",
             "load-error": "Impossible de charger les options du filtre.",
             "retry": "Réessayer",
@@ -709,7 +710,8 @@
                 "quality": "Qualité",
                 "comparison-state": "Comparaison des médias",
                 "audio-language": "Langue audio",
-                "subtitle-language": "Langue des sous-titres"
+                "subtitle-language": "Langue des sous-titres",
+                "lyrics-language": "Langue des paroles"
             }
         },
         "alert-display-debug": {

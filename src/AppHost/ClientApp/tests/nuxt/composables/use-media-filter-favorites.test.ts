@@ -47,6 +47,8 @@ describe('useMediaFilterFavorites()', () => {
 		// Assert
 		expect(isFavorite(languages[1]!)).toBe(true);
 		expect(pinFavorites(languages).map((option) => option.id)).toEqual(['nld', 'eng']);
+		set(category, MediaMetaDataTypes.LyricsLanguage);
+		expect(isFavorite(languages[1]!)).toBe(true);
 
 		// Act
 		set(category, MediaMetaDataTypes.Genres);
