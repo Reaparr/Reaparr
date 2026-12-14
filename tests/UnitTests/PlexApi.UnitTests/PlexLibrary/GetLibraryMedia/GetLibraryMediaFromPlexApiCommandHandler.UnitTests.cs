@@ -1,5 +1,6 @@
 using Reaparr.Application.Contracts;
 using Reaparr.PlexApi.Contracts;
+using Serilog.Sinks.TestCorrelator;
 
 namespace Reaparr.PlexApi.UnitTests;
 
@@ -64,9 +65,10 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseCommandUnit
     {
         // Arrange
         var library = CreateLibrary(PlexMediaType.Movie);
+        using var capture = TestCorrelator.CreateContext();
         var error = new Error("Section request failed");
         Mock.SetupCommand(() => It.Is<GetLibrarySectionsCommand>(x => x.PlexServerId == library.PlexServerId))
-            .ReturnsAsync(Result.Fail<List<PlexLibrary>>(error))
+            .ReturnsAsync(Result.Fail<List<PlexLibrary>>(error).LogError())
             .Verifiable(Times.Once());
         Mock.Mock<ILibrarySyncProgressStore>()
             .Setup(x => x.StartAsync(library.Id, library.Type))
@@ -88,6 +90,10 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseCommandUnit
         // Assert
         result.IsFailed.ShouldBeTrue();
         result.Errors.ShouldBe([error]);
+        TestCorrelator
+            .GetLogEventsFromContextId(capture.Id)
+            .Where(entry => entry.RenderMessage().Contains(error.Message))
+            .ShouldHaveSingleItem();
         Mock.Mock<ILibrarySyncProgressStore>().Verify();
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<ICommandExecutor>()

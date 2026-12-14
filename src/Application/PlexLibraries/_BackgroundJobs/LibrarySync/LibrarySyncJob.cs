@@ -65,6 +65,7 @@ public class LibrarySyncJob : IJob
             );
 
         var shouldDispatch = true;
+        var refreshReturned = false;
         var isServerOffline = false;
         LibrarySyncJobQueue? queueItem = null;
 
@@ -129,12 +130,12 @@ public class LibrarySyncJob : IJob
                 }
 
                 await _notifications.TrackLibrarySyncStartedAsync(_libraryId);
-                return (
-                    await _commandExecutor.Send(
-                        new RefreshLibraryMediaCommand(_libraryId, queueItem!.ForceMediaRefresh),
-                        cancellationToken
-                    )
-                ).ToResult();
+                var refresh = await _commandExecutor.Send(
+                    new RefreshLibraryMediaCommand(_libraryId, queueItem!.ForceMediaRefresh),
+                    cancellationToken
+                );
+                refreshReturned = true;
+                return refresh.ToResult();
             },
             exception =>
                 exception is OperationCanceledException && !cancellationToken.IsCancellationRequested
@@ -147,23 +148,23 @@ public class LibrarySyncJob : IJob
         LibrarySyncJobStatus status;
         if (result.IsCancelledOrFailed)
         {
+            // The refresh pipeline logs returned errors at their source. Only exceptions caught here are new.
+            if (!refreshReturned)
+                result.LogIfFailed();
             if (result.IsCancelled)
             {
-                result.LogIfFailed();
                 status = LibrarySyncJobStatus.Cancelled;
                 context.SetResult(JobStatus.Cancelled, result);
                 _telemetry.CaptureErrors(result, TelemetryActivity.LibrarySync);
             }
             else if (result.Has504GatewayTimeoutError())
             {
-                result.LogWarning();
                 isServerOffline = true;
                 status = LibrarySyncJobStatus.Queued;
                 context.SetResult(JobStatus.Completed, result);
             }
             else
             {
-                result.LogIfFailed();
                 status = LibrarySyncJobStatus.Failed;
                 context.SetResult(JobStatus.Failed, result);
                 _telemetry.CaptureErrors(result, TelemetryActivity.LibrarySync);

@@ -35,7 +35,7 @@ public class GetLibrarySectionsCommandHandler : ICommandHandler<GetLibrarySectio
         var connection = plexServerConnectionResult.Value;
         var plexServer = connection.PlexServer;
         if (plexServer is null)
-            return ResultExtensions.EntityNotFound(nameof(PlexServer), plexServerId);
+            return ResultExtensions.EntityNotFound(nameof(PlexServer), plexServerId).LogIfFailed();
 
         using var client = _plexApiClientFactory.CreateClient(
             tokenResult.Value.AuthToken,
@@ -94,9 +94,11 @@ public class GetLibrarySectionsCommandHandler : ICommandHandler<GetLibrarySectio
                         out var pathError
                     )
                 )
-                    return Result.Fail<List<PlexLibrary>>(
-                        $"Plex photo library '{library.Key}' returned an invalid source root: {pathError}"
-                    );
+                    return Result
+                        .Fail<List<PlexLibrary>>(
+                            $"Plex photo library '{library.Key}' returned an invalid source root: {pathError}"
+                        )
+                        .LogIfFailed();
 
                 var identity = location.Id is > 0
                     ? $"id:{location.Id.Value.ToString(CultureInfo.InvariantCulture)}"
@@ -105,9 +107,11 @@ public class GetLibrarySectionsCommandHandler : ICommandHandler<GetLibrarySectio
                 if (rootsByIdentity.TryGetValue(identity, out var existing))
                 {
                     if (!string.Equals(existing.SourceRootPath, canonicalPath, StringComparison.Ordinal))
-                        return Result.Fail<List<PlexLibrary>>(
-                            $"Plex photo library '{library.Key}' returned conflicting source roots for '{identity}'"
-                        );
+                        return Result
+                            .Fail<List<PlexLibrary>>(
+                                $"Plex photo library '{library.Key}' returned conflicting source roots for '{identity}'"
+                            )
+                            .LogIfFailed();
                     continue;
                 }
 
