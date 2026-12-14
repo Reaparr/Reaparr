@@ -37,6 +37,38 @@ describe('SettingsStore autosave regressions', () => {
 		expect(mock.history.put).toHaveLength(0);
 	});
 
+	test.each([false, true])('uses the newer settings read without replaying older remote changes (newer first: %s)', async (newerFirst) => {
+		const store = useSettingsStore();
+		const initial = generateSettingsModel({ config: initialConfig });
+		const path = SettingsPaths.getUserSettingsEndpoint();
+		mock.onGet(path).replyOnce(200, generateResultDTO(initial));
+		await subscribeSpyTo(store.setup()).onComplete();
+		const older = Promise.withResolvers<[number, unknown]>();
+		const newer = Promise.withResolvers<[number, unknown]>();
+		mock.onGet(path).replyOnce(() => older.promise).onGet(path).replyOnce(() => newer.promise);
+		const changes = subscribeSpyTo(store.getMediaQuerySettingsChanged());
+		const first = subscribeSpyTo(store.refreshSettings());
+		const second = subscribeSpyTo(store.refreshSettings());
+		const oldSettings = generateSettingsModel({ config: initialConfig });
+		oldSettings.generalSettings.hideMediaFromOwnedServers = true;
+		if (newerFirst) {
+			newer.resolve([200, generateResultDTO(initial)]);
+			await second.onComplete();
+		}
+		older.resolve([200, generateResultDTO(oldSettings)]);
+		await first.onComplete();
+		if (!newerFirst) {
+			expect(store.generalSettings.hideMediaFromOwnedServers).toBe(true);
+			newer.resolve([200, generateResultDTO(initial)]);
+			await second.onComplete();
+		}
+		await vi.advanceTimersByTimeAsync(600);
+		expect(store.generalSettings.hideMediaFromOwnedServers).toBe(false);
+		expect(changes.getValues()).toHaveLength(newerFirst ? 0 : 2);
+		expect(mock.history.put).toHaveLength(0);
+		changes.unsubscribe();
+	});
+
 	test.each([0, 600])('preserves local edits when a reconnect snapshot arrives after %i ms', async (delay) => {
 		const store = useSettingsStore();
 		const settings = generateSettingsModel({ config: initialConfig });

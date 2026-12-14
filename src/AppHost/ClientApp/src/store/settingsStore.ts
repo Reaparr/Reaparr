@@ -1,7 +1,7 @@
 import Log from 'consola';
 import { defineStore, acceptHMRUpdate } from 'pinia';
-import { of, Subject, type Observable, type Subscription } from 'rxjs';
-import { debounceTime, switchMap, tap, map, catchError } from 'rxjs/operators';
+import { defer, of, Subject, type Observable, type Subscription } from 'rxjs';
+import { debounceTime, finalize, switchMap, tap, map, catchError } from 'rxjs/operators';
 import { reactive, computed, ref, toRefs } from 'vue';
 import { get, set } from '@vueuse/core';
 import { JobTypes, PlexMediaType, type SettingsModelDTO, ViewMode } from '@dto';
@@ -73,6 +73,10 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 	let refreshSubscription: Subscription | undefined;
 	let applyingSnapshot = false;
 	let confirmedSettings: SettingsModelDTO | undefined;
+	let refreshId = 0;
+	let appliedRefreshId = 0;
+	type SavedChanges = { before: SettingsModelDTO; saved: SettingsModelDTO };
+	const pendingRefreshes = new Set<SavedChanges[]>();
 	const mediaQuerySettingsChanged = new Subject<{ visibility: boolean; mediaType: boolean }>();
 
 	// Actions
@@ -94,35 +98,20 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 			);
 		},
 		refreshSettings(): Observable<SettingsModelDTO | null> {
-			const beforeRefresh = confirmedSettings;
-			return settingsApi.getUserSettingsEndpoint().pipe(
-				map((result) => result.isSuccess ? result.value ?? null : null),
-				tap((settings) => {
-					if (!settings) return;
-					const previous = confirmedSettings;
-					// A save can finish while the older GET is still in flight.
-					if (beforeRefresh && previous && beforeRefresh !== previous) {
-						confirmedSettings = cloneDeep(settings);
-						preserveChanges(confirmedSettings, beforeRefresh, previous);
-					} else {
-						confirmedSettings = settings;
-					}
-					const merged = cloneDeep(confirmedSettings);
-					if (previous) preserveChanges(merged, previous, state);
-					const visibility = state.generalSettings.hideMediaFromOwnedServers !== merged.generalSettings.hideMediaFromOwnedServers
-						|| state.generalSettings.hideMediaFromOfflineServers !== merged.generalSettings.hideMediaFromOfflineServers;
-					const mediaType = state.displaySettings.allOverviewViewMode !== merged.displaySettings.allOverviewViewMode;
-					applyingSnapshot = true;
-					try {
-						actions.setSettingsState(merged);
-						set(loaded, true);
-					} finally {
-						applyingSnapshot = false;
-					}
-					initializeAutoSave();
-					if (previous && (visibility || mediaType)) mediaQuerySettingsChanged.next({ visibility, mediaType });
-				}),
-			);
+			return defer(() => {
+				const id = ++refreshId;
+				const saves: SavedChanges[] = [];
+				pendingRefreshes.add(saves);
+				return settingsApi.getUserSettingsEndpoint().pipe(
+					map((result) => result.isSuccess ? result.value ?? null : null),
+					tap((settings) => {
+						if (!settings || id <= appliedRefreshId) return;
+						appliedRefreshId = id;
+						applySnapshot(settings, saves);
+					}),
+					finalize(() => pendingRefreshes.delete(saves)),
+				);
+			});
 		},
 		saveSettings: (): Observable<SettingsModelDTO | null> => settingsApi.updateUserSettingsEndpoint(state).pipe(switchMap((settingsResult) => of(settingsResult?.value ?? null)), tap((settings) => {
 			if (settings) {
@@ -209,10 +198,32 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 			refreshSubscription?.unsubscribe();
 			tearDownAutoSave();
 			confirmedSettings = undefined;
+			appliedRefreshId = refreshId;
+			pendingRefreshes.clear();
 			actions.setSettingsState(cloneDeep(defaultState));
 			initializeAutoSave();
 		},
 	};
+
+	function applySnapshot(settings: SettingsModelDTO, saves: SavedChanges[]) {
+		const previous = confirmedSettings;
+		confirmedSettings = saves.length ? cloneDeep(settings) : settings;
+		for (const { before, saved } of saves) preserveChanges(confirmedSettings, before, saved);
+		const merged = cloneDeep(confirmedSettings);
+		if (previous) preserveChanges(merged, previous, state);
+		const visibility = state.generalSettings.hideMediaFromOwnedServers !== merged.generalSettings.hideMediaFromOwnedServers
+			|| state.generalSettings.hideMediaFromOfflineServers !== merged.generalSettings.hideMediaFromOfflineServers;
+		const mediaType = state.displaySettings.allOverviewViewMode !== merged.displaySettings.allOverviewViewMode;
+		applyingSnapshot = true;
+		try {
+			actions.setSettingsState(merged);
+			set(loaded, true);
+		} finally {
+			applyingSnapshot = false;
+		}
+		initializeAutoSave();
+		if (previous && (visibility || mediaType)) mediaQuerySettingsChanged.next({ visibility, mediaType });
+	}
 
 	function preserveChanges(target: SettingsModelDTO, previous: SettingsModelDTO, current: SettingsModelDTO) {
 		function mergeFields<T extends object>(incoming: T, before: T, after: T) {
@@ -247,6 +258,9 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 				return settingsApi.updateUserSettingsEndpoint(submitted).pipe(
 					tap((result) => {
 						if (!result.isSuccess) return;
+						if (beforeSave) {
+							for (const saves of pendingRefreshes) saves.push({ before: beforeSave, saved: submitted });
+						}
 						if (beforeSave && confirmedSettings && beforeSave !== confirmedSettings) {
 							const merged = cloneDeep(confirmedSettings);
 							preserveChanges(merged, beforeSave, submitted);
