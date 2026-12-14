@@ -26,26 +26,58 @@ public static class MediaNavigationIndexBuilder
         return result;
     }
 
-    public static async Task<List<MediaNavigationIndexDTO>> BuildAsync(
-        IAsyncEnumerable<MediaNavigationIndexRow> rows,
+    /// <summary>
+    /// Collects one page of media IDs and builds navigation indexes and totals for the full filtered result in one pass.
+    /// </summary>
+    /// <param name="rows">All matching rows, already filtered and sorted in display order, before pagination.</param>
+    /// <param name="sortType">The sort field used to derive navigation labels, not to reorder the rows.</param>
+    /// <param name="filter">Specifies the one-based page number and page size for the returned IDs.</param>
+    /// <param name="cancellationToken">Cancels enumeration of the query.</param>
+    /// <returns>
+    /// <c>Ids</c> contains only the requested page. <c>NavigationIndexes</c> records the first zero-based
+    /// position of each label across all rows. <c>Count</c>, <c>MediaSize</c>, <c>Seasons</c> and <c>Episodes</c>
+    /// are the row count, combined media size, season count and episode count across all pages.
+    /// </returns>
+    /// <remarks>
+    /// Enumeration continues after the page is full so later rows still contribute navigation labels and totals.
+    /// </remarks>
+    public static async Task<(
+        List<int> Ids,
+        List<MediaNavigationIndexDTO> NavigationIndexes,
+        int Count,
+        long MediaSize,
+        int Seasons,
+        int Episodes
+    )> BuildPageAsync(
+        IQueryable<MediaNavigationIndexRow> rows,
         SortType sortType,
+        MediaQueryFilter filter,
         CancellationToken cancellationToken
     )
     {
-        var result = new List<MediaNavigationIndexDTO>();
+        var ids = new List<int>(filter.PageSize);
+        var offset = (filter.Page - 1) * filter.PageSize;
+        var indexes = new List<MediaNavigationIndexDTO>();
         var seenLabels = new HashSet<string>(StringComparer.Ordinal);
-
-        var index = 0;
-        await foreach (var row in rows.WithCancellation(cancellationToken))
+        var count = 0;
+        var mediaSize = 0L;
+        var seasons = 0;
+        var episodes = 0;
+        await foreach (var row in rows.AsAsyncEnumerable().WithCancellation(cancellationToken))
         {
+            if (count >= offset && ids.Count < filter.PageSize)
+                ids.Add(row.MediaId);
             var label = GetLabel(row, sortType);
             if (seenLabels.Add(label))
-                result.Add(new MediaNavigationIndexDTO { Label = label, Index = index });
+                indexes.Add(new MediaNavigationIndexDTO { Label = label, Index = count });
 
-            index++;
+            count++;
+            mediaSize += row.MediaSize;
+            seasons += row.SeasonCount;
+            episodes += row.EpisodeCount;
         }
 
-        return result;
+        return (ids, indexes, count, mediaSize, seasons, episodes);
     }
 
     public static Task<List<MediaNavigationIndexDTO>> BuildAsync(

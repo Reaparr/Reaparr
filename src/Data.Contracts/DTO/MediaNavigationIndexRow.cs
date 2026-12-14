@@ -10,4 +10,7 @@ public sealed record MediaNavigationIndexRow
     public required DateTime? UpdatedAt { get; init; }
     public required long MediaSize { get; init; }
     public int SortRank { get; init; }
+    public int MediaId { get; init; }
+    public int SeasonCount { get; init; }
+    public int EpisodeCount { get; init; }
 }

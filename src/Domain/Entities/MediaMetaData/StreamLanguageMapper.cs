@@ -1,117 +1,89 @@
 using System.Collections.Frozen;
+using System.Reflection;
 
 namespace Reaparr.Domain;
 
 public static class StreamLanguageMapper
 {
-    public sealed record Definition(string Name, string Code, string Tag);
+    public sealed record Definition(StreamLanguageCode Language, string Code, string Tag)
+    {
+        public string Name => Language.ToString();
+        internal string? TorznabName { get; init; }
+        internal FrozenDictionary<string, string>? RegionalNames { get; init; }
+    }
+
+    private static readonly FrozenDictionary<StreamLanguageCode, Definition> _byLanguage;
 
     private static readonly FrozenDictionary<string, Definition> _byName;
     private static readonly FrozenDictionary<string, Definition> _byIdentifier;
+    private static readonly FrozenDictionary<string, Definition> _torznabAliases;
     private static readonly FrozenDictionary<string, string[]> _equivalentsByCanonical;
 
     static StreamLanguageMapper()
     {
+        var languages = new Dictionary<StreamLanguageCode, Definition>();
         var names = new Dictionary<string, Definition>(StringComparer.OrdinalIgnoreCase);
         var identifiers = new Dictionary<string, Definition>(StringComparer.OrdinalIgnoreCase);
+        var torznabAliases = new Dictionary<string, Definition>(StringComparer.Ordinal);
         var equivalents = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
 
-        void Add(string name, string code, string tag, string? alternateCode = null, string? alternateName = null)
+        foreach (var field in typeof(StreamLanguageCode).GetFields(BindingFlags.Public | BindingFlags.Static))
         {
-            var language = new Definition(name, code, tag);
-            names.Add(name, language);
-            if (alternateName is not null)
-                names.Add(alternateName, language);
+            var identity = (StreamLanguageCode)field.GetValue(null)!;
+            var iso = field.GetCustomAttribute<Iso639Attribute>()
+                ?? throw new InvalidOperationException($"Missing ISO 639 metadata for {field.Name}.");
+            var regions = field.GetCustomAttributes<StreamLanguageRegionAttribute>();
+            Dictionary<string, string>? regionalNames = null;
+            foreach (var region in regions)
+            {
+                // Additional countries share a Torznab label, not a media filter identifier.
+                regionalNames ??= new Dictionary<string, string>(StringComparer.Ordinal);
+                regionalNames.Add(region.Tag[(region.Tag.IndexOf('-') + 1)..], region.TorznabName);
+                foreach (var country in region.AdditionalRegions)
+                    regionalNames.Add(country, region.TorznabName);
 
-            // Regional names share a code with the base language, but have their own tag.
-            if (!tag.Contains('-') && code != tag)
-                identifiers.Add(code, language);
-            identifiers.Add(tag, language);
-            if (alternateCode is not null)
-                identifiers.Add(alternateCode, language);
+                var variant = new Definition(identity, iso.Code, region.Tag) { TorznabName = region.TorznabName };
+                names.Add(region.TorznabName, variant);
+                names.Add(region.AlternateName, variant);
+                identifiers.Add(region.Tag, variant);
+                equivalents.Add(region.Tag, [region.Tag]);
+            }
 
-            var canonical = GetCanonicalIdentifier(language);
-            equivalents[canonical] = tag.Contains('-')
-                ? [tag]
-                : new[] { code, tag, alternateCode }
-                    .OfType<string>()
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .ToArray();
+            var language = new Definition(identity, iso.Code, iso.Tag)
+            {
+                TorznabName = iso.ExcludeFromTorznab ? null : iso.TorznabName ?? field.Name,
+                RegionalNames = regionalNames?.ToFrozenDictionary(StringComparer.Ordinal),
+            };
+            foreach (var aliasName in iso.TorznabAliases)
+                torznabAliases.Add(aliasName, language);
+            languages.Add(identity, language);
+            names.Add(field.Name, language);
+            foreach (var name in iso.Aliases)
+                names.Add(name, language);
+            identifiers.Add(iso.Code, language);
+            if (iso.Tag != iso.Code)
+                identifiers.Add(iso.Tag, language);
+            if (iso.BibliographicCode is { } alias)
+                identifiers.Add(alias, language);
+
+            equivalents.Add(
+                iso.Code,
+                iso.BibliographicCode is { } alternate ? [iso.Code, iso.Tag, alternate]
+                    : iso.Tag != iso.Code ? [iso.Code, iso.Tag]
+                    : [iso.Code]
+            );
         }
 
-        Add("Afrikaans", "afr", "af");
-        Add("Albanian", "sqi", "sq", "alb");
-        Add("Arabic", "ara", "ar");
-        Add("Azerbaijani", "aze", "az");
-        Add("Bengali", "ben", "bn");
-        Add("Bosnian", "bos", "bs");
-        Add("Bulgarian", "bul", "bg");
-        Add("Cantonese", "yue", "yue");
-        Add("Catalan", "cat", "ca");
-        Add("Chinese", "zho", "zh", "chi");
-        Add("Croatian", "hrv", "hr");
-        Add("Czech", "ces", "cs", "cze");
-        Add("Danish", "dan", "da", alternateName: "Dansk");
-        Add("Dutch", "nld", "nl", "dut");
-        Add("English", "eng", "en");
-        Add("Estonian", "est", "et");
-        Add("Filipino", "fil", "fil");
-        Add("Finnish", "fin", "fi");
-        Add("French", "fra", "fr", "fre");
-        Add("Georgian", "kat", "ka", "geo");
-        Add("German", "deu", "de", "ger");
-        Add("Greek", "ell", "el", "gre");
-        Add("Gujarati", "guj", "gu");
-        Add("Hebrew", "heb", "he");
-        Add("Hindi", "hin", "hi");
-        Add("Hungarian", "hun", "hu");
-        Add("Icelandic", "isl", "is", "ice");
-        Add("Indonesian", "ind", "id");
-        Add("Irish", "gle", "ga");
-        Add("Italian", "ita", "it");
-        Add("Japanese", "jpn", "ja");
-        Add("Kannada", "kan", "kn");
-        Add("Korean", "kor", "ko");
-        Add("Latvian", "lav", "lv");
-        Add("Lithuanian", "lit", "lt");
-        Add("Macedonian", "mkd", "mk", "mac");
-        Add("Malay", "msa", "ms", "may");
-        Add("Malayalam", "mal", "ml");
-        Add("Marathi", "mar", "mr");
-        Add("Mongolian", "mon", "mn");
-        Add("Norwegian", "nor", "no");
-        Add("Norwegian Bokmål", "nob", "nb", alternateName: "Norwegian Bokmal");
-        Add("Norwegian Nynorsk", "nno", "nn");
-        Add("Persian", "fas", "fa", "per");
-        Add("Polish", "pol", "pl");
-        Add("Portuguese", "por", "pt");
-        Add("Portuguese (Brazil)", "por", "pt-br", alternateName: "Brazilian Portuguese");
-        Add("Punjabi", "pan", "pa");
-        Add("Romanian", "ron", "ro", "rum");
-        Add("Romansh", "roh", "rm");
-        Add("Russian", "rus", "ru");
-        Add("Serbian", "srp", "sr");
-        Add("Slovak", "slk", "sk", "slo");
-        Add("Slovenian", "slv", "sl");
-        Add("Spanish", "spa", "es");
-        Add("Spanish (Latin America)", "spa", "es-419", alternateName: "Spanish (Latino)");
-        Add("Swedish", "swe", "sv");
-        Add("Tagalog", "tgl", "tl");
-        Add("Tamil", "tam", "ta");
-        Add("Telugu", "tel", "te");
-        Add("Thai", "tha", "th");
-        Add("Turkish", "tur", "tr");
-        Add("Ukrainian", "ukr", "uk");
-        Add("Urdu", "urd", "ur");
-        Add("Uzbek", "uzb", "uz");
-        Add("Vietnamese", "vie", "vi");
-        Add("West Flemish", "vls", "vls");
-        Add("Zulu", "zul", "zu");
+        _torznabAliases = torznabAliases.ToFrozenDictionary(StringComparer.Ordinal);
+
+        _byLanguage = languages.ToFrozenDictionary();
 
         _byName = names.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
         _byIdentifier = identifiers.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
         _equivalentsByCanonical = equivalents.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
     }
+
+    public static string ToCode(this StreamLanguageCode language) => _byLanguage[language].Code;
 
     public static Definition? FindByName(ReadOnlySpan<char> name) =>
         _byName.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(name.Trim(), out var language) ? language : null;
@@ -120,6 +92,29 @@ public static class StreamLanguageMapper
         _byIdentifier.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(identifier, out var language)
             ? language
             : null;
+
+    public static string? GetTorznabName(
+        ReadOnlySpan<char> identifier,
+        ReadOnlySpan<char> primary = default,
+        ReadOnlySpan<char> region = default
+    )
+    {
+        if (identifier.IsEmpty)
+            return null;
+
+        if (!_torznabAliases.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(identifier, out var language))
+            language = FindByIdentifier(identifier) ?? FindByName(identifier);
+
+        if (
+            language?.RegionalNames is { } names
+            && !region.IsEmpty
+            && (primary.SequenceEqual(language.Tag) || primary.SequenceEqual(language.Code))
+            && names.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(region, out var regionalName)
+        )
+            return regionalName;
+
+        return language?.TorznabName;
+    }
 
     public static string CanonicalizeIdentifier(string identifier)
     {
