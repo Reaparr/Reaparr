@@ -38,23 +38,12 @@ public class ResetFailedLibrarySyncJobsCommandHandler : ICommandHandler<ResetFai
         var plexServerName = await _dbContext.GetPlexServerNameById(command.PlexServerId);
 
         // Reset failed library sync jobs for this server to queue
-        var resetCount = await _dbContext
-            .LibrarySyncJobQueues.Where(x =>
-                x.PlexServerId == command.PlexServerId
-                && x.Status == LibrarySyncJobStatus.Failed
-                && x.PlexLibrary!.IsEnabled
-                && _dbContext.PlexServers.Any(server => server.Id == x.PlexServerId)
-            )
+        var jobs = _dbContext
+            .LibrarySyncJobQueues.WhereCanSync(_dbContext)
+            .Where(x => x.PlexServerId == command.PlexServerId);
+        var resetCount = await jobs.Where(x => x.Status == LibrarySyncJobStatus.Failed)
             .ResetJobsToQueuedAsync(cancellationToken);
 
-        var hasQueuedJobs = await _dbContext.LibrarySyncJobQueues.AnyAsync(
-            x =>
-                x.PlexServerId == command.PlexServerId
-                && x.Status == LibrarySyncJobStatus.Queued
-                && x.PlexLibrary!.IsEnabled
-                && _dbContext.PlexServers.Any(server => server.Id == x.PlexServerId),
-            cancellationToken
-        );
         if (resetCount > 0)
         {
             _log.Here()
@@ -70,7 +59,7 @@ public class ResetFailedLibrarySyncJobsCommandHandler : ICommandHandler<ResetFai
             notificationResult.LogIfFailed();
         }
 
-        if (resetCount > 0 || hasQueuedJobs)
+        if (resetCount > 0 || await jobs.AnyAsync(x => x.Status == LibrarySyncJobStatus.Queued, cancellationToken))
         {
             var checkQueuedResult = await _commandExecutor.Send(
                 new CheckQueuedPlexLibraryToSyncCommand(),

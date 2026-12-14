@@ -12,6 +12,7 @@ public class CleanupLibrarySyncJobQueueCommandHandlerUnitTests : BaseCommandUnit
         {
             config.PlexServerCount = 1;
             config.PlexMovieLibraryCount = 5;
+            config.PlexAccountCount = 1;
         });
 
         // Use a single context instance to ensure data is saved and visible
@@ -361,6 +362,59 @@ public class CleanupLibrarySyncJobQueueCommandHandlerUnitTests : BaseCommandUnit
         Mock.Mock<IScheduler>().Verify();
         Mock.Mock<INotificationHubService>()
             .Verify(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()), Times.Never());
+    }
+
+    [Test]
+    public async Task ShouldLeaveFailedSyncDormantUntilAccessReturns_WhenRecoveringAtStartup()
+    {
+        await SetupDatabase(2004, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 1;
+        });
+        var db = IDbContext;
+        var library = await db.PlexLibraries.SingleAsync(CancellationToken);
+        var link = await db.PlexAccountServers.SingleAsync(CancellationToken);
+        await db.PlexAccountServers.ExecuteDeleteAsync(CancellationToken);
+        var created = DateTime.UnixEpoch;
+        db.LibrarySyncJobQueues.Add(
+            new LibrarySyncJobQueue
+            {
+                PlexServerId = library.PlexServerId,
+                PlexLibraryId = library.Id,
+                Priority = 1,
+                Status = LibrarySyncJobStatus.Failed,
+                CreatedAt = created,
+                ErrorMessage = "Previous failure",
+                ForceMediaRefresh = true,
+            }
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.QueryJobs(It.IsAny<JobQuery>(), CancellationToken))
+            .ReturnsAsync(new PagedResult<JobHeader>([], false));
+        Mock.Mock<INotificationHubService>()
+            .Setup(x =>
+                x.SendRefreshNotificationAsync(new List<RefreshDataType> { RefreshDataType.PlexLibrarySyncStatus })
+            )
+            .Returns(Task.CompletedTask);
+
+        (await TestHandlerExecuteAsync(new CleanupLibrarySyncJobQueueCommand())).IsSuccess.ShouldBeTrue();
+        var dormant = await db.LibrarySyncJobQueues.SingleAsync(CancellationToken);
+        dormant.Status.ShouldBe(LibrarySyncJobStatus.Failed);
+        dormant.CreatedAt.ShouldBe(created);
+        dormant.ErrorMessage.ShouldBe("Previous failure");
+        (await db.PlexLibraries.SingleAsync(CancellationToken)).MovieCount.ShouldBe(1);
+
+        db.PlexAccountServers.Add(link);
+        await db.SaveChangesAsync(CancellationToken);
+        (await TestHandlerExecuteAsync(new CleanupLibrarySyncJobQueueCommand())).IsSuccess.ShouldBeTrue();
+        var resumed = await db.LibrarySyncJobQueues.SingleAsync(CancellationToken);
+        resumed.PlexLibraryId.ShouldBe(library.Id);
+        resumed.Status.ShouldBe(LibrarySyncJobStatus.Queued);
+        resumed.ForceMediaRefresh.ShouldBeTrue();
+        resumed.ErrorMessage.ShouldBeNull();
     }
 
     [Test]

@@ -9,6 +9,7 @@ public class ResetFailedLibrarySyncJobsCommandHandlerUnitTests : BaseUnitTest<Re
         await SetupDatabase(4001, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 2;
         });
 
@@ -90,6 +91,7 @@ public class ResetFailedLibrarySyncJobsCommandHandlerUnitTests : BaseUnitTest<Re
         await SetupDatabase(4008, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -151,6 +153,7 @@ public class ResetFailedLibrarySyncJobsCommandHandlerUnitTests : BaseUnitTest<Re
         await SetupDatabase(4002, config =>
         {
             config.PlexServerCount = 2;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -217,6 +220,7 @@ public class ResetFailedLibrarySyncJobsCommandHandlerUnitTests : BaseUnitTest<Re
         await SetupDatabase(4003, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 3;
         });
 
@@ -287,6 +291,7 @@ public class ResetFailedLibrarySyncJobsCommandHandlerUnitTests : BaseUnitTest<Re
         await SetupDatabase(4004, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -332,6 +337,7 @@ public class ResetFailedLibrarySyncJobsCommandHandlerUnitTests : BaseUnitTest<Re
         await SetupDatabase(4005, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -364,6 +370,7 @@ public class ResetFailedLibrarySyncJobsCommandHandlerUnitTests : BaseUnitTest<Re
         await SetupDatabase(4007, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -408,6 +415,7 @@ public class ResetFailedLibrarySyncJobsCommandHandlerUnitTests : BaseUnitTest<Re
         await SetupDatabase(4006, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 
@@ -453,20 +461,28 @@ public class ResetFailedLibrarySyncJobsCommandHandlerUnitTests : BaseUnitTest<Re
     }
 
     [Test]
-    public async Task ShouldNotResetFailedJob_WhenLibraryIsDisabled()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldNotResetFailedJob_WhenLibraryIsDisabledOrInaccessible(bool disabled)
     {
         // Arrange
         await SetupDatabase(4009, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 2;
         });
         var dbContext = IDbContext;
         var server = dbContext.PlexServers.Single();
         var libraries = await dbContext.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
-        await dbContext
-            .PlexLibraries.Where(x => x.Id == libraries[1].Id)
-            .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsEnabled, false), CancellationToken);
+        if (disabled)
+            await dbContext
+                .PlexLibraries.Where(x => x.Id == libraries[1].Id)
+                .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsEnabled, false), CancellationToken);
+        else
+            await dbContext
+                .PlexAccountLibraries.Where(x => x.PlexLibraryId == libraries[1].Id)
+                .ExecuteDeleteAsync(CancellationToken);
         dbContext.LibrarySyncJobQueues.AddRange(
             new LibrarySyncJobQueue
             {
@@ -533,6 +549,7 @@ public class ResetFailedLibrarySyncJobsCommandHandlerUnitTests : BaseUnitTest<Re
         await SetupDatabase(4010, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 2;
         });
         var dbContext = IDbContext;

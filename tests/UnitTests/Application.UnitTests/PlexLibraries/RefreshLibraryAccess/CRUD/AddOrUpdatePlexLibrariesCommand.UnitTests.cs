@@ -751,6 +751,63 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
     }
 
     [Test]
+    [Arguments(LibrarySyncJobStatus.Failed)]
+    [Arguments(LibrarySyncJobStatus.Queued)]
+    [Arguments(LibrarySyncJobStatus.Cancelled)]
+    public async Task ShouldResumePendingSync_WhenAccessReturnsWithoutContentChanges(LibrarySyncJobStatus status)
+    {
+        await SetupDatabase(62615, config =>
+        {
+            config.PlexMovieLibraryCount = 1;
+            config.PlexAccountCount = 1;
+        });
+        var db = IDbContext;
+        var library = await db.PlexLibraries.AsTracking().SingleAsync(CancellationToken);
+        var accountId = await db.PlexAccounts.Select(x => x.Id).SingleAsync(CancellationToken);
+        library.SyncedContentChangedAt = library.ContentChangedAt;
+        library.Outdated = false;
+        await db.PlexAccountLibraries.ExecuteDeleteAsync(CancellationToken);
+        db.LibrarySyncJobQueues.Add(
+            new LibrarySyncJobQueue
+            {
+                PlexServerId = library.PlexServerId,
+                PlexLibraryId = library.Id,
+                Priority = 1,
+                Status = status,
+                CreatedAt = DateTime.UnixEpoch,
+            }
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        var incoming = new List<PlexLibrary> { library }.ToApiLibraries(
+            DateTime.UtcNow,
+            contentChangedAt: library.ContentChangedAt
+        );
+        var command = new AddOrUpdatePlexLibrariesCommand
+        {
+            PlexAccountId = accountId,
+            SuccessfulServerLibraries = new Dictionary<int, List<PlexLibrary>> { [library.PlexServerId] = incoming },
+        };
+
+        var result = await Sut.ExecuteAsync(command, CancellationToken);
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Value.Single().GetGranted.Single().PlexLibraryId.ShouldBe(library.Id);
+        (await db.PlexAccountLibraries.SingleAsync(CancellationToken)).PlexAccountId.ShouldBe(accountId);
+        (await db.PlexLibraries.SingleAsync(CancellationToken)).Outdated.ShouldBeFalse();
+        Mock.Mock<ICommandExecutor>()
+            .Verify(
+                x =>
+                    x.Send(
+                        It.Is<QueueLibrarySyncJobCommand>(c =>
+                            c.PlexLibraryIds.Count == 1 && c.PlexLibraryIds[0] == library.Id
+                        ),
+                        CancellationToken
+                    ),
+                Times.Once()
+            );
+    }
+
+    [Test]
     public async Task ShouldNotMarkLibraryOutdated_WhenContentChangeWasAlreadySynced()
     {
         // Arrange

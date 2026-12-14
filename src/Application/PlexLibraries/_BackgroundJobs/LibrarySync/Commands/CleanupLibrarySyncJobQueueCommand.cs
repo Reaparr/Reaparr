@@ -51,7 +51,8 @@ public class CleanupLibrarySyncJobQueueCommandHandler : ICommandHandler<CleanupL
             .ExecuteDeleteAsync(cancellationToken: cancellationToken);
 
         var requeuedFailedCount = await _dbContext
-            .LibrarySyncJobQueues.Where(x => x.Status == LibrarySyncJobStatus.Failed)
+            .LibrarySyncJobQueues.WhereCanSync(_dbContext)
+            .Where(x => x.Status == LibrarySyncJobStatus.Failed)
             .ResetJobsToQueuedAsync(cancellationToken);
 
         var requeuedProcessingCount = await _dbContext
