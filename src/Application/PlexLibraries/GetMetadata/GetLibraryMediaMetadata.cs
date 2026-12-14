@@ -6,6 +6,14 @@ public record GetLibraryMediaMetadataRequest
 {
     public int PlexLibraryId { get; init; }
 
+    /// <summary>
+    /// Set to <see langword="true"/> to load actors on demand. The response keeps the scoped
+    /// <c>RoleCount</c> but returns an empty <c>Roles</c> list instead of actor IDs and names.
+    /// </summary>
+    [QueryParam, BindFrom("excludeRoles")]
+    [DefaultValue(false)]
+    public bool ExcludeRoles { get; init; }
+
     [QueryParam, BindFrom("mediaType")]
     [DefaultValue(PlexMediaType.None)]
     public PlexMediaType MediaType { get; init; }
@@ -102,12 +110,14 @@ public class GetLibraryMediaMetadata : Endpoint<GetLibraryMediaMetadataRequest, 
             }
 
             // Get actual data efficiently using joins
-            var roles = await (
-                from la in _dbContext.PlexLibraryActors
-                join a in _dbContext.PlexActors on la.PlexActorId equals a.Id
-                where la.PlexLibraryId == req.PlexLibraryId
-                select new PlexRoleDTO { Id = a.Id, Name = a.Name }
-            ).ToListAsync(ct);
+            var roles = req.ExcludeRoles
+                ? []
+                : await (
+                    from la in _dbContext.PlexLibraryActors
+                    join a in _dbContext.PlexActors on la.PlexActorId equals a.Id
+                    where la.PlexLibraryId == req.PlexLibraryId
+                    select new PlexRoleDTO { Id = a.Id, Name = a.Name }
+                ).ToListAsync(ct);
 
             var countries = await (
                 from lc in _dbContext.PlexLibraryCountries
@@ -166,42 +176,15 @@ public class GetLibraryMediaMetadata : Endpoint<GetLibraryMediaMetadataRequest, 
                 .PlexLibraries.Where(pl => allowedLibraryIds.Contains(pl.Id))
                 .SumAsync(pl => pl.MediaCount, ct);
 
-            // Get counts efficiently for global metadata
-            var roleCount = await _dbContext
+            var actors = _dbContext
                 .PlexLibraries.Where(pl => allowedLibraryIds.Contains(pl.Id))
-                .SelectMany(pl => pl.Actors)
-                .Select(a => a.Id)
-                .Distinct()
-                .CountAsync(ct);
-
-            var countryCount = await _dbContext
-                .PlexLibraries.Where(pl => allowedLibraryIds.Contains(pl.Id))
-                .SelectMany(pl => pl.Countries)
-                .Select(c => c.Id)
-                .Distinct()
-                .CountAsync(ct);
-
-            var genreCount = req.MediaType.IsMusicType()
-                ? await _dbContext
-                    .PlexLibraries.Where(pl => allowedLibraryIds.Contains(pl.Id))
-                    .SelectMany(pl => pl.GenresAudio)
-                    .Select(g => g.Id)
-                    .Distinct()
-                    .CountAsync(ct)
-                : await _dbContext
-                    .PlexLibraries.Where(pl => allowedLibraryIds.Contains(pl.Id))
-                    .SelectMany(pl => pl.GenresVideo)
-                    .Select(g => g.Id)
-                    .Distinct()
-                    .CountAsync(ct);
-
-            // Get actual unique data efficiently
-            var uniqueRoles = await _dbContext
-                .PlexLibraries.Where(pl => allowedLibraryIds.Contains(pl.Id))
-                .SelectMany(pl => pl.Actors)
-                .Select(a => new PlexRoleDTO { Id = a.Id, Name = a.Name })
-                .Distinct()
-                .ToListAsync(ct);
+                .SelectMany(pl => pl.Actors);
+            var uniqueRoles = req.ExcludeRoles
+                ? []
+                : await actors.Select(a => new PlexRoleDTO { Id = a.Id, Name = a.Name }).Distinct().ToListAsync(ct);
+            var roleCount = req.ExcludeRoles
+                ? await actors.Select(a => a.Id).Distinct().CountAsync(ct)
+                : uniqueRoles.Count;
 
             var uniqueCountries = await _dbContext
                 .PlexLibraries.Where(pl => allowedLibraryIds.Contains(pl.Id))
@@ -224,8 +207,8 @@ public class GetLibraryMediaMetadata : Endpoint<GetLibraryMediaMetadataRequest, 
                         Countries = uniqueCountries,
                         Genres = uniqueGenres,
                         RoleCount = roleCount,
-                        CountryCount = countryCount,
-                        GenreCount = genreCount,
+                        CountryCount = uniqueCountries.Count,
+                        GenreCount = uniqueGenres.Count,
                         Qualities = uniqueQualities,
                         SupportedSorts = GetSupportedSorts(req.MediaType, req.PhotoView),
                     }

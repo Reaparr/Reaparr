@@ -116,7 +116,11 @@ public class GetAllMediaByTypeRequestValidator : Validator<GetAllMediaByTypeRequ
         || (
             request.MediaType is PlexMediaType.Movie or PlexMediaType.TvShow or PlexMediaType.OtherVideos
             && !string.IsNullOrWhiteSpace(language)
-            && !string.Equals(language.Trim(), "und", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(
+                language.Trim(),
+                StreamLanguageCode.Undetermined.ToCode(),
+                StringComparison.OrdinalIgnoreCase
+            )
         );
 }
 

@@ -77,6 +77,221 @@ public class GetMetadataFilterUnitTests
     }
 
     [Test]
+    [Arguments(PlexMediaType.Movie)]
+    [Arguments(PlexMediaType.TvShow)]
+    [Arguments(PlexMediaType.OtherVideos)]
+    public async Task ShouldReturnDistinctCanonicalLanguagesInScope_WhenUsingCodesAndTagFallbacks(
+        PlexMediaType mediaType
+    )
+    {
+        // Arrange
+        await SetupDatabase(8260 + (int)mediaType, config =>
+            MetadataScopeTestFixture.ConfigureVideoSeed(config, mediaType, 2)
+        );
+        var dbContext = IDbContext;
+        var libraries = await dbContext
+            .PlexLibraries.IgnoreQueryFilters()
+            .Where(x => x.Type == mediaType)
+            .OrderBy(x => x.PlexServerId)
+            .ToListAsync(CancellationToken);
+        var languageRows = new[]
+        {
+            new StreamLanguage { LanguageCode = "eng", LanguageTag = "en" },
+            new StreamLanguage { LanguageCode = "und", LanguageTag = "nl" },
+            new StreamLanguage { LanguageCode = "", LanguageTag = "fr" },
+            new StreamLanguage { LanguageCode = "", LanguageTag = "" },
+            new StreamLanguage { LanguageCode = "und", LanguageTag = "und" },
+            new StreamLanguage { LanguageCode = "deu", LanguageTag = "de" },
+            new StreamLanguage { LanguageCode = "nld", LanguageTag = "nl" },
+            new StreamLanguage { LanguageCode = "dut", LanguageTag = "nl" },
+        };
+        dbContext.StreamLanguages.AddRange(languageRows);
+        await dbContext.SaveChangesAsync(CancellationToken);
+        libraries.Count.ShouldBe(2);
+        var firstId = await GetMediaDataIdAsync(dbContext, mediaType, libraries[0].Id, CancellationToken);
+        var secondId = await GetMediaDataIdAsync(dbContext, mediaType, libraries[1].Id, CancellationToken);
+        AddStream(firstId, 1, StreamType.Audio, languageRows[0]);
+        AddStream(firstId, 2, StreamType.Audio, languageRows[0]);
+        AddStream(firstId, 3, StreamType.Audio, languageRows[1]);
+        AddStream(firstId, 4, StreamType.Subtitle, languageRows[2]);
+        AddStream(firstId, 5, StreamType.Audio, languageRows[3]);
+        AddStream(firstId, 6, StreamType.Subtitle, languageRows[4]);
+        AddStream(firstId, 8, StreamType.Audio, languageRows[6]);
+        AddStream(firstId, 9, StreamType.Audio, languageRows[7]);
+        AddStream(secondId, 7, StreamType.Audio, languageRows[5]);
+
+        void AddStream(int partId, int streamId, StreamType type, StreamLanguage language)
+        {
+            switch (mediaType)
+            {
+                case PlexMediaType.Movie:
+                    dbContext.PlexMovieDataStreams.Add(
+                        new PlexMovieDataStream
+                        {
+                            StreamType = type,
+                            MediaDataId = partId,
+                            PlexApiStreamId = streamId,
+                            LanguageId = language.Id,
+                        }
+                    );
+                    break;
+                case PlexMediaType.TvShow:
+                    dbContext.PlexTvShowEpisodeDataStreams.Add(
+                        new PlexTvShowEpisodeDataStream
+                        {
+                            StreamType = type,
+                            MediaDataId = partId,
+                            PlexApiStreamId = streamId,
+                            LanguageId = language.Id,
+                        }
+                    );
+                    break;
+                case PlexMediaType.OtherVideos:
+                    dbContext.PlexOtherVideoDataStreams.Add(
+                        new PlexOtherVideoDataStream
+                        {
+                            StreamType = type,
+                            MediaDataId = partId,
+                            PlexApiStreamId = streamId,
+                            LanguageId = language.Id,
+                        }
+                    );
+                    break;
+            }
+        }
+        await dbContext.SaveChangesAsync(CancellationToken);
+
+        // Act
+        var directResult = await TestEndpointHandleAsync(
+            new GetMetadataFilterRequest { PlexLibraryId = libraries[0].Id, MediaType = mediaType }
+        );
+        var allResult = await TestEndpointHandleAsync(new GetMetadataFilterRequest { MediaType = mediaType });
+
+        // Assert
+        directResult.IsValid.ShouldBeTrue();
+        directResult.StatusCode.ShouldBe(200);
+        var directResponse = directResult.Response.ShouldNotBeNull();
+        directResponse.IsSuccess.ShouldBeTrue();
+        directResponse.Errors.Count.ShouldBe(0);
+        var direct = directResponse.Value.ShouldNotBeNull();
+        direct.AudioLanguages.ShouldBe(["eng", "nld"]);
+        direct.SubtitleLanguages.ShouldBe(["fra"]);
+        allResult.IsValid.ShouldBeTrue();
+        allResult.StatusCode.ShouldBe(200);
+        var allResponse = allResult.Response.ShouldNotBeNull();
+        allResponse.IsSuccess.ShouldBeTrue();
+        allResponse.Errors.Count.ShouldBe(0);
+        var all = allResponse.Value.ShouldNotBeNull();
+        all.AudioLanguages.ShouldBe(["deu", "eng", "nld"]);
+        all.SubtitleLanguages.ShouldBe(["fra"]);
+
+        var fixture = new MetadataScopeTestFixture(dbContext, CancellationToken);
+        await fixture.DisableLibraryAsync(libraries[0]);
+        var disabledResult = await TestEndpointHandleAsync(
+            new GetMetadataFilterRequest { PlexLibraryId = libraries[0].Id, MediaType = mediaType }
+        );
+        disabledResult.IsValid.ShouldBeTrue();
+        disabledResult.StatusCode.ShouldBe(200);
+        var disabledResponse = disabledResult.Response.ShouldNotBeNull();
+        disabledResponse.IsSuccess.ShouldBeTrue();
+        disabledResponse.Errors.Count.ShouldBe(0);
+        var disabled = disabledResponse.Value.ShouldNotBeNull();
+        disabled.AudioLanguages.ShouldBeEmpty();
+        disabled.SubtitleLanguages.ShouldBeEmpty();
+
+        var remaining = await TestEndpointHandleAsync(new GetMetadataFilterRequest { MediaType = mediaType });
+        var options = remaining.Response.ShouldNotBeNull().Value.ShouldNotBeNull();
+        options.AudioLanguages.ShouldBe(["deu"]);
+        options.SubtitleLanguages.ShouldBeEmpty();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldSkipActorIdsWithoutLosingOtherFilterOptions_WhenExcludeRolesIsTrue(bool allLibraries)
+    {
+        // Arrange
+        await SetupDatabase(8257, config =>
+            MetadataScopeTestFixture.ConfigureVideoSeed(config, PlexMediaType.Movie, 1)
+        );
+        var dbContext = IDbContext;
+        var libraries = await dbContext.PlexLibraries.ToListAsync(CancellationToken);
+        var rows = await new MetadataScopeTestFixture(dbContext, CancellationToken).AddVideoMetadataAsync(
+            libraries,
+            "deferred"
+        );
+        var request = new GetMetadataFilterRequest
+        {
+            MediaType = PlexMediaType.Movie,
+            PlexLibraryId = allLibraries ? 0 : libraries.Single().Id,
+            ExcludeRoles = true,
+        };
+
+        // Act
+        var result = await TestEndpointHandleAsync(request);
+
+        // Assert
+        result.IsValid.ShouldBeTrue();
+        result.StatusCode.ShouldBe(200);
+        var response = result.Response.ShouldNotBeNull();
+        response.IsSuccess.ShouldBeTrue();
+        response.Errors.Count.ShouldBe(0);
+        var options = response.Value.ShouldNotBeNull();
+        options.Roles.ShouldBeEmpty();
+        options.Genres.ShouldBe([rows.Genres[0].Id]);
+        options.Countries.ShouldBe([rows.Countries[0].Id]);
+    }
+
+    [Test]
+    public async Task ShouldReturnEmptyLanguageLists_WhenBrowsingUnsupportedMediaType()
+    {
+        // Arrange
+        await SetupDatabase(8265, config =>
+        {
+            config.PlexMusicLibraryCount = 1;
+            config.MusicArtistCount = 1;
+        });
+
+        // Act
+        var endpointResult = await TestEndpointHandleAsync(
+            new GetMetadataFilterRequest { PlexLibraryId = 0, MediaType = PlexMediaType.MusicArtist }
+        );
+
+        // Assert
+        endpointResult.IsValid.ShouldBeTrue();
+        endpointResult.StatusCode.ShouldBe(200);
+        var response = endpointResult.Response.ShouldNotBeNull();
+        response.IsSuccess.ShouldBeTrue();
+        response.Errors.Count.ShouldBe(0);
+        var metadata = response.Value.ShouldNotBeNull();
+        metadata.AudioLanguages.ShouldBeEmpty();
+        metadata.SubtitleLanguages.ShouldBeEmpty();
+    }
+
+    private static async Task<int> GetMediaDataIdAsync(
+        IReaparrDbContext dbContext,
+        PlexMediaType mediaType,
+        int libraryId,
+        CancellationToken cancellationToken
+    ) =>
+        mediaType switch
+        {
+            PlexMediaType.Movie => await dbContext
+                .PlexMovieData.Where(x => x.PlexLibraryId == libraryId)
+                .Select(x => x.Id)
+                .FirstAsync(cancellationToken),
+            PlexMediaType.TvShow => await dbContext
+                .PlexTvShowEpisodeData.Where(x => x.PlexLibraryId == libraryId)
+                .Select(x => x.Id)
+                .FirstAsync(cancellationToken),
+            PlexMediaType.OtherVideos => await dbContext
+                .PlexOtherVideoData.Where(x => x.PlexLibraryId == libraryId)
+                .Select(x => x.Id)
+                .FirstAsync(cancellationToken),
+            _ => throw new ArgumentOutOfRangeException(nameof(mediaType)),
+        };
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task ShouldKeepAudioAndVideoGenreIdsScoped_WhenNamesAndIdsOverlap(bool omitMediaType)
@@ -262,6 +477,25 @@ public class GetMetadataFilterUnitTests
         accountServers.Count.ShouldBe(3);
         accountLibraries.Count.ShouldBe(3);
         await fixture.ConfigureOwnedOfflineLibrariesAsync(account, libraries);
+        var codes = new[] { "deu", "eng", "nld" };
+        var languages = codes.Select(code => new StreamLanguage { LanguageCode = code, LanguageTag = code }).ToList();
+        dbContext.StreamLanguages.AddRange(languages);
+        await dbContext.SaveChangesAsync(CancellationToken);
+        for (var i = 0; i < libraries.Count; i++)
+        {
+            var partId = await GetMediaDataIdAsync(dbContext, PlexMediaType.Movie, libraries[i].Id, CancellationToken);
+            foreach (var type in new[] { StreamType.Audio, StreamType.Subtitle })
+                dbContext.PlexMovieDataStreams.Add(
+                    new PlexMovieDataStream
+                    {
+                        MediaDataId = partId,
+                        PlexApiStreamId = (int)type,
+                        LanguageId = languages[i].Id,
+                        StreamType = type,
+                    }
+                );
+        }
+        await dbContext.SaveChangesAsync(CancellationToken);
         var expectedIndexes = (filterOwnedMedia, filterOfflineMedia) switch
         {
             (false, false) => new[] { 0, 1, 2 },
@@ -292,6 +526,8 @@ public class GetMetadataFilterUnitTests
         filterMetadata.Countries.Order().ShouldBe(expectedIndexes.Select(index => rows.Countries[index].Id).Order());
         filterMetadata.Genres.Order().ShouldBe(expectedIndexes.Select(index => rows.Genres[index].Id).Order());
         filterMetadata.Qualities.ShouldBe([VideoQuality.FullHD.ToId()]);
+        filterMetadata.AudioLanguages.ShouldBe(expectedIndexes.Select(index => codes[index]));
+        filterMetadata.SubtitleLanguages.ShouldBe(expectedIndexes.Select(index => codes[index]));
     }
 
     [Test]

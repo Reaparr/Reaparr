@@ -6,23 +6,17 @@ public static class TorznabLanguageMappers
     public static string? ToTorznabLanguage(this StreamLanguage language)
     {
         var tag = language.LanguageTag.AsSpan();
-        var name = GetName(language.LanguageCode);
         var separator = tag.IndexOf('-');
         if (separator < 0)
-            return name ?? GetName(tag);
+            return StreamLanguageMapper.GetTorznabName(language.LanguageCode)
+                ?? StreamLanguageMapper.GetTorznabName(tag);
 
         var primary = tag[..separator];
         if (primary.Length is not (2 or 3) || !TryGetRegion(tag[(separator + 1)..], out var region))
-            return name;
+            return StreamLanguageMapper.GetTorznabName(language.LanguageCode);
 
-        name ??= GetName(primary);
-        if (name == "Portuguese" && primary is "pt" or "por" && region is "br")
-            return "Portuguese (Brazil)";
-
-        if (name == "Spanish" && primary is "es" or "spa" && IsLatinAmericanSpanish(region))
-            return "Spanish (Latino)";
-
-        return name;
+        return StreamLanguageMapper.GetTorznabName(language.LanguageCode, primary, region)
+            ?? StreamLanguageMapper.GetTorznabName(primary, primary, region);
     }
 
     // Plex stores lowercase tags. A script can precede the region, and private-use text is not a region.
@@ -75,50 +69,5 @@ public static class TorznabLanguageMappers
         }
 
         return !needsValue;
-    }
-
-    private static bool IsLatinAmericanSpanish(ReadOnlySpan<char> region) =>
-        region
-            is "419"
-                or "ar"
-                or "bo"
-                or "cl"
-                or "co"
-                or "cr"
-                or "cu"
-                or "do"
-                or "ec"
-                or "gt"
-                or "hn"
-                or "mx"
-                or "ni"
-                or "pa"
-                or "pe"
-                or "pr"
-                or "py"
-                or "sv"
-                or "uy"
-                or "ve";
-
-    private static string? GetName(ReadOnlySpan<char> identifier)
-    {
-        if (identifier.IsEmpty)
-            return null;
-
-        if (identifier is "cn" or "zhtw")
-            return "Chinese";
-        if (identifier is "flemish")
-            return "Flemish";
-
-        var language = StreamLanguageMapper.FindByIdentifier(identifier) ?? StreamLanguageMapper.FindByName(identifier);
-        return language?.Tag switch
-        {
-            "nb" or "nn" => "Norwegian",
-            "vls" => "Flemish",
-            "yue" => "Chinese",
-            "es-419" => "Spanish (Latino)",
-            "fil" or "gu" or "pa" or "zu" => null,
-            _ => language?.Name,
-        };
     }
 }

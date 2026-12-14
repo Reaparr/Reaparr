@@ -80,6 +80,54 @@ public class GetLibraryMediaMetadataUnitTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldKeepScopedCountsAndCapabilities_WhenRolesAreDeferred(bool allLibraries)
+    {
+        // Arrange
+        await SetupDatabase(8256, config =>
+            MetadataScopeTestFixture.ConfigureVideoSeed(config, PlexMediaType.Movie, 2)
+        );
+        var dbContext = IDbContext;
+        var libraries = await dbContext.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var fixture = new MetadataScopeTestFixture(dbContext, CancellationToken);
+        var rows = await fixture.AddVideoMetadataAsync(libraries, "deferred");
+        await fixture.DisableLibraryAsync(libraries[1]);
+        var request = new GetLibraryMediaMetadataRequest
+        {
+            MediaType = PlexMediaType.Movie,
+            PlexLibraryId = allLibraries ? 0 : libraries[0].Id,
+            ExcludeRoles = true,
+        };
+
+        // Act
+        var result = await TestEndpointHandleAsync(request);
+        var full = await TestEndpointHandleAsync(request with { ExcludeRoles = false });
+
+        // Assert
+        result.IsValid.ShouldBeTrue();
+        result.StatusCode.ShouldBe(200);
+        var response = (await ReadMetadataResponseAsync(result.Endpoint.HttpContext.Response.Body)).ShouldNotBeNull();
+        response.IsSuccess.ShouldBeTrue();
+        response.Errors.Count.ShouldBe(0);
+        var metadata = response.Value.ShouldNotBeNull();
+        metadata.Roles.ShouldBeEmpty();
+        metadata.Genres.Select(x => x.Id).ShouldBe([rows.Genres[0].Id]);
+        metadata.Countries.Select(x => x.Id).ShouldBe([rows.Countries[0].Id]);
+        metadata.SupportedSorts.ShouldContain(SortType.VideoQuality);
+        metadata.SupportedSorts.ShouldContain(SortType.ComparisonState);
+
+        full.IsValid.ShouldBeTrue();
+        full.StatusCode.ShouldBe(200);
+        var fullResponse = (await ReadMetadataResponseAsync(full.Endpoint.HttpContext.Response.Body)).ShouldNotBeNull();
+        fullResponse.IsSuccess.ShouldBeTrue();
+        fullResponse.Errors.Count.ShouldBe(0);
+        var loaded = fullResponse.Value.ShouldNotBeNull();
+        loaded.RoleCount.ShouldBe(metadata.RoleCount);
+        loaded.Roles.Select(x => x.Id).ShouldBe([rows.Actors[0].Id]);
+    }
+
+    [Test]
     [Arguments(PlexMediaType.Movie, 8240)]
     [Arguments(PlexMediaType.TvShow, 8241)]
     [Arguments(PlexMediaType.OtherVideos, 8242)]
