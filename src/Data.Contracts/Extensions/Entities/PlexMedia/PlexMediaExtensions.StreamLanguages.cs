@@ -119,7 +119,7 @@ public static partial class PlexMediaExtensions
 
     /// <summary>
     /// Keeps files with a stream of the requested type whose language matches an equivalent identifier.
-    /// Uses the language tag when the stored code is empty or <c>und</c>.
+    /// Prefers a recognized regional language tag; otherwise falls back to the stored code or tag.
     /// </summary>
     private static IQueryable<TPart> WithStream<TPart, TStream>(
         IQueryable<TPart> parts,
@@ -137,10 +137,13 @@ public static partial class PlexMediaExtensions
             type == StreamType.Lyrics && language == undetermined
                 ? ["", undetermined]
                 : StreamLanguageMapper.GetEquivalentIdentifiers(language);
+        var regionalIdentifiers = StreamLanguageMapper.GetRegionalIdentifiers();
         var languageIds = languages
             .Where(x =>
                 equivalents.Contains(
-                    x.LanguageCode == "" || x.LanguageCode == undetermined ? x.LanguageTag : x.LanguageCode
+                    regionalIdentifiers.Contains(x.LanguageTag)
+                        ? x.LanguageTag
+                        : x.LanguageCode == "" || x.LanguageCode == undetermined ? x.LanguageTag : x.LanguageCode
                 )
             )
             .Select(x => x.Id);

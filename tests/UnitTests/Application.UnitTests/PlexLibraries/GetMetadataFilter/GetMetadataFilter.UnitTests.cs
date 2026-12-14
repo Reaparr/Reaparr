@@ -104,6 +104,9 @@ public class GetMetadataFilterUnitTests
             new StreamLanguage { LanguageCode = "deu", LanguageTag = "de" },
             new StreamLanguage { LanguageCode = "nld", LanguageTag = "nl" },
             new StreamLanguage { LanguageCode = "dut", LanguageTag = "nl" },
+            new StreamLanguage { LanguageCode = "por", LanguageTag = "pt-br" },
+            new StreamLanguage { LanguageCode = "", LanguageTag = "pt-br" },
+            new StreamLanguage { LanguageCode = "spa", LanguageTag = "es-419" },
         };
         dbContext.StreamLanguages.AddRange(languageRows);
         await dbContext.SaveChangesAsync(CancellationToken);
@@ -118,6 +121,11 @@ public class GetMetadataFilterUnitTests
         AddStream(firstId, 6, StreamType.Subtitle, languageRows[4]);
         AddStream(firstId, 8, StreamType.Audio, languageRows[6]);
         AddStream(firstId, 9, StreamType.Audio, languageRows[7]);
+        AddStream(firstId, 10, StreamType.Audio, languageRows[8]);
+        AddStream(firstId, 11, StreamType.Audio, languageRows[9]);
+        AddStream(firstId, 12, StreamType.Audio, languageRows[10]);
+        AddStream(firstId, 13, StreamType.Subtitle, languageRows[9]);
+        AddStream(firstId, 14, StreamType.Subtitle, languageRows[10]);
         AddStream(secondId, 7, StreamType.Audio, languageRows[5]);
 
         void AddStream(int partId, int streamId, StreamType type, StreamLanguage language)
@@ -174,16 +182,16 @@ public class GetMetadataFilterUnitTests
         directResponse.IsSuccess.ShouldBeTrue();
         directResponse.Errors.Count.ShouldBe(0);
         var direct = directResponse.Value.ShouldNotBeNull();
-        direct.AudioLanguages.ShouldBe(["eng", "nld"]);
-        direct.SubtitleLanguages.ShouldBe(["fra"]);
+        direct.AudioLanguages.ShouldBe(["eng", "es-419", "nld", "pt-br"]);
+        direct.SubtitleLanguages.ShouldBe(["es-419", "fra", "pt-br"]);
         allResult.IsValid.ShouldBeTrue();
         allResult.StatusCode.ShouldBe(200);
         var allResponse = allResult.Response.ShouldNotBeNull();
         allResponse.IsSuccess.ShouldBeTrue();
         allResponse.Errors.Count.ShouldBe(0);
         var all = allResponse.Value.ShouldNotBeNull();
-        all.AudioLanguages.ShouldBe(["deu", "eng", "nld"]);
-        all.SubtitleLanguages.ShouldBe(["fra"]);
+        all.AudioLanguages.ShouldBe(["deu", "eng", "es-419", "nld", "pt-br"]);
+        all.SubtitleLanguages.ShouldBe(["es-419", "fra", "pt-br"]);
 
         var fixture = new MetadataScopeTestFixture(dbContext, CancellationToken);
         await fixture.DisableLibraryAsync(libraries[0]);
@@ -291,6 +299,9 @@ public class GetMetadataFilterUnitTests
             new StreamLanguage { LanguageCode = "", LanguageTag = "" },
             new StreamLanguage { LanguageCode = "und", LanguageTag = "und" },
             new StreamLanguage { LanguageCode = "deu", LanguageTag = "de" },
+            new StreamLanguage { LanguageCode = "por", LanguageTag = "pt-br" },
+            new StreamLanguage { LanguageCode = "", LanguageTag = "pt-br" },
+            new StreamLanguage { LanguageCode = "spa", LanguageTag = "es-419" },
         };
         dbContext.StreamLanguages.AddRange(languages);
         await dbContext.SaveChangesAsync(CancellationToken);
@@ -359,6 +370,27 @@ public class GetMetadataFilterUnitTests
                 PlexApiStreamId = 9,
                 LanguageId = languages[5].Id,
                 StreamType = StreamType.Lyrics,
+            },
+            new PlexMusicTrackDataStream
+            {
+                MediaDataId = mediaData[0].Id,
+                PlexApiStreamId = 10,
+                LanguageId = languages[6].Id,
+                StreamType = StreamType.Audio,
+            },
+            new PlexMusicTrackDataStream
+            {
+                MediaDataId = mediaData[0].Id,
+                PlexApiStreamId = 11,
+                LanguageId = languages[7].Id,
+                StreamType = StreamType.Lyrics,
+            },
+            new PlexMusicTrackDataStream
+            {
+                MediaDataId = mediaData[0].Id,
+                PlexApiStreamId = 12,
+                LanguageId = languages[8].Id,
+                StreamType = StreamType.Lyrics,
             }
         );
         await dbContext.SaveChangesAsync(CancellationToken);
@@ -389,9 +421,9 @@ public class GetMetadataFilterUnitTests
         directResponse.IsSuccess.ShouldBeTrue();
         directResponse.Errors.Count.ShouldBe(0);
         var direct = directResponse.Value.ShouldNotBeNull();
-        direct.AudioLanguages.ShouldBe(["eng", "nld"]);
+        direct.AudioLanguages.ShouldBe(["eng", "nld", "pt-br"]);
         direct.SubtitleLanguages.ShouldBeEmpty();
-        direct.LyricsLanguages.ShouldBe(["fra", "und"]);
+        direct.LyricsLanguages.ShouldBe(["es-419", "fra", "pt-br", "und"]);
         directResultAllScopes.IsValid.ShouldBeTrue();
         directResultAllScopes.StatusCode.ShouldBe(200);
         var directAllScopes = directResultAllScopes.Response.ShouldNotBeNull().Value.ShouldNotBeNull();
@@ -404,9 +436,9 @@ public class GetMetadataFilterUnitTests
         allResponse.IsSuccess.ShouldBeTrue();
         allResponse.Errors.Count.ShouldBe(0);
         var all = allResponse.Value.ShouldNotBeNull();
-        all.AudioLanguages.ShouldBe(["deu", "eng", "nld"]);
+        all.AudioLanguages.ShouldBe(["deu", "eng", "nld", "pt-br"]);
         all.SubtitleLanguages.ShouldBeEmpty();
-        all.LyricsLanguages.ShouldBe(["deu", "fra", "und"]);
+        all.LyricsLanguages.ShouldBe(["deu", "es-419", "fra", "pt-br", "und"]);
     }
 
     private static async Task<int> GetMediaDataIdAsync(
