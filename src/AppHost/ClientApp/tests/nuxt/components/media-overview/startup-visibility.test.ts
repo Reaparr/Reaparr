@@ -237,6 +237,38 @@ describe('MediaOverview startup visibility', () => {
 		expect(mock.history.get.some((request) => request.url === '/api/PlexMedia')).toBe(false);
 	});
 
+	test.each([LibrarySyncJobStatus.Cancelled, LibrarySyncJobStatus.Failed])('applies blocked visibility changes when sync ends with %s', async (status) => {
+		const settings = useSettingsStore();
+		const media = useMediaOverviewStore();
+		const libraries = useLibraryStore();
+		const library = generatePlexLibrary({ seed: new Seed(691), plexServerId: 7, type: PlexMediaType.Movie, partialData: { id: 11 } });
+		libraries.updateLibrary({ ...library, isEnabled: true });
+		useAccountStore().accounts = [generatePlexAccount({ id: 1, config: { seed: 691 }, partialData: { plexServerAccess: [7], plexLibraryAccess: [11] } })];
+		const queue = generateLibrarySyncJobQueue({ plexLibraryId: 11, plexServerId: 7, status: LibrarySyncJobStatus.Queued });
+		libraries.syncQueues = [queue];
+		media.libraryId = 11;
+		useGlobalStore().pageReadyObservable.next(false);
+		mock.onGet('/api/Settings').replyOnce(200, generateResultDTO(generateSettingsModel({ config: { seed: 691 } })));
+		await subscribeSpyTo(settings.setup()).onComplete();
+		mockVisibleMedia();
+		mock.onGet('/api/PlexLibrary/11/metadata').reply(200, generateResultDTO({ ...media.metadataList, supportedSorts: generateSupportedSorts(PlexMediaType.Movie) }));
+		mock.onGet('/api/PlexLibrary/11/metadata-filter').reply(200, generateResultDTO({ roles: [], countries: [], genres: [33], qualities: [] }));
+		wrapper = await mountSuspended(MediaOverview, { props: { libraryId: 11 }, global: {
+			plugins: [pinia, createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })], stubs,
+		} });
+		mock.onGet('/api/Settings').reply(200, generateResultDTO(savedVisibilitySettings()));
+		mock.resetHistory();
+		await subscribeSpyTo(settings.refreshSettings()).onComplete();
+		await flushPromises();
+		expect(mock.history.get.map(({ url }) => url)).toEqual(['/api/Settings']);
+
+		libraries.syncQueues = [{ ...queue, status }];
+		await flushPromises();
+		expect(mock.history.get.filter(({ url }) => url === '/api/PlexMedia').map(({ params }) => [params.plexLibraryId, params.filterOwnedMedia, params.filterOfflineMedia]))
+			.toEqual([[11, true, true]]);
+		expect(media.availableGenreIds).toEqual([33]);
+	});
+
 	test.each(['queued', 'processing', 'disabled', 'inaccessible', 'other library'] as const)(
 		'Should skip reconnect reads for a %s overview and resume once eligible', async (reason) => {
 			// Arrange
