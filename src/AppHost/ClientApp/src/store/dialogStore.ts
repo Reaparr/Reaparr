@@ -1,7 +1,7 @@
 import { acceptHMRUpdate, defineStore } from 'pinia';
 import { reactive, toRefs } from 'vue';
-import { concat, defer, from, type Observable, of, Subject } from 'rxjs';
-import { filter, map, tap } from 'rxjs/operators';
+import { concat, defer, from, merge, type Observable, of, Subject } from 'rxjs';
+import { filter, map, switchMap, tap } from 'rxjs/operators';
 import { JobStatus, JobTypes } from '@dto';
 import { useBackgroundJobsStore } from '@store';
 import { DialogType } from '@enums';
@@ -15,6 +15,7 @@ import type {
 	RefreshPlexAccountAccessRapportDTO,
 } from '@dto';
 import { cloneDeep } from 'lodash-es';
+
 
 interface IDialogStoreState {
 	dialogUpdate: Subject<IDialogState>;
@@ -39,10 +40,19 @@ export const useDialogStore = defineStore(StoreNames.DialogStore, () => {
 		},
 		openOnServerInspection(): Observable<number[]> {
 			const jobs = useBackgroundJobsStore();
+			const recovered = jobs.getReconciled().pipe(
+				switchMap((previous) => from(jobs.running.values()).pipe(
+					filter((job) => {
+						const prior = previous.get(job.id);
+						return !prior || prior.jobStartTime !== job.jobStartTime || !Array.isArray(prior.data?.plexServerIds);
+					}),
+				)),
+			);
 			return concat(
-				defer(() => from(jobs.running.values())).pipe(filter((job) => job.jobType === JobTypes.InspectPlexServerJob)),
-				jobs.getInspectPlexServerJobUpdate(JobStatus.Started),
+				defer(() => from(jobs.running.values())),
+				merge(jobs.getInspectPlexServerJobUpdate(JobStatus.Started), recovered),
 			).pipe(
+				filter((job) => job.jobType === JobTypes.InspectPlexServerJob),
 				filter(({ data }) => Array.isArray(data?.plexServerIds)),
 				map(({ data }): number[] => data.plexServerIds),
 				tap((ids) => actions.openCheckServerConnectionsDialog({

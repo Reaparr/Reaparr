@@ -85,6 +85,8 @@ export const useSignalrStore = defineStore(StoreNames.SignalrStore, () => {
 	let progressRecovery: Subscription | null = null;
 	let notificationRecovery: Subscription | null = null;
 	let libraryQueueRecovery: Subscription | undefined;
+	let libraryQueueRecoveryPending = false;
+	const libraryQueueRecoveryHubs = new Set<HubName.Progress | HubName.Notifications>();
 	let activeDownloadConnection: HubConnection | null = null;
 	let activeProgressConnection: HubConnection | null = null;
 
@@ -206,7 +208,7 @@ export const useSignalrStore = defineStore(StoreNames.SignalrStore, () => {
 		});
 		progressConnection?.onreconnected?.(() => {
 			if (activeProgressConnection !== progressConnection || progressConnection?.state !== HubConnectionState.Connected) return;
-			recoverLibraryQueue();
+			recoverLibraryQueue(HubName.Progress);
 			progressRecovery?.unsubscribe();
 			progressRecovery = backgroundStore.reconcileAfterReconnect().subscribe();
 		});
@@ -223,14 +225,34 @@ export const useSignalrStore = defineStore(StoreNames.SignalrStore, () => {
 		const notificationConnection = notificationHubConnection;
 		notificationConnection?.onreconnected?.(() => {
 			if (notificationHubConnection !== notificationConnection || notificationConnection?.state !== HubConnectionState.Connected) return;
-			recoverLibraryQueue();
+			recoverLibraryQueue(HubName.Notifications);
 			notificationRecovery?.unsubscribe();
 			notificationRecovery = notificationsStore.fetchNotifications(true).subscribe();
 		});
 
-		function recoverLibraryQueue() {
-			if (libraryQueueRecovery && !libraryQueueRecovery.closed) return;
-			libraryQueueRecovery = libraryStore.refreshLibrarySyncStatus().subscribe();
+		function recoverLibraryQueue(hubName: HubName.Progress | HubName.Notifications) {
+			if (libraryQueueRecovery && !libraryQueueRecovery.closed) {
+				// The two hubs share a read. A second reconnect of either hub starts a new cycle.
+				if (libraryQueueRecoveryHubs.has(hubName)) {
+					libraryQueueRecoveryHubs.clear();
+					libraryQueueRecoveryPending = true;
+				}
+				libraryQueueRecoveryHubs.add(hubName);
+				return;
+			}
+			libraryQueueRecoveryHubs.clear();
+			libraryQueueRecoveryHubs.add(hubName);
+			readLibraryQueue();
+		}
+
+		function readLibraryQueue() {
+			libraryQueueRecovery = libraryStore.refreshLibrarySyncStatus().subscribe({
+				complete: () => {
+					if (!libraryQueueRecoveryPending) return;
+					libraryQueueRecoveryPending = false;
+					readLibraryQueue();
+				},
+			});
 		}
 	}
 
@@ -331,6 +353,8 @@ export const useSignalrStore = defineStore(StoreNames.SignalrStore, () => {
 		activeProgressConnection = null;
 		progressRecovery?.unsubscribe();
 		progressRecovery = null;
+		libraryQueueRecoveryPending = false;
+		libraryQueueRecoveryHubs.clear();
 		libraryQueueRecovery?.unsubscribe();
 		libraryQueueRecovery = undefined;
 		activeDownloadConnection = null;
