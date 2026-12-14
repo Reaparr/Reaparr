@@ -176,7 +176,10 @@ describe('MediaOverview startup visibility', () => {
 		const reads = mock.history.get.filter(({ url }) => url === '/api/PlexMedia');
 		expect(reads.map(({ params }) => [params.page, params.filterOwnedMedia])).toEqual([[1, true]]);
 		expect(reads[0]!.signal?.aborted).toBe(false);
-		const movies = generatePlexMediaSlims({ config: { seed: 45046, movieCount: 1 }, partialData: { id: 102, title: 'Updated', type: PlexMediaType.Movie } });
+		const movies = generatePlexMediaSlims({
+			config: { seed: 45046, movieCount: 1 },
+			partialData: { id: 102, title: 'Updated', type: PlexMediaType.Movie, plexServerId: 1, plexLibraryId: 1 },
+		});
 		page.resolve([200, generateResultDTO(generatePlexMediaStatisticsDTO(movies))]);
 		await flushPromises();
 		expect(store.loading).toBe(false);
