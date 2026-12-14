@@ -31,16 +31,21 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseCommandUnit
         var handler = Mock.Create<GetLibraryMediaFromPlexApiCommandHandler>();
         var progress = Mock.Mock<ILibrarySyncProgressStore>();
         Result? published = null;
-        progress.Setup(x => x.StartAsync(library.Id, library.Type, null))
+        progress
+            .Setup(x => x.StartAsync(library.Id, library.Type, null))
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
-        progress.Setup(x => x.UpdateErrorAsync(library.Id, It.IsAny<Result>()))
+        progress
+            .Setup(x => x.UpdateErrorAsync(library.Id, It.IsAny<Result>()))
             .Callback<int, Result>((_, error) => published = error)
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
 
         // Act
-        var result = await handler.ExecuteAsync(new GetLibraryMediaFromPlexApiCommand(library), new CancellationToken(canceled: true));
+        var result = await handler.ExecuteAsync(
+            new GetLibraryMediaFromPlexApiCommand(library),
+            new CancellationToken(canceled: true)
+        );
 
         // Assert
         result.IsFailed.ShouldBeTrue();
@@ -299,9 +304,7 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseCommandUnit
         var handler = Mock.Create<GetLibraryMediaFromPlexApiCommandHandler>();
         var executor = Mock.Mock<ICommandExecutor>();
         executor
-            .Setup(x =>
-                x.Send(new GetAllMediaByTypeFromPlexApiCommand(library, PlexMediaType.MusicTrack), token)
-            )
+            .Setup(x => x.Send(new GetAllMediaByTypeFromPlexApiCommand(library, PlexMediaType.MusicTrack), token))
             .Callback(cancellation.Cancel)
             .ReturnsAsync(Result.Ok(new List<LibraryMediaItemDTO> { item }))
             .Verifiable(Times.Once());
@@ -572,7 +575,9 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseCommandUnit
             .Verifiable(Times.Once());
 
         // Act
-        var result = await TestHandlerExecuteAsync<LibraryMetadata>(new GetLibraryMediaFromPlexApiCommand(library, type));
+        var result = await TestHandlerExecuteAsync<LibraryMetadata>(
+            new GetLibraryMediaFromPlexApiCommand(library, type)
+        );
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
@@ -662,7 +667,9 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseCommandUnit
             .Verifiable(Times.Once());
 
         // Act
-        var result = await TestHandlerExecuteAsync<LibraryMetadata>(new GetLibraryMediaFromPlexApiCommand(library, type));
+        var result = await TestHandlerExecuteAsync<LibraryMetadata>(
+            new GetLibraryMediaFromPlexApiCommand(library, type)
+        );
 
         // Assert
         result.IsSuccess.ShouldBeTrue();

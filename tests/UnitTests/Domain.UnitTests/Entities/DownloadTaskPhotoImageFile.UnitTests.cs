@@ -64,7 +64,9 @@ public class DownloadTaskPhotoImageFileUnitTests
         file.DownloadTaskType.ToDownloadTaskString().ShouldBe("PhotoAsset");
         "PhotoAsset".ToDownloadTaskType().ShouldBe(DownloadTaskType.PhotoAsset);
         json.ShouldBe("\"PhotoAsset\"");
-        System.Text.Json.JsonSerializer.Deserialize<DownloadTaskType>(json, options).ShouldBe(DownloadTaskType.PhotoAsset);
+        System
+            .Text.Json.JsonSerializer.Deserialize<DownloadTaskType>(json, options)
+            .ShouldBe(DownloadTaskType.PhotoAsset);
     }
 
     [Test]

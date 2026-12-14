@@ -295,7 +295,17 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
             result.IsSuccess.ShouldBeTrue(result.ToString());
             result.Errors.Count.ShouldBe(0);
             result.Value.Select(item => item.RatingKey).ShouldBe(Enumerable.Range(1, 501));
-            requests.ShouldBe([(0, 0), (0, 250), (250, 250), (250, 125), (250, 62), (312, 62), (374, 62), (436, 62), (498, 3)]);
+            requests.ShouldBe([
+                (0, 0),
+                (0, 250),
+                (250, 250),
+                (250, 125),
+                (250, 62),
+                (312, 62),
+                (374, 62),
+                (436, 62),
+                (498, 3),
+            ]);
             received.ShouldBe([250, 312, 374, 436, 498, 501]);
         }
         else
