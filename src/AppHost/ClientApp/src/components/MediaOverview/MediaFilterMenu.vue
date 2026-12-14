@@ -3,7 +3,7 @@
 		class="media-filter-popup"
 		:offset="[0, 12]"
 		:no-esc-dismiss="showMenuSearch"
-		@hide="goBackToMainMenu">
+		@before-show="goBackToMainMenu">
 		<q-list
 			class="media-filter-menu-list"
 			@keyup.esc="closeSearch">
