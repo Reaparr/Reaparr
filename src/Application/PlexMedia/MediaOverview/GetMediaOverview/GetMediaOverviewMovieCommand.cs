@@ -89,31 +89,30 @@ public sealed class GetMediaOverviewMovieCommandHandler
 
         timing.RecordPhase("SnapshotExists");
 
-        var candidates = context.PlexMovies.ApplyFilter(options);
-        var snapshots = context.MediaOverviewMovieSnapshots.Where(snapshot =>
-            allowedLibraryIds.Contains(snapshot.PlexLibraryId)
-            && candidates.Any(movie => movie.Id == snapshot.PlexMovieId)
-        );
-        var orderedSnapshots = ApplyOrder(snapshots, sort.Value.Field, sort.Value.Direction);
-        var ids = await orderedSnapshots
-            .Skip((filter.Page - 1) * filter.PageSize)
-            .Take(filter.PageSize)
-            .Select(x => x.PlexMovieId)
-            .ToListAsync(cancellationToken);
-        timing.RecordPhase("PageIds");
-        var aggregate = await snapshots
+        var candidates = context.PlexMovies.ApplyFilter(options).WhereStreamLanguagesMatch(context, filter);
+        var snapshots = context.MediaOverviewMovieSnapshots.Where(x => allowedLibraryIds.Contains(x.PlexLibraryId));
+        var field = sort.Value.Field;
+        var rows = ApplyOrder(snapshots, field, sort.Value.Direction)
             .Join(
-                context.PlexMovies,
+                candidates,
                 snapshot => snapshot.PlexMovieId,
                 movie => movie.Id,
-                (_, movie) => movie.MediaSize
-            )
-            .GroupBy(_ => 1)
-            .Select(group => new { Count = group.Count(), MediaSize = group.Sum() })
-            .FirstOrDefaultAsync(cancellationToken);
-        var totalCount = aggregate?.Count ?? 0;
-        var mediaSize = aggregate?.MediaSize ?? 0;
-        timing.RecordPhase("Aggregate");
+                (_, movie) =>
+                    new MediaNavigationIndexRow
+                    {
+                        MediaId = movie.Id,
+                        MediaSize = movie.MediaSize,
+                        SearchTitle = field == SortType.Title ? movie.SearchTitle : null,
+                        Year = field == SortType.Year ? movie.Year : null,
+                        QualityValue = field == SortType.VideoQuality ? (int?)movie.VideoQuality : null,
+                        Duration = field == SortType.Duration ? movie.Duration : null,
+                        AddedAt = field == SortType.AddedAt ? movie.AddedAt : default,
+                        UpdatedAt = field == SortType.UpdatedAt ? movie.UpdatedAt : null,
+                    }
+            );
+        var page = await MediaNavigationIndexBuilder.BuildPageAsync(rows, field, filter, cancellationToken);
+        var ids = page.Ids;
+        timing.RecordPhase("RankedPage");
         var items = await context
             .PlexMovies.Where(x => ids.Contains(x.Id))
             .Select(x => new PlexMediaSlimDTO
@@ -169,16 +168,11 @@ public sealed class GetMediaOverviewMovieCommandHandler
             options,
             allowedLibraryIds,
             items,
-            totalCount,
-            mediaSize,
+            page.Count,
+            page.MediaSize,
             cancellationToken
         );
-        result.NavigationIndexes = await BuildNavigationIndexesAsync(
-            orderedSnapshots,
-            context.PlexMovies,
-            sort.Value.Field,
-            cancellationToken
-        );
+        result.NavigationIndexes = page.NavigationIndexes;
         timing.RecordPhase("Statistics");
         if (items.Count > 0)
         {
@@ -210,34 +204,6 @@ public sealed class GetMediaOverviewMovieCommandHandler
             .ToList();
         timing.RecordPhase("Metadata");
         return Result.Ok(result);
-    }
-
-    private static Task<List<MediaNavigationIndexDTO>> BuildNavigationIndexesAsync(
-        IQueryable<MediaOverviewMovieSnapshot> orderedSnapshots,
-        IQueryable<PlexMovie> movies,
-        SortType sortType,
-        CancellationToken cancellationToken
-    )
-    {
-        var navigationRows = orderedSnapshots
-            .Join(
-                movies,
-                snapshot => snapshot.PlexMovieId,
-                movie => movie.Id,
-                (_, movie) =>
-                    new MediaNavigationIndexRow
-                    {
-                        SearchTitle = movie.SearchTitle,
-                        Year = movie.Year,
-                        QualityValue = (int?)movie.VideoQuality,
-                        Duration = movie.Duration,
-                        AddedAt = movie.AddedAt,
-                        UpdatedAt = movie.UpdatedAt,
-                        MediaSize = movie.MediaSize,
-                    }
-            )
-            .AsAsyncEnumerable();
-        return MediaNavigationIndexBuilder.BuildAsync(navigationRows, sortType, cancellationToken);
     }
 
     private static IQueryable<MediaOverviewMovieSnapshot> ApplyOrder(

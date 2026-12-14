@@ -58,6 +58,30 @@ public class MediaQueryFilterUnitTests : BaseUnitTest<MediaQueryFilterUnitTests>
         withoutInclude.QueryHash.ShouldNotBe(withInclude.QueryHash);
     }
 
+    [Test]
+    public void ShouldIdentifyStreamKindLanguageAndQualitySeparately_WhenCachingPages()
+    {
+        // Arrange
+        var original = CreateFilter();
+        var audio = original with { AudioLanguage = "eng" };
+        var subtitle = original with { SubtitleLanguage = "eng" };
+        var both = audio with { SubtitleLanguage = "nld" };
+
+        // Act
+        var hashes = new[]
+        {
+            original.QueryHash,
+            audio.QueryHash,
+            subtitle.QueryHash,
+            both.QueryHash,
+            (both with { SubtitleLanguage = "fra" }).QueryHash,
+            (both with { StreamQuality = VideoQuality.HD }).QueryHash,
+        };
+
+        // Assert
+        hashes.Distinct().Count().ShouldBe(hashes.Length);
+    }
+
     private static MediaQueryFilter CreateFilter(
         int? page = null,
         int? pageSize = null,

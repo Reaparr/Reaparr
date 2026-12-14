@@ -124,7 +124,7 @@ public class GetTvShowMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetTvSho
     }
 
     [Test]
-    public async Task ShouldKeepFilteredPageCountsSeparateFromAllowedLibraryTotals()
+    public async Task ShouldCountEveryMatchingShowBeforePagingAndKeepLibraryTotalsSeparate()
     {
         // Arrange two allowed libraries and one disabled control with the same nonzero counters.
         await SetupDatabase(73303, config =>
@@ -184,8 +184,9 @@ public class GetTvShowMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetTvSho
         result.Value.TotalTvShowCount.ShouldBe(2);
         result.Value.TotalSeasonCount.ShouldBe(42);
         result.Value.TotalEpisodeCount.ShouldBe(86);
-        result.Value.SeasonCount.ShouldBe(2);
-        result.Value.EpisodeCount.ShouldBe(7);
+        result.Value.Items.ShouldHaveSingleItem();
+        result.Value.SeasonCount.ShouldBe(4);
+        result.Value.EpisodeCount.ShouldBe(14);
     }
 
     [Test]

@@ -22,6 +22,7 @@ internal static class MediaOverviewSnapshotQueryExtensions
         var rankPropertyName = ResolveRankProperty(sort.Field);
         return snapshots.Select(snapshot => new MediaNavigationIndexRow
         {
+            MediaId = snapshot.PlexOtherVideoId,
             SearchTitle = snapshot.NavigationTitleLabel,
             Year = snapshot.Year,
             QualityValue = (int?)snapshot.VideoQuality,

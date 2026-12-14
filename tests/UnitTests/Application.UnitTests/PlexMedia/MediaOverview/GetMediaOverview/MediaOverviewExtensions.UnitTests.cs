@@ -169,7 +169,8 @@ public class MediaOverviewExtensionsUnitTests : BaseUnitTest
             page,
             totalCount: emptyScope ? 0 : 9,
             mediaSize: 456,
-            CancellationToken
+            CancellationToken,
+            matchingTvCounts: emptyScope ? (0, 0) : (7, 15)
         );
 
         // Assert
@@ -177,8 +178,8 @@ public class MediaOverviewExtensionsUnitTests : BaseUnitTest
         result.TotalTvShowCount.ShouldBe(emptyScope ? 0 : 9);
         result.TotalSeasonCount.ShouldBe(emptyScope ? 0 : 8);
         result.TotalEpisodeCount.ShouldBe(emptyScope ? 0 : 16);
-        result.SeasonCount.ShouldBe(emptyScope ? 0 : 5);
-        result.EpisodeCount.ShouldBe(emptyScope ? 0 : 11);
+        result.SeasonCount.ShouldBe(emptyScope ? 0 : 7);
+        result.EpisodeCount.ShouldBe(emptyScope ? 0 : 15);
         var statement = reads.ShouldHaveSingleItem();
         statement.ShouldContain("GROUP BY");
         statement.ShouldContain("SUM(");

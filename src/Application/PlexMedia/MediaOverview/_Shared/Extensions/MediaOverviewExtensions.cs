@@ -94,13 +94,14 @@ internal static class MediaOverviewExtensions
         List<PlexMediaSlimDTO> items,
         int totalCount,
         long mediaSize,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        (int Seasons, int Episodes) matchingTvCounts = default
     )
     {
         var totals = await context
             .PlexLibraries.Where(x => allowedLibraryIds.Contains(x.Id))
             .GetMediaTotalsAsync(cancellationToken);
-        var hasUserFilters = options.Filter is not null || filter.ComparisonState.HasValue;
+        var hasUserFilters = options.Filter is not null || filter.ComparisonState.HasValue || filter.HasLanguageFilter;
         var totalSeasonCount = checked((int)totals.Seasons);
         var totalEpisodeCount = checked((int)totals.Episodes);
         var result = new PagedMediaQueryResult
@@ -114,11 +115,11 @@ internal static class MediaOverviewExtensions
             TvShowCount = filter.MediaType == PlexMediaType.TvShow ? totalCount : 0,
             SeasonCount =
                 filter.MediaType == PlexMediaType.TvShow
-                    ? (!hasUserFilters ? totalSeasonCount : items.Sum(x => x.ChildCount))
+                    ? (hasUserFilters ? matchingTvCounts.Seasons : totalSeasonCount)
                     : 0,
             EpisodeCount =
                 filter.MediaType == PlexMediaType.TvShow
-                    ? (!hasUserFilters ? totalEpisodeCount : items.Sum(x => x.GrandChildCount))
+                    ? (hasUserFilters ? matchingTvCounts.Episodes : totalEpisodeCount)
                     : 0,
             TotalMovieCount = filter.MediaType == PlexMediaType.Movie ? totalCount : checked((int)totals.Movies),
             TotalTvShowCount = filter.MediaType == PlexMediaType.TvShow ? totalCount : checked((int)totals.Shows),

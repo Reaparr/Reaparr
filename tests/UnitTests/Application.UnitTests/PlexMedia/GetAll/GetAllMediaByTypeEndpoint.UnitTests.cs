@@ -223,6 +223,113 @@ public class GetAllMediaByTypeEndpointUnitTests
     }
 
     [Test]
+    [Arguments(PlexMediaType.Movie)]
+    [Arguments(PlexMediaType.TvShow)]
+    [Arguments(PlexMediaType.OtherVideos)]
+    public async Task ShouldScopeQualityToTheMatchingStreams_WhenFilteringVideoLanguages(PlexMediaType mediaType)
+    {
+        // Arrange
+        var request = new GetAllMediaByTypeRequest
+        {
+            MediaType = mediaType,
+            AudioLanguage = " ENG ",
+            SubtitleLanguage = "pt-BR",
+            QualityId = 7,
+            GenreId = 42,
+        };
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<GetMediaOverviewCommand>(command =>
+                        command.Filter.MediaType == mediaType
+                        && command.Filter.AudioLanguage == "eng"
+                        && command.Filter.SubtitleLanguage == "pt-br"
+                        && command.Filter.StreamQuality == VideoQuality.FullHD
+                        && command.Filter.Parameters.Filter == "Genres:any:Id:eq:42"
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(Result.Ok(new PagedMediaQueryResult()))
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestEndpointHandleAsync(request);
+
+        // Assert
+        result.IsValid.ShouldBeTrue();
+        result.StatusCode.ShouldBe(200);
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
+    [Arguments("nl", "dut", "nld", "nld")]
+    [Arguments(" EN ", "fre", "eng", "fra")]
+    [Arguments("pt-BR", "es-419", "pt-br", "es-419")]
+    public async Task ShouldCanonicalizeStreamLanguageAliases_WhenForwardingFilter(
+        string audioInput,
+        string subtitleInput,
+        string expectedAudio,
+        string expectedSubtitle
+    )
+    {
+        // Arrange
+        var request = new GetAllMediaByTypeRequest
+        {
+            MediaType = PlexMediaType.Movie,
+            AudioLanguage = audioInput,
+            SubtitleLanguage = subtitleInput,
+        };
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<GetMediaOverviewCommand>(command =>
+                        command.Filter.AudioLanguage == expectedAudio
+                        && command.Filter.SubtitleLanguage == expectedSubtitle
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(Result.Ok(new PagedMediaQueryResult()))
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestEndpointHandleAsync(request);
+
+        // Assert
+        result.IsValid.ShouldBeTrue();
+        result.StatusCode.ShouldBe(200);
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
+    [Arguments(PlexMediaType.PhotoAlbum, "en")]
+    [Arguments(PlexMediaType.MusicArtist, "fra")]
+    [Arguments(PlexMediaType.Movie, "UND")]
+    [Arguments(PlexMediaType.TvShow, " ")]
+    public void ShouldRejectUnsupportedStreamLanguages_WhenLanguageOrMediaTypeIsInvalid(
+        PlexMediaType mediaType,
+        string language
+    )
+    {
+        // Arrange
+        var request = new GetAllMediaByTypeRequest
+        {
+            MediaType = mediaType,
+            AudioLanguage = language,
+            SubtitleLanguage = language,
+        };
+
+        // Act
+        var result = new GetAllMediaByTypeRequestValidator().Validate(request);
+
+        // Assert
+        result
+            .Errors.Select(x => x.PropertyName)
+            .ShouldBe([nameof(request.AudioLanguage), nameof(request.SubtitleLanguage)]);
+    }
+
+    [Test]
     [Arguments(PlexMediaType.Movie, "MediaDataList")]
     [Arguments(PlexMediaType.TvShow, "Qualities")]
     [Arguments(PlexMediaType.OtherVideos, "MediaDataList")]

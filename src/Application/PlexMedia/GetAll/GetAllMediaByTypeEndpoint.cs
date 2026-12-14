@@ -36,6 +36,12 @@ public record GetAllMediaByTypeRequest
     [QueryParam, BindFrom("qualityId")]
     public int? QualityId { get; init; }
 
+    [QueryParam, BindFrom("audioLanguage")]
+    public string? AudioLanguage { get; init; }
+
+    [QueryParam, BindFrom("subtitleLanguage")]
+    public string? SubtitleLanguage { get; init; }
+
     [QueryParam, BindFrom("comparisonState")]
     public PlexMediaComparisonState? ComparisonState { get; init; }
 
@@ -85,6 +91,8 @@ public class GetAllMediaByTypeRequestValidator : Validator<GetAllMediaByTypeRequ
         RuleFor(x => x.QualityId)
             .Null()
             .When(x => x.MediaType is PlexMediaType.PhotoAlbum or PlexMediaType.MusicArtist);
+        RuleFor(x => x.AudioLanguage).Must(IsSupportedStreamLanguage);
+        RuleFor(x => x.SubtitleLanguage).Must(IsSupportedStreamLanguage);
         RuleFor(x => x.ComparisonState).IsInEnum().When(x => x.ComparisonState.HasValue);
         RuleFor(x => x.ComparisonState).Null().When(x => !x.MediaType.SupportsComparison());
         RuleFor(x => x.ComparisonState)
@@ -102,6 +110,14 @@ public class GetAllMediaByTypeRequestValidator : Validator<GetAllMediaByTypeRequ
             .Must((request, sort) => sort.IsSupportedSort(request.MediaType))
             .WithMessage("Sort fields must be supported media sort types.");
     }
+
+    private static bool IsSupportedStreamLanguage(GetAllMediaByTypeRequest request, string? language) =>
+        language is null
+        || (
+            request.MediaType is PlexMediaType.Movie or PlexMediaType.TvShow or PlexMediaType.OtherVideos
+            && !string.IsNullOrWhiteSpace(language)
+            && !string.Equals(language.Trim(), "und", StringComparison.OrdinalIgnoreCase)
+        );
 }
 
 public class GetAllMediaByTypeEndpoint : Endpoint<GetAllMediaByTypeRequest, PlexMediaStatisticsDTO>
@@ -141,6 +157,16 @@ public class GetAllMediaByTypeEndpoint : Endpoint<GetAllMediaByTypeRequest, Plex
                     FilterOfflineMedia = req.FilterOfflineMedia,
                     FilterOwnedMedia = req.FilterOwnedMedia,
                     ComparisonState = req.ComparisonState,
+                    AudioLanguage = req.AudioLanguage is not null
+                        ? StreamLanguageMapper.CanonicalizeIdentifier(req.AudioLanguage)
+                        : null,
+                    SubtitleLanguage = req.SubtitleLanguage is not null
+                        ? StreamLanguageMapper.CanonicalizeIdentifier(req.SubtitleLanguage)
+                        : null,
+                    StreamQuality =
+                        req.QualityId is > 0 && (req.AudioLanguage != null || req.SubtitleLanguage != null)
+                            ? req.QualityId.Value.ToVideoQuality()
+                            : null,
                     Parameters = new FlexQueryParameters
                     {
                         Filter = filter,
@@ -199,7 +225,7 @@ public class GetAllMediaByTypeEndpoint : Endpoint<GetAllMediaByTypeRequest, Plex
         if (req.GenreId is > 0)
             filters.Add($"Genres:any:Id:eq:{req.GenreId}");
 
-        if (req.QualityId is > 0)
+        if (req is { QualityId: > 0, AudioLanguage: null, SubtitleLanguage: null })
         {
             var collection =
                 req.MediaType == PlexMediaType.TvShow ? nameof(PlexTvShow.Qualities) : nameof(PlexMovie.MediaDataList);

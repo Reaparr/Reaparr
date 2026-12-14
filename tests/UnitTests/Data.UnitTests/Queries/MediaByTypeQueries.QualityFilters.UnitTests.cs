@@ -6,6 +6,56 @@ namespace Reaparr.Data.UnitTests;
 public class GetMovieMediaByTypeCommandQualityFiltersUnitTests : BaseCommandUnitTest<GetMovieMediaByTypeCommand>
 {
     [Test]
+    public async Task ShouldExcludeMoviesWithoutKnownSubtitles_WhenQueryingWithoutSnapshots()
+    {
+        // Arrange
+        await SetupDatabase(70589, config =>
+        {
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 2;
+        });
+        var dbContext = IDbContext;
+        var parts = await dbContext.PlexMovieData.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        parts.Count.ShouldBe(2);
+        var dutch = new StreamLanguage { LanguageCode = "nld", LanguageTag = "nl" };
+        dbContext.StreamLanguages.Add(dutch);
+        await dbContext.SaveChangesAsync(CancellationToken);
+        dbContext.PlexMovieDataStreams.Add(
+            new PlexMovieDataStream
+            {
+                MediaDataId = parts[0].Id,
+                PlexApiStreamId = 1,
+                LanguageId = dutch.Id,
+                StreamType = StreamType.Audio,
+            }
+        );
+        await dbContext.SaveChangesAsync(CancellationToken);
+        var command = new GetMovieMediaByTypeCommand(
+            new MediaQueryFilter
+            {
+                MediaType = PlexMediaType.Movie,
+                PlexLibraryId = parts[0].PlexLibraryId,
+                FilterOfflineMedia = false,
+                FilterOwnedMedia = false,
+                SubtitleLanguage = "nld",
+                Parameters = new FlexQueryParameters { Page = 1, PageSize = 10 },
+            }
+        );
+
+        // Act
+        var result = await TestHandlerExecuteAsync<PagedMediaQueryResult>(command);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.Value.TotalCount.ShouldBe(0);
+        result.Value.Items.ShouldBeEmpty();
+        result.Value.NavigationIndexes.ShouldBeEmpty();
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<ApplyComparisonStateCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Test]
     public async Task ShouldSelectOnlyMatchingVideoQuality_WhenFilteringTheRootQualityCollection()
     {
         await SetupDatabase(70351, config =>
