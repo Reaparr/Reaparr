@@ -2,7 +2,9 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vi
 import { createPinia, setActivePinia, type Pinia } from 'pinia';
 import { mountSuspended } from '@nuxt/test-utils/runtime';
 import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-test-base';
-import { useAuthenticationStore, useDialogStore, useSettingsStore } from '@store';
+import { useAuthenticationStore, useDialogStore, useGlobalStore, useSettingsStore } from '@store';
+import { SettingsPaths } from '@api-urls';
+import { generateFailedResultDTO, generateResultDTO, generateSettingsModel } from '@mock';
 import { DialogType } from '@enums';
 import DefaultLayout from '@/layouts/default.vue';
 
@@ -44,70 +46,106 @@ describe('Default layout session callbacks', () => {
 		});
 		hook.mockRestore();
 		vi.useFakeTimers();
-		return { nuxtApp, layout };
+		const navigation = vi.spyOn(nuxtApp.$router, 'push').mockResolvedValue(undefined);
+		const events = subscribeSpyTo(useDialogStore(pinia).getDialogState());
+		const ready = useGlobalStore(pinia).pageReadyObservable;
+		useAuthenticationStore(pinia).isLoggedIn = true;
+		return { nuxtApp, layout, navigation, events, ready };
 	}
 
-	test('Should discard old-session callbacks after quick reauthentication and retain fresh setup and invite callbacks', async () => {
-		// Arrange
-		const settings = useSettingsStore();
-		settings.generalSettings.firstTimeSetup = true;
-		settings.generalSettings.hasBeenInvitedToDiscord = false;
-		const auth = useAuthenticationStore();
-		const dialogs = useDialogStore();
-		await subscribeSpyTo(dialogs.setup()).onComplete();
-		const events = subscribeSpyTo(dialogs.getDialogState());
-		const { nuxtApp } = await renderLayout();
-		const navigation = vi.spyOn(nuxtApp.$router, 'push').mockResolvedValue(undefined);
-		auth.isLoggedIn = true;
+	function serverSettings(firstTimeSetup: boolean, hasBeenInvitedToDiscord: boolean) {
+		const settings = generateSettingsModel({ config: { seed: 42 } });
+		settings.generalSettings.firstTimeSetup = firstTimeSetup;
+		settings.generalSettings.hasBeenInvitedToDiscord = hasBeenInvitedToDiscord;
+		return generateResultDTO(settings);
+	}
 
-		// Act: the session ends after page completion schedules its dialog.
+	test('keeps a configured installation on its page when settings take longer than a second', async () => {
+		const { nuxtApp, navigation, events, ready } = await renderLayout();
+		const response = Promise.withResolvers<[number, unknown]>();
+		mock.onGet(SettingsPaths.getUserSettingsEndpoint()).reply(() => response.promise);
+		const setup = subscribeSpyTo(useSettingsStore(pinia).setup());
+		await nuxtApp.callHook('page:finish');
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(navigation).not.toHaveBeenCalled();
+		expect(events.getValues()).toEqual([]);
+
+		response.resolve([200, serverSettings(false, true)]);
+		await setup.onComplete();
+		ready.next(true);
+		await nextTick();
+		expect(navigation).not.toHaveBeenCalled();
+		expect(events.getValues()).toEqual([]);
+	});
+
+	test('ignores a failed settings load even when startup finishes, then honors a successful refresh', async () => {
+		const { nuxtApp, navigation, events, ready } = await renderLayout();
+		const settings = useSettingsStore(pinia);
+		const path = SettingsPaths.getUserSettingsEndpoint();
+		mock.onGet(path).replyOnce(500, generateFailedResultDTO());
+		await subscribeSpyTo(settings.setup()).onComplete();
+		ready.next(true);
+		await nuxtApp.callHook('page:finish');
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(navigation).not.toHaveBeenCalled();
+		expect(events.getValues()).toEqual([]);
+
+		mock.onGet(path).reply(200, serverSettings(true, false));
+		await subscribeSpyTo(settings.refreshSettings()).onComplete();
+		await nextTick();
+		expect(navigation.mock.calls).toEqual([['/setup']]);
+		expect(events.getValues()).toEqual([]);
+	});
+
+	test('discards the old session and waits for the new settings before inviting to Discord', async () => {
+		const { nuxtApp, navigation, events, ready } = await renderLayout();
+		const settings = useSettingsStore(pinia);
+		const auth = useAuthenticationStore(pinia);
+		const path = SettingsPaths.getUserSettingsEndpoint();
+		mock.onGet(path).replyOnce(200, serverSettings(true, false));
+		await subscribeSpyTo(settings.setup()).onComplete();
 		await nuxtApp.callHook('page:finish');
 		auth.$reset();
+		settings.$reset();
+		ready.next(true);
 		auth.isLoggedIn = true;
-		await vi.advanceTimersByTimeAsync(1000);
-
-		// Assert the old callback cannot show authenticated UI.
-		expect(events.getValues()).toEqual([]);
+		await nextTick();
 		expect(navigation).not.toHaveBeenCalled();
+		expect(events.getValues()).toEqual([]);
 
-		// Act: fresh page completions still make the normal setup and invite decisions.
-		await nuxtApp.callHook('page:finish');
-		await vi.advanceTimersByTimeAsync(1000);
-		expect(navigation.mock.calls).toEqual([['/setup']]);
-		settings.generalSettings.firstTimeSetup = false;
-		await nuxtApp.callHook('page:finish');
-		await vi.advanceTimersByTimeAsync(1000);
-		dialogs.dialogUpdate.complete();
-		await events.onComplete();
-
-		// Assert
+		ready.next(false);
+		mock.onGet(path).reply(200, serverSettings(false, false));
+		await subscribeSpyTo(settings.setup()).onComplete();
+		await nextTick();
+		expect(events.getValues()).toEqual([]);
+		ready.next(true);
+		await nextTick();
+		expect(navigation).not.toHaveBeenCalled();
 		expect(events.getValues()).toEqual([{
 			name: DialogType.DiscordServerInviteDialog, state: true, data: {}, id: undefined,
 		}]);
 	});
 
-	test('Should cancel pending callbacks and detach page hooks when the layout is disposed', async () => {
-		// Arrange
-		const settings = useSettingsStore();
-		settings.generalSettings.firstTimeSetup = false;
-		settings.generalSettings.hasBeenInvitedToDiscord = false;
-		const auth = useAuthenticationStore();
-		const dialogs = useDialogStore();
-		await subscribeSpyTo(dialogs.setup()).onComplete();
-		const events = subscribeSpyTo(dialogs.getDialogState());
-		const { nuxtApp, layout } = await renderLayout();
-		auth.isLoggedIn = true;
-
-		// Act: disposal cancels scheduled work and prevents later hooks scheduling more.
+	test('waits for page completion when settings arrive first and stops watching on disposal', async () => {
+		const { nuxtApp, layout, navigation, events, ready } = await renderLayout();
+		await nuxtApp.callHook('page:start');
+		mock.onGet(SettingsPaths.getUserSettingsEndpoint()).reply(200, serverSettings(true, false));
+		await subscribeSpyTo(useSettingsStore(pinia).setup()).onComplete();
+		ready.next(true);
+		await nextTick();
+		expect(navigation).not.toHaveBeenCalled();
 		await nuxtApp.callHook('page:finish');
+		await nextTick();
+		expect(navigation.mock.calls).toEqual([['/setup']]);
+
+		ready.next(false);
+		await nextTick();
 		layout.unmount();
 		wrapper = undefined;
+		ready.next(true);
 		await nuxtApp.callHook('page:finish');
-		await vi.advanceTimersByTimeAsync(1000);
-		dialogs.dialogUpdate.complete();
-		await events.onComplete();
-
-		// Assert
+		await nextTick();
+		expect(navigation.mock.calls).toEqual([['/setup']]);
 		expect(events.getValues()).toEqual([]);
 	});
 });

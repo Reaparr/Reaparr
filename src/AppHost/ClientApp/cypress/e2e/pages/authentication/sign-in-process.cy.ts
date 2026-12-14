@@ -114,6 +114,16 @@ describe('sign-in-process', () => {
 		});
 	});
 
+	it('opens the wizard on initial navigation when the server requires first-time setup', () => {
+		cy.basePageSetup({ isLoggedIn: true, firstTimeSetup: true, plexAccountCount: 0, plexServerCount: 0 });
+		cy.intercept('GET', SettingsPaths.getUserSettingsEndpoint()).as('firstRunSettings');
+		cy.visit(route('/'));
+		cy.wait('@firstRunSettings').its('response.body.value.generalSettings.firstTimeSetup').should('eq', true);
+		cy.getPageData();
+		cy.getCy('setup-panel-1').should('be.visible');
+		cy.url().should('eq', route('/setup'));
+	});
+
 	it('Should show authentication failures and recover with valid credentials', () => {
 		cy.basePageSetup({
 			isLoggedIn: false,
