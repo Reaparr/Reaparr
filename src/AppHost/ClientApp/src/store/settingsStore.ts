@@ -8,7 +8,7 @@ import { JobTypes, PlexMediaType, type SettingsModelDTO, ViewMode } from '@dto';
 import { useBackgroundJobsStore } from '@store';
 import { StoreNames, type ISetupResult } from '@interfaces';
 import { settingsApi } from '@api';
-import { cloneDeep } from 'lodash-es';
+import { cloneDeep, isEqual, keyBy } from 'lodash-es';
 
 export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 	// State
@@ -72,6 +72,8 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 	let unsubscribeStoreChanges: (() => void) | null = null;
 	let refreshSubscription: Subscription | undefined;
 	let applyingSnapshot = false;
+	let confirmedSettings: SettingsModelDTO | undefined;
+	const mediaQuerySettingsChanged = new Subject<{ visibility: boolean; mediaType: boolean }>();
 
 	// Actions
 	const actions = {
@@ -81,10 +83,6 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 			refreshSubscription = useBackgroundJobsStore().getJobInvalidation(JobTypes.InspectPlexServerJob)
 				.pipe(switchMap(() => actions.refreshSettings())).subscribe();
 			return actions.refreshSettings().pipe(
-				tap((settings) => {
-					if (!settings) return;
-					initializeAutoSave();
-				}),
 				map((settings) => ({
 					name: StoreNames.SettingsStore,
 					isSuccess: settings !== null,
@@ -96,17 +94,33 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 			);
 		},
 		refreshSettings(): Observable<SettingsModelDTO | null> {
+			const beforeRefresh = confirmedSettings;
 			return settingsApi.getUserSettingsEndpoint().pipe(
 				map((result) => result.isSuccess ? result.value ?? null : null),
 				tap((settings) => {
 					if (!settings) return;
+					const previous = confirmedSettings;
+					// A save can finish while the older GET is still in flight.
+					if (beforeRefresh && previous && beforeRefresh !== previous) {
+						confirmedSettings = cloneDeep(settings);
+						preserveChanges(confirmedSettings, beforeRefresh, previous);
+					} else {
+						confirmedSettings = settings;
+					}
+					const merged = cloneDeep(confirmedSettings);
+					if (previous) preserveChanges(merged, previous, state);
+					const visibility = state.generalSettings.hideMediaFromOwnedServers !== merged.generalSettings.hideMediaFromOwnedServers
+						|| state.generalSettings.hideMediaFromOfflineServers !== merged.generalSettings.hideMediaFromOfflineServers;
+					const mediaType = state.displaySettings.allOverviewViewMode !== merged.displaySettings.allOverviewViewMode;
 					applyingSnapshot = true;
 					try {
-						actions.setSettingsState(settings);
+						actions.setSettingsState(merged);
 						set(loaded, true);
 					} finally {
 						applyingSnapshot = false;
 					}
+					initializeAutoSave();
+					if (previous && (visibility || mediaType)) mediaQuerySettingsChanged.next({ visibility, mediaType });
 				}),
 			);
 		},
@@ -194,10 +208,30 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 			set(loaded, false);
 			refreshSubscription?.unsubscribe();
 			tearDownAutoSave();
+			confirmedSettings = undefined;
 			actions.setSettingsState(cloneDeep(defaultState));
 			initializeAutoSave();
 		},
 	};
+
+	function preserveChanges(target: SettingsModelDTO, previous: SettingsModelDTO, current: SettingsModelDTO) {
+		function mergeFields<T extends object>(incoming: T, before: T, after: T) {
+			for (const key of Object.keys(after) as (keyof T)[]) {
+				if (!isEqual(before[key], after[key])) incoming[key] = after[key];
+			}
+		}
+
+		for (const section of Object.keys(current) as (keyof SettingsModelDTO)[]) {
+			if (section !== 'serverSettings') mergeFields(target[section], previous[section], current[section]);
+		}
+		if (isEqual(previous.serverSettings.data, current.serverSettings.data)) return;
+		const before = keyBy(previous.serverSettings.data, 'machineIdentifier');
+		const after = keyBy(current.serverSettings.data, 'machineIdentifier');
+		for (const server of target.serverSettings.data) {
+			const id = server.machineIdentifier;
+			if (before[id] && after[id]) mergeFields(server, before[id], after[id]);
+		}
+	}
 
 	function initializeAutoSave() {
 		if (settingsUpdatedSubscription || unsubscribeStoreChanges) {
@@ -207,7 +241,22 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 		settingsUpdatedSubscription = settingsUpdated.pipe(
 			debounceTime(500),
 			tap((settings) => Log.debug('Settings updated', settings)),
-			switchMap((settings) => settingsApi.updateUserSettingsEndpoint(settings)),
+			switchMap((settings) => {
+				const beforeSave = confirmedSettings;
+				const submitted = cloneDeep(settings);
+				return settingsApi.updateUserSettingsEndpoint(submitted).pipe(
+					tap((result) => {
+						if (!result.isSuccess) return;
+						if (beforeSave && confirmedSettings && beforeSave !== confirmedSettings) {
+							const merged = cloneDeep(confirmedSettings);
+							preserveChanges(merged, beforeSave, submitted);
+							confirmedSettings = merged;
+						} else {
+							confirmedSettings = submitted;
+						}
+					}),
+				);
+			}),
 		)
 			.subscribe();
 
@@ -232,6 +281,7 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 	// Getters
 	const getters = {
 		hasLoadedSettings: computed(() => get(loaded)),
+		getMediaQuerySettingsChanged: () => mediaQuerySettingsChanged.asObservable(),
 		confirmedDownloadSchedule: computed(() => state.downloadManagerSettings.downloadSchedule),
 		debugMode: computed(() => state.debugSettings.debugModeEnabled),
 		shouldMaskServerNames: computed(() => state.debugSettings.maskServerNames),

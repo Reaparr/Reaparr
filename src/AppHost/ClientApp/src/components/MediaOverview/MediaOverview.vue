@@ -173,7 +173,7 @@
 import Log from 'consola';
 import { useSubscription } from '@vueuse/rxjs';
 import { get, set } from '@vueuse/core';
-import { filter, finalize, switchMap, take } from 'rxjs';
+import { filter, finalize, merge, switchMap, take } from 'rxjs';
 import { DialogType } from '@enums';
 import { LibrarySyncJobStatus, type DownloadMediaDTO, ViewMode } from '@dto';
 import { toDownloadSelectionKind } from '@composables/conversion';
@@ -400,10 +400,19 @@ function refreshCompletedLibrary(): void {
 onMounted(() => {
 	resetProgress();
 	useSubscription(
-		useBackgroundJobsStore().getReconnect().pipe(
+		merge(
+			useBackgroundJobsStore().getReconnect(),
+			settingsStore.getMediaQuerySettingsChanged().pipe(
+				filter(({ visibility }) => visibility || mediaOverviewStore.allMediaMode),
+			),
+		).pipe(
 			filter(() => mediaOverviewStore.libraryId === props.libraryId && !get(isLibraryInaccessible)
 				&& !get(isRefreshDisabled) && get(library)?.isEnabled !== false),
-			switchMap(() => mediaOverviewStore.refreshLoadedPages()),
+			switchMap((change) => {
+				if (!change) return mediaOverviewStore.refreshLoadedPages();
+				if (change.mediaType && mediaOverviewStore.allMediaMode) return mediaOverviewStore.initializeLibrary(0);
+				return mediaOverviewStore.refreshMediaDataWithMetadata();
+			}),
 		).subscribe(),
 	);
 

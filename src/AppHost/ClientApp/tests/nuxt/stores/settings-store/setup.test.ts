@@ -60,6 +60,25 @@ describe('SettingsStore.setup()', () => {
 		expect(result.getFirstValue()).toEqual(setupResult);
 	});
 
+	test('starts autosave when refresh recovers from a failed setup', async () => {
+		const store = useSettingsStore();
+		const path = SettingsPaths.getUserSettingsEndpoint();
+		mock.onGet(path).replyOnce(500, generateFailedResultDTO());
+		mock.onGet(path).reply(200, generateResultDTO(generateSettingsModel({ config })));
+		mock.onPut(SettingsPaths.updateUserSettingsEndpoint()).reply((request) => [200, generateResultDTO(JSON.parse(request.data))]);
+		await subscribeSpyTo(store.setup()).onComplete();
+		expect(store.hasLoadedSettings).toBe(false);
+		await subscribeSpyTo(store.refreshSettings()).onComplete();
+		expect(store.hasLoadedSettings).toBe(true);
+		await vi.advanceTimersByTimeAsync(600);
+		expect(mock.history.put).toHaveLength(0);
+
+		store.generalSettings.disableAnimatedBackground = false;
+		await vi.advanceTimersByTimeAsync(600);
+		expect(mock.history.put).toHaveLength(1);
+		expect(JSON.parse(mock.history.put[0]!.data).generalSettings.disableAnimatedBackground).toBe(false);
+	});
+
 	test('Should not initialize autosave when refreshing settings fails', async () => {
 		// Arrange
 		const settingsStore = useSettingsStore();
