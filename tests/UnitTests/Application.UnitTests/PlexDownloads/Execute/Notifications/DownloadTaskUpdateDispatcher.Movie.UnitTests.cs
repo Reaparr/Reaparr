@@ -29,6 +29,36 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
     }
 
     [Test]
+    [Arguments(DownloadStatus.Completed, DownloadStatus.MovePaused)]
+    [Arguments(DownloadStatus.Completed, DownloadStatus.AutoPaused)]
+    [Arguments(DownloadStatus.MoveFinished, DownloadStatus.AutoMovePaused)]
+    [Arguments(DownloadStatus.MoveFinished, DownloadStatus.Paused)]
+    [Arguments(DownloadStatus.DownloadFinished, DownloadStatus.Paused)]
+    public async Task ShouldIgnoreLatePause_WhenFileAdvancedBeforeDispatch(DownloadStatus current, DownloadStatus pause)
+    {
+        // Arrange
+        await SetupDatabase(84342, config => config.MovieDownloadTasksCount = 1);
+        using var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+        file.DownloadStatus = current;
+        file.DataReceived = file.DataTotal = 5000;
+        await db.SaveChangesAsync(CancellationToken);
+        await db.DetermineDownloadStatus(file.ToKey(), CancellationToken);
+        var dispatcher = Sut;
+
+        // Act
+        await dispatcher.OnStatusChangedAsync(file.ToKey(), pause, CancellationToken);
+
+        // Assert
+        var snapshot = await dispatcher.GetSnapshotAsync(CancellationToken);
+        var root = snapshot.Downloads.Single().Downloads.Single();
+        var child = root.Children.Single();
+        (root.Id, root.Status, child.Id, child.Status, child.DataReceived).ShouldBe((file.ParentId, current, file.Id, current, 5000L));
+        dispatcher.GetLifecycleRevision(file.Id).ShouldBe(0L);
+        (await db.DownloadTaskMovieFileLogs.Where(x => x.Status == pause).ToListAsync(CancellationToken)).ShouldBeEmpty();
+    }
+
+    [Test]
     public async Task ShouldSendDeletedIds_WhenStatusChangedToDeleted()
     {
         // Arrange

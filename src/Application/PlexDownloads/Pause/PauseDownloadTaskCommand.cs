@@ -98,14 +98,17 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
                         return await FinishAsync(stopResult.LogIfFailed());
                 }
 
-                // A later child may have finished downloading while earlier children were paused.
-                if (downloadTaskKey.Type == DownloadTaskType.PhotoAsset)
-                {
-                    var current = await _dbContext.GetDownloadStatusAsync(downloadTaskKey);
-                    if (current is null or DownloadStatus.Completed or DownloadStatus.MoveFinished)
-                        continue;
-                    phase = current.Value.ToDownloadTaskPhase();
-                }
+                await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
+                    downloadTaskKey,
+                    command.AutoPause ? DownloadStatus.AutoPaused : DownloadStatus.Paused,
+                    cancellationToken
+                );
+
+                // The guarded pause leaves a child that reached file transfer for the move scheduler below.
+                var current = await _dbContext.GetDownloadStatusAsync(downloadTaskKey);
+                if (current is null or DownloadStatus.Completed or DownloadStatus.MoveFinished)
+                    continue;
+                phase = current.Value.ToDownloadTaskPhase();
             }
 
             // DownloadFinished is already in the file-transfer phase. Cancel a queued or running move before preserving it as paused.
@@ -127,10 +130,8 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
 
                 // A rename can finish during cancellation. Never turn its final output back into a cleanup candidate.
                 if (
-                    downloadTaskKey.Type == DownloadTaskType.PhotoAsset
-                    && await _dbContext.GetDownloadStatusAsync(downloadTaskKey)
-                        is DownloadStatus.Completed
-                            or DownloadStatus.MoveFinished
+                    await _dbContext.GetDownloadStatusAsync(downloadTaskKey)
+                        is null or DownloadStatus.Completed or DownloadStatus.MoveFinished
                 )
                     continue;
 
@@ -142,15 +143,7 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
                     cancellationToken
                 );
                 continueMoveQueue = true;
-
-                continue;
             }
-
-            await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-                downloadTaskKey,
-                command.AutoPause ? DownloadStatus.AutoPaused : DownloadStatus.Paused,
-                cancellationToken
-            );
         }
 
         return await FinishAsync(Result.Ok());
