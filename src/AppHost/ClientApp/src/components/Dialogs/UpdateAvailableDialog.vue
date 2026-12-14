@@ -152,7 +152,7 @@
 import { useUpdateStore } from '@store';
 import { DialogType } from '@enums';
 import { useI18n } from 'vue-i18n';
-import { set } from '@vueuse/core';
+import { get, set } from '@vueuse/core';
 import VueMarkdown from 'vue-markdown-render';
 import QScroll from '@components/Common/QScroll.vue';
 
@@ -169,6 +169,11 @@ const statusTitle = computed(() => {
 });
 
 watch(() => updateStore.newestVersion, () => set(releaseIndex, 0));
+watch(() => updateStore.releaseNotes.length, (length) => {
+	if (get(releaseIndex) >= length) {
+		set(releaseIndex, Math.max(0, length - 1));
+	}
+});
 
 function checkForUpdates(): void {
 	useSubscription(updateStore.checkForUpdate().subscribe());

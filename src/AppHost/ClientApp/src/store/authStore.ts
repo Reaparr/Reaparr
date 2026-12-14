@@ -75,6 +75,10 @@ export const useAuthenticationStore = defineStore(StoreNames.AuthenticationStore
 					Log.info('User credentials updated', result);
 					return actions.refreshCredentials().pipe(
 						map((refresh) => refresh.isSuccess ? refresh : { ...refresh, credentialsSaved: true }),
+						catchError((err) => {
+							Log.error('Credentials were saved but could not be refreshed', err);
+							return of({ isSuccess: false, credentialsSaved: true, statusCode: 999, errors: [], successes: [] });
+						}),
 					);
 				}),
 				catchError((err) => {
