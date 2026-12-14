@@ -27,7 +27,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         return context;
     }
 
-    private void SetupBeginJob()
+    private void SetupBeginJob(int executions = 1)
     {
         var notifications = Mock.Mock<INotificationIntegration>();
         notifications.Setup(x => x.TrackLibrarySyncStartedAsync(It.IsAny<int>())).ReturnsAsync(true);
@@ -41,7 +41,121 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
                 )
             )
             .Returns((IDisposable?)null)
-            .Verifiable(Times.Once());
+            .Verifiable(Times.Exactly(executions));
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldReplaceMoviesOnlyForOutstandingFullRequests_WhenQueueRowIsReused(bool interruptFirst)
+    {
+        SetupDependencies(builder =>
+            builder
+                .RegisterType<MediaOverviewRebuildCoordinator>()
+                .As<IMediaOverviewRebuildCoordinator>()
+                .SingleInstance()
+        );
+        await SetupDatabase(55112, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 2;
+        });
+        using var db = IDbContext;
+        var library = await db.PlexLibraries.SingleAsync(CancellationToken);
+        await db.PlexServerStatuses.ExecuteUpdateAsync(
+            x => x.SetProperty(y => y.IsSuccessful, true),
+            CancellationToken
+        );
+        var reports = new List<CrudMoviesReport>();
+        var modes = new List<bool>();
+        SetupBeginJob(interruptFirst ? 4 : 3);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<CheckQueuedPlexLibraryToSyncCommand>(), CancellationToken))
+            .ReturnsAsync(Result.Ok());
+        Mock.Mock<INotificationHubService>()
+            .Setup(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()))
+            .Returns(Task.CompletedTask);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(It.Is<RefreshLibraryMediaCommand>(c => c.PlexLibraryId == library.Id), CancellationToken)
+            )
+            .Returns(
+                async (RefreshLibraryMediaCommand refresh, CancellationToken token) =>
+                {
+                    modes.Add(refresh.ForceMediaRefresh);
+                    if (interruptFirst && modes.Count == 1)
+                        return Result.Fail<PlexLibrary>(new ExceptionalError(new OperationCanceledException()));
+                    using var source = IDbContext;
+                    var incoming = await source.PlexLibraries.SingleAsync(token);
+                    var movies = await source.PlexMovies.AsNoTracking().ToListAsync(token);
+                    foreach (var movie in movies)
+                        movie.Id = 0;
+                    incoming.Movies.AddRange(movies);
+                    var sync = await Mock.Create<SyncPlexMoviesCommandHandler>()
+                        .ExecuteAsync(
+                            new SyncPlexMoviesCommand(
+                                new InsertMediaMetaDataCommandResponse(incoming),
+                                refresh.ForceMediaRefresh
+                            ),
+                            token
+                        );
+                    if (sync.IsCancelledOrFailed)
+                        return sync.ToResult<PlexLibrary>();
+                    reports.Add(sync.Value);
+                    return Result.Ok(incoming);
+                }
+            );
+        var admission = Mock.Create<QueueLibrarySyncJobCommandHandler>();
+        var ids = await db
+            .PlexMovies.OrderBy(x => x.PlexApiRatingKey)
+            .Select(x => x.Id)
+            .ToArrayAsync(CancellationToken);
+        ids.Length.ShouldBe(2);
+        bool[] requests = interruptFirst ? [true, false, false, true] : [true, false, true];
+        foreach (var full in requests)
+        {
+            var queued = await admission.ExecuteAsync(
+                new QueueLibrarySyncJobCommand([library.Id], true, full),
+                CancellationToken
+            );
+            queued.IsSuccess.ShouldBeTrue();
+            var row = await db.LibrarySyncJobQueues.SingleAsync(CancellationToken);
+            row.Status.ShouldBe(LibrarySyncJobStatus.Queued);
+            row.ForceMediaRefresh.ShouldBe(full || reports.Count == 0);
+            await db.LibrarySyncJobQueues.ExecuteUpdateAsync(
+                x => x.SetProperty(y => y.Status, LibrarySyncJobStatus.Processing),
+                CancellationToken
+            );
+            var context = SetupJobContext(library.PlexServerId, library.Id, CancellationToken);
+            await Sut.Execute(context.Object, CancellationToken);
+            var after = await db.LibrarySyncJobQueues.SingleAsync(CancellationToken);
+            var current = await db
+                .PlexMovies.OrderBy(x => x.PlexApiRatingKey)
+                .Select(x => x.Id)
+                .ToArrayAsync(CancellationToken);
+            if (interruptFirst && modes.Count == 1)
+            {
+                (after.Status, after.ForceMediaRefresh).ShouldBe((LibrarySyncJobStatus.Cancelled, true));
+                current.ShouldBe(ids);
+                continue;
+            }
+            (after.Status, after.ForceMediaRefresh).ShouldBe((LibrarySyncJobStatus.Completed, false));
+            var report = reports.Last();
+            var replacement = reports.Count != 2;
+            (report.CreatedMovies, report.DeletedMovies, report.UpdatedMovies, report.UnchangedMovies).ShouldBe(
+                replacement ? (2, 2, 0, 0) : (0, 0, 0, 2)
+            );
+            current.Length.ShouldBe(2);
+            if (replacement)
+                current.Intersect(ids).ShouldBeEmpty();
+            else
+                current.ShouldBe(ids);
+            ids = current;
+        }
+        modes.ShouldBe(interruptFirst ? new[] { true, true, false, true } : new[] { true, false, true });
+        Mock.Mock<ITelemetry>().Verify();
     }
 
     [Test]
@@ -193,7 +307,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
                     : null
             );
         after[0].IsServerOffline.ShouldBeFalse();
-        after[0].ForceMediaRefresh.ShouldBeTrue();
+        after[0].ForceMediaRefresh.ShouldBe(expectedStatus != LibrarySyncJobStatus.Completed);
         after[1].StartedAt.ShouldBeNull();
         after[1].CompletedAt.ShouldBeNull();
         after[1].CreatedAt.ShouldBe(createdAt);

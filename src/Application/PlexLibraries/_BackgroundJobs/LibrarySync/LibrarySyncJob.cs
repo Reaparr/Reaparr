@@ -272,6 +272,7 @@ public class LibrarySyncJob : IJob
                 s =>
                     s.SetProperty(x => x.Status, status)
                         .SetProperty(x => x.CompletedAt, DateTime.UtcNow)
+                        .SetProperty(x => x.ForceMediaRefresh, false)
                         .SetProperty(x => x.IsServerOffline, false),
                 CancellationToken.None
             ),
