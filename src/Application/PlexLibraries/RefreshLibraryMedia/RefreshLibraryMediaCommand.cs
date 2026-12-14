@@ -34,7 +34,7 @@ public class RefreshLibraryMediaCommandHandler : ICommandHandler<RefreshLibraryM
             .FirstOrDefaultAsync(x => x.Id == command.PlexLibraryId, ct);
 
         if (plexLibrary is null)
-            return ResultExtensions.EntityNotFound(nameof(plexLibrary), command.PlexLibraryId);
+            return ResultExtensions.EntityNotFound(nameof(plexLibrary), command.PlexLibraryId).LogIfFailed();
 
         // Phase 1: Retrieve top-level media belonging to this PlexLibrary
         var syncLibraryMediaResult = await _commandExecutor.Send(
@@ -43,7 +43,7 @@ public class RefreshLibraryMediaCommandHandler : ICommandHandler<RefreshLibraryM
         );
 
         if (syncLibraryMediaResult.IsFailed)
-            return syncLibraryMediaResult.ToResult().LogIfFailed();
+            return syncLibraryMediaResult.ToResult();
 
         return await PersistLibraryMediaAsync(command, syncLibraryMediaResult.Value, ct);
     }
@@ -145,7 +145,7 @@ public class RefreshLibraryMediaCommandHandler : ICommandHandler<RefreshLibraryM
             syncedLibrary = await _dbContext.PlexLibraries.GetAsync(command.PlexLibraryId, ct);
         }
         if (syncedLibrary is null)
-            return ResultExtensions.EntityNotFound(nameof(PlexLibrary), command.PlexLibraryId);
+            return ResultExtensions.EntityNotFound(nameof(PlexLibrary), command.PlexLibraryId).LogIfFailed();
 
         return Result.Ok(syncedLibrary);
     }

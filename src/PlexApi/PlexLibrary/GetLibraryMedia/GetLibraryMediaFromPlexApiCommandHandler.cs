@@ -39,7 +39,7 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
     {
         var original = command.PlexLibrary;
         if (command.MediaType is { } mediaType)
-            return (await RetrieveMediaAsync(original, mediaType, ct)).LogIfFailed();
+            return await RetrieveMediaAsync(original, mediaType, ct);
 
         var preflight = await PrepareLibraryAsync(original, ct);
 
@@ -50,7 +50,6 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
         var result = preflight.IsCancelledOrFailed
             ? preflight.ToResult<LibraryMetadata>()
             : await RetrieveLibraryRootsAsync(preflight.Value.Library, ct);
-        result.LogIfFailed();
         if (result.IsCancelledOrFailed)
             await _librarySyncProgressStore.UpdateErrorAsync(original.Id, result.ToResult());
 
@@ -67,7 +66,7 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
         // Retrieve an updated version of the PlexLibrary
         var sectionsResult = await _commandExecutor.Send(new GetLibrarySectionsCommand(original.PlexServerId), ct);
         if (sectionsResult.IsCancelledOrFailed)
-            return sectionsResult.LogIfFailed().ToResult();
+            return sectionsResult.ToResult();
 
         var library = sectionsResult.Value.Find(x => x.Key == original.Key);
         if (library is null)
@@ -112,7 +111,7 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
 
         var mediaResult = await _commandExecutor.Send(new GetAllMediaByTypeFromPlexApiCommand(library, mediaType), ct);
         if (mediaResult.IsCancelledOrFailed)
-            return mediaResult.LogIfFailed().ToResult<LibraryMetadata>();
+            return mediaResult.ToResult<LibraryMetadata>();
         if (ct.IsCancellationRequested)
             return ResultExtensions.TaskIsCancelled(nameof(GetLibraryMediaFromPlexApiCommand)).LogIfFailed();
 
@@ -162,9 +161,7 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
                         library.OtherVideos.AddRange(media.ToPlexOtherVideos());
                         break;
                     default:
-                        return Result
-                            .Fail("Type {PlexMediaType} is not supported for library retrieval", mediaType)
-                            .LogError();
+                        return Result.Fail("Type {PlexMediaType} is not supported for library retrieval", mediaType);
                 }
 
                 return Result.Ok(metadata);
