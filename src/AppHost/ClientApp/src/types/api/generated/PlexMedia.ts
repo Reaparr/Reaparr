@@ -33,6 +33,7 @@ export class PlexMedia {
    */
   getAllMediaByTypeEndpoint = (
     query: {
+      audioLanguage?: null | string;
       comparisonState?: PlexMediaComparisonState;
       /** @format int32 */
       countryId?: null | number;
@@ -55,6 +56,7 @@ export class PlexMedia {
       /** @format int32 */
       size?: null | number;
       sort?: null | string;
+      subtitleLanguage?: null | string;
     },
     params: RequestParams = {},
   ) =>
@@ -170,6 +172,7 @@ export class PlexMedia {
 
 export class PlexMediaPaths {
   static getAllMediaByTypeEndpoint = (query: {
+    audioLanguage?: null | string;
     comparisonState?: PlexMediaComparisonState;
     /** @format int32 */
     countryId?: null | number;
@@ -192,6 +195,7 @@ export class PlexMediaPaths {
     /** @format int32 */
     size?: null | number;
     sort?: null | string;
+    subtitleLanguage?: null | string;
   }) => queryString.stringifyUrl({ url: `/api/PlexMedia`, query });
 
   static getMediaComparisonDetailsEndpoint = (

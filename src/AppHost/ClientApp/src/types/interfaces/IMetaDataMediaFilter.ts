@@ -6,4 +6,6 @@ export interface IMetaDataMediaFilter {
 	genreId: number;
 	qualityId: number;
 	comparisonState: PlexMediaComparisonState | null;
+	audioLanguage: string;
+	subtitleLanguage: string;
 }

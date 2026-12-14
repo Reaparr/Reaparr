@@ -98,8 +98,8 @@ function setupFamily(family: (typeof families)[number], extraArtists = 0) {
 			roles: [], roleCount: 0, qualities, qualityCount: qualities.length, mediaCount: roots.length,
 			supportedSorts: generateSupportedSorts(family.type),
 		};
-		cy.intercept('GET', PlexLibraryPaths.getLibraryMediaMetadata(library.id, { mediaType: family.type }), { statusCode: 200, body: generateResultDTO(metadata), ...headers });
-		cy.intercept('GET', PlexLibraryPaths.getMetadataFilter(library.id, { mediaType: family.type }), { statusCode: 200, body: generateResultDTO({ countries: [], genres: [7, 8], roles: [], qualities: qualities.map((quality) => quality.id) }), ...headers });
+		cy.intercept('GET', PlexLibraryPaths.getLibraryMediaMetadata(library.id, { excludeRoles: true, mediaType: family.type }), { statusCode: 200, body: generateResultDTO(metadata), ...headers });
+		cy.intercept('GET', PlexLibraryPaths.getMetadataFilter(library.id, { excludeRoles: true, mediaType: family.type }), { statusCode: 200, body: generateResultDTO({ countries: [], genres: [7, 8], roles: [], qualities: qualities.map((quality) => quality.id), audioLanguages: [], subtitleLanguages: [] }), ...headers });
 		cy.intercept('GET', '**/api/PlexMedia*', (request) => {
 			let rows = roots.filter((root) => Number(request.query.plexLibraryId ?? library.id) === library.id && String(request.query.mediaType ?? family.type) === root.type);
 			const query = String(request.query.q ?? '').toLowerCase();

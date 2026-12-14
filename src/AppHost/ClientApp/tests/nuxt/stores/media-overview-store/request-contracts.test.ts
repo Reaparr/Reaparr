@@ -382,8 +382,9 @@ describe('MediaOverviewStore - Request Contracts', () => {
 		expect(store.getMediaItems).toEqual(success.mediaList);
 	});
 
-	test('Should update aggregate totals, available filter IDs, and navigation indexes from media statistics', () => {
+	test('Should update totals and navigation without taking filter options from media statistics', () => {
 		// Arrange
+		useSettingsStore().displaySettings.allOverviewViewMode = PlexMediaType.Movie;
 		const store = useMediaOverviewStore();
 		const statistics = createMediaStatistics(3);
 		statistics.totalMovieCount = 10;
@@ -401,7 +402,7 @@ describe('MediaOverviewStore - Request Contracts', () => {
 		expect(store.allSeasonCount).toBe(12);
 		expect(store.allEpisodeCount).toBe(13);
 		expect(store.allFileSize).toBe(123456);
-		expect(store.availableRoleIds).toEqual([]);
+		expect(store.getRoles).toEqual([]);
 		expect(store.availableCountryIds).toEqual([]);
 		expect(store.availableGenreIds).toEqual([]);
 		expect(store.availableQualityIds).toEqual([]);
@@ -563,6 +564,8 @@ describe('MediaOverviewStore - Request Contracts', () => {
 			genreId: 31,
 			qualityId: 41,
 			comparisonState: PlexMediaComparisonState.Missing,
+			audioLanguage: 'eng',
+			subtitleLanguage: 'nld',
 		};
 		store.addMediaPage(statistics);
 
@@ -570,7 +573,9 @@ describe('MediaOverviewStore - Request Contracts', () => {
 		store.resetMetaDataFilterState();
 
 		// Assert
-		expect(store.metadata).toEqual({ countryId: 0, roleId: 0, genreId: 0, qualityId: 0, comparisonState: null });
+		expect(store.metadata).toEqual({
+			countryId: 0, roleId: 0, genreId: 0, qualityId: 0, comparisonState: null, audioLanguage: '', subtitleLanguage: '',
+		});
 		expect(store.getMediaItems).toEqual(statistics.mediaList);
 	});
 
@@ -583,13 +588,17 @@ describe('MediaOverviewStore - Request Contracts', () => {
 			genreId: 31,
 			qualityId: 41,
 			comparisonState: PlexMediaComparisonState.Missing,
+			audioLanguage: 'eng',
+			subtitleLanguage: 'nld',
 		};
 
 		// Act
 		store.clearMetaDataFilter();
 
 		// Assert
-		expect(store.metadata).toEqual({ countryId: 0, roleId: 0, genreId: 0, qualityId: 0, comparisonState: null });
+		expect(store.metadata).toEqual({
+			countryId: 0, roleId: 0, genreId: 0, qualityId: 0, comparisonState: null, audioLanguage: '', subtitleLanguage: '',
+		});
 		expect(mock.history.get.filter((x) => x.url === '/api/PlexMedia')).toHaveLength(0);
 	});
 

@@ -25,7 +25,7 @@ describe('MediaOverviewSearchBar - photo mode', () => {
 		photoStore.searchQuery = 'existing';
 		mediaOverviewStore.filterQuery = 'generic';
 		const wrapper = await mountSuspended(MediaOverviewSearchBar, {
-			props: { photoMode: true, libraryId: 4 },
+			props: { photoMode: true },
 			global: { plugins: [pinia, i18n()] },
 		});
 

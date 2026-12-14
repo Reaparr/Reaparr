@@ -179,6 +179,9 @@ describe('Queued library refresh visibility', () => {
 				cy.getCy('refresh-mode-incremental-button').click();
 				cy.wait('@queueLibraryRefresh');
 				cy.getCy('media-overview-library-sync-queued-banner').should('be.visible');
+				cy.intercept('GET', PlexLibraryPaths.getMetadataFilter(queuedLibrary.id, { excludeRoles: true, mediaType: PlexMediaType.Movie }), {
+					body: generateResultDTO({ roles: [], genres: [], countries: [], qualities: [], audioLanguages: [], subtitleLanguages: ['nld'] }),
+				}).as('refreshedFilters');
 
 				cy.then(() => {
 					const queue = queues.find((item) => item.plexLibraryId === queuedLibrary.id)!;
@@ -193,6 +196,10 @@ describe('Queued library refresh visibility', () => {
 				cy.then(() => {
 					expect(mediaRequestCount, 'only completion reloads media').to.equal(mediaRequestsBeforeTerminal + 1);
 				});
+				cy.wait('@refreshedFilters');
+				cy.getCy('media-overview-filter-btn').filter(':visible').click();
+				cy.getCy('media-filter-menu-category-subtitleLanguage').click();
+				cy.getCy('media-filter-language-subtitleLanguage-nld').should('contain.text', 'Dutch');
 			});
 	});
 

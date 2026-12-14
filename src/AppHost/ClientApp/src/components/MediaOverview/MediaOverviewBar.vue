@@ -36,7 +36,6 @@
 							class="media-overview-bar__search"
 							align-self="center">
 							<MediaOverviewSearchBar
-								:library-id="libraryId"
 								:photo-mode="photoMode"
 								@photo-search="emit('photo-search', $event)" />
 						</QCol>
@@ -44,7 +43,6 @@
 				</q-toolbar-title>
 				<div class="media-overview-bar__mobile-search">
 					<MediaOverviewSearchBar
-						:library-id="libraryId"
 						:photo-mode="photoMode"
 						@photo-search="emit('photo-search', $event)" />
 				</div>

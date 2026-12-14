@@ -22,7 +22,7 @@
 					:aria-label="$t('components.media-overview.filter-label')"
 					:tooltip-text="$q.screen.lt.md ? $t('components.media-overview.filter-label') : undefined"
 					cy="media-overview-filter-btn">
-					<MediaFilterMenu :library-id="libraryId" />
+					<MediaFilterMenu />
 				</IconButton>
 			</template>
 			<template #append>
@@ -31,9 +31,10 @@
 						v-for="chip in filterChips"
 						:key="chip.id"
 						:value="chip.text"
+						:cy="chip.id"
 						:color="chip.color"
 						removable
-						@remove="useSubscription(chip.unset.subscribe())" />
+						@remove="removeFilterChip(chip.unset)" />
 				</template>
 				<q-btn
 					v-if="searchQuery !== ''"
@@ -52,24 +53,28 @@
 				v-for="chip in filterChips"
 				:key="chip.id"
 				:value="chip.text"
+				:cy="chip.id"
 				:color="chip.color"
 				removable
-				@remove="useSubscription(chip.unset.subscribe())" />
+				@remove="removeFilterChip(chip.unset)" />
 		</div>
 	</div>
 </template>
 
 <script setup lang="ts">
+import type { Observable } from 'rxjs';
 import { useMediaOverviewStore, usePhotoBrowsingStore } from '@store';
 import { useSubscription } from '@vueuse/rxjs';
 
 const props = withDefaults(defineProps<{
-	libraryId?: number;
 	photoMode?: boolean;
 }>(), {
-	libraryId: 0,
 	photoMode: false,
 });
+
+const emit = defineEmits<{
+	(e: 'photo-search', value: string): void;
+}>();
 
 const { t } = useI18n();
 const mediaOverviewStore = useMediaOverviewStore();
@@ -97,9 +102,9 @@ function clearSearch(): void {
 	useSubscription(mediaOverviewStore.clearFilter().subscribe());
 }
 
-const emit = defineEmits<{
-	(e: 'photo-search', value: string): void;
-}>();
+function removeFilterChip(unset: Observable<unknown>): void {
+	useSubscription(unset.subscribe());
+}
 </script>
 
 <style lang="scss">

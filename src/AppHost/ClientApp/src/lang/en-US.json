@@ -701,12 +701,20 @@
 		},
 		"media-filter-menu": {
 			"all": "All",
+			"no-languages": "No matching languages found.",
+			"no-options": "No matching options found.",
+			"load-error": "Could not load filter options.",
+			"retry": "Retry",
+			"search": "Search: {category}",
+			"favorite": "Favorite: {name}",
 			"meta-data": {
 				"country": "Country",
 				"genre": "Genre",
 				"roles": "Roles",
 				"quality": "Quality",
-				"comparison-state": "Media Comparison"
+				"comparison-state": "Media Comparison",
+				"audio-language": "Audio language",
+				"subtitle-language": "Subtitle language"
 			}
 		},
 		"alert-display-debug": {

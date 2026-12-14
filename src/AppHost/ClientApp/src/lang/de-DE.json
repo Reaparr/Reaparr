@@ -695,12 +695,20 @@
         },
         "media-filter-menu": {
             "all": "Alle",
+            "no-languages": "Keine passenden Sprachen gefunden.",
+            "no-options": "Keine passenden Optionen gefunden.",
+            "load-error": "Filteroptionen konnten nicht geladen werden.",
+            "retry": "Erneut versuchen",
+            "search": "Suchen: {category}",
+            "favorite": "Favorit: {name}",
             "meta-data": {
                 "country": "Land",
                 "genre": "Genre",
                 "roles": "Rollen",
                 "quality": "Qualität",
-                "comparison-state": "Medienvergleich"
+                "comparison-state": "Medienvergleich",
+                "audio-language": "Audiosprache",
+                "subtitle-language": "Untertitelsprache"
             }
         },
         "alert-display-debug": {

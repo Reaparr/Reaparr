@@ -114,7 +114,7 @@ describe('MediaOverviewStore - Filter / Nav loading states', () => {
 
 		// Assert — filter arrays should NOT be populated from page response anymore
 		// They come from metadata-filter endpoint instead
-		expect(store.availableRoleIds).toEqual([]);
+		expect(store.getRoles).toEqual([]);
 		expect(store.availableCountryIds).toEqual([]);
 		expect(store.availableGenreIds).toEqual([]);
 		expect(store.availableQualityIds).toEqual([]);

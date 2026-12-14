@@ -169,6 +169,8 @@ export class PlexLibrary {
     plexLibraryId: number,
     query: {
       /** @default false */
+      excludeRoles?: boolean;
+      /** @default false */
       filterOfflineMedia?: null | boolean;
       /** @default false */
       filterOwnedMedia?: null | boolean;
@@ -196,6 +198,8 @@ export class PlexLibrary {
   getMetadataFilter = (
     plexLibraryId: number,
     query: {
+      /** @default false */
+      excludeRoles?: boolean;
       /** @default false */
       filterOfflineMedia?: null | boolean;
       /** @default false */
@@ -270,6 +274,8 @@ export class PlexLibraryPaths {
     plexLibraryId: number,
     query: {
       /** @default false */
+      excludeRoles?: boolean;
+      /** @default false */
       filterOfflineMedia?: null | boolean;
       /** @default false */
       filterOwnedMedia?: null | boolean;
@@ -285,6 +291,8 @@ export class PlexLibraryPaths {
   static getMetadataFilter = (
     plexLibraryId: number,
     query: {
+      /** @default false */
+      excludeRoles?: boolean;
       /** @default false */
       filterOfflineMedia?: null | boolean;
       /** @default false */

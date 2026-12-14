@@ -129,8 +129,8 @@ function setupFamily(family: Family) {
 			{ ...state.defaultFolder, id: 83, mediaType: PlexMediaType.Movie, folderType: FolderType.MovieFolder, directory: '/wrong/movie/default' },
 			state.defaultFolder,
 		]));
-		cy.intercept('GET', PlexLibraryPaths.getLibraryMediaMetadata(library.id, { mediaType: library.type }), reply({ countries: [], countryCount: 0, genres: [], genreCount: 0, roles: [], roleCount: 0, qualities: [], qualityCount: 0, mediaCount: 1, supportedSorts: generateSupportedSorts(library.type) }));
-		cy.intercept('GET', PlexLibraryPaths.getMetadataFilter(library.id, { mediaType: library.type }), reply({ countries: [], genres: [], roles: [], qualities: [] }));
+		cy.intercept('GET', PlexLibraryPaths.getLibraryMediaMetadata(library.id, { excludeRoles: true, mediaType: library.type }), reply({ countries: [], countryCount: 0, genres: [], genreCount: 0, roles: [], roleCount: 0, qualities: [], qualityCount: 0, mediaCount: 1, supportedSorts: generateSupportedSorts(library.type) }));
+		cy.intercept('GET', PlexLibraryPaths.getMetadataFilter(library.id, { excludeRoles: true, mediaType: library.type }), reply({ countries: [], genres: [], roles: [], qualities: [], audioLanguages: [], subtitleLanguages: [] }));
 		cy.intercept({ method: 'GET', pathname: '/api/PlexMedia' }, (request) => {
 			expect(request.query.mediaType).to.equal(library.type);
 			const stats: PlexMediaStatisticsDTO = {

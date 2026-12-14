@@ -43,10 +43,11 @@ export function setupMockPlexLibraryMetaDataEndpoints(
 		});
 
 		cy.intercept('GET', PlexLibraryPaths.getMetadataFilter(library.id, {
+			excludeRoles: true,
 			mediaType: library.type,
 		}), {
 			statusCode: 200,
-			body: generateResultDTO({ roles: [], countries: [], genres: [], qualities: [] }),
+			body: generateResultDTO({ roles: [], countries: [], genres: [], qualities: [], audioLanguages: [], subtitleLanguages: [] }),
 			...headers,
 		});
 	}
