@@ -271,6 +271,34 @@ Deferred proposals, requests for details, and unanswered questions do not belong
 - **Affected code:** `tools/Build/Workflows/DesktopPublishWorkflow.cs`, especially `PrepareFrontendAsync` and `ShouldInstallFrontendDependencies`; desktop publish regression tests.
 - **Reason:** Not provided.
 
+## I202 — 2026-12-13 — Preserve retained files during restart preparation
+
+- **Problem:** Restarting a completed file row can delete its retained copy before discovering that the original source is unavailable.
+- **Proposed fix:** Preserve completed-file protection during restart preparation and check source eligibility before destructive cleanup.
+- **Affected code:** `src/Application/PlexDownloads/Restart/RestartDownloadTaskCommand.cs`, `StopDownloadTaskCommandHandler`, and restart regression tests.
+- **Reason:** Not provided.
+
+## I218 — 2026-12-14 — Preserve pending settings during a server alias save
+
+- **Problem:** Refreshing all settings after an alias change can overwrite a newer speed limit or stream preference before autosave.
+- **Proposed fix:** Reconcile only the accepted alias for the matching machine and ignore stale alias responses.
+- **Affected code:** `src/AppHost/ClientApp/src/store/serverStore.ts`, `settingsStore.ts`, and server dialog tests.
+- **Reason:** Not provided.
+
+## I219 — 2026-12-14 — Preserve photo root errors when one feed succeeds
+
+- **Problem:** A successful folder or unmapped-photo request can hide the other request’s failure and leave an incomplete or empty listing without Retry.
+- **Proposed fix:** Derive one retryable error from both active feeds, preserving successful rows until recovery.
+- **Affected code:** `src/AppHost/ClientApp/src/store/photoBrowsingStore.ts`, `PhotoBrowser.vue`, `PhotoOverviewList.vue`, and photo browsing tests.
+- **Reason:** Not provided.
+
+## I220 — 2026-12-14 — Mask account identity in the editor and validation result
+
+- **Problem:** Editing an account reveals identifying fields despite the screenshot masking preference.
+- **Proposed fix:** Mask existing account names and validation details by default, with temporary reveal for editing and no changes to saved values.
+- **Affected code:** `src/AppHost/ClientApp/src/components/Dialogs/AccountDialog/AccountDialog.vue`, `AccountForm.vue`, `AccountTokenValidateDialog.vue`, and account dialog tests.
+- **Reason:** Not provided.
+
 ## Record format
 
 For each denial, record:
