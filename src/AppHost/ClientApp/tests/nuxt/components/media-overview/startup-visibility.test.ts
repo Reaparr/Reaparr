@@ -150,6 +150,39 @@ describe('MediaOverview startup visibility', () => {
 		expect(store.queryHash).toBe('new');
 	});
 
+	test('keeps the first page of a settings refresh alive across another reconnect', async () => {
+		const settings = useSettingsStore();
+		const store = useMediaOverviewStore();
+		const jobs = useBackgroundJobsStore();
+		const initial = savedVisibilitySettings();
+		initial.generalSettings.hideMediaFromOwnedServers = false;
+		mock.onGet('/api/Settings').replyOnce(200, generateResultDTO(initial));
+		await subscribeSpyTo(settings.setup()).onComplete();
+		useGlobalStore().pageReadyObservable.next(true);
+		mockVisibleMedia();
+		wrapper = await mountSuspended(MediaOverview, { props: { libraryId: 0 }, global: {
+			plugins: [pinia, createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })], stubs,
+		} });
+		await flushPromises();
+		const page = Promise.withResolvers<[number, unknown]>();
+		mock.onGet('/api/Settings').reply(200, generateResultDTO(savedVisibilitySettings()));
+		mock.onGet('/api/PlexMedia').reply(() => page.promise);
+		mock.resetHistory();
+		await subscribeSpyTo(settings.refreshSettings()).onComplete();
+		await flushPromises();
+		expect(store.loading).toBe(true);
+		await subscribeSpyTo(jobs.reconcileAfterReconnect()).onComplete();
+		await flushPromises();
+		const reads = mock.history.get.filter(({ url }) => url === '/api/PlexMedia');
+		expect(reads.map(({ params }) => [params.page, params.filterOwnedMedia])).toEqual([[1, true]]);
+		expect(reads[0]!.signal?.aborted).toBe(false);
+		const movies = generatePlexMediaSlims({ config: { seed: 45046, movieCount: 1 }, partialData: { id: 102, title: 'Updated', type: PlexMediaType.Movie } });
+		page.resolve([200, generateResultDTO(generatePlexMediaStatisticsDTO(movies))]);
+		await flushPromises();
+		expect(store.loading).toBe(false);
+		expect(store.getMediaItems.map(({ title }) => title)).toEqual(['Updated']);
+	});
+
 	test('refreshes loaded pages in place on reconnect and stops when the overview closes', async () => {
 		const jobs = useBackgroundJobsStore();
 		const store = useMediaOverviewStore();

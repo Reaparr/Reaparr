@@ -173,7 +173,7 @@
 import Log from 'consola';
 import { useSubscription } from '@vueuse/rxjs';
 import { get, set } from '@vueuse/core';
-import { filter, finalize, merge, switchMap, take } from 'rxjs';
+import { filter, finalize, switchMap, take } from 'rxjs';
 import { DialogType } from '@enums';
 import { LibrarySyncJobStatus, type DownloadMediaDTO, ViewMode } from '@dto';
 import { toDownloadSelectionKind } from '@composables/conversion';
@@ -397,22 +397,23 @@ function refreshCompletedLibrary(): void {
 	);
 }
 
+const canReadMedia = computed(() => mediaOverviewStore.libraryId === props.libraryId && !get(isLibraryInaccessible)
+	&& !get(isRefreshDisabled) && get(library)?.isEnabled !== false);
+
 onMounted(() => {
 	resetProgress();
 	useSubscription(
-		merge(
-			useBackgroundJobsStore().getReconnect(),
-			settingsStore.getMediaQuerySettingsChanged().pipe(
-				filter(({ visibility }) => visibility || mediaOverviewStore.allMediaMode),
-			),
-		).pipe(
-			filter(() => mediaOverviewStore.libraryId === props.libraryId && !get(isLibraryInaccessible)
-				&& !get(isRefreshDisabled) && get(library)?.isEnabled !== false),
-			switchMap((change) => {
-				if (!change) return mediaOverviewStore.refreshLoadedPages();
-				if (change.mediaType && mediaOverviewStore.allMediaMode) return mediaOverviewStore.initializeLibrary(0);
-				return mediaOverviewStore.refreshMediaDataWithMetadata();
-			}),
+		useBackgroundJobsStore().getReconnect().pipe(
+			filter(() => get(canReadMedia) && !mediaOverviewStore.loading),
+			switchMap(() => mediaOverviewStore.refreshLoadedPages()),
+		).subscribe(),
+	);
+	useSubscription(
+		settingsStore.getMediaQuerySettingsChanged().pipe(
+			filter(({ visibility }) => get(canReadMedia) && (visibility || mediaOverviewStore.allMediaMode)),
+			switchMap(({ mediaType }) => mediaType && mediaOverviewStore.allMediaMode
+				? mediaOverviewStore.initializeLibrary(0)
+				: mediaOverviewStore.refreshMediaDataWithMetadata()),
 		).subscribe(),
 	);
 
