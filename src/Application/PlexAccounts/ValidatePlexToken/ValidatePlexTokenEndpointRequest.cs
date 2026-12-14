@@ -93,7 +93,7 @@ public class ValidatePlexTokenEndpoint
         // If the PlexAPI rejects the token with 401 Unauthorized
         if (validateResult.HasPlex401UnauthorizedError())
         {
-            await PersistValidationResult(req.PlexAccountId, false, null, ct);
+            await PersistValidationResult(req, false, null, ct);
 
             _log.Here()
                 .Warning(
@@ -123,7 +123,7 @@ public class ValidatePlexTokenEndpoint
         if (validateResult.IsSuccess)
         {
             await PersistValidationResult(
-                req.PlexAccountId,
+                req,
                 validateResult.Value.IsValidated,
                 validateResult.Value.ValidatedAt,
                 ct
@@ -164,32 +164,24 @@ public class ValidatePlexTokenEndpoint
     }
 
     private async Task PersistValidationResult(
-        int plexAccountId,
+        ValidatePlexTokenEndpointRequest request,
         bool isValidated,
         DateTime? validatedAt,
         CancellationToken ct
     )
     {
         // Validation is also used before account creation, when there is no database row to update yet.
-        if (plexAccountId <= 0)
+        if (request.PlexAccountId <= 0)
             return;
 
-        var plexAccount = await _dbContext.PlexAccounts.AsTracking().GetAsync(plexAccountId, ct);
-        if (plexAccount is null)
-        {
-            _log.Here()
-                .Warning(
-                    "Could not persist token validation result because PlexAccount with id {PlexAccountId} was not found",
-                    plexAccountId
-                );
-            return;
-        }
-
-        // Only persist validation state. Data returned by the external API must not overwrite other account fields.
-        plexAccount.IsValidated = isValidated;
-        plexAccount.ValidatedAt = isValidated ? validatedAt : null;
-        await _dbContext.SaveChangesAsync(ct);
-
-        await _notificationHubService.SendRefreshNotificationAsync(RefreshDataType.PlexAccount);
+        // Match GetAuthToken in the write itself: a draft or a superseded token cannot validate this row.
+        var updated = await _dbContext.PlexAccounts
+            .Where(x => x.Id == request.PlexAccountId
+                && (x.Username != "" && x.Password != "" ? x.AuthenticationToken : x.CustomAuthenticationToken)
+                    == request.ManualAuthenticationToken)
+            .ExecuteUpdateAsync(p => p.SetProperty(x => x.IsValidated, isValidated)
+                .SetProperty(x => x.ValidatedAt, isValidated ? validatedAt : null), ct);
+        if (updated != 0)
+            await _notificationHubService.SendRefreshNotificationAsync(RefreshDataType.PlexAccount);
     }
 }
