@@ -48,14 +48,10 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
     }
 
     [Test]
-    [Arguments("/library", true, LogEventLevel.Debug)]
-    [Arguments("/library", false, LogEventLevel.Warning)]
-    [Arguments("/identity", false, LogEventLevel.Warning)]
-    public async Task ShouldLogOneRetryOutcomeWithoutQueryCredentials(
-        string path,
-        bool recovers,
-        LogEventLevel expected
-    )
+    [Arguments("/library", true)]
+    [Arguments("/library", false)]
+    [Arguments("/identity", false)]
+    public async Task ShouldLogOnlyVerboseRetryWithoutQueryCredentials(string path, bool recovers)
     {
         // Arrange
         using var capture = TestCorrelator.CreateContext();
@@ -79,19 +75,12 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
 
         // Assert
         response.IsSuccessStatusCode.ShouldBe(recovers);
-        var events = TestCorrelator.GetLogEventsFromContextId(capture.Id).ToArray();
-        events.Select(entry => entry.Level).ShouldBe([LogEventLevel.Verbose, expected]);
-        events[1].GetStringProperty("RequestUri").ShouldBe($"http://plex.test{path}?token=private-value");
-        events[1].GetIntProperty("AttemptCount").ShouldBe(2);
-        events[1].GetIntProperty("RetryCount").ShouldBe(1);
-        events[1].GetIntProperty("StatusCode").ShouldBe((int)response.StatusCode);
-        events[1]
-            .Properties["ElapsedMilliseconds"]
-            .ShouldBeOfType<ScalarValue>()
-            .Value.ShouldBeOfType<double>()
-            .ShouldBeGreaterThan(0);
-        foreach (var entry in events)
-            entry.RenderMessage().ShouldNotContain("private-value");
+        terminal.RequestCount.ShouldBe(2);
+        var retry = TestCorrelator.GetLogEventsFromContextId(capture.Id).ShouldHaveSingleItem();
+        retry.Level.ShouldBe(LogEventLevel.Verbose);
+        retry.GetIntProperty("RetryAttempt").ShouldBe(1);
+        retry.GetIntProperty("RetryCount").ShouldBe(1);
+        retry.RenderMessage().ShouldNotContain("private-value");
     }
 
     [Test]

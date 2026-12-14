@@ -3,7 +3,6 @@ using System.Net;
 using Polly;
 using Polly.Retry;
 using Polly.Timeout;
-using Serilog.Events;
 
 namespace Reaparr.Application;
 
@@ -32,8 +31,6 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
     {
         var progressCallback = request.GetRetryProgressCallback();
         var retryCount = Math.Max(request.GetRetryCount() ?? MAX_RETRY_ATTEMPTS, 0);
-        var started = Stopwatch.GetTimestamp();
-        var plexRequest = request.GetBufferJsonResponse();
 
         var attemptTimeout = request.GetPlexAttemptTimeout();
         var pipeline =
@@ -63,8 +60,6 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
             progressCallback?.Invoke(
                 CreateCompletedProgress(response, request.RequestUri!.ToString(), retries, retryCount)
             );
-            if (retries > 0 && (response.IsSuccessStatusCode || IsTransient(response.StatusCode, plexRequest)))
-                LogOutcome(response.IsSuccessStatusCode, retries, (int)response.StatusCode, null);
             return response;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -75,36 +70,11 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
         {
             var retries = context.Properties.GetValue(_latestRetryAttemptKey, 0);
             progressCallback?.Invoke(CreateCompletedProgress(ex, request.RequestUri!.ToString(), retries, retryCount));
-            if (retries > 0 && IsConnectivityFailure(ex))
-                LogOutcome(false, retries, null, ex.GetType().Name);
             throw;
         }
         finally
         {
             ResilienceContextPool.Shared.Return(context);
-        }
-
-        void LogOutcome(bool succeeded, int retries, int? statusCode, string? failure)
-        {
-            var level = succeeded ? LogEventLevel.Debug : LogEventLevel.Warning;
-            if (!_log.IsEnabled(level))
-                return;
-
-            _log.ForContext("RequestUri", request.RequestUri!.ToString())
-                .Here()
-                .Write(
-                    level,
-                    "HTTP {Method} {RequestPath} {Outcome} after {AttemptCount} attempts ({RetryAttempt} of {RetryCount} retries) in {ElapsedMilliseconds} ms; status {StatusCode}, failure {FailureType}",
-                    request.Method.Method,
-                    request.RequestUri?.AbsolutePath,
-                    succeeded ? "succeeded" : "exhausted retries",
-                    retries + 1,
-                    retries,
-                    retryCount,
-                    Stopwatch.GetElapsedTime(started).TotalMilliseconds,
-                    statusCode,
-                    failure
-                );
         }
     }
 
