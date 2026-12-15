@@ -1304,6 +1304,9 @@
                     "delete-text": "Spowoduje to usunięcie integracji z Reaparr i zatrzymanie wysyłania powiadomień do tego miejsca docelowego.",
                     "configured": "Skonfigurowana",
                     "not-configured": "Nieskonfigurowana",
+                    "unchecked": "Niesprawdzona",
+                    "reachable": "Dostępna przy starcie",
+                    "head-unsupported": "HEAD nieobsługiwane",
                     "load-failed": "Nie udało się wczytać tej integracji powiadomień.",
                     "delete-failed": "Nie udało się usunąć tej integracji powiadomień."
                 },

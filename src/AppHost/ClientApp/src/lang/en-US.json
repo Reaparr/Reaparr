@@ -1309,6 +1309,9 @@
 					"delete-text": "This removes the integration from Reaparr and stops notifications to this destination.",
 					"configured": "Configured",
 					"not-configured": "Not configured",
+					"unchecked": "Not checked",
+					"reachable": "Reachable at startup",
+					"head-unsupported": "HEAD not supported",
 					"load-failed": "Could not load this notification integration.",
 					"delete-failed": "Could not delete this notification integration."
 				},

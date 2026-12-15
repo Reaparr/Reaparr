@@ -829,6 +829,7 @@ export interface IntegrationSummary {
   /** @format uuid */
   id: string;
   name: string;
+  startupCheck?: null | TestConnectionResult;
   type: IntegrationType;
 }
 
@@ -2572,6 +2573,14 @@ export interface SyncPlexServerMediaEndpointRequest {
   forceMediaRefresh: boolean;
 }
 
+export interface TestConnectionResult {
+  errorMessage?: null | string;
+  /** @format int32 */
+  httpStatusCode?: null | number;
+  status: TestConnectionStatus;
+  /** @format date-time */
+  testedAt: string;
+}
 
 export enum TestConnectionStatus {
   Unknown = "Unknown",

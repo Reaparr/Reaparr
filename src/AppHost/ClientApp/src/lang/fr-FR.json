@@ -1305,6 +1305,9 @@
                     "delete-text": "Cette action supprime l’intégration de Reaparr et arrête l’envoi de notifications à cette destination.",
                     "configured": "Configurée",
                     "not-configured": "Non configurée",
+                    "unchecked": "Non vérifiée",
+                    "reachable": "Joignable au démarrage",
+                    "head-unsupported": "HEAD non pris en charge",
                     "load-failed": "Impossible de charger cette intégration de notifications.",
                     "delete-failed": "Impossible de supprimer cette intégration de notifications."
                 },

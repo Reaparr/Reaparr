@@ -1304,6 +1304,9 @@
                     "delete-text": "Dadurch wird die Integration aus Reaparr entfernt und es werden keine Benachrichtigungen mehr an dieses Ziel gesendet.",
                     "configured": "Konfiguriert",
                     "not-configured": "Nicht konfiguriert",
+                    "unchecked": "Nicht geprüft",
+                    "reachable": "Beim Start erreichbar",
+                    "head-unsupported": "HEAD nicht unterstützt",
                     "load-failed": "Diese Benachrichtigungsintegration konnte nicht geladen werden.",
                     "delete-failed": "Diese Benachrichtigungsintegration konnte nicht gelöscht werden."
                 },
