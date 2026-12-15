@@ -1,27 +1,37 @@
-<a href="https://www.reaparr.rocks/"><img src="https://raw.githubusercontent.com/Reaparr/Docs/refs/heads/master/public/og-image.png" alt="Reaparr Logo"></a>
+<a href="https://www.reaparr.rocks/"><img src="https://raw.githubusercontent.com/Reaparr/Docs/refs/heads/master/public/og-image.png" alt="Reaparr: Plex media downloader"></a>
 
-<h4 align="center">Visit <a href="https://www.reaparr.rocks/">www.reaparr.rocks</a> for more information!</h4>
+https://github.com/user-attachments/assets/9da2a09a-b62d-4579-b018-39d00168c739
 
-<h4 align="center"><a href="https://www.reaparr.rocks/screenshots">Screenshots</a></h4>
+# Reaparr
 
-<h4 align="center">
-⭐ Star us on <a href="https://github.com/Reaparr/Reaparr/">GitHub</a>
-and <a href="https://hub.docker.com/r/reaparr/reaparr">DockerHub</a> — it motivates us a lot and helps to pay the
-rent!</h4>
+Reaparr downloads selected media from Plex servers you can access to storage you control. Run it on Windows, macOS, or Linux, or host it with Docker on your server or NAS and use it from a browser.
 
+**[reaparr.rocks](https://www.reaparr.rocks/)** has installers, screenshots, and complete setup guides.
 
+Formerly **PlexRipper**. Reaparr is an independent project, not an official Plex application.
+
+## Screenshots
+
+![Browse movies by poster in Reaparr](https://www.reaparr.rocks/img/new-screenshots/silver-nova-movies-posters.avif)
+
+![Media downloading in the Reaparr Downloads page](https://www.reaparr.rocks/img/screenshots/silver-nova-downloads-progress.avif)
 
 <p align="center">
-  <a href="https://github.com/Reaparr/Reaparr/"><img src="https://img.shields.io/github/stars/reaparr/reaparr?style=social"></a>
-  <a href="https://github.com/Reaparr/Reaparr/"><img src="https://img.shields.io/github/followers/reaparr?style=social"></a>
-  <a href="https://hub.docker.com/r/reaparr/reaparr"><img src="https://img.shields.io/docker/stars/reaparr/reaparr"></a>
-  <a href="https://hub.docker.com/r/reaparr/reaparr"><img src="https://img.shields.io/docker/pulls/plexripper/plexripper?label=Docker%20Pulls&style=flat-square" /></a>
+  <a href="https://www.reaparr.rocks/screenshots"><img src="https://img.shields.io/badge/View_screenshot_gallery-b91c1c?style=for-the-badge" alt="View screenshot gallery"></a>
 </p>
 
-<h4 align="center">Also maximize your Reaparr experience by joining our <a href="https://discord.com/invite/Qa3BtxN77g">
-Discord</a>!</h4>
+## Documentation and support
 
+Read the [documentation](https://www.reaparr.rocks/docs/getting-started), [FAQ](https://www.reaparr.rocks/docs/faq), and [troubleshooting guide](https://www.reaparr.rocks/docs/troubleshooting) on the website. Follow changes in the [release notes](https://www.reaparr.rocks/changelog).
 
+For help, [join Discord](https://discord.com/invite/k2KvDJbnNm) or [open a GitHub issue](https://github.com/Reaparr/Reaparr/issues).
 
+For bug reports, include the Reaparr version, deployment platform, steps to reproduce, and relevant logs with credentials and personal information removed.
 
+## Contributing
 
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [development setup guide](https://www.reaparr.rocks/docs/contributing/dev-setup). Target the `dev` branch for application changes. Documentation and translation contributions are welcome through the [contribution guides](https://www.reaparr.rocks/docs/contributing/overview).
+
+## License
+
+Reaparr is distributed under [GPL-3.0](LICENSE).
