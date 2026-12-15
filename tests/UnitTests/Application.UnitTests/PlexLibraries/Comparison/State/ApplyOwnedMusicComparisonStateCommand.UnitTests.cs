@@ -475,4 +475,108 @@ public class ApplyOwnedMusicComparisonStateCommandUnitTests : BaseCommandUnitTes
         Mock.Mock<IScheduler>()
             .Verify(x => x.QueryJobs(It.IsAny<JobQuery>(), It.IsAny<CancellationToken>()), Times.Never());
     }
+
+    [Test]
+    public async Task ShouldProjectAllArtistStates_WhenOnlyArtistItemsAreRequested()
+    {
+        // Arrange
+        await SetupDatabase(87405, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexMusicLibraryCount = 1;
+            config.MusicArtistCount = 4;
+            config.MusicAlbumCount = 2;
+            config.MusicTrackCount = 2;
+        });
+        var dbContext = IDbContext;
+        var libraries = await dbContext.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        await SetOwnedOverrideAsync(libraries[0].PlexServerId, false);
+        await SetOwnedOverrideAsync(libraries[1].PlexServerId, true);
+        await AddCurrentScopeAsync(libraries[0], libraries[1]);
+        var remoteArtists = await dbContext
+            .PlexMusicArtists.Where(x => x.PlexLibraryId == libraries[0].Id)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        var ownedArtists = await dbContext
+            .PlexMusicArtists.Where(x => x.PlexLibraryId == libraries[1].Id)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        var albums = await dbContext.PlexMusicAlbums.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var tracks = await dbContext.PlexMusicTracks.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+
+        // Artist 0: Owned (all remote albums & tracks covered, no higher quality)
+        // Artist 1: Partial (1 remote track missing)
+        // Artist 2: HigherQuality (all covered, 1 track HigherQuality)
+        // Artist 3: PartialAndHigherQuality (1 remote album missing, 1 track HigherQuality)
+        for (var i = 0; i < 4; i++)
+        {
+            dbContext.PlexMusicArtistComparisons.Add(
+                new PlexMusicArtistComparison
+                {
+                    RemotePlexLibraryId = libraries[0].Id,
+                    OwnedPlexLibraryId = libraries[1].Id,
+                    RemotePlexMediaId = remoteArtists[i].Id,
+                    OwnedPlexMediaId = ownedArtists[i].Id,
+                    MatchType = PlexMediaComparisonMatchType.PlexArtistGuid,
+                    ComparedAt = DateTime.UtcNow,
+                }
+            );
+            var remoteAlbums = albums.Where(x => x.PlexArtistId == remoteArtists[i].Id).ToList();
+            var ownedAlbums = albums.Where(x => x.PlexArtistId == ownedArtists[i].Id).ToList();
+            var albumLimit = i == 3 ? 1 : remoteAlbums.Count;
+            for (var a = 0; a < albumLimit; a++)
+            {
+                dbContext.PlexMusicAlbumComparisons.Add(
+                    new PlexMusicAlbumComparison
+                    {
+                        RemotePlexLibraryId = libraries[0].Id,
+                        OwnedPlexLibraryId = libraries[1].Id,
+                        RemotePlexMediaId = remoteAlbums[a].Id,
+                        OwnedPlexMediaId = ownedAlbums[a].Id,
+                        MatchType = PlexMediaComparisonMatchType.PlexAlbumGuid,
+                        ComparedAt = DateTime.UtcNow,
+                    }
+                );
+                var remoteTracks = tracks.Where(x => x.PlexAlbumId == remoteAlbums[a].Id).ToList();
+                var ownedTracks = tracks.Where(x => x.PlexAlbumId == ownedAlbums[a].Id).ToList();
+                var trackLimit = i == 1 && a == 1 ? 1 : remoteTracks.Count;
+                for (var t = 0; t < trackLimit; t++)
+                {
+                    var isHigher = (i is 2 or 3) && a == 0 && t == 0;
+                    dbContext.PlexMusicTrackComparisons.Add(
+                        new PlexMusicTrackComparison
+                        {
+                            RemotePlexLibraryId = libraries[0].Id,
+                            OwnedPlexLibraryId = libraries[1].Id,
+                            RemotePlexMediaId = remoteTracks[t].Id,
+                            OwnedPlexMediaId = ownedTracks[t].Id,
+                            HitState = isHigher
+                                ? PlexMediaComparisonHitState.HigherQuality
+                                : PlexMediaComparisonHitState.Matched,
+                            MatchType = PlexMediaComparisonMatchType.PlexTrackGuid,
+                            ComparedAt = DateTime.UtcNow,
+                        }
+                    );
+                }
+            }
+        }
+        await dbContext.SaveChangesAsync(CancellationToken);
+
+        var items = ownedArtists.Select(x => x.ToSlimDTOMapper()).ToList();
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new ApplyOwnedMusicComparisonStateCommand(items, libraries[1].Id));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        items
+            .Select(x => x.ComparisonId)
+            .ShouldBe([
+                PlexMediaComparisonState.Owned.ToComparisonId(),
+                PlexMediaComparisonState.Partial.ToComparisonId(),
+                PlexMediaComparisonState.HigherQuality.ToComparisonId(),
+                PlexMediaComparisonState.PartialAndHigherQuality.ToComparisonId(),
+            ]);
+    }
 }
