@@ -23,6 +23,9 @@ public class UserSettingsSerializerUnitTests : BaseUnitTest
         result.DownloadManagerSettings.ShouldBeEquivalentTo(defaultSettings.DownloadManagerSettings);
         result.LanguageSettings.ShouldBeEquivalentTo(defaultSettings.LanguageSettings);
         result.DebugSettings.ShouldBeEquivalentTo(defaultSettings.DebugSettings);
+        result.DebugSettings.AliasServerNames.ShouldBeFalse();
+        result.DebugSettings.AliasLibraryNames.ShouldBeFalse();
+        result.DebugSettings.AliasAccountNames.ShouldBeFalse();
         result.ServerSettings.Data.ShouldBeEquivalentTo(defaultSettings.ServerSettings.Data);
     }
 

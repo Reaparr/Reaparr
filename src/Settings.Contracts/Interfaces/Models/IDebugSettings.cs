@@ -12,5 +12,11 @@ public interface IDebugSettings
 
     bool MaskAccountNames { get; set; }
 
+    bool AliasServerNames { get; set; }
+
+    bool AliasLibraryNames { get; set; }
+
+    bool AliasAccountNames { get; set; }
+
     #endregion
 }

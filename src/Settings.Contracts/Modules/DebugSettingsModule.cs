@@ -12,6 +12,9 @@ public record DebugSettingsModule
             MaskServerNames = false,
             MaskLibraryNames = false,
             MaskAccountNames = false,
+            AliasServerNames = false,
+            AliasLibraryNames = false,
+            AliasAccountNames = false,
         };
 
     public required bool DebugModeEnabled
@@ -33,6 +36,24 @@ public record DebugSettingsModule
     }
 
     public required bool MaskAccountNames
+    {
+        get;
+        set => SetProperty(ref field, value);
+    }
+
+    public bool AliasServerNames
+    {
+        get;
+        set => SetProperty(ref field, value);
+    }
+
+    public bool AliasLibraryNames
+    {
+        get;
+        set => SetProperty(ref field, value);
+    }
+
+    public bool AliasAccountNames
     {
         get;
         set => SetProperty(ref field, value);

@@ -86,6 +86,12 @@ public class ConfigManagerSaveConfigUnitTests : BaseUnitTest<ConfigManager>
         settings.ConfirmationSettings.AskDownloadSeasonConfirmation = false;
         settings.ConfirmationSettings.AskDownloadEpisodeConfirmation = false;
         var request = settings.ToDTO();
+        request.DebugSettings.MaskAccountNames = true;
+        request.DebugSettings.MaskServerNames = true;
+        request.DebugSettings.MaskLibraryNames = true;
+        request.DebugSettings.AliasAccountNames = musicView == ViewMode.Table;
+        request.DebugSettings.AliasServerNames = photoView == ViewMode.Table;
+        request.DebugSettings.AliasLibraryNames = otherVideosView == ViewMode.Table;
         request.DisplaySettings.MusicArtistViewMode = musicView;
         request.DisplaySettings.PhotoAlbumViewMode = photoView;
         request.DisplaySettings.OtherVideosViewMode = otherVideosView;
@@ -137,6 +143,9 @@ public class ConfigManagerSaveConfigUnitTests : BaseUnitTest<ConfigManager>
         original.ConfirmationSettings.AskDownloadTvShowConfirmation = false;
         original.ConfirmationSettings.AskDownloadSeasonConfirmation = false;
         original.ConfirmationSettings.AskDownloadEpisodeConfirmation = false;
+        original.DebugSettings.MaskServerNames = true;
+        original.DebugSettings.MaskLibraryNames = false;
+        original.DebugSettings.MaskAccountNames = true;
         var expected = original.ToDTO();
         var json = JsonNode.Parse(UserSettingsSerializer.Serialize(original))!.AsObject();
         var display = json[nameof(UserSettings.DisplaySettings)]!.AsObject();
@@ -150,6 +159,10 @@ public class ConfigManagerSaveConfigUnitTests : BaseUnitTest<ConfigManager>
         confirmations.Remove(nameof(ConfirmationSettingsModule.AskDownloadPhotoAlbumConfirmation));
         confirmations.Remove(nameof(ConfirmationSettingsModule.AskDownloadPhotoImageConfirmation));
         confirmations.Remove(nameof(ConfirmationSettingsModule.AskDownloadOtherVideosConfirmation));
+        var debug = json[nameof(UserSettings.DebugSettings)]!.AsObject();
+        debug.Remove(nameof(DebugSettingsModule.AliasServerNames));
+        debug.Remove(nameof(DebugSettingsModule.AliasLibraryNames));
+        debug.Remove(nameof(DebugSettingsModule.AliasAccountNames));
         var legacyJson = json.ToJsonString();
         var loadedSettings = new UserSettings();
         SetupDependencies(builder => builder.RegisterInstance<IUserSettings>(loadedSettings));
@@ -173,6 +186,9 @@ public class ConfigManagerSaveConfigUnitTests : BaseUnitTest<ConfigManager>
         loadedSettings.DisplaySettings.MusicArtistViewMode.ShouldBe(ViewMode.Poster);
         loadedSettings.DisplaySettings.PhotoAlbumViewMode.ShouldBe(ViewMode.Poster);
         loadedSettings.DisplaySettings.OtherVideosViewMode.ShouldBe(ViewMode.Poster);
+        loadedSettings.DebugSettings.AliasServerNames.ShouldBeFalse();
+        loadedSettings.DebugSettings.AliasLibraryNames.ShouldBeFalse();
+        loadedSettings.DebugSettings.AliasAccountNames.ShouldBeFalse();
         loadedSettings.ConfirmationSettings.AskDownloadMusicArtistConfirmation.ShouldBeTrue();
         loadedSettings.ConfirmationSettings.AskDownloadMusicAlbumConfirmation.ShouldBeTrue();
         loadedSettings.ConfirmationSettings.AskDownloadMusicTrackConfirmation.ShouldBeTrue();

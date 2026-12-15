@@ -112,21 +112,28 @@ public class DownloadTaskSchedulerUnitTests : BaseUnitTest<DownloadTaskScheduler
         var running = false;
         var interrupted = false;
         scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_INSTANCE_ID).Verifiable(Times.Exactly(3));
-        scheduler.Setup(x => x.QueryFireInstances(It.Is<FireInstanceQuery>(q => IsRunningQuery(q, 0)), CancellationToken))
+        scheduler
+            .Setup(x => x.QueryFireInstances(It.Is<FireInstanceQuery>(q => IsRunningQuery(q, 0)), CancellationToken))
             .ReturnsAsync(() => new PagedResult<FireInstance>(running ? [CreateFireInstance(key)] : [], false))
             .Verifiable(Times.Exactly(2));
         scheduler.Setup(x => x.Exists(jobKey, CancellationToken)).ReturnsAsync(true).Verifiable(Times.Once());
-        scheduler.Setup(x => x.QueryTriggers(It.Is<TriggerQuery>(q => IsTriggerQuery(q, jobKey)), CancellationToken))
+        scheduler
+            .Setup(x => x.QueryTriggers(It.Is<TriggerQuery>(q => IsTriggerQuery(q, jobKey)), CancellationToken))
             .Callback(() => running = true)
             .ReturnsAsync(new PagedResult<TriggerHeader>([], false))
             .Verifiable(Times.Once());
-        scheduler.Setup(x => x.Interrupt(jobKey, CancellationToken))
+        scheduler
+            .Setup(x => x.Interrupt(jobKey, CancellationToken))
             .Callback(() => interrupted = true)
             .ReturnsAsync(true)
             .Verifiable(Times.Once());
-        scheduler.Setup(x => x.QueryFireInstances(
-                It.Is<FireInstanceQuery>(q => IsRunningQuery(q, 0)),
-                It.Is<CancellationToken>(token => token.CanBeCanceled && token != CancellationToken)))
+        scheduler
+            .Setup(x =>
+                x.QueryFireInstances(
+                    It.Is<FireInstanceQuery>(q => IsRunningQuery(q, 0)),
+                    It.Is<CancellationToken>(token => token.CanBeCanceled && token != CancellationToken)
+                )
+            )
             .Callback(() => interrupted.ShouldBeTrue())
             .ReturnsAsync(new PagedResult<FireInstance>([], false))
             .Verifiable(Times.Once());

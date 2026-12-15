@@ -9,4 +9,10 @@ public class DebugSettingsDTO : IDebugSettings
     public required bool MaskLibraryNames { get; set; }
 
     public required bool MaskAccountNames { get; set; }
+
+    public required bool AliasServerNames { get; set; }
+
+    public required bool AliasLibraryNames { get; set; }
+
+    public required bool AliasAccountNames { get; set; }
 }
