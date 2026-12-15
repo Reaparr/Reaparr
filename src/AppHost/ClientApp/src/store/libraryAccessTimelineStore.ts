@@ -121,7 +121,7 @@ export const useLibraryAccessTimelineStore = defineStore(StoreNames.LibraryAcces
 	}
 
 	function getAccountName(event: PlexLibraryAccessTimelineEventDTO): string {
-		return settingsStore.shouldMaskAccountNames ? '**MASKED**' : event.plexAccountName;
+		return settingsStore.displayName('account', event.plexAccountId, event.plexAccountName);
 	}
 
 	function getServerGroupId(event: PlexLibraryAccessTimelineEventDTO): string {
@@ -129,11 +129,11 @@ export const useLibraryAccessTimelineStore = defineStore(StoreNames.LibraryAcces
 	}
 
 	function getServerName(event: PlexLibraryAccessTimelineEventDTO): string {
-		return settingsStore.shouldMaskServerNames ? '**MASKED**' : event.plexServerName ?? '';
+		return settingsStore.displayName('server', event.plexServerId, event.plexServerName ?? '');
 	}
 
 	function getLibraryName(event: PlexLibraryAccessTimelineEventDTO): string {
-		return settingsStore.shouldMaskLibraryNames ? '**MASKED**' : event.plexLibraryName ?? '';
+		return settingsStore.displayName('library', event.plexLibraryId, event.plexLibraryName ?? '');
 	}
 
 	function intervalOverlapsDateWindow(interval: LibraryAccessTimelineInterval, fromMs: number | null, toMs: number | null): boolean {

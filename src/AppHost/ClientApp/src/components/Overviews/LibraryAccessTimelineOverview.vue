@@ -86,7 +86,7 @@ import { get } from '@vueuse/core';
 import { useSubscription } from '@vueuse/rxjs';
 import { orderBy } from 'lodash-es';
 import { useLibraryAccessTimelineStore, useLibraryStore, useServerStore, useSettingsStore } from '@store';
-import type { LibraryAccessTimelineZoomPreset } from '@store';
+import type { LibraryAccessTimelineZoomPreset, NameCategory } from '@store';
 import { SortDirection } from '@dto';
 import { getSortOrder } from '@composables';
 
@@ -128,20 +128,23 @@ const selectedZoomPreset = computed({
 	},
 });
 const hasSelectedServer = computed(() => timelineStore.filters.plexServerId !== null);
-function sortedOptions(names: Map<number, string>) {
+function sortedOptions(names: Map<number, string>, category: NameCategory) {
 	return orderBy(Array.from(names, ([value, label]) => ({ value, label })),
 		[(option) => option.label.toLocaleLowerCase(), (option) => option.value],
-		[getSortOrder(SortDirection.Asc), getSortOrder(SortDirection.Asc)]);
+		[getSortOrder(SortDirection.Asc), getSortOrder(SortDirection.Asc)])
+		.map(({ value, label }) => ({ value, label: settingsStore.displayName(category, value, label) }));
 }
 const serverOptions = computed(() => {
 	const names = new Map<number, string>();
 	for (const event of timelineStore.timeline.events) {
 		if (event.plexServerId != null && event.plexServerName) {
-			names.set(event.plexServerId, settingsStore.shouldMaskServerNames ? '**MASKED**' : event.plexServerName);
+			names.set(event.plexServerId, event.plexServerName);
 		}
 	}
-	for (const server of get(serverStore.getVisibleServers)) names.set(server.id, serverStore.getServerName(server.id));
-	return sortedOptions(names);
+	for (const server of get(serverStore.getVisibleServers)) {
+		names.set(server.id, settingsStore.getServerSettings(server.machineIdentifier)?.plexServerName || server.name);
+	}
+	return sortedOptions(names, 'server');
 });
 const libraryOptions = computed(() => {
 	if (!timelineStore.filters.plexServerId) {
@@ -154,14 +157,14 @@ const libraryOptions = computed(() => {
 	for (const event of timelineStore.timeline.events) {
 		if (event.plexServerId === serverId && event.plexLibraryId != null && event.plexLibraryName
 			&& (inWindow.has(event.plexLibraryId) || event.plexLibraryId === selectedLibraryId.value)) {
-			names.set(event.plexLibraryId, settingsStore.shouldMaskLibraryNames ? '**MASKED**' : event.plexLibraryName);
+			names.set(event.plexLibraryId, event.plexLibraryName);
 		}
 	}
 	for (const library of libraryStore.getLibrariesByServerId(serverId)) {
 		if (!inWindow.size || inWindow.has(library.id) || library.id === selectedLibraryId.value)
-			names.set(library.id, libraryStore.getLibraryName(library.id));
+			names.set(library.id, library.title);
 	}
-	return sortedOptions(names);
+	return sortedOptions(names, 'library');
 });
 
 function selectRow(rowId: string): void {

@@ -165,21 +165,9 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 		}),
 		getDisabledServers: computed((): PlexServerDTO[] => getters.getServers().filter((x) => !x.isEnabled)),
 		getServerName: (serverId: number): string => {
-			if (settingsStore.shouldMaskServerNames) {
-				return '**MASKED**';
-			}
-
 			const server = getters.getServer(serverId);
-			if (!server) {
-				return '**UNKNOWN**';
-			}
-
-			const customName = settingsStore.getServerSettings(server.machineIdentifier)?.plexServerName ?? '';
-			if (customName !== '') {
-				return customName;
-			}
-
-			return server.name;
+			const name = server ? settingsStore.getServerSettings(server.machineIdentifier)?.plexServerName || server.name : '**UNKNOWN**';
+			return settingsStore.displayName('server', serverId, name);
 		},
 		getServerStatus: (plexServerId: number) =>
 			serverConnectionStore

@@ -303,7 +303,7 @@ export const useLibraryStore = defineStore(StoreNames.LibraryStore, () => {
 				state.libraries.filter((library) =>
 					library.plexServerId === plexServerId
 					&& mediaTypes.includes(library.type)),
-				[(library) => mediaTypes.indexOf(library.type), (library) => getters.getLibraryName(library.id).toLocaleLowerCase()],
+				[(library) => mediaTypes.indexOf(library.type), (library) => library.title.toLocaleLowerCase()],
 				getSortOrder(SortDirection.Asc),
 			);
 			let mediaSize = 0;
@@ -376,12 +376,7 @@ export const useLibraryStore = defineStore(StoreNames.LibraryStore, () => {
 			}
 			return null;
 		},
-		getLibraryName: (libraryId: number): string => {
-			if (settingsStore.shouldMaskLibraryNames) {
-				return '**MASKED**';
-			}
-			return getters.getLibrary(libraryId)?.title ?? '';
-		},
+		getLibraryName: (libraryId: number): string => settingsStore.displayName('library', libraryId, getters.getLibrary(libraryId)?.title ?? ''),
 		getLibraryProgress: (libraryId: number): LibrarySyncProgressDTO | null => {
 			return state.progress.find((x) => x.plexLibraryId === libraryId) ?? null;
 		},

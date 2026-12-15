@@ -121,34 +121,16 @@ export const useAccountStore = defineStore(StoreNames.AccountStore, () => {
 		getAccount(id: number): PlexAccountDTO | undefined {
 			return state.accounts.find((x) => x.id === id);
 		},
+		setActiveAccount(id: number) {
+			settingsStore.generalSettings.activeAccountId = id;
+		},
 		getAccountDisplayName(id: number): string {
-			if (settingsStore.shouldMaskAccountNames) {
-				return '**MASKED**';
-			}
-
 			const account = actions.getAccount(id);
-			if (!account) {
-				return '**UNKNOWN**';
-			}
-
-			const customName = account.displayName ?? '';
-			if (customName !== '') {
-				return customName;
-			}
-
-			return account.email;
+			return settingsStore.displayName('account', id, account ? account.displayName || account.email : '**UNKNOWN**');
 		},
 		getAccountUserName(id: number): string {
-			if (settingsStore.shouldMaskAccountNames) {
-				return '**MASKED**';
-			}
-
-			const account = actions.getAccount(id);
-			if (!account) {
-				return '**UNKNOWN**';
-			}
-
-			return account.username;
+			if (settingsStore.shouldMaskAccountNames) return settingsStore.debugSettings.aliasAccountNames ? '' : '**MASKED**';
+			return actions.getAccount(id)?.username ?? '**UNKNOWN**';
 		},
 		/**
      * Checks if there is any enabled account that has access to the server

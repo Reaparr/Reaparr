@@ -10,6 +10,34 @@ import { StoreNames, type ISetupResult } from '@interfaces';
 import { settingsApi } from '@api';
 import { cloneDeep, isEqual, keyBy } from 'lodash-es';
 
+const nameFields = {
+	account: ['maskAccountNames', 'aliasAccountNames'],
+	server: ['maskServerNames', 'aliasServerNames'],
+	library: ['maskLibraryNames', 'aliasLibraryNames'],
+} as const;
+export type NameCategory = keyof typeof nameFields;
+export type NameMode = 'real' | 'masked' | 'alias';
+
+// Keep these lists in order: changing an entry changes existing aliases on every client.
+const names = {
+	account: 'Cedar Willow Maple Birch Aspen Laurel Juniper Elm Oak Spruce Hazel Alder Rowan Clover Cypress Pine Iris Dahlia Violet Jasmine Olive Sage Fern Poppy Linden Ash Moss Ivy Reed Lotus Rose Magnolia'.split(' '),
+	server: 'Atlas Orion Vega Nova Lyra Apollo Comet Aurora Eclipse Zenith Luna Polaris Gemini Solstice Sirius Cosmo Titan Neptune Mercury Saturn Jupiter Mars Venus Andromeda Neptunea Phoenix Opal Pluto Halley Equinox Stellar Nebula'.split(' '),
+	library: 'Horizon Meadow Summit Valley Harbor Cove Grove Prairie Ridge Delta Rain Glacier Canyon Breeze Creek Alpine Dune Coral Ocean Lagoon Cascade Oasis Brook Island Forest Willowbrook Peak Fjord Lake River Bay Coast'.split(' '),
+};
+const modifiers = 'Silver Golden Blue Amber Green Red White Misty Quiet Sunny Clear Deep Bright Wild Hidden Soft North South East West High Little Grand Pale Warm Cool Crystal Velvet Autumn Spring Summer Winter'.split(' ');
+
+function nameAlias(category: NameCategory, id: number): string {
+	const words = names[category];
+	// An odd stride permutes each 32-word block without collisions or stored assignments.
+	let index = id - 1;
+	let name = words[(index * 13) % words.length]!;
+	while (index >= words.length) {
+		index = Math.floor(index / words.length) - 1;
+		name = `${modifiers[(index * 19) % modifiers.length]} ${name}`;
+	}
+	return name;
+}
+
 export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 	// State
 	const defaultState: SettingsModelDTO = {
@@ -20,6 +48,9 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 		},
 		debugSettings: {
 			debugModeEnabled: false,
+			aliasAccountNames: false,
+			aliasServerNames: false,
+			aliasLibraryNames: false,
 			maskLibraryNames: false,
 			maskServerNames: false,
 			maskAccountNames: false,
@@ -164,6 +195,11 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 					Log.error('Could not set view mode for type' + type);
 			}
 		},
+		setNameMode(category: NameCategory, mode: NameMode) {
+			const [mask, alias] = nameFields[category];
+			state.debugSettings[mask] = mode !== 'real';
+			state.debugSettings[alias] = mode === 'alias';
+		},
 		getServerSettings: (machineIdentifier?: string) => machineIdentifier ? state.serverSettings.data.find((user) => user.machineIdentifier === machineIdentifier) : null,
 		isConfirmationEnabled: (type: PlexMediaType) => {
 			switch (type) {
@@ -300,8 +336,20 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 		settingsUpdated = new Subject<SettingsModelDTO>();
 	}
 
+	function getNameMode(category: NameCategory): NameMode {
+		const [mask, alias] = nameFields[category];
+		if (!state.debugSettings[mask]) return 'real';
+		return state.debugSettings[alias] ? 'alias' : 'masked';
+	}
+
 	// Getters
 	const getters = {
+		getNameMode,
+		displayName(category: NameCategory, id: number | null | undefined, original: string): string {
+			const mode = getNameMode(category);
+			if (mode === 'real') return original;
+			return mode === 'alias' && id && id > 0 ? nameAlias(category, id) : '**MASKED**';
+		},
 		hasLoadedSettings: computed(() => get(loaded)),
 		getMediaQuerySettingsChanged: () => mediaQuerySettingsChanged.asObservable(),
 		confirmedDownloadSchedule: computed(() => state.downloadManagerSettings.downloadSchedule),

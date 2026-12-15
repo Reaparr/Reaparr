@@ -810,6 +810,11 @@
 			"invalid-directory": "Directory is not a valid path!",
 			"valid-directory": "Directory is a valid path!"
 		},
+		"name-modes": {
+			"real": "Real names",
+			"masked": "Masked",
+			"aliases": "Aliases"
+		},
 		"commands": {
 			"add-alert": "Add Alert",
 			"back": "Back",
@@ -1112,19 +1117,19 @@
 			"ui": {
 				"general-settings": {
 					"mask-plex-libraries": {
-						"label": "Mask Plex Library Names",
-						"text": "This will mask the names of Plex libraries in the UI. This is useful when taking anonymous screenshots ",
-						"title": "Mask Plex Library Names"
+						"label": "Plex Library Names",
+						"text": "Choose whether Plex library names show their real names, are masked, or use consistent aliases in the UI. Useful when taking anonymous screenshots.",
+						"title": "Plex Library Names"
 					},
 					"mask-plex-accounts": {
-						"label": "Mask Plex Account Names",
-						"text": "This will mask the names of Plex accounts in the UI. This is useful when taking anonymous screenshots.",
-						"title": "Mask Plex Account Names"
+						"label": "Plex Account Names",
+						"text": "Choose whether Plex account names show their real names, are masked, or use consistent aliases in the UI. Useful when taking anonymous screenshots.",
+						"title": "Plex Account Names"
 					},
 					"mask-plex-servers": {
-						"label": "Mask Plex Server Names",
-						"text": "This will mask the names of Plex servers in the UI. This is useful when taking anonymous screenshots.",
-						"title": "Mask Plex Server Names"
+						"label": "Plex Server Names",
+						"text": "Choose whether Plex server names show their real names, are masked, or use consistent aliases in the UI. Useful when taking anonymous screenshots.",
+						"title": "Plex Server Names"
 					},
 					"toggle-animated-background": {
 						"label": "Disable Animated Background",

@@ -23,6 +23,32 @@ describe('SettingsStore autosave regressions', () => {
 		vi.useRealTimers();
 	});
 
+	test('saves independent privacy modes and reproduces neutral aliases in a fresh client', async () => {
+		const store = useSettingsStore();
+		const settings = generateSettingsModel({ config: initialConfig });
+		settings.debugSettings.maskAccountNames = true;
+		mock.onGet(SettingsPaths.getUserSettingsEndpoint()).reply(200, generateResultDTO(settings));
+		mock.onPut(SettingsPaths.updateUserSettingsEndpoint()).reply(200, generateResultDTO(settings));
+		await subscribeSpyTo(store.setup()).onComplete();
+		expect(store.getNameMode('account')).toBe('masked');
+		store.setNameMode('library', 'alias');
+		await vi.advanceTimersByTimeAsync(600);
+		expect(mock.history.put).toHaveLength(1);
+		const saved = JSON.parse(mock.history.put[0]!.data);
+		expect(saved.debugSettings).toMatchObject({
+			maskAccountNames: true, aliasAccountNames: false, maskServerNames: false,
+			aliasServerNames: false, maskLibraryNames: true, aliasLibraryNames: true,
+		});
+		const aliases = Array.from({ length: 1100 }, (_, i) => store.displayName('library', i + 1, 'Secret'));
+		expect(new Set(aliases).size).toBe(aliases.length);
+		expect(aliases.every((label) => /^[A-Za-z ]+$/.test(label) && !label.includes('Secret'))).toBe(true);
+		setActivePinia(createPinia());
+		const other = useSettingsStore();
+		other.setSettingsState(saved);
+		expect(other.displayName('library', 1049, 'Renamed')).toBe(aliases[1048]);
+		expect(other.displayName('library', null, 'Secret')).toBe('**MASKED**');
+	});
+
 	test('refreshes changed backend settings on reconnect without writing them back', async () => {
 		const store = useSettingsStore();
 		const settings = generateSettingsModel({ config: initialConfig });

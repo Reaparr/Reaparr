@@ -247,11 +247,11 @@
 					</div>
 					<div>
 						<dt>{{ t('components.photo-browser.server') }}</dt>
-						<dd>{{ detailsAsset.plexServerName }}</dd>
+						<dd>{{ settingsStore.displayName('server', detailsAsset.plexServerId, detailsAsset.plexServerName) }}</dd>
 					</div>
 					<div>
 						<dt>{{ t('components.photo-browser.library') }}</dt>
-						<dd>{{ detailsAsset.plexLibraryTitle }}</dd>
+						<dd>{{ settingsStore.displayName('library', detailsAsset.plexLibraryId, detailsAsset.plexLibraryTitle) }}</dd>
 					</div>
 					<div v-if="detailsAsset.sourceRootTitle">
 						<dt>{{ t('components.photo-browser.source-root') }}</dt>
@@ -326,7 +326,7 @@
 					class="q-mt-md"
 					:aria-label="t('components.photo-browser.breadcrumbs')">
 					<QBreadcrumbsEl
-						:label="detailsAsset.plexLibraryTitle"
+						:label="settingsStore.displayName('library', detailsAsset.plexLibraryId, detailsAsset.plexLibraryTitle)"
 						:to="libraryRoute(detailsAsset)" />
 					<QBreadcrumbsEl
 						v-for="(breadcrumb, breadcrumbIndex) in detailsAsset.breadcrumbs"
@@ -361,7 +361,7 @@
 								:to="`/photos/${album.plexLibraryId}/details/${album.id}`">
 								<QItemSection>{{ album.title }}</QItemSection>
 								<QItemSection side>
-									{{ album.plexLibraryTitle }}
+									{{ settingsStore.displayName('library', album.plexLibraryId, album.plexLibraryTitle) }}
 								</QItemSection>
 							</QItem>
 						</template>
@@ -388,7 +388,7 @@ import { clamp } from 'lodash-es';
 import type { DockPassThroughMethodOptions } from 'primevue/dock';
 import { PhotoAssetKind, PhotoItemKind, type PhotoAssetBrowseDTO, type PhotoAssetInspectionDTO } from '@dto';
 import type { PhotoOverviewItem, PhotoViewerSlide } from '@/store/photoBrowsingStore';
-import { useMediaStore, usePhotoBrowsingStore } from '@store';
+import { useMediaStore, usePhotoBrowsingStore, useSettingsStore } from '@store';
 
 type PhotoDockItem = {
 	label: string;
@@ -397,6 +397,7 @@ type PhotoDockItem = {
 	action: () => void;
 };
 
+const settingsStore = useSettingsStore();
 const detailsTitleId = 'photo-asset-details-title';
 const dockPassThrough = {
 	itemLink: ({ context }: DockPassThroughMethodOptions) => ({

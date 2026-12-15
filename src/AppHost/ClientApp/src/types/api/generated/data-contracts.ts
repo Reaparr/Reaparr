@@ -306,6 +306,9 @@ export interface DateTimeSettingsDTO {
 }
 
 export interface DebugSettingsDTO {
+  aliasAccountNames: boolean;
+  aliasLibraryNames: boolean;
+  aliasServerNames: boolean;
   debugModeEnabled: boolean;
   maskAccountNames: boolean;
   maskLibraryNames: boolean;

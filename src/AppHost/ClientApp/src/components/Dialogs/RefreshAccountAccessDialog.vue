@@ -30,7 +30,7 @@
 					:key="plexAccount.plexAccountId"
 					:data-cy="`refresh-account-access-tab-${plexAccount.plexAccountId}`"
 					:name="plexAccount.plexAccountId"
-					:label="settingsStore.shouldMaskAccountNames ? '**MASKED**' : plexAccount.plexAccountName" />
+					:label="settingsStore.displayName('account', plexAccount.plexAccountId, plexAccount.plexAccountName)" />
 			</q-tabs>
 			<q-separator />
 		</template>
@@ -113,7 +113,7 @@
 									<QText
 										:bold="node.isServer? 'bold' : 'regular'"
 										class="access-dialog-title q-ml-sm q-mt-auto"
-										:value="(node.isServer ? settingsStore.shouldMaskServerNames : settingsStore.shouldMaskLibraryNames) ? '**MASKED**' : node.name"
+										:value="node.isServer ? settingsStore.displayName('server', node.plexServerId, node.name) : settingsStore.displayName('library', node.plexLibraryId, node.name)"
 										size="body2"
 										:cy="`access-dialog-title-${node.id}`" />
 								</QCol>
@@ -195,7 +195,7 @@ interface IAccessRow {
 	plexServerId: number;
 	state: PlexAccessState;
 }
-type LibraryNode = IAccessRow & { isServer: false; libraryType?: PlexMediaType };
+type LibraryNode = IAccessRow & { isServer: false; plexLibraryId: number; libraryType?: PlexMediaType };
 type ServerNode = IAccessRow & {
 	isServer: true;
 	status: AccessReportStatus;
@@ -257,6 +257,7 @@ const plexAccessNodes = computed((): IPlexAccountAccessRapportNode[] => {
 			children: sortBy(x.libraryAccess.map((y): LibraryNode => {
 				return {
 					id: `server-${x.plexServerId}-lib-${y.plexLibraryId}`,
+					plexLibraryId: y.plexLibraryId,
 					libraryType: libraryStore.getLibrary(y.plexLibraryId)?.type,
 					name: y.plexLibraryName,
 					plexServerId: y.plexServerId,

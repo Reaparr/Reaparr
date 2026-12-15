@@ -148,7 +148,7 @@ function isActiveLibrary(libraryId: number): boolean {
 function filterLibraries(plexServerId: number): PlexLibraryDTO[] {
 	return orderBy(
 		libraryStore.getLibrariesByServerId(plexServerId),
-		[(library) => getLibraryTypeSortOrder(library.type), (library) => libraryStore.getLibraryName(library.id).toLocaleLowerCase()],
+		[(library) => getLibraryTypeSortOrder(library.type), (library) => library.title.toLocaleLowerCase()],
 		[getSortOrder(SortDirection.Asc), getSortOrder(SortDirection.Asc)],
 	);
 }

@@ -23,6 +23,9 @@ export function generateSettingsModel({
 		},
 		debugSettings: {
 			debugModeEnabled: false,
+			aliasAccountNames: false,
+			aliasServerNames: false,
+			aliasLibraryNames: false,
 			maskAccountNames: false,
 			maskLibraryNames: false,
 			maskServerNames: false,

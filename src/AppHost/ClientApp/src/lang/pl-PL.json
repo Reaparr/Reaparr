@@ -804,6 +804,11 @@
             "invalid-directory": "Katalog nie jest prawidłową ścieżką!",
             "valid-directory": "Katalog jest prawidłową ścieżką!"
         },
+        "name-modes": {
+            "real": "Prawdziwe nazwy",
+            "masked": "Zamaskowane",
+            "aliases": "Aliasy"
+        },
         "commands": {
             "add-alert": "Dodaj alert",
             "back": "Wróć",
@@ -1107,19 +1112,19 @@
             "ui": {
                 "general-settings": {
                     "mask-plex-libraries": {
-                        "label": "Ukryj nazwy bibliotek Plex",
-                        "text": "To ukryje nazwy bibliotek Plex w interfejsie użytkownika. Jest to przydatne podczas robienia anonimowych zrzutów ekranu.",
-                        "title": "Ukryj nazwy bibliotek Plex"
+                        "label": "Nazwy bibliotek Plex",
+                        "text": "Wybierz, czy nazwy bibliotek Plex w interfejsie użytkownika mają wyświetlać prawdziwe nazwy, być zamaskowane, czy używać spójnych aliasów. Przydatne podczas robienia anonimowych zrzutów ekranu.",
+                        "title": "Nazwy bibliotek Plex"
                     },
                     "mask-plex-accounts": {
-                        "label": "Ukryj nazwy serwerów Plex",
-                        "text": "Spowoduje to zamaskowanie nazw kont Plex w interfejsie użytkownika. Jest to przydatne podczas robienia anonimowych zrzutów ekranu.",
-                        "title": "Maskuj nazwy kont Plex"
+                        "label": "Nazwy kont Plex",
+                        "text": "Wybierz, czy nazwy kont Plex w interfejsie użytkownika mają wyświetlać prawdziwe nazwy, być zamaskowane, czy używać spójnych aliasów. Przydatne podczas robienia anonimowych zrzutów ekranu.",
+                        "title": "Nazwy kont Plex"
                     },
                     "mask-plex-servers": {
-                        "label": "Ukryj nazwy serwerów Plex",
-                        "text": "To ukryje nazwy serwerów Plex w interfejsie użytkownika. Jest to przydatne podczas robienia anonimowych zrzutów ekranu.",
-                        "title": "Ukryj nazwy serwerów Plex"
+                        "label": "Nazwy serwerów Plex",
+                        "text": "Wybierz, czy nazwy serwerów Plex w interfejsie użytkownika mają wyświetlać prawdziwe nazwy, być zamaskowane, czy używać spójnych aliasów. Przydatne podczas robienia anonimowych zrzutów ekranu.",
+                        "title": "Nazwy serwerów Plex"
                     },
                     "toggle-animated-background": {
                         "label": "Wyłącz animowane tło",

@@ -21,7 +21,7 @@
 						v-close-popup
 						clickable
 						tabindex="0"
-						@click="updateActiveAccountId(account.id)">
+						@click="accountStore.setActiveAccount(account.id)">
 						<q-item-section class="account-selector-details">
 							<q-item-label>{{ account.displayName }}</q-item-label>
 							<q-item-label
@@ -65,12 +65,11 @@
 </template>
 
 <script setup lang="ts">
-import { useSettingsStore, useAccountStore, useAuthenticationStore, useDialogStore } from '@store';
+import { useAccountStore, useAuthenticationStore, useDialogStore } from '@store';
 import { useI18n } from 'vue-i18n';
 import { useSubscription } from '@vueuse/rxjs';
 
 const { t } = useI18n();
-const settingsStore = useSettingsStore();
 const accountStore = useAccountStore();
 const authStore = useAuthenticationStore();
 const dialogStore = useDialogStore();
@@ -98,9 +97,6 @@ const accountsDisplay = computed(() => {
 	];
 });
 
-function updateActiveAccountId(accountId: number): void {
-	settingsStore.generalSettings.activeAccountId = accountId;
-}
 function onLogOut(): void {
 	useSubscription(authStore.logout().subscribe());
 }
