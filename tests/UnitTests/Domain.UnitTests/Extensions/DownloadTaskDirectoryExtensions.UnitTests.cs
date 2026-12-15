@@ -64,6 +64,27 @@ public class DownloadTaskDirectoryExtensionsUnitTests : BaseUnitTest
         Should.Throw<ArgumentOutOfRangeException>(() => directory.GetDestinationDirectory((DownloadTaskType)999));
     }
 
+    [Test]
+    public void ShouldMatchStrippedDownloadFilePathAndDestinationFilePath_WhenFileNameIsBetween247And255Characters()
+    {
+        // Arrange
+        var directory = CreateDirectory();
+        directory.DestinationRootPath = Path.Combine(directory.DownloadRootPath, "Music");
+        var fileName = new string('a', 245) + ".flac";
+        fileName.Length.ShouldBe(250);
+        var downloadFilePath = Path.Combine(
+            directory.GetDownloadDirectory(DownloadTaskType.MusicTrackData),
+            fileName.AddReaparrTempSuffixToFileName()
+        );
+
+        // Act
+        var destinationFilePath = directory.GetDestinationFilePath(DownloadTaskType.MusicTrackData, fileName);
+
+        // Assert
+        downloadFilePath.RemoveReapTempSuffix().ShouldBe(destinationFilePath);
+        Path.GetFileName(destinationFilePath).Length.ShouldBeLessThanOrEqualTo(246);
+    }
+
     private static DownloadTaskDirectory CreateDirectory() =>
         new()
         {
