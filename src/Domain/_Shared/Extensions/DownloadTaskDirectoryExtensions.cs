@@ -82,5 +82,5 @@ public static class DownloadTaskDirectoryExtensions
         this DownloadTaskDirectory directory,
         DownloadTaskType type,
         string fileName
-    ) => Path.Join(directory.GetDestinationDirectory(type), fileName);
+    ) => Path.Join(directory.GetDestinationDirectory(type), fileName.ClampDownloadFileName());
 }
