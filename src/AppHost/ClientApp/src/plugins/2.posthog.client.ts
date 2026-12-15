@@ -55,6 +55,10 @@ const credentialPropertyNames: Record<string, true> = {
 	cookie: true, cookies: true, setcookie: true, credential: true, credentials: true, secret: true, sid: true,
 	headervalue: true, verificationcode: true,
 };
+const ignoredBrowserExceptionPatterns: readonly RegExp[] = [
+	/^ResizeObserver loop (?:completed with undelivered notifications\.?|limit exceeded)$/i,
+	/autofillFieldData\.autoCompleteType\.includes/i,
+];
 
 function normalizedPropertyName(name: string): string {
 	return name.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
@@ -191,8 +195,27 @@ function sanitizeValue(value: unknown, propertyName: string): unknown {
 	return sanitized;
 }
 
-/** Retain diagnostic properties and original exception context while redacting credential fields. */
-export function sanitizeCapture(result: CaptureResult): CaptureResult {
+function isIgnoredBrowserException(result: CaptureResult): boolean {
+	if (result.event !== '$exception') return false;
+	const properties = result.properties;
+	const messages: string[] = [];
+	if (typeof properties.$exception_message === 'string') messages.push(properties.$exception_message);
+	if (Array.isArray(properties.$exception_list)) {
+		for (const item of properties.$exception_list) {
+			if (item && typeof item === 'object' && typeof (item as { value?: unknown }).value === 'string') {
+				messages.push((item as { value: string }).value);
+			}
+		}
+	}
+	return messages.some((message) => {
+		const trimmed = message.trim();
+		return ignoredBrowserExceptionPatterns.some((pattern) => pattern.test(trimmed));
+	});
+}
+
+/** Retain diagnostic properties and original exception context while dropping known browser noise and redacting credentials. */
+export function sanitizeCapture(result: CaptureResult): CaptureResult | null {
+	if (isIgnoredBrowserException(result)) return null;
 	return {
 		...result,
 		properties: {
