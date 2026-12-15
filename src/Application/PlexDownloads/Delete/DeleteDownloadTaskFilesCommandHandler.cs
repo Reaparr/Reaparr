@@ -158,12 +158,16 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         foreach (var owner in matches)
         {
             var directory = owner.DirectoryMeta.GetDownloadDirectory(DownloadTaskType.PhotoAsset);
-            var plain = _path.GetFullPath(_path.Combine(directory, owner.FileName.ClampDownloadFileName()));
+            var plain = _path.GetFullPath(_path.Combine(directory, owner.FileName.ClampDownloadFileName(directory)));
             if (
                 owner.DownloadStatus
                 is not (DownloadStatus.Completed or DownloadStatus.MoveFinished or DownloadStatus.Stopped)
             )
-                paths.Add(_path.GetFullPath(_path.Combine(directory, owner.FileName.AddReaparrTempSuffixToFileName())));
+                paths.Add(
+                    _path.GetFullPath(
+                        _path.Combine(directory, owner.FileName.AddReaparrTempSuffixToFileName(directory))
+                    )
+                );
 
             // Move recovery accepts the plain source, and global retention is not captured on the row.
             if (

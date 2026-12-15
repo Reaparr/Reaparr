@@ -72,8 +72,11 @@ public static class DownloadTaskDirectoryExtensions
     public static string GetDestinationDirectory(this DownloadTaskFileBase task) =>
         task.DirectoryMeta.GetDestinationDirectory(task.DownloadTaskType);
 
-    public static string GetDownloadFilePath(this DownloadTaskFileBase task) =>
-        Path.Combine(task.GetDownloadDirectory(), task.FileName.AddReaparrTempSuffixToFileName());
+    public static string GetDownloadFilePath(this DownloadTaskFileBase task)
+    {
+        var downloadDirectory = task.GetDownloadDirectory();
+        return Path.Combine(downloadDirectory, task.FileName.AddReaparrTempSuffixToFileName(downloadDirectory));
+    }
 
     public static string GetDestinationFilePath(this DownloadTaskFileBase task) =>
         task.DirectoryMeta.GetDestinationFilePath(task.DownloadTaskType, task.FileName);
@@ -82,5 +85,9 @@ public static class DownloadTaskDirectoryExtensions
         this DownloadTaskDirectory directory,
         DownloadTaskType type,
         string fileName
-    ) => Path.Join(directory.GetDestinationDirectory(type), fileName.ClampDownloadFileName());
+    )
+    {
+        var destinationDirectory = directory.GetDestinationDirectory(type);
+        return Path.Join(destinationDirectory, fileName.ClampDownloadFileName(destinationDirectory));
+    }
 }
