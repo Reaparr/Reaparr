@@ -167,6 +167,11 @@ public class RefreshLibraryAccessHandler
                     plexAccountName
                 );
 
+            if (cancellationToken.IsCancellationRequested)
+                return ResultExtensions.TaskIsCancelled(nameof(RefreshLibraryAccessCommand));
+            if (plexToken.IsCancellationRequested)
+                return RefreshPlexAccountAccessCommand.BatchExpired().ToResult<List<PlexLibrary>>();
+
             var libraries = await _commandDispatcher.Send(
                 new GetLibrarySectionsCommand(plexServerId, plexAccountId),
                 plexToken

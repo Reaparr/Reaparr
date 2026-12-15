@@ -6,7 +6,7 @@ namespace Reaparr.Application;
 /// <param name="PlexAccountId">The id of the <see cref="PlexAccount"/> to check.</param>
 public record RefreshPlexServerAccessCommand(int PlexAccountId) : ICommand<Result<RefreshPlexServerAccessRapport>>
 {
-    internal CancellationToken? PlexRequestToken { get; init; }
+    internal PlexAccessReadBudget? ReadBudget { get; init; }
 }
 
 public class RefreshPlexServerAccessCommandValidator : AbstractValidator<RefreshPlexServerAccessCommand>
@@ -52,10 +52,10 @@ public class RefreshPlexServerAccessCommandHandler
 
         _log.Here().Debug("Refreshing Plex servers access for PlexAccount: {PlexAccountName}", plexAccountName);
 
-        var result = await _commandExecutor.Send(
-            new GetAccessiblePlexServersCommand(plexAccountId),
-            command.PlexRequestToken ?? cancellationToken
-        );
+        var request = new GetAccessiblePlexServersCommand(plexAccountId);
+        var result = command.ReadBudget is null
+            ? await _commandExecutor.Send(request, cancellationToken)
+            : await command.ReadBudget.ReadAsync(ct => _commandExecutor.Send(request, ct), cancellationToken);
 
         // If the Plex API returns a 401 Unauthorized error, remove the PlexServerAccess and PlexLibraryAccess
         if (result.HasPlex401UnauthorizedError())

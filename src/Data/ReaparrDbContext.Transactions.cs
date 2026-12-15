@@ -16,6 +16,29 @@ public sealed partial class ReaparrDbContext
     ) => Result.Try(() => ExecuteTransactionWithRetryAsync(operation, cancellationToken));
 
     /// <inheritdoc/>
+    public async Task<Result<T>> ExecuteTransactionAsync<T>(
+        Func<IReaparrDbContext, CancellationToken, Task<T>> operation,
+        TimeSpan acquisitionTimeout,
+        CancellationToken cancellationToken
+    )
+    {
+        if (cancellationToken.IsCancellationRequested)
+            return ResultExtensions.TaskIsCancelled(nameof(ExecuteTransactionAsync));
+        if (acquisitionTimeout <= TimeSpan.Zero)
+            return ResultExtensions.Create503ServiceUnavailableResult("The refresh deadline expired before the database write.");
+
+        var result = await Result.Try(() => ExecuteTransactionWithRetryAsync(
+            operation, cancellationToken, maxAttempts: 1, acquisitionTimeout: acquisitionTimeout));
+        if (result.Errors.OfType<ExceptionalError>().Any(x => x.Exception is SqliteException ex && IsRetryableLockFailure(ex)))
+        {
+            if (cancellationToken.IsCancellationRequested)
+                return ResultExtensions.TaskIsCancelled(nameof(ExecuteTransactionAsync));
+            return ResultExtensions.Create503ServiceUnavailableResult("The database was busy. Retry the account refresh.");
+        }
+        return result;
+    }
+
+    /// <inheritdoc/>
     public Task<Result> ExecuteTransactionAsync(
         Func<IReaparrDbContext, CancellationToken, Task> operation,
         CancellationToken cancellationToken = default
@@ -31,7 +54,8 @@ public sealed partial class ReaparrDbContext
         Func<IReaparrDbContext, CancellationToken, Task<T>> operation,
         CancellationToken cancellationToken,
         int maxAttempts = MAX_TRANSACTION_ATTEMPTS,
-        string? operationName = null
+        string? operationName = null,
+        TimeSpan? acquisitionTimeout = null
     )
     {
         ArgumentNullException.ThrowIfNull(operation);
@@ -52,7 +76,7 @@ public sealed partial class ReaparrDbContext
                 if (openedHere)
                     await Database.OpenConnectionAsync(cancellationToken);
 
-                await using var transaction = await Database.BeginTransactionAsync(cancellationToken);
+                await using var transaction = await BeginWriteAsync(connection, acquisitionTimeout, cancellationToken);
                 var acquired = Stopwatch.GetTimestamp();
                 var outcome = "release_failed";
                 var wait = Stopwatch.GetElapsedTime(waitStarted, acquired).TotalMilliseconds;
@@ -133,6 +157,25 @@ public sealed partial class ReaparrDbContext
                 if (openedHere)
                     await Database.CloseConnectionAsync();
             }
+        }
+    }
+
+    private async Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction> BeginWriteAsync(
+        System.Data.Common.DbConnection connection, TimeSpan? timeout, CancellationToken ct)
+    {
+        if (timeout is null || connection is not SqliteConnection sqlite)
+            return await Database.BeginTransactionAsync(ct);
+
+        // SQLite uses whole seconds for BEGIN IMMEDIATE. Zero would remove the limit entirely.
+        var previous = sqlite.DefaultTimeout;
+        sqlite.DefaultTimeout = Math.Max(1, (int)timeout.Value.TotalSeconds);
+        try
+        {
+            return await Database.BeginTransactionAsync(ct);
+        }
+        finally
+        {
+            sqlite.DefaultTimeout = previous;
         }
     }
 

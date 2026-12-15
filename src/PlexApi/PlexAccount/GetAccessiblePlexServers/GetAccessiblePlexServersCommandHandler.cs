@@ -116,6 +116,9 @@ public class GetAccessiblePlexServersCommandHandler
     {
         using var client = _plexApiClientFactory.CreateTvClient(plexToken, clientId);
 
+        if (cancellationToken.IsCancellationRequested)
+            return ResultExtensions.TaskIsCancelled(nameof(GetAccessiblePlexServersCommand));
+
         var result = await Task.WhenAll(
             client.PlexTvV2Plex.GetServerResourcesAsync(cancellationToken: cancellationToken).ToResponse(),
             client.PlexTvV2Plex.GetServerResourcesAsync(1, 1, 1, cancellationToken).ToResponse()

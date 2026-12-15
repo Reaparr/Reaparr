@@ -107,6 +107,28 @@ public class RefreshLibraryAccessAggregationUnitTests : BaseUnitTest<RefreshLibr
     }
 
     [Test]
+    public async Task ShouldSkipOutboundSectionRead_WhenDeadlineExpiredDuringLocalWork()
+    {
+        await SetupDatabase(76212, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+        });
+        var access = await IDbContext.PlexAccountLibraries.SingleAsync(CancellationToken);
+        var command = new RefreshLibraryAccessCommand(access.PlexAccountId) { PlexRequestToken = new CancellationToken(true) };
+
+        var result = await Sut.ExecuteAsync(command, CancellationToken);
+
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.Single().Message.ShouldBe("The account refresh deadline was reached. Retry the refresh.");
+        (await IDbContext.PlexAccountLibraries.SingleAsync(CancellationToken)).PlexLibraryId.ShouldBe(access.PlexLibraryId);
+        Mock.Mock<ICommandExecutor>().Verify(x => x.Send(It.IsAny<GetLibrarySectionsCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+        Mock.Mock<ICommandExecutor>().Verify(x => x.Send(It.IsAny<AddOrUpdatePlexLibrariesCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task ShouldDistinguishCallerCancellationFromSectionTimeout_WhenNoSectionReadCompletes(

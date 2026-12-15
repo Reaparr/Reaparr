@@ -227,6 +227,10 @@ public interface IReaparrDbContext : IDisposable
     )
         where T : class;
 
+    /// <summary>Stages ranked overview rows locally and publishes the whole snapshot in one write transaction.</summary>
+    Task<Result> ReplaceOverviewSnapshotAsync<T>(IList<T> rows, CancellationToken cancellationToken)
+        where T : class;
+
     /// <summary>
     /// Updates the supplied entities using the configured bulk-operation behavior.
     /// </summary>
@@ -254,6 +258,13 @@ public interface IReaparrDbContext : IDisposable
     Task<Result<T>> ExecuteTransactionAsync<T>(
         Func<IReaparrDbContext, CancellationToken, Task<T>> operation,
         CancellationToken cancellationToken = default
+    );
+
+    /// <summary>Limits the initial SQLite writer wait without timing out or replaying the transaction body.</summary>
+    Task<Result<T>> ExecuteTransactionAsync<T>(
+        Func<IReaparrDbContext, CancellationToken, Task<T>> operation,
+        TimeSpan acquisitionTimeout,
+        CancellationToken cancellationToken
     );
 
     /// <summary>

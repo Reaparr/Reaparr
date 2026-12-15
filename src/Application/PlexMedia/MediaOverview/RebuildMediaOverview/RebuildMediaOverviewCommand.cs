@@ -87,12 +87,7 @@ public sealed class RebuildMediaOverviewCommandHandler : ICommandHandler<Rebuild
                 snapshots.AssignRanks();
                 timing.RecordPhase("Rank");
 
-                return await ReplaceAsync(
-                    timing,
-                    snapshots,
-                    static dbContext => dbContext.MediaOverviewMovieSnapshots,
-                    cancellationToken
-                );
+                return await ReplaceAsync(timing, snapshots, cancellationToken);
             }
             case PlexMediaType.TvShow:
             {
@@ -122,12 +117,7 @@ public sealed class RebuildMediaOverviewCommandHandler : ICommandHandler<Rebuild
                 snapshots.AssignRanks();
                 timing.RecordPhase("Rank");
 
-                return await ReplaceAsync(
-                    timing,
-                    snapshots,
-                    static dbContext => dbContext.MediaOverviewTvShowSnapshots,
-                    cancellationToken
-                );
+                return await ReplaceAsync(timing, snapshots, cancellationToken);
             }
             case PlexMediaType.MusicArtist:
             {
@@ -176,12 +166,7 @@ public sealed class RebuildMediaOverviewCommandHandler : ICommandHandler<Rebuild
                     )
                 );
                 timing.RecordPhase("Rank");
-                return await ReplaceAsync(
-                    timing,
-                    snapshots,
-                    static x => x.MediaOverviewMusicArtistSnapshots,
-                    cancellationToken
-                );
+                return await ReplaceAsync(timing, snapshots, cancellationToken);
             }
             case PlexMediaType.PhotoAlbum:
             {
@@ -230,12 +215,7 @@ public sealed class RebuildMediaOverviewCommandHandler : ICommandHandler<Rebuild
                     )
                 );
                 timing.RecordPhase("Rank");
-                return await ReplaceAsync(
-                    timing,
-                    snapshots,
-                    static x => x.MediaOverviewPhotoAlbumSnapshots,
-                    cancellationToken
-                );
+                return await ReplaceAsync(timing, snapshots, cancellationToken);
             }
             case PlexMediaType.OtherVideos:
             {
@@ -290,12 +270,7 @@ public sealed class RebuildMediaOverviewCommandHandler : ICommandHandler<Rebuild
                     )
                 );
                 timing.RecordPhase("Rank");
-                return await ReplaceAsync(
-                    timing,
-                    snapshots,
-                    static x => x.MediaOverviewOtherVideoSnapshots,
-                    cancellationToken
-                );
+                return await ReplaceAsync(timing, snapshots, cancellationToken);
             }
             default:
                 return Result.Fail(
@@ -308,21 +283,12 @@ public sealed class RebuildMediaOverviewCommandHandler : ICommandHandler<Rebuild
     private async Task<Result> ReplaceAsync<TSnapshot>(
         MediaOverviewTiming timing,
         IList<TSnapshot> snapshots,
-        Func<IReaparrDbContext, DbSet<TSnapshot>> table,
         CancellationToken cancellationToken
     )
         where TSnapshot : class
     {
         using var context = await _dbContextFactory.CreateAsync();
-        var result = await context.ExecuteTransactionAsync(
-            async (dbContext, transactionToken) =>
-            {
-                await table(dbContext).ExecuteDeleteAsync(transactionToken);
-                if (snapshots.Count > 0)
-                    await dbContext.BulkInsertAsync(snapshots, BulkConfigPreset.Default, transactionToken);
-            },
-            cancellationToken
-        );
+        var result = await context.ReplaceOverviewSnapshotAsync(snapshots, cancellationToken);
         timing.RecordPhase("Replace", result.IsSuccess ? snapshots.Count : 0);
         return result;
     }

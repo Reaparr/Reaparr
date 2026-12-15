@@ -41,6 +41,9 @@ public class GetLibrarySectionsCommandHandler : ICommandHandler<GetLibrarySectio
             tokenResult.Value.AuthToken,
             new PlexApiClientOptions { ConnectionUrl = connection.Url }
         );
+        if (ct.IsCancellationRequested)
+            return ResultExtensions.TaskIsCancelled(nameof(GetLibrarySectionsCommand));
+
         var response = await client.Library.GetSectionsAsync(ct).ToResponse();
         if (response.IsCancelledOrFailed)
             return response.ToResult();

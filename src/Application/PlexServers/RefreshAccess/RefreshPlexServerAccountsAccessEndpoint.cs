@@ -86,7 +86,7 @@ public class RefreshPlexServerAccountsAccessEndpoint
                 && _clock.GetElapsedTime(startedAt) >= RefreshPlexAccountAccessCommand.BatchBudget
             )
             {
-                errors.AddRange(RefreshPlexAccountAccessCommand.TimedOut().LogIfFailed().Errors);
+                errors.AddRange(RefreshPlexAccountAccessCommand.BatchExpired().LogIfFailed().Errors);
                 break;
             }
 
