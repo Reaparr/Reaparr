@@ -179,9 +179,9 @@ public class CheckForUpdateEndpointIntegrationTests : BaseIntegrationTests
         var response = await client.GETAsync<CheckForUpdateEndpoint, ResultDTO<AppUpdateCheckDTO>>();
 
         // Assert
-        response.Response.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
+        response.Response.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
         response.Result.IsSuccess.ShouldBeFalse();
-        response.Result.StatusCode.ShouldBe(StatusCodes.Status500InternalServerError);
+        response.Result.StatusCode.ShouldBe(StatusCodes.Status503ServiceUnavailable);
         response.Result.Errors.Count.ShouldBe(1);
         response.Result.Successes.Count.ShouldBe(0);
         response.Result.Value.ShouldBeNull();
