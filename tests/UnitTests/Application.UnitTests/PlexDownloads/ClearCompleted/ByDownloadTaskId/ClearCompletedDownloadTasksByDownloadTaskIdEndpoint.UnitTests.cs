@@ -32,14 +32,13 @@ public class ClearCompletedDownloadTasksByDownloadTaskIdEndpointUnitTests
 
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    DownloadStatus.Deleted,
+                x.OnTasksDeletedAsync(
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.Count == 5),
                     It.IsAny<CancellationToken>()
                 )
             )
             .Returns(Task.CompletedTask)
-            .Verifiable(Times.Exactly(5));
+            .Verifiable(Times.Once());
 
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<DeleteDownloadTasksByKeyCommand>(), It.IsAny<CancellationToken>()))
@@ -230,14 +229,13 @@ public class ClearCompletedDownloadTasksByDownloadTaskIdEndpointUnitTests
 
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    DownloadStatus.Deleted,
+                x.OnTasksDeletedAsync(
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.Count == 5),
                     It.IsAny<CancellationToken>()
                 )
             )
             .Returns(Task.CompletedTask)
-            .Verifiable(Times.Exactly(5));
+            .Verifiable(Times.Once());
 
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<DeleteDownloadTasksByKeyCommand>(), It.IsAny<CancellationToken>()))

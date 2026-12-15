@@ -144,6 +144,29 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
         outcome.LogIfFailed();
     }
 
+    /// <inheritdoc />
+    public async Task OnTasksDeletedAsync(
+        IReadOnlyCollection<DownloadTaskKey> keys,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (keys.Count == 0)
+            return;
+
+        var outcome = await Result.Try(async Task () =>
+        {
+            var retirement = await Result.Try(RetireDeletedNodesAsync);
+            if (retirement.IsFailed)
+            {
+                Interlocked.Exchange(ref _retirementPending, 1);
+                retirement.LogError();
+            }
+
+            await PublishDeletionPatchesAsync(keys, cancellationToken);
+        });
+        outcome.LogIfFailed();
+    }
+
     public long GetLifecycleRevision(Guid nodeId) => _lifecycleRevisionByNodeId.GetValueOrDefault(nodeId);
 
     public async Task<Result> QueuePausedPartAsync(DownloadTaskKey key, long revision)
@@ -191,7 +214,7 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                     Interlocked.Exchange(ref _retirementPending, 1);
                     retirement.LogError();
                 }
-                await PublishDeletionPatchAsync(key, cancellationToken);
+                await PublishDeletionPatchesAsync([key], cancellationToken);
                 return Result.Ok();
             }
 
@@ -707,6 +730,8 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
             .Concat(_progressByNodeId.Keys)
             .Distinct()
             .ToArray();
+        if (candidates.Length == 0)
+            return;
         using var dbContext = await _dbContextFactory.CreateAsync();
         var existingIds = new HashSet<Guid>();
         foreach (var batch in candidates.Chunk(500))
@@ -740,20 +765,34 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
         _lifecycleRevisionByNodeId.TryRemove(nodeId, out _);
     }
 
-    private async Task PublishDeletionPatchAsync(DownloadTaskKey key, CancellationToken cancellationToken)
+    private async Task PublishDeletionPatchesAsync(
+        IReadOnlyCollection<DownloadTaskKey> keys,
+        CancellationToken cancellationToken
+    )
     {
+        var deletedIdsByServer = keys.GroupBy(k => k.PlexServerId)
+            .Select(g => (ServerId: g.Key, DeletedIds: g.Select(k => k.Id).Distinct().ToArray()))
+            .Where(x => x.DeletedIds.Length > 0)
+            .ToArray();
+
+        if (deletedIdsByServer.Length == 0)
+            return;
+
         // Deletion shares the publication gate with upserts to preserve delivery order.
         await _publicationGate.WaitAsync(cancellationToken);
         try
         {
-            var sequence = _sequenceByServer.AddOrUpdate(key.PlexServerId, 1, (_, current) => current + 1);
-            await _downloadHubService.SendDownloadPatchAsync(
-                key.PlexServerId,
-                sequence,
-                upserts: [],
-                deletedIds: [key.Id],
-                cancellationToken
-            );
+            foreach (var (serverId, deletedIds) in deletedIdsByServer)
+            {
+                var sequence = _sequenceByServer.AddOrUpdate(serverId, 1, (_, current) => current + 1);
+                await _downloadHubService.SendDownloadPatchAsync(
+                    serverId,
+                    sequence,
+                    upserts: [],
+                    deletedIds: deletedIds,
+                    cancellationToken
+                );
+            }
         }
         finally
         {

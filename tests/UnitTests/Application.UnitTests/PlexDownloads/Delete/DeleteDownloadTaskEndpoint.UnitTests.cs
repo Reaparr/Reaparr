@@ -30,14 +30,13 @@ public class DeleteDownloadTaskEndpointUnitTests
 
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    DownloadStatus.Deleted,
+                x.OnTasksDeletedAsync(
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.Count == 4),
                     It.IsAny<CancellationToken>()
                 )
             )
             .Returns(Task.CompletedTask)
-            .Verifiable(Times.Exactly(4));
+            .Verifiable(Times.Once());
 
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(new StopDownloadTaskCommand(episodeFile), CancellationToken))
@@ -110,9 +109,8 @@ public class DeleteDownloadTaskEndpointUnitTests
 
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.Is<DownloadTaskKey>(k => k.Id == movieId),
-                    DownloadStatus.Deleted,
+                x.OnTasksDeletedAsync(
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.Count == 1 && keys.Single().Id == movieId),
                     It.IsAny<CancellationToken>()
                 )
             )
@@ -317,7 +315,12 @@ public class DeleteDownloadTaskEndpointUnitTests
             )
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x => x.OnStatusChangedAsync(original.ToKey(), DownloadStatus.Deleted, CancellationToken))
+            .Setup(x =>
+                x.OnTasksDeletedAsync(
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.SequenceEqual(new[] { original.ToKey() })),
+                    CancellationToken
+                )
+            )
             .Returns(Task.CompletedTask)
             .Verifiable(initiallyEmpty ? Times.Never() : Times.Once());
 

@@ -52,7 +52,12 @@ public class ClearCompletedDownloadTasksByDownloadTaskKeyCommandMediaTypesUnitTe
         if (type == DownloadTaskType.TvShow)
         {
             Mock.Mock<IDownloadTaskUpdateDispatcher>()
-                .Setup(x => x.OnStatusChangedAsync(completedKey, DownloadStatus.Deleted, CancellationToken))
+                .Setup(x =>
+                    x.OnTasksDeletedAsync(
+                        It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.SequenceEqual(new[] { completedKey })),
+                        CancellationToken
+                    )
+                )
                 .Returns(Task.CompletedTask)
                 .Verifiable(Times.Once());
             var clear = new ClearCompletedDownloadTasksByDownloadTaskKeyCommand(requestedKeys);

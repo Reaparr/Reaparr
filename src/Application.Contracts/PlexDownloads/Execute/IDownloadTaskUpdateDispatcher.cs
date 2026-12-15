@@ -28,6 +28,11 @@ public interface IDownloadTaskUpdateDispatcher
         CancellationToken cancellationToken = default
     );
 
+    /// <summary>
+    /// Retires deleted download task nodes once and dispatches one batched deletion patch per server.
+    /// </summary>
+    Task OnTasksDeletedAsync(IReadOnlyCollection<DownloadTaskKey> keys, CancellationToken cancellationToken = default);
+
     long GetLifecycleRevision(Guid nodeId);
 
     /// <summary>
