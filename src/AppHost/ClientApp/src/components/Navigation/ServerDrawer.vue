@@ -77,10 +77,11 @@
 			<!-- No libraries available -->
 			<template v-else>
 				<q-item
-					v-if="!accountStore.refreshingServerIds.has(server.id)"
+					v-if="accountStore.pendingAccessRefresh?.scope !== 'server' || accountStore.pendingAccessRefresh.id !== server.id"
 					:data-cy="`server-drawer-item-${server.id}-no-libraries`"
+					:disable="!!accountStore.pendingAccessRefresh"
 					clickable
-					@click="runReSyncAccount(server.id)">
+					@click="dialogStore.openRefreshPlexAccountAccessDialog({ scope: 'server', id: server.id })">
 					<q-item-section>{{ t('components.server-drawer.no-libraries') }}</q-item-section>
 				</q-item>
 				<q-item
@@ -115,8 +116,6 @@
 <script setup lang="ts">
 import Log from 'consola';
 import { SortDirection, type PlexLibraryDTO, PlexMediaType } from '@dto';
-import { useSubscription } from '@vueuse/rxjs';
-import { tap } from 'rxjs/operators';
 import {
 	useLibraryStore,
 	useServerStore,
@@ -194,19 +193,6 @@ function openMediaPage(library: PlexLibraryDTO): void {
 			Log.error(library.type + ' was neither a movie, tvshow or music library');
 			navigateToLibrary(`/unknown/${library.id}`);
 	}
-}
-function runReSyncAccount(serverId: number): void {
-	if (accountStore.refreshingServerIds.has(serverId)) {
-		return;
-	}
-
-	useSubscription(
-		accountStore.reSyncServer(serverId).pipe(tap((data) => {
-			if (data.isSuccess) {
-				dialogStore.openRefreshPlexAccountAccessDialog(data.value ?? []);
-			}
-		})).subscribe(),
-	);
 }
 </script>
 

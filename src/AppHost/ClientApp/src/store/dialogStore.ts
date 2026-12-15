@@ -3,7 +3,7 @@ import { reactive, toRefs } from 'vue';
 import { concat, defer, from, merge, type Observable, of, Subject } from 'rxjs';
 import { filter, map, switchMap, tap } from 'rxjs/operators';
 import { JobStatus, JobTypes } from '@dto';
-import { useBackgroundJobsStore } from '@store';
+import { type AccessRefreshTarget, useBackgroundJobsStore } from '@store';
 import { DialogType } from '@enums';
 import { StoreNames, type IAccountDialog, type IAlert, type IConnectionDialog, type IDialogState, type IHelp, type ISetupResult } from '@interfaces';
 import type {
@@ -12,7 +12,6 @@ import type {
 	FolderPathDTO,
 	PlexMediaSlimDTO,
 	IntegrationSummary,
-	RefreshPlexAccountAccessRapportDTO,
 } from '@dto';
 import { cloneDeep } from 'lodash-es';
 
@@ -92,7 +91,7 @@ export const useDialogStore = defineStore(StoreNames.DialogStore, () => {
 		openAddConnectionDialog(data: IConnectionDialog): void {
 			state.dialogUpdate.next({ name: DialogType.AddConnectionDialog, state: true, data });
 		},
-		openRefreshPlexAccountAccessDialog(data: RefreshPlexAccountAccessRapportDTO[]): void {
+		openRefreshPlexAccountAccessDialog(data: AccessRefreshTarget | null): void {
 			state.dialogUpdate.next({ name: DialogType.RefreshAccountAccessDialog, state: true, data });
 		},
 		openHelpInfoDialog(data: IHelp): void {

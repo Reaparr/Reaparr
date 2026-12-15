@@ -107,7 +107,8 @@
 						<DebugButton
 							data-cy="refresh-plex-account-access-dialog"
 							:label="$t('pages.debug.dialogs.buttons.refresh-plex-account-access-dialog')"
-							@click="dialogStore.openRefreshPlexAccountAccessDialog([])" />
+							:disabled="!!accountStore.pendingAccessRefresh"
+							@click="dialogStore.openRefreshPlexAccountAccessDialog(null)" />
 						<DirectoryBrowser
 							:saving="false"
 							:error-message="''"
@@ -214,13 +215,14 @@ import { useI18n } from 'vue-i18n';
 import { type DownloadMediaDTO, PlexMediaType } from '@dto';
 import { generateDefaultFolderPaths } from '@factories';
 import { DialogType } from '@enums';
-import { useAlertStore, useHelpStore, useDialogStore } from '@store';
+import { useAccountStore, useAlertStore, useHelpStore, useDialogStore } from '@store';
 
 const folderPath = generateDefaultFolderPaths({})[0]!;
 
 const { t } = useI18n();
 const helpStore = useHelpStore();
 const alertStore = useAlertStore();
+const accountStore = useAccountStore();
 const dialogStore = useDialogStore();
 
 function openDownloadConfirmationDialog(): void {

@@ -1,9 +1,10 @@
 <template>
 	<QCardDialog
+		persistent
 		full-height
 		:name="DialogType.RefreshAccountAccessDialog"
 		:cy="DialogType.RefreshAccountAccessDialog"
-		:type="[] as RefreshPlexAccountAccessRapportDTO[]"
+		:type="target"
 		@opened="onOpened"
 		@closed="onClosed">
 		<template #title>
@@ -12,7 +13,9 @@
 				size="h4"
 				:value="'Plex Account Access Report'" />
 		</template>
-		<template #top-row>
+		<template
+			v-if="refreshRapports.length"
+			#top-row>
 			<q-separator />
 			<q-tabs
 				v-model="tab"
@@ -32,7 +35,46 @@
 			<q-separator />
 		</template>
 		<template #default>
+			<div
+				v-if="accountStore.pendingAccessRefresh"
+				class="column flex-center full-height text-center"
+				role="status"
+				data-cy="refresh-account-access-loading">
+				<QSpinnerDots
+					class="q-mb-sm"
+					color="primary"
+					size="40px"
+					aria-hidden="true" />
+				{{ t('components.refresh-account-access-dialog.loading') }}
+			</div>
+			<div
+				v-else-if="failure"
+				class="q-pa-md text-center"
+				role="alert"
+				data-cy="refresh-account-access-error">
+				{{ refreshRapports.length ? t('components.refresh-account-access-dialog.partial') : t('components.refresh-account-access-dialog.failed') }}
+				<div v-if="failure.statusCode === 999">
+					{{ t('components.refresh-account-access-dialog.connection-error') }}
+				</div>
+				<div v-else-if="failure.statusCode >= 400">
+					{{ t('components.refresh-account-access-dialog.http-status', { code: failure.statusCode }) }}
+				</div>
+				<div
+					v-for="message in errorMessages"
+					:key="message"
+					class="access-refresh-error">
+					{{ message }}
+				</div>
+			</div>
+			<div
+				v-else-if="!refreshRapports.length"
+				class="q-pa-md text-center"
+				role="status"
+				data-cy="refresh-account-access-empty">
+				{{ t('components.refresh-account-access-dialog.empty') }}
+			</div>
 			<q-tab-panels
+				v-if="refreshRapports.length"
 				v-model="tab"
 				animated>
 				<q-tab-panel
@@ -115,7 +157,18 @@
 		</template>
 		<!-- Actions -->
 		<template #actions="{ close }">
-			<QRow justify="end">
+			<QRow
+				justify="end"
+				gutter="sm">
+				<QCol
+					v-if="failure"
+					cols="auto">
+					<BaseButton
+						cy="refresh-account-access-retry"
+						icon="mdi-refresh"
+						:label="t('components.refresh-account-access-dialog.retry')"
+						@click="refresh" />
+				</QCol>
 				<QCol cols="auto">
 					<HideButton
 						cy="refresh-account-access-dialog-hide-btn"
@@ -128,12 +181,13 @@
 
 <script setup lang="ts">
 import { get, set } from '@vueuse/core';
+import { useSubscription } from '@vueuse/rxjs';
 import { PlexAccessState } from '@dto';
-import type { PlexServerAccessRapportDTO, RefreshPlexAccountAccessRapportDTO, PlexMediaType } from '@dto';
+import type { BaseResultDTO, PlexServerAccessRapportDTO, RefreshPlexAccountAccessRapportDTO, PlexMediaType } from '@dto';
 import { DialogType } from '@enums';
 import type { AccessReportStatus, QIconTooltipData } from '@interfaces';
 import { sortBy } from 'lodash-es';
-import { useLibraryStore, useServerStore, useSettingsStore } from '@store';
+import { type AccessRefreshTarget, useAccountStore, useDialogStore, useLibraryStore, useServerStore, useSettingsStore } from '@store';
 
 interface IAccessRow {
 	id: string;
@@ -155,14 +209,29 @@ interface IPlexAccountAccessRapportNode {
 	servers: ServerNode[];
 }
 
-const refreshRapports = ref<RefreshPlexAccountAccessRapportDTO[]>([]);
-const expanded = ref<number[]>([]);
+const target = shallowRef<AccessRefreshTarget | null>(null);
+const failure = shallowRef<BaseResultDTO | null>(null);
+let hiddenWhileRefreshing = false;
+const refreshRapports = shallowRef<RefreshPlexAccountAccessRapportDTO[]>([]);
+const expanded = ref<string[]>([]);
 const tab = ref(0);
 
 const { t } = useI18n();
+const accountStore = useAccountStore();
+const dialogStore = useDialogStore();
 const libraryStore = useLibraryStore();
 const serverStore = useServerStore();
 const settingsStore = useSettingsStore();
+
+const errorMessages = computed(() => {
+	const result = get(failure);
+	if (!result || result.statusCode === 999) return [];
+	if (settingsStore.shouldMaskAccountNames || settingsStore.shouldMaskServerNames || settingsStore.shouldMaskLibraryNames) {
+		return [t('components.refresh-account-access-dialog.masked-error')];
+	}
+	const messages = result.errors?.flatMap((error) => [error.message, ...error.reasons.map((reason) => reason.message)]);
+	return [...new Set(messages?.filter(Boolean))];
+});
 
 function serverDetails(row: PlexServerAccessRapportDTO): { status: AccessReportStatus; lastSeenAt?: string } {
 	const server = serverStore.getServer(row.plexServerId);
@@ -247,18 +316,53 @@ function sortState(x: IAccessNode): number {
 			return 10;
 	}
 }
-function onOpened(data: RefreshPlexAccountAccessRapportDTO[]) {
-	if (data && data.length > 0) {
-		set(refreshRapports, data);
-		set(tab, data[0]!.plexAccountId);
+function onOpened(data: AccessRefreshTarget | null) {
+	if (hiddenWhileRefreshing) {
+		hiddenWhileRefreshing = false;
+		return;
 	}
+	set(target, data);
+	refresh();
+}
+function refresh() {
+	const current = get(target);
+	if (!current || accountStore.pendingAccessRefresh) return;
+
+	resetReport();
+	useSubscription(accountStore.refreshAccess(current).subscribe({
+		next: (result) => {
+			if (!result.isSuccess) set(failure, result);
+			set(refreshRapports, result.value ?? []);
+			set(tab, result.value?.[0]?.plexAccountId ?? 0);
+			if (hiddenWhileRefreshing) dialogStore.openRefreshPlexAccountAccessDialog(current);
+		},
+		error: () => {
+			set(failure, { isSuccess: false, statusCode: 999, errors: [], successes: [] });
+			if (hiddenWhileRefreshing) dialogStore.openRefreshPlexAccountAccessDialog(current);
+		},
+	}));
 }
 function onClosed() {
+	if (accountStore.pendingAccessRefresh) {
+		hiddenWhileRefreshing = true;
+		return;
+	}
+	set(target, null);
+	resetReport();
+}
+function resetReport() {
 	set(refreshRapports, []);
+	set(expanded, []);
+	set(failure, null);
+	set(tab, 0);
 }
 </script>
 
 <style lang="scss">
+.access-refresh-error {
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: $breakpoint-sm-max) {
   .access-dialog-title-col {
     min-width: 0;

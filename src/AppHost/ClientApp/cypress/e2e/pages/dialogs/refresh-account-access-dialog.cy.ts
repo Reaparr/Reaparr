@@ -1,8 +1,16 @@
 import { PlexAccountPaths } from '@api-urls';
-import { generateRefreshPlexAccountAccessRapportDTO, generateResultDTO } from '@mock';
+import { generateFailedResultDTO, generateRefreshPlexAccountAccessRapportDTO, generateResultDTO } from '@mock';
 
 import { DialogType } from '@enums';
 import { PlexAccessState } from '@dto';
+
+function clickBackdrop() {
+	cy.document().then((doc) => {
+		const backdrop = doc.elementFromPoint(5, 5);
+		expect(backdrop).to.have.class('q-dialog__backdrop');
+		backdrop?.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 5, clientY: 5 }));
+	});
+}
 
 describe('Refresh Account Access Dialog', () => {
 	beforeEach(() => {
@@ -14,6 +22,114 @@ describe('Refresh Account Access Dialog', () => {
 		});
 
 		cy.visitEmptyPage();
+	});
+
+	it('opens immediately on both refreshes of the same account and replaces the first report', () => {
+		cy.getPageData().then(({ plexAccounts, plexServers }) => {
+			const accountId = plexAccounts[0]!.id;
+			const serverId = plexServers[0]!.id;
+			cy.getCy('account-selector-btn').click();
+
+			for (const name of ['First server name', 'Second server name']) {
+				const { promise: pending, resolve: release } = Promise.withResolvers<undefined>();
+				cy.intercept('GET', PlexAccountPaths.refreshPlexAccountAccessEndpoint(accountId), (req) => pending.then(() => {
+					req.reply({ body: generateResultDTO([{
+						plexAccountId: accountId, plexAccountName: 'Refresh account', access: [{
+							plexServerId: serverId, plexServerName: name, state: PlexAccessState.Updated,
+							isServerOffline: false, libraryRefreshFailed: false, libraryAccess: [],
+						}],
+					}]) });
+				})).as('refreshAccount');
+
+				cy.getCy(`refresh-account-${accountId}-btn`).should('be.enabled').click();
+				cy.getCy(DialogType.RefreshAccountAccessDialog).should('have.length', 1).and('be.visible');
+				cy.getCy('refresh-account-access-loading').should('be.visible').and('contain.text', 'Refreshing Plex account access');
+				cy.getCy(`refresh-account-access-tab-${accountId}`).should('not.exist');
+				cy.getCy(`access-dialog-title-server-${serverId}`).should('not.exist');
+				cy.getCy('refresh-account-access-dialog-hide-btn').click();
+				cy.getCy(DialogType.RefreshAccountAccessDialog).should('not.exist').then(() => release(undefined));
+				cy.wait('@refreshAccount').its('response.statusCode').should('eq', 200);
+				cy.getCy(`access-dialog-title-server-${serverId}`).should('be.visible').and('have.text', name);
+				clickBackdrop();
+				cy.getCy(`access-dialog-title-server-${serverId}`).should('be.visible');
+				cy.getCy('refresh-account-access-dialog-hide-btn').click();
+				cy.getCy(DialogType.RefreshAccountAccessDialog).should('not.exist');
+			}
+		});
+	});
+
+	it('retries All accounts in place and distinguishes an empty success from a failure', () => {
+		const url = PlexAccountPaths.refreshPlexAccountAccessEndpoint(0);
+		const { promise: pending, resolve: release } = Promise.withResolvers<undefined>();
+		cy.intercept('GET', url, { body: generateResultDTO([]) }).as('retryAll');
+		cy.intercept({ method: 'GET', url, times: 1 }, (req) => pending.then(() => {
+			req.reply({ statusCode: 502, body: generateFailedResultDTO({
+				statusCode: 502,
+				errors: [{ message: 'Plex could not return server access.', metadata: {}, reasons: [] }],
+			}) });
+		})).as('refreshAll');
+		cy.getCy('account-selector-btn').click();
+		cy.getCy('refresh-account-0-btn').click();
+		cy.getCy('refresh-account-access-loading').should('be.visible');
+		clickBackdrop();
+		cy.getCy('refresh-account-access-dialog-hide-btn').click();
+		cy.getCy(DialogType.RefreshAccountAccessDialog).should('not.exist').then(() => release(undefined));
+		cy.wait('@refreshAll').its('response.statusCode').should('eq', 502);
+		cy.getCy(DialogType.RefreshAccountAccessDialog).should('be.visible');
+		cy.getCy('refresh-account-access-error').should('be.visible').and('contain.text', 'HTTP 502')
+			.and('contain.text', 'Plex could not return server access.');
+		cy.get('@retryAll.all').should('have.length', 0);
+		cy.getCy('refresh-account-access-retry').focus().type('{enter}');
+		cy.wait('@retryAll').its('response.statusCode').should('eq', 200);
+		cy.getCy('refresh-account-access-empty').should('be.visible').and('contain.text', 'no access reports');
+		cy.getCy('refresh-account-access-retry').should('not.exist');
+		cy.getCy('refresh-account-access-error').should('not.exist');
+		cy.getCy('refresh-account-access-dialog-hide-btn').click();
+	});
+
+	it('reopens All accounts with offline and healthy results without starting a second request', () => {
+		cy.getPageData().then(({ plexAccounts, plexServers }) => {
+			const { promise: pending, resolve: release } = Promise.withResolvers<undefined>();
+			const reports = plexAccounts.map((account, index) => ({
+				plexAccountId: account.id, plexAccountName: account.displayName,
+				access: [{
+					plexServerId: plexServers[index]!.id, plexServerName: plexServers[index]!.name,
+					isServerOffline: index === 0, libraryRefreshFailed: false, state: PlexAccessState.Updated, libraryAccess: [],
+				}],
+			}));
+			cy.intercept('GET', PlexAccountPaths.refreshPlexAccountAccessEndpoint(0), (req) => pending.then(() => {
+				req.reply({ body: generateResultDTO(reports) });
+			})).as('allAccounts');
+			cy.getCy('account-selector-btn').click();
+			cy.getCy('refresh-account-0-btn').click();
+			cy.getCy('refresh-account-access-loading').should('be.visible');
+			cy.getCy('refresh-account-access-dialog-hide-btn').click();
+			cy.getCy(DialogType.RefreshAccountAccessDialog).should('not.exist').then(() => release(undefined));
+			cy.wait('@allAccounts');
+			cy.getCy(`access-dialog-server-offline-text-${plexServers[0]!.id}`).should('be.visible');
+			cy.getCy(`refresh-account-access-tab-${plexAccounts[1]!.id}`).click();
+			cy.getCy(`access-dialog-title-server-${plexServers[1]!.id}`).should('have.text', plexServers[1]!.name);
+			cy.getCy('refresh-account-access-dialog-hide-btn').click();
+			cy.getCy(DialogType.RefreshAccountAccessDialog).should('not.exist');
+			cy.get('@allAccounts.all').should('have.length', 1);
+		});
+	});
+
+	it('keeps successful account tabs alongside the failure reason when a batch partially fails', () => {
+		cy.getPageData().then(({ plexAccounts, plexServers }) => {
+			const account = plexAccounts[0]!;
+			const server = plexServers[0]!;
+			const reports = generateRefreshPlexAccountAccessRapportDTO({ plexAccounts: [account], plexServers: [server], plexLibraries: [] });
+			cy.intercept('GET', PlexAccountPaths.refreshPlexAccountAccessEndpoint(0), {
+				statusCode: 502,
+				body: { ...generateFailedResultDTO({ statusCode: 502, errors: [{ message: 'Plex unavailable', metadata: {}, reasons: [] }] }), value: reports },
+			});
+			cy.getCy('account-selector-btn').click();
+			cy.getCy('refresh-account-0-btn').click();
+			cy.getCy('refresh-account-access-error').should('contain.text', 'Some Plex accounts').and('contain.text', 'Plex unavailable');
+			cy.getCy(`access-dialog-title-server-${server.id}`).should('be.visible').and('have.text', server.name);
+			cy.getCy('refresh-account-access-dialog-hide-btn').click();
+		});
 	});
 
 	it('Should navigate the plex account refresh dialog tabs when multiple account access are refreshed', () => {

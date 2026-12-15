@@ -36,10 +36,10 @@
 								icon="mdi-refresh"
 								class="account-selector-refresh"
 								:loading="account.loading"
-								:disabled="accountStore.accessSyncLoading"
+								:disable="!!accountStore.pendingAccessRefresh"
 								:data-cy="`refresh-account-${account.id}-btn`"
 								:aria-label="`${t('components.account-selector.title')}: ${account.displayName}`"
-								@click.stop="runReSyncAccount(account.id)" />
+								@click.stop="dialogStore.openRefreshPlexAccountAccessDialog({ scope: 'account', id: account.id })" />
 						</q-item-section>
 					</q-item>
 				</template>
@@ -65,10 +65,8 @@
 </template>
 
 <script setup lang="ts">
-import Log from 'consola';
-import { useSettingsStore, useAccountStore, useAuthenticationStore } from '@store';
+import { useSettingsStore, useAccountStore, useAuthenticationStore, useDialogStore } from '@store';
 import { useI18n } from 'vue-i18n';
-import { tap } from 'rxjs/operators';
 import { useSubscription } from '@vueuse/rxjs';
 
 const { t } = useI18n();
@@ -78,11 +76,13 @@ const authStore = useAuthenticationStore();
 const dialogStore = useDialogStore();
 
 const accountsDisplay = computed(() => {
+	const pending = accountStore.pendingAccessRefresh;
+	const loadingAccountId = pending?.scope === 'account' ? pending.id : null;
 	return [
 		{
 			id: 0,
 			displayName: t('components.account-selector.all-accounts'),
-			loading: accountStore.accessSyncLoading && accountStore.accessSyncLoadingAccountId === 0,
+			loading: loadingAccountId === 0,
 			username: '',
 		},
 		...accountStore.accounts
@@ -91,7 +91,7 @@ const accountsDisplay = computed(() => {
 				return {
 					id: x.id,
 					displayName: accountStore.getAccountDisplayName(x.id),
-					loading: accountStore.accessSyncLoading && accountStore.accessSyncLoadingAccountId === x.id,
+					loading: loadingAccountId === x.id,
 					username: accountStore.getAccountUserName(x.id),
 				};
 			}),
@@ -100,20 +100,6 @@ const accountsDisplay = computed(() => {
 
 function updateActiveAccountId(accountId: number): void {
 	settingsStore.generalSettings.activeAccountId = accountId;
-}
-function runReSyncAccount(accountId = 0): void {
-	useSubscription(
-		accountStore
-			.reSyncAccount(accountId)
-			.pipe(tap((data) => {
-				if (data.isSuccess) {
-					dialogStore.openRefreshPlexAccountAccessDialog(data.value ?? []);
-				} else {
-					Log.error(`Failed to re-sync account with id ${accountId}: ${data.errors}`);
-				}
-			}))
-			.subscribe(),
-	);
 }
 function onLogOut(): void {
 	useSubscription(authStore.logout().subscribe());
