@@ -158,13 +158,15 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         foreach (var owner in matches)
         {
             var directory = owner.DirectoryMeta.GetDownloadDirectory(DownloadTaskType.PhotoAsset);
-            var plain = _path.GetFullPath(_path.Combine(directory, owner.FileName.ClampDownloadFileName(directory)));
+            var name = owner.FileName.TryClampDownloadFileName(directory);
+            var plain = name is null ? null : _path.GetFullPath(_path.Combine(directory, name));
             if (
                 owner.DownloadStatus
                 is not (DownloadStatus.Completed or DownloadStatus.MoveFinished or DownloadStatus.Stopped)
             )
             {
-                paths.Add(plain + FilePathExtensions.TempDownloadFileSuffix);
+                if (plain is not null)
+                    paths.Add(plain + FilePathExtensions.TempDownloadFileSuffix);
                 paths.Add(_path.GetFullPath(_path.Combine(directory, Path.GetFileName(owner.FileName) + FilePathExtensions.TempDownloadFileSuffix)));
             }
 
@@ -174,13 +176,13 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
                 || owner.DownloadStatus.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer
             )
             {
-                paths.Add(plain);
+                if (plain is not null)
+                    paths.Add(plain);
                 paths.Add(_path.GetFullPath(_path.Combine(directory, Path.GetFileName(owner.FileName))));
-                paths.Add(
-                    _path.GetFullPath(
-                        owner.DirectoryMeta.GetDestinationFilePath(DownloadTaskType.PhotoAsset, owner.FileName)
-                    )
-                );
+                var destination = owner.DirectoryMeta.GetDestinationDirectory(DownloadTaskType.PhotoAsset);
+                paths.Add(_path.GetFullPath(_path.Combine(destination, Path.GetFileName(owner.FileName))));
+                if (owner.FileName.TryClampDownloadFileName(destination) is { } destinationName)
+                    paths.Add(_path.GetFullPath(_path.Combine(destination, destinationName)));
             }
         }
 

@@ -346,6 +346,70 @@ public class DeleteDownloadTaskEndpointUnitTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldProtectSavedPathsWithoutBlockingOtherDeletes_WhenOwnerDirectoryIsOverBudget(bool shared)
+    {
+        // Arrange
+        await SetupDatabase(45219, config =>
+        {
+            config.TvShowDownloadTasksCount = 1;
+            config.TvShowSeasonDownloadTasksCount = 1;
+            config.TvShowEpisodeDownloadTasksCount = 1;
+            config.MovieDownloadTasksCount = 1;
+        });
+        var db = IDbContext;
+        var show = await db.DownloadTaskTvShow.SingleAsync(CancellationToken);
+        var target = await db.DownloadTaskTvShowEpisodeFile.AsTracking().SingleAsync(CancellationToken);
+        target.DownloadStatus = DownloadStatus.Paused;
+        target.DirectoryMeta.DownloadRootPath = Mock.Container.Resolve<IPathProvider>().DefaultDownloadsDestinationFolder;
+        target.DirectDownloadSnapshot = null;
+        var partial = Path.GetFullPath(target.DownloadFilePath);
+        var owner = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+        owner.DirectoryMeta.DownloadRootPath = @"D:\" + new string('a', 247);
+        owner.DirectoryMeta.DestinationRootPath = owner.DirectoryMeta.DownloadRootPath;
+        owner.DirectDownloadSnapshot = new DirectDownloadSnapshot
+        {
+            FileName = shared ? partial.RemoveReapTempSuffix() : partial + ".other",
+            DownloadingFileExtension = FilePathExtensions.TempDownloadFileSuffix,
+            TotalFileSize = 10,
+            SaveProgress = 30,
+            Status = 1,
+            Urls = [],
+            IsSupportDownloadInRange = true,
+            Chunks = [],
+        };
+        db.Entry(owner).State = EntityState.Modified;
+        db.Entry(target).State = EntityState.Modified;
+        await db.SaveChangesAsync(CancellationToken);
+        Should.Throw<PathTooLongException>(() => owner.GetDownloadFilePath());
+        var file = Mock.Mock<IFile>();
+        file.Setup(x => x.Exists(partial)).Returns(true).Verifiable(shared ? Times.Never() : Times.Once());
+        file.Setup(x => x.Delete(partial)).Verifiable(shared ? Times.Never() : Times.Once());
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor.Setup(x => x.Send(It.Is<StopDownloadTaskCommand>(c => c.ResolvedKey == show.ToKey()), CancellationToken))
+            .ReturnsAsync(Result.Ok()).Verifiable(Times.Once());
+        executor.Setup(x => x.Send(It.Is<DeleteDownloadTasksByKeyCommand>(c => c.Keys.SequenceEqual(new[] { target.ToKey() })), CancellationToken))
+            .ReturnsAsync(Result.Ok()).Verifiable(Times.Once());
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Setup(x => x.NotifyFileTransferProgress(target.ToKey()))
+            .Verifiable(shared ? Times.Never() : Times.Once());
+
+        // Act
+        var response = await TestEndpointHandleAsync(
+            new DeleteDownloadTaskEndpointRequest { DownloadTaskIds = [show.Id] }, AddFileServices
+        );
+
+        // Assert
+        var result = response.Response.ShouldNotBeNull();
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        (await db.GetDownloadStatusAsync(target.ToKey())).ShouldBe(shared ? DownloadStatus.Paused : DownloadStatus.Stopped);
+        file.Verify();
+        executor.Verify();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+    }
+
+    [Test]
     public async Task ShouldReturnSuccessWithoutDispatchingDelete_WhenResolvedKeysAreMissing()
     {
         // Arrange

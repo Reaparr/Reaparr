@@ -304,18 +304,25 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
                         if (!string.IsNullOrEmpty(directory))
                         {
                             Protect(Path.Combine(directory, owner.FileName));
-                            Protect(Path.Combine(directory, owner.FileName.ClampDownloadFileName(directory)));
-                            var partial = Path.GetFullPath(
-                                Path.Combine(directory, owner.FileName.AddReaparrTempSuffixToFileName(directory))
-                            );
-                            if (unique.TryGetValue(partial, out var selected) && selected.Id != owner.Id)
-                                shared.Add(partial);
+                            if (owner.FileName.TryClampDownloadFileName(directory) is { } name)
+                            {
+                                var plain = Path.Combine(directory, name);
+                                Protect(plain);
+                                var partial = Path.GetFullPath(plain + FilePathExtensions.TempDownloadFileSuffix);
+                                if (unique.TryGetValue(partial, out var currentOwner) && currentOwner.Id != owner.Id)
+                                    shared.Add(partial);
+                            }
                             var legacy = Path.GetFullPath(Path.Combine(directory, Path.GetFileName(owner.FileName) + FilePathExtensions.TempDownloadFileSuffix));
-                            if (unique.TryGetValue(legacy, out selected) && selected.Id != owner.Id)
+                            if (unique.TryGetValue(legacy, out var selected) && selected.Id != owner.Id)
                                 shared.Add(legacy);
                         }
-                        if (!string.IsNullOrEmpty(owner.DirectoryMeta.DestinationRootPath))
-                            Protect(owner.DirectoryMeta.GetDestinationFilePath(type, owner.FileName));
+                        var destination = owner.DirectoryMeta.GetDestinationDirectory(type);
+                        if (!string.IsNullOrEmpty(destination))
+                        {
+                            Protect(Path.Combine(destination, owner.FileName));
+                            if (owner.FileName.TryClampDownloadFileName(destination) is { } destinationName)
+                                Protect(Path.Combine(destination, destinationName));
+                        }
                         if (owner.DirectDownloadSnapshot is { } snapshot && !string.IsNullOrEmpty(snapshot.FileName))
                         {
                             Protect(snapshot.FileName);
