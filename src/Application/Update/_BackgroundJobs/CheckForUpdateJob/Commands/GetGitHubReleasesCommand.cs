@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Sockets;
+using System.Security.Authentication;
 using Microsoft.Extensions.Caching.Memory;
 using Semver;
 
@@ -49,7 +51,7 @@ public class GetGitHubReleasesCommandHandler
         if (_cache.TryGetValue(_cooldownKey, out _))
             return RateLimited();
 
-        return await Result.Try(
+        var result = await Result.Try(
             async Task<Result<IReadOnlyList<ReleaseNote>>> () =>
             {
                 using var client = _httpClientFactory.CreateGitHubHttpClient();
@@ -80,6 +82,12 @@ public class GetGitHubReleasesCommandHandler
                         return RateLimited();
                     }
 
+                    if ((int)response.StatusCode is >= 500 and <= 599)
+                        return Result
+                            .Fail($"GitHub releases endpoint returned HTTP {(int)response.StatusCode}")
+                            .AddStatusCode(response.StatusCode)
+                            .ToResult<IReadOnlyList<ReleaseNote>>();
+
                     response.EnsureSuccessStatusCode();
                     var releases = await response.Content.ReadFromJsonAsync<IReadOnlyList<GitHubReleaseDTO>>(
                         cancellationToken
@@ -104,7 +112,39 @@ public class GetGitHubReleasesCommandHandler
             },
             static exception => new ExceptionalError(exception)
         );
+
+        return ClassifyTransientFailure(result, cancellationToken);
     }
+
+    private static Result<IReadOnlyList<ReleaseNote>> ClassifyTransientFailure(
+        Result<IReadOnlyList<ReleaseNote>> result,
+        CancellationToken cancellationToken
+    )
+    {
+        if (result.IsSuccess || result.Errors[0] is not ExceptionalError error)
+            return result;
+
+        return error.Exception switch
+        {
+            TaskCanceledException when !cancellationToken.IsCancellationRequested => ResultExtensions
+                .Create408RequestTimeoutError("GitHub releases request timed out")
+                .ToResult<IReadOnlyList<ReleaseNote>>(),
+            HttpRequestException httpException when IsTransientTransportFailure(httpException) => Result
+                .Fail($"GitHub releases endpoint could not be reached: {httpException.Message}")
+                .Add502BadGatewayError()
+                .ToResult<IReadOnlyList<ReleaseNote>>(),
+            _ => result,
+        };
+    }
+
+    private static bool IsTransientTransportFailure(HttpRequestException exception) =>
+        exception.HttpRequestError
+            is HttpRequestError.NameResolutionError
+                or HttpRequestError.ConnectionError
+                or HttpRequestError.SecureConnectionError
+                or HttpRequestError.ProxyTunnelError
+                or HttpRequestError.ResponseEnded
+        || exception.InnerException is SocketException or AuthenticationException or IOException;
 
     private static Result<IReadOnlyList<ReleaseNote>> RateLimited() =>
         ResultExtensions

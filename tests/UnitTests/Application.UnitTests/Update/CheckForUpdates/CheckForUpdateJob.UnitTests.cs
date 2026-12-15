@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using Quartz;
 
 namespace Reaparr.Application.UnitTests;
@@ -251,6 +252,44 @@ public class CheckForUpdateJobUnitTests : BaseUnitTest<CheckForUpdateJob>
         Activity.Current.ShouldBe(ambientActivity);
         context.Result.ShouldBeNull();
         Mock.Mock<ITelemetry>().Verify();
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
+    [Arguments(408)]
+    [Arguments(429)]
+    [Arguments(500)]
+    [Arguments(502)]
+    [Arguments(503)]
+    [Arguments(504)]
+    public async Task ShouldSkipTelemetryErrorCapture_WhenUpdateCheckFailsWithTransientUpstreamStatus(int statusCode)
+    {
+        // Arrange
+        var context = SetupJobContext(CancellationToken);
+        var transientFailure = Result
+            .Fail($"Transient GitHub failure ({statusCode})")
+            .AddStatusCode((HttpStatusCode)statusCode)
+            .ToResult<AppUpdateCheckResult>();
+        Mock.Mock<ITelemetry>()
+            .Setup(x =>
+                x.BeginJob(TelemetryActivity.UpdateCheck, It.IsAny<(ActivityContext, string?, string, string)>())
+            )
+            .Returns((IDisposable?)null)
+            .Verifiable(Times.Once());
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<CheckForUpdatesCommand>(), context.CancellationToken))
+            .ReturnsAsync(transientFailure)
+            .Verifiable(Times.Once());
+
+        // Act
+        await Sut.Execute(context, context.CancellationToken);
+
+        // Assert
+        var result = context.Result.ShouldBeOfType<BackgroundJobResult>();
+        result.Status.ShouldBe(JobStatus.Failed);
+        Mock.Mock<ITelemetry>().Verify();
+        Mock.Mock<ITelemetry>()
+            .Verify(x => x.CaptureErrors(It.IsAny<ResultBase>(), It.IsAny<TelemetryActivity>()), Times.Never());
         Mock.Mock<ICommandExecutor>().Verify();
     }
 }

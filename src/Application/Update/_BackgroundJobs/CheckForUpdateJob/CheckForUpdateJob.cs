@@ -62,7 +62,7 @@ public class CheckForUpdateJob : IJob
         else if (result.IsFailed)
         {
             context.SetResult(JobStatus.Failed, result);
-            if (result.HasStatusCode(HttpCodes.Status429TooManyRequests))
+            if (IsTransientUpstreamFailure(result))
                 result.LogWarning();
             else
             {
@@ -71,6 +71,17 @@ public class CheckForUpdateJob : IJob
             }
         }
     }
+
+    private static bool IsTransientUpstreamFailure(ResultBase result) =>
+        !result.HasError<ExceptionalError>()
+        && (
+            result.HasStatusCode(HttpCodes.Status408RequestTimeout)
+            || result.HasStatusCode(HttpCodes.Status429TooManyRequests)
+            || result.HasStatusCode(HttpCodes.Status500InternalServerError)
+            || result.HasStatusCode(HttpCodes.Status502BadGateway)
+            || result.HasStatusCode(HttpCodes.Status503ServiceUnavailable)
+            || result.HasStatusCode(HttpCodes.Status504GatewayTimeout)
+        );
 
     private static bool IsNewerVersion(AppUpdateCheckResult checkResult) =>
         checkResult.IsUpdateAvailable
