@@ -29,8 +29,8 @@ public class RestartDownloadTaskCommandSourceScopeUnitTests : BaseCommandUnitTes
             .CurrentValues.SetValues(
                 new
                 {
-                    PlexApiMediaId = 83001,
-                    PlexApiPartId = 84001,
+                    PlexApiMediaId = 83001L,
+                    PlexApiPartId = 84001L,
                     GeneratedFilename = "Episode.1080p.mkv",
                 }
             );
@@ -44,8 +44,8 @@ public class RestartDownloadTaskCommandSourceScopeUnitTests : BaseCommandUnitTes
                     episode.PlexServerId,
                     episode.PlexLibraryId,
                     episode.PlexApiRatingKey,
-                    PlexApiMediaId = 83001,
-                    PlexApiPartId = 84002,
+                    PlexApiMediaId = 83001L,
+                    PlexApiPartId = 84002L,
                     GeneratedFilename = "Episode.1080p.mkv",
                 }
             );
@@ -64,8 +64,8 @@ public class RestartDownloadTaskCommandSourceScopeUnitTests : BaseCommandUnitTes
                 new
                 {
                     PlexApiRatingKey = episode.PlexApiRatingKey,
-                    PlexApiMediaId = 83001,
-                    PlexApiPartId = 84001,
+                    PlexApiMediaId = 83001L,
+                    PlexApiPartId = 84001L,
                     DownloadStatus = DownloadStatus.Stopped,
                     FileName = "Episode.1080p.part84001.mkv",
                 }
@@ -223,8 +223,8 @@ public class RestartDownloadTaskCommandSourceScopeUnitTests : BaseCommandUnitTes
             .CurrentValues.SetValues(
                 new
                 {
-                    PlexApiMediaId = 41001,
-                    PlexApiPartId = 42001,
+                    PlexApiMediaId = 41001L,
+                    PlexApiPartId = 42001L,
                     PlexApiRatingKey = originalMedia.PlexApiRatingKey,
                     OriginalFilename = "original-source.mkv",
                     GeneratedFilename = string.Empty,
@@ -237,8 +237,8 @@ public class RestartDownloadTaskCommandSourceScopeUnitTests : BaseCommandUnitTes
             .CurrentValues.SetValues(
                 new
                 {
-                    PlexApiMediaId = 41001,
-                    PlexApiPartId = 42001,
+                    PlexApiMediaId = 41001L,
+                    PlexApiPartId = 42001L,
                     PlexApiRatingKey = competingMedia.PlexApiRatingKey,
                     OriginalFilename = "unrelated-source.mkv",
                     GeneratedFilename = string.Empty,
@@ -253,8 +253,8 @@ public class RestartDownloadTaskCommandSourceScopeUnitTests : BaseCommandUnitTes
                 new
                 {
                     PlexApiRatingKey = originalMedia.PlexApiRatingKey,
-                    PlexApiMediaId = 41001,
-                    PlexApiPartId = 42001,
+                    PlexApiMediaId = 41001L,
+                    PlexApiPartId = 42001L,
                     DownloadStatus = DownloadStatus.Stopped,
                     FileName = "before-restart.mkv",
                     FileLocationUrl = "/library/parts/before/file.mkv",

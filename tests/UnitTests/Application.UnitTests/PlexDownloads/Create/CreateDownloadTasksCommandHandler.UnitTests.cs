@@ -608,8 +608,8 @@ public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<Cr
             .CurrentValues.SetValues(
                 new
                 {
-                    PlexApiMediaId = 81001,
-                    PlexApiPartId = 82001,
+                    PlexApiMediaId = 81001L,
+                    PlexApiPartId = 82001L,
                     VideoQuality = VideoQuality.UHD_4K,
                     Size = 4000L,
                 }
@@ -625,8 +625,8 @@ public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<Cr
                         episode.PlexServerId,
                         episode.PlexLibraryId,
                         episode.PlexApiRatingKey,
-                        PlexApiMediaId = 81002,
-                        PlexApiPartId = 82002 + index,
+                        PlexApiMediaId = 81002L,
+                        PlexApiPartId = 82002L + index,
                         VideoQuality = tied ? VideoQuality.UHD_4K : VideoQuality.FullHD,
                         Size = index == 0 ? 400L : 600L,
                         OriginalFilename = $"episode.cd{index + 1}.mkv",

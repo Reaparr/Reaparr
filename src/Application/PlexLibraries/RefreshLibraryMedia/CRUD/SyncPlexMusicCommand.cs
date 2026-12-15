@@ -56,7 +56,9 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
         {
             artist.Albums = artist.Albums.Where(album => incomingAlbumKeys.Add(album.PlexApiRatingKey)).ToList();
             foreach (var album in artist.Albums)
-                album.Tracks = album.Tracks.Where(track => incomingTracks.TryAdd(track.PlexApiRatingKey, track)).ToList();
+                album.Tracks = album
+                    .Tracks.Where(track => incomingTracks.TryAdd(track.PlexApiRatingKey, track))
+                    .ToList();
         }
 
         var artists = new List<PlexMusicArtist>();
@@ -384,11 +386,16 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
             var part = track.MediaDataList.FirstOrDefault(data =>
                 DataKey(data) == (row.PlexApiMediaId, row.PlexApiPartId)
             );
-            var language = part?.Streams.FirstOrDefault(stream =>
-                stream.StreamType == StreamType.Lyrics && stream.PlexApiStreamId == row.Stream.PlexApiStreamId
-            )?.Language;
-            if (language is not null && StreamLanguageMapper.FindByIdentifier(language.LanguageCode) is not null
-                && language.LanguageCode != StreamLanguageCode.Undetermined.ToCode())
+            var language = part
+                ?.Streams.FirstOrDefault(stream =>
+                    stream.StreamType == StreamType.Lyrics && stream.PlexApiStreamId == row.Stream.PlexApiStreamId
+                )
+                ?.Language;
+            if (
+                language is not null
+                && StreamLanguageMapper.FindByIdentifier(language.LanguageCode) is not null
+                && language.LanguageCode != StreamLanguageCode.Undetermined.ToCode()
+            )
                 recovered.Add((row.Stream, language));
         }
         if (recovered.Count == 0)
@@ -396,7 +403,9 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
 
         var ids = await dbContext.InsertOrIgnoreStreamLanguagesAsync(recovered.Select(x => x.Language), ct);
         foreach (var (stream, language) in recovered)
-            dbContext.Entry(stream).Property(nameof(stream.LanguageId)).CurrentValue = ids[(language.LanguageCode, language.LanguageTag)];
+            dbContext.Entry(stream).Property(nameof(stream.LanguageId)).CurrentValue = ids[
+                (language.LanguageCode, language.LanguageTag)
+            ];
     }
 
     private static Task ReconcileMusicTrackStreamsAsync(
@@ -434,7 +443,7 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
     )
     {
         var remainingRows = track.MediaDataList.ToDictionary(DataKey);
-        var seenKeys = new HashSet<(int MediaId, int PartId)>();
+        var seenKeys = new HashSet<(long MediaId, long PartId)>();
         var mediaRows = new List<PlexMusicTrackMediaData>(incoming.MediaDataList.Count);
         foreach (var row in incoming.MediaDataList)
         {
@@ -650,7 +659,7 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
             await ctx.BulkInsertAsync(rows, bulkConfig, ct);
     }
 
-    private static (int MediaId, int PartId) DataKey(PlexMusicTrackMediaData data) =>
+    private static (long MediaId, long PartId) DataKey(PlexMusicTrackMediaData data) =>
         (data.PlexApiMediaId, data.PlexApiPartId);
 }
 

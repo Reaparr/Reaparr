@@ -656,7 +656,7 @@ internal sealed class PhotoDownloadSelector
     }
 
     [StructLayout(LayoutKind.Auto)]
-    private readonly record struct PhotoIdentity(int ServerId, int LibraryId, int RatingKey, int MediaId, int PartId);
+    private readonly record struct PhotoIdentity(int ServerId, int LibraryId, int RatingKey, long MediaId, long PartId);
 }
 
 internal sealed record PhotoDownloadSelection(

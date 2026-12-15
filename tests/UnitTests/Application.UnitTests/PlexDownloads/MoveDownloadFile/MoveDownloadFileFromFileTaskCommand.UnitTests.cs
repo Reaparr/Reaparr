@@ -375,7 +375,10 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
     [Arguments(PlexMediaType.OtherVideos, true, false)]
     [Arguments(PlexMediaType.OtherVideos, false, true)]
     public async Task ShouldPlaceOnlySelectedVideosInDownloads_WhenRetentionDiffersWithinLibrary(
-        PlexMediaType type, bool reverse, bool globalKeep)
+        PlexMediaType type,
+        bool reverse,
+        bool globalKeep
+    )
     {
         // Arrange
         var movie = type == PlexMediaType.Movie;
@@ -391,50 +394,123 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         var paths = Mock.Container.Resolve<IPathProvider>();
         var destination = movie ? paths.DefaultMovieDestinationFolder : paths.DefaultOtherDestinationFolder;
         var media = movie
-            ? await db.PlexMovies.OrderBy(x => x.Id).Select(x => new { x.Id, x.PlexServerId, x.PlexLibraryId, x.PlexApiRatingKey }).ToListAsync(CancellationToken)
-            : await db.PlexOtherVideos.OrderBy(x => x.Id).Select(x => new { x.Id, x.PlexServerId, x.PlexLibraryId, x.PlexApiRatingKey }).ToListAsync(CancellationToken);
+            ? await db
+                .PlexMovies.OrderBy(x => x.Id)
+                .Select(x => new
+                {
+                    x.Id,
+                    x.PlexServerId,
+                    x.PlexLibraryId,
+                    x.PlexApiRatingKey,
+                })
+                .ToListAsync(CancellationToken)
+            : await db
+                .PlexOtherVideos.OrderBy(x => x.Id)
+                .Select(x => new
+                {
+                    x.Id,
+                    x.PlexServerId,
+                    x.PlexLibraryId,
+                    x.PlexApiRatingKey,
+                })
+                .ToListAsync(CancellationToken);
         var kept = media[0];
         var moved = media[1];
         var original = movie
-            ? await db.PlexMovies.Where(x => x.Id == kept.Id).SelectMany(x => x.MediaDataList)
-                .Select(x => new { x.Id, x.PlexApiMediaId, x.PlexApiPartId, x.VideoQuality }).SingleAsync(CancellationToken)
-            : await db.PlexOtherVideos.Where(x => x.Id == kept.Id).SelectMany(x => x.MediaDataList)
-                .Select(x => new { x.Id, x.PlexApiMediaId, x.PlexApiPartId, x.VideoQuality }).SingleAsync(CancellationToken);
-        const int secondPartId = 817223;
+            ? await db
+                .PlexMovies.Where(x => x.Id == kept.Id)
+                .SelectMany(x => x.MediaDataList)
+                .Select(x => new
+                {
+                    x.Id,
+                    x.PlexApiMediaId,
+                    x.PlexApiPartId,
+                    x.VideoQuality,
+                })
+                .SingleAsync(CancellationToken)
+            : await db
+                .PlexOtherVideos.Where(x => x.Id == kept.Id)
+                .SelectMany(x => x.MediaDataList)
+                .Select(x => new
+                {
+                    x.Id,
+                    x.PlexApiMediaId,
+                    x.PlexApiPartId,
+                    x.VideoQuality,
+                })
+                .SingleAsync(CancellationToken);
+        const long secondPartId = 817223L;
         if (movie)
         {
             var extra = FakeData.GetPlexMovieMediaData(seed).Generate();
-            db.Entry(extra).CurrentValues.SetValues(new
-            {
-                PlexMovieId = kept.Id, kept.PlexServerId, kept.PlexLibraryId, kept.PlexApiRatingKey,
-                original.PlexApiMediaId, PlexApiPartId = secondPartId, OriginalFilename = "second-part.mkv",
-            });
+            db.Entry(extra)
+                .CurrentValues.SetValues(
+                    new
+                    {
+                        PlexMovieId = kept.Id,
+                        kept.PlexServerId,
+                        kept.PlexLibraryId,
+                        kept.PlexApiRatingKey,
+                        original.PlexApiMediaId,
+                        PlexApiPartId = secondPartId,
+                        OriginalFilename = "second-part.mkv",
+                    }
+                );
             db.PlexMovieData.Add(extra);
         }
         else
         {
             var extra = FakeData.GetPlexOtherVideoMediaData(seed).Generate();
-            db.Entry(extra).CurrentValues.SetValues(new
-            {
-                PlexOtherVideoId = kept.Id, kept.PlexServerId, kept.PlexLibraryId, kept.PlexApiRatingKey,
-                original.PlexApiMediaId, PlexApiPartId = secondPartId, PartIndex = 1, OriginalFilename = "second-part.mp4",
-            });
+            db.Entry(extra)
+                .CurrentValues.SetValues(
+                    new
+                    {
+                        PlexOtherVideoId = kept.Id,
+                        kept.PlexServerId,
+                        kept.PlexLibraryId,
+                        kept.PlexApiRatingKey,
+                        original.PlexApiMediaId,
+                        PlexApiPartId = secondPartId,
+                        PartIndex = 1,
+                        OriginalFilename = "second-part.mp4",
+                    }
+                );
             db.PlexOtherVideoData.Add(extra);
         }
         await db.SaveChangesAsync(CancellationToken);
         var both = new DownloadMediaDTO
         {
-            Type = type, SelectionKind = null, PlexServerId = kept.PlexServerId, PlexLibraryId = kept.PlexLibraryId,
-            MediaIds = [moved.Id, kept.Id], Qualities = [new PlexMediaQualityDTO
-            {
-                MediaId = kept.Id, DataId = original.Id, VideoQuality = original.VideoQuality, MediaDataType = type,
-            }],
+            Type = type,
+            SelectionKind = null,
+            PlexServerId = kept.PlexServerId,
+            PlexLibraryId = kept.PlexLibraryId,
+            MediaIds = [moved.Id, kept.Id],
+            Qualities =
+            [
+                new PlexMediaQualityDTO
+                {
+                    MediaId = kept.Id,
+                    DataId = original.Id,
+                    VideoQuality = original.VideoQuality,
+                    MediaDataType = type,
+                },
+            ],
         };
         var keepOne = both with { MediaIds = [kept.Id], KeepCompletedInDownloadFolder = true, Qualities = [] };
-        var request = new CreateDownloadTasksRequest(reverse ? [keepOne, both] : [both, keepOne], customDestinationFolderPath: destination);
-        Task<Result<DownloadTaskCreationReport>> Generate() => movie
-            ? new GenerateDownloadTaskMoviesCommandHandler(Serilog.Log.Logger, db).ExecuteAsync(new GenerateDownloadTaskMoviesCommand(request), CancellationToken)
-            : new GenerateDownloadTaskOtherVideosCommandHandler(Serilog.Log.Logger, db).ExecuteAsync(new GenerateDownloadTaskOtherVideosCommand(request), CancellationToken);
+        var request = new CreateDownloadTasksRequest(
+            reverse ? [keepOne, both] : [both, keepOne],
+            customDestinationFolderPath: destination
+        );
+        Task<Result<DownloadTaskCreationReport>> Generate() =>
+            movie
+                ? new GenerateDownloadTaskMoviesCommandHandler(Serilog.Log.Logger, db).ExecuteAsync(
+                    new GenerateDownloadTaskMoviesCommand(request),
+                    CancellationToken
+                )
+                : new GenerateDownloadTaskOtherVideosCommandHandler(Serilog.Log.Logger, db).ExecuteAsync(
+                    new GenerateDownloadTaskOtherVideosCommand(request),
+                    CancellationToken
+                );
         var created = await Generate();
         created.IsSuccess.ShouldBeTrue();
         created.Value.Total.ShouldBe(2);
@@ -446,14 +522,17 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
             ? [.. await db.DownloadTaskMovieFile.AsTracking().ToListAsync(CancellationToken)]
             : [.. await db.DownloadTaskOtherVideoFiles.AsTracking().ToListAsync(CancellationToken)];
         files.Count.ShouldBe(3);
-        files.Where(x => x.PlexApiRatingKey == kept.PlexApiRatingKey).Select(x => x.PlexApiPartId).Order()
+        files
+            .Where(x => x.PlexApiRatingKey == kept.PlexApiRatingKey)
+            .Select(x => x.PlexApiPartId)
+            .Order()
             .ShouldBe(new[] { original.PlexApiPartId, secondPartId }.Order());
         var unkept = files.Single(x => x.PlexApiRatingKey == moved.PlexApiRatingKey);
         foreach (var file in files)
         {
             file.DirectoryMeta.KeepCompletedInDownloadFolder.ShouldBe(file != unkept);
             file.DirectoryMeta.DestinationRootPath.ShouldBe(destination);
-            file.DataTotal = 4;
+            file.DataTotal = sizeof(long);
             file.DownloadStatus = DownloadStatus.DownloadFinished;
         }
         await db.SaveChangesAsync(CancellationToken);
@@ -463,18 +542,31 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
             foreach (var file in files)
                 fs.AddFile(file.DownloadFilePath, new MockFileData(payloads[file.Id]));
         });
-        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>().SingleInstance());
+        SetupDependencies(b =>
+            b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>().SingleInstance()
+        );
         Mock.Mock<IDownloadManagerSettings>().SetupGet(x => x.KeepCompletedInDownloadFolder).Returns(globalKeep);
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.Is<MoveFileWithResumeCommand>(c => c.SourcePath == unkept.DownloadFilePath && c.TargetPath == unkept.DestinationFilePath), CancellationToken))
-            .Returns<MoveFileWithResumeCommand, CancellationToken>((c, ct) => Mock.Create<MoveFileWithResumeCommandHandler>().ExecuteAsync(c, ct))
+            .Setup(x =>
+                x.Send(
+                    It.Is<MoveFileWithResumeCommand>(c =>
+                        c.SourcePath == unkept.DownloadFilePath && c.TargetPath == unkept.DestinationFilePath
+                    ),
+                    CancellationToken
+                )
+            )
+            .Returns<MoveFileWithResumeCommand, CancellationToken>(
+                (c, ct) => Mock.Create<MoveFileWithResumeCommandHandler>().ExecuteAsync(c, ct)
+            )
             .Verifiable(globalKeep ? Times.Never() : Times.Once());
 
         // Act
         var fs = Mock.Container.Resolve<IFileSystem>();
         foreach (var file in files)
         {
-            var result = await TestHandlerExecuteAsync<MovedDownloadFile>(new MoveDownloadFileFromFileTaskCommand(file.ToKey()));
+            var result = await TestHandlerExecuteAsync<MovedDownloadFile>(
+                new MoveDownloadFileFromFileTaskCommand(file.ToKey())
+            );
 
             // Assert
             var retain = globalKeep || file != unkept;
@@ -482,7 +574,7 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
             var expected = retain ? plain : file.DestinationFilePath;
             result.IsSuccess.ShouldBeTrue();
             result.Errors.ShouldBeEmpty();
-            result.Value.ShouldBe(new MovedDownloadFile(expected, 4));
+            result.Value.ShouldBe(new MovedDownloadFile(expected, sizeof(long)));
             (await fs.File.ReadAllBytesAsync(expected, CancellationToken)).ShouldBe(payloads[file.Id]);
             fs.File.Exists(file.DownloadFilePath).ShouldBeFalse();
             fs.File.Exists(retain ? file.DestinationFilePath : plain).ShouldBeFalse();

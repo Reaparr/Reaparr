@@ -7,14 +7,14 @@ public abstract class DownloadTaskFileBase : DownloadTaskBase, IDownloadTaskProg
     /// </summary>
     /// <remarks> This is coming from the Plex API and is used to identify the specific media that is being downloaded.</remarks>
     [Column(Order = 8)]
-    public required int PlexApiMediaId { get; init; }
+    public required long PlexApiMediaId { get; init; }
 
     /// <summary>
     /// Gets or sets the identifier of the "Metadata.Media.Part.Id" of the media being downloaded.
     /// <remarks> This is coming from the Plex API and is used to identify the specific media part/file that is being downloaded.</remarks>
     /// </summary>
     [Column(Order = 9)]
-    public required int PlexApiPartId { get; init; }
+    public required long PlexApiPartId { get; init; }
 
     [Column(Order = 10)]
     public required string FileName { get; set; }

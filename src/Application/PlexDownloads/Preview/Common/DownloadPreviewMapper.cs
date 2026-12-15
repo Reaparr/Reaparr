@@ -225,7 +225,7 @@ public static class DownloadPreviewMapper
 
     internal static DownloadPreview ProjectToDownloadPreviewMapper(
         this PlexMusicTrack source,
-        List<IGrouping<int, PlexMusicTrackMediaData>> groups,
+        List<IGrouping<long, PlexMusicTrackMediaData>> groups,
         int? selectedDataId = null
     ) =>
         new()
@@ -269,7 +269,7 @@ public static class DownloadPreviewMapper
 
     internal static DownloadPreview ProjectToDownloadPreviewMapper(
         this PlexOtherVideo source,
-        List<IGrouping<int, PlexOtherVideoMediaData>> groups
+        List<IGrouping<long, PlexOtherVideoMediaData>> groups
     ) =>
         new()
         {

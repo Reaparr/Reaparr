@@ -463,9 +463,9 @@ public class AddTorrentEndpoint : Endpoint<AddTorrentEndpointRequest>
     {
         public required int PlexApiRatingKey { get; init; }
 
-        public required int PlexApiMediaId { get; init; }
+        public required long PlexApiMediaId { get; init; }
 
-        public required int PlexApiPartId { get; init; }
+        public required long PlexApiPartId { get; init; }
 
         public required int PlexLibraryId { get; init; }
 

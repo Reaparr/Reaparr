@@ -30,7 +30,7 @@ public record TorrentMetadataDTO
     /// The Plex rating key (external ID) for the media part from the Plex API.
     /// </summary>
     [QueryParam]
-    public required int PlexApiPartId { get; init; }
+    public required long PlexApiPartId { get; init; }
 
     /// <summary>
     /// The desired video quality for the torrent download.
