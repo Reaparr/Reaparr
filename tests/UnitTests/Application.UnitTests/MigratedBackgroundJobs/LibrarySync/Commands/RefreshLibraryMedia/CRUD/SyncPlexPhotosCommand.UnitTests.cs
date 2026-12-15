@@ -3,6 +3,141 @@ namespace Reaparr.Application.UnitTests;
 public class SyncPlexPhotosCommandUnitTests : BaseCommandUnitTest<SyncPlexPhotosCommand>
 {
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldRefreshAlbumTotals_WhenAlbumTimestampDoesNotChange(bool hasTimestamp)
+    {
+        // Arrange
+        await SetupDatabase(73011, x => x.PlexPhotoLibraryCount = 1);
+        var dbContext = IDbContext;
+        var library = await dbContext.PlexLibraries.SingleAsync(CancellationToken);
+        DateTime? timestamp = hasTimestamp ? new DateTime(2024, 2, 1, 0, 0, 0, DateTimeKind.Utc) : null;
+        SyncPlexPhotosCommand Snapshot(bool includeClip)
+        {
+            var image = CreateFile(201, 301, "/fixture/photos/one.jpg");
+            var metadata = CreateMetadata(
+                library,
+                [],
+                includeClip ? [image, CreateClip(library)] : [image],
+                [(101, "Album")],
+                includeClip ? [(101, 201), (101, 202)] : [(101, 201)]
+            );
+            metadata.PlexLibrary.PhotoAlbums.Single().UpdatedAt = timestamp;
+            return new SyncPlexPhotosCommand(metadata);
+        }
+
+        var seeded = await TestHandlerExecuteAsync<CrudPhotosReport>(Snapshot(false));
+        seeded.IsSuccess.ShouldBeTrue(seeded.ToString());
+        seeded.Errors.Count.ShouldBe(0);
+        seeded.Value.ShouldBe(new CrudPhotosReport { CreatedPhotoAlbums = 1, CreatedPhotos = 1 });
+        var albums = dbContext.PlexPhotoAlbums.Include(x => x.Memberships).ThenInclude(x => x.PlexPhotoMediaData);
+        var original = (await albums.SingleAsync(CancellationToken)).ToDTO();
+        original.UpdatedAt.ShouldBe(timestamp);
+        original.Children.Select(x => x.PlexApiRatingKey).ShouldBe([201]);
+
+        // Act
+        var added = await TestHandlerExecuteAsync<CrudPhotosReport>(Snapshot(true));
+        var expanded = (await albums.SingleAsync(CancellationToken)).ToDTO();
+        var repeated = await TestHandlerExecuteAsync<CrudPhotosReport>(Snapshot(true));
+        var removed = await TestHandlerExecuteAsync<CrudPhotosReport>(Snapshot(false));
+        var reduced = (await albums.SingleAsync(CancellationToken)).ToDTO();
+
+        // Assert
+        added.IsSuccess.ShouldBeTrue(added.ToString());
+        added.Errors.Count.ShouldBe(0);
+        added.Value.ShouldBe(
+            new CrudPhotosReport
+            {
+                UpdatedPhotoAlbums = 1,
+                CreatedPhotos = 1,
+                UnchangedPhotos = 1,
+            }
+        );
+        (expanded.Id, expanded.UpdatedAt).ShouldBe((original.Id, timestamp));
+        (expanded.ChildCount, expanded.MediaSize, expanded.Duration).ShouldBe((2, 100L, 5000));
+        expanded.Children.Select(x => x.PlexApiRatingKey).ShouldBe([201, 202]);
+        repeated.IsSuccess.ShouldBeTrue(repeated.ToString());
+        repeated.Errors.Count.ShouldBe(0);
+        repeated.Value.ShouldBe(new CrudPhotosReport { UnchangedPhotoAlbums = 1, UnchangedPhotos = 2 });
+        removed.IsSuccess.ShouldBeTrue(removed.ToString());
+        removed.Errors.Count.ShouldBe(0);
+        removed.Value.ShouldBe(
+            new CrudPhotosReport
+            {
+                UpdatedPhotoAlbums = 1,
+                DeletedPhotos = 1,
+                UnchangedPhotos = 1,
+            }
+        );
+        (reduced.Id, reduced.UpdatedAt).ShouldBe((original.Id, timestamp));
+        (reduced.ChildCount, reduced.MediaSize, reduced.Duration).ShouldBe((1, 20L, 0));
+        reduced.Children.Select(x => x.Id).ShouldBe([original.Children.Single().Id]);
+    }
+
+    [Test]
+    [Arguments(90L, 5000, 1920, 1080)]
+    [Arguments(80L, 6000, 1920, 1080)]
+    [Arguments(80L, 5000, 1280, 720)]
+    public async Task ShouldUpdateOnlyAlbumsSharingTheClip_WhenClipMetricsChange(
+        long size,
+        int duration,
+        int width,
+        int height
+    )
+    {
+        // Arrange
+        await SetupDatabase(73012, x => x.PlexPhotoLibraryCount = 1);
+        var dbContext = IDbContext;
+        var library = await dbContext.PlexLibraries.SingleAsync(CancellationToken);
+        SyncPlexPhotosCommand Snapshot(PlexPhotoMediaData clip) =>
+            new(
+                CreateMetadata(
+                    library,
+                    [],
+                    [CreateFile(201, 301, "/fixture/photos/one.jpg"), clip],
+                    [(101, "First"), (102, "Second"), (103, "Control")],
+                    [(101, 202), (102, 202), (103, 201)]
+                )
+            );
+        var seeded = await TestHandlerExecuteAsync<CrudPhotosReport>(Snapshot(CreateClip(library)));
+        seeded.IsSuccess.ShouldBeTrue(seeded.ToString());
+        seeded.Errors.Count.ShouldBe(0);
+        seeded.Value.ShouldBe(new CrudPhotosReport { CreatedPhotoAlbums = 3, CreatedPhotos = 2 });
+        var original = await dbContext.PlexPhotoMediaData.SingleAsync(
+            x => x.PlexApiRatingKey == 202,
+            CancellationToken
+        );
+        (original.Size, original.Duration, original.Width, original.Height).ShouldBe((80L, 5000, 1920, 1080));
+
+        // Act
+        var result = await TestHandlerExecuteAsync<CrudPhotosReport>(
+            Snapshot(CreateClip(library, size, duration, width, height))
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.Count.ShouldBe(0);
+        result.Value.ShouldBe(
+            new CrudPhotosReport
+            {
+                UpdatedPhotoAlbums = 2,
+                UnchangedPhotoAlbums = 1,
+                UpdatedPhotos = 1,
+                UnchangedPhotos = 1,
+            }
+        );
+        var updated = await dbContext.PlexPhotoMediaData.SingleAsync(x => x.Id == original.Id, CancellationToken);
+        (updated.Size, updated.Duration, updated.Width, updated.Height).ShouldBe((size, duration, width, height));
+        var albums = await dbContext
+            .PlexPhotoAlbums.OrderBy(x => x.PlexApiRatingKey)
+            .ProjectToMediaSlimDTO()
+            .ToListAsync(CancellationToken);
+        albums
+            .Select(x => (x.PlexApiRatingKey, x.ChildCount, x.MediaSize, x.Duration))
+            .ShouldBe([(101, 1, size, duration), (102, 1, size, duration), (103, 1, 20L, 0)]);
+    }
+
+    [Test]
     public async Task ShouldPersistOverlappingMembershipsAndRetainStableIdsAcrossFolderMove()
     {
         await SetupDatabase(73001, x => x.PlexPhotoLibraryCount = 1);
@@ -59,6 +194,8 @@ public class SyncPlexPhotosCommandUnitTests : BaseCommandUnitTest<SyncPlexPhotos
         var secondResult = await TestHandlerExecuteAsync<CrudPhotosReport>(new SyncPlexPhotosCommand(second, true));
 
         secondResult.IsSuccess.ShouldBeTrue(secondResult.ToString());
+        secondResult.Errors.Count.ShouldBe(0);
+        (secondResult.Value.UpdatedPhotoAlbums, secondResult.Value.UnchangedPhotoAlbums).ShouldBe((1, 1));
         secondResult.Value.CreatedPhotos.ShouldBe(0);
         secondResult.Value.UpdatedPhotos.ShouldBe(1);
         secondResult.Value.UnchangedPhotos.ShouldBe(1);
@@ -790,6 +927,30 @@ public class SyncPlexPhotosCommandUnitTests : BaseCommandUnitTest<SyncPlexPhotos
             AudioCodec = null,
             PlexPhotoFolderId = null,
         };
+
+    private static PlexPhotoMediaData CreateClip(
+        PlexLibrary library,
+        long size = 80,
+        int duration = 5000,
+        int width = 1920,
+        int height = 1080
+    ) =>
+        FakeData
+            .GetPlexPhotoMediaData(new Seed(73013), isClip: true)
+            .RuleFor(x => x.PlexLibraryId, library.Id)
+            .RuleFor(x => x.PlexServerId, library.PlexServerId)
+            .RuleFor(x => x.PlexApiRatingKey, 202)
+            .RuleFor(x => x.PlexApiMediaId, 1302)
+            .RuleFor(x => x.PlexApiPartId, 302)
+            .RuleFor(x => x.Title, "202.mp4")
+            .RuleFor(x => x.AddedAt, new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc))
+            .RuleFor(x => x.UpdatedAt, (DateTime?)null)
+            .RuleFor(x => x.OriginallyAvailableAt, (DateTime?)null)
+            .RuleFor(x => x.Size, size)
+            .RuleFor(x => x.Duration, duration)
+            .RuleFor(x => x.Width, width)
+            .RuleFor(x => x.Height, height)
+            .Generate();
 
     private sealed record SourceRoot(string Path, long? LocationId);
 }
