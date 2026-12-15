@@ -7,7 +7,7 @@ public class EnsureDownloadDirectoryCommandValidator : AbstractValidator<EnsureD
     public EnsureDownloadDirectoryCommandValidator()
     {
         RuleFor(x => x.Directory).NotEmpty().WithMessage("Directory cannot be empty.");
-        RuleFor(x => x.FileSize).GreaterThan(0).WithMessage("File size must be greater than zero.");
+        RuleFor(x => x.FileSize).GreaterThanOrEqualTo(0).WithMessage("File size cannot be negative.");
     }
 }
 
@@ -22,33 +22,28 @@ public class EnsureDownloadDirectoryCommandHandler : ICommandHandler<EnsureDownl
         _directory = directory;
     }
 
-    public async Task<Result> ExecuteAsync(EnsureDownloadDirectoryCommand command, CancellationToken cancellationToken)
+    public Task<Result> ExecuteAsync(EnsureDownloadDirectoryCommand command, CancellationToken cancellationToken)
     {
-        try
-        {
-            await Task.CompletedTask;
+        var directory = command.Directory;
+        var fileSize = command.FileSize;
 
-            var directory = command.Directory;
-            var fileSize = command.FileSize;
+        var createDirectoryResult = Result.Try(() => _directory.CreateDirectory(directory));
+        if (createDirectoryResult.IsFailed)
+            return Task.FromResult(createDirectoryResult.LogIfFailed().ToResult());
 
-            var createDirectoryResult = Result.Try(() => _directory.CreateDirectory(directory));
-            if (createDirectoryResult.IsFailed)
-                return createDirectoryResult.ToResult();
+        // Zero indicates an unknown or empty file size; directory creation still runs, but no space threshold applies.
+        if (fileSize == 0)
+            return Task.FromResult(Result.Ok());
 
-            var availableSpace = _path.GetAvailableSpaceByDirectory(directory);
-            if (availableSpace.IsFailed)
-                return availableSpace.ToResult();
+        var availableSpace = _path.GetAvailableSpaceByDirectory(directory);
+        if (availableSpace.IsFailed)
+            return Task.FromResult(availableSpace.LogIfFailed().ToResult());
 
-            if (availableSpace.Value < fileSize)
-                return Result
-                    .Fail("There is not enough space available in root directory {Directory}", directory)
-                    .LogError();
+        if (availableSpace.Value < fileSize)
+            return Task.FromResult(
+                Result.Fail("There is not enough space available in root directory {Directory}", directory).LogError()
+            );
 
-            return Result.Ok();
-        }
-        catch (Exception e)
-        {
-            return Result.Fail(new ExceptionalError(e)).LogError();
-        }
+        return Task.FromResult(Result.Ok());
     }
 }

@@ -19,21 +19,36 @@ public class EnsureDownloadDirectoryCommandUnitTests : BaseCommandUnitTest<Ensur
 
         // Assert
         result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(2);
         result.Errors.ShouldContain(e => e.Message.Contains("Directory cannot be empty"));
     }
 
     [Test]
-    public async Task ShouldReturnFailedResult_WhenFileSizeIsZero()
+    public async Task ShouldCreateDirectoryAndSucceed_WhenFileSizeIsZero()
     {
         // Arrange
-        var command = new EnsureDownloadDirectoryCommand("/downloads/reaparr/Movies/Test", 0);
+        const string directory = "/downloads/reaparr/Movies/ZeroByteTest";
+        var command = new EnsureDownloadDirectoryCommand(directory, 0);
+        SetupFileSystem(fs =>
+        {
+            fs.AddDrive(
+                "/",
+                new MockDriveData
+                {
+                    IsReady = true,
+                    DriveType = DriveType.Fixed,
+                    AvailableFreeSpace = 0,
+                }
+            );
+        });
 
         // Act
         var result = await TestHandlerExecuteAsync(command);
 
         // Assert
-        result.IsFailed.ShouldBeTrue();
-        result.Errors.ShouldContain(e => e.Message.Contains("File size must be greater than zero"));
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        Mock.Container.Resolve<IFileSystem>().Directory.Exists(directory).ShouldBeTrue();
     }
 
     [Test]
@@ -47,7 +62,8 @@ public class EnsureDownloadDirectoryCommandUnitTests : BaseCommandUnitTest<Ensur
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.ShouldContain(e => e.Message.Contains("File size must be greater than zero"));
+        result.Errors.Count.ShouldBe(2);
+        result.Errors.ShouldContain(e => e.Message.Contains("File size cannot be negative"));
     }
 
     // -------------------------------------------------------------------------

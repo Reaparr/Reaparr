@@ -424,7 +424,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
             return Result.Ok();
 
         return await _commandExecutor.Send(
-            new EnsureDownloadDirectoryCommand(downloadTask.DownloadDirectory, requiredBytes),
+            new EnsureDownloadDirectoryCommand(downloadTask.DownloadDirectory, Math.Max(0, requiredBytes)),
             cancellationToken
         );
     }

@@ -98,7 +98,7 @@ public class DashPlexDownloadClient : IPlexDownloadClient
 
         // Ensure the download directory exists and has enough disk space
         var ensureDirectoryResult = await _commandExecutor.Send(
-            new EnsureDownloadDirectoryCommand(downloadTask.DownloadDirectory, downloadTask.DataTotal),
+            new EnsureDownloadDirectoryCommand(downloadTask.DownloadDirectory, Math.Max(0, downloadTask.DataTotal)),
             cancellationToken
         );
         if (ensureDirectoryResult.IsCancelled)
