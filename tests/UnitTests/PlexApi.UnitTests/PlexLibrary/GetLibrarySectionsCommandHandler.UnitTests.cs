@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Sockets;
-using System.Security.Authentication;
 using Moq.Protected;
 using Reaparr.PlexApi.Contracts;
 
@@ -61,7 +60,7 @@ public class GetLibrarySectionsCommandHandlerUnitTests : BaseUnitTest<GetLibrary
         var serverId = await IDbContext.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
         var exception = refused
             ? new HttpRequestException("Connection refused", new SocketException((int)SocketError.ConnectionRefused))
-            : new HttpRequestException("TLS handshake failed", new AuthenticationException());
+            : new HttpRequestException("Unexpected transport failure");
         var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
         transport
             .Protected()
