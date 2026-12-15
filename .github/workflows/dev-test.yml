@@ -118,13 +118,27 @@ jobs:
                 env:
                     GROUP: ${{ matrix.group }}
                 run: |
-                    projects=$(dotnet sln Reaparr.sln list | jq -Rrse --arg group "$GROUP" '
-                        split("\n") | map(select(endswith(".csproj"))
-                            | select((if endswith("/Application.UnitTests.csproj") then "Application.UnitTests"
-                                      elif startswith("tests/") then "other-tests"
-                                      else "production" end) == $group)
-                            | split("/")[-1] | rtrimstr(".csproj"))
-                        | if length == 0 then error("Empty inspection group: " + $group) else join(";") end')
+                    # InspectCode expands solution folders recursively, including folders named after a project.
+                    projects=$(awk -F '"' -v group="$GROUP" '
+                        /^Project\(/ { name[$8] = $4; path[$8] = $6 }
+                        /GlobalSection\(NestedProjects\)/ { nested = 1; next }
+                        /EndGlobalSection/ { nested = 0 }
+                        nested { split($0, ids, " "); parent[ids[1]] = ids[3] }
+                        END {
+                            for (id in path) {
+                                if (path[id] !~ /\.csproj$/) continue
+                                if (path[id] ~ /^tests\\/)
+                                    shard = name[id] == "Application.UnitTests" ? "Application.UnitTests" : "other-tests"
+                                else
+                                    shard = "production"
+                                if (shard != group) continue
+                                root = id
+                                if (shard == "production")
+                                    while (root in parent) root = parent[root]
+                                print name[root]
+                            }
+                        }' Reaparr.sln | sort -u | paste -sd ';')
+                    [[ -n "$projects" ]] || { echo "Empty inspection group: $GROUP" >&2; exit 1; }
                     echo "projects=$projects" >> "$GITHUB_OUTPUT"
 
             -   name: Run InspectCode
