@@ -66,22 +66,23 @@ public class DeleteDownloadTasksByKeyCommandHandler : ICommandHandler<DeleteDown
 
         var orphanDeletedParentKeys = await GetDeletedParentKeysAsync(orphanParentCandidates, ct);
 
-        // Notify front-end as well
+        // Notify front-end in a single batched deletion pass.
         var notified = new HashSet<(Guid Id, DownloadTaskType Type)>();
+        var deletedKeys = new List<DownloadTaskKey>(direct.Count + orphanDeletedParentKeys.Count);
         foreach (var key in direct)
         {
-            await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(key, DownloadStatus.Deleted, ct);
-
-            notified.Add((key.Id, key.Type));
+            if (notified.Add((key.Id, key.Type)))
+                deletedKeys.Add(key);
         }
 
         foreach (var parentKey in orphanDeletedParentKeys)
         {
-            if (!notified.Contains((parentKey.Id, parentKey.Type)))
-            {
-                await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(parentKey, DownloadStatus.Deleted, ct);
-            }
+            if (notified.Add((parentKey.Id, parentKey.Type)))
+                deletedKeys.Add(parentKey);
         }
+
+        if (deletedKeys.Count > 0)
+            await _downloadTaskUpdateDispatcher.OnTasksDeletedAsync(deletedKeys, ct);
 
         return Result.Ok();
 

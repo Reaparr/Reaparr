@@ -214,7 +214,14 @@ public class ClearCompletedDownloadTasksByDownloadTaskKeyCommandUnitTests
         pending.DownloadStatus = DownloadStatus.Queued;
         await dbContext.SaveChangesAsync(CancellationToken);
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x => x.OnStatusChangedAsync(completed.ToKey(), DownloadStatus.Deleted, CancellationToken))
+            .Setup(x =>
+                x.OnTasksDeletedAsync(
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys =>
+                        keys.SequenceEqual(new[] { completed.ToKey() })
+                    ),
+                    CancellationToken
+                )
+            )
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
 
@@ -254,7 +261,7 @@ public class ClearCompletedDownloadTasksByDownloadTaskKeyCommandUnitTests
         var movieTask = await dbContext.DownloadTaskMovie.AsTracking().SingleAsync(CancellationToken);
         var tvShowTask = await dbContext.DownloadTaskTvShow.AsTracking().IncludeAll().SingleAsync(CancellationToken);
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x => x.OnStatusChangedAsync(It.IsAny<DownloadTaskKey>(), DownloadStatus.Deleted, CancellationToken))
+            .Setup(x => x.OnTasksDeletedAsync(It.IsAny<IReadOnlyCollection<DownloadTaskKey>>(), CancellationToken))
             .Returns(Task.CompletedTask);
 
         movieTask.SetDownloadStatus(DownloadStatus.Completed);

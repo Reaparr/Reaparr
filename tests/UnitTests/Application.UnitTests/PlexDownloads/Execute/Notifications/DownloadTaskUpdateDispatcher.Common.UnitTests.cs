@@ -1080,4 +1080,113 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
         Mock.Mock<ITelemetry>().Verify();
         Mock.Mock<IDownloadTaskScheduler>().Verify();
     }
+
+    [Test]
+    public async Task ShouldRetireDeletedNodesOnceAndPublishOnePatchPerServer_WhenOnTasksDeletedAsyncIsCalledWithBatch()
+    {
+        // Arrange
+        await SetupDatabase(84399, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieDownloadTasksCount = 4;
+        });
+        var dbContext = IDbContext;
+        var libraries = await dbContext.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        libraries.Count.ShouldBe(2);
+        var movieTasks = await dbContext
+            .DownloadTaskMovie.AsTracking()
+            .Include(x => x.Children)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        movieTasks.Count.ShouldBe(4);
+        foreach (var task in movieTasks.Skip(2))
+        {
+            task.PlexServerId = libraries[1].PlexServerId;
+            task.PlexLibraryId = libraries[1].Id;
+            foreach (var child in task.Children)
+            {
+                child.PlexServerId = libraries[1].PlexServerId;
+                child.PlexLibraryId = libraries[1].Id;
+            }
+        }
+        await dbContext.SaveChangesAsync(CancellationToken);
+
+        var allKeys = await dbContext
+            .DownloadTaskMovieFile.ProjectToKey()
+            .OrderBy(x => x.PlexServerId)
+            .ToListAsync(CancellationToken);
+        allKeys.Count.ShouldBe(4);
+        var server1Keys = allKeys.Where(x => x.PlexServerId == allKeys[0].PlexServerId).ToList();
+        var server2Keys = allKeys.Where(x => x.PlexServerId != allKeys[0].PlexServerId).ToList();
+        var deletedKeys = new List<DownloadTaskKey> { server1Keys[0], server1Keys[1], server1Keys[0], server2Keys[0] };
+        var survivorKey = server2Keys[1];
+        var deletedIds = deletedKeys.Select(x => x.Id).Distinct().ToHashSet();
+        await dbContext
+            .DownloadTaskMovieFile.Where(x => deletedIds.Contains(x.Id))
+            .ExecuteDeleteAsync(CancellationToken);
+
+        var dbContextCreations = 0;
+        var factory = new Mock<IReaparrDbContextFactory>(MockBehavior.Strict);
+        factory
+            .Setup(x => x.CreateAsync())
+            .Returns(() =>
+            {
+                Interlocked.Increment(ref dbContextCreations);
+                return Mock.Container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+            });
+
+        var dispatchedPatches = new List<(int ServerId, long Sequence, Guid[] DeletedIds)>();
+        var hub = new Mock<IDownloadHubService>(MockBehavior.Strict);
+        hub.Setup(x =>
+                x.SendDownloadPatchAsync(
+                    It.IsAny<int>(),
+                    It.IsAny<long>(),
+                    It.Is<IReadOnlyCollection<DownloadPatchDTO>>(upserts => upserts.Count == 0),
+                    It.IsAny<IReadOnlyCollection<Guid>?>(),
+                    CancellationToken
+                )
+            )
+            .Callback<int, long, IReadOnlyCollection<DownloadPatchDTO>, IReadOnlyCollection<Guid>?, CancellationToken>(
+                (serverId, sequence, _, deleted, _) =>
+                {
+                    dispatchedPatches.Add((serverId, sequence, deleted?.ToArray() ?? []));
+                }
+            )
+            .Returns(Task.CompletedTask);
+
+        using var sut = new DownloadTaskUpdateDispatcher(
+            Mock.Container.Resolve<ILogger>(),
+            factory.Object,
+            hub.Object,
+            Mock.Container.Resolve<ICommandExecutor>(),
+            Mock.Container.Resolve<IDownloadTaskScheduler>(),
+            Mock.Container.Resolve<ITelemetry>(),
+            Mock.Container.Resolve<INotificationIntegration>()
+        );
+        var statuses =
+            (ConcurrentDictionary<Guid, DownloadStatus>)
+                typeof(DownloadTaskUpdateDispatcher)
+                    .GetField(
+                        "_statusByNodeId",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic
+                    )!
+                    .GetValue(sut)!;
+        foreach (var key in allKeys)
+            statuses[key.Id] = DownloadStatus.Downloading;
+
+        // Act
+        await sut.OnTasksDeletedAsync(deletedKeys, CancellationToken);
+
+        // Assert
+        dbContextCreations.ShouldBe(1);
+        dispatchedPatches.Count.ShouldBe(2);
+        var server1Patch = dispatchedPatches.Single(x => x.ServerId == server1Keys[0].PlexServerId);
+        server1Patch.Sequence.ShouldBe(1);
+        server1Patch.DeletedIds.Order().ShouldBe(new[] { server1Keys[0].Id, server1Keys[1].Id }.Order());
+        var server2Patch = dispatchedPatches.Single(x => x.ServerId == server2Keys[0].PlexServerId);
+        server2Patch.Sequence.ShouldBe(1);
+        server2Patch.DeletedIds.ShouldBe([server2Keys[0].Id]);
+        statuses.Keys.ShouldBe([survivorKey.Id]);
+    }
 }

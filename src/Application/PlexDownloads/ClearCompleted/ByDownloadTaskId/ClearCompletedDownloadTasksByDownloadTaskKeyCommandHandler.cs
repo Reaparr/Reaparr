@@ -54,8 +54,8 @@ public class ClearCompletedDownloadTasksByDownloadTaskKeyCommandHandler
             var result = await _dbContext.ExecuteTransactionAsync((db, token) => ClearTvAsync(db, tvKeys, token), ct);
             if (result.IsCancelledOrFailed)
                 return result.ToResult<int>().LogIfFailed();
-            foreach (var key in result.Value.Notifications)
-                await _dispatcher.OnStatusChangedAsync(key, DownloadStatus.Deleted, ct);
+            if (result.Value.Notifications.Count > 0)
+                await _dispatcher.OnTasksDeletedAsync(result.Value.Notifications, ct);
             cleared = result.Value.Count;
             completedKeys.RemoveAll(x =>
                 x.Type

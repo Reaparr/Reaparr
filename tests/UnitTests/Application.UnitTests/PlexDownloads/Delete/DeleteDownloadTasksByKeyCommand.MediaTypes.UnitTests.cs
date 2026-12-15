@@ -53,11 +53,17 @@ public class DeleteDownloadTasksByKeyCommandMediaTypesUnitTests : BaseCommandUni
             .OrderBy(x => x.Id)
             .ShouldBe(beforeKeys);
         var notificationKeys = targetNodes.Where(x => selectFile || !x.IsDownloadable).Select(x => x.ToKey()).ToArray();
-        foreach (var notificationKey in notificationKeys)
-            Mock.Mock<IDownloadTaskUpdateDispatcher>()
-                .Setup(x => x.OnStatusChangedAsync(notificationKey, DownloadStatus.Deleted, CancellationToken))
-                .Returns(Task.CompletedTask)
-                .Verifiable(Times.Once());
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Setup(x =>
+                x.OnTasksDeletedAsync(
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys =>
+                        keys.OrderBy(k => k.Id).SequenceEqual(notificationKeys.OrderBy(k => k.Id))
+                    ),
+                    CancellationToken
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
 
         // Act
         var result = await TestHandlerExecuteAsync(new DeleteDownloadTasksByKeyCommand([key]));
@@ -73,16 +79,7 @@ public class DeleteDownloadTasksByKeyCommandMediaTypesUnitTests : BaseCommandUni
             .Order()
             .ShouldBe(before.Where(x => x.Id != roots[0].Id).Select(x => x.Id).Order());
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x =>
-                    x.OnStatusChangedAsync(
-                        It.Is<DownloadTaskKey>(k => !notificationKeys.Contains(k)),
-                        It.IsAny<DownloadStatus>(),
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.Never()
-            );
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
     }
 
     [Test]
@@ -99,7 +96,12 @@ public class DeleteDownloadTasksByKeyCommandMediaTypesUnitTests : BaseCommandUni
         root.DownloadTaskType.ShouldBe(DownloadTaskType.PhotoFolder);
         var key = root.ToKey();
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Deleted, CancellationToken))
+            .Setup(x =>
+                x.OnTasksDeletedAsync(
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.SequenceEqual(new[] { key })),
+                    CancellationToken
+                )
+            )
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
 

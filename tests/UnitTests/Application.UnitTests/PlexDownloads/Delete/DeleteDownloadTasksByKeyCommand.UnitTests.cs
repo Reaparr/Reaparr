@@ -17,9 +17,10 @@ public class DeleteDownloadTasksByKeyCommandUnitTests : BaseUnitTest<DeleteDownl
 
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.Is<DownloadTaskKey>(k => k.Id == movieKey.Id),
-                    DownloadStatus.Deleted,
+                x.OnTasksDeletedAsync(
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys =>
+                        keys.Count == 1 && keys.Single().Id == movieKey.Id
+                    ),
                     It.IsAny<CancellationToken>()
                 )
             )
@@ -50,14 +51,13 @@ public class DeleteDownloadTasksByKeyCommandUnitTests : BaseUnitTest<DeleteDownl
 
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    DownloadStatus.Deleted,
+                x.OnTasksDeletedAsync(
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.Count == 2),
                     It.IsAny<CancellationToken>()
                 )
             )
             .Returns(Task.CompletedTask)
-            .Verifiable(Times.Exactly(2));
+            .Verifiable(Times.Once());
 
         // Act
         var result = await Sut.ExecuteAsync(new DeleteDownloadTasksByKeyCommand([movieFileKey]), CancellationToken);
@@ -88,14 +88,13 @@ public class DeleteDownloadTasksByKeyCommandUnitTests : BaseUnitTest<DeleteDownl
 
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    DownloadStatus.Deleted,
+                x.OnTasksDeletedAsync(
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.Count == 4),
                     It.IsAny<CancellationToken>()
                 )
             )
             .Returns(Task.CompletedTask)
-            .Verifiable(Times.Exactly(4));
+            .Verifiable(Times.Once());
 
         // Act
         var result = await Sut.ExecuteAsync(new DeleteDownloadTasksByKeyCommand([episodeFileKey]), CancellationToken);
@@ -128,14 +127,13 @@ public class DeleteDownloadTasksByKeyCommandUnitTests : BaseUnitTest<DeleteDownl
 
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    DownloadStatus.Deleted,
+                x.OnTasksDeletedAsync(
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.Count == 2),
                     It.IsAny<CancellationToken>()
                 )
             )
             .Returns(Task.CompletedTask)
-            .Verifiable(Times.Exactly(2));
+            .Verifiable(Times.Once());
 
         // Act — delete only the first episode file
         var result = await Sut.ExecuteAsync(
@@ -170,14 +168,13 @@ public class DeleteDownloadTasksByKeyCommandUnitTests : BaseUnitTest<DeleteDownl
 
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    DownloadStatus.Deleted,
+                x.OnTasksDeletedAsync(
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.Count == 2),
                     It.IsAny<CancellationToken>()
                 )
             )
             .Returns(Task.CompletedTask)
-            .Verifiable(Times.Exactly(2));
+            .Verifiable(Times.Once());
 
         // Act
         var result = await Sut.ExecuteAsync(new DeleteDownloadTasksByKeyCommand(toDeleteKeys), CancellationToken);
@@ -209,9 +206,10 @@ public class DeleteDownloadTasksByKeyCommandUnitTests : BaseUnitTest<DeleteDownl
 
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.Is<DownloadTaskKey>(k => k.Id == nonExistentKey.Id),
-                    DownloadStatus.Deleted,
+                x.OnTasksDeletedAsync(
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys =>
+                        keys.Count == 1 && keys.Single().Id == nonExistentKey.Id
+                    ),
                     It.IsAny<CancellationToken>()
                 )
             )
