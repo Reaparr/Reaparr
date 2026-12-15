@@ -24,8 +24,6 @@ public static class TelemetryProtocol
     public const string GeoIpDisable = "$geoip_disable";
     public const string DistinctId = "distinct_id";
     public const string BackendOrigin = "backend";
-    public const string DevelopmentEnvironment = "dev";
-    public const string StableEnvironment = "stable";
     public const string EuIngestionHost = "eu.i.posthog.com";
     public const string EuAssetHost = "eu-assets.i.posthog.com";
     public const string UsIngestionHost = "us.i.posthog.com";

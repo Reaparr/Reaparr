@@ -246,7 +246,7 @@ public class TelemetryUnitTests : BaseUnitTest
         // Assert
         var properties = events.Single(x => x.Name == nameof(TelemetryEvent.NotificationsCleared)).Properties;
         properties[TelemetryProperty.Origin].ShouldBe(TelemetryProtocol.BackendOrigin);
-        properties[TelemetryProtocol.ReleaseChannel].ShouldBe(TelemetryProtocol.DevelopmentEnvironment);
+        properties[TelemetryProtocol.ReleaseChannel].ShouldBe("dev");
         properties[TelemetryProtocol.RuntimeEnvironment]
             .ShouldBe(Mock.Container.Resolve<IAppRuntimeInfo>().DotnetEnvironment);
         properties.ShouldNotContainKey("environment");
@@ -309,6 +309,8 @@ public class TelemetryUnitTests : BaseUnitTest
             build.BuildDate = new DateTimeOffset(2026, 11, 29, 12, 34, 56, TimeSpan.Zero);
         });
         var runtime = new Mock<IAppRuntimeInfo>();
+        const string runId = "a86fc30f44654ab581eede1de8440954";
+        runtime.SetupGet(x => x.AppRunId).Returns(runId).Verifiable(Times.Once());
         runtime.SetupGet(x => x.PUID).Returns(1000);
         runtime.SetupGet(x => x.PGID).Returns(-1);
         runtime.SetupGet(x => x.AppPort).Returns(5000);
@@ -415,7 +417,9 @@ public class TelemetryUnitTests : BaseUnitTest
         runtime.VerifyGet(x => x.GitHubToken, Times.Never());
         runtime.VerifyGet(x => x.SEQ_ApiKey, Times.Never());
         runtime.VerifyGet(x => x.GetAllEnvironmentVariables, Times.Never());
-        runtime.VerifyGet(x => x.AppRunId, Times.Never());
+        runtime.Verify();
+        profile[TelemetryProtocol.ApplicationId].ShouldBe(runId);
+        payload[TelemetryProtocol.ApplicationId].ShouldBe(runId);
     }
 
     [Test]
@@ -436,12 +440,15 @@ public class TelemetryUnitTests : BaseUnitTest
     }
 
     [Test]
-    [Arguments(IDENTITY, IDENTITY_NAME)]
-    [Arguments("5E2C5C48-AA0F-4F21-8C65-94E72B2BD389", IDENTITY_NAME)]
-    [Arguments("5e2c5c48-aa0f-4f21-8c65-94e72b2bd388", "Swift Cloud Goomy · 5e2c5c48")]
+    [Arguments(IDENTITY, IDENTITY_NAME, "0.40.0-dev.1", "dev")]
+    [Arguments("5E2C5C48-AA0F-4F21-8C65-94E72B2BD389", IDENTITY_NAME, "1.0.0", "stable")]
+    [Arguments("5e2c5c48-aa0f-4f21-8c65-94e72b2bd388", "Swift Cloud Goomy · 5e2c5c48", "9.9.9-dev", "local")]
+    [Arguments(IDENTITY, IDENTITY_NAME, "9.9.9-dev.smoke.20261215", "local")]
     public async Task ShouldReturnBrowserBootstrap_WhenTelemetryIsConfiguredAndStartupIdentityIsCached(
         string identity,
-        string expectedName
+        string expectedName,
+        string version,
+        string channel
     )
     {
         // Arrange
@@ -449,7 +456,7 @@ public class TelemetryUnitTests : BaseUnitTest
         {
             build.TelemetryHost = HOST;
             build.TelemetryProjectToken = "phc_test";
-            build.InformationalVersion = "0.40.0-dev.1";
+            build.InformationalVersion = version;
             build.BuildDate = new DateTimeOffset(2026, 11, 29, 12, 34, 56, TimeSpan.Zero);
             build.RuntimeMode = "desktop";
             build.RuntimeIdentifier = "linux-x64";
@@ -466,7 +473,8 @@ public class TelemetryUnitTests : BaseUnitTest
                     TelemetryProtocol.ProfileEvent,
                     It.Is<Dictionary<string, object>>(properties =>
                         (string)properties[TelemetryProfileProperty.Name] == expectedName
-                        && (string)properties[TelemetryProperty.ReleaseVersion] == "0.40.0-dev.1"
+                        && (string)properties[TelemetryProperty.ReleaseVersion] == version
+                        && (string)properties[TelemetryProtocol.ReleaseChannel] == channel
                         && (DateTimeOffset)properties[TelemetryProperty.BuildDate]
                             == new DateTimeOffset(2026, 11, 29, 12, 34, 56, TimeSpan.Zero)
                     ),
@@ -495,9 +503,9 @@ public class TelemetryUnitTests : BaseUnitTest
         bootstrap.ApiHost.ShouldBe(HOST);
         bootstrap.ProjectToken.ShouldBe("phc_test");
         bootstrap.DistinctId.ShouldBe(identity);
-        bootstrap.ReleaseVersion.ShouldBe("0.40.0-dev.1");
+        bootstrap.ReleaseVersion.ShouldBe(version);
         bootstrap.BuildDate.ShouldBe(new DateTimeOffset(2026, 11, 29, 12, 34, 56, TimeSpan.Zero));
-        bootstrap.ReleaseChannel.ShouldBe(TelemetryProtocol.DevelopmentEnvironment);
+        bootstrap.ReleaseChannel.ShouldBe(channel);
         bootstrap.RuntimeEnvironment.ShouldBe(Mock.Container.Resolve<IAppRuntimeInfo>().DotnetEnvironment);
         bootstrap.RuntimeMode.ShouldBe("desktop");
         bootstrap.RuntimeIdentifier.ShouldBe("linux-x64");
@@ -1011,6 +1019,8 @@ public class TelemetryUnitTests : BaseUnitTest
         firstCapture.ShouldNotContainKey("buildtime");
         firstProfile.ShouldNotContainKey("runtime");
         firstProfile.ShouldNotContainKey("buildtime");
+        firstProfile.ShouldNotContainKey(TelemetryProtocol.ApplicationId);
+        firstCapture.ShouldNotContainKey(TelemetryProtocol.ApplicationId);
         ((JsonElement)firstCapture[keepPath]).GetBoolean().ShouldBeFalse();
         ((JsonElement)firstProfile[keepPath]).GetBoolean().ShouldBeFalse();
         ((JsonElement)firstProfile[schedulePath])

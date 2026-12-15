@@ -86,9 +86,7 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
             DistinctId = _telemetryId,
             ReleaseVersion = _appBuildInfo.InformationalVersion,
             BuildDate = _appBuildInfo.BuildDate,
-            ReleaseChannel = _appBuildInfo.IsDevRelease
-                ? TelemetryProtocol.DevelopmentEnvironment
-                : TelemetryProtocol.StableEnvironment,
+            ReleaseChannel = _appBuildInfo.GetReleaseChannel(),
             RuntimeEnvironment = _appRuntimeInfo.DotnetEnvironment,
             RuntimeMode = _appBuildInfo.RuntimeMode,
             RuntimeIdentifier = _appBuildInfo.RuntimeIdentifier,
@@ -285,9 +283,7 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
             properties[TelemetryProtocol.ProcessPersonProfile] = true;
             properties[TelemetryProperty.TelemetryName] = _telemetryName;
             properties.TryAdd(TelemetryProperty.Origin, TelemetryProtocol.BackendOrigin);
-            properties[TelemetryProtocol.ReleaseChannel] = _appBuildInfo.IsDevRelease
-                ? TelemetryProtocol.DevelopmentEnvironment
-                : TelemetryProtocol.StableEnvironment;
+            properties[TelemetryProtocol.ReleaseChannel] = _appBuildInfo.GetReleaseChannel();
             properties[TelemetryProtocol.RuntimeEnvironment] = _appRuntimeInfo.DotnetEnvironment;
             properties[TelemetryProperty.ReleaseVersion] = _appBuildInfo.InformationalVersion;
             properties[TelemetryProperty.BuildDate] = _appBuildInfo.BuildDate;
@@ -381,7 +377,10 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
                 },
                 _settingsJsonOptions
             );
-            // Startup runtime details belong to the profile, not to top-level event properties.
+            // Keep each run searchable after the next startup replaces the profile's application ID.
+            if (!changed)
+                properties[TelemetryProtocol.ApplicationId] = _appRuntimeInfo.AppRunId;
+
             var eventProperties = new Dictionary<string, object>(properties);
             if (!changed)
                 AddStartupProfileProperties(properties);
@@ -432,9 +431,7 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
             ["version"] = _appBuildInfo.Version,
             ["informational_version"] = _appBuildInfo.InformationalVersion,
             [TelemetryProperty.BuildDate] = _appBuildInfo.BuildDate,
-            [TelemetryProtocol.ReleaseChannel] = _appBuildInfo.IsDevRelease
-                ? TelemetryProtocol.DevelopmentEnvironment
-                : TelemetryProtocol.StableEnvironment,
+            [TelemetryProtocol.ReleaseChannel] = _appBuildInfo.GetReleaseChannel(),
             [TelemetryProperty.RuntimeMode] = _appBuildInfo.RuntimeMode,
             [TelemetryProperty.RuntimeIdentifier] = _appBuildInfo.RuntimeIdentifier,
             [TelemetryProperty.Platform] = _appBuildInfo.CurrentOS.ToString(),

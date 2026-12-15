@@ -40,6 +40,20 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
     private const string EXCEPTION_SECRET = "accepted-original-exception-text";
 
     [Test]
+    public void ShouldShareApplicationId_WhenStartupAndContainerCreateSeparateRuntimeInstances()
+    {
+        // Arrange
+        var startup = new AppRuntimeInfo();
+
+        // Act
+        var runtime = new AppRuntimeInfo();
+
+        // Assert
+        Guid.ParseExact(startup.AppRunId, "N").ShouldNotBe(Guid.Empty);
+        runtime.AppRunId.ShouldBe(startup.AppRunId);
+    }
+
+    [Test]
     public void ShouldResolveOneDisabledPostHogClient_WhenAutofacBuildsApplicationContainer()
     {
         // Arrange
@@ -297,7 +311,7 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         build.SetupGet(x => x.HasValidTelemetry).Returns(true);
         build.SetupGet(x => x.TelemetryHost).Returns(ingestionHost);
         build.SetupGet(x => x.TelemetryProjectToken).Returns(PROJECT_TOKEN);
-        build.SetupGet(x => x.InformationalVersion).Returns("1.0.0-test");
+        build.SetupGet(x => x.InformationalVersion).Returns("9.9.9-dev");
         build.SetupGet(x => x.BuildDate).Returns(new DateTimeOffset(2026, 11, 30, 11, 11, 52, TimeSpan.Zero));
         build.SetupGet(x => x.RuntimeMode).Returns("docker");
         build.SetupGet(x => x.RuntimeIdentifier).Returns("linux-x64");
@@ -357,6 +371,7 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                 .WriteTo.TestCorrelator()
                 .CreateLogger();
             backgroundLogger.Information("Before initialization");
+            logger.Information("Startup before identity");
             app.UseRouting();
             app.UseMiddleware<TelemetryContextMiddleware>();
             ActivityTraceId operationTrace = default;
@@ -432,6 +447,22 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                         document.RootElement.GetProperty("batch").EnumerateArray().Select(item => item.Clone())
                     );
                 }
+                var startup = sdkEvents
+                    .Single(item => item.GetProperty("event").GetString() == TelemetryProtocol.ProfileEvent)
+                    .GetProperty("properties");
+                startup.GetProperty(TelemetryProtocol.ApplicationId).GetString().ShouldBe(runtime.AppRunId);
+                startup
+                    .GetProperty(TelemetryProtocol.PersonProperties)
+                    .GetProperty(TelemetryProtocol.ApplicationId)
+                    .GetString()
+                    .ShouldBe(runtime.AppRunId);
+                startup.GetProperty(TelemetryProtocol.ReleaseChannel).GetString().ShouldBe("local");
+                applicationTelemetry.GetBrowserBootstrap().ShouldNotBeNull().ReleaseChannel.ShouldBe("local");
+                var startupLog = received.Single(item =>
+                    item.Path == TelemetryProtocol.LogsPath
+                    && Encoding.UTF8.GetString(item.Body).Contains("Startup before identity", StringComparison.Ordinal)
+                );
+                Encoding.UTF8.GetString(startupLog.Body).ShouldContain(runtime.AppRunId);
                 var properties = sdkEvents
                     .Single(item =>
                         item.GetProperty("event").GetString() == nameof(TelemetryEvent.NotificationsCleared)
@@ -476,7 +507,10 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                     attributes.ShouldContain(IDENTITY);
                     attributes.ShouldContain(TelemetryProtocol.ServiceName);
                     attributes.ShouldContain(TelemetryProtocol.Service);
-                    attributes.ShouldContain("1.0.0-test");
+                    attributes.ShouldContain("9.9.9-dev");
+                    attributes.ShouldContain(TelemetryProtocol.ReleaseChannel);
+                    attributes.ShouldContain("local");
+                    attributes.ShouldContain(runtime.AppRunId);
                     if (endpoint == TelemetryProtocol.LogsPath)
                     {
                         attributes.ShouldContain("telemetry.sdk.name");
@@ -501,7 +535,10 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                 );
                 localLog.Contains(LOG_SECRET, StringComparison.Ordinal).ShouldBe(unmasked);
                 localLog.ShouldNotContain("Below the configured log threshold");
-                buffer.GetAll().Single().Message.Contains(LOG_SECRET, StringComparison.Ordinal).ShouldBe(unmasked);
+                var localEvents = buffer.GetAll();
+                localEvents.Length.ShouldBe(2);
+                localEvents[0].Message.ShouldBe("Startup before identity");
+                localEvents[1].Message.Contains(LOG_SECRET, StringComparison.Ordinal).ShouldBe(unmasked);
             }
             finally
             {

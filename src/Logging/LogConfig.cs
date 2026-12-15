@@ -101,7 +101,7 @@ public class LogConfig : SlimLogConfig
                             {
                                 ["service.name"] = "reaparr",
                                 ["service.version"] = _appBuildInfo.InformationalVersion,
-                                ["release_channel"] = _appBuildInfo.IsDevRelease ? "dev" : "stable",
+                                ["release_channel"] = _appBuildInfo.GetReleaseChannel(),
                                 ["operating_system"] = _appBuildInfo.CurrentOS.ToString(),
                                 ["runtime_platform"] = _appBuildInfo.RuntimeMode,
                                 ["runtime_environment"] = _appRuntimeInfo.DotnetEnvironment,

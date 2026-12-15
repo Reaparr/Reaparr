@@ -130,6 +130,9 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
             item.GetProperty("properties").GetProperty("$geoip_disable").GetBoolean().ShouldBeFalse();
         }
         var profile = profileProperties.GetProperty(TelemetryProtocol.PersonProperties);
+        var runId = Mock.Container.Resolve<IAppRuntimeInfo>().AppRunId;
+        profileProperties.GetProperty(TelemetryProtocol.ApplicationId).GetString().ShouldBe(runId);
+        profile.GetProperty(TelemetryProtocol.ApplicationId).GetString().ShouldBe(runId);
         profile
             .GetProperty("settings.downloadManagerSettings.keepCompletedInDownloadFolder")
             .GetBoolean()
@@ -165,7 +168,10 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
             .Where(property => property.Name != TelemetryProfileProperty.Name)
             .All(property =>
                 property.Name.StartsWith(TelemetryProfileProperty.SettingsPrefix, StringComparison.Ordinal)
-                || property.Name is TelemetryProfileProperty.Runtime or TelemetryProfileProperty.BuildTime
+                || property.Name
+                    is TelemetryProfileProperty.Runtime
+                        or TelemetryProfileProperty.BuildTime
+                        or TelemetryProtocol.ApplicationId
             )
             .ShouldBeTrue();
         var business = events

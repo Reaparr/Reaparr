@@ -1,6 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
     <PropertyGroup>
         <TargetFramework>net11.0</TargetFramework>
+        <Version
+            Condition="'$(Version)' == '' and '$(VersionPrefix)' == '' and '$(VersionSuffix)' == '' and '$(InformationalVersion)' == ''"
+            >9.9.9-dev</Version>
         <RootNamespace>Reaparr.AppHost</RootNamespace>
         <AssemblyName>Reaparr.AppHost</AssemblyName>
         <UserSecretsId>0732cfe0-5874-40d5-99f7-8794dfabd959</UserSecretsId>
