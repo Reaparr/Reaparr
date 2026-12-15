@@ -109,6 +109,69 @@ public class RefreshLibraryAccessAggregationUnitTests : BaseUnitTest<RefreshLibr
     [Test]
     [Arguments(false)]
     [Arguments(true)]
+    public async Task ShouldDistinguishCallerCancellationFromSectionTimeout_WhenNoSectionReadCompletes(
+        bool cancelCaller
+    )
+    {
+        // Arrange
+        await SetupDatabase(4604, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexServerCount = 2;
+        });
+        var accountId = await IDbContext.PlexAccounts.Select(x => x.Id).SingleAsync(CancellationToken);
+        var ids = await IDbContext.PlexServers.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken);
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(caller.Token);
+        var plexToken = deadline.Token;
+        var executor = Mock.Mock<ICommandExecutor>();
+        var stalled = new TaskCompletionSource<Result<List<PlexLibrary>>>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var cancelled = ResultExtensions.TaskIsCancelled("ToResponse").ToResult<List<PlexLibrary>>();
+        await using var registration = plexToken.Register(() => stalled.SetResult(cancelled));
+        executor
+            .Setup(x => x.Send(new GetLibrarySectionsCommand(ids[0], accountId), plexToken))
+            .ReturnsAsync(ResultExtensions.Create504GatewayTimeoutResult().ToResult<List<PlexLibrary>>())
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x => x.Send(new GetLibrarySectionsCommand(ids[1], accountId), plexToken))
+            .Returns(stalled.Task)
+            .Verifiable(Times.Once());
+
+        // Act
+        var pending = Sut.ExecuteAsync(
+            new RefreshLibraryAccessCommand(accountId) { PlexRequestToken = plexToken },
+            caller.Token
+        );
+        await (cancelCaller ? caller : deadline).CancelAsync();
+        var result = await pending;
+
+        // Assert
+        result.IsCancelled.ShouldBe(cancelCaller);
+        if (cancelCaller)
+        {
+            result.Errors.ShouldBe(cancelled.Errors);
+            result.ValueOrDefault.ShouldBeNull();
+        }
+        else
+        {
+            result.IsSuccess.ShouldBeTrue();
+            result.Errors.ShouldBeEmpty();
+            result.Value.Reports.ShouldBeEmpty();
+            result.Value.OfflineServers.ShouldBe([ids[0]]);
+            result.Value.FailedServers.ShouldBe([ids[1]]);
+        }
+        executor.Verify();
+        executor.Verify(
+            x => x.Send(It.IsAny<AddOrUpdatePlexLibrariesCommand>(), It.IsAny<CancellationToken>()),
+            Times.Never()
+        );
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
     public async Task ShouldPreserveFailureAndCancellationWithoutUpdatingLibraries_WhenNoRefreshSucceeds(bool cancelled)
     {
         // Arrange

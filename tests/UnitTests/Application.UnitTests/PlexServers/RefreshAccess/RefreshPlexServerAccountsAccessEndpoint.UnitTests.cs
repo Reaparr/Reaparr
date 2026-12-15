@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Reaparr.Application.UnitTests;
 
 public class RefreshPlexServerAccountsAccessEndpointUnitTests
@@ -31,6 +33,7 @@ public class RefreshPlexServerAccountsAccessEndpointUnitTests
             .Select(x => new { x.PlexAccountId, x.PlexServerId })
             .ToListAsync(CancellationToken);
         before.Select(x => x.PlexAccountId).ShouldBe(accounts.Select(x => x.Id));
+        var startedAt = TimeProvider.System.GetTimestamp();
         var reports = accounts
             .Select(a => new RefreshPlexAccountAccessRapportDTO(a.Id, a.DisplayName) { Access = [] })
             .ToList();
@@ -49,7 +52,9 @@ public class RefreshPlexServerAccountsAccessEndpointUnitTests
             Mock.Mock<ICommandExecutor>()
                 .Setup(x =>
                     x.Send(
-                        It.Is<RefreshPlexAccountAccessCommand>(c => c.PlexAccountId == report.PlexAccountId),
+                        It.Is<RefreshPlexAccountAccessCommand>(c =>
+                            c.PlexAccountId == report.PlexAccountId && c.BatchStartedAt >= startedAt
+                        ),
                         CancellationToken
                     )
                 )
@@ -75,7 +80,8 @@ public class RefreshPlexServerAccountsAccessEndpointUnitTests
 
         // Act
         var response = await TestEndpointHandleAsync(
-            new RefreshPlexServerAccountsAccessEndpointRequest { PlexServerId = serverId }
+            new RefreshPlexServerAccountsAccessEndpointRequest { PlexServerId = serverId },
+            services => services.AddSingleton(TimeProvider.System)
         );
 
         // Assert

@@ -4,7 +4,10 @@ namespace Reaparr.Application;
 /// Retrieve the latest accessible <see cref="PlexServer">PlexServers</see> for this <see cref="PlexAccount"/> from the PlexAPI and stores it in the Database.
 /// </summary>
 /// <param name="PlexAccountId">The id of the <see cref="PlexAccount"/> to check.</param>
-public record RefreshPlexServerAccessCommand(int PlexAccountId) : ICommand<Result<RefreshPlexServerAccessRapport>>;
+public record RefreshPlexServerAccessCommand(int PlexAccountId) : ICommand<Result<RefreshPlexServerAccessRapport>>
+{
+    internal CancellationToken? PlexRequestToken { get; init; }
+}
 
 public class RefreshPlexServerAccessCommandValidator : AbstractValidator<RefreshPlexServerAccessCommand>
 {
@@ -49,7 +52,10 @@ public class RefreshPlexServerAccessCommandHandler
 
         _log.Here().Debug("Refreshing Plex servers access for PlexAccount: {PlexAccountName}", plexAccountName);
 
-        var result = await _commandExecutor.Send(new GetAccessiblePlexServersCommand(plexAccountId), cancellationToken);
+        var result = await _commandExecutor.Send(
+            new GetAccessiblePlexServersCommand(plexAccountId),
+            command.PlexRequestToken ?? cancellationToken
+        );
 
         // If the Plex API returns a 401 Unauthorized error, remove the PlexServerAccess and PlexLibraryAccess
         if (result.HasPlex401UnauthorizedError())
