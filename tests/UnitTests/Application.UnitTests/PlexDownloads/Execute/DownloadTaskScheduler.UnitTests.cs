@@ -97,6 +97,51 @@ public class DownloadTaskSchedulerUnitTests : BaseUnitTest<DownloadTaskScheduler
     }
 
     [Test]
+    public async Task ShouldInterruptAndAwaitDownload_WhenJobStartsDuringTriggerLookup()
+    {
+        // Arrange
+        var key = new DownloadTaskKey
+        {
+            Type = DownloadTaskType.MovieData,
+            Id = Guid.Parse("b6514ca3-f6bc-40f1-9b65-46d404317810"),
+            PlexServerId = 1,
+            PlexLibraryId = 1,
+        };
+        var jobKey = DownloadJob.GetJobKey(key.Id);
+        var scheduler = Mock.Mock<IScheduler>();
+        var running = false;
+        var interrupted = false;
+        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_INSTANCE_ID).Verifiable(Times.Exactly(3));
+        scheduler.Setup(x => x.QueryFireInstances(It.Is<FireInstanceQuery>(q => IsRunningQuery(q, 0)), CancellationToken))
+            .ReturnsAsync(() => new PagedResult<FireInstance>(running ? [CreateFireInstance(key)] : [], false))
+            .Verifiable(Times.Exactly(2));
+        scheduler.Setup(x => x.Exists(jobKey, CancellationToken)).ReturnsAsync(true).Verifiable(Times.Once());
+        scheduler.Setup(x => x.QueryTriggers(It.Is<TriggerQuery>(q => IsTriggerQuery(q, jobKey)), CancellationToken))
+            .Callback(() => running = true)
+            .ReturnsAsync(new PagedResult<TriggerHeader>([], false))
+            .Verifiable(Times.Once());
+        scheduler.Setup(x => x.Interrupt(jobKey, CancellationToken))
+            .Callback(() => interrupted = true)
+            .ReturnsAsync(true)
+            .Verifiable(Times.Once());
+        scheduler.Setup(x => x.QueryFireInstances(
+                It.Is<FireInstanceQuery>(q => IsRunningQuery(q, 0)),
+                It.Is<CancellationToken>(token => token.CanBeCanceled && token != CancellationToken)))
+            .Callback(() => interrupted.ShouldBeTrue())
+            .ReturnsAsync(new PagedResult<FireInstance>([], false))
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.StopDownloadTaskJob(key, CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        scheduler.Verify();
+        scheduler.Verify(x => x.DeleteJob(It.IsAny<JobKey>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Test]
     public async Task ShouldDeleteQueuedJob_WhenStoppingQueuedDownload()
     {
         Mock.Mock<IScheduler>().SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_INSTANCE_ID);

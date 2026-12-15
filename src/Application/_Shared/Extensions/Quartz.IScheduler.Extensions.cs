@@ -218,9 +218,6 @@ public static partial class QuartzExtensions
     {
         var isRunning = await scheduler.IsJobExecuting(key, cancellationToken);
         var isCancellable = await scheduler.IsCancellable(key, cancellationToken);
-        if (!isRunning && !isCancellable)
-            return Result.Fail(new QuartzJobNotScheduledError(key));
-
         if (isCancellable)
         {
             var deleted = await scheduler.DeleteJob(key, cancellationToken);
@@ -228,11 +225,9 @@ public static partial class QuartzExtensions
                 return Result.Fail("Failed to cancel queued Quartz job {JobKey}", key);
         }
 
-        if (!isRunning)
-            isRunning = await scheduler.IsJobExecuting(key, cancellationToken);
-
-        if (!isRunning)
-            return Result.Ok();
+        // A queued trigger can start between the first execution check and the trigger query.
+        if (!isRunning && !await scheduler.IsJobExecuting(key, cancellationToken))
+            return isCancellable ? Result.Ok() : Result.Fail(new QuartzJobNotScheduledError(key));
 
         var interrupted = await scheduler.Interrupt(key, cancellationToken);
         if (!interrupted)

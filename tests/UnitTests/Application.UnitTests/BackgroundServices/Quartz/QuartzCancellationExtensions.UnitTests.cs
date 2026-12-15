@@ -14,7 +14,7 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         var key = new JobKey("requested", nameof(JobTypes.LibrarySyncJob));
         var unrelatedKey = new JobKey(key.Name, nameof(JobTypes.DownloadJob));
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_NODE).Verifiable(Times.Once());
+        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_NODE).Verifiable(Times.Exactly(2));
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -28,7 +28,7 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
                 )
             )
             .ReturnsAsync(new PagedResult<FireInstance>([CreateFire(unrelatedKey)], false))
-            .Verifiable(Times.Once());
+            .Verifiable(Times.Exactly(2));
         scheduler.Setup(x => x.Exists(key, CancellationToken)).ReturnsAsync(false).Verifiable(Times.Once());
 
         // Act
