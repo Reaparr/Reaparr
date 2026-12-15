@@ -8,7 +8,7 @@ public static class FilePathExtensions
     public const string TempDownloadFileSuffix = ".reaptemp";
     public const int MaxFileNameComponentLength = 255;
     public const int WindowsMaxPathLength = 259;
-    private const int MinClampedFileNameLength = 32;
+    private const int MIN_CLAMPED_FILE_NAME_LENGTH = 32;
     public static readonly int MaxDownloadFileNameLength = MaxFileNameComponentLength - TempDownloadFileSuffix.Length;
 
     public static string ClampDownloadFileName(this string fileName) =>
@@ -33,7 +33,7 @@ public static class FilePathExtensions
         if (available >= MaxDownloadFileNameLength)
             return MaxDownloadFileNameLength;
 
-        return Math.Max(available, MinClampedFileNameLength);
+        return Math.Max(available, MIN_CLAMPED_FILE_NAME_LENGTH);
     }
 
     private static bool UsesWindowsMaxPathLimit(string directoryPath) =>
