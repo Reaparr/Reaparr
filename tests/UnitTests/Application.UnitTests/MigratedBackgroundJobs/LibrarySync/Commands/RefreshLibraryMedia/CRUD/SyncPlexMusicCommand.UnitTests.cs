@@ -690,7 +690,8 @@ public class SyncPlexMusicCommandUnitTests : BaseCommandUnitTest<SyncPlexMusicCo
                 UnchangedTracks = 1,
             }
         );
-        var firstStream = await db.PlexMusicTrackDataStreams.AsNoTracking()
+        var firstStream = await db
+            .PlexMusicTrackDataStreams.AsNoTracking()
             .Select(x => new
             {
                 x.Id,
@@ -737,7 +738,8 @@ public class SyncPlexMusicCommandUnitTests : BaseCommandUnitTest<SyncPlexMusicCo
             }
         );
         (
-            await db.PlexMusicTrackDataStreams.AsNoTracking()
+            await db
+                .PlexMusicTrackDataStreams.AsNoTracking()
                 .Select(x => new
                 {
                     x.Id,

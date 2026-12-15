@@ -62,7 +62,12 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
         var musicSourceReplaced = false;
         try
         {
-            return await RestartChildrenAsync(downloadTaskKey, childKeys, () => musicSourceReplaced = true, cancellationToken);
+            return await RestartChildrenAsync(
+                downloadTaskKey,
+                childKeys,
+                () => musicSourceReplaced = true,
+                cancellationToken
+            );
         }
         finally
         {
@@ -143,7 +148,11 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
                     }
                     break;
                 case DownloadTaskType.MusicTrackData:
-                    var refreshMusicResult = await RefreshMusicDownloadTask(childKey, onMusicSourceReplaced, cancellationToken);
+                    var refreshMusicResult = await RefreshMusicDownloadTask(
+                        childKey,
+                        onMusicSourceReplaced,
+                        cancellationToken
+                    );
                     if (refreshMusicResult.IsCancelled)
                         return refreshMusicResult.LogWarning();
                     if (refreshMusicResult.IsFailed)

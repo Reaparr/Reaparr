@@ -320,7 +320,8 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
                 _ => JobStatus.Failed,
             }
         );
-        var errors = TestCorrelator.GetLogEventsFromContextId(logContext.Id)
+        var errors = TestCorrelator
+            .GetLogEventsFromContextId(logContext.Id)
             .Where(x => x.Level == LogEventLevel.Error)
             .ToList();
         if (returnsUnexpectedException)

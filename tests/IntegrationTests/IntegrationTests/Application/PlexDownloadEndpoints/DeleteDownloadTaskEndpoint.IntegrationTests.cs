@@ -7,24 +7,32 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
     [Arguments(DownloadTaskType.Season, DownloadStatus.AutoPaused)]
     [Arguments(DownloadTaskType.MusicArtist, DownloadStatus.AutoPaused)]
     [Arguments(DownloadTaskType.MusicAlbum, DownloadStatus.Paused)]
-    public async Task ShouldRemoveOnlyOwnedPartial_WhenDeletingPausedParent(DownloadTaskType type, DownloadStatus status)
+    public async Task ShouldRemoveOnlyOwnedPartial_WhenDeletingPausedParent(
+        DownloadTaskType type,
+        DownloadStatus status
+    )
     {
         // Arrange
-        using var container = await CreateContainer(45215, config => config.DatabaseOptions = options =>
-        {
-            options.PlexServerCount = 1;
-            options.PlexTvShowLibraryCount = 1;
-            options.PlexMusicLibraryCount = 1;
-            options.TvShowDownloadTasksCount = 2;
-            options.TvShowSeasonDownloadTasksCount = 1;
-            options.TvShowEpisodeDownloadTasksCount = 3;
-            options.MusicArtistDownloadTasksCount = 2;
-            options.MusicAlbumDownloadTasksCount = 1;
-            options.MusicTrackDownloadTasksCount = 3;
-            options.MusicTrackFileDownloadTasksCount = 1;
-        });
+        using var container = await CreateContainer(45215, config =>
+            config.DatabaseOptions = options =>
+            {
+                options.PlexServerCount = 1;
+                options.PlexTvShowLibraryCount = 1;
+                options.PlexMusicLibraryCount = 1;
+                options.TvShowDownloadTasksCount = 2;
+                options.TvShowSeasonDownloadTasksCount = 1;
+                options.TvShowEpisodeDownloadTasksCount = 3;
+                options.MusicArtistDownloadTasksCount = 2;
+                options.MusicAlbumDownloadTasksCount = 1;
+                options.MusicTrackDownloadTasksCount = 3;
+                options.MusicTrackFileDownloadTasksCount = 1;
+            }
+        );
         using var db = container.DbContext;
-        await db.PlexServers.ExecuteUpdateAsync(p => p.SetProperty(x => x.IsDownloadsPausedByUser, true), CancellationToken);
+        await db.PlexServers.ExecuteUpdateAsync(
+            p => p.SetProperty(x => x.IsDownloadsPausedByUser, true),
+            CancellationToken
+        );
         var music = type is DownloadTaskType.MusicArtist or DownloadTaskType.MusicAlbum;
         var roots = music
             ? await db.DownloadTaskMusicArtists.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken)
@@ -33,7 +41,9 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         var target = (await db.GetDownloadTaskAsync(roots[0], rootType, true, CancellationToken)).ShouldNotBeNull();
         var sibling = (await db.GetDownloadTaskAsync(roots[1], rootType, true, CancellationToken)).ShouldNotBeNull();
         var files = await db.GetDownloadTaskFilesAsync(target.GetDownloadableChildTaskKeys(), CancellationToken);
-        var outside = (await db.GetDownloadTaskFilesAsync(sibling.GetDownloadableChildTaskKeys(), CancellationToken))[0];
+        var outside = (await db.GetDownloadTaskFilesAsync(sibling.GetDownloadableChildTaskKeys(), CancellationToken))[
+            0
+        ];
         var partial = files[0];
         var completed = files[1];
         var shared = files[2];
@@ -57,22 +67,44 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         outside.DownloadFilePath.ShouldBe(shared.DownloadFilePath);
         var plain = partial.DownloadFilePath.RemoveReapTempSuffix();
         byte[] bytes = [1, 4, 7];
-        foreach (var path in new[] { partial.DownloadFilePath, plain, completed.DestinationFilePath, completed.DownloadFilePath, shared.DownloadFilePath })
+        foreach (
+            var path in new[]
+            {
+                partial.DownloadFilePath,
+                plain,
+                completed.DestinationFilePath,
+                completed.DownloadFilePath,
+                shared.DownloadFilePath,
+            }
+        )
             await fs.File.WriteAllBytesAsync(path, bytes, CancellationToken);
         using var client = container.GetApiClient();
         await client.SignIn();
         var parent = type == rootType ? target : target.Children.Single();
 
         // Act
-        var result = await DeleteAsync(client, [parent.Id, partial.ToParentKey()!.Id, partial.Id, shared.Id, parent.Id]);
+        var result = await DeleteAsync(
+            client,
+            [parent.Id, partial.ToParentKey()!.Id, partial.Id, shared.Id, parent.Id]
+        );
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.ShouldBeEmpty();
         fs.File.Exists(partial.DownloadFilePath).ShouldBeFalse();
-        foreach (var path in new[] { plain, completed.DestinationFilePath, completed.DownloadFilePath, shared.DownloadFilePath })
+        foreach (
+            var path in new[]
+            {
+                plain,
+                completed.DestinationFilePath,
+                completed.DownloadFilePath,
+                shared.DownloadFilePath,
+            }
+        )
             (await fs.File.ReadAllBytesAsync(path, CancellationToken)).ShouldBe(bytes);
-        (await db.GetDownloadTaskKeysAsync(files.Select(x => x.Id).Append(parent.Id).ToList(), CancellationToken)).ShouldBeEmpty();
+        (
+            await db.GetDownloadTaskKeysAsync(files.Select(x => x.Id).Append(parent.Id).ToList(), CancellationToken)
+        ).ShouldBeEmpty();
         (await db.GetDownloadStatusAsync(outside.ToKey())).ShouldBe(status);
     }
 
@@ -96,7 +128,10 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
             config.OverrideServices = builder => builder.RegisterInstance(file.Object).As<IFile>();
         });
         using var db = container.DbContext;
-        await db.PlexServers.ExecuteUpdateAsync(p => p.SetProperty(x => x.IsDownloadsPausedByUser, true), CancellationToken);
+        await db.PlexServers.ExecuteUpdateAsync(
+            p => p.SetProperty(x => x.IsDownloadsPausedByUser, true),
+            CancellationToken
+        );
         var show = await db.DownloadTaskTvShow.SingleAsync(CancellationToken);
         var files = await db.DownloadTaskTvShowEpisodeFile.AsTracking().ToListAsync(CancellationToken);
         var fs = container.Resolve<IFileSystem>();
@@ -111,21 +146,28 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
             item.FileName = $"{item.Id}.bin";
             item.DirectDownloadSnapshot = new DirectDownloadSnapshot
             {
-                FileName = item.DownloadFilePath.RemoveReapTempSuffix(), DownloadingFileExtension = FilePathExtensions.TempDownloadFileSuffix,
-                TotalFileSize = 10, SaveProgress = 30, Status = 1, Urls = [], IsSupportDownloadInRange = true, Chunks = [],
+                FileName = item.DownloadFilePath.RemoveReapTempSuffix(),
+                DownloadingFileExtension = FilePathExtensions.TempDownloadFileSuffix,
+                TotalFileSize = 10,
+                SaveProgress = 30,
+                Status = 1,
+                Urls = [],
+                IsSupportDownloadInRange = true,
+                Chunks = [],
             };
             db.Entry(item).State = EntityState.Modified;
             fs.Directory.CreateDirectory(item.DownloadDirectory);
             var path = item.DownloadFilePath;
             await fs.File.WriteAllBytesAsync(path, bytes, CancellationToken);
             file.Setup(x => x.Exists(path)).Returns(() => fs.File.Exists(path));
-            file.Setup(x => x.Delete(path)).Callback(() =>
-            {
-                attempted.Add(path);
-                if (!databaseFailure && attempted.Count == 2)
-                    throw new IOException("Partial is locked");
-                fs.File.Delete(path);
-            });
+            file.Setup(x => x.Delete(path))
+                .Callback(() =>
+                {
+                    attempted.Add(path);
+                    if (!databaseFailure && attempted.Count == 2)
+                        throw new IOException("Partial is locked");
+                    fs.File.Delete(path);
+                });
         }
         await db.SaveChangesAsync(CancellationToken);
         using var client = container.GetApiClient();
@@ -135,8 +177,10 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         if (databaseFailure)
             await ((DbContext)db).Database.ExecuteSqlRawAsync(
                 "CREATE TRIGGER FailSecondReset BEFORE UPDATE OF DataReceived ON DownloadTaskTvShowEpisodeFile "
-                + "WHEN NEW.DataReceived = 0 AND EXISTS (SELECT 1 FROM DownloadTaskTvShowEpisodeFile WHERE DataReceived = 0) "
-                + "BEGIN SELECT RAISE(ABORT, 'Reset rejected'); END;", CancellationToken);
+                    + "WHEN NEW.DataReceived = 0 AND EXISTS (SELECT 1 FROM DownloadTaskTvShowEpisodeFile WHERE DataReceived = 0) "
+                    + "BEGIN SELECT RAISE(ABORT, 'Reset rejected'); END;",
+                CancellationToken
+            );
         var failure = await DeleteAsync(client, [show.Id]);
 
         // Assert
@@ -150,7 +194,9 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         fs.File.Exists(attempted[0]).ShouldBeFalse();
         (lost.DownloadStatus, lost.DataReceived, lost.Percentage).ShouldBe((DownloadStatus.Stopped, 0L, 0m));
         lost.DirectDownloadSnapshot.ShouldBeNull();
-        (untouched.DownloadStatus, untouched.DataReceived, untouched.Percentage).ShouldBe((DownloadStatus.Paused, 3L, 30m));
+        (untouched.DownloadStatus, untouched.DataReceived, untouched.Percentage).ShouldBe(
+            (DownloadStatus.Paused, 3L, 30m)
+        );
         untouched.DirectDownloadSnapshot.ShouldNotBeNull().SaveProgress.ShouldBe(30);
         (await fs.File.ReadAllBytesAsync(untouched.DownloadFilePath, CancellationToken)).ShouldBe(bytes);
         if (databaseFailure)

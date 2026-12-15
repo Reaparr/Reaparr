@@ -197,7 +197,8 @@ public class GetMetadataFilterUnitTests
         all.SubtitleLanguages.ShouldBe(["es-419", "fra", "pt-br"]);
         all.LanguageEquivalents["nld"].ShouldBe(["nld", "nl", "dut"]);
         all.LanguageEquivalents["pt-br"].ShouldBe(["pt-br"]);
-        all.LanguageEquivalents.Keys.Order().ShouldBe(all.AudioLanguages.Concat(all.SubtitleLanguages).Distinct().Order());
+        all.LanguageEquivalents.Keys.Order()
+            .ShouldBe(all.AudioLanguages.Concat(all.SubtitleLanguages).Distinct().Order());
 
         var fixture = new MetadataScopeTestFixture(dbContext, CancellationToken);
         await fixture.DisableLibraryAsync(libraries[0]);

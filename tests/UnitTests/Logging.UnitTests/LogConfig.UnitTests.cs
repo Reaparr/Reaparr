@@ -95,11 +95,16 @@ public class LogConfigUnitTests : BaseUnitTest
         var line = logEvent.RootElement.GetProperty("LogLineNumber").GetInt32();
         line.ShouldBeGreaterThan(0);
         logEvent.RootElement.GetProperty("LogFileName").GetString().ShouldBe("LogConfig.UnitTests.cs");
-        logEvent.RootElement.GetProperty("LogMethodName").GetString().ShouldBe(nameof(ShouldDeliverToSeqAndFile_WhenTelemetryCredentialsAreAbsent));
+        logEvent
+            .RootElement.GetProperty("LogMethodName")
+            .GetString()
+            .ShouldBe(nameof(ShouldDeliverToSeqAndFile_WhenTelemetryCredentialsAreAbsent));
         var file = Directory.GetFiles(directory.FullName, "log*.txt").ShouldHaveSingleItem();
         var content = await File.ReadAllTextAsync(file, CancellationToken);
         content.ShouldContain(marker);
-        content.ShouldContain($"[LogConfig.UnitTests.cs:{line}.{nameof(ShouldDeliverToSeqAndFile_WhenTelemetryCredentialsAreAbsent)}()]");
+        content.ShouldContain(
+            $"[LogConfig.UnitTests.cs:{line}.{nameof(ShouldDeliverToSeqAndFile_WhenTelemetryCredentialsAreAbsent)}()]"
+        );
         content.ShouldNotContain("Filtered-out I108 event");
         content.ShouldNotContain("\u001b");
     }
