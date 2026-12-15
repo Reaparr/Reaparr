@@ -404,7 +404,8 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseCommandUnitTest<Get
             library.PhotoAlbums.Select(x => x.PlexApiRatingKey).ShouldBe([501, 502, 503]);
         else
             library.PhotoAlbums.Select(x => x.PlexApiRatingKey).ShouldBe([501, 502]);
-        library.PhotoMediaData.OrderBy(x => x.PlexApiRatingKey).Select(x => x.PlexApiRatingKey).ShouldBe([601, 602]);
+        int[] expectedAssets = mode == PhotoResponseMode.FolderInAlbum ? [601, 602, 603] : [601, 602];
+        library.PhotoMediaData.OrderBy(x => x.PlexApiRatingKey).Select(x => x.PlexApiRatingKey).ShouldBe(expectedAssets);
         if (mode == PhotoResponseMode.NestedAlbum)
         {
             requests.ShouldContain(x => x.Path == "/library/metadata/503/children");
@@ -425,7 +426,15 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseCommandUnitTest<Get
         }
         else if (mode == PhotoResponseMode.FolderInAlbum)
         {
-            requests.ShouldContain(x => x.Path.EndsWith("/folder", StringComparison.Ordinal));
+            transport.Protected().Verify<Task<HttpResponseMessage>>(
+                "SendAsync",
+                Times.Once(),
+                ItExpr.Is<HttpRequestMessage>(r => r.Method == HttpMethod.Get
+                    && r.RequestUri!.AbsolutePath == $"/library/sections/{original.Key}/folder"
+                    && r.ParseQueryToDictionary().Any(pair => pair.Key == "parent" && pair.Value == "3707")),
+                ItExpr.IsAny<CancellationToken>()
+            );
+            library.PhotoMediaData.Single(x => x.PlexApiRatingKey == 603).SourcePath.ShouldBe("/photos/AlbumOnly/photo-603.jpg");
             library
                 .PhotoAlbums.Single(x => x.PlexApiRatingKey == 501)
                 .Memberships.Select(m => m.PlexPhotoMediaData!.PlexApiRatingKey)
@@ -648,7 +657,11 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseCommandUnitTest<Get
         if (path.EndsWith("/children", StringComparison.Ordinal))
         {
             if (mode == PhotoResponseMode.FolderInAlbum)
-                container.Directory = [CreateFolder(sectionKey, sectionId, mode)];
+            {
+                var child = CreateFolder(sectionKey, sectionId, mode);
+                child.Key = $"/library/sections/{sectionKey}/folder?parent=3707";
+                container.Directory = [child];
+            }
             container.TotalSize = mode switch
             {
                 PhotoResponseMode.NoTotalChildren or PhotoResponseMode.UnpagedAfterPaged => null,
@@ -680,6 +693,8 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseCommandUnitTest<Get
         {
             if (mode == PhotoResponseMode.AlbumInFolder)
                 container.Metadata = [CreateAlbum(503, sectionId, mode)];
+            else if (mode == PhotoResponseMode.FolderInAlbum && query.TryGetValue("parent", out var parent) && parent == "3707")
+                container.Metadata = CreateHistoricalAssets(603, 1, sectionId, "/photos/AlbumOnly");
             else if (mode == PhotoResponseMode.ForeignFolderChild)
                 container.Directory = [CreateFolder(sectionKey, sectionId + 1, mode)];
             else if (mode == PhotoResponseMode.InvalidNestedFolder)
