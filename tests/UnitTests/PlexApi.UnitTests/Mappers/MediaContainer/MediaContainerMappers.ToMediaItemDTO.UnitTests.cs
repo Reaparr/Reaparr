@@ -42,7 +42,7 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
             // Collections of nested objects
             Media =
             [
-                new MetadataMedia
+                new DetailMedia
                 {
                     Id = 789,
                     Duration = 5400000,
@@ -61,7 +61,7 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
                     OptimizedForStreaming = MediaOptimizedForStreaming.Enabled,
                     Part =
                     [
-                        new MetadataPart
+                        new DetailPart
                         {
                             Id = 101,
                             Accessible = true,
@@ -76,8 +76,10 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
                             AudioProfile = "lc",
                             Stream =
                             [
-                                new MetadataStream(id: 0, streamType: (int)StreamType.Video)
+                                new DetailStream
                                 {
+                                    Id = 0,
+                                    StreamType = (int)StreamType.Video,
                                     Default = true,
                                     Codec = "h264",
                                     Index = 0,
@@ -95,7 +97,7 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
             Genre = [new MetadataTag { Tag = "Action" }, new MetadataTag { Tag = "Sci-Fi" }],
             Country = [new MetadataTag { Tag = "USA" }],
             Role = [new MetadataTag { Tag = "Actor Name" }],
-            ExternalGuids = [new ExternalGuid("imdb://tt1234567")],
+            ExternalGuids = [new DetailGuid { Id = "imdb://tt1234567" }],
         };
 
         // Act
@@ -174,7 +176,7 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
         var stream = part.Stream.First();
         var sourceStream = sourcePart.Stream!.First();
 
-        stream.Id.ShouldBe(sourceStream.Id);
+        stream.Id.ShouldBe(sourceStream.Id!.Value);
         stream.Codec.ShouldBe(sourceStream.Codec);
         stream.Language.ShouldBe(sourceStream.Language);
     }
@@ -260,7 +262,7 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
             Genre = [new MetadataTag { Tag = "Drama" }, new MetadataTag { Tag = "Mystery" }],
             Country = [new MetadataTag { Tag = "United Kingdom" }],
             Role = [new MetadataTag { Tag = "Lead Actor" }, new MetadataTag { Tag = "Supporting Actor" }],
-            ExternalGuids = [new ExternalGuid("imdb://tt7654321"), new ExternalGuid("tmdb://12345")],
+            ExternalGuids = [new DetailGuid { Id = "imdb://tt7654321" }, new DetailGuid { Id = "tmdb://12345" }],
         };
 
         // Act
@@ -326,7 +328,7 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
             Type = "clip",
             Subtype = "video",
             Title = "Other video",
-            Media = [new MetadataMedia { Id = 1, VideoResolution = "1080" }],
+            Media = [new DetailMedia { Id = 1, VideoResolution = "1080" }],
         };
 
         // Act
@@ -346,7 +348,7 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
             Type = "clip",
             Subtype = "photo",
             Title = "Photo clip",
-            Media = [new MetadataMedia { Id = 2, VideoResolution = "1080" }],
+            Media = [new DetailMedia { Id = 2, VideoResolution = "1080" }],
         };
 
         // Act
@@ -368,7 +370,7 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
             Title = "Strangers By Nature",
             Media =
             [
-                new MetadataMedia
+                new DetailMedia
                 {
                     Id = 9001,
                     AudioCodec = "flac",
@@ -376,7 +378,7 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
                     AudioChannels = 2,
                     Part =
                     [
-                        new MetadataPart
+                        new DetailPart
                         {
                             Id = 9101,
                             Key = "/library/parts/9101/file.flac",
@@ -384,8 +386,10 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
                             Container = "flac",
                             Stream =
                             [
-                                new MetadataStream(id: 1, streamType: (int)StreamType.Audio)
+                                new DetailStream
                                 {
+                                    Id = 1,
+                                    StreamType = (int)StreamType.Audio,
                                     Selected = true,
                                     Default = true,
                                     Codec = "flac",
@@ -395,8 +399,10 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
                                     Channels = 2,
                                     AudioChannelLayout = "stereo",
                                 },
-                                new MetadataStream(id: 2, streamType: (int)StreamType.Subtitle)
+                                new DetailStream
                                 {
+                                    Id = 2,
+                                    StreamType = (int)StreamType.Subtitle,
                                     Codec = "lrc",
                                     Title = "Lyrics",
                                 },
@@ -438,19 +444,21 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
             Title = "Lyrics track",
             Media =
             [
-                new MetadataMedia
+                new DetailMedia
                 {
                     Id = 9002,
                     Part =
                     [
-                        new MetadataPart
+                        new DetailPart
                         {
                             Id = 9102,
                             Key = "/library/parts/9102/file.flac",
                             Stream =
                             [
-                                new MetadataStream(id: 4, streamType: 4)
+                                new DetailStream
                                 {
+                                    Id = 4,
+                                    StreamType = 4,
                                     Key = null,
                                     Format = "  LRC ",
                                     Codec = "lrc",
@@ -517,20 +525,63 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
         photoResult.Media.ShouldHaveSingleItem().Id.ShouldBe(9004);
     }
 
-    private static MetadataMedia CreateMediaWithStream(int mediaId, int partId) =>
+    [Test]
+    public void ShouldMap64BitMediaAndPartIdsWithoutOverflow_WhenIdsExceedInt32MaxValue()
+    {
+        // Arrange
+        const long mediaId = 3_000_000_001L;
+        const long partId = 3_000_000_002L;
+        var source = new ListedMetadata
+        {
+            RatingKey = "123",
+            Key = "/library/metadata/123",
+            Type = "movie",
+            Title = "Large ID Movie",
+            Media =
+            [
+                new DetailMedia
+                {
+                    Id = mediaId,
+                    Part =
+                    [
+                        new DetailPart
+                        {
+                            Id = partId,
+                            Key = $"/library/parts/{partId}",
+                            File = "/movies/large-id.mkv",
+                            Size = 1024,
+                        },
+                    ],
+                },
+            ],
+        };
+
+        // Act
+        var mapped = source.ToMediaItemDTO();
+
+        // Assert
+        var mappedMedia = mapped.Media.ShouldHaveSingleItem();
+        mappedMedia.Id.ShouldBe(mediaId);
+        var mappedPart = mappedMedia.Parts.ShouldHaveSingleItem();
+        mappedPart.Id.ShouldBe(partId);
+    }
+
+    private static DetailMedia CreateMediaWithStream(int mediaId, int partId) =>
         new()
         {
             Id = mediaId,
             Part =
             [
-                new MetadataPart
+                new DetailPart
                 {
                     Id = partId,
                     Key = $"/library/parts/{partId}",
                     Stream =
                     [
-                        new MetadataStream(id: 1, streamType: (int)StreamType.Subtitle)
+                        new DetailStream
                         {
+                            Id = 1,
+                            StreamType = (int)StreamType.Subtitle,
                             Key = "/library/streams/1",
                             Codec = "srt",
                         },

@@ -176,8 +176,8 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
             var response = await client
                 .Library.GetMetadataChildrenAsync(
                     navigation.RequestId,
-                    xPlexContainerStart: offset,
-                    xPlexContainerSize: 100,
+                    xPlexContainerStart2: offset,
+                    xPlexContainerSize2: 100,
                     includeMeta: BoolInt.True,
                     cancellationToken: ct
                 )
