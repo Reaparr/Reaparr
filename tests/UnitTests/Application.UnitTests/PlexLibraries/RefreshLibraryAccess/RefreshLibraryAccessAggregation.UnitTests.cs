@@ -61,6 +61,54 @@ public class RefreshLibraryAccessAggregationUnitTests : BaseUnitTest<RefreshLibr
     [Test]
     [Arguments(false)]
     [Arguments(true)]
+    public async Task ShouldReportOfflineServersOnlyForAccountRefresh_WhenAllServersAreOffline(bool specificServer)
+    {
+        await SetupDatabase(4603, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexServerCount = 2;
+        });
+        var accountId = await IDbContext.PlexAccounts.Select(x => x.Id).SingleAsync(CancellationToken);
+        var ids = await IDbContext.PlexServers.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken);
+        ids.Count.ShouldBe(2);
+        var executor = Mock.Mock<ICommandExecutor>();
+        var offline = ResultExtensions
+            .Create504GatewayTimeoutResult("No online connections")
+            .ToResult<List<PlexLibrary>>();
+        foreach (var id in ids)
+            executor
+                .Setup(x => x.Send(new GetLibrarySectionsCommand(id, accountId), CancellationToken))
+                .ReturnsAsync(offline)
+                .Verifiable(specificServer && id != ids[0] ? Times.Never() : Times.Once());
+
+        var result = await Sut.ExecuteAsync(
+            new RefreshLibraryAccessCommand(accountId, specificServer ? ids[0] : 0),
+            CancellationToken
+        );
+
+        if (specificServer)
+        {
+            result.IsFailed.ShouldBeTrue();
+            result.Errors.ShouldBe(offline.Errors);
+        }
+        else
+        {
+            result.IsSuccess.ShouldBeTrue();
+            result.Errors.ShouldBeEmpty();
+            result.Value.OfflineServers.ShouldBe(ids, ignoreOrder: true);
+            result.Value.FailedServers.ShouldBeEmpty();
+            result.Value.Reports.ShouldBeEmpty();
+        }
+        executor.Verify();
+        executor.Verify(
+            x => x.Send(It.IsAny<AddOrUpdatePlexLibrariesCommand>(), It.IsAny<CancellationToken>()),
+            Times.Never
+        );
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
     public async Task ShouldPreserveFailureAndCancellationWithoutUpdatingLibraries_WhenNoRefreshSucceeds(bool cancelled)
     {
         // Arrange

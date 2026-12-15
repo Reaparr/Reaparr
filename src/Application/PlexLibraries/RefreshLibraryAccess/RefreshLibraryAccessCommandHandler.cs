@@ -86,7 +86,18 @@ public class RefreshLibraryAccessHandler
             return Result.Merge(cancelledResults).ToResult();
 
         if (libraryResults.All(x => x.Result.IsFailed))
+        {
+            if (plexServerId == 0 && libraryResults.All(x => x.Result.Has504GatewayTimeoutError()))
+                return Result.Ok(
+                    new PlexLibraryAccessRefreshResponse
+                    {
+                        Reports = [],
+                        OfflineServers = libraryResults.Select(x => x.ServerId).ToList(),
+                    }
+                );
+
             return Result.Merge(libraryResults.Select(x => x.Result).ToArray()).ToResult();
+        }
 
         var successfulServerLibraries = libraryResults
             .Where(x => x.Result.IsSuccess)
