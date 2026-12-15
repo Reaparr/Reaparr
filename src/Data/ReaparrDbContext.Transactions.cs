@@ -25,15 +25,29 @@ public sealed partial class ReaparrDbContext
         if (cancellationToken.IsCancellationRequested)
             return ResultExtensions.TaskIsCancelled(nameof(ExecuteTransactionAsync));
         if (acquisitionTimeout <= TimeSpan.Zero)
-            return ResultExtensions.Create503ServiceUnavailableResult("The refresh deadline expired before the database write.");
+            return ResultExtensions.Create503ServiceUnavailableResult(
+                "The refresh deadline expired before the database write."
+            );
 
-        var result = await Result.Try(() => ExecuteTransactionWithRetryAsync(
-            operation, cancellationToken, maxAttempts: 1, acquisitionTimeout: acquisitionTimeout));
-        if (result.Errors.OfType<ExceptionalError>().Any(x => x.Exception is SqliteException ex && IsRetryableLockFailure(ex)))
+        var result = await Result.Try(() =>
+            ExecuteTransactionWithRetryAsync(
+                operation,
+                cancellationToken,
+                maxAttempts: 1,
+                acquisitionTimeout: acquisitionTimeout
+            )
+        );
+        if (
+            result
+                .Errors.OfType<ExceptionalError>()
+                .Any(x => x.Exception is SqliteException ex && IsRetryableLockFailure(ex))
+        )
         {
             if (cancellationToken.IsCancellationRequested)
                 return ResultExtensions.TaskIsCancelled(nameof(ExecuteTransactionAsync));
-            return ResultExtensions.Create503ServiceUnavailableResult("The database was busy. Retry the account refresh.");
+            return ResultExtensions.Create503ServiceUnavailableResult(
+                "The database was busy. Retry the account refresh."
+            );
         }
         return result;
     }
@@ -161,7 +175,10 @@ public sealed partial class ReaparrDbContext
     }
 
     private async Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction> BeginWriteAsync(
-        System.Data.Common.DbConnection connection, TimeSpan? timeout, CancellationToken ct)
+        System.Data.Common.DbConnection connection,
+        TimeSpan? timeout,
+        CancellationToken ct
+    )
     {
         if (timeout is null || connection is not SqliteConnection sqlite)
             return await Database.BeginTransactionAsync(ct);

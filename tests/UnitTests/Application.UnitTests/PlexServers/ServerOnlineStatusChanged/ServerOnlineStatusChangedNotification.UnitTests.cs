@@ -66,11 +66,22 @@ public class ServerOnlineStatusChangedHandlerUnitTests : BaseUnitTest<ServerOnli
         var targetServer = await dbContext.PlexServers.OrderBy(x => x.Id).FirstAsync(CancellationToken);
         var accountId = await dbContext.PlexAccounts.MinAsync(x => x.Id, CancellationToken);
         if (missingAccess)
-            (await dbContext.PlexAccountLibraries.Where(x => x.PlexServerId == targetServer.Id && x.PlexAccountId == accountId)
-                .ExecuteDeleteAsync(CancellationToken)).ShouldBe(4);
+            (
+                await dbContext
+                    .PlexAccountLibraries.Where(x => x.PlexServerId == targetServer.Id && x.PlexAccountId == accountId)
+                    .ExecuteDeleteAsync(CancellationToken)
+            ).ShouldBe(4);
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.Is<QueueInspectPlexServerJobCommand>(c => c.PlexServerIds.SequenceEqual(new[] { targetServer.Id })), CancellationToken))
-            .ReturnsAsync(Result.Ok()).Verifiable(missingAccess ? Times.Once() : Times.Never());
+            .Setup(x =>
+                x.Send(
+                    It.Is<QueueInspectPlexServerJobCommand>(c =>
+                        c.PlexServerIds.SequenceEqual(new[] { targetServer.Id })
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(missingAccess ? Times.Once() : Times.Never());
         Mock.Mock<IDownloadQueue>()
             .Setup(x =>
                 x.CheckDownloadQueue(

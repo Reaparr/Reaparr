@@ -142,7 +142,8 @@ public class InspectPlexServerJob : IJob
     )
     {
         // Refresh accessible libraries
-        var accountIds = await dbContext.PlexAccountServers.WhereHasSyncToken()
+        var accountIds = await dbContext
+            .PlexAccountServers.WhereHasSyncToken()
             .Where(x => x.PlexServerId == plexServerId && x.PlexServer!.IsEnabled)
             .OrderBy(x => x.PlexAccountId)
             .Select(x => x.PlexAccountId)

@@ -76,15 +76,24 @@ public class ServerOnlineStatusChangedHandler : IEventHandler<ServerOnlineStatus
             );
             resetResult.LogIfFailed();
 
-            var needsDiscovery = await dbContext.PlexAccountServers.WhereHasSyncToken()
-                .AnyAsync(link => link.PlexServerId == notification.PlexServerId && link.PlexServer!.IsEnabled
-                    && !dbContext.PlexAccountLibraries.Any(access => access.PlexServerId == link.PlexServerId
-                        && access.PlexAccountId == link.PlexAccountId), cancellationToken);
+            var needsDiscovery = await dbContext
+                .PlexAccountServers.WhereHasSyncToken()
+                .AnyAsync(
+                    link =>
+                        link.PlexServerId == notification.PlexServerId
+                        && link.PlexServer!.IsEnabled
+                        && !dbContext.PlexAccountLibraries.Any(access =>
+                            access.PlexServerId == link.PlexServerId && access.PlexAccountId == link.PlexAccountId
+                        ),
+                    cancellationToken
+                );
             if (needsDiscovery)
             {
                 // The queue skips the active job when inspection itself emitted this online transition.
                 var inspection = await _commandExecutor.Send(
-                    new QueueInspectPlexServerJobCommand([notification.PlexServerId]), cancellationToken);
+                    new QueueInspectPlexServerJobCommand([notification.PlexServerId]),
+                    cancellationToken
+                );
                 inspection.LogIfFailed();
             }
         }

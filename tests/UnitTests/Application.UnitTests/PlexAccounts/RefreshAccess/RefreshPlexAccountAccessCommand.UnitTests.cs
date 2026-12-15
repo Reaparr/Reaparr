@@ -326,7 +326,9 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
     {
         public TimeSpan Elapsed { get; set; }
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
         public override long GetTimestamp() => Elapsed.Ticks;
+
         public List<TimeSpan> Deadlines { get; } = [];
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
@@ -340,7 +342,10 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
     [Arguments(13, 5)]
     [Arguments(19, 2)]
     [Arguments(21, 0)]
-    public async Task ShouldExcludeLocalReconciliationFromPlexTimeButNotBatchDeadline(int localSeconds, int remainingSeconds)
+    public async Task ShouldExcludeLocalReconciliationFromPlexTimeButNotBatchDeadline(
+        int localSeconds,
+        int remainingSeconds
+    )
     {
         // Arrange
         var clock = new AccessClock();
@@ -348,44 +353,86 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
         await SetupDatabase(76211, config => config.PlexAccountCount = 1);
         var account = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
         var executor = Mock.Mock<ICommandExecutor>();
-        executor.Setup(x => x.Send(new ValidatePlexTokenCommand(account.GetAuthToken), It.IsAny<CancellationToken>()))
+        executor
+            .Setup(x => x.Send(new ValidatePlexTokenCommand(account.GetAuthToken), It.IsAny<CancellationToken>()))
             .Returns(() =>
             {
                 clock.Elapsed += TimeSpan.FromSeconds(1);
-                return Task.FromResult(Result.Ok(new ValidatePlexTokenCommandResult
-                {
-                    ClientId = account.ClientId, Username = account.Username, Email = account.Email, Title = account.Title,
-                    PlexId = account.PlexId, Uuid = account.Uuid, AuthenticationToken = account.GetAuthToken,
-                    IsValidated = true, ValidatedAt = account.ValidatedAt, Is2Fa = account.Is2Fa,
-                }));
-            }).Verifiable(Times.Once());
+                return Task.FromResult(
+                    Result.Ok(
+                        new ValidatePlexTokenCommandResult
+                        {
+                            ClientId = account.ClientId,
+                            Username = account.Username,
+                            Email = account.Email,
+                            Title = account.Title,
+                            PlexId = account.PlexId,
+                            Uuid = account.Uuid,
+                            AuthenticationToken = account.GetAuthToken,
+                            IsValidated = true,
+                            ValidatedAt = account.ValidatedAt,
+                            Is2Fa = account.Is2Fa,
+                        }
+                    )
+                );
+            })
+            .Verifiable(Times.Once());
         var report = new RefreshPlexServerAccessRapport(account.Id, account.DisplayName);
-        executor.Setup(x => x.Send(It.Is<RefreshPlexServerAccessCommand>(c => c.PlexAccountId == account.Id), CancellationToken))
-            .Returns(async (ICommand<Result<RefreshPlexServerAccessRapport>> request, CancellationToken ct) =>
-            {
-                var discovery = await ((RefreshPlexServerAccessCommand)request).ReadBudget!.ReadAsync(token =>
+        executor
+            .Setup(x =>
+                x.Send(It.Is<RefreshPlexServerAccessCommand>(c => c.PlexAccountId == account.Id), CancellationToken)
+            )
+            .Returns(
+                async (ICommand<Result<RefreshPlexServerAccessRapport>> request, CancellationToken ct) =>
                 {
-                    token.IsCancellationRequested.ShouldBeFalse();
-                    clock.Elapsed += TimeSpan.FromSeconds(2);
-                    return Task.FromResult(Result.Ok(report));
-                }, ct);
-                clock.Elapsed += TimeSpan.FromSeconds(localSeconds);
-                return discovery;
-            }).Verifiable(Times.Once());
-        executor.Setup(x => x.Send(It.Is<RefreshLibraryAccessCommand>(c => c.PlexAccountId == account.Id
-                && c.PlexRequestToken.HasValue && !c.PlexRequestToken.Value.IsCancellationRequested), CancellationToken))
+                    var discovery = await ((RefreshPlexServerAccessCommand)request).ReadBudget!.ReadAsync(
+                        token =>
+                        {
+                            token.IsCancellationRequested.ShouldBeFalse();
+                            clock.Elapsed += TimeSpan.FromSeconds(2);
+                            return Task.FromResult(Result.Ok(report));
+                        },
+                        ct
+                    );
+                    clock.Elapsed += TimeSpan.FromSeconds(localSeconds);
+                    return discovery;
+                }
+            )
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x =>
+                x.Send(
+                    It.Is<RefreshLibraryAccessCommand>(c =>
+                        c.PlexAccountId == account.Id
+                        && c.PlexRequestToken.HasValue
+                        && !c.PlexRequestToken.Value.IsCancellationRequested
+                    ),
+                    CancellationToken
+                )
+            )
             .ReturnsAsync(Result.Ok(new PlexLibraryAccessRefreshResponse { Reports = [], OfflineServers = [] }))
             .Verifiable(remainingSeconds == 0 ? Times.Never() : Times.Once());
         if (remainingSeconds > 0)
         {
-            Mock.Mock<INotificationIntegration>().Setup(x => x.TrackPlexServerAccessChanged(report, It.IsAny<PlexLibraryAccessRefreshResponse>())).Verifiable(Times.Once());
-            Mock.Mock<INotificationIntegration>().Setup(x => x.TrackPlexLibraryAccessChangedAsync(account.Id, It.IsAny<PlexLibraryAccessRefreshResponse>())).Returns(Task.CompletedTask).Verifiable(Times.Once());
+            Mock.Mock<INotificationIntegration>()
+                .Setup(x => x.TrackPlexServerAccessChanged(report, It.IsAny<PlexLibraryAccessRefreshResponse>()))
+                .Verifiable(Times.Once());
+            Mock.Mock<INotificationIntegration>()
+                .Setup(x =>
+                    x.TrackPlexLibraryAccessChangedAsync(account.Id, It.IsAny<PlexLibraryAccessRefreshResponse>())
+                )
+                .Returns(Task.CompletedTask)
+                .Verifiable(Times.Once());
         }
         Mock.SendRefreshNotification(isVerifiable: true);
-        Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand()).ReturnsAsync(Result.Ok()).Verifiable(Times.Once());
+        Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand())
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
 
         // Act
-        var result = await TestHandlerExecuteAsync<List<RefreshPlexAccountAccessRapportDTO>>(new RefreshPlexAccountAccessCommand(account.Id));
+        var result = await TestHandlerExecuteAsync<List<RefreshPlexAccountAccessRapportDTO>>(
+            new RefreshPlexAccountAccessCommand(account.Id)
+        );
 
         // Assert
         result.IsCancelled.ShouldBeFalse();
@@ -400,7 +447,11 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
         {
             result.Errors.ShouldBeEmpty();
             result.Value.Single().PlexAccountId.ShouldBe(account.Id);
-            clock.Deadlines.ShouldBe([TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(7), TimeSpan.FromSeconds(remainingSeconds)]);
+            clock.Deadlines.ShouldBe([
+                TimeSpan.FromSeconds(8),
+                TimeSpan.FromSeconds(7),
+                TimeSpan.FromSeconds(remainingSeconds),
+            ]);
         }
         (await IDbContext.PlexAccounts.SingleAsync(CancellationToken)).IsValidated.ShouldBeTrue();
         executor.Verify();
@@ -424,20 +475,40 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
         var account = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
         var grant = await IDbContext.PlexAccountLibraries.SingleAsync(CancellationToken);
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(new ValidatePlexTokenCommand(account.GetAuthToken), It.Is<CancellationToken>(ct => !ct.IsCancellationRequested)))
-            .ReturnsAsync(Result.Ok(new ValidatePlexTokenCommandResult
-            {
-                ClientId = account.ClientId, Username = account.Username, Email = account.Email, Title = account.Title,
-                PlexId = account.PlexId, Uuid = account.Uuid, AuthenticationToken = account.GetAuthToken,
-                IsValidated = true, ValidatedAt = account.ValidatedAt, Is2Fa = account.Is2Fa,
-            })).Verifiable(Times.Once());
+            .Setup(x =>
+                x.Send(
+                    new ValidatePlexTokenCommand(account.GetAuthToken),
+                    It.Is<CancellationToken>(ct => !ct.IsCancellationRequested)
+                )
+            )
+            .ReturnsAsync(
+                Result.Ok(
+                    new ValidatePlexTokenCommandResult
+                    {
+                        ClientId = account.ClientId,
+                        Username = account.Username,
+                        Email = account.Email,
+                        Title = account.Title,
+                        PlexId = account.PlexId,
+                        Uuid = account.Uuid,
+                        AuthenticationToken = account.GetAuthToken,
+                        IsValidated = true,
+                        ValidatedAt = account.ValidatedAt,
+                        Is2Fa = account.Is2Fa,
+                    }
+                )
+            )
+            .Verifiable(Times.Once());
         Mock.SendRefreshNotification(isVerifiable: true);
-        Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand()).ReturnsAsync(Result.Ok()).Verifiable(Times.Once());
+        Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand())
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
         await using var competing = await writer.Database.BeginTransactionAsync(CancellationToken);
 
         // Act
         var result = await TestHandlerExecuteAsync<List<RefreshPlexAccountAccessRapportDTO>>(
-            new RefreshPlexAccountAccessCommand(account.Id) { BatchStartedAt = 0 });
+            new RefreshPlexAccountAccessCommand(account.Id) { BatchStartedAt = 0 }
+        );
         await competing.RollbackAsync(CancellationToken);
 
         // Assert
@@ -447,9 +518,16 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
         result.ValueOrDefault.ShouldNotBeNull().ShouldBeEmpty();
         (await IDbContext.PlexAccounts.SingleAsync(CancellationToken)).ValidatedAt.ShouldBe(account.ValidatedAt);
         var retained = await IDbContext.PlexAccountLibraries.SingleAsync(CancellationToken);
-        (retained.PlexAccountId, retained.PlexServerId, retained.PlexLibraryId).ShouldBe((account.Id, grant.PlexServerId, grant.PlexLibraryId));
-        Mock.Mock<ICommandExecutor>().Verify(x => x.Send(It.IsAny<RefreshPlexServerAccessCommand>(), It.IsAny<CancellationToken>()), Times.Never());
-        Mock.Mock<ICommandExecutor>().Verify(x => x.Send(It.IsAny<RefreshLibraryAccessCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+        (retained.PlexAccountId, retained.PlexServerId, retained.PlexLibraryId).ShouldBe(
+            (account.Id, grant.PlexServerId, grant.PlexLibraryId)
+        );
+        Mock.Mock<ICommandExecutor>()
+            .Verify(
+                x => x.Send(It.IsAny<RefreshPlexServerAccessCommand>(), It.IsAny<CancellationToken>()),
+                Times.Never()
+            );
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<RefreshLibraryAccessCommand>(), It.IsAny<CancellationToken>()), Times.Never());
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<INotificationHubService>().Verify();
     }

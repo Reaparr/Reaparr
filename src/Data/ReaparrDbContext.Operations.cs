@@ -26,49 +26,62 @@ public sealed partial class ReaparrDbContext
 
     /// <inheritdoc/>
     public Task<Result> ReplaceOverviewSnapshotAsync<T>(IList<T> rows, CancellationToken cancellationToken)
-        where T : class => Result.Try(async Task<Result> () =>
-    {
-        if (rows.Count == 0)
+        where T : class =>
+        Result.Try(async Task<Result> () =>
         {
-            await Set<T>().ExecuteDeleteAsync(cancellationToken);
-            return Result.Ok();
-        }
-
-        var table = Model.FindEntityType(typeof(T))!.GetTableName()!;
-        var quoted = Database.GetService<Microsoft.EntityFrameworkCore.Storage.ISqlGenerationHelper>().DelimitIdentifier(table);
-        var create = $"CREATE TEMP TABLE OverviewStage AS SELECT * FROM {quoted} WHERE 0";
-        var publish = $"INSERT INTO {quoted} SELECT * FROM temp.OverviewStage";
-        await Database.OpenConnectionAsync(cancellationToken);
-        try
-        {
-            await Database.ExecuteSqlRawAsync(create, cancellationToken);
-            // BulkExtensions otherwise starts an immediate transaction, locking the main DB even for temp writes.
-            var connection = (SqliteConnection)Database.GetDbConnection();
-            await using (var stage = connection.BeginTransaction(deferred: true))
+            if (rows.Count == 0)
             {
-                await using var enlistment = await Database.UseTransactionAsync(stage, cancellationToken);
-                await BulkInsertAsync(rows, new BulkConfig { CustomDestinationTableName = "OverviewStage", PreserveInsertOrder = false }, cancellationToken);
-                await stage.CommitAsync(cancellationToken);
+                await Set<T>().ExecuteDeleteAsync(cancellationToken);
+                return Result.Ok();
             }
 
-            return await ExecuteTransactionOnceAsync(async (_, ct) =>
-            {
-                await Set<T>().ExecuteDeleteAsync(ct);
-                await Database.ExecuteSqlRawAsync(publish, ct);
-            }, cancellationToken);
-        }
-        finally
-        {
+            var table = Model.FindEntityType(typeof(T))!.GetTableName()!;
+            var quoted = Database
+                .GetService<Microsoft.EntityFrameworkCore.Storage.ISqlGenerationHelper>()
+                .DelimitIdentifier(table);
+            var create = $"CREATE TEMP TABLE OverviewStage AS SELECT * FROM {quoted} WHERE 0";
+            var publish = $"INSERT INTO {quoted} SELECT * FROM temp.OverviewStage";
+            await Database.OpenConnectionAsync(cancellationToken);
             try
             {
-                await Database.ExecuteSqlRawAsync("DROP TABLE IF EXISTS temp.OverviewStage", CancellationToken.None);
+                await Database.ExecuteSqlRawAsync(create, cancellationToken);
+                // BulkExtensions otherwise starts an immediate transaction, locking the main DB even for temp writes.
+                var connection = (SqliteConnection)Database.GetDbConnection();
+                await using (var stage = connection.BeginTransaction(deferred: true))
+                {
+                    await using var enlistment = await Database.UseTransactionAsync(stage, cancellationToken);
+                    await BulkInsertAsync(
+                        rows,
+                        new BulkConfig { CustomDestinationTableName = "OverviewStage", PreserveInsertOrder = false },
+                        cancellationToken
+                    );
+                    await stage.CommitAsync(cancellationToken);
+                }
+
+                return await ExecuteTransactionOnceAsync(
+                    async (_, ct) =>
+                    {
+                        await Set<T>().ExecuteDeleteAsync(ct);
+                        await Database.ExecuteSqlRawAsync(publish, ct);
+                    },
+                    cancellationToken
+                );
             }
             finally
             {
-                await Database.CloseConnectionAsync();
+                try
+                {
+                    await Database.ExecuteSqlRawAsync(
+                        "DROP TABLE IF EXISTS temp.OverviewStage",
+                        CancellationToken.None
+                    );
+                }
+                finally
+                {
+                    await Database.CloseConnectionAsync();
+                }
             }
-        }
-    });
+        });
 
     /// <inheritdoc/>
     public async Task BulkUpdateAsync<T>(

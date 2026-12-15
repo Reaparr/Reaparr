@@ -27,21 +27,47 @@ public class RefreshPlexServerAccountsAccessEndpointUnitTests
         ids.Count.ShouldBe(2);
         var executor = Mock.Mock<ICommandExecutor>();
         var completed = 0;
-        executor.Setup(x => x.Send(It.Is<RefreshPlexAccountAccessCommand>(c => ids.Contains(c.PlexAccountId) && c.BatchStartedAt == 0), CancellationToken))
-            .Returns((ICommand<Result<List<RefreshPlexAccountAccessRapportDTO>>> request, CancellationToken _) =>
-            {
-                completed = ((RefreshPlexAccountAccessCommand)request).PlexAccountId;
-                now = TimeSpan.FromSeconds(24).Ticks;
-                return Task.FromResult(Result.Ok(new List<RefreshPlexAccountAccessRapportDTO> { new(completed, "Account") { Access = [] } }));
-            }).Verifiable(Times.Once());
-        Mock.Mock<ITelemetry>().Setup(x => x.PlexAccessRefreshRequested(TelemetryScope.Server,
-            It.IsAny<Result<List<RefreshPlexAccountAccessRapportDTO>>>(), null, serverId, 2)).Verifiable(Times.Once());
+        executor
+            .Setup(x =>
+                x.Send(
+                    It.Is<RefreshPlexAccountAccessCommand>(c => ids.Contains(c.PlexAccountId) && c.BatchStartedAt == 0),
+                    CancellationToken
+                )
+            )
+            .Returns(
+                (ICommand<Result<List<RefreshPlexAccountAccessRapportDTO>>> request, CancellationToken _) =>
+                {
+                    completed = ((RefreshPlexAccountAccessCommand)request).PlexAccountId;
+                    now = TimeSpan.FromSeconds(24).Ticks;
+                    return Task.FromResult(
+                        Result.Ok(
+                            new List<RefreshPlexAccountAccessRapportDTO> { new(completed, "Account") { Access = [] } }
+                        )
+                    );
+                }
+            )
+            .Verifiable(Times.Once());
+        Mock.Mock<ITelemetry>()
+            .Setup(x =>
+                x.PlexAccessRefreshRequested(
+                    TelemetryScope.Server,
+                    It.IsAny<Result<List<RefreshPlexAccountAccessRapportDTO>>>(),
+                    null,
+                    serverId,
+                    2
+                )
+            )
+            .Verifiable(Times.Once());
 
-        var response = await TestEndpointHandleAsync(new RefreshPlexServerAccountsAccessEndpointRequest { PlexServerId = serverId },
-            services => services.AddSingleton(clock.Object));
+        var response = await TestEndpointHandleAsync(
+            new RefreshPlexServerAccountsAccessEndpointRequest { PlexServerId = serverId },
+            services => services.AddSingleton(clock.Object)
+        );
 
         response.Response.ShouldNotBeNull().IsSuccess.ShouldBeFalse();
-        response.Response.Errors.Single().Message.ShouldBe("The account refresh deadline was reached. Retry the refresh.");
+        response
+            .Response.Errors.Single()
+            .Message.ShouldBe("The account refresh deadline was reached. Retry the refresh.");
         response.Response.Value.ShouldNotBeNull().Single().PlexAccountId.ShouldBe(completed);
         executor.Verify();
         Mock.Mock<ITelemetry>().Verify();

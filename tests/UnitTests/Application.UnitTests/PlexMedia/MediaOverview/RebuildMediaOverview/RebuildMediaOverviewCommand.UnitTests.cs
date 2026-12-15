@@ -8,7 +8,12 @@ public class RebuildMediaOverviewCommandUnitTests : BaseCommandUnitTest<RebuildM
     public async Task ShouldPreserveExistingSnapshot_WhenReplacementInsertFails()
     {
         // Arrange
-        SetupDependencies(builder => builder.RegisterType<MediaOverviewRebuildCoordinator>().As<IMediaOverviewRebuildCoordinator>().SingleInstance());
+        SetupDependencies(builder =>
+            builder
+                .RegisterType<MediaOverviewRebuildCoordinator>()
+                .As<IMediaOverviewRebuildCoordinator>()
+                .SingleInstance()
+        );
         await SetupDatabase(76201, config =>
         {
             config.PlexMovieLibraryCount = 1;
