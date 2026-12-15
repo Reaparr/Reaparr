@@ -2480,11 +2480,11 @@ partial class _20261211112919_UpgradeQuartzStableModel
                     .HasColumnType("TEXT")
                     .HasColumnOrder(5);
 
-                b.Property<int>("PlexApiMediaId")
+                b.Property<long>("PlexApiMediaId")
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(2);
 
-                b.Property<int>("PlexApiPartId")
+                b.Property<long>("PlexApiPartId")
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(3);
 
@@ -3205,11 +3205,11 @@ partial class _20261211112919_UpgradeQuartzStableModel
                 b.Property<int>("PartIndex")
                     .HasColumnType("INTEGER");
 
-                b.Property<int>("PlexApiMediaId")
+                b.Property<long>("PlexApiMediaId")
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(2);
 
-                b.Property<int>("PlexApiPartId")
+                b.Property<long>("PlexApiPartId")
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(3);
 
@@ -3477,11 +3477,11 @@ partial class _20261211112919_UpgradeQuartzStableModel
                 b.Property<int>("PartIndex")
                     .HasColumnType("INTEGER");
 
-                b.Property<int>("PlexApiMediaId")
+                b.Property<long>("PlexApiMediaId")
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(2);
 
-                b.Property<int>("PlexApiPartId")
+                b.Property<long>("PlexApiPartId")
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(3);
 
@@ -3698,10 +3698,10 @@ partial class _20261211112919_UpgradeQuartzStableModel
                 b.Property<DateTime?>("OriginallyAvailableAt")
                     .HasColumnType("TEXT");
 
-                b.Property<int>("PlexApiMediaId")
+                b.Property<long>("PlexApiMediaId")
                     .HasColumnType("INTEGER");
 
-                b.Property<int>("PlexApiPartId")
+                b.Property<long>("PlexApiPartId")
                     .HasColumnType("INTEGER");
 
                 b.Property<int>("PlexApiRatingKey")
@@ -4514,11 +4514,11 @@ partial class _20261211112919_UpgradeQuartzStableModel
                     .HasColumnType("TEXT")
                     .HasColumnOrder(5);
 
-                b.Property<int>("PlexApiMediaId")
+                b.Property<long>("PlexApiMediaId")
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(2);
 
-                b.Property<int>("PlexApiPartId")
+                b.Property<long>("PlexApiPartId")
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(3);
 
@@ -5105,11 +5105,11 @@ partial class _20261211112919_UpgradeQuartzStableModel
                     .HasColumnType("TEXT")
                     .HasColumnOrder(23);
 
-                b.Property<int>("PlexApiMediaId")
+                b.Property<long>("PlexApiMediaId")
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(8);
 
-                b.Property<int>("PlexApiPartId")
+                b.Property<long>("PlexApiPartId")
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(9);
 

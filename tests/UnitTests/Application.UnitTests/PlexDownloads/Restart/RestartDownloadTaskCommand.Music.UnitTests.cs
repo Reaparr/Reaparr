@@ -239,8 +239,8 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
                 new
                 {
                     PlexApiRatingKey = oldKey,
-                    PlexApiMediaId = -4,
-                    PlexApiPartId = -5,
+                    PlexApiMediaId = -4L,
+                    PlexApiPartId = -5L,
                     FileName = "03 - Kids.flac",
                     FileLocationUrl = "/library/parts/old/file.flac",
                     DataTotal = 20001556L,
@@ -331,14 +331,17 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
         for (var index = 0; index < keys.Count; index++)
         {
             var source = sources[index];
-            db.Entry(files[keys[index].Id]).CurrentValues.SetValues(new
-            {
-                source.PlexApiRatingKey,
-                source.AudioQuality,
-                PlexApiMediaId = -1,
-                PlexApiPartId = -1,
-                FileName = "old.flac",
-            });
+            db.Entry(files[keys[index].Id])
+                .CurrentValues.SetValues(
+                    new
+                    {
+                        source.PlexApiRatingKey,
+                        source.AudioQuality,
+                        PlexApiMediaId = -1L,
+                        PlexApiPartId = -1L,
+                        FileName = "old.flac",
+                    }
+                );
         }
         await db.SaveChangesAsync(CancellationToken);
         db.ClearChangeTracker();
@@ -346,7 +349,9 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
         var stopFailure = Result.Fail("Second stop failed");
         foreach (var key in keys)
             Mock.Mock<ICommandExecutor>()
-                .Setup(x => x.Send(It.Is<StopDownloadTaskCommand>(c => c.DownloadTaskGuid == key.Id), CancellationToken))
+                .Setup(x =>
+                    x.Send(It.Is<StopDownloadTaskCommand>(c => c.DownloadTaskGuid == key.Id), CancellationToken)
+                )
                 .ReturnsAsync(!failPublication && key == keys[1] ? stopFailure : Result.Ok())
                 .Verifiable(Times.Once());
         var publicationFailure = new InvalidOperationException("Queue publication failed");

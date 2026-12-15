@@ -19,8 +19,8 @@ public sealed record TorznabFeedItemProjection
     public required string PlexServerMachineIdentifier { get; init; }
     public required int PlexLibraryId { get; init; }
     public required int PlexApiRatingKey { get; init; }
-    public required int PlexApiMediaId { get; init; }
-    public required int PlexApiPartId { get; init; }
+    public required long PlexApiMediaId { get; init; }
+    public required long PlexApiPartId { get; init; }
     public required string Title { get; init; }
     public required DateTime AddedAt { get; init; }
     public required long Size { get; init; }

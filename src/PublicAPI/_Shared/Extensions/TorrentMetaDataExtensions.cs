@@ -11,7 +11,7 @@ public static class TorrentMetaDataExtensions
             MediaId = dictionary.GetIntValue(nameof(TorrentMetadataDTO.MediaId)),
             DataId = dictionary.GetIntValue(nameof(TorrentMetadataDTO.DataId)),
             PartId = dictionary.GetIntValue(nameof(TorrentMetadataDTO.PartId)),
-            PlexApiPartId = dictionary.GetIntValue(nameof(TorrentMetadataDTO.PlexApiPartId)),
+            PlexApiPartId = dictionary.GetLongValue(nameof(TorrentMetadataDTO.PlexApiPartId)),
             VideoQuality = dictionary.GetEnumValue<VideoQuality>(nameof(TorrentMetadataDTO.VideoQuality)),
             LibraryId = dictionary.GetIntValue(nameof(TorrentMetadataDTO.LibraryId)),
             ServerId = dictionary.GetIntValue(nameof(TorrentMetadataDTO.ServerId)),
@@ -23,6 +23,15 @@ public static class TorrentMetaDataExtensions
             return intValue;
 
         _log.Here().Warning("Failed to parse integer value for key '{Key}' from BDictionary", key);
+        return -1;
+    }
+
+    private static long GetLongValue(this BencodeNET.Objects.BDictionary dictionary, string key)
+    {
+        if (dictionary.TryGetValue(key, out var value) && long.TryParse(value.ToString(), out var longValue))
+            return longValue;
+
+        _log.Here().Warning("Failed to parse 64-bit integer value for key '{Key}' from BDictionary", key);
         return -1;
     }
 

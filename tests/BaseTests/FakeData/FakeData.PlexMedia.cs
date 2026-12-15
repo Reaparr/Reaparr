@@ -69,7 +69,7 @@ public static partial class FakeData
         .FinishWith(
             (_, movie) =>
             {
-                var sharedPlexMediaId = GetUniqueNumber();
+                long sharedPlexMediaId = GetUniqueNumber();
                 foreach (var mediaData in movie.MediaDataList)
                 {
                     mediaData.UpdateInitProperty(nameof(PlexMovieMediaData.PlexApiMediaId), sharedPlexMediaId);

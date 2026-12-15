@@ -140,8 +140,8 @@ public class GenerateDownloadTaskOtherVideosCommandUnitTests
             .RuleFor(x => x.VideoQuality, _ => VideoQuality.UHD_4K)
             .RuleFor(x => x.Size, _ => 300)
             .Generate(2);
-        parts[0].UpdateInitProperty(nameof(BasePlexMediaData.PlexApiPartId), 71001);
-        parts[1].UpdateInitProperty(nameof(BasePlexMediaData.PlexApiPartId), 71002);
+        parts[0].UpdateInitProperty(nameof(BasePlexMediaData.PlexApiPartId), 71001L);
+        parts[1].UpdateInitProperty(nameof(BasePlexMediaData.PlexApiPartId), 71002L);
         dbContext.PlexOtherVideoData.AddRange(parts);
         await dbContext.SaveChangesAsync(CancellationToken);
         var available = await dbContext

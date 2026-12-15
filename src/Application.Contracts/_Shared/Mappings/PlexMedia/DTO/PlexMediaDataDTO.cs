@@ -4,9 +4,9 @@ public record PlexMediaDataDTO
 {
     public required int Id { get; init; }
 
-    public required int PlexApiMediaId { get; init; }
+    public required long PlexApiMediaId { get; init; }
 
-    public required int PlexApiPartId { get; init; }
+    public required long PlexApiPartId { get; init; }
 
     public required string FileName { get; init; }
 

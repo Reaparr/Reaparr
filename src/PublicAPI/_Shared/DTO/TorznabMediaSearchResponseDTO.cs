@@ -88,10 +88,10 @@ public record TorznabItem
     public int SortRatingKey { get; set; }
 
     [XmlIgnore]
-    public int SortMediaId { get; set; }
+    public long SortMediaId { get; set; }
 
     [XmlIgnore]
-    public int SortPartId { get; set; }
+    public long SortPartId { get; set; }
 }
 
 public record TorznabGuid

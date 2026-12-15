@@ -68,7 +68,7 @@ public class GetTvShowDownloadPreviewCommandUnitTests : BaseCommandUnitTest<GetT
             var part = parts[index];
             part.Id = 10 + index;
             part.UpdateInitProperty(nameof(part.VideoQuality), VideoQuality.FullHD);
-            part.UpdateInitProperty(nameof(part.PlexApiMediaId), index == 0 ? 1 : 2);
+            part.UpdateInitProperty(nameof(part.PlexApiMediaId), index == 0 ? 1L : 2L);
         }
         if (reverse)
             parts.Reverse();

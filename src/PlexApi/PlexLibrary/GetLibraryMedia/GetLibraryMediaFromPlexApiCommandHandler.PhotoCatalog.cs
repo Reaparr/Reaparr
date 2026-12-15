@@ -90,11 +90,7 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
 
                 var mediaItem = media[0];
                 var part = mediaItem.Parts[0];
-                if (
-                    mediaItem.Id is not (> 0 and <= int.MaxValue)
-                    || part.Id is not (> 0 and <= int.MaxValue)
-                    || string.IsNullOrWhiteSpace(part.Key)
-                )
+                if (mediaItem.Id <= 0 || part.Id <= 0 || string.IsNullOrWhiteSpace(part.Key))
                     return Result
                         .Fail("Plex returned a photo asset without valid single-file transfer identity")
                         .LogError();
@@ -236,7 +232,7 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
         private HashSet<string> QueuedFolderParents { get; } = [];
         private Queue<PhotoFolderNavigation> PendingFolderQueue { get; } = [];
         public HashSet<(int AlbumId, string Identity)> AlbumNavigationKeys { get; } = [];
-        public HashSet<int> PartIds { get; } = [];
+        public HashSet<long> PartIds { get; } = [];
         public HashSet<string> ActiveFolderParents { get; } = [];
         public HashSet<string> CompletedFolderParents { get; } = [];
 

@@ -35,8 +35,8 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
             .CurrentValues.SetValues(
                 new
                 {
-                    PlexApiMediaId = 81001,
-                    PlexApiPartId = 82001,
+                    PlexApiMediaId = 81001L,
+                    PlexApiPartId = 82001L,
                     Size = 1000L,
                     OriginalFilename = "episode.cd1.mkv",
                     GeneratedFilename = generatedNames ? "Episode.1080p.mkv" : null,
@@ -53,8 +53,8 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
                     episode.PlexServerId,
                     episode.PlexLibraryId,
                     episode.PlexApiRatingKey,
-                    PlexApiMediaId = 81001,
-                    PlexApiPartId = 82002,
+                    PlexApiMediaId = 81001L,
+                    PlexApiPartId = 82002L,
                     Size = 2000L,
                     OriginalFilename = "episode.cd2.mkv",
                     GeneratedFilename = generatedNames ? "Episode.1080p.mkv" : null,
@@ -71,8 +71,8 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
                     episode.PlexServerId,
                     episode.PlexLibraryId,
                     episode.PlexApiRatingKey,
-                    PlexApiMediaId = 81002,
-                    PlexApiPartId = 82003,
+                    PlexApiMediaId = 81002L,
+                    PlexApiPartId = 82003L,
                 }
             );
         dbContext.PlexTvShowEpisodeData.AddRange(secondPart, otherQuality);
@@ -234,8 +234,8 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
             .CurrentValues.SetValues(
                 new
                 {
-                    PlexApiMediaId = 91001,
-                    PlexApiPartId = 92001,
+                    PlexApiMediaId = 91001L,
+                    PlexApiPartId = 92001L,
                     OriginalFilename = "episode.first.mkv",
                 }
             );
@@ -281,8 +281,8 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
                     episode.PlexServerId,
                     episode.PlexLibraryId,
                     episode.PlexApiRatingKey,
-                    PlexApiMediaId = 91001,
-                    PlexApiPartId = 92002,
+                    PlexApiMediaId = 91001L,
+                    PlexApiPartId = 92002L,
                     OriginalFilename = "episode.second.mkv",
                 }
             );
@@ -296,8 +296,8 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
                     episode.PlexServerId,
                     episode.PlexLibraryId,
                     episode.PlexApiRatingKey,
-                    PlexApiMediaId = 91002,
-                    PlexApiPartId = 92001,
+                    PlexApiMediaId = 91002L,
+                    PlexApiPartId = 92001L,
                     OriginalFilename = "episode.other-quality.mkv",
                 }
             );

@@ -160,7 +160,7 @@ public static class MediaContainerMappers
     public static LibraryMediaItemMediaDTO ToItemMediaDTO(this MetadataMedia media, bool inferVideoQuality = true) =>
         new()
         {
-            Id = Convert.ToInt32(media.Id ?? 0),
+            Id = media.Id ?? 0,
             Duration = media.Duration ?? 0,
             Bitrate = media.Bitrate ?? 0,
             Width = media.Width ?? 0,
@@ -187,7 +187,7 @@ public static class MediaContainerMappers
     public static LibraryMediaItemMediaDTO ToItemMediaDTO(this DetailMedia media, bool inferVideoQuality = true) =>
         new()
         {
-            Id = Convert.ToInt32(media.Id ?? 0),
+            Id = media.Id ?? 0,
             Duration = media.Duration ?? 0,
             Bitrate = media.Bitrate ?? 0,
             Width = media.Width ?? 0,
@@ -214,7 +214,7 @@ public static class MediaContainerMappers
     public static LibraryMediaItemMediaDTO ToItemMediaDTO(this Media media, bool inferVideoQuality = true) =>
         new()
         {
-            Id = Convert.ToInt32(media.Id),
+            Id = media.Id ?? 0,
             Duration = media.Duration ?? 0,
             Bitrate = media.Bitrate ?? 0,
             Width = media.Width ?? 0,
@@ -241,7 +241,7 @@ public static class MediaContainerMappers
     public static LibraryMediaItemPartDTO ToItemPartDTO(this MetadataPart part) =>
         new()
         {
-            Id = Convert.ToInt32(part.Id ?? 0),
+            Id = part.Id ?? 0,
             Key = part.Key ?? string.Empty,
             Duration = part.Duration ?? -1,
             File = part.File ?? string.Empty,
@@ -253,7 +253,7 @@ public static class MediaContainerMappers
     public static LibraryMediaItemPartDTO ToItemPartDTO(this DetailPart part) =>
         new()
         {
-            Id = Convert.ToInt32(part.Id ?? 0),
+            Id = part.Id ?? 0,
             Key = part.Key ?? string.Empty,
             Duration = part.Duration ?? -1,
             File = part.File ?? string.Empty,
@@ -265,7 +265,7 @@ public static class MediaContainerMappers
     public static LibraryMediaItemPartDTO ToItemPartDTO(this Part part) =>
         new()
         {
-            Id = Convert.ToInt32(part.Id),
+            Id = part.Id ?? 0,
             Key = part.Key ?? string.Empty,
             Duration = part.Duration ?? -1,
             File = part.File ?? string.Empty,

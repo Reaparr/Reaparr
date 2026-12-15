@@ -13,13 +13,13 @@ public abstract class BasePlexMediaData : BasePlexMediaQuality
     /// Unique identifier for a specific media version/quality within a Plex item.
     /// </summary>
     [Column(Order = 2)]
-    public required int PlexApiMediaId { get; init; }
+    public required long PlexApiMediaId { get; init; }
 
     /// <summary>
     /// Unique identifier for a specific file part within a media version.
     /// </summary>
     [Column(Order = 3)]
-    public required int PlexApiPartId { get; init; }
+    public required long PlexApiPartId { get; init; }
 
     /// <summary>The original filename of the media file as reported by Plex.</summary>
     [Column(Order = 5)]

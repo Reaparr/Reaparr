@@ -24,12 +24,12 @@ public class PlexPhotoMediaData : BaseEntity
     /// <summary>
     /// Plex identifier of the asset's single media representation.
     /// </summary>
-    public required int PlexApiMediaId { get; set; }
+    public required long PlexApiMediaId { get; set; }
 
     /// <summary>
     /// Plex identifier of the single file part belonging to this asset.
     /// </summary>
-    public required int PlexApiPartId { get; set; }
+    public required long PlexApiPartId { get; set; }
 
     /// <summary>
     /// Distinguishes a still image from a video clip within the photo library.

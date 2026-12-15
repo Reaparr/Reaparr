@@ -15,7 +15,7 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261211112919_UpgradeQuartzStableModel";
+    public override string LastMigrationId => "20261214212750_WidenPlexApiMediaAndPartIdsToLong";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -2482,11 +2482,11 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT")
                     .HasColumnOrder(5);
 
-                b.Property<int>("PlexApiMediaId")
+                b.Property<long>("PlexApiMediaId")
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(2);
 
-                b.Property<int>("PlexApiPartId")
+                b.Property<long>("PlexApiPartId")
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(3);
 
@@ -3207,11 +3207,11 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("PartIndex")
                     .HasColumnType("INTEGER");
 
-                b.Property<int>("PlexApiMediaId")
+                b.Property<long>("PlexApiMediaId")
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(2);
 
-                b.Property<int>("PlexApiPartId")
+                b.Property<long>("PlexApiPartId")
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(3);
 
@@ -3479,11 +3479,11 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("PartIndex")
                     .HasColumnType("INTEGER");
 
-                b.Property<int>("PlexApiMediaId")
+                b.Property<long>("PlexApiMediaId")
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(2);
 
-                b.Property<int>("PlexApiPartId")
+                b.Property<long>("PlexApiPartId")
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(3);
 
@@ -3700,10 +3700,10 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTime?>("OriginallyAvailableAt")
                     .HasColumnType("TEXT");
 
-                b.Property<int>("PlexApiMediaId")
+                b.Property<long>("PlexApiMediaId")
                     .HasColumnType("INTEGER");
 
-                b.Property<int>("PlexApiPartId")
+                b.Property<long>("PlexApiPartId")
                     .HasColumnType("INTEGER");
 
                 b.Property<int>("PlexApiRatingKey")
@@ -4516,11 +4516,11 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT")
                     .HasColumnOrder(5);
 
-                b.Property<int>("PlexApiMediaId")
+                b.Property<long>("PlexApiMediaId")
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(2);
 
-                b.Property<int>("PlexApiPartId")
+                b.Property<long>("PlexApiPartId")
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(3);
 
@@ -5107,11 +5107,11 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT")
                     .HasColumnOrder(23);
 
-                b.Property<int>("PlexApiMediaId")
+                b.Property<long>("PlexApiMediaId")
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(8);
 
-                b.Property<int>("PlexApiPartId")
+                b.Property<long>("PlexApiPartId")
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(9);
 

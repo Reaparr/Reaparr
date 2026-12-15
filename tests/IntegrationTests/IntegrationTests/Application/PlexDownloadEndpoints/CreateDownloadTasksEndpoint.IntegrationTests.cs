@@ -195,8 +195,8 @@ public class CreateDownloadTasksEndpointIntegrationTests : BaseIntegrationTests
             new List<(
                 DownloadTaskType Type,
                 int RatingKey,
-                int MediaId,
-                int PartId,
+                long MediaId,
+                long PartId,
                 int LibraryId,
                 string FileName,
                 string Key,
