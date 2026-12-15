@@ -83,6 +83,7 @@ public class RefreshPlexAccountAccessCommandHandler
         }
 
         var rapports = new List<RefreshPlexAccountAccessRapportDTO>();
+        HashSet<int> pendingInspections = [];
         var errors = new List<IError>();
         foreach (var plexAccount in plexAccounts)
         {
@@ -255,8 +256,21 @@ public class RefreshPlexAccountAccessCommandHandler
                 return cancelResult.LogIfFailed().ToResult<List<RefreshPlexAccountAccessRapportDTO>>();
             }
 
+            var granted = serverAccessRapport.Access.Where(x => x.State == PlexAccessState.Granted)
+                .Select(x => x.PlexServerId).ToArray();
+            var uncheckedServers = await _dbContext.PlexAccountServers.WhereHasSyncToken()
+                .Where(x => x.PlexAccountId == plexAccount.Id && x.PlexServer!.IsEnabled
+                    && x.PlexServer.PlexServerConnections.Any(c => granted.Contains(x.PlexServerId) || c.LatestConnectionStatus == null)
+                    && !x.PlexServer.PlexServerConnections.Any(c => c.LatestConnectionStatus!.IsSuccessful))
+                .Select(x => x.PlexServerId).ToListAsync(cancellationToken);
+            pendingInspections.UnionWith(uncheckedServers);
+
             var libraryAccessResult = await _commandExecutor.Send(
-                new RefreshLibraryAccessCommand(plexAccount.Id) { PlexRequestToken = linked?.Token },
+                new RefreshLibraryAccessCommand(plexAccount.Id)
+                {
+                    PlexRequestToken = linked?.Token,
+                    PendingInspectionIds = pendingInspections.Count == 0 ? null : pendingInspections,
+                },
                 cancellationToken
             );
             if (libraryAccessResult.IsCancelled)
@@ -282,6 +296,17 @@ public class RefreshPlexAccountAccessCommandHandler
             await _notifications.TrackPlexLibraryAccessChangedAsync(plexAccount.Id, libraryAccessRapport);
             rapports.Add(rapport);
             _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, libraryAccessResult, rapport);
+        }
+
+        // The job needs all committed grants, including accounts processed later in this batch.
+        if (pendingInspections.Count > 0)
+        {
+            var inspection = await _commandExecutor.Send(
+                new QueueInspectPlexServerJobCommand([.. pendingInspections]), cancellationToken);
+            if (inspection.IsCancelled)
+                return inspection.ToResult<List<RefreshPlexAccountAccessRapportDTO>>();
+            if (inspection.IsFailed)
+                errors.AddRange(inspection.LogIfFailed().Errors);
         }
 
         await _notificationHubService.SendRefreshNotificationAsync([

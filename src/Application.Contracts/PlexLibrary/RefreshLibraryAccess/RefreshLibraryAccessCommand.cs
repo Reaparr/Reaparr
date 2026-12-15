@@ -11,4 +11,7 @@ public record RefreshLibraryAccessCommand(int PlexAccountId, int PlexServerId = 
 {
     [JsonIgnore]
     public CancellationToken? PlexRequestToken { get; init; }
+
+    [JsonIgnore]
+    public IReadOnlySet<int>? PendingInspectionIds { get; init; }
 }

@@ -142,33 +142,31 @@ public class InspectPlexServerJob : IJob
     )
     {
         // Refresh accessible libraries
-        var accountsResult = await dbContext.GetPlexAccountsWithAccessAsync(plexServerId, cancellationToken);
-        if (accountsResult.IsCancelledOrFailed)
-            return accountsResult.ToResult();
+        var accountIds = await dbContext.PlexAccountServers.WhereHasSyncToken()
+            .Where(x => x.PlexServerId == plexServerId && x.PlexServer!.IsEnabled)
+            .OrderBy(x => x.PlexAccountId)
+            .Select(x => x.PlexAccountId)
+            .ToListAsync(cancellationToken);
 
-        var plexAccountId = accountsResult.Value.First().Id;
-        var refreshResult = await _commandExecutor.Send(
-            new RefreshLibraryAccessCommand(plexAccountId, plexServerId),
-            cancellationToken
-        );
-        if (refreshResult.IsCancelledOrFailed)
-            return refreshResult.ToResult();
+        var result = Result.Ok();
+        foreach (var accountId in accountIds)
+        {
+            var refreshResult = await _commandExecutor.Send(
+                new RefreshLibraryAccessCommand(accountId, plexServerId),
+                cancellationToken
+            );
+            if (refreshResult.IsCancelled)
+                return refreshResult.ToResult();
+            if (refreshResult.IsFailed)
+                result.WithErrors(refreshResult.LogIfFailed().Errors);
+        }
 
-        // Notify front-end
+        // Notify front-end after every eligible account has reconciled its library access.
         await _notificationHubService.SendRefreshNotificationAsync([
             RefreshDataType.PlexAccount,
             RefreshDataType.PlexLibrary,
         ]);
 
-        var libraryIds = await dbContext
-            .PlexLibraries.Where(x => x.PlexServerId == plexServerId)
-            .Select(x => x.Id)
-            .ToListAsync(cancellationToken);
-
-        if (libraryIds.Count == 0)
-            return Result.Ok();
-
-        // Sync library media
-        return await _commandExecutor.Send(new QueueLibrarySyncJobCommand(libraryIds), cancellationToken);
+        return result;
     }
 }

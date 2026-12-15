@@ -48,6 +48,12 @@ public class RefreshLibraryAccessHandler
                 return result.ToResult().LogIfFailed();
 
             plexServers = result.Value;
+            if (command.PendingInspectionIds is { Count: > 0 } pending)
+            {
+                plexServers.RemoveAll(server => pending.Contains(server.Id));
+                if (plexServers.Count == 0)
+                    return Result.Ok(new PlexLibraryAccessRefreshResponse { Reports = [], OfflineServers = [] });
+            }
         }
         else
         {
