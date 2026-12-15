@@ -15,7 +15,9 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
     )
     {
         // Arrange
+        var legacyFile = new Mock<IFile>();
         using var container = await CreateContainer(45215, config =>
+        {
             config.DatabaseOptions = options =>
             {
                 options.PlexServerCount = 1;
@@ -28,8 +30,10 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
                 options.MusicAlbumDownloadTasksCount = 1;
                 options.MusicTrackDownloadTasksCount = 3;
                 options.MusicTrackFileDownloadTasksCount = 1;
-            }
-        );
+            };
+            if (legacy)
+                config.OverrideServices = builder => builder.RegisterInstance(legacyFile.Object).As<IFile>();
+        });
         using var db = container.DbContext;
         await db.PlexServers.ExecuteUpdateAsync(
             p => p.SetProperty(x => x.IsDownloadsPausedByUser, true),
@@ -57,7 +61,8 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
             item.DirectoryMeta.DestinationRootPath = Path.Combine(item.DirectoryMeta.DownloadRootPath, "final");
             item.DirectoryMeta.TvShowFolder = item.DirectoryMeta.MusicArtistFolder = "parent";
             item.DirectoryMeta.SeasonFolder = item.DirectoryMeta.MusicAlbumFolder = "child";
-            item.FileName = item == outside ? shared.FileName : $"{(legacy ? new string('あ', 90) : "part")}-{++index}.bin";
+            item.FileName =
+                item == outside ? shared.FileName : $"{(legacy ? new string('あ', 90) : "part")}-{++index}.bin";
             item.DownloadStatus = item == completed ? DownloadStatus.Completed : status;
             item.DataReceived = 3;
             item.DirectDownloadSnapshot = null;
@@ -71,17 +76,36 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         var partialPath = Path.Combine(partial.DownloadDirectory, partial.FileName + ".reaptemp");
         var sharedPath = Path.Combine(shared.DownloadDirectory, shared.FileName + ".reaptemp");
         (partialPath != partial.DownloadFilePath).ShouldBe(legacy);
+        (sharedPath != shared.DownloadFilePath).ShouldBe(legacy);
         byte[] bytes = [1, 4, 7];
-        foreach (
-            var path in new[]
-            {
-                partialPath,
-                plain,
-                completed.DestinationFilePath,
-                completed.DownloadFilePath,
-                sharedPath,
-            }
-        )
+        var virtualFiles = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        if (legacy)
+        {
+            virtualFiles[partialPath] = bytes;
+            virtualFiles[sharedPath] = bytes;
+            legacyFile
+                .Setup(x => x.Exists(It.IsAny<string>()))
+                .Returns((string path) => virtualFiles.ContainsKey(path) || fs.File.Exists(path));
+            legacyFile
+                .Setup(x => x.Delete(It.IsAny<string>()))
+                .Callback(
+                    (string path) =>
+                    {
+                        if (!virtualFiles.Remove(path))
+                            fs.File.Delete(path);
+                    }
+                );
+        }
+        var pathsToWrite = new List<string>
+        {
+            plain,
+            completed.DestinationFilePath,
+            completed.DownloadFilePath,
+            shared.DownloadFilePath,
+        };
+        if (!legacy)
+            pathsToWrite.Add(partialPath);
+        foreach (var path in pathsToWrite)
             await fs.File.WriteAllBytesAsync(path, bytes, CancellationToken);
         using var client = container.GetApiClient();
         await client.SignIn();
@@ -96,14 +120,22 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.ShouldBeEmpty();
-        fs.File.Exists(partialPath).ShouldBeFalse();
+        if (legacy)
+        {
+            virtualFiles.Keys.ShouldBe([sharedPath]);
+            virtualFiles[sharedPath].ShouldBe(bytes);
+            legacyFile.Verify(x => x.Delete(partialPath), Times.Once());
+            legacyFile.Verify(x => x.Delete(sharedPath), Times.Never());
+        }
+        else
+            fs.File.Exists(partialPath).ShouldBeFalse();
         foreach (
             var path in new[]
             {
                 plain,
                 completed.DestinationFilePath,
                 completed.DownloadFilePath,
-                sharedPath,
+                shared.DownloadFilePath,
             }
         )
             (await fs.File.ReadAllBytesAsync(path, CancellationToken)).ShouldBe(bytes);
