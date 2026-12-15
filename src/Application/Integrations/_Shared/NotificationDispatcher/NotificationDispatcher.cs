@@ -385,21 +385,27 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
         return CreateRequest(destination, work.EventType, work.Severity, work.Json);
     }
 
-    private HttpRequestMessage CreateRequest(
+    private static HttpRequestMessage CreateDestinationRequest(NotificationDestination destination, HttpMethod method)
+    {
+        var uri =
+            destination.Transport == NotificationTransport.Apprise
+                ? $"{destination.Url.TrimEnd('/')}/notify/{Uri.EscapeDataString(destination.ConfigId!)}"
+                : destination.Url;
+        var request = new HttpRequestMessage(method, uri);
+        request.Options.Set(NotificationRequest, true);
+        if (destination.HeaderName is { } header && destination.HeaderValue is { } headerValue)
+            request.Headers.Add(header, headerValue);
+        return request;
+    }
+
+    private static HttpRequestMessage CreateRequest(
         NotificationDestination destination,
         NotificationEvent eventType,
         LogLevel severity,
         string json
     )
     {
-        var uri =
-            destination.Transport == NotificationTransport.Apprise
-                ? $"{destination.Url.TrimEnd('/')}/notify/{Uri.EscapeDataString(destination.ConfigId!)}"
-                : destination.Url;
-        var request = new HttpRequestMessage(HttpMethod.Post, uri);
-        request.Options.Set(NotificationRequest, true);
-        if (destination.HeaderName is { } header && destination.HeaderValue is { } headerValue)
-            request.Headers.Add(header, headerValue);
+        var request = CreateDestinationRequest(destination, HttpMethod.Post);
         if (destination.Transport == NotificationTransport.Apprise)
         {
             var definition = NotificationEventDefinition.ByEvent[eventType];

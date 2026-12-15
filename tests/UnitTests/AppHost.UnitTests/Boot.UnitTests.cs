@@ -39,11 +39,13 @@ public class BootUnitTests : BaseUnitTest<Boot>
         Mock.Mock<ICommandExecutor>()
             .InSequence(sequence)
             .Setup(x => x.Send(It.IsAny<NotifyArrAppsOnStartupCommand>(), CancellationToken.None))
-            .ReturnsAsync(() =>
-            {
-                completed.SetResult();
-                return Result.Ok();
-            })
+            .ReturnsAsync(Result.Fail("Arr check failed"))
+            .Verifiable(Times.Once());
+        Mock.Mock<INotificationIntegration>()
+            .InSequence(sequence)
+            .Setup(x => x.CheckDestinationsOnStartupAsync(CancellationToken.None))
+            .Callback(() => completed.SetResult())
+            .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
 
         // Act
@@ -53,7 +55,7 @@ public class BootUnitTests : BaseUnitTest<Boot>
 
         // Assert
         Mock.Mock<ICommandExecutor>().Verify();
-        Mock.Mock<INotificationIntegration>().Verify(x => x.TrackInstanceReady(), Times.Once());
+        Mock.Mock<INotificationIntegration>().Verify();
     }
 
     [Test]
@@ -488,7 +490,11 @@ public class BootUnitTests : BaseUnitTest<Boot>
             .Verifiable(Times.Once());
 
         var notifications = Mock.Mock<INotificationIntegration>();
-        notifications.Setup(x => x.TrackInstanceReady()).Returns(true);
+        notifications.Setup(x => x.TrackInstanceReady()).Returns(true).Verifiable(Times.Once());
+        notifications
+            .Setup(x => x.CheckDestinationsOnStartupAsync(stoppingToken))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
         var shutdown = new MockSequence();
         notifications
             .InSequence(shutdown)
@@ -547,7 +553,6 @@ public class BootUnitTests : BaseUnitTest<Boot>
         queue.Verify();
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<IBackgroundJobsSetup>().Verify();
-        notifications.Verify(x => x.TrackInstanceShutdownStarted(false), Times.Once());
-        notifications.Verify(x => x.StopAsync(CancellationToken.None), Times.Once());
+        notifications.Verify();
     }
 }

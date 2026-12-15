@@ -223,6 +223,8 @@ public class Boot : IHostedService
                     _appLifetime.ApplicationStopping
                 );
                 integrationCheckResult.LogIfFailed();
+
+                await _notifications.CheckDestinationsOnStartupAsync(_appLifetime.ApplicationStopping);
             },
             exception =>
             {

@@ -9,17 +9,20 @@ public record IntegrationSummary
     public required bool Enabled { get; init; }
     public required bool Configured { get; init; }
     public string? Category { get; init; }
+    public TestConnectionResult? StartupCheck { get; init; }
 }
 
 public class GetIntegrationsEndpoint : EndpointWithoutRequest<ResultDTO<List<IntegrationSummary>>>
 {
     private readonly ILogger _log;
     private readonly IReaparrDbContext _dbContext;
+    private readonly INotificationIntegration _notifications;
 
-    public GetIntegrationsEndpoint(ILogger log, IReaparrDbContext dbContext)
+    public GetIntegrationsEndpoint(ILogger log, IReaparrDbContext dbContext, INotificationIntegration notifications)
     {
         _log = log.ForContext<GetIntegrationsEndpoint>();
         _dbContext = dbContext;
+        _notifications = notifications;
     }
 
     public override void Configure()
@@ -58,8 +61,10 @@ public class GetIntegrationsEndpoint : EndpointWithoutRequest<ResultDTO<List<Int
                 Category = x.Category,
             })
             .ToListAsync(ct);
+        var notifications = _notifications;
         var apprise = await _dbContext
-            .AppriseNotificationIntegrations.Select(x => new IntegrationSummary
+            .AppriseNotificationIntegrations
+            .Select(x => new IntegrationSummary
             {
                 Id = x.Id,
                 Type = IntegrationType.Apprise,
@@ -67,10 +72,12 @@ public class GetIntegrationsEndpoint : EndpointWithoutRequest<ResultDTO<List<Int
                 BaseUrl = x.Url,
                 Enabled = x.Enabled,
                 Configured = !string.IsNullOrWhiteSpace(x.Url) && !string.IsNullOrWhiteSpace(x.ConfigId),
+                StartupCheck = notifications.GetStartupCheck(x),
             })
             .ToListAsync(ct);
         var webhooks = await _dbContext
-            .WebhookNotificationIntegrations.Select(x => new IntegrationSummary
+            .WebhookNotificationIntegrations
+            .Select(x => new IntegrationSummary
             {
                 Id = x.Id,
                 Type = IntegrationType.Webhook,
@@ -78,6 +85,7 @@ public class GetIntegrationsEndpoint : EndpointWithoutRequest<ResultDTO<List<Int
                 BaseUrl = x.Url,
                 Enabled = x.Enabled,
                 Configured = !string.IsNullOrWhiteSpace(x.Url),
+                StartupCheck = notifications.GetStartupCheck(x),
             })
             .ToListAsync(ct);
         HttpContext.Response.Headers.CacheControl = "no-store";

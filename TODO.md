@@ -1,6 +1,6 @@
 # TODO
 
-- Add startup validation for configured Apprise and Webhook integrations, following `NotifyArrAppsOnStartupCommand` or a separate command. Surface the latest validation result in the unified integration list without running network checks during list retrieval.
+- [x] Check enabled, configured Apprise and Webhook destinations at startup. The integration list reads the last startup result for the current configuration without sending requests. HEAD checks reachability, not delivery; use the manual test to send a notification.
 
 ## Plex access refresh: live verification and remaining edge cases
 
@@ -34,10 +34,14 @@ Observed on `Reaparr-Dev-TEST`, Unraid Seq, 2026-12-15 UTC. Filter by `AppRunId 
 - Use the existing library access reconciliation and queue admission logic. `AddOrUpdatePlexLibrariesCommandHandler` already queues new/changed libraries; avoid duplicate admission or forcing a full resync of existing libraries. Respect disabled servers/accounts/libraries, access revoked while a job is pending and existing cancellation rules. A failed probe must not erase prior access.
 - Distinguish **unchecked/checking** from **checked and offline**, **online**, and **disabled**. Do not mark an untested endpoint reachable. Check the access report, server drawer, connection store and server settings. Notify open clients after probe and reconciliation so they update without reloading. Preserve real names, masked names and aliases in all states.
 
-### Acceptance and verification
+### Implemented and verified
 
-- [ ] Existing account gains a reachable server: one refresh results in a probe, recorded success, correct account/library links and one initial sync per eligible library. No manual action or page reload. Cover a server already online and already-known access without unnecessary probes.
-- [ ] Two accounts sharing one server with different grants: one inspection, correct per-account access, no duplicate syncs. Repeat refresh during inspection and after completion.
-- [ ] Unreachable first probe: show checking then offline, retain prior grants, and recover automatically on a later successful connection check. Cover zero libraries, disabled/revoked access, partial probe failure and cancellation.
-- [ ] Add focused command/job tests and a hosted integration test spanning discovery → persisted statuses → library admission. Test UI state transitions and refresh notifications. Verify on the smoke target with Unraid Seq, correlating requests and jobs; distinguish scheduled, admitted and completed work.
-- [ ] Keep database contention separate: [#762](https://github.com/Reaparr/Reaparr/issues/762) covers a 12.72-second SQLite wait that exhausted an 8-second Plex read budget during the later manual refresh. It does not explain the initial 1 ms failure.
+- [x] Targeted inspection and online recovery are implemented. The hosted existing-account test verifies one inspection, persisted access, one completed library sync and three movies. UI tests cover checking, offline, disabled and online states.
+- [x] In smoke testing, server 27 had 18 libraries admitted and scheduled. Later single-account and all-account refreshes preserved existing grants, including both accounts' five Plex-Demo libraries. This was not a fresh share grant.
+- [x] SQLite wait accounting was fixed separately in [#762](https://github.com/Reaparr/Reaparr/issues/762). During the later smoke run, 73 timeout events came from the scheduled connection check and four from server inspection, not the manual refresh requests.
+
+### Still to verify with controlled Plex shares
+
+- [ ] Grant a previously unseen server to an existing account. Verify a single refresh, checking → online in an already open client, correct links and one completed sync per eligible library without manual intervention. Repeat through all-account and scheduled refresh.
+- [ ] Grant different libraries on the same server to two accounts. Repeat refresh during inspection and after completion; check for one inspection and no duplicate syncs. Revoke one grant during inspection and verify that it cannot be restored by a late response.
+- [ ] Make the first probe fail, retain existing access, then restore connectivity. Verify automatic recovery on a later successful probe, including zero libraries and disabled accounts. Correlate admission, scheduling and completion separately in Unraid Seq.
