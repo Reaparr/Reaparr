@@ -78,6 +78,9 @@ public static class DownloadTaskDirectoryExtensions
         return Path.Combine(downloadDirectory, task.FileName.AddReaparrTempSuffixToFileName(downloadDirectory));
     }
 
+    public static string GetLegacyPartialPath(this DownloadTaskFileBase task) =>
+        Path.Combine(task.DownloadDirectory, Path.GetFileName(task.FileName) + FilePathExtensions.TempDownloadFileSuffix);
+
     public static string GetDestinationFilePath(this DownloadTaskFileBase task) =>
         task.DirectoryMeta.GetDestinationFilePath(task.DownloadTaskType, task.FileName);
 

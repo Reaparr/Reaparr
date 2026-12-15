@@ -574,6 +574,52 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldDeleteLegacyPartialOnlyWhenUnshared_WhenPhotoNameIsClamped(bool shared)
+    {
+        // Arrange
+        await SetupDatabase(88118, config =>
+        {
+            config.PlexPhotoLibraryCount = 1;
+            config.PhotoFolderDownloadTasksCount = 1;
+            config.PhotoImageDownloadTasksCount = 2;
+        });
+        var db = IDbContext;
+        var photos = await db.DownloadTaskPhotoImageFiles.AsTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var target = photos[0];
+        var owner = photos[1];
+        target.FileName = new string('あ', 90) + ".jpg";
+        owner.FileName = shared ? target.FileName : "other.jpg";
+        target.DownloadStatus = owner.DownloadStatus = DownloadStatus.Paused;
+        target.DataReceived = owner.DataReceived = 3;
+        await db.SaveChangesAsync(CancellationToken);
+        owner.DownloadDirectory.ShouldBe(target.DownloadDirectory);
+        var legacy = Path.Combine(target.DownloadDirectory, target.FileName + ".reaptemp");
+        legacy.ShouldNotBe(target.DownloadFilePath);
+        byte[] bytes = [1, 2, 3];
+        SetupFileSystem(fs => fs.AddFile(legacy, new MockFileData(bytes)));
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Setup(x => x.OnStatusChangedAsync(target.ToKey(), DownloadStatus.Stopped, CancellationToken.None))
+            .Returns(Task.CompletedTask).Verifiable(shared ? Times.Never() : Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new DeleteDownloadTaskFilesCommand([target.ToKey()]));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var file = Mock.Container.Resolve<IFile>();
+        file.Exists(legacy).ShouldBe(shared);
+        if (shared)
+            (await file.ReadAllBytesAsync(legacy, CancellationToken)).ShouldBe(bytes);
+        var after = await db.DownloadTaskPhotoImageFiles.AsNoTracking().ToDictionaryAsync(x => x.Id, CancellationToken);
+        (after[target.Id].DownloadStatus, after[target.Id].DataReceived).ShouldBe(shared ? (DownloadStatus.Paused, 3L) : (DownloadStatus.Stopped, 0L));
+        (after[owner.Id].DownloadStatus, after[owner.Id].DataReceived).ShouldBe((DownloadStatus.Paused, 3L));
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+    }
+
+    [Test]
     public async Task ShouldDiscardMoveOffsets_WhenOnlyAnotherOwnersPartialRemains()
     {
         await SetupDatabase(88117, config =>

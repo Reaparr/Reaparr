@@ -7,9 +7,11 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
     [Arguments(DownloadTaskType.Season, DownloadStatus.AutoPaused)]
     [Arguments(DownloadTaskType.MusicArtist, DownloadStatus.AutoPaused)]
     [Arguments(DownloadTaskType.MusicAlbum, DownloadStatus.Paused)]
+    [Arguments(DownloadTaskType.TvShow, DownloadStatus.Paused, true)]
     public async Task ShouldRemoveOnlyOwnedPartial_WhenDeletingPausedParent(
         DownloadTaskType type,
-        DownloadStatus status
+        DownloadStatus status,
+        bool legacy = false
     )
     {
         // Arrange
@@ -55,7 +57,7 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
             item.DirectoryMeta.DestinationRootPath = Path.Combine(item.DirectoryMeta.DownloadRootPath, "final");
             item.DirectoryMeta.TvShowFolder = item.DirectoryMeta.MusicArtistFolder = "parent";
             item.DirectoryMeta.SeasonFolder = item.DirectoryMeta.MusicAlbumFolder = "child";
-            item.FileName = item == outside ? shared.FileName : $"part-{++index}.bin";
+            item.FileName = item == outside ? shared.FileName : $"{(legacy ? new string('あ', 90) : "part")}-{++index}.bin";
             item.DownloadStatus = item == completed ? DownloadStatus.Completed : status;
             item.DataReceived = 3;
             item.DirectDownloadSnapshot = null;
@@ -66,15 +68,18 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         await db.SaveChangesAsync(CancellationToken);
         outside.DownloadFilePath.ShouldBe(shared.DownloadFilePath);
         var plain = partial.DownloadFilePath.RemoveReapTempSuffix();
+        var partialPath = Path.Combine(partial.DownloadDirectory, partial.FileName + ".reaptemp");
+        var sharedPath = Path.Combine(shared.DownloadDirectory, shared.FileName + ".reaptemp");
+        (partialPath != partial.DownloadFilePath).ShouldBe(legacy);
         byte[] bytes = [1, 4, 7];
         foreach (
             var path in new[]
             {
-                partial.DownloadFilePath,
+                partialPath,
                 plain,
                 completed.DestinationFilePath,
                 completed.DownloadFilePath,
-                shared.DownloadFilePath,
+                sharedPath,
             }
         )
             await fs.File.WriteAllBytesAsync(path, bytes, CancellationToken);
@@ -91,14 +96,14 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.ShouldBeEmpty();
-        fs.File.Exists(partial.DownloadFilePath).ShouldBeFalse();
+        fs.File.Exists(partialPath).ShouldBeFalse();
         foreach (
             var path in new[]
             {
                 plain,
                 completed.DestinationFilePath,
                 completed.DownloadFilePath,
-                shared.DownloadFilePath,
+                sharedPath,
             }
         )
             (await fs.File.ReadAllBytesAsync(path, CancellationToken)).ShouldBe(bytes);
