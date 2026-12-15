@@ -32,6 +32,8 @@ interface PendingDownloadSnapshot {
 	patches: DownloadPatchMessagePackDTO[];
 }
 
+const EMPTY_SELECTION_KEYS: IPTreeTableSelectionKeys = Object.freeze({});
+
 export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 	const defaultState: IDownloadsStoreState = {
 		serverDownloads: [], selected: [], latestPatchSequenceByServer: {},
@@ -191,17 +193,16 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 		},
 		setupSelection(serverId: number): void {
 			const downloads = getters.getDownloadsByServerId(serverId);
-			const getLeafs = (x: DownloadProgressDTO): DownloadProgressDTO[] => {
-				if (!x.children || !x.children.length) {
-					return [x];
-				}
-				return [x, ...x.children.flatMap(getLeafs)];
-			};
-
 			const allSelection: IPTreeTableSelectionKeys = {};
-			for (const task of downloads.flatMap(getLeafs)) {
-				allSelection[task.id] = { checked: true, partialChecked: false };
-			}
+			const collectAll = (items: DownloadProgressDTO[]): void => {
+				for (const item of items) {
+					allSelection[item.id] = { checked: true, partialChecked: false };
+					if (item.children?.length) {
+						collectAll(item.children);
+					}
+				}
+			};
+			collectAll(downloads);
 			state.selected.push({
 				plexServerId: serverId,
 				allSelection,
@@ -300,12 +301,12 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 		for (const upsert of patch.upserts) {
 			const existing = nodeIndex.get(upsert.id);
 			if (!existing) continue;
-			existing.status = upsert.status;
-			existing.percentage = upsert.percentage;
-			existing.dataReceived = upsert.dataReceived;
-			existing.dataTotal = upsert.dataTotal;
-			existing.downloadSpeed = upsert.downloadSpeed;
-			existing.timeRemaining = upsert.timeRemaining;
+			if (existing.status !== upsert.status) existing.status = upsert.status;
+			if (existing.percentage !== upsert.percentage) existing.percentage = upsert.percentage;
+			if (existing.dataReceived !== upsert.dataReceived) existing.dataReceived = upsert.dataReceived;
+			if (existing.dataTotal !== upsert.dataTotal) existing.dataTotal = upsert.dataTotal;
+			if (existing.downloadSpeed !== upsert.downloadSpeed) existing.downloadSpeed = upsert.downloadSpeed;
+			if (existing.timeRemaining !== upsert.timeRemaining) existing.timeRemaining = upsert.timeRemaining;
 		}
 		return true;
 	}
@@ -420,6 +421,15 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 			const selection = getters.getDownloadSelection(serverId)?.selection;
 			if (!selection) return [];
 
+			let hasChecked = false;
+			for (const key in selection) {
+				if (selection[key]?.checked) {
+					hasChecked = true;
+					break;
+				}
+			}
+			if (!hasChecked) return [];
+
 			const ids: string[] = [];
 			// Only leaves are deletion targets. A parent can gain unchecked children after a refresh.
 			function collectCheckedTasks(tasks: DownloadProgressDTO[]): void {
@@ -432,7 +442,7 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 			return ids;
 		},
 		getSelectedDownloadTasks(serverId: number): IPTreeTableSelectionKeys {
-			return getters.getDownloadSelection(serverId)?.selection ?? {};
+			return getters.getDownloadSelection(serverId)?.selection ?? EMPTY_SELECTION_KEYS;
 		},
 		getDownloadSelection(serverId: number): IDownloadsSelection | null {
 			return state.selected.find((x) => x.plexServerId === serverId) ?? null;

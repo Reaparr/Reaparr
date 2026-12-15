@@ -166,21 +166,51 @@ const activeSelectionKeys = computed((): TreeTableSelectionKeys => {
 	return props.selectionKeys ?? get(internalSelectionKeys);
 });
 const headerSelectionValue = computed((): boolean | null => {
-	const nodeKeys = flattenNodeKeys(props.nodes);
-
-	if (nodeKeys.length === 0) {
-		return false;
-	}
-
 	const selectedKeys = get(activeSelectionKeys);
-	const checkedCount = nodeKeys.filter((key) => selectedKeys[key]?.checked).length;
-	const partialCount = nodeKeys.filter((key) => selectedKeys[key]?.partialChecked).length;
-
-	if (checkedCount === 0 && partialCount === 0) {
+	let hasAnySelectionEntry = false;
+	for (const key in selectedKeys) {
+		const entry = selectedKeys[key];
+		if (entry?.checked || entry?.partialChecked) {
+			hasAnySelectionEntry = true;
+			break;
+		}
+	}
+	if (!hasAnySelectionEntry || props.nodes.length === 0) {
 		return false;
 	}
 
-	return checkedCount === nodeKeys.length ? true : null;
+	let totalCount = 0;
+	let checkedCount = 0;
+	let hasPartial = false;
+	const inspect = (nodes: QTreeNode<TData>[]): boolean => {
+		for (const node of nodes) {
+			totalCount++;
+			const entry = selectedKeys[getNodeKey(node)];
+			if (entry?.checked) {
+				checkedCount++;
+			} else if (entry?.partialChecked) {
+				hasPartial = true;
+				return true;
+			}
+			if (checkedCount > 0 && checkedCount < totalCount) {
+				hasPartial = true;
+				return true;
+			}
+			if (node.children?.length && inspect(node.children)) {
+				return true;
+			}
+		}
+		return false;
+	};
+
+	if (inspect(props.nodes) || hasPartial) {
+		return null;
+	}
+	if (checkedCount === 0) {
+		return false;
+	}
+
+	return checkedCount === totalCount ? true : null;
 });
 
 function getColumnType(column: QTreeTableColumn, columnIndex: number): QTreeTableColumnType {
@@ -260,16 +290,13 @@ function toggleAllSelection(checked: boolean): void {
 }
 function toggleNodeSelection(node: QTreeNode<TData>, checked: boolean): void {
 	const selection = get(activeSelectionKeys);
-	const checkedKeys = new Set(Object.keys(selection).filter((key) => selection[key]?.checked));
-	const targetKeys = getNodeAndDescendantKeys(node);
-
-	for (const key of targetKeys) {
-		if (checked) {
+	const checkedKeys = new Set<string>();
+	for (const key in selection) {
+		if (selection[key]?.checked) {
 			checkedKeys.add(key);
-		} else {
-			checkedKeys.delete(key);
 		}
 	}
+	applySubtreeKeySelection(node, checkedKeys, checked);
 
 	emitSelectionChange(normalizeSelectionKeys(props.nodes, checkedKeys));
 }
@@ -284,18 +311,36 @@ function emitSelectionChange(selectionKeys: TreeTableSelectionKeys): void {
 function getNodeKey(node: QTreeNode<TData>): string {
 	return String(node.key);
 }
-function flattenNodeKeys(nodes: QTreeNode<TData>[]): string[] {
-	return nodes.flatMap((node) => [getNodeKey(node), ...flattenNodeKeys(node.children ?? [])]);
+function collectAllNodeKeys(nodes: QTreeNode<TData>[], target: Set<string>): void {
+	for (const node of nodes) {
+		target.add(getNodeKey(node));
+		if (node.children?.length) {
+			collectAllNodeKeys(node.children, target);
+		}
+	}
 }
-function getNodeAndDescendantKeys(node: QTreeNode<TData>): string[] {
-	return [getNodeKey(node), ...(node.children ?? []).flatMap(getNodeAndDescendantKeys)];
+function applySubtreeKeySelection(node: QTreeNode<TData>, checkedKeys: Set<string>, checked: boolean): void {
+	const key = getNodeKey(node);
+	if (checked) {
+		checkedKeys.add(key);
+	} else {
+		checkedKeys.delete(key);
+	}
+	if (!node.children?.length) {
+		return;
+	}
+	for (const child of node.children) {
+		applySubtreeKeySelection(child, checkedKeys, checked);
+	}
 }
 function buildSelectionKeysForAll(nodes: QTreeNode<TData>[], checked: boolean): TreeTableSelectionKeys {
 	if (!checked) {
 		return {};
 	}
 
-	return normalizeSelectionKeys(nodes, new Set(flattenNodeKeys(nodes)));
+	const allKeys = new Set<string>();
+	collectAllNodeKeys(nodes, allKeys);
+	return normalizeSelectionKeys(nodes, allKeys);
 }
 function normalizeSelectionKeys(nodes: QTreeNode<TData>[], checkedKeys: Set<string>): TreeTableSelectionKeys {
 	const selectionKeys: TreeTableSelectionKeys = {};
@@ -311,13 +356,31 @@ function normalizeNodeSelection(
 	checkedKeys: Set<string>,
 	selectionKeys: TreeTableSelectionKeys,
 ): TreeTableSelectionKeyState {
-	const children = node.children ?? [];
-	const childStates = children.map((child) => normalizeNodeSelection(child, checkedKeys, selectionKeys));
-	const checked = children.length ? childStates.every((state) => state.checked) : checkedKeys.has(getNodeKey(node));
-	const hasSelectedChild = childStates.some((state) => state.checked || state.partialChecked);
+	const children = node.children;
+	if (!children?.length) {
+		const checked = checkedKeys.has(getNodeKey(node));
+		const state = { checked, partialChecked: false };
+		if (checked) {
+			selectionKeys[getNodeKey(node)] = state;
+		}
+		return state;
+	}
+
+	let allChecked = true;
+	let hasSelectedChild = false;
+	for (const child of children) {
+		const childState = normalizeNodeSelection(child, checkedKeys, selectionKeys);
+		if (!childState.checked) {
+			allChecked = false;
+		}
+		if (childState.checked || childState.partialChecked) {
+			hasSelectedChild = true;
+		}
+	}
+
 	const state = {
-		checked,
-		partialChecked: !checked && hasSelectedChild,
+		checked: allChecked,
+		partialChecked: !allChecked && hasSelectedChild,
 	};
 
 	if (state.checked || state.partialChecked) {
@@ -355,10 +418,15 @@ const emit = defineEmits<{
     border-bottom: 0.13rem solid rgba(255, 255, 255, 0.28);
   }
 
+  .p-treetable-tbody {
+    font-variant-numeric: tabular-nums;
+  }
+
   .p-treetable-tbody > tr {
     color: inherit;
     background: transparent;
     border-bottom: 0.13rem solid rgba(255, 255, 255, 0.28);
+    min-height: 44px;
 
     &:focus {
       outline: none;

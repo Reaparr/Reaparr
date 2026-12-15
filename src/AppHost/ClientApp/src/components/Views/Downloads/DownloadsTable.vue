@@ -229,7 +229,7 @@ import { ButtonType, DialogType } from '@enums';
 import type { IDownloadTableNode, ISelection } from '@interfaces';
 import type { QTreeTableColumn } from '@props';
 import { QTreeTableColumnType } from '@props';
-import { flatMapDeep, kebabCase } from 'lodash-es';
+import { kebabCase } from 'lodash-es';
 import { useDownloadStore, useServerConnectionStore, useDialogStore, useServerStore, useAccountStore } from '@store';
 import { toDownloadActions, translateDownloadStatus } from '@composables';
 import Convert from '@class/Convert';
@@ -325,10 +325,7 @@ const getDownloadTableColumns: QTreeTableColumn[] = [
 	},
 ];
 
-const loadingIds = ref<{
-	id: string;
-	action: DownloadActions;
-}[]>([]);
+const loadingActionById = shallowRef<ReadonlyMap<string, DownloadActions>>(new Map());
 const isExpanded = ref(true);
 const clearCompletedLoading = ref(false);
 const collapsedMobileNodeKeys = shallowRef<ReadonlySet<string>>(new Set());
@@ -341,7 +338,6 @@ const serverConnectionStore = useServerConnectionStore();
 const accountStore = useAccountStore();
 const $q = useQuasar();
 
-const loadingActionById = computed(() => new Map(get(loadingIds).map(({ id, action }) => [id, action])));
 const nodes = computed((): DownloadTreeNode[] => {
 	return mapToTreeNodes(props.downloadRows);
 });
@@ -404,7 +400,7 @@ function mapToTreeNodes(value: DownloadProgressDTO[], loadingActions = get(loadi
 	treeNodeListCache.set(value, next!);
 	return next!;
 }
-function mapToTreeNode(node: DownloadProgressDTO, loadingActions: Map<string, DownloadActions>): DownloadTreeNode {
+function mapToTreeNode(node: DownloadProgressDTO, loadingActions: ReadonlyMap<string, DownloadActions>): DownloadTreeNode {
 	const children = mapToTreeNodes(node.children, loadingActions);
 	const loadingAction = loadingActions.get(node.id);
 	const cached = treeNodeCache.get(node);
@@ -469,17 +465,25 @@ function getMobileSelectionValue(node: DownloadTreeNode): boolean | null {
 }
 function toggleMobileSelection(node: DownloadTreeNode, selected: boolean): void {
 	const current = downloadStore.getSelectedDownloadTasks(props.plexServer.id);
-	const checkedKeys = new Set(Object.keys(current).filter((key) => current[key]?.checked));
-
-	for (const key of getNodeAndDescendantKeys(node)) {
-		if (selected) checkedKeys.add(key);
-		else checkedKeys.delete(key);
+	const checkedKeys = new Set<string>();
+	for (const key in current) {
+		if (current[key]?.checked) {
+			checkedKeys.add(key);
+		}
 	}
+
+	applyMobileSubtreeSelection(node, checkedKeys, selected);
 
 	downloadStore.updateSelectedDownloadTasks(props.plexServer.id, normalizeSelectionKeys(get(nodes), checkedKeys));
 }
-function getNodeAndDescendantKeys(node: DownloadTreeNode): string[] {
-	return [String(node.key), ...(node.children ?? []).flatMap(getNodeAndDescendantKeys)];
+function applyMobileSubtreeSelection(node: DownloadTreeNode, checkedKeys: Set<string>, selected: boolean): void {
+	const key = String(node.key);
+	if (selected) checkedKeys.add(key);
+	else checkedKeys.delete(key);
+	if (!node.children?.length) return;
+	for (const child of node.children) {
+		applyMobileSubtreeSelection(child, checkedKeys, selected);
+	}
 }
 function normalizeSelectionKeys(tree: DownloadTreeNode[], checkedKeys: Set<string>): Record<string, {
 	checked: boolean;
@@ -487,20 +491,32 @@ function normalizeSelectionKeys(tree: DownloadTreeNode[], checkedKeys: Set<strin
 }> {
 	const selection: Record<string, { checked: boolean; partialChecked: boolean }> = {};
 	const visit = (node: DownloadTreeNode): { checked: boolean; partialChecked: boolean } => {
-		const childStates = (node.children ?? []).map(visit);
-		const nodeChecked = checkedKeys.has(String(node.key));
-		const hasChildren = childStates.length > 0;
-		const childrenChecked = hasChildren && childStates.every((state) => state.checked);
-		const hasSelectedChild = childStates.some((state) => state.checked || state.partialChecked);
-		const checked = hasChildren ? childrenChecked : nodeChecked;
+		const children = node.children;
+		if (!children?.length) {
+			const checked = checkedKeys.has(String(node.key));
+			const state = { checked, partialChecked: false };
+			if (checked) selection[String(node.key)] = state;
+			return state;
+		}
+
+		let allChecked = true;
+		let hasSelectedChild = false;
+		for (const child of children) {
+			const childState = visit(child);
+			if (!childState.checked) allChecked = false;
+			if (childState.checked || childState.partialChecked) hasSelectedChild = true;
+		}
+
 		const state = {
-			checked,
-			partialChecked: !checked && hasSelectedChild,
+			checked: allChecked,
+			partialChecked: !allChecked && hasSelectedChild,
 		};
 		if (state.checked || state.partialChecked) selection[String(node.key)] = state;
 		return state;
 	};
-	tree.forEach(visit);
+	for (const node of tree) {
+		visit(node);
+	}
 	return selection;
 }
 function onTableAction({ action, data }: { action: DownloadActions; data: IDownloadTableNode }) {
@@ -512,16 +528,31 @@ function onTableAction({ action, data }: { action: DownloadActions; data: IDownl
 		return;
 	}
 
-	const newIds = getAllIds([data]);
-	get(loadingIds).push(...newIds.map((id) => ({ id, action })));
+	const newIds: string[] = [];
+	collectNodeIds(data, newIds);
+	const nextLoading = new Map(get(loadingActionById));
+	for (const id of newIds) {
+		nextLoading.set(id, action);
+	}
+	set(loadingActionById, nextLoading);
+
+	const clearLoading = () => {
+		const currentLoading = get(loadingActionById);
+		const updatedLoading = new Map(currentLoading);
+		let changed = false;
+		for (const id of newIds) {
+			if (updatedLoading.delete(id)) {
+				changed = true;
+			}
+		}
+		if (changed) {
+			set(loadingActionById, updatedLoading);
+		}
+	};
 
 	useSubscription(downloadStore.executeDownloadCommand(action, ids, props.plexServer.id).subscribe({
-		next: () => {
-			set(loadingIds, get(loadingIds).filter((x) => !newIds.includes(x.id)));
-		},
-		error: () => {
-			set(loadingIds, get(loadingIds).filter((x) => !newIds.includes(x.id)));
-		},
+		next: clearLoading,
+		error: clearLoading,
 	}));
 }
 function toButtonIcon(action: DownloadActions): string {
@@ -599,11 +630,12 @@ function containsCompletedTasks(downloadRows: DownloadProgressDTO[]): boolean {
 
 	return false;
 }
-function getAllIds(nodes: IDownloadTableNode[]): string[] {
-	return flatMapDeep(nodes, (node) => [
-		node.id, // Assuming `key` holds the ID in TreeNode
-		...getAllIds(node.children || []),
-	]);
+function collectNodeIds(node: IDownloadTableNode, target: string[]): void {
+	target.push(node.id);
+	if (!node.children?.length) return;
+	for (const child of node.children) {
+		collectNodeIds(child, target);
+	}
 }
 
 defineEmits<{
@@ -613,8 +645,13 @@ defineEmits<{
 </script>
 
 <style lang="scss">
+.downloads-table {
+  contain: layout style;
+}
+
 .download-server-header {
   position: relative;
+  min-height: 44px;
 }
 
 .download-server-header__title {
