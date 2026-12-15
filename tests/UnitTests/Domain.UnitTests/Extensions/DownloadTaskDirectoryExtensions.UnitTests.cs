@@ -105,18 +105,37 @@ public class DownloadTaskDirectoryExtensionsUnitTests : BaseUnitTest
     }
 
     [Test]
-    public void ShouldPreserveMinClampedFileNameLength_WhenWindowsDirectoryIsExtremelyDeep()
+    [Arguments(220, 29)]
+    [Arguments(240, 9)]
+    [Arguments(241, 8)]
+    public void ShouldUseRemainingWindowsBudget_WhenLessThan32CharactersFit(int directoryLength, int budget)
     {
         // Arrange
-        var deepWindowsDir = @"D:\" + new string('d', 250);
-        var longFileName = new string('x', 120) + ".mkv";
+        var directory = @"D:\" + new string('d', directoryLength - 3);
+        var fileName = new string('x', 120) + ".mkv";
 
         // Act
-        var clampedPlainName = longFileName.ClampDownloadFileName(deepWindowsDir);
+        var temporary = fileName.AddReaparrTempSuffixToFileName(directory);
 
         // Assert
-        clampedPlainName.Length.ShouldBeLessThanOrEqualTo(32);
-        clampedPlainName.ShouldEndWith(".mkv");
+        temporary.RemoveReapTempSuffix().Length.ShouldBe(budget);
+        ($"{directory}\\{temporary}").Length.ShouldBe(259);
+        temporary.ShouldBe(fileName.AddReaparrTempSuffixToFileName(directory + @"\"));
+        temporary.ShouldNotBe(("another-" + fileName).AddReaparrTempSuffixToFileName(directory));
+        if (budget == 29)
+            temporary.ShouldEndWith(".mkv.reaptemp");
+    }
+
+    [Test]
+    public void ShouldRejectOnlyNamesThatCannotFit_WhenWindowsBudgetIsSmallerThanTheHash()
+    {
+        // Arrange
+        var directory = @"D:\" + new string('d', 239);
+
+        // Act & Assert
+        "a.mkv".AddReaparrTempSuffixToFileName(directory).ShouldBe("a.mkv.reaptemp");
+        Should.Throw<PathTooLongException>(() => "long-name.mkv".AddReaparrTempSuffixToFileName(directory));
+        Should.Throw<PathTooLongException>(() => "a".AddReaparrTempSuffixToFileName(directory + "1234567"));
     }
 
     private static DownloadTaskDirectory CreateDirectory() =>
