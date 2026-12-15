@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using Moq.Protected;
 using Reaparr.PlexApi.Contracts;
 
@@ -47,9 +48,10 @@ public class GetLibrarySectionsCommandHandlerUnitTests : BaseUnitTest<GetLibrary
     }
 
     [Test]
-    [Arguments(true)]
-    [Arguments(false)]
-    public async Task ShouldFailWithoutInventoryAndOnlyPreserveUnexpectedTransportExceptions(bool refused)
+    [Arguments(typeof(SocketException))]
+    [Arguments(typeof(AuthenticationException))]
+    [Arguments(null)]
+    public async Task ShouldFailWithoutInventoryAndOnlyPreserveUnexpectedTransportExceptions(Type? innerType)
     {
         // Arrange
         await SetupDatabase(9302, config =>
@@ -58,9 +60,10 @@ public class GetLibrarySectionsCommandHandlerUnitTests : BaseUnitTest<GetLibrary
             config.PlexAccountCount = 1;
         });
         var serverId = await IDbContext.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
-        var exception = refused
-            ? new HttpRequestException("Connection refused", new SocketException((int)SocketError.ConnectionRefused))
-            : new HttpRequestException("Unexpected transport failure");
+        Exception? inner = innerType == typeof(SocketException)
+            ? new SocketException((int)SocketError.ConnectionRefused)
+            : innerType == typeof(AuthenticationException) ? new AuthenticationException("Invalid certificate") : null;
+        var exception = new HttpRequestException("Transport failure", inner);
         var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
         transport
             .Protected()
@@ -80,13 +83,15 @@ public class GetLibrarySectionsCommandHandlerUnitTests : BaseUnitTest<GetLibrary
         result.IsCancelled.ShouldBeFalse();
         result.ValueOrDefault.ShouldBeNull();
         result.GetStatusCodeReason()!.Metadata[ResultExtensions.StatusCodeName].ShouldBe(502);
-        if (refused)
-        {
-            result.Errors.Select(x => x.Message).ShouldContain("Plex server refused the connection");
-            result.Errors.OfType<ExceptionalError>().ShouldBeEmpty();
-        }
-        else
+        result.Errors.Count.ShouldBe(2);
+        if (inner is null)
             result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeSameAs(exception);
+        else
+        {
+            result.Errors.OfType<ExceptionalError>().ShouldBeEmpty();
+            if (inner is SocketException)
+                result.Errors.Select(x => x.Message).ShouldContain("Plex server refused the connection");
+        }
     }
 
     [Test]
