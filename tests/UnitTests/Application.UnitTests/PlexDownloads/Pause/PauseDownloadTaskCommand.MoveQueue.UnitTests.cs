@@ -141,7 +141,11 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
         var queued = keys[1];
         var later = keys[2];
         await db.DownloadTaskTvShowEpisodeFile.ExecuteUpdateAsync(
-            p => p.SetProperty(x => x.DownloadStatus, x => x.Id == queued.Id ? DownloadStatus.Queued : DownloadStatus.Downloading),
+            p =>
+                p.SetProperty(
+                    x => x.DownloadStatus,
+                    x => x.Id == queued.Id ? DownloadStatus.Queued : DownloadStatus.Downloading
+                ),
             CancellationToken
         );
         SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
@@ -149,25 +153,38 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
         scheduler.Setup(x => x.IsDownloading(first, CancellationToken)).ReturnsAsync(true).Verifiable(Times.Once());
         scheduler.Setup(x => x.IsDownloading(queued, CancellationToken)).ReturnsAsync(false).Verifiable(Times.Once());
         scheduler.Setup(x => x.IsDownloading(later, CancellationToken)).ReturnsAsync(true).Verifiable(Times.Once());
-        Error failure = ended ? new QuartzJobNotScheduledError(DownloadJob.GetJobKey(first.Id)) : new Error("Interrupt failed");
-        scheduler.Setup(x => x.StopDownloadTaskJob(first, CancellationToken, true))
+        var failure = ended
+            ? new QuartzJobNotScheduledError(DownloadJob.GetJobKey(first.Id))
+            : new Error("Interrupt failed");
+        scheduler
+            .Setup(x => x.StopDownloadTaskJob(first, CancellationToken, true))
             .Returns(async () =>
             {
                 (await db.GetDownloadStatusAsync(queued)).ShouldBe(DownloadStatus.Paused);
                 if (ended)
-                    await db.DownloadTaskTvShowEpisodeFile.Where(x => x.Id == first.Id).ExecuteUpdateAsync(
-                        p => p.SetProperty(x => x.DownloadStatus, DownloadStatus.DownloadFinished).SetProperty(x => x.DataReceived, x => x.DataTotal),
-                        CancellationToken
-                    );
+                    await db
+                        .DownloadTaskTvShowEpisodeFile.Where(x => x.Id == first.Id)
+                        .ExecuteUpdateAsync(
+                            p =>
+                                p.SetProperty(x => x.DownloadStatus, DownloadStatus.DownloadFinished)
+                                    .SetProperty(x => x.DataReceived, x => x.DataTotal),
+                            CancellationToken
+                        );
                 return Result.Fail(failure);
             })
             .Verifiable(Times.Once());
-        scheduler.Setup(x => x.StopDownloadTaskJob(later, CancellationToken, true))
-            .ReturnsAsync(Result.Ok()).Verifiable(ended ? Times.Once() : Times.Never());
-        Mock.Mock<IMoveDownloadFileScheduler>().Setup(x => x.IsDownloadFileMoving(first, CancellationToken))
-            .ReturnsAsync(false).Verifiable(ended ? Times.Once() : Times.Never());
-        Mock.Mock<IMoveDownloadFileQueue>().Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None))
-            .ReturnsAsync(Result.Ok()).Verifiable(ended ? Times.Once() : Times.Never());
+        scheduler
+            .Setup(x => x.StopDownloadTaskJob(later, CancellationToken, true))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(ended ? Times.Once() : Times.Never());
+        Mock.Mock<IMoveDownloadFileScheduler>()
+            .Setup(x => x.IsDownloadFileMoving(first, CancellationToken))
+            .ReturnsAsync(false)
+            .Verifiable(ended ? Times.Once() : Times.Never());
+        Mock.Mock<IMoveDownloadFileQueue>()
+            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(ended ? Times.Once() : Times.Never());
 
         // Act
         var result = await TestHandlerExecuteAsync(new PauseDownloadTaskCommand(show.Id));
@@ -177,7 +194,9 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
         result.Errors.Count.ShouldBe(ended ? 0 : 1);
         if (!ended)
             result.Errors.Single().ShouldBeSameAs(failure);
-        (await db.GetDownloadStatusAsync(first)).ShouldBe(ended ? DownloadStatus.MovePaused : DownloadStatus.Downloading);
+        (await db.GetDownloadStatusAsync(first)).ShouldBe(
+            ended ? DownloadStatus.MovePaused : DownloadStatus.Downloading
+        );
         (await db.GetDownloadStatusAsync(queued)).ShouldBe(DownloadStatus.Paused);
         (await db.GetDownloadStatusAsync(later)).ShouldBe(ended ? DownloadStatus.Paused : DownloadStatus.Downloading);
         scheduler.Verify();
