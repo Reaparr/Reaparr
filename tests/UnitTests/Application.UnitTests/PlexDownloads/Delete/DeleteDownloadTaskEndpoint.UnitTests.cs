@@ -387,11 +387,25 @@ public class DeleteDownloadTaskEndpointUnitTests
         file.Setup(x => x.Exists(partial)).Returns(true).Verifiable(shared ? Times.Never() : Times.Once());
         file.Setup(x => x.Delete(partial)).Verifiable(shared ? Times.Never() : Times.Once());
         var executor = Mock.Mock<ICommandExecutor>();
-        executor.Setup(x => x.Send(It.Is<StopDownloadTaskCommand>(c => c.ResolvedKey == show.ToKey()), CancellationToken))
-            .ReturnsAsync(Result.Ok()).Verifiable(Times.Once());
-        executor.Setup(x => x.Send(It.Is<DeleteDownloadTasksByKeyCommand>(c => c.Keys.SequenceEqual(new[] { target.ToKey() })), CancellationToken))
-            .ReturnsAsync(Result.Ok()).Verifiable(Times.Once());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>().Setup(x => x.NotifyFileTransferProgress(target.ToKey()))
+        executor
+            .Setup(x => x.Send(It.Is<StopDownloadTaskCommand>(c => c.ResolvedKey == show.ToKey()), CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x =>
+                x.Send(
+                    It.Is<DeleteDownloadTasksByKeyCommand>(c =>
+                        c.Keys.SequenceEqual(new[] { show.ToKey(), target.ToKey() })
+                        && c.PruneOnlyParentIds != null
+                        && c.PruneOnlyParentIds.SetEquals(new[] { show.Id })
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Setup(x => x.NotifyFileTransferProgress(target.ToKey()))
             .Verifiable(shared ? Times.Never() : Times.Once());
 
         // Act
