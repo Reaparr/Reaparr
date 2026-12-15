@@ -56,32 +56,15 @@
 									<QIconTooltip
 										:value="node.state"
 										:options="options" />
-									<!-- Server Header Prepend -->
-									<template v-if="node.isServer">
-										<!--	Row Icon -->
-										<q-icon
-											class="q-mx-sm"
-											name="mdi-server"
-											size="28px" />
-
-										<QStatus
-											v-if="!node.libraryRefreshFailed"
-											class="q-mr-sm"
-											:value="!node.isServerOffline" />
-										<QIcon
-											v-else
-											name="mdi-alert-circle-outline"
-											color="warning"
-											:data-cy="`status-indicator-library-refresh-failed-${node.plexServerId}`">
-											<q-tooltip>{{ $t('components.refresh-account-access-dialog.library-refresh-failed') }}</q-tooltip>
-										</QIcon>
-									</template>
-									<!-- Library Header  Prepend -->
-									<template v-else-if="node.isLibrary">
-										<QMediaTypeIcon
-											class="q-mx-sm"
-											:media-type="node.libraryType" />
-									</template>
+									<AccessReportServerStatus
+										v-if="node.isServer"
+										:server-id="node.plexServerId"
+										:status="node.status"
+										:last-seen-at="node.lastSeenAt" />
+									<QMediaTypeIcon
+										v-else
+										class="q-mx-sm"
+										:media-type="node.libraryType" />
 								</QCol>
 								<!-- Row Title -->
 								<QCol class="access-dialog-title-col">
@@ -96,7 +79,17 @@
 						</template>
 						<template #default-body="{ node }: { node: IAccessNode }">
 							<QRow
-								v-if="node.isServer && node.isServerOffline"
+								v-if="node.isServer && node.status === 'disabled'"
+								:full-width="false"
+								class="q-ml-lg">
+								<QCol>
+									<QText
+										:cy="`access-dialog-server-disabled-text-${node.plexServerId}`"
+										:value="t('components.refresh-account-access-dialog.disabled')" />
+								</QCol>
+							</QRow>
+							<QRow
+								v-else-if="node.isServer && node.status === 'offline'"
 								:full-width="false"
 								class="q-ml-lg">
 								<QCol>
@@ -106,7 +99,7 @@
 								</QCol>
 							</QRow>
 							<QRow
-								v-if="node.isServer && node.libraryRefreshFailed && !node.isServerOffline"
+								v-else-if="node.isServer && node.status === 'failed'"
 								:full-width="false"
 								class="q-ml-lg">
 								<QCol>
@@ -136,24 +129,30 @@
 <script setup lang="ts">
 import { get, set } from '@vueuse/core';
 import { PlexAccessState } from '@dto';
-import type { PlexLibraryAccessRapportDTO, PlexServerAccessRapportDTO, RefreshPlexAccountAccessRapportDTO, PlexMediaType } from '@dto';
+import type { PlexServerAccessRapportDTO, RefreshPlexAccountAccessRapportDTO, PlexMediaType } from '@dto';
 import { DialogType } from '@enums';
-import type { QIconTooltipData } from '@interfaces';
+import type { AccessReportStatus, QIconTooltipData } from '@interfaces';
 import { sortBy } from 'lodash-es';
-import { useLibraryStore, useSettingsStore } from '@store';
+import { useLibraryStore, useServerStore, useSettingsStore } from '@store';
 
-interface IAccessNode extends Omit<PlexLibraryAccessRapportDTO, 'plexLibraryName' | 'plexLibraryId'>, Omit<PlexServerAccessRapportDTO, 'libraryAccess' | 'plexServerName'> {
+interface IAccessRow {
 	id: string;
 	name: string;
-	isServer: boolean;
-	isLibrary: boolean;
-	children?: IAccessNode[];
-	libraryType?: PlexMediaType;
+	plexServerId: number;
+	state: PlexAccessState;
 }
+type LibraryNode = IAccessRow & { isServer: false; libraryType?: PlexMediaType };
+type ServerNode = IAccessRow & {
+	isServer: true;
+	status: AccessReportStatus;
+	lastSeenAt?: string;
+	children: LibraryNode[];
+};
+type IAccessNode = ServerNode | LibraryNode;
 interface IPlexAccountAccessRapportNode {
 	plexAccountId: number;
 	plexAccountName: string;
-	servers: IAccessNode[];
+	servers: ServerNode[];
 }
 
 const refreshRapports = ref<RefreshPlexAccountAccessRapportDTO[]>([]);
@@ -162,34 +161,38 @@ const tab = ref(0);
 
 const { t } = useI18n();
 const libraryStore = useLibraryStore();
+const serverStore = useServerStore();
 const settingsStore = useSettingsStore();
+
+function serverDetails(row: PlexServerAccessRapportDTO): { status: AccessReportStatus; lastSeenAt?: string } {
+	const server = serverStore.getServer(row.plexServerId);
+	const lastSeenAt = server?.lastSeenAt;
+	if (server?.isEnabled === false) return { status: 'disabled', lastSeenAt };
+	if (row.isServerOffline) return { status: 'offline', lastSeenAt };
+	if (row.libraryRefreshFailed) return { status: 'failed', lastSeenAt };
+	if (!server || row.state === PlexAccessState.Revoked || row.state === PlexAccessState.Unknown) {
+		return { status: 'unchecked', lastSeenAt };
+	}
+	return { status: 'online', lastSeenAt };
+}
 
 const plexAccessNodes = computed((): IPlexAccountAccessRapportNode[] => {
 	return get(refreshRapports).map((rapport) => {
-		const servers = rapport.access.map((x): IAccessNode => ({
+		const servers = rapport.access.map((x): ServerNode => ({
 			id: `server-${x.plexServerId}`,
 			plexServerId: x.plexServerId,
 			state: x.state,
-			isServerOffline: x.isServerOffline,
-			libraryRefreshFailed: x.libraryRefreshFailed,
+			...serverDetails(x),
 			name: x.plexServerName,
 			isServer: true,
-			isLibrary: false,
-			children: sortBy(x.libraryAccess.map((y): IAccessNode => {
-				const library = libraryStore.getLibrary(y.plexLibraryId);
-				if (!library) {
-					throw new Error(`Could not find library with id ${y.plexLibraryId}`);
-				}
+			children: sortBy(x.libraryAccess.map((y): LibraryNode => {
 				return {
 					id: `server-${x.plexServerId}-lib-${y.plexLibraryId}`,
-					libraryType: library.type,
+					libraryType: libraryStore.getLibrary(y.plexLibraryId)?.type,
 					name: y.plexLibraryName,
 					plexServerId: y.plexServerId,
 					state: y.state,
 					isServer: false,
-					isLibrary: true,
-					isServerOffline: false,
-					libraryRefreshFailed: false,
 				};
 			}),
 			// Sort first by state and then by title
@@ -199,7 +202,7 @@ const plexAccessNodes = computed((): IPlexAccountAccessRapportNode[] => {
 		return {
 			plexAccountId: rapport.plexAccountId,
 			plexAccountName: rapport.plexAccountName,
-			servers: sortBy(servers, (x) => !x.isServerOffline, (x) => sortState(x), (x) => x.name.toLowerCase()),
+			servers: sortBy(servers, (x) => x.status !== 'offline', (x) => sortState(x), (x) => x.name.toLowerCase()),
 		};
 	});
 });

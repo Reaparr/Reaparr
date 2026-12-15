@@ -676,6 +676,11 @@
 			}
 		},
 		"refresh-account-access-dialog": {
+			"server-id": "Server ID: {id}",
+			"disabled": "Disabled in Reaparr. Refresh skipped.",
+			"online": "Online. Library access refreshed.",
+			"offline": "Server offline.",
+			"unchecked": "Server status not checked.",
 			"access": {
 				"granted": "Access has been newly granted!",
 				"revoked": "Access has been lost!",

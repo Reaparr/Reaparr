@@ -87,7 +87,7 @@ describe('Refresh Account Access Dialog', () => {
 			const [failedServer, offlineServer, healthyServer] = rapport!.access;
 			Object.assign(failedServer!, { isServerOffline: false, libraryRefreshFailed: true, libraryAccess: [] });
 			Object.assign(offlineServer!, { isServerOffline: true, libraryAccess: [] });
-			healthyServer!.isServerOffline = false;
+			Object.assign(healthyServer!, { isServerOffline: false, state: PlexAccessState.Updated });
 
 			cy.intercept('GET', PlexAccountPaths.refreshPlexAccountAccessEndpoint(plexAccounts[0]!.id), {
 				statusCode: 200,
@@ -104,6 +104,78 @@ describe('Refresh Account Access Dialog', () => {
 			cy.getCy(`access-dialog-library-refresh-failed-text-${failedServer!.plexServerId}`).should('be.visible');
 			cy.getCy(`access-row-server-${offlineServer!.plexServerId}`).within(() => cy.getCy('status-indicator-offline').should('be.visible'));
 			cy.getCy(`access-row-server-${healthyServer!.plexServerId}`).within(() => cy.getCy('status-indicator-online').should('be.visible'));
+			cy.getCy('refresh-account-access-dialog-hide-btn').click();
+		});
+	});
+});
+
+describe('Server identity in access reports', () => {
+	function verifyTooltip(id: number, timestamp: string) {
+		// Quasar tooltips ignore pointer events, so a hit test sees the dialog underneath.
+		cy.getCy(`access-server-tooltip-${id}`).should(($tooltip) => {
+			const tooltip = $tooltip[0]!;
+			expect(tooltip.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })).to.eq(true);
+			const rect = tooltip.getBoundingClientRect();
+			expect(rect.top).to.be.at.least(0);
+			expect(rect.bottom).to.be.at.most(tooltip.ownerDocument.documentElement.clientHeight);
+			expect(tooltip.innerText).to.contain(`Server ID: ${id}`).and.contain('Last seen by Plex:').and.contain(timestamp);
+		});
+	}
+
+	it('distinguishes disabled and offline registrations with the same name and shows their own last-seen times', () => {
+		cy.basePageSetup({
+			plexAccountCount: 1,
+			plexServerCount: 3,
+			plexMovieLibraryCount: 0,
+			plexTvShowLibraryCount: 0,
+			override: {
+				plexServer: (servers) => servers.map((server, index) => ({
+					...server,
+					name: 'DragonFlix',
+					isEnabled: index !== 0,
+					presence: index === 0,
+					lastSeenAt: index === 0 ? '2026-12-14T22:16:28Z' : '2026-02-12T10:53:24Z',
+				})),
+			},
+		});
+		cy.visitEmptyPage();
+		cy.getPageData().then(({ plexAccounts, plexServers }) => {
+			const account = plexAccounts[0]!;
+			const disabled = plexServers[0]!.id;
+			const offline = plexServers[1]!.id;
+			const revoked = plexServers[2]!.id;
+			cy.intercept('GET', PlexAccountPaths.refreshPlexAccountAccessEndpoint(account.id), {
+				body: generateResultDTO([{
+					plexAccountId: account.id,
+					plexAccountName: account.displayName,
+					access: plexServers.map((server) => ({
+						plexServerId: server.id, plexServerName: server.name, isServerOffline: server.id === offline,
+						libraryRefreshFailed: false, libraryAccess: [],
+						state: server.id === revoked ? PlexAccessState.Revoked : PlexAccessState.Updated,
+					})),
+				}]),
+			}).as('refresh');
+			cy.getCy('account-selector-btn').click();
+			cy.getCy(`refresh-account-${account.id}-btn`).click();
+			cy.wait('@refresh').its('response.statusCode').should('eq', 200);
+			cy.getCy(`access-row-server-${disabled}`).within(() => {
+				cy.getCy(`access-dialog-title-server-${disabled}`).should('have.text', 'DragonFlix');
+				cy.getCy('status-indicator-disabled').should('be.visible');
+				cy.getCy('status-indicator-online').should('not.exist');
+			});
+			cy.getCy(`access-dialog-server-disabled-text-${disabled}`).should('be.visible').and('contain.text', 'Disabled in Reaparr. Refresh skipped.');
+			cy.getCy(`access-row-server-${offline}`).within(() => {
+				cy.getCy(`access-dialog-title-server-${offline}`).should('have.text', 'DragonFlix');
+				cy.getCy('status-indicator-offline').should('be.visible');
+			});
+			cy.getCy(`access-row-server-${revoked}`).within(() => cy.getCy('status-indicator-unchecked').should('be.visible'));
+			cy.getCy(`access-server-status-${disabled}`).focus();
+			verifyTooltip(disabled, '22:16:28 - 14/12/2026');
+			cy.getCy(`access-server-status-${disabled}`).type('{esc}');
+			cy.getCy(`access-server-tooltip-${disabled}`).should('not.exist');
+			cy.getCy(`access-server-status-${offline}`).trigger('mouseenter');
+			verifyTooltip(offline, '10:53:24 - 12/02/2026');
+			cy.getCy(`access-server-status-${offline}`).trigger('mouseleave');
 			cy.getCy('refresh-account-access-dialog-hide-btn').click();
 		});
 	});

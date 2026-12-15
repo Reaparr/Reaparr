@@ -670,6 +670,11 @@
             }
         },
         "refresh-account-access-dialog": {
+            "server-id": "Server-ID: {id}",
+            "disabled": "In Reaparr deaktiviert. Aktualisierung übersprungen.",
+            "online": "Online. Bibliothekszugriff aktualisiert.",
+            "offline": "Server offline.",
+            "unchecked": "Serverstatus nicht geprüft.",
             "access": {
                 "granted": "Der Zugang wurde neu gewährt!",
                 "revoked": "Der Zugang ist verloren gegangen!",

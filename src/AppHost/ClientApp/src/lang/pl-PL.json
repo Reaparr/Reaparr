@@ -670,6 +670,11 @@
             }
         },
         "refresh-account-access-dialog": {
+            "server-id": "ID serwera: {id}",
+            "disabled": "Serwer wyłączony w Reaparr. Pominięto odświeżanie.",
+            "online": "Serwer online. Odświeżono dostęp do bibliotek.",
+            "offline": "Serwer offline.",
+            "unchecked": "Nie sprawdzono stanu serwera.",
             "access": {
                 "granted": "Dostęp został niedawno przyznany!",
                 "revoked": "Dostęp został utracony!",

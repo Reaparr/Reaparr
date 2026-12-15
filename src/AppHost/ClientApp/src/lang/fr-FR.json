@@ -671,6 +671,11 @@
             }
         },
         "refresh-account-access-dialog": {
+            "server-id": "ID du serveur : {id}",
+            "disabled": "Désactivé dans Reaparr. Actualisation ignorée.",
+            "online": "En ligne. Accès aux bibliothèques actualisé.",
+            "offline": "Serveur hors ligne.",
+            "unchecked": "État du serveur non vérifié.",
             "access": {
                 "granted": "L'accès a été récemment accordé!",
                 "revoked": "L'accès a été perdu !",
