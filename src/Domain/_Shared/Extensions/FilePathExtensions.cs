@@ -15,7 +15,18 @@ public static class FilePathExtensions
         Path.GetFileName(fileName).ClampFileNameComponent(MaxDownloadFileNameLength);
 
     public static string ClampDownloadFileName(this string fileName, string? directoryPath) =>
-        Path.GetFileName(fileName).ClampFileNameComponent(GetMaxDownloadFileNameLength(directoryPath));
+        fileName.TryClampDownloadFileName(directoryPath)
+        ?? throw new PathTooLongException("The download directory leaves no space for a safe temporary filename.");
+
+    public static string? TryClampDownloadFileName(this string fileName, string? directoryPath)
+    {
+        var name = Path.GetFileName(fileName);
+        var available = GetMaxDownloadFileNameLength(directoryPath);
+        if (available <= 0 || (available < HASH_LENGTH && !FitsWithinComponentLimit(name, available)))
+            return null;
+
+        return name.ClampFileNameComponent(available);
+    }
 
     public static string AddReaparrTempSuffixToFileName(this string fileName) =>
         $"{fileName.ClampDownloadFileName()}{TempDownloadFileSuffix}";
@@ -30,10 +41,7 @@ public static class FilePathExtensions
 
         var separatorLength = directoryPath[^1] is '\\' or '/' ? 0 : 1;
         var available = WindowsMaxPathLength - directoryPath.Length - separatorLength - TempDownloadFileSuffix.Length;
-        if (available <= 0)
-            throw new PathTooLongException("The download directory leaves no space for a temporary filename.");
-
-        return Math.Min(available, MaxDownloadFileNameLength);
+        return Math.Clamp(available, 0, MaxDownloadFileNameLength);
     }
 
     private static bool UsesWindowsMaxPathLimit(string directoryPath) =>
