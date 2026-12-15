@@ -85,6 +85,42 @@ public class DownloadTaskDirectoryExtensionsUnitTests : BaseUnitTest
         Path.GetFileName(destinationFilePath).Length.ShouldBeLessThanOrEqualTo(246);
     }
 
+    [Test]
+    public void ShouldClampFullPathWithinWindowsMaxPath_WhenDirectoryIsWindowsPathAndFileNameIsLong()
+    {
+        // Arrange
+        var windowsDir = @"D:\Reaparr\Downloads\Music\DJ Khaled, E-Class\DJ Khaled & E-class Present From The 305";
+        var longFileName =
+            "Flo Rida, DJ Khaled, E-Class, Ball Greezy, Rick Ross, Bred, Redd Eyezz, Billy Blue, Pitbull, BRISCO, Ace Hood - DJ Khaled & E-class Present From The 305 - 18 - Yayo (feat. Flo Rida, Billy Blue, Ball Greezy, Rick Ross, Redd Eyezz, Bred, Pitbull & Ace_.flac";
+
+        // Act
+        var clampedTempName = longFileName.AddReaparrTempSuffixToFileName(windowsDir);
+        var clampedPlainName = longFileName.ClampDownloadFileName(windowsDir);
+        var fullTempPath = $"{windowsDir}\\{clampedTempName}";
+        var fullPlainPath = $"{windowsDir}\\{clampedPlainName}";
+
+        // Assert
+        fullTempPath.Length.ShouldBeLessThanOrEqualTo(FilePathExtensions.WindowsMaxPathLength);
+        fullTempPath.RemoveReapTempSuffix().ShouldBe(fullPlainPath);
+        clampedPlainName.ShouldEndWith(".flac");
+        clampedTempName.ShouldEndWith(".flac.reaptemp");
+    }
+
+    [Test]
+    public void ShouldPreserveMinClampedFileNameLength_WhenWindowsDirectoryIsExtremelyDeep()
+    {
+        // Arrange
+        var deepWindowsDir = @"D:\" + new string('d', 250);
+        var longFileName = new string('x', 120) + ".mkv";
+
+        // Act
+        var clampedPlainName = longFileName.ClampDownloadFileName(deepWindowsDir);
+
+        // Assert
+        clampedPlainName.Length.ShouldBeLessThanOrEqualTo(32);
+        clampedPlainName.ShouldEndWith(".mkv");
+    }
+
     private static DownloadTaskDirectory CreateDirectory() =>
         new()
         {

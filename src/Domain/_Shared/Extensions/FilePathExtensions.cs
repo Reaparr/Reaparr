@@ -7,13 +7,41 @@ public static class FilePathExtensions
 {
     public const string TempDownloadFileSuffix = ".reaptemp";
     public const int MaxFileNameComponentLength = 255;
+    public const int WindowsMaxPathLength = 259;
+    private const int MinClampedFileNameLength = 32;
     public static readonly int MaxDownloadFileNameLength = MaxFileNameComponentLength - TempDownloadFileSuffix.Length;
 
     public static string ClampDownloadFileName(this string fileName) =>
         Path.GetFileName(fileName).ClampFileNameComponent(MaxDownloadFileNameLength);
 
+    public static string ClampDownloadFileName(this string fileName, string? directoryPath) =>
+        Path.GetFileName(fileName).ClampFileNameComponent(GetMaxDownloadFileNameLength(directoryPath));
+
     public static string AddReaparrTempSuffixToFileName(this string fileName) =>
         $"{fileName.ClampDownloadFileName()}{TempDownloadFileSuffix}";
+
+    public static string AddReaparrTempSuffixToFileName(this string fileName, string? directoryPath) =>
+        $"{fileName.ClampDownloadFileName(directoryPath)}{TempDownloadFileSuffix}";
+
+    public static int GetMaxDownloadFileNameLength(string? directoryPath)
+    {
+        if (string.IsNullOrEmpty(directoryPath) || !UsesWindowsMaxPathLimit(directoryPath))
+            return MaxDownloadFileNameLength;
+
+        var trimmedDirectory = directoryPath.TrimEnd('\\', '/');
+        var available = WindowsMaxPathLength - trimmedDirectory.Length - 1 - TempDownloadFileSuffix.Length;
+        if (available >= MaxDownloadFileNameLength)
+            return MaxDownloadFileNameLength;
+
+        return Math.Max(available, MinClampedFileNameLength);
+    }
+
+    private static bool UsesWindowsMaxPathLimit(string directoryPath) =>
+        OperatingSystem.IsWindows() || IsWindowsDriveOrUncPath(directoryPath);
+
+    private static bool IsWindowsDriveOrUncPath(string path) =>
+        (path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] is '\\' or '/')
+        || path.StartsWith(@"\\", StringComparison.Ordinal);
 
     public static string ClampFileNameComponent(this string fileName, int maxLength = MaxFileNameComponentLength)
     {

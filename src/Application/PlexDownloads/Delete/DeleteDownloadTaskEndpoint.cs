@@ -300,8 +300,9 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
                         if (!string.IsNullOrEmpty(directory))
                         {
                             Protect(Path.Combine(directory, owner.FileName));
+                            Protect(Path.Combine(directory, owner.FileName.ClampDownloadFileName(directory)));
                             var partial = Path.GetFullPath(
-                                Path.Combine(directory, owner.FileName.AddReaparrTempSuffixToFileName())
+                                Path.Combine(directory, owner.FileName.AddReaparrTempSuffixToFileName(directory))
                             );
                             if (unique.TryGetValue(partial, out var selected) && selected.Id != owner.Id)
                                 shared.Add(partial);
