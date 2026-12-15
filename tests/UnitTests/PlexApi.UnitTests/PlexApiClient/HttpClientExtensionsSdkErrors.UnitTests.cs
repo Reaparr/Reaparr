@@ -1,4 +1,6 @@
 using System.Net;
+using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Text;
 using Reaparr.PlexApi.Contracts;
 
@@ -169,6 +171,94 @@ public class HttpClientExtensionsSdkErrorsUnitTests : BaseUnitTest
             .Errors.OfType<PlexError>()
             .Select(error => (error.Code, error.Status, error.Message))
             .ShouldBe(includeValidError ? [(1001, 401, "Authentication rejected")] : []);
+    }
+
+    [Test]
+    [Arguments(SocketError.ConnectionRefused)]
+    [Arguments(SocketError.HostNotFound)]
+    [Arguments(SocketError.TryAgain)]
+    [Arguments(SocketError.HostUnreachable)]
+    [Arguments(SocketError.NetworkUnreachable)]
+    [Arguments(SocketError.TimedOut)]
+    [Arguments(SocketError.ConnectionReset)]
+    public async Task ShouldReturn502WithoutExceptionalError_WhenPlexTransportSocketFails(SocketError socketError)
+    {
+        // Arrange
+        var exception = new HttpRequestException(
+            $"Connection failed ({socketError})",
+            new SocketException((int)socketError)
+        );
+
+        // Act
+        var typedResult = await Task.FromException<OpenPlexApi.Client.IApiResponse<OpenPlexApi.Model.IdentityResponse>>(
+                exception
+            )
+            .ToResponse();
+        var bodylessResult = await Task.FromException<OpenPlexApi.Client.IApiResponse>(exception).ToResponse();
+
+        // Assert
+        foreach (var result in new[] { typedResult.ToResult(), bodylessResult })
+        {
+            result.IsFailed.ShouldBeTrue();
+            result.Has502BadGatewayError().ShouldBeTrue();
+            result.HasError<ExceptionalError>().ShouldBeFalse();
+        }
+    }
+
+    [Test]
+    [Arguments(HttpRequestError.NameResolutionError)]
+    [Arguments(HttpRequestError.ConnectionError)]
+    [Arguments(HttpRequestError.SecureConnectionError)]
+    [Arguments(HttpRequestError.ProxyTunnelError)]
+    [Arguments(HttpRequestError.ResponseEnded)]
+    public async Task ShouldReturn502WithoutExceptionalError_WhenPlexHttpRequestErrorIsExpectedTransportFailure(
+        HttpRequestError requestError
+    )
+    {
+        // Arrange
+        var exception = new HttpRequestException(requestError, $"Transport failed ({requestError})");
+
+        // Act
+        var typedResult = await Task.FromException<OpenPlexApi.Client.IApiResponse<OpenPlexApi.Model.IdentityResponse>>(
+                exception
+            )
+            .ToResponse();
+        var bodylessResult = await Task.FromException<OpenPlexApi.Client.IApiResponse>(exception).ToResponse();
+
+        // Assert
+        foreach (var result in new[] { typedResult.ToResult(), bodylessResult })
+        {
+            result.IsFailed.ShouldBeTrue();
+            result.Has502BadGatewayError().ShouldBeTrue();
+            result.HasError<ExceptionalError>().ShouldBeFalse();
+        }
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldReturn502WithoutExceptionalError_WhenPlexTlsOrStreamTransportFails(bool tlsFailure)
+    {
+        // Arrange
+        Exception inner = tlsFailure
+            ? new AuthenticationException("The remote certificate is invalid")
+            : new IOException("Unable to read data from the transport connection");
+        var exception = new HttpRequestException("Transport error", inner);
+
+        // Act
+        var typedResult = await Task.FromException<OpenPlexApi.Client.IApiResponse<OpenPlexApi.Model.IdentityResponse>>(
+                exception
+            )
+            .ToResponse();
+        var bodylessResult = await Task.FromException<OpenPlexApi.Client.IApiResponse>(exception).ToResponse();
+
+        // Assert
+        foreach (var result in new[] { typedResult.ToResult(), bodylessResult })
+        {
+            result.IsFailed.ShouldBeTrue();
+            result.Has502BadGatewayError().ShouldBeTrue();
+            result.HasError<ExceptionalError>().ShouldBeFalse();
+        }
     }
 
     private sealed class HtmlResponseHandler(HttpStatusCode status, string mediaType = "text/html") : HttpMessageHandler

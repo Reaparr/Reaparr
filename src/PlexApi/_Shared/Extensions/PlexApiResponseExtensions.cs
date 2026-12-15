@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Text.Json;
 using OpenPlexApi.Client;
 
@@ -137,10 +138,11 @@ public static class PlexApiResponseExtensions
                 .Create408RequestTimeoutError("Plex request timed out")
                 .ToResult<T>()
                 .LogWarning(),
-            HttpRequestException
-            {
-                InnerException: SocketException { SocketErrorCode: SocketError.ConnectionRefused },
-            } => Result.Fail<T>("Plex server refused the connection").Add502BadGatewayError().LogWarning(),
+            HttpRequestException httpException
+                when TryGetExpectedTransportErrorMessage(httpException, out var transportMessage) => Result
+                .Fail<T>(transportMessage)
+                .Add502BadGatewayError()
+                .LogWarning(),
             HttpRequestException => result.Add502BadGatewayError().LogWarning(),
             // JsonException and unexpected failures stay unmapped (non-502) and are logged as errors.
             _ => result.LogError(),
@@ -163,14 +165,41 @@ public static class PlexApiResponseExtensions
             OperationCanceledException => ResultExtensions
                 .Create408RequestTimeoutError("Plex request timed out")
                 .LogWarning(),
-            HttpRequestException
-            {
-                InnerException: SocketException { SocketErrorCode: SocketError.ConnectionRefused },
-            } => Result.Fail("Plex server refused the connection").Add502BadGatewayError().LogWarning(),
+            HttpRequestException httpException
+                when TryGetExpectedTransportErrorMessage(httpException, out var transportMessage) => Result
+                .Fail(transportMessage)
+                .Add502BadGatewayError()
+                .LogWarning(),
             HttpRequestException => result.Add502BadGatewayError().LogWarning(),
             // JsonException and unexpected failures stay unmapped (non-502) and are logged as errors.
             _ => result.LogError(),
         };
+    }
+
+    private static bool TryGetExpectedTransportErrorMessage(HttpRequestException exception, out string message)
+    {
+        if (exception.InnerException is SocketException { SocketErrorCode: SocketError.ConnectionRefused })
+        {
+            message = "Plex server refused the connection";
+            return true;
+        }
+
+        if (
+            exception.HttpRequestError
+                is HttpRequestError.NameResolutionError
+                    or HttpRequestError.ConnectionError
+                    or HttpRequestError.SecureConnectionError
+                    or HttpRequestError.ProxyTunnelError
+                    or HttpRequestError.ResponseEnded
+            || exception.InnerException is SocketException or AuthenticationException or IOException
+        )
+        {
+            message = $"Plex server could not be reached: {exception.Message}";
+            return true;
+        }
+
+        message = string.Empty;
+        return false;
     }
 
     private static Result<T> ToFailureResult<T>(IApiResponse response)
