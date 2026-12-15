@@ -72,10 +72,8 @@ public class DownloadTaskDirectoryExtensionsUnitTests : BaseUnitTest
         directory.DestinationRootPath = Path.Combine(directory.DownloadRootPath, "Music");
         var fileName = new string('a', 245) + ".flac";
         fileName.Length.ShouldBe(250);
-        var downloadFilePath = Path.Combine(
-            directory.GetDownloadDirectory(DownloadTaskType.MusicTrackData),
-            fileName.AddReaparrTempSuffixToFileName()
-        );
+        var downloadDirectory = directory.GetDownloadDirectory(DownloadTaskType.MusicTrackData);
+        var downloadFilePath = Path.Combine(downloadDirectory, fileName.AddReaparrTempSuffixToFileName(downloadDirectory));
 
         // Act
         var destinationFilePath = directory.GetDestinationFilePath(DownloadTaskType.MusicTrackData, fileName);
