@@ -121,12 +121,13 @@ describe('PostHog browser plugin', () => {
 			response: { headers: { Authorization: 'Bearer secret', 'Content-Type': 'application/json' }, data: { found: true } },
 			$current_url: 'https://user:password@example.test/page?q=movie#fragment',
 		}, $set_once: { $initial_current_url: 'https://example.test/start?q=movie#details' } } satisfies CaptureResult);
-		expect(exception.properties).toMatchObject({ token: bootstrap.projectToken,
+		expect(exception).not.toBeNull();
+		expect(exception!.properties).toMatchObject({ token: bootstrap.projectToken,
 			request: { body: { search: 'movie', password: '[redacted]' } },
 			response: { headers: { Authorization: '[redacted]' }, data: { found: true } },
 			$current_url: 'https://example.test/page?q=movie#fragment',
 		});
-		expect(exception.$set_once).toEqual({ $initial_current_url: 'https://example.test/start?q=movie#details' });
+		expect(exception!.$set_once).toEqual({ $initial_current_url: 'https://example.test/start?q=movie#details' });
 
 		const snapshot = sanitizeCapture({
 			uuid: '00000000-0000-4000-8000-000000000002',
@@ -141,13 +142,62 @@ describe('PostHog browser plugin', () => {
 				}],
 			},
 		} satisfies CaptureResult);
-		expect(snapshot.properties.token).toBe(bootstrap.projectToken);
-		expect(snapshot.properties?.$snapshot_data).toEqual([{
+		expect(snapshot).not.toBeNull();
+		expect(snapshot!.properties.token).toBe(bootstrap.projectToken);
+		expect(snapshot!.properties?.$snapshot_data).toEqual([{
 			type: 4,
 			data: {
 				href: 'https://user:password@example.test/replay?q=secret#fragment',
 			},
 		}]);
+	});
+
+	test.each([
+		'ResizeObserver loop completed with undelivered notifications.',
+		'ResizeObserver loop limit exceeded',
+		'null is not an object (evaluating \'autofillFieldData.autoCompleteType.includes\')',
+		'undefined is not an object (evaluating \'autofillFieldData.autoCompleteType.includes\')',
+	])('Should drop benign browser noise exceptions before sending (%s)', (message) => {
+		// Arrange
+		const listEvent: CaptureResult = {
+			uuid: '00000000-0000-4000-8000-000000000010',
+			event: '$exception',
+			properties: {
+				token: bootstrap.projectToken,
+				$exception_list: [{ type: 'Error', value: message }],
+			},
+		};
+		const flatEvent: CaptureResult = {
+			uuid: '00000000-0000-4000-8000-000000000011',
+			event: '$exception',
+			properties: {
+				token: bootstrap.projectToken,
+				$exception_message: message,
+			},
+		};
+
+		// Act / Assert
+		expect(sanitizeCapture(listEvent)).toBeNull();
+		expect(sanitizeCapture(flatEvent)).toBeNull();
+	});
+
+	test('Should retain genuine application exceptions with $exception_list', () => {
+		// Arrange
+		const appException: CaptureResult = {
+			uuid: '00000000-0000-4000-8000-000000000012',
+			event: '$exception',
+			properties: {
+				token: bootstrap.projectToken,
+				$exception_list: [{ type: 'TypeError', value: 'Cannot read properties of undefined (reading \'mediaId\')' }],
+			},
+		};
+
+		// Act
+		const sanitized = sanitizeCapture(appException);
+
+		// Assert
+		expect(sanitized).not.toBeNull();
+		expect(sanitized!.properties.$exception_list).toEqual(appException.properties.$exception_list);
 	});
 
 	test('Should preserve SVG paint and local references without retaining remote URL credentials', () => {
