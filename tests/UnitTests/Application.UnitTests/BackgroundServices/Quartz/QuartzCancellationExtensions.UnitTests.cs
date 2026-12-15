@@ -38,7 +38,7 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         result.IsFailed.ShouldBeTrue();
         result.IsCancelled.ShouldBeFalse();
         result.Errors.Count.ShouldBe(1);
-        result.Errors.Single().Message.ShouldContain("not scheduled");
+        result.Errors.Single().ShouldBeOfType<QuartzJobNotScheduledError>().Message.ShouldContain("not scheduled");
         scheduler.Verify();
         scheduler.Verify(x => x.QueryTriggers(It.IsAny<TriggerQuery>(), It.IsAny<CancellationToken>()), Times.Never());
         scheduler.Verify(x => x.DeleteJob(It.IsAny<JobKey>(), It.IsAny<CancellationToken>()), Times.Never());

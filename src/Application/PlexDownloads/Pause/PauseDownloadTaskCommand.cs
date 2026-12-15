@@ -120,7 +120,8 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
         foreach (var downloadTaskKey in activeDownloadTasks)
         {
             var stopResult = await _downloadTaskScheduler.StopDownloadTaskJob(downloadTaskKey, cancellationToken);
-            if (stopResult.IsCancelledOrFailed)
+            // A job can finish while queued siblings are being paused. The guarded update below follows its new phase.
+            if (stopResult.IsCancelledOrFailed && stopResult.Errors is not [QuartzJobNotScheduledError])
                 return await FinishAsync(stopResult.LogIfFailed());
 
             await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(

@@ -1,5 +1,11 @@
 namespace Reaparr.Application;
 
+internal sealed class QuartzJobNotScheduledError : Error
+{
+    public QuartzJobNotScheduledError(JobKey key)
+        : base($"Quartz job {key} is not scheduled") { }
+}
+
 public static partial class QuartzExtensions
 {
     /// <summary>
@@ -213,7 +219,7 @@ public static partial class QuartzExtensions
         var isRunning = await scheduler.IsJobExecuting(key, cancellationToken);
         var isCancellable = await scheduler.IsCancellable(key, cancellationToken);
         if (!isRunning && !isCancellable)
-            return Result.Fail("Quartz job {JobKey} is not scheduled", key);
+            return Result.Fail(new QuartzJobNotScheduledError(key));
 
         if (isCancellable)
         {
