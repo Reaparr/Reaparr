@@ -231,7 +231,7 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
         if (candidates.Count == 0)
             return Result.Ok();
 
-        var removed = new List<DownloadTaskFileBase>();
+        var removed = new List<(DownloadTaskFileBase File, string Path)>();
         // Serialize the ownership check with queue changes. Never replay a filesystem operation on a DB retry.
         var transaction = await _dbContext.ExecuteTransactionOnceAsync(
             async (db, token) =>
@@ -251,18 +251,22 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
                     var category = Path.GetFullPath(
                         file.DirectoryMeta.GetDownloadCategoryDirectory(file.DownloadTaskType)
                     );
-                    var path = Path.GetFullPath(file.DownloadFilePath);
-                    if (
-                        !path.StartsWith(category + Path.DirectorySeparatorChar, StringComparison.Ordinal)
-                        || (
-                            file.DirectDownloadSnapshot is { } snapshot
-                            && snapshot.Chunks.Count > 0
-                            && Path.GetFullPath(snapshot.FileName + snapshot.DownloadingFileExtension) != path
-                        )
-                    )
-                        continue;
-                    if (!unique.TryAdd(path, file))
-                        shared.Add(path);
+                    var current = Path.GetFullPath(file.DownloadFilePath);
+                    var legacy = Path.GetFullPath(file.GetLegacyPartialPath());
+                    var saved = file.DirectDownloadSnapshot is { Chunks.Count: > 0 } snapshot
+                        ? Path.GetFullPath(snapshot.FileName + snapshot.DownloadingFileExtension)
+                        : null;
+                    AddCandidate(current);
+                    if (legacy != current)
+                        AddCandidate(legacy);
+
+                    void AddCandidate(string path)
+                    {
+                        if (!path.StartsWith(category + Path.DirectorySeparatorChar, StringComparison.Ordinal) || (saved is not null && saved != path))
+                            return;
+                        if (!unique.TryAdd(path, file))
+                            shared.Add(path);
+                    }
                 }
                 if (unique.Count == 0)
                     return;
@@ -278,7 +282,7 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
                         continue;
                     await db.ResetDownloadTaskProgress(file.ToKey(), DownloadStatus.Stopped, token);
                     _file.Delete(path);
-                    removed.Add(file);
+                    removed.Add((file, path));
                 }
 
                 async Task ProtectOwners<T>(IQueryable<T> query, DownloadTaskType type)
@@ -306,6 +310,9 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
                             );
                             if (unique.TryGetValue(partial, out var selected) && selected.Id != owner.Id)
                                 shared.Add(partial);
+                            var legacy = Path.GetFullPath(Path.Combine(directory, Path.GetFileName(owner.FileName) + FilePathExtensions.TempDownloadFileSuffix));
+                            if (unique.TryGetValue(legacy, out selected) && selected.Id != owner.Id)
+                                shared.Add(legacy);
                         }
                         if (!string.IsNullOrEmpty(owner.DirectoryMeta.DestinationRootPath))
                             Protect(owner.DirectoryMeta.GetDestinationFilePath(type, owner.FileName));
@@ -334,22 +341,23 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
             var recovery = await _dbContext.ExecuteTransactionOnceAsync(
                 async (db, token) =>
                 {
-                    var previous = removed.ToDictionary(x => x.ToKey());
+                    var previous = removed.ToLookup(x => x.File.ToKey());
                     var remaining = await db.GetDownloadTaskFilesAsync(
-                        previous.Keys.ToList(),
+                        previous.Select(group => group.Key).ToList(),
                         includeDisabledLibraries: true,
                         token
                     );
                     foreach (var current in remaining)
                     {
                         var key = current.ToKey();
+                        var original = previous[key].First().File;
                         if (
-                            !previous.TryGetValue(key, out var original)
-                            || current.DownloadStatus != original.DownloadStatus
+                            current.DownloadStatus != original.DownloadStatus
                             || current.DownloadFilePath != original.DownloadFilePath
+                            || current.GetLegacyPartialPath() != original.GetLegacyPartialPath()
                             || current.DataReceived != original.DataReceived
                             || current.PlexApiPartId != original.PlexApiPartId
-                            || _file.Exists(current.DownloadFilePath)
+                            || previous[key].All(item => _file.Exists(item.Path))
                         )
                             continue;
                         await db.ResetDownloadTaskProgress(key, DownloadStatus.Stopped, token);
@@ -360,9 +368,8 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
             if (recovery.IsCancelledOrFailed)
                 return Result.Merge(transaction, recovery).LogIfFailed();
         }
-        foreach (var item in removed)
+        foreach (var key in removed.Select(item => item.File.ToKey()).Distinct())
         {
-            var key = item.ToKey();
             await _dbContext.DetermineDownloadStatus(key, CancellationToken.None);
             _dispatcher.NotifyFileTransferProgress(key);
         }
