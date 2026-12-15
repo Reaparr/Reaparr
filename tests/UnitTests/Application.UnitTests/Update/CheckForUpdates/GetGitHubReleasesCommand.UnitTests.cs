@@ -656,12 +656,16 @@ public class GetGitHubReleasesCommandUnitTests : BaseUnitTest<GetGitHubReleasesC
         // Assert
         result.IsFailed.ShouldBeTrue();
         result.IsCancelled.ShouldBe(cancelRequest);
-        result.Errors.Count.ShouldBe(1);
-        var error = result.Errors[0].ShouldBeOfType<ExceptionalError>();
-        if (!cancelRequest)
-            error
-                .Exception.ShouldBeOfType<HttpRequestException>()
-                .StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+        if (cancelRequest)
+        {
+            result.Errors.Count.ShouldBe(1);
+            result.Errors[0].ShouldBeOfType<ExceptionalError>();
+        }
+        else
+        {
+            result.HasStatusCode((int)HttpStatusCode.ServiceUnavailable).ShouldBeTrue();
+            result.HasError<ExceptionalError>().ShouldBeFalse();
+        }
         result.ValueOrDefault.ShouldBeNull();
         handler.Verify();
         Mock.Mock<IHttpClientFactory>().Verify();
@@ -729,6 +733,113 @@ public class GetGitHubReleasesCommandUnitTests : BaseUnitTest<GetGitHubReleasesC
         }
         transport.Verify();
         factory.Verify();
+    }
+
+    [Test]
+    [Arguments(HttpStatusCode.InternalServerError)]
+    [Arguments(HttpStatusCode.BadGateway)]
+    [Arguments(HttpStatusCode.ServiceUnavailable)]
+    [Arguments(HttpStatusCode.GatewayTimeout)]
+    public async Task ShouldReturnDomainFailureWithoutExceptionalError_WhenGitHubReturnsTransient5xx(
+        HttpStatusCode status
+    )
+    {
+        // Arrange
+        SetAppBuildInfo(x => x.InformationalVersion = "0.38.0");
+        var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
+        transport
+            .SetupRequest(HttpMethod.Get, "https://api.github.com/repos/Reaparr/Reaparr/releases?per_page=100&page=1")
+            .ReturnsAsync(new HttpResponseMessage(status))
+            .Verifiable(Times.Once());
+        Mock.Mock<IHttpClientFactory>()
+            .Setup(x => x.CreateClient(HttpClientModule.GitHubClientName))
+            .Returns(
+                new HttpClient(transport.Object, disposeHandler: false)
+                {
+                    BaseAddress = new Uri("https://api.github.com/"),
+                }
+            )
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.ExecuteAsync(new GetGitHubReleasesCommand(), CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.HasStatusCode((int)status).ShouldBeTrue();
+        result.HasError<ExceptionalError>().ShouldBeFalse();
+        transport.Verify();
+        Mock.Mock<IHttpClientFactory>().Verify();
+    }
+
+    [Test]
+    [Arguments(HttpRequestError.NameResolutionError, 502)]
+    [Arguments(HttpRequestError.ConnectionError, 502)]
+    [Arguments(HttpRequestError.SecureConnectionError, 502)]
+    [Arguments(HttpRequestError.ResponseEnded, 502)]
+    public async Task ShouldReturn502WithoutExceptionalError_WhenGitHubTransportFails(
+        HttpRequestError requestError,
+        int expectedStatusCode
+    )
+    {
+        // Arrange
+        SetAppBuildInfo(x => x.InformationalVersion = "0.38.0");
+        var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
+        transport
+            .SetupRequest(HttpMethod.Get, "https://api.github.com/repos/Reaparr/Reaparr/releases?per_page=100&page=1")
+            .ThrowsAsync(new HttpRequestException(requestError, $"Simulated {requestError}"))
+            .Verifiable(Times.Once());
+        Mock.Mock<IHttpClientFactory>()
+            .Setup(x => x.CreateClient(HttpClientModule.GitHubClientName))
+            .Returns(
+                new HttpClient(transport.Object, disposeHandler: false)
+                {
+                    BaseAddress = new Uri("https://api.github.com/"),
+                }
+            )
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.ExecuteAsync(new GetGitHubReleasesCommand(), CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.HasStatusCode(expectedStatusCode).ShouldBeTrue();
+        result.HasError<ExceptionalError>().ShouldBeFalse();
+        transport.Verify();
+        Mock.Mock<IHttpClientFactory>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldReturn408WithoutExceptionalError_WhenGitHubRequestTimesOut()
+    {
+        // Arrange
+        SetAppBuildInfo(x => x.InformationalVersion = "0.38.0");
+        var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
+        transport
+            .SetupRequest(HttpMethod.Get, "https://api.github.com/repos/Reaparr/Reaparr/releases?per_page=100&page=1")
+            .ThrowsAsync(new TaskCanceledException("HttpClient timeout", new TimeoutException("Timed out")))
+            .Verifiable(Times.Once());
+        Mock.Mock<IHttpClientFactory>()
+            .Setup(x => x.CreateClient(HttpClientModule.GitHubClientName))
+            .Returns(
+                new HttpClient(transport.Object, disposeHandler: false)
+                {
+                    BaseAddress = new Uri("https://api.github.com/"),
+                }
+            )
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.ExecuteAsync(new GetGitHubReleasesCommand(), CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Has408RequestTimeout().ShouldBeTrue();
+        result.HasError<ExceptionalError>().ShouldBeFalse();
+        transport.Verify();
+        Mock.Mock<IHttpClientFactory>().Verify();
     }
 
     private static HttpResponseMessage CreateGitHubResponse(
