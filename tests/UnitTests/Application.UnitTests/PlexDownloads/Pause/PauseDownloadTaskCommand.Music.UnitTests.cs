@@ -149,4 +149,65 @@ public class PauseDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<PauseD
                 Times.Never()
             );
     }
+
+    [Test]
+    public async Task ShouldPauseQueuedSiblingTracksBeforeStoppingDownloadingTrack_WhenPausingMusicAlbum()
+    {
+        // Arrange
+        await SetupDatabase(88325, c =>
+        {
+            c.PlexMusicLibraryCount = 1;
+            c.MusicArtistDownloadTasksCount = 1;
+            c.MusicAlbumDownloadTasksCount = 1;
+            c.MusicTrackDownloadTasksCount = 2;
+            c.MusicTrackFileDownloadTasksCount = 1;
+        });
+        var dbContext = IDbContext;
+        var files = await dbContext
+            .DownloadTaskMusicTrackFiles.Include(x => x.Parent)
+                .ThenInclude(x => x!.Parent)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        files.Count.ShouldBe(2);
+
+        var albumKey = files[0].Parent!.Parent!.ToKey();
+        var childKeys = await dbContext.GetDownloadableChildTaskKeys(albumKey, CancellationToken);
+        childKeys.Count.ShouldBe(2);
+
+        var downloadingFile = files.Single(x => x.Id == childKeys[0].Id);
+        var queuedFile = files.Single(x => x.Id == childKeys[1].Id);
+        await dbContext.SetDownloadStatus(downloadingFile.ToKey(), DownloadStatus.Downloading);
+        await dbContext.SetDownloadStatus(queuedFile.ToKey(), DownloadStatus.Queued);
+
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
+
+        DownloadStatus? queuedStatusWhenStopRan = null;
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Setup(x => x.IsDownloading(downloadingFile.ToKey(), CancellationToken))
+            .ReturnsAsync(true)
+            .Verifiable(Times.Once());
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Setup(x => x.IsDownloading(queuedFile.ToKey(), CancellationToken))
+            .ReturnsAsync(false)
+            .Verifiable(Times.Once());
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Setup(x => x.StopDownloadTaskJob(downloadingFile.ToKey(), CancellationToken))
+            .Returns(async () =>
+            {
+                queuedStatusWhenStopRan = await dbContext.GetDownloadStatusAsync(queuedFile.ToKey());
+                return Result.Ok();
+            })
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new PauseDownloadTaskCommand(albumKey.Id));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        queuedStatusWhenStopRan.ShouldBe(DownloadStatus.Paused);
+        (await dbContext.GetDownloadStatusAsync(downloadingFile.ToKey())).ShouldBe(DownloadStatus.Paused);
+        (await dbContext.GetDownloadStatusAsync(queuedFile.ToKey())).ShouldBe(DownloadStatus.Paused);
+        Mock.Mock<IDownloadTaskScheduler>().Verify();
+    }
 }
