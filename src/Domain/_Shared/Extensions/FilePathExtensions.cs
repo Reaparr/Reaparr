@@ -8,7 +8,7 @@ public static class FilePathExtensions
     public const string TempDownloadFileSuffix = ".reaptemp";
     public const int MaxFileNameComponentLength = 255;
     public const int WindowsMaxPathLength = 259;
-    private const int MIN_CLAMPED_FILE_NAME_LENGTH = 32;
+    private const int HASH_LENGTH = 8;
     public static readonly int MaxDownloadFileNameLength = MaxFileNameComponentLength - TempDownloadFileSuffix.Length;
 
     public static string ClampDownloadFileName(this string fileName) =>
@@ -28,12 +28,12 @@ public static class FilePathExtensions
         if (string.IsNullOrEmpty(directoryPath) || !UsesWindowsMaxPathLimit(directoryPath))
             return MaxDownloadFileNameLength;
 
-        var trimmedDirectory = directoryPath.TrimEnd('\\', '/');
-        var available = WindowsMaxPathLength - trimmedDirectory.Length - 1 - TempDownloadFileSuffix.Length;
-        if (available >= MaxDownloadFileNameLength)
-            return MaxDownloadFileNameLength;
+        var separatorLength = directoryPath[^1] is '\\' or '/' ? 0 : 1;
+        var available = WindowsMaxPathLength - directoryPath.Length - separatorLength - TempDownloadFileSuffix.Length;
+        if (available <= 0)
+            throw new PathTooLongException("The download directory leaves no space for a temporary filename.");
 
-        return Math.Max(available, MIN_CLAMPED_FILE_NAME_LENGTH);
+        return Math.Min(available, MaxDownloadFileNameLength);
     }
 
     private static bool UsesWindowsMaxPathLimit(string directoryPath) =>
@@ -48,7 +48,12 @@ public static class FilePathExtensions
         if (string.IsNullOrEmpty(fileName) || FitsWithinComponentLimit(fileName, maxLength))
             return fileName;
 
-        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(fileName)))[..8];
+        if (maxLength < HASH_LENGTH)
+            throw new PathTooLongException("The download directory leaves no space for a unique shortened filename.");
+
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(fileName)))[..HASH_LENGTH];
+        if (maxLength == HASH_LENGTH)
+            return hash;
         var extension = Path.GetExtension(fileName);
         var stem = Path.GetFileNameWithoutExtension(fileName);
 
