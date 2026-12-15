@@ -156,7 +156,8 @@ jobs:
                     -   rid: osx-x64
                         runner: macos-15-intel
                     -   rid: osx-arm64
-                        runner: macos-15
+                        # Cross-compile on Intel; the arm64 hosted runner pool frequently times out while queued.
+                        runner: macos-15-intel
 
         runs-on: ${{ matrix.runner }}
         permissions:
