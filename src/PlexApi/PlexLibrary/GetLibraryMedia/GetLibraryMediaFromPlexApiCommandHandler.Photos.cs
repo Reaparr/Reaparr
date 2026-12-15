@@ -75,7 +75,7 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
             }
         }
 
-        foreach (var pendingFolder in state.PendingFolderParents.Values)
+        while (state.TryDequeueFolder(out var pendingFolder))
         {
             var folderResult = await ReadPhotoFolderTreeAsync(pendingFolder, state, ct);
             if (folderResult.IsCancelledOrFailed)
@@ -101,7 +101,7 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
                 if (!TryGetPhotoFolderNavigation(item.Metadata.Key, state.SectionId, out var folderNavigation))
                     return Result.Fail("Plex returned a photo folder without a valid parent token").LogError();
 
-                state.PendingFolderParents.TryAdd(folderNavigation.Identity, folderNavigation);
+                state.EnqueueFolder(folderNavigation);
                 return Result.Ok();
             case PhotoItemShape.Asset:
                 return MergePhotoAsset(item, null, state);
@@ -147,8 +147,22 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
             var validation = ValidatePhotoItem(child, state.SectionId);
             if (validation.IsCancelledOrFailed)
                 return validation.LogIfFailed();
-            if (child.Shape != PhotoItemShape.Asset)
-                return Result.Fail("Plex returned a nested photo album or folder in album children").LogError();
+            if (child.Shape == PhotoItemShape.Album)
+            {
+                var nestedAlbumResult = await ReadPhotoAlbumAsync(child, state, ct);
+                if (nestedAlbumResult.IsCancelledOrFailed)
+                    return nestedAlbumResult.LogIfFailed();
+                continue;
+            }
+
+            if (child.Shape == PhotoItemShape.Folder)
+            {
+                if (!TryGetPhotoFolderNavigation(child.Metadata.Key, state.SectionId, out var folderNavigation))
+                    return Result.Fail("Plex returned a photo folder without a valid parent token").LogError();
+
+                state.EnqueueFolder(folderNavigation);
+                continue;
+            }
 
             var merge = MergePhotoAsset(child, ratingKey, state);
             if (merge.IsCancelledOrFailed)
@@ -214,7 +228,12 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
             }
 
             if (item.Shape == PhotoItemShape.Album)
-                return Result.Fail("Plex returned a nested photo album in folder traversal").LogError();
+            {
+                var albumResult = await ReadPhotoAlbumAsync(item, state, ct);
+                if (albumResult.IsCancelledOrFailed)
+                    return albumResult.LogIfFailed();
+                continue;
+            }
             if (!TryGetPhotoFolderNavigation(item.Metadata.Key, state.SectionId, out var childNavigation))
                 return Result.Fail("Plex returned a photo folder without a valid parent token").LogError();
 

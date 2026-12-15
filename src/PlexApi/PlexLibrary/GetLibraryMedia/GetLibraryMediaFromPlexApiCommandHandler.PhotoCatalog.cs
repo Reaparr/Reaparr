@@ -225,6 +225,7 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
             Library = library;
             SectionId = sectionId;
             Client = client;
+            EnqueueFolder(new PhotoFolderNavigation(null, [], PHOTO_ROOT_PARENT_TOKEN));
         }
 
         public PlexLibrary Library { get; }
@@ -232,12 +233,21 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
         public IPlexClient Client { get; }
         public Dictionary<int, PlexPhotoAlbum> Albums { get; } = [];
         public Dictionary<int, PhotoAssetState> Assets { get; } = [];
-        public Dictionary<string, PhotoFolderNavigation> PendingFolderParents { get; } =
-            new() { [PHOTO_ROOT_PARENT_TOKEN] = new(null, [], PHOTO_ROOT_PARENT_TOKEN) };
+        private HashSet<string> QueuedFolderParents { get; } = [];
+        private Queue<PhotoFolderNavigation> PendingFolderQueue { get; } = [];
         public HashSet<(int AlbumId, string Identity)> AlbumNavigationKeys { get; } = [];
         public HashSet<int> PartIds { get; } = [];
         public HashSet<string> ActiveFolderParents { get; } = [];
         public HashSet<string> CompletedFolderParents { get; } = [];
+
+        public void EnqueueFolder(PhotoFolderNavigation navigation)
+        {
+            if (QueuedFolderParents.Add(navigation.Identity))
+                PendingFolderQueue.Enqueue(navigation);
+        }
+
+        public bool TryDequeueFolder(out PhotoFolderNavigation navigation) =>
+            PendingFolderQueue.TryDequeue(out navigation!);
     }
 
     private sealed class PhotoAssetState

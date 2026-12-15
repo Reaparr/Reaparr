@@ -358,6 +358,85 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseCommandUnitTest<Get
     }
 
     [Test]
+    [Arguments(PhotoResponseMode.NestedAlbum)]
+    [Arguments(PhotoResponseMode.FolderInAlbum)]
+    [Arguments(PhotoResponseMode.AlbumInFolder)]
+    public async Task ShouldIngestNestedPhotoAlbumsAndFolders_WhenPlexReturnsNestedHierarchy(PhotoResponseMode mode)
+    {
+        // Arrange
+        await SetupDatabase(9153, x => x.PlexPhotoLibraryCount = 1);
+        var original = await IDbContext.PlexLibraries.SingleAsync(CancellationToken);
+        var section = CreateLibrary(original);
+        var requests = new List<(string Path, int Offset, string? Type)>();
+        var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
+
+        Mock.SetupCommand(() => It.Is<GetLibrarySectionsCommand>(x => x.PlexServerId == original.PlexServerId))
+            .ReturnsAsync(Result.Ok(new List<PlexLibrary> { section }))
+            .Verifiable(Times.Once());
+        Mock.SetupCommand(() => It.Is<GetLibraryMediaTotalsCommand>(x => x.PlexLibrary.Id == original.Id))
+            .ReturnsAsync(Result.Ok<IReadOnlyDictionary<PlexMediaType, int>>(new Dictionary<PlexMediaType, int>()))
+            .Verifiable(Times.Once());
+        Mock.Mock<ILibrarySyncProgressStore>()
+            .Setup(x => x.StartAsync(original.Id, original.Type, It.IsAny<IReadOnlyDictionary<PlexMediaType, int>>()))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        transport
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.Is<HttpRequestMessage>(r => r.Method == HttpMethod.Get && r.RequestUri!.Host == "plex.test"),
+                ItExpr.IsAny<CancellationToken>()
+            )
+            .ReturnsAsync(
+                (HttpRequestMessage request, CancellationToken _) =>
+                    CreateResponse(request, original.Key, mode, requests)
+            );
+        SetupPhotoFactory(original.PlexServerId, transport.Object);
+
+        // Act
+        var result = await TestHandlerExecuteAsync<LibraryMetadata>(new GetLibraryMediaFromPlexApiCommand(original));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.Count.ShouldBe(0);
+        var library = result.Value.Library;
+        if (mode is PhotoResponseMode.NestedAlbum or PhotoResponseMode.AlbumInFolder)
+            library.PhotoAlbums.Select(x => x.PlexApiRatingKey).ShouldBe([501, 502, 503]);
+        else
+            library.PhotoAlbums.Select(x => x.PlexApiRatingKey).ShouldBe([501, 502]);
+        library.PhotoMediaData.OrderBy(x => x.PlexApiRatingKey).Select(x => x.PlexApiRatingKey).ShouldBe([601, 602]);
+        if (mode == PhotoResponseMode.NestedAlbum)
+        {
+            requests.ShouldContain(x => x.Path == "/library/metadata/503/children");
+            library
+                .PhotoAlbums.Single(x => x.PlexApiRatingKey == 503)
+                .Memberships.Select(m => m.PlexPhotoMediaData!.PlexApiRatingKey)
+                .Order()
+                .ShouldBe([601, 602]);
+        }
+        else if (mode == PhotoResponseMode.AlbumInFolder)
+        {
+            requests.ShouldContain(x => x.Path == "/library/metadata/503/children");
+            library
+                .PhotoAlbums.Single(x => x.PlexApiRatingKey == 503)
+                .Memberships.Select(m => m.PlexPhotoMediaData!.PlexApiRatingKey)
+                .Order()
+                .ShouldBe([601, 602]);
+        }
+        else if (mode == PhotoResponseMode.FolderInAlbum)
+        {
+            requests.ShouldContain(x => x.Path.EndsWith("/folder", StringComparison.Ordinal));
+            library
+                .PhotoAlbums.Single(x => x.PlexApiRatingKey == 501)
+                .Memberships.Select(m => m.PlexPhotoMediaData!.PlexApiRatingKey)
+                .ShouldBe([602]);
+        }
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ILibrarySyncProgressStore>().Verify();
+        Mock.Mock<IPlexApiClientFactory>().Verify();
+    }
+
+    [Test]
     [Arguments(PhotoResponseMode.BadWindowChildren, 3, "total")]
     [Arguments(PhotoResponseMode.IncompleteChildren, 3, "incomplete")]
     [Arguments(PhotoResponseMode.RepeatedWindowChildren, 4, "repeated nonempty")]
@@ -376,8 +455,6 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseCommandUnitTest<Get
     [Arguments(PhotoResponseMode.MissingPartKey, 1, "transfer identity")]
     [Arguments(PhotoResponseMode.AlbumWithParts, 1, "album with asset parts")]
     [Arguments(PhotoResponseMode.UnknownAsset, 1, "unknown photo asset type")]
-    [Arguments(PhotoResponseMode.NestedAlbum, 3, "nested photo album")]
-    [Arguments(PhotoResponseMode.AlbumInFolder, 6, "nested photo album")]
     [Arguments(PhotoResponseMode.DuplicateParent, 1, "valid parent token")]
     [Arguments(PhotoResponseMode.ForeignFolder, 1, "valid parent token")]
     [Arguments(PhotoResponseMode.CredentialQuery, 2, "valid children token")]
@@ -389,7 +466,6 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseCommandUnitTest<Get
     [Arguments(PhotoResponseMode.MissingFolderKey, 1, "navigation item without a key")]
     [Arguments(PhotoResponseMode.BlankParent, 1, "valid parent token")]
     [Arguments(PhotoResponseMode.AbsoluteFolder, 1, "valid parent token")]
-    [Arguments(PhotoResponseMode.FolderInAlbum, 3, "nested photo album or folder")]
     [Arguments(PhotoResponseMode.ForeignFolderChild, 6, "another library")]
     [Arguments(PhotoResponseMode.ConflictingFolderAsset, 7, "conflicting single-file")]
     [Arguments(PhotoResponseMode.ConflictingClipDuration, 4, "conflicting single-file")]
@@ -638,7 +714,7 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseCommandUnitTest<Get
         }
         else
             throw new InvalidOperationException($"Unexpected SDK route {path}");
-        if (mode == PhotoResponseMode.NestedAlbum && path.EndsWith("/children", StringComparison.Ordinal))
+        if (mode == PhotoResponseMode.NestedAlbum && path == "/library/metadata/501/children")
         {
             container.Photo = null;
             container.Metadata = [CreateAlbum(503, sectionId, mode)];
