@@ -31,6 +31,19 @@ internal static class PlexLibraryMediaApi
                 container.Video?.Select(PhotoMetadataItem.From).ToList()
             );
 
+    internal static PhotoMetadataPage? ToPhotoPage(this MetadataBrowseResponseMediaContainer? container) =>
+        container is null
+            ? null
+            : new PhotoMetadataPage(
+                container.Offset,
+                container.Size,
+                container.TotalSize,
+                container.Directory?.Select(PhotoMetadataItem.From).ToList(),
+                container.Metadata?.Select(PhotoMetadataItem.From).ToList(),
+                container.Photo?.Select(PhotoMetadataItem.From).ToList(),
+                container.Video?.Select(PhotoMetadataItem.From).ToList()
+            );
+
     internal static async Task<Result<List<PlexLibraryMediaItem>>> ReadPhotoPagesAsync(
         Func<int, Task<Result<PhotoMetadataPage?>>> readPage,
         PlexMediaType missingType,
@@ -217,6 +230,7 @@ internal static class PlexLibraryMediaApi
     internal sealed class PhotoMetadataItem
     {
         private readonly ListedMetadata? _listed;
+        private readonly BrowseMetadata? _browseMetadata;
         private readonly Metadata? _browse;
 
         private PhotoMetadataItem(ListedMetadata listed)
@@ -229,6 +243,24 @@ internal static class PlexLibraryMediaApi
             Summary = listed.Summary;
             LibrarySectionId = listed.LibrarySectionID;
             Media = listed
+                .Media?.Select(m => new PhotoMedia(
+                    m.Id,
+                    m.Duration,
+                    m.Part?.Select(p => new PhotoMediaPart(p.Id, p.Key, p.File, p.Size, p.Duration)).ToList() ?? []
+                ))
+                .ToList();
+        }
+
+        private PhotoMetadataItem(BrowseMetadata browse)
+        {
+            _browseMetadata = browse;
+            RatingKey = browse.RatingKey;
+            Key = browse.Key;
+            Type = browse.Type;
+            Subtype = browse.Subtype;
+            Summary = browse.Summary;
+            LibrarySectionId = browse.LibrarySectionID;
+            Media = browse
                 .Media?.Select(m => new PhotoMedia(
                     m.Id,
                     m.Duration,
@@ -257,6 +289,8 @@ internal static class PlexLibraryMediaApi
 
         public static PhotoMetadataItem From(ListedMetadata listed) => new(listed);
 
+        public static PhotoMetadataItem From(BrowseMetadata browse) => new(browse);
+
         public static PhotoMetadataItem From(Metadata browse) => new(browse);
 
         public string? RatingKey { get; }
@@ -274,7 +308,9 @@ internal static class PlexLibraryMediaApi
         public List<PhotoMedia>? Media { get; }
 
         public LibraryMediaItemDTO ToMediaItemDTO(PlexMediaType mediaType) =>
-            _listed is not null ? _listed.ToMediaItemDTO(mediaType) : _browse!.ToMediaItemDTO(mediaType);
+            _listed is not null ? _listed.ToMediaItemDTO(mediaType)
+            : _browseMetadata is not null ? _browseMetadata.ToMediaItemDTO(mediaType)
+            : _browse!.ToMediaItemDTO(mediaType);
     }
 
     internal sealed record PlexLibraryMediaItem(
