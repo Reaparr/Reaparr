@@ -23,7 +23,14 @@ public class GetMovieMediaByTypeCommandQualityFiltersUnitTests : BaseCommandUnit
         var regionalSpanish = new StreamLanguage { LanguageCode = "spa", LanguageTag = "es-419" };
         var baseSpanish = new StreamLanguage { LanguageCode = "spa", LanguageTag = "es" };
         var tagOnlySpanish = new StreamLanguage { LanguageCode = "", LanguageTag = "es-419" };
-        dbContext.StreamLanguages.AddRange(regionalLanguage, baseLanguage, tagOnlyLanguage, regionalSpanish, baseSpanish, tagOnlySpanish);
+        dbContext.StreamLanguages.AddRange(
+            regionalLanguage,
+            baseLanguage,
+            tagOnlyLanguage,
+            regionalSpanish,
+            baseSpanish,
+            tagOnlySpanish
+        );
         await dbContext.SaveChangesAsync(CancellationToken);
         dbContext.PlexMovieDataStreams.AddRange(
             new PlexMovieDataStream

@@ -178,7 +178,9 @@ public class LogExtensionsUnitTests : BaseUnitTest
         ConsoleTestLogConfig.RenderConsole(entry, console);
         var output = console.ToString();
         output.ShouldContain("LogExtensions.UnitTests.cs");
-        output.ShouldContain(callerLine.GetValueOrDefault().ToString(System.Globalization.CultureInfo.InvariantCulture));
+        output.ShouldContain(
+            callerLine.GetValueOrDefault().ToString(System.Globalization.CultureInfo.InvariantCulture)
+        );
         output.ShouldContain(nameof(ShouldPreserveCallerLocation_WhenMessagePropertiesDescribeAnotherFile));
         output.ShouldContain("media.txt");
     }

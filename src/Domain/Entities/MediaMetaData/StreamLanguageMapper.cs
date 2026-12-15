@@ -82,8 +82,8 @@ public static class StreamLanguageMapper
         _byName = names.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
         _byIdentifier = identifiers.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
         _equivalentsByCanonical = equivalents.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
-        _regionalIdentifiers = identifiers.Values
-            .Where(language => language.Tag.Contains('-'))
+        _regionalIdentifiers = identifiers
+            .Values.Where(language => language.Tag.Contains('-'))
             .Select(language => language.Tag)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();

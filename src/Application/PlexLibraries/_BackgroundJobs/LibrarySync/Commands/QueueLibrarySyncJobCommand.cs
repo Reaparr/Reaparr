@@ -151,7 +151,10 @@ public class QueueLibrarySyncJobCommandHandler : ICommandHandler<QueueLibrarySyn
                 item.Status == LibrarySyncJobStatus.Failed
                 || (
                     item.Status == LibrarySyncJobStatus.Cancelled
-                    && (command.CancelledLibraryIdsToResume is null || command.CancelledLibraryIdsToResume.Contains(library.Id))
+                    && (
+                        command.CancelledLibraryIdsToResume is null
+                        || command.CancelledLibraryIdsToResume.Contains(library.Id)
+                    )
                 )
                 || (
                     item.Status == LibrarySyncJobStatus.Completed

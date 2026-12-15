@@ -154,12 +154,13 @@ public class LibrarySyncJob : IJob
             else if (!result.IsCancelled && !result.HasStatusCode(HttpCodes.Status408RequestTimeout))
             {
                 foreach (var error in result.Errors.OfType<IExceptionalError>())
-                    _log.Here().Error(
-                        error.Exception,
-                        "Unexpected exception returned while syncing library {LibraryId} on server {ServerId}",
-                        _libraryId,
-                        _serverId
-                    );
+                    _log.Here()
+                        .Error(
+                            error.Exception,
+                            "Unexpected exception returned while syncing library {LibraryId} on server {ServerId}",
+                            _libraryId,
+                            _serverId
+                        );
             }
             if (result.IsCancelled)
             {

@@ -141,9 +141,9 @@ public static partial class PlexMediaExtensions
         var languageIds = languages
             .Where(x =>
                 equivalents.Contains(
-                    regionalIdentifiers.Contains(x.LanguageTag)
-                        ? x.LanguageTag
-                        : x.LanguageCode == "" || x.LanguageCode == undetermined ? x.LanguageTag : x.LanguageCode
+                    regionalIdentifiers.Contains(x.LanguageTag) ? x.LanguageTag
+                    : x.LanguageCode == "" || x.LanguageCode == undetermined ? x.LanguageTag
+                    : x.LanguageCode
                 )
             )
             .Select(x => x.Id);

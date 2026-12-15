@@ -719,34 +719,57 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
-        var queueStates = await db.LibrarySyncJobQueues.OrderBy(x => x.PlexLibraryId)
-            .Select(x => new { x.PlexLibraryId, x.Status, x.StartedAt, x.CompletedAt })
+        var queueStates = await db
+            .LibrarySyncJobQueues.OrderBy(x => x.PlexLibraryId)
+            .Select(x => new
+            {
+                x.PlexLibraryId,
+                x.Status,
+                x.StartedAt,
+                x.CompletedAt,
+            })
             .ToListAsync(CancellationToken);
         queueStates.ShouldBe([
-            new { PlexLibraryId = granted.Id, Status = LibrarySyncJobStatus.Queued, StartedAt = (DateTime?)null, CompletedAt = (DateTime?)null },
-            new { PlexLibraryId = stillCancelled.Id, Status = LibrarySyncJobStatus.Cancelled, StartedAt = (DateTime?)null, CompletedAt = (DateTime?)null },
+            new
+            {
+                PlexLibraryId = granted.Id,
+                Status = LibrarySyncJobStatus.Queued,
+                StartedAt = (DateTime?)null,
+                CompletedAt = (DateTime?)null,
+            },
+            new
+            {
+                PlexLibraryId = stillCancelled.Id,
+                Status = LibrarySyncJobStatus.Cancelled,
+                StartedAt = (DateTime?)null,
+                CompletedAt = (DateTime?)null,
+            },
         ]);
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<ITelemetry>()
             .Verify(
-                x => x.LibrarySyncQueued(
-                    It.Is<(int PlexLibraryId, int PlexServerId, DateTime CreatedAt, bool ForceMediaRefresh)>(a =>
-                        a.PlexLibraryId == granted.Id && a.PlexServerId == granted.PlexServerId && !a.ForceMediaRefresh
+                x =>
+                    x.LibrarySyncQueued(
+                        It.Is<(int PlexLibraryId, int PlexServerId, DateTime CreatedAt, bool ForceMediaRefresh)>(a =>
+                            a.PlexLibraryId == granted.Id
+                            && a.PlexServerId == granted.PlexServerId
+                            && !a.ForceMediaRefresh
+                        ),
+                        granted.Type,
+                        false,
+                        TelemetryTrigger.Manual
                     ),
-                    granted.Type,
-                    false,
-                    TelemetryTrigger.Manual
-                ),
                 Times.Once()
             );
         Mock.Mock<ITelemetry>()
             .Verify(
-                x => x.LibrarySyncQueued(
-                    It.IsAny<(int PlexLibraryId, int PlexServerId, DateTime CreatedAt, bool ForceMediaRefresh)>(),
-                    It.IsAny<PlexMediaType>(),
-                    It.IsAny<bool>(),
-                    It.IsAny<TelemetryTrigger>()
-                ),
+                x =>
+                    x.LibrarySyncQueued(
+                        It.IsAny<(int PlexLibraryId, int PlexServerId, DateTime CreatedAt, bool ForceMediaRefresh)>(),
+                        It.IsAny<PlexMediaType>(),
+                        It.IsAny<bool>(),
+                        It.IsAny<TelemetryTrigger>()
+                    ),
                 Times.Once()
             );
     }
@@ -774,7 +797,8 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         db.LibrarySyncJobQueues.Add(queueItem);
         await db.SaveChangesAsync(CancellationToken);
         var admission = new QueueLibrarySyncJobCommand([library.Id], CancelledLibraryIdsToResume: new HashSet<int>());
-        await db.LibrarySyncJobQueues.Where(x => x.PlexLibraryId == library.Id)
+        await db
+            .LibrarySyncJobQueues.Where(x => x.PlexLibraryId == library.Id)
             .ExecuteUpdateAsync(x => x.SetProperty(y => y.Status, LibrarySyncJobStatus.Cancelled), CancellationToken);
 
         // Act
@@ -790,12 +814,13 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
         Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
         Mock.Mock<ITelemetry>()
             .Verify(
-                x => x.LibrarySyncQueued(
-                    It.IsAny<(int PlexLibraryId, int PlexServerId, DateTime CreatedAt, bool ForceMediaRefresh)>(),
-                    It.IsAny<PlexMediaType>(),
-                    It.IsAny<bool>(),
-                    It.IsAny<TelemetryTrigger>()
-                ),
+                x =>
+                    x.LibrarySyncQueued(
+                        It.IsAny<(int PlexLibraryId, int PlexServerId, DateTime CreatedAt, bool ForceMediaRefresh)>(),
+                        It.IsAny<PlexMediaType>(),
+                        It.IsAny<bool>(),
+                        It.IsAny<TelemetryTrigger>()
+                    ),
                 Times.Never()
             );
     }
