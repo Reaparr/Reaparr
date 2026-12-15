@@ -19,6 +19,11 @@
 			color="orange"
 			size="18px"
 			:data-cy="`status-indicator-library-refresh-failed-${serverId}`" />
+		<QSpinnerRadio
+			v-else-if="status === 'checking'"
+			color="primary"
+			size="18px"
+			:data-cy="`status-indicator-checking-${serverId}`" />
 		<span
 			v-else
 			class="status-indicator"
@@ -62,6 +67,7 @@ const serverLabel = computed(() => t('components.refresh-account-access-dialog.s
 const statusLabel = computed(() => {
 	switch (props.status) {
 		case 'disabled': return t('components.refresh-account-access-dialog.disabled');
+		case 'checking': return t('components.refresh-account-access-dialog.checking');
 		case 'offline': return t('components.refresh-account-access-dialog.offline');
 		case 'failed': return t('components.refresh-account-access-dialog.library-refresh-failed');
 		case 'online': return t('components.refresh-account-access-dialog.online');

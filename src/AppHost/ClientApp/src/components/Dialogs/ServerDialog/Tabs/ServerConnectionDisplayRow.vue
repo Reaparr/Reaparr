@@ -21,7 +21,9 @@
 		<q-item-section
 			class="server-connection-row__status"
 			side>
-			<QStatus :value="connection.latestConnectionStatus?.isSuccessful ?? false" />
+			<QStatus
+				:value="connection.latestConnectionStatus?.isSuccessful ?? null"
+				:checking="loading" />
 		</q-item-section>
 		<!-- Connection Url -->
 		<q-item-section

@@ -491,7 +491,10 @@
         },
         "q-status": {
             "server-connectable": "Server ist online und verbindbar!",
-            "server-unconnectable": "Es kann keine Verbindung zum Server hergestellt werden und er ist möglicherweise offline."
+            "server-unconnectable": "Es kann keine Verbindung zum Server hergestellt werden und er ist möglicherweise offline.",
+            "checking": "Serververbindung wird geprüft…",
+            "unchecked": "Serververbindung wurde noch nicht geprüft.",
+            "disabled": "Server ist deaktiviert."
         },
         "alert-dialog": {
             "request-data-sent": "Anfragedaten gesendet:",
@@ -672,6 +675,7 @@
         "refresh-account-access-dialog": {
             "server-id": "Server-ID: {id}",
             "disabled": "In Reaparr deaktiviert. Aktualisierung übersprungen.",
+            "checking": "Serververbindung wird geprüft…",
             "online": "Online. Bibliothekszugriff aktualisiert.",
             "offline": "Server offline.",
             "unchecked": "Serverstatus nicht geprüft.",

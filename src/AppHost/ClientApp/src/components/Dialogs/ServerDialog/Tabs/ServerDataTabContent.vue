@@ -61,7 +61,10 @@
 			<tr>
 				<td>{{ t('components.server-dialog.tabs.server-data.headers.current-status') }}</td>
 				<td>
-					<QStatus :value="serverStore.getServerStatus(plexServer.id)" />
+					<QStatus
+						:value="serverStore.getServerStatus(plexServer.id)"
+						:checking="serverConnectionStore.isAnyConnectionLoadingForServer(plexServer.id) || serverConnectionStore.isServerInspectionRunning(plexServer.id)"
+						:disabled="!plexServer.isEnabled" />
 				</td>
 			</tr>
 		</tbody>
@@ -76,9 +79,11 @@
 <script setup lang="ts">
 import type { PlexServerDTO } from '@dto';
 import { useI18n } from 'vue-i18n';
+import { useServerConnectionStore, useServerStore } from '@store';
 
 const { t } = useI18n();
 const serverStore = useServerStore();
+const serverConnectionStore = useServerConnectionStore();
 
 withDefaults(
 	defineProps<{

@@ -495,7 +495,10 @@
 		},
 		"q-status": {
 			"server-connectable": "Server is online and connectable!",
-			"server-unconnectable": "Server cannot be connected to and might be offline.."
+			"server-unconnectable": "Server cannot be connected to and might be offline.",
+			"checking": "Checking server connection…",
+			"unchecked": "Server connection has not been checked.",
+			"disabled": "Server is disabled."
 		},
 		"alert-dialog": {
 			"request-data-sent": "Request data sent:",
@@ -678,6 +681,7 @@
 		"refresh-account-access-dialog": {
 			"server-id": "Server ID: {id}",
 			"disabled": "Disabled in Reaparr. Refresh skipped.",
+			"checking": "Checking server connection…",
 			"online": "Online. Library access refreshed.",
 			"offline": "Server offline.",
 			"unchecked": "Server status not checked.",

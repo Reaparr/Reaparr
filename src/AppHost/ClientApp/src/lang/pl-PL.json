@@ -491,7 +491,10 @@
         },
         "q-status": {
             "server-connectable": "Serwer jest online i można się z nim połączyć!",
-            "server-unconnectable": "Nie można połączyć się z serwerem, może być offline."
+            "server-unconnectable": "Nie można połączyć się z serwerem, może być offline.",
+            "checking": "Sprawdzanie połączenia z serwerem…",
+            "unchecked": "Połączenie z serwerem nie zostało sprawdzone.",
+            "disabled": "Serwer jest wyłączony."
         },
         "alert-dialog": {
             "request-data-sent": "Wysłano dane żądania:",
@@ -672,6 +675,7 @@
         "refresh-account-access-dialog": {
             "server-id": "ID serwera: {id}",
             "disabled": "Serwer wyłączony w Reaparr. Pominięto odświeżanie.",
+            "checking": "Sprawdzanie połączenia z serwerem…",
             "online": "Serwer online. Odświeżono dostęp do bibliotek.",
             "offline": "Serwer offline.",
             "unchecked": "Nie sprawdzono stanu serwera.",

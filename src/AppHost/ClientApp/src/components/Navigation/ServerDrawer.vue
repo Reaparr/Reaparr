@@ -10,7 +10,9 @@
 				<q-item-section
 					side
 					no-wrap>
-					<QStatus :value="serverConnectionStore.isServerConnected(server.id)" />
+					<QStatus
+						:value="serverStore.getServerStatus(server.id)"
+						:checking="serverConnectionStore.isAnyConnectionLoadingForServer(server.id) || serverConnectionStore.isServerInspectionRunning(server.id)" />
 				</q-item-section>
 
 				<q-item-section>

@@ -131,6 +131,14 @@
 								</QCol>
 							</QRow>
 							<QRow
+								v-else-if="node.isServer && node.status === 'checking'"
+								:full-width="false"
+								class="q-ml-lg">
+								<QCol>
+									<QText :value="t('components.refresh-account-access-dialog.checking')" />
+								</QCol>
+							</QRow>
+							<QRow
 								v-else-if="node.isServer && node.status === 'offline'"
 								:full-width="false"
 								class="q-ml-lg">
@@ -187,7 +195,7 @@ import type { BaseResultDTO, PlexServerAccessRapportDTO, RefreshPlexAccountAcces
 import { DialogType } from '@enums';
 import type { AccessReportStatus, QIconTooltipData } from '@interfaces';
 import { sortBy } from 'lodash-es';
-import { type AccessRefreshTarget, useAccountStore, useDialogStore, useLibraryStore, useServerStore, useSettingsStore } from '@store';
+import { type AccessRefreshTarget, useAccountStore, useDialogStore, useLibraryStore, useServerConnectionStore, useServerStore, useSettingsStore } from '@store';
 
 interface IAccessRow {
 	id: string;
@@ -221,6 +229,7 @@ const accountStore = useAccountStore();
 const dialogStore = useDialogStore();
 const libraryStore = useLibraryStore();
 const serverStore = useServerStore();
+const connectionStore = useServerConnectionStore();
 const settingsStore = useSettingsStore();
 
 const errorMessages = computed(() => {
@@ -242,7 +251,13 @@ function serverDetails(row: PlexServerAccessRapportDTO): { status: AccessReportS
 	if (!server || row.state === PlexAccessState.Revoked || row.state === PlexAccessState.Unknown) {
 		return { status: 'unchecked', lastSeenAt };
 	}
-	return { status: 'online', lastSeenAt };
+	if (row.libraryAccess.length) return { status: 'online', lastSeenAt };
+	if (connectionStore.isAnyConnectionLoadingForServer(row.plexServerId) || connectionStore.isServerInspectionRunning(row.plexServerId)) {
+		return { status: 'checking', lastSeenAt };
+	}
+	const connectionStatus = serverStore.getServerStatus(row.plexServerId);
+	if (connectionStatus === null) return { status: 'unchecked', lastSeenAt };
+	return { status: connectionStatus ? 'online' : 'offline', lastSeenAt };
 }
 
 const plexAccessNodes = computed((): IPlexAccountAccessRapportNode[] => {

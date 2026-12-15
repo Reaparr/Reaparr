@@ -491,7 +491,10 @@
         },
         "q-status": {
             "server-connectable": "Le serveur est en ligne et connectable !",
-            "server-unconnectable": "Le serveur ne peut pas être connecté et peut être hors ligne."
+            "server-unconnectable": "Le serveur ne peut pas être connecté et peut être hors ligne.",
+            "checking": "Vérification de la connexion au serveur…",
+            "unchecked": "La connexion au serveur n’a pas été vérifiée.",
+            "disabled": "Le serveur est désactivé."
         },
         "alert-dialog": {
             "request-data-sent": "Données de demande envoyées :",
@@ -673,6 +676,7 @@
         "refresh-account-access-dialog": {
             "server-id": "ID du serveur : {id}",
             "disabled": "Désactivé dans Reaparr. Actualisation ignorée.",
+            "checking": "Vérification de la connexion au serveur…",
             "online": "En ligne. Accès aux bibliothèques actualisé.",
             "offline": "Serveur hors ligne.",
             "unchecked": "État du serveur non vérifié.",
