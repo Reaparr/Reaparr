@@ -381,7 +381,9 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
     }
 
     [Test]
-    public async Task ShouldStartDownloaderWithFinalPath_WhenTempExtensionIsConfigured()
+    [Arguments(12)]
+    [Arguments(247)]
+    public async Task ShouldStartDownloaderWithFinalPath_WhenTempExtensionIsConfigured(int nameLength)
     {
         // Arrange
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
@@ -422,7 +424,9 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         });
 
         var dbContext = IDbContext;
-        var downloadTask = await dbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
+        var downloadTask = await dbContext.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+        downloadTask.FileName = new string('a', nameLength - 4) + ".mkv";
+        await dbContext.SaveChangesAsync(CancellationToken);
         var serverMachineIdentifier = await dbContext.GetPlexServerMachineIdentifierById(downloadTask.PlexServerId);
 
         SetupSpeedLimitMocks(serverMachineIdentifier);
@@ -459,7 +463,9 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         // Assert
         result.IsSuccess.ShouldBeTrue();
 
-        var expectedFinalPath = Path.Combine(downloadTask.DownloadDirectory, downloadTask.FileName);
+        result.Errors.Count.ShouldBe(0);
+        var expectedFinalPath = downloadTask.DownloadFilePath.RemoveReapTempSuffix();
+        Path.GetFileName(downloadTask.DownloadFilePath).Length.ShouldBeLessThanOrEqualTo(255);
         downloadServiceMock.Verify(
             x => x.DownloadFileTaskAsync(It.IsAny<string>(), expectedFinalPath, It.IsAny<CancellationToken>()),
             Times.Once

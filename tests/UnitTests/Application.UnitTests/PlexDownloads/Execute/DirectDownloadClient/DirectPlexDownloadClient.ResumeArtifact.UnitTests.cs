@@ -107,13 +107,15 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
     [Arguments(32, 0, 16, 16)]
     [Arguments(-1, 32, 8, 4, true)]
     [Arguments(32, 20, 8, 4, false, true)]
+    [Arguments(32, 20, 8, 4, false, false, true)]
     public async Task ShouldFinishDownload_WhenResumeArtifactIsPartialOrAlreadyRenamed(
         int partialLength,
         long availableSpace,
         long firstPosition,
         long secondPosition,
         bool renamed = false,
-        bool interrupted = false
+        bool interrupted = false,
+        bool legacy = false
     )
     {
         // Arrange
@@ -121,7 +123,8 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
             partialLength,
             availableSpace,
             firstPosition,
-            secondPosition
+            secondPosition,
+            legacy
         );
         if (renamed)
             await fileSystem.File.WriteAllBytesAsync(snapshot.FileName, [.. Enumerable.Repeat((byte)7, 31)]);
@@ -230,8 +233,14 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
             .Returns<DownloadPackage, CancellationToken>(
                 async (package, _) =>
                 {
+                    package.FileName.ShouldBe(snapshot.FileName);
                     if (interrupted)
                         package.Chunks[0].Position = 12;
+                    else if (legacy)
+                    {
+                        fileSystem.File.Move(package.FileName + package.DownloadingFileExtension, package.FileName);
+                        await fileSystem.File.WriteAllBytesAsync(package.FileName, output, CancellationToken);
+                    }
                     else
                         await fileSystem.File.WriteAllBytesAsync(task.DownloadFilePath, output, CancellationToken);
                     downloader.Raise(
@@ -289,12 +298,14 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
             result.Errors.Count.ShouldBe(0);
             (
                 await fileSystem.File.ReadAllBytesAsync(
-                    renamed ? snapshot.FileName : task.DownloadFilePath,
+                    legacy ? task.DownloadFilePath.RemoveReapTempSuffix() : renamed ? snapshot.FileName : task.DownloadFilePath,
                     CancellationToken
                 )
             ).ShouldBe(output);
         }
-        if (renamed)
+        if (legacy)
+            fileSystem.File.Exists(snapshot.FileName).ShouldBeFalse();
+        if (renamed || legacy)
             fileSystem.File.Exists(snapshot.FileName + snapshot.DownloadingFileExtension).ShouldBeFalse();
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
@@ -458,7 +469,7 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
         DownloadTaskMovieFile Task,
         DirectDownloadSnapshot Snapshot,
         IFileSystem FileSystem
-    )> CreateScenario(int partialLength, long availableSpace = 1024, long firstPosition = 8, long secondPosition = 4)
+    )> CreateScenario(int partialLength, long availableSpace = 1024, long firstPosition = 8, long secondPosition = 4, bool legacy = false)
     {
         await SetupDatabase(51001, config =>
         {
@@ -483,6 +494,11 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
         var fileSystem = Mock.Container.Resolve<IFileSystem>();
         var dbContext = IDbContext;
         var task = await dbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        if (legacy)
+        {
+            task.FileName = new string('あ', 90) + ".mkv";
+            task.DownloadFilePath.ShouldNotBe(Path.Combine(task.DownloadDirectory, task.FileName + FilePathExtensions.TempDownloadFileSuffix));
+        }
         var snapshot = new DirectDownloadSnapshot
         {
             SaveProgress = (firstPosition + secondPosition) * 100.0 / 32,
@@ -518,7 +534,7 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
         await dbContext
             .DownloadTaskMovieFile.Where(x => x.Id == taskId)
             .ExecuteUpdateAsync(
-                x => x.SetProperty(p => p.DirectDownloadSnapshot, snapshot).SetProperty(p => p.DataTotal, 32),
+                x => x.SetProperty(p => p.DirectDownloadSnapshot, snapshot).SetProperty(p => p.DataTotal, 32).SetProperty(p => p.FileName, task.FileName),
                 CancellationToken
             );
         task = await dbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);

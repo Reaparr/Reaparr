@@ -290,8 +290,13 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                                 snapshot?.SaveProgress ?? 0,
                                 snapshot?.Chunks.Count ?? 0
                             );
+                        // A rejected completion has already been renamed and cannot reuse saved offsets.
+                        if (snapshot is not null && HasRenamedDownloadFile(snapshot))
+                            snapshot = null;
+
+                        var downloadFilePath = downloadTask.DownloadFilePath;
                         var downloadResult = await DownloadAttemptAsync(
-                            downloadTask,
+                            downloadFilePath,
                             snapshot,
                             attemptDownloadUrl,
                             token
@@ -301,6 +306,12 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                         if (downloadResult.IsCancelledOrFailed)
                             return downloadResult;
 
+                        // Pre-upgrade snapshots keep their original path until the transfer succeeds.
+                        string? legacyPath = null;
+                        if (snapshot is { Chunks.Count: > 0 } && snapshot.FileName != downloadFilePath.RemoveReapTempSuffix()
+                            && snapshot.FileName == Path.Combine(downloadTask.DownloadDirectory, Path.GetFileName(downloadTask.FileName)))
+                            legacyPath = snapshot.FileName;
+
                         if (completionSource.Task.IsCompleted)
                         {
                             var completionArgs = await completionSource.Task;
@@ -308,14 +319,16 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                             return await ProcessDownloadCompletedAsync(
                                 completionArgs,
                                 downloadTaskKey,
-                                downloadTask.DownloadFilePath,
-                                downloadTask.DataTotal
+                                downloadFilePath,
+                                downloadTask.DataTotal,
+                                legacyPath
                             );
                         }
                         return await ReconcileMissingCompletionCallbackAsync(
                             downloadTaskKey,
-                            downloadTask.DownloadFilePath,
-                            downloadTask.DataTotal
+                            downloadFilePath,
+                            downloadTask.DataTotal,
+                            legacyPath
                         );
                     }
                     finally
@@ -452,17 +465,12 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         && chunk.Position <= chunk.End - chunk.Start + 1;
 
     private async Task<Result> DownloadAttemptAsync(
-        DownloadTaskFileBase downloadTask,
+        string downloadFilePath,
         DirectDownloadSnapshot? snapshot,
         string downloadUrl,
         CancellationToken cancellationToken
     )
     {
-        // Downloader renames a completed file before Reaparr verifies it. Saved offsets
-        // from a rejected completion cannot be resumed against that renamed file.
-        if (snapshot is not null && HasRenamedDownloadFile(snapshot))
-            snapshot = null;
-
         if (snapshot is { Chunks.Count: > 0 })
         {
             var artifactLength = GetValidatedResumeArtifactLength(snapshot);
@@ -491,7 +499,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                     _filename
                 );
 
-        var downloaderTargetPath = Path.Combine(downloadTask.DownloadDirectory, downloadTask.FileName);
+        var downloaderTargetPath = downloadFilePath.RemoveReapTempSuffix();
         await _downloader.DownloadFileTaskAsync(downloadUrl, downloaderTargetPath, cancellationToken);
         return Result.Ok();
     }
@@ -567,12 +575,13 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
     private async Task<Result> ReconcileMissingCompletionCallbackAsync(
         DownloadTaskKey key,
         string downloadFilePath,
-        long expectedFileSize
+        long expectedFileSize,
+        string? legacyPath
     )
     {
         var package = _downloader.Package;
 
-        var completionResult = VerifyCompletedDownload(package, downloadFilePath, expectedFileSize);
+        var completionResult = VerifyCompletedDownload(package, downloadFilePath, expectedFileSize, legacyPath);
         if (completionResult.IsFailed)
         {
             var failure = completionResult.ToResult();
@@ -614,7 +623,8 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         AsyncCompletedEventArgs args,
         DownloadTaskKey key,
         string downloadFilePath,
-        long expectedFileSize
+        long expectedFileSize,
+        string? legacyPath
     )
     {
         var package = args.UserState as DownloadPackage;
@@ -678,7 +688,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
             return errorResult;
         }
 
-        var completionResult = VerifyCompletedDownload(package, downloadFilePath, expectedFileSize);
+        var completionResult = VerifyCompletedDownload(package, downloadFilePath, expectedFileSize, legacyPath);
         if (completionResult.IsFailed)
         {
             var failure = completionResult.ToResult();
@@ -721,7 +731,8 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
     private Result<long> VerifyCompletedDownload(
         DownloadPackage? package,
         string downloadFilePath,
-        long expectedFileSize
+        long expectedFileSize,
+        string? legacyPath
     )
     {
         if (package is null)
@@ -737,14 +748,15 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         // Prefer the transfer's total; retain the indexed size when no transfer length is available.
         expectedFileSize = package.TotalFileSize > 0 ? package.TotalFileSize : expectedFileSize;
 
-        var completedFilePath = downloadFilePath.RemoveReapTempSuffix();
-        var existingPath = _file.Exists(completedFilePath) ? completedFilePath : downloadFilePath;
+        var completedFilePath = legacyPath ?? downloadFilePath.RemoveReapTempSuffix();
+        var partialPath = legacyPath is null ? downloadFilePath : legacyPath + FilePathExtensions.TempDownloadFileSuffix;
+        var existingPath = _file.Exists(completedFilePath) ? completedFilePath : partialPath;
 
         if (!_file.Exists(existingPath))
         {
             return Result
                 .Fail<long>(
-                    $"Download completion for {_filename} could not be verified because no completed file exists at '{completedFilePath}' or '{downloadFilePath}'. Expected {expectedFileSize} bytes. Package reported {package.ReceivedBytesSize} received bytes, {package.TotalFileSize} total bytes and {package.SaveProgress:F2}% save progress."
+                    $"Download completion for {_filename} could not be verified because no completed file exists at '{completedFilePath}' or '{partialPath}'. Expected {expectedFileSize} bytes. Package reported {package.ReceivedBytesSize} received bytes, {package.TotalFileSize} total bytes and {package.SaveProgress:F2}% save progress."
                 )
                 .LogError();
         }
@@ -757,6 +769,15 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                     $"Download completion for {_filename} was rejected because the file is incomplete. Expected {expectedFileSize} bytes but found {actualFileSize} bytes at '{existingPath}'. Package reported {package.ReceivedBytesSize} received bytes, {package.TotalFileSize} total bytes and {package.SaveProgress:F2}% save progress."
                 )
                 .LogError();
+        }
+
+        if (legacyPath is not null)
+        {
+            var finalPath = downloadFilePath.RemoveReapTempSuffix();
+            var move = Result.Try(() => _file.Move(existingPath, finalPath));
+            if (move.IsCancelledOrFailed)
+                return move.LogIfFailed().ToResult<long>();
+            package.FileName = finalPath;
         }
 
         return Result.Ok(actualFileSize);
