@@ -476,9 +476,6 @@
         "q-tree-view-table-row": {
             "invalid-node": "Węzeł był niezdefiniowany lub null"
         },
-        "server-library-destinations-tab-content": {
-            "no-libraries": "Ten serwer Plex nie ma bibliotek, dla których można ustawić domyślną lokalizację docelową"
-        },
         "account-selector": {
             "label": "Wybór konta",
             "all-accounts": "Wszystkie konta Plex",
