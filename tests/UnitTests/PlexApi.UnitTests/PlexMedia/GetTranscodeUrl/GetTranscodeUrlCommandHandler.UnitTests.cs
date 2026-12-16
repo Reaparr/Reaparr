@@ -24,7 +24,11 @@ public class GetTranscodeUrlCommandHandlerUnitTests : BaseUnitTest<GetTranscodeU
     [Arguments("<MPD>", HttpStatusCode.OK, false)]
     [Arguments("<!DOCTYPE MPD [<!ENTITY x 'abc'>]><MPD>&x;</MPD>", HttpStatusCode.OK, false)]
     [Arguments(Manifest, HttpStatusCode.Forbidden, false)]
-    public async Task ShouldInspectTheDownloadSessionWithoutInferringTranscoding(string body, HttpStatusCode status, bool available)
+    public async Task ShouldInspectTheDownloadSessionWithoutInferringTranscoding(
+        string body,
+        HttpStatusCode status,
+        bool available
+    )
     {
         // Arrange
         await SetupDatabase(4195, config =>
@@ -34,33 +38,50 @@ public class GetTranscodeUrlCommandHandlerUnitTests : BaseUnitTest<GetTranscodeU
             config.MovieDownloadTasksCount = 1;
         });
         var file = await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
-        var command = new GetTranscodeUrlCommand { DownloadTaskKey = file.ToKey(), MetaDataPath = "/library/metadata/56828" };
+        var command = new GetTranscodeUrlCommand
+        {
+            DownloadTaskKey = file.ToKey(),
+            MetaDataPath = "/library/metadata/56828",
+        };
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<GetDashTranscodeDecisionCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok(new GetDashTranscodeDecisionResult
-            {
-                GeneralDecisionCode = "2013",
-                GeneralDecisionText = "Remote playback requires a pass",
-                TranscodeDecisionCode = "unknown",
-                TranscodeDecisionText = "unknown",
-                VideoDecision = "unknown",
-                AudioDecision = "unknown",
-                PartDecision = "unknown",
-                TranscodedQuality = VideoQuality.None,
-                SuggestedClientType = PlexDownloadClientType.Dash,
-            }))
+            .ReturnsAsync(
+                Result.Ok(
+                    new GetDashTranscodeDecisionResult
+                    {
+                        GeneralDecisionCode = "2013",
+                        GeneralDecisionText = "Remote playback requires a pass",
+                        TranscodeDecisionCode = "unknown",
+                        TranscodeDecisionText = "unknown",
+                        VideoDecision = "unknown",
+                        AudioDecision = "unknown",
+                        PartDecision = "unknown",
+                        TranscodedQuality = VideoQuality.None,
+                        SuggestedClientType = PlexDownloadClientType.Dash,
+                    }
+                )
+            )
             .Verifiable(Times.Once());
         Uri? requested = null;
         var transport = new Mock<HttpMessageHandler>();
-        transport.Protected()
-            .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
-            .ReturnsAsync((HttpRequestMessage request, CancellationToken _) =>
-            {
-                requested = request.RequestUri;
-                return new HttpResponseMessage(status) { Content = new StringContent(body) };
-            })
+        transport
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>()
+            )
+            .ReturnsAsync(
+                (HttpRequestMessage request, CancellationToken _) =>
+                {
+                    requested = request.RequestUri;
+                    return new HttpResponseMessage(status) { Content = new StringContent(body) };
+                }
+            )
             .Verifiable(Times.Once());
-        Mock.Mock<IHttpClientFactory>().Setup(x => x.CreateClient(It.IsAny<string>())).Returns(new HttpClient(transport.Object));
+        Mock.Mock<IHttpClientFactory>()
+            .Setup(x => x.CreateClient(It.IsAny<string>()))
+            .Returns(new HttpClient(transport.Object));
 
         // Act
         var result = await Sut.ExecuteAsync(command, CancellationToken);

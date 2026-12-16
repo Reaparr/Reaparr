@@ -97,9 +97,7 @@ public static partial class DashOutputFileNameCleaner
         var resultTokens = qualityToken is null
             ? identityTokens.Concat(["WEB-DL"])
             : identityTokens.Concat(["WEB-DL", qualityToken]);
-        var sanitizedTokens = resultTokens
-            .Select(SanitizeToken)
-            .Where(token => !string.IsNullOrWhiteSpace(token));
+        var sanitizedTokens = resultTokens.Select(SanitizeToken).Where(token => !string.IsNullOrWhiteSpace(token));
 
         return string.Join('.', sanitizedTokens) + ".mkv";
     }

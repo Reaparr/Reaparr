@@ -8,7 +8,6 @@ public class DownloadTaskActionsConvertUnitTests : BaseUnitTest
     [Arguments(DownloadStatus.StorageError)]
     [Arguments(DownloadStatus.MoveError)]
     public void ShouldOfferResumeAndRestart_WhenErrorIsRecoverable(DownloadStatus status)
-
     {
         // Arrange
         DownloadActions[] expected =

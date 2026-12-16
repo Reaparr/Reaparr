@@ -244,8 +244,7 @@ public class GetDashTranscodeDecisionCommandHandler
         }
         else if (IsUnknownDecision(summary.VideoDecision))
         {
-            _log.Here()
-                .Information("Plex did not report a decision for the video stream; video decision is unknown");
+            _log.Here().Information("Plex did not report a decision for the video stream; video decision is unknown");
         }
 
         if (IsConfirmedTranscode(summary.AudioDecision))
@@ -259,8 +258,7 @@ public class GetDashTranscodeDecisionCommandHandler
         }
         else if (IsUnknownDecision(summary.AudioDecision))
         {
-            _log.Here()
-                .Information("Plex did not report a decision for the audio stream; audio decision is unknown");
+            _log.Here().Information("Plex did not report a decision for the audio stream; audio decision is unknown");
         }
 
         return Result.Ok(summary);

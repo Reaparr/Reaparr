@@ -103,6 +103,7 @@ public class DashOutputFileNameCleanerUnitTests
 
         result.ShouldBe("All.Quiet.on.the.Western.Front.2022.WEB-DL.720p.mkv");
     }
+
     [Test]
     [Arguments(
         "All Quiet on the Western Front (2022) 4K.mkv",
@@ -114,16 +115,8 @@ public class DashOutputFileNameCleanerUnitTests
         VideoQuality.None,
         "All.Quiet.on.the.Western.Front.2022.WEB-DL.mkv"
     )]
-    [Arguments(
-        "Show.Name.2024.S01E01.1080p.WEB-DL.mkv",
-        VideoQuality.Unknown,
-        "Show.Name.2024.S01E01.WEB-DL.mkv"
-    )]
-    public void ShouldOmitResolutionToken_WhenQualityIsUnknown(
-        string input,
-        VideoQuality quality,
-        string expected
-    )
+    [Arguments("Show.Name.2024.S01E01.1080p.WEB-DL.mkv", VideoQuality.Unknown, "Show.Name.2024.S01E01.WEB-DL.mkv")]
+    public void ShouldOmitResolutionToken_WhenQualityIsUnknown(string input, VideoQuality quality, string expected)
     {
         var result = DashOutputFileNameCleaner.NormalizeForDashOutput(input, quality);
 

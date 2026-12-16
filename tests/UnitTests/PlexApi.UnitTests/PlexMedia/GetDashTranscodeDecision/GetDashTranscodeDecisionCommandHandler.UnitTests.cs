@@ -631,11 +631,11 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         var logEvents = TestCorrelator.GetLogEventsFromCurrentContext();
         logEvents.Where(x => x.Level == LogEventLevel.Warning).ShouldBeEmpty();
         logEvents.ShouldContain(x =>
-            x.Level == LogEventLevel.Information
-            && x.RenderMessage().Contains("video decision is unknown"));
+            x.Level == LogEventLevel.Information && x.RenderMessage().Contains("video decision is unknown")
+        );
         logEvents.ShouldContain(x =>
-            x.Level == LogEventLevel.Information
-            && x.RenderMessage().Contains("audio decision is unknown"));
+            x.Level == LogEventLevel.Information && x.RenderMessage().Contains("audio decision is unknown")
+        );
 
         Mock.Mock<IPlexApiClientFactory>().Verify();
     }
@@ -703,12 +703,8 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         result.Value.AudioDecision.ShouldBe("Transcode");
         var logEvents = TestCorrelator.GetLogEventsFromCurrentContext();
         var warnings = logEvents.Where(x => x.Level == LogEventLevel.Warning).ToList();
-        warnings
-            .Count(x => x.RenderMessage().Contains("Video is being transcoded"))
-            .ShouldBe(1);
-        warnings
-            .Count(x => x.RenderMessage().Contains("Audio is being transcoded"))
-            .ShouldBe(1);
+        warnings.Count(x => x.RenderMessage().Contains("Video is being transcoded")).ShouldBe(1);
+        warnings.Count(x => x.RenderMessage().Contains("Audio is being transcoded")).ShouldBe(1);
         logEvents.ShouldNotContain(x => x.RenderMessage().Contains("decision is unknown"));
 
         Mock.Mock<IPlexApiClientFactory>().Verify();

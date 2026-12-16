@@ -19,12 +19,15 @@ internal static class DashManifest
 
             await response.Content.LoadIntoBufferAsync(MAX_BYTES, timeout.Token);
             await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
-            using var reader = XmlReader.Create(stream, new XmlReaderSettings
-            {
-                DtdProcessing = DtdProcessing.Prohibit,
-                XmlResolver = null,
-                MaxCharactersInDocument = MAX_BYTES,
-            });
+            using var reader = XmlReader.Create(
+                stream,
+                new XmlReaderSettings
+                {
+                    DtdProcessing = DtdProcessing.Prohibit,
+                    XmlResolver = null,
+                    MaxCharactersInDocument = MAX_BYTES,
+                }
+            );
             return Parse(XElement.Load(reader));
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -56,7 +59,10 @@ internal static class DashManifest
             var type = Attribute("contentType") ?? Attribute("mimeType")?.Split('/')[0];
             var height = Positive("height");
             var width = Positive("width");
-            type ??= height != null || width != null ? "video" : Attribute("audioSamplingRate") != null ? "audio" : null;
+            type ??=
+                height != null || width != null ? "video"
+                : Attribute("audioSamplingRate") != null ? "audio"
+                : null;
             if (type is not ("video" or "audio"))
                 continue;
 
@@ -67,7 +73,10 @@ internal static class DashManifest
                 continue;
 
             var codec = Attribute("codecs");
-            if (codec is not { Length: > 0 and <= 96 } || !codec.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_' or ',' or ' '))
+            if (
+                codec is not { Length: > 0 and <= 96 }
+                || !codec.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_' or ',' or ' ')
+            )
                 codec = null;
             best = new DashRepresentation(width, height, codec, bandwidth);
         }
