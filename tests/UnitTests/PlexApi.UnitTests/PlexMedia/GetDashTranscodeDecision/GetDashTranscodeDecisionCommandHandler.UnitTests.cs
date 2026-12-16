@@ -16,7 +16,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
 
     private IDisposable SetupFactory(
         HttpStatusCode status,
-        MediaContainerWithDecision? body = null,
+        object? body = null,
         Action<HttpRequestMessage>? inspect = null
     )
     {
@@ -276,7 +276,9 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
     }
 
     [Test]
-    public async Task ShouldReturnMappedDecisionSummary_WhenDecisionContainsVideoAndAudioStreams()
+    [Arguments(42)]
+    [Arguments("42")]
+    public async Task ShouldReturnMappedDecisionSummary_WhenDecisionContainsVideoAndAudioStreams(object sectionId)
     {
         // Arrange
         await SetupDatabase(4103, config =>
@@ -289,8 +291,9 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         var plexServer = await dbContext.PlexServers.FirstOrDefaultAsync(CancellationToken);
         plexServer.ShouldNotBeNull();
 
-        var response = FakePlexApiData.GetMakeDecisionResponse(HttpStatusCode.OK, new Seed(4103));
-        using var fixture = SetupFactory(HttpStatusCode.OK, response.MediaContainerWithDecision, request =>
+        var response = Newtonsoft.Json.Linq.JObject.Parse(FakePlexApiData.GetMakeDecisionMediaContainerJsonText());
+        response["MediaContainer"]!["Metadata"]![0]!["librarySectionID"] = new Newtonsoft.Json.Linq.JValue(sectionId);
+        using var fixture = SetupFactory(HttpStatusCode.OK, response, request =>
         {
             request.RequestUri!.AbsolutePath.ShouldBe("/video/:/transcode/universal/decision");
             var query = System.Web.HttpUtility.ParseQueryString(request.RequestUri.Query);

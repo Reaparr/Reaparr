@@ -77,8 +77,8 @@ public class GetAccessiblePlexServersCommandHandler
                     Presence = x.Presence,
                     HttpsRequired = x.HttpsRequired,
                     PublicAddressMatches = x.PublicAddressMatches,
-                    DnsRebindingProtection = x.DnsRebindingProtection,
-                    NatLoopbackSupported = x.NatLoopbackSupported,
+                    DnsRebindingProtection = x.DnsRebindingProtection ?? false,
+                    NatLoopbackSupported = x.NatLoopbackSupported ?? false,
                     PlexAccountServers = [],
                     PlexLibraries = [],
                     ServerStatus = [],
@@ -145,7 +145,12 @@ public class GetAccessiblePlexServersCommandHandler
         foreach (var device1 in deviceList1)
         {
             var device2 = deviceList2.FirstOrDefault(x => x.ClientIdentifier == device1.ClientIdentifier);
-            if (device2?.Connections is not { Count: > 0 } otherConnections)
+            if (device2 is null)
+                continue;
+
+            device1.DnsRebindingProtection ??= device2.DnsRebindingProtection;
+            device1.NatLoopbackSupported ??= device2.NatLoopbackSupported;
+            if (device2.Connections is not { Count: > 0 } otherConnections)
                 continue;
 
             device1.Connections = device1

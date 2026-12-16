@@ -837,8 +837,8 @@
       },
       "OpenPlexApi": {
         "type": "Transitive",
-        "resolved": "0.4.0-preview",
-        "contentHash": "1wssf84gy+kTqm3rmxB2XWjJe1l8y3pI29AECyhORueceizLeBDucxyZD+lpqXH9005dJZpPrUrLj4pDPLl9DQ==",
+        "resolved": "0.4.1-preview",
+        "contentHash": "zxXogalMdncRGuth12Iv/H7dqleYPOlMEL38jExKR8dzMR2+ZiB4BLmcHWLWR9zT5LnbcNgri5V7o8sfABMTLQ==",
         "dependencies": {
           "Microsoft.Extensions.Hosting": "10.0.1",
           "Microsoft.Extensions.Http": "10.0.1",
@@ -1356,7 +1356,7 @@
         "dependencies": {
           "Autofac": "[9.3.5, )",
           "FastEndpoints": "[9.0.0, )",
-          "OpenPlexApi": "[0.4.0-preview, )",
+          "OpenPlexApi": "[0.4.1-preview, )",
           "Polly.Core": "[8.9.1, )",
           "Reaparr.Application.Contracts": "[1.0.0, )",
           "Reaparr.Data.Contracts": "[1.0.0, )",

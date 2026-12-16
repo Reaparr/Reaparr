@@ -136,6 +136,39 @@ public class GetLibrarySectionsCommandHandlerUnitTests : BaseUnitTest<GetLibrary
     }
 
     [Test]
+    public async Task ShouldReturnAllSections_WhenPlexMixesVisibilityCodes()
+    {
+        // Arrange
+        await SetupDatabase(9303, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+        });
+        var serverId = await IDbContext.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
+        var sections = new[] { Section("1", "Movies", 0), Section("2", "Series", "1"), Section("3", "Archive", 2) };
+
+        static object Section(string key, string title, object hidden) =>
+            new
+            {
+                key,
+                title,
+                type = "movie",
+                language = "en",
+                uuid = key,
+                hidden,
+            };
+        using var fixture = SetSectionsResponse(new { MediaContainer = new { Directory = sections } });
+
+        // Act
+        var result = await Sut.ExecuteAsync(new GetLibrarySectionsCommand(serverId), CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.ShouldBeEmpty();
+        result.Value.Select(x => (x.Key, x.Title)).ShouldBe([("1", "Movies"), ("2", "Series"), ("3", "Archive")]);
+    }
+
+    [Test]
     public async Task ShouldClassifyLibraryFamiliesWithoutChangingItemTypes_WhenReadingSections()
     {
         // Arrange

@@ -34,9 +34,9 @@
       },
       "OpenPlexApi": {
         "type": "Direct",
-        "requested": "[0.4.0-preview, )",
-        "resolved": "0.4.0-preview",
-        "contentHash": "1wssf84gy+kTqm3rmxB2XWjJe1l8y3pI29AECyhORueceizLeBDucxyZD+lpqXH9005dJZpPrUrLj4pDPLl9DQ==",
+        "requested": "[0.4.1-preview, )",
+        "resolved": "0.4.1-preview",
+        "contentHash": "zxXogalMdncRGuth12Iv/H7dqleYPOlMEL38jExKR8dzMR2+ZiB4BLmcHWLWR9zT5LnbcNgri5V7o8sfABMTLQ==",
         "dependencies": {
           "Microsoft.Extensions.Hosting": "10.0.1",
           "Microsoft.Extensions.Http": "10.0.1",

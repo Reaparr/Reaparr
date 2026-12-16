@@ -127,6 +127,59 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
     }
 
     [Test]
+    [Arguments(null, null, null, null, false, false)]
+    [Arguments(null, false, true, true, true, false)]
+    [Arguments(false, null, true, true, false, true)]
+    [Arguments(true, true, null, null, true, true)]
+    public async Task ShouldUseReportedNetworkFlags_WhenResourceViewsOmitFlags(
+        bool? dns,
+        bool? nat,
+        bool? expandedDns,
+        bool? expandedNat,
+        bool expectedDns,
+        bool expectedNat
+    )
+    {
+        // Arrange
+        await SetupDatabase(1234, config => config.PlexAccountCount = 1);
+        var account = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
+        var device = FakePlexApiData.GetServerResource(new Seed(939)).Generate();
+        var response = FakePlexApiData.GetServerResourcesResponse(HttpStatusCode.OK, new Seed(940), [device]);
+        var json = SerializeDevices(response);
+
+        string ResourceView(bool? dnsFlag, bool? natFlag)
+        {
+            var devices = Newtonsoft.Json.Linq.JArray.Parse(json);
+            var server = (Newtonsoft.Json.Linq.JObject)devices.Single();
+            server.Remove("dnsRebindingProtection");
+            server.Remove("natLoopbackSupported");
+            if (dnsFlag.HasValue)
+                server["dnsRebindingProtection"] = dnsFlag.Value;
+            if (natFlag.HasValue)
+                server["natLoopbackSupported"] = natFlag.Value;
+            return devices.ToString(Formatting.None);
+        }
+
+        using var fixture = SetCallMock(
+            account,
+            (HttpStatusCode.OK, ResourceView(dns, nat)),
+            (HttpStatusCode.OK, ResourceView(expandedDns, expandedNat))
+        );
+
+        // Act
+        var result = await Sut.ExecuteAsync(new GetAccessiblePlexServersCommand(account.Id), CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.ShouldBeEmpty();
+        result.Value.ObservedServerIdentifiers.ShouldNotBeNull().Single().ShouldBe(device.ClientIdentifier);
+        var server = result.Value.Servers.Single().PlexServer;
+        server.MachineIdentifier.ShouldBe(device.ClientIdentifier);
+        server.DnsRebindingProtection.ShouldBe(expectedDns);
+        server.NatLoopbackSupported.ShouldBe(expectedNat);
+    }
+
+    [Test]
     public async Task ShouldRemoveDuplicateConnections_WhenMultipleServersHaveTheSameConnection()
     {
         // Arrange
