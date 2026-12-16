@@ -5,24 +5,38 @@
 		:type="{} as IAccountDialog"
 		cy="account-dialog-form"
 		close-button
-		@opened="accountDialogStore.openDialog"
+		@opened="onDialogOpened"
 		@closed="accountDialogStore.closeDialog">
 		<!-- Dialog Header -->
 		<template #title>
-			<QRow>
-				<QCol>
+			<div class="row items-center no-wrap q-pr-xl">
+				<div class="col ellipsis">
 					<QText
 						size="h5"
 						bold="bold">
 						{{ getDialogHeader }}
 					</QText>
-				</QCol>
-			</QRow>
+				</div>
+				<div
+					v-if="!accountDialogStore.isNewAccount || accountDialogStore.isValidated"
+					class="col-auto row items-center no-wrap"
+					data-cy="account-dialog-passes">
+					<QSpinnerDots
+						v-if="accountDialogStore.subscriptionLoading"
+						color="primary"
+						size="20px"
+						:aria-label="$t('components.account-subscription.loading')" />
+					<QGlowChip
+						v-else
+						:color="passChip.color"
+						:tooltip="passChip.tooltip"
+						:value="passChip.value"
+						:cy="`account-subscription-pass-chip-${passChip.cy}`" />
+				</div>
+			</div>
 		</template>
 		<template #default>
-			<div>
-				<AccountForm />
-			</div>
+			<AccountForm />
 		</template>
 		<!-- Dialog Actions	-->
 		<template #actions>
@@ -143,6 +157,15 @@ const validationStyle = computed(
 	},
 );
 
+const { getSubscriptionPassChip } = usePlexSubscriptionDisplay();
+const passChip = computed(() => getSubscriptionPassChip(accountDialogStore));
+
+function onDialogOpened(data: IAccountDialog) {
+	accountDialogStore.openDialog(data);
+	if (data.accountId > 0) {
+		useSubscription(accountDialogStore.refreshAccountDetails().subscribe());
+	}
+}
 function validatePlexAccount() {
 	useSubscription(accountDialogStore.validatePlexAccount().subscribe());
 }

@@ -1377,6 +1377,12 @@ export enum PlexAccessState {
   Granted = "Granted",
 }
 
+export enum PlexSubscriptionStatus {
+  Unknown = "Unknown",
+  Inactive = "Inactive",
+  Active = "Active",
+}
+
 export interface PlexAccountDTO {
   is2Fa: boolean;
   authenticationToken: string;
@@ -1385,6 +1391,8 @@ export interface PlexAccountDTO {
   displayName: string;
   email: string;
   hasPassword: boolean;
+  hasPlexPass: boolean;
+  hasRemoteWatchPass: boolean;
   /** @format int32 */
   id: number;
   isEnabled: boolean;
@@ -1395,6 +1403,11 @@ export interface PlexAccountDTO {
   plexId: number;
   plexLibraryAccess: ListOfInt32;
   plexServerAccess: ListOfInt32;
+  /** @format date-time */
+  subscribedAt?: null | string;
+  subscriptionDescription?: null | string;
+  subscriptionPlan?: null | string;
+  subscriptionStatus: PlexSubscriptionStatus;
   title: string;
   username: string;
   uuid: string;
@@ -2708,11 +2721,18 @@ export interface ValidatePlexCredentialsDTO {
   authenticationToken: string;
   clientId: string;
   email: string;
+  hasPlexPass: boolean;
+  hasRemoteWatchPass: boolean;
   isUnAuthorized: boolean;
   isValidated: boolean;
   password: string;
   /** @format int64 */
   plexId: number;
+  /** @format date-time */
+  subscribedAt?: null | string;
+  subscriptionDescription?: null | string;
+  subscriptionPlan?: null | string;
+  subscriptionStatus: PlexSubscriptionStatus;
   title: string;
   username: string;
   uuid: string;
@@ -2751,10 +2771,17 @@ export interface ValidatePlexTokenEndpointResponse {
   clientId: string;
   customAuthenticationToken: string;
   email: string;
+  hasPlexPass: boolean;
+  hasRemoteWatchPass: boolean;
   isUnAuthorized: boolean;
   isValidated: boolean;
   /** @format int64 */
   plexId: number;
+  /** @format date-time */
+  subscribedAt?: null | string;
+  subscriptionDescription?: null | string;
+  subscriptionPlan?: null | string;
+  subscriptionStatus: PlexSubscriptionStatus;
   title: string;
   username: string;
   uuid: string;

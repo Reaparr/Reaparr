@@ -52,6 +52,12 @@ export const useAccountStore = defineStore(StoreNames.AccountStore, () => {
 				}),
 			);
 		},
+		updateAccountInStore(account: PlexAccountDTO) {
+			const index = state.accounts.findIndex((x) => x.id === account.id);
+			if (index !== -1) {
+				state.accounts.splice(index, 1, account);
+			}
+		},
 		refreshAccess(target: AccessRefreshTarget) {
 			return defer(() => {
 				if (state.pendingAccessRefresh) return EMPTY;

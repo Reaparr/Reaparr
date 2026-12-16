@@ -185,6 +185,32 @@
             "edit-account-title": "Edytuj konto Plex: {name}",
             "generate-token-button": "Generuj token"
         },
+        "account-subscription": {
+            "loading": "Sprawdzanie subskrypcji...",
+            "column": {
+                "validated-at": "Zwalidowano",
+                "pass": "Karnet",
+                "status": "Status subskrypcji",
+                "plan": "Plan",
+                "subscribed-at": "Data subskrypcji"
+            },
+            "pass": {
+                "plex-pass": "Plex Pass",
+                "remote-watch-pass": "Remote Watch Pass",
+                "none": "Brak karnetu",
+                "unknown": "Nieznany"
+            },
+            "status": {
+                "active": "Aktywna",
+                "inactive": "Nieaktywna",
+                "unknown": "Nieznany — zwaliduj konto, aby sprawdzić"
+            },
+            "plan": {
+                "monthly": "Miesięczny",
+                "yearly": "Roczny",
+                "lifetime": "Dożywotni"
+            }
+        },
         "connection-progress-text": {
             "retry-connection": "Próba ponownego połączenia, { attemptIndex } z { attemptCount } prób.",
             "connection-connectable": "Połączenie jest dobre!",
@@ -512,7 +538,7 @@
             },
             "invalid-token": "Dane logowania lub token były nieprawidłowe i/lub wygasły.",
             "invalid-credentials": "Nazwa użytkownika lub hasło są nieprawidłowe. Sprawdź dane logowania i spróbuj ponownie.",
-            "sub-header": "Token: {authToken} należy do konta Plex:",
+            "sub-header": "Ten token należy do następującego konta Plex:",
             "title": "Walidacja tokena uwierzytelniającego Plex.tv"
         },
         "downloads-table": {

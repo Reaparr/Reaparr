@@ -11,43 +11,14 @@
 			<QSubHeader
 				v-if="accountDialogStore.isValidated"
 				class="ph-no-capture">
-				{{ $t('components.account-token-validate-dialog.sub-header',
-					{ authToken: accountDialogStore.authenticationToken })
-				}}
+				{{ $t('components.account-token-validate-dialog.sub-header') }}
 			</QSubHeader>
 		</template>
 		<template #default>
 			<div>
-				<q-markup-table
+				<AccountDetailsTable
 					v-if="accountDialogStore.isValidated"
-					wrap-cells>
-					<tbody>
-						<tr>
-							<td>
-								<QText :value="$t('components.account-token-validate-dialog.column.title')" />
-							</td>
-							<td>
-								<QText :value="accountDialogStore.title" />
-							</td>
-						</tr>
-						<tr>
-							<td>
-								<QText :value="$t('components.account-token-validate-dialog.column.username')" />
-							</td>
-							<td>
-								<QText :value="accountDialogStore.username" />
-							</td>
-						</tr>
-						<tr>
-							<td>
-								<QText :value="$t('components.account-token-validate-dialog.column.email')" />
-							</td>
-							<td>
-								<QText :value="accountDialogStore.email" />
-							</td>
-						</tr>
-					</tbody>
-				</q-markup-table>
+					cy="auth-token-validation-dialog-details-table" />
 
 				<QAlert
 					v-else

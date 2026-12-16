@@ -13,6 +13,7 @@ import { times } from 'lodash-es';
 import type { MockConfig } from '@mock';
 import {
 	PlexAccessState,
+	PlexSubscriptionStatus,
 	type PlexAccountDTO, type PlexLibraryAccessRapportDTO,
 	type PlexLibraryDTO,
 	type PlexServerAccessRapportDTO,
@@ -63,6 +64,12 @@ export function generatePlexAccount({
 		verificationCode: '',
 		plexLibraryAccess: plexLibraryIds,
 		plexServerAccess: plexServerIds,
+		subscriptionStatus: PlexSubscriptionStatus.Unknown,
+		hasPlexPass: false,
+		hasRemoteWatchPass: false,
+		subscriptionDescription: null,
+		subscriptionPlan: null,
+		subscribedAt: null,
 	};
 
 	return Object.assign(value, partialData);

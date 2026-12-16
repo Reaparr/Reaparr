@@ -25,6 +25,7 @@
 </template>
 
 <script setup lang="ts">
+import type { NamedColor } from 'quasar';
 import type { PlexAccountDTO } from '@dto';
 import { useAccountStore } from '@store';
 
@@ -34,9 +35,10 @@ const props = defineProps<{
 
 const { t } = useI18n();
 const accountStore = useAccountStore();
+const { getSubscriptionPassChip } = usePlexSubscriptionDisplay();
 
 const isNew = computed(() => !props.account);
-const accountChips = computed<Array<{ value: string; color: 'positive' | 'negative' }>>(() => {
+const accountChips = computed<Array<{ value: string; color: NamedColor }>>(() => {
 	if (!props.account) return [];
 
 	return [
@@ -48,6 +50,7 @@ const accountChips = computed<Array<{ value: string; color: 'positive' | 'negati
 			value: props.account.isEnabled ? t('general.commands.enabled') : t('general.commands.disabled'),
 			color: props.account.isEnabled ? 'positive' : 'negative',
 		},
+		getSubscriptionPassChip(props.account),
 	];
 });
 
