@@ -63,8 +63,7 @@ public class GetIntegrationsEndpoint : EndpointWithoutRequest<ResultDTO<List<Int
             .ToListAsync(ct);
         var notifications = _notifications;
         var apprise = await _dbContext
-            .AppriseNotificationIntegrations
-            .Select(x => new IntegrationSummary
+            .AppriseNotificationIntegrations.Select(x => new IntegrationSummary
             {
                 Id = x.Id,
                 Type = IntegrationType.Apprise,
@@ -76,8 +75,7 @@ public class GetIntegrationsEndpoint : EndpointWithoutRequest<ResultDTO<List<Int
             })
             .ToListAsync(ct);
         var webhooks = await _dbContext
-            .WebhookNotificationIntegrations
-            .Select(x => new IntegrationSummary
+            .WebhookNotificationIntegrations.Select(x => new IntegrationSummary
             {
                 Id = x.Id,
                 Type = IntegrationType.Webhook,

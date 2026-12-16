@@ -20,14 +20,12 @@ public sealed partial class NotificationDispatcher
         using (var db = await _dbContextFactory.CreateAsync())
         {
             destinations = await db
-                .WebhookNotificationIntegrations
-                .Where(x => x.Enabled && !string.IsNullOrWhiteSpace(x.Url))
+                .WebhookNotificationIntegrations.Where(x => x.Enabled && !string.IsNullOrWhiteSpace(x.Url))
                 .Select(x => ToDestination(x))
                 .ToListAsync(cancellationToken);
             destinations.AddRange(
                 await db
-                    .AppriseNotificationIntegrations
-                    .Where(x =>
+                    .AppriseNotificationIntegrations.Where(x =>
                         x.Enabled && !string.IsNullOrWhiteSpace(x.Url) && !string.IsNullOrWhiteSpace(x.ConfigId)
                     )
                     .Select(x => ToDestination(x))
