@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Reaparr.Application.UnitTests;
 
 public class RefreshPlexServerAccountsAccessEndpointUnitTests
@@ -7,6 +9,70 @@ public class RefreshPlexServerAccountsAccessEndpointUnitTests
         ResultDTO<List<RefreshPlexAccountAccessRapportDTO>>
     >
 {
+    [Test]
+    public async Task ShouldKeepCompletedAccountAndStopAtSharedDeadline_WhenServerRefreshRunsOutOfTime()
+    {
+        var clock = new Mock<TimeProvider>();
+        long now = 0;
+        clock.SetupGet(x => x.TimestampFrequency).Returns(TimeSpan.TicksPerSecond);
+        clock.Setup(x => x.GetTimestamp()).Returns(() => now);
+        SetupDependencies(builder => builder.RegisterInstance(clock.Object).As<TimeProvider>());
+        await SetupDatabase(76213, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 2;
+        });
+        var serverId = await IDbContext.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
+        var ids = await IDbContext.PlexAccountServers.Select(x => x.PlexAccountId).ToListAsync(CancellationToken);
+        ids.Count.ShouldBe(2);
+        var executor = Mock.Mock<ICommandExecutor>();
+        var completed = 0;
+        executor
+            .Setup(x =>
+                x.Send(
+                    It.Is<RefreshPlexAccountAccessCommand>(c => ids.Contains(c.PlexAccountId) && c.BatchStartedAt == 0),
+                    CancellationToken
+                )
+            )
+            .Returns(
+                (ICommand<Result<List<RefreshPlexAccountAccessRapportDTO>>> request, CancellationToken _) =>
+                {
+                    completed = ((RefreshPlexAccountAccessCommand)request).PlexAccountId;
+                    now = TimeSpan.FromSeconds(24).Ticks;
+                    return Task.FromResult(
+                        Result.Ok(
+                            new List<RefreshPlexAccountAccessRapportDTO> { new(completed, "Account") { Access = [] } }
+                        )
+                    );
+                }
+            )
+            .Verifiable(Times.Once());
+        Mock.Mock<ITelemetry>()
+            .Setup(x =>
+                x.PlexAccessRefreshRequested(
+                    TelemetryScope.Server,
+                    It.IsAny<Result<List<RefreshPlexAccountAccessRapportDTO>>>(),
+                    null,
+                    serverId,
+                    2
+                )
+            )
+            .Verifiable(Times.Once());
+
+        var response = await TestEndpointHandleAsync(
+            new RefreshPlexServerAccountsAccessEndpointRequest { PlexServerId = serverId },
+            services => services.AddSingleton(clock.Object)
+        );
+
+        response.Response.ShouldNotBeNull().IsSuccess.ShouldBeFalse();
+        response
+            .Response.Errors.Single()
+            .Message.ShouldBe("The account refresh deadline was reached. Retry the refresh.");
+        response.Response.Value.ShouldNotBeNull().Single().PlexAccountId.ShouldBe(completed);
+        executor.Verify();
+        Mock.Mock<ITelemetry>().Verify();
+    }
+
     [Test]
     [Arguments(false, false)]
     [Arguments(true, false)]
@@ -31,6 +97,7 @@ public class RefreshPlexServerAccountsAccessEndpointUnitTests
             .Select(x => new { x.PlexAccountId, x.PlexServerId })
             .ToListAsync(CancellationToken);
         before.Select(x => x.PlexAccountId).ShouldBe(accounts.Select(x => x.Id));
+        var startedAt = TimeProvider.System.GetTimestamp();
         var reports = accounts
             .Select(a => new RefreshPlexAccountAccessRapportDTO(a.Id, a.DisplayName) { Access = [] })
             .ToList();
@@ -49,7 +116,9 @@ public class RefreshPlexServerAccountsAccessEndpointUnitTests
             Mock.Mock<ICommandExecutor>()
                 .Setup(x =>
                     x.Send(
-                        It.Is<RefreshPlexAccountAccessCommand>(c => c.PlexAccountId == report.PlexAccountId),
+                        It.Is<RefreshPlexAccountAccessCommand>(c =>
+                            c.PlexAccountId == report.PlexAccountId && c.BatchStartedAt >= startedAt
+                        ),
                         CancellationToken
                     )
                 )
@@ -75,7 +144,8 @@ public class RefreshPlexServerAccountsAccessEndpointUnitTests
 
         // Act
         var response = await TestEndpointHandleAsync(
-            new RefreshPlexServerAccountsAccessEndpointRequest { PlexServerId = serverId }
+            new RefreshPlexServerAccountsAccessEndpointRequest { PlexServerId = serverId },
+            services => services.AddSingleton(TimeProvider.System)
         );
 
         // Assert

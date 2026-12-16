@@ -262,7 +262,10 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
 
                     void AddCandidate(string path)
                     {
-                        if (!path.StartsWith(category + Path.DirectorySeparatorChar, StringComparison.Ordinal) || (saved is not null && saved != path))
+                        if (
+                            !path.StartsWith(category + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                            || (saved is not null && saved != path)
+                        )
                             return;
                         if (!unique.TryAdd(path, file))
                             shared.Add(path);
@@ -312,7 +315,12 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
                                 if (unique.TryGetValue(partial, out var currentOwner) && currentOwner.Id != owner.Id)
                                     shared.Add(partial);
                             }
-                            var legacy = Path.GetFullPath(Path.Combine(directory, Path.GetFileName(owner.FileName) + FilePathExtensions.TempDownloadFileSuffix));
+                            var legacy = Path.GetFullPath(
+                                Path.Combine(
+                                    directory,
+                                    Path.GetFileName(owner.FileName) + FilePathExtensions.TempDownloadFileSuffix
+                                )
+                            );
                             if (unique.TryGetValue(legacy, out var selected) && selected.Id != owner.Id)
                                 shared.Add(legacy);
                         }

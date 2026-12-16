@@ -5,8 +5,11 @@ namespace Reaparr.Environment;
 
 public class AppRuntimeInfo : IAppRuntimeInfo
 {
+    // Program creates its logger before Autofac constructs the runtime used by telemetry.
+    private static readonly string _processRunId = Guid.NewGuid().ToString("N");
+
     /// <inheritdoc/>
-    public string AppRunId { get; } = Guid.NewGuid().ToString("N");
+    public string AppRunId => _processRunId;
 
     public string DotnetEnvironment => GetEnvironmentVariable(EnvKeys.DotNetEnvironment) ?? string.Empty;
 

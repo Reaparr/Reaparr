@@ -3,7 +3,7 @@ import IntegrationOverview from '@components/Views/Settings/Integrations/Integra
 import { mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { of, Subject } from 'rxjs';
-import { IntegrationType } from '@dto';
+import { IntegrationType, TestConnectionStatus } from '@dto';
 import { createI18n } from 'vue-i18n';
 import type { SetupContext } from 'vue';
 import { useDialogStore } from '@store';
@@ -33,7 +33,7 @@ const integration = { id: 'abc', displayName: 'Automation', enabled: true, url: 
 const stubs = {
 	QSection: { template: '<section><slot /></section>' }, QCard: { template: '<article><slot /></article>' }, QCardSection: { template: '<div><slot /></div>' },
 	QCardDialog: { name: 'QCardDialog', template: '<div><slot /><slot name="actions" /></div>' },
-	OverviewCard: { template: '<button :aria-label="ariaLabel" :data-cy="cy" @click="$emit(\'click\')">{{ title }}</button>', props: ['ariaLabel', 'cy', 'title'], emits: ['click'] },
+	OverviewCard: { template: '<button :aria-label="ariaLabel" :data-cy="cy" @click="$emit(\'click\')">{{ title }}<span v-for="chip in chips" :key="chip.value">{{ chip.value }}</span></button>', props: ['ariaLabel', 'cy', 'title', 'chips'], emits: ['click'] },
 	ConfirmationDialog: true, DeleteButton: true,
 	SaveButton: { template: '<button type="button" :data-cy="cy" @click="$emit(\'click\')">Save</button>', props: ['cy'], emits: ['click'] },
 	BaseButton: { template: '<button type="button" :data-cy="cy" @click="$emit(\'click\')">{{ label }}</button>', props: ['cy', 'label'], emits: ['click'] },
@@ -58,6 +58,28 @@ describe('notification integrations settings', () => {
 		integrationsApi.getEvents.mockReturnValue(of({ isSuccess: true, value: [event, secondEvent] }));
 		integrationsApi.getWebhook.mockReturnValue(of({ isSuccess: true, value: integration }));
 		getIntegrationsEndpoint.mockReturnValue(of({ isSuccess: true, value: [] }));
+	});
+	it('shows startup reachability separately from delivery, disabled and unconfigured states', async () => {
+		const summary = { enabled: true, configured: true, baseUrl: integration.url, type: IntegrationType.Webhook };
+		const startupCheck = { status: TestConnectionStatus.Success, httpStatusCode: 204, testedAt: '2026-01-01T00:00:00Z' };
+		getIntegrationsEndpoint.mockReturnValue(of({ isSuccess: true, value: [
+			{ ...summary, id: '1', name: 'Alerts', type: IntegrationType.Apprise, startupCheck },
+			{ ...summary, id: '2', name: 'New' },
+			{ ...summary, id: '3', name: 'Post only', startupCheck: { ...startupCheck, status: TestConnectionStatus.Unknown, httpStatusCode: 405 } },
+			{ ...summary, id: '4', name: 'Denied', startupCheck: { ...startupCheck, status: TestConnectionStatus.InvalidApiKey, httpStatusCode: 403 } },
+			{ ...summary, id: '5', name: 'Offline', startupCheck: { ...startupCheck, status: TestConnectionStatus.ConnectionFailed, httpStatusCode: null } },
+			{ ...summary, id: '6', name: 'Paused', enabled: false, startupCheck },
+			{ ...summary, id: '7', name: 'Incomplete', configured: false },
+			{ ...summary, id: '8', name: 'Sonarr', type: IntegrationType.Sonarr },
+		] }));
+		const wrapper = mountSettings();
+		await wrapper.vm.$nextTick();
+		expect(wrapper.findAll('[data-cy="integration-card"] span').map((chip) => chip.text())).toEqual([
+			'Reachable at startup', 'Not checked', 'HEAD not supported', 'HEAD: HTTP 403',
+			'Connection check failed.', 'Disabled', 'Not configured', 'Configured',
+		]);
+		expect(appriseApi.checkConnection).not.toHaveBeenCalled();
+		expect(webhooksApi.checkConnection).not.toHaveBeenCalled();
 	});
 	it('retries a failed event load in the dialog without losing the draft', async () => {
 		integrationsApi.getEvents.mockReturnValueOnce(of({ isSuccess: false, errors: [{ message: 'Events unavailable' }] }));

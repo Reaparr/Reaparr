@@ -2113,7 +2113,18 @@ export const usePhotoBrowsingStore = defineStore(StoreNames.PhotoBrowsingStore, 
 		}
 		if (state.view === 'albums') {
 			const album = feedMaps.albums.get(index) as PhotoAlbumBrowseDTO | undefined;
-			return album ? { kind: PhotoItemKind.Album, album, index } : null;
+			if (!album) return null;
+			if (!settingsStore.shouldMaskServerNames && !settingsStore.shouldMaskLibraryNames) {
+				return { kind: PhotoItemKind.Album, album, index };
+			}
+			return {
+				kind: PhotoItemKind.Album, index,
+				album: {
+					...album,
+					plexServerName: settingsStore.displayName('server', album.plexServerId, album.plexServerName),
+					plexLibraryTitle: settingsStore.displayName('library', album.plexLibraryId, album.plexLibraryTitle),
+				},
+			};
 		}
 		if (state.view === 'folders') {
 			if (index < state.folders.totalCount) {

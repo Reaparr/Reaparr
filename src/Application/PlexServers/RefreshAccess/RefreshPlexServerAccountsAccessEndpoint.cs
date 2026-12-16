@@ -21,16 +21,19 @@ public class RefreshPlexServerAccountsAccessEndpoint
     private readonly IReaparrDbContext _dbContext;
     private readonly ICommandExecutor _commandExecutor;
     private readonly ITelemetry _telemetry;
+    private readonly TimeProvider _clock;
 
     public RefreshPlexServerAccountsAccessEndpoint(
         IReaparrDbContext dbContext,
         ICommandExecutor commandExecutor,
-        ITelemetry telemetry
+        ITelemetry telemetry,
+        TimeProvider clock
     )
     {
         _dbContext = dbContext;
         _commandExecutor = commandExecutor;
         _telemetry = telemetry;
+        _clock = clock;
     }
 
     public override void Configure()
@@ -46,6 +49,7 @@ public class RefreshPlexServerAccountsAccessEndpoint
 
     public override async Task HandleAsync(RefreshPlexServerAccountsAccessEndpointRequest req, CancellationToken ct)
     {
+        var startedAt = _clock.GetTimestamp();
         var server = await _dbContext.PlexServers.IgnoreIsEnabledFilter().GetAsync(req.PlexServerId, ct);
         if (server is null)
         {
@@ -77,7 +81,19 @@ public class RefreshPlexServerAccountsAccessEndpoint
         var errors = new List<IError>();
         foreach (var accountId in accountIds)
         {
-            var result = await _commandExecutor.Send(new RefreshPlexAccountAccessCommand(accountId), ct);
+            if (
+                !ct.IsCancellationRequested
+                && _clock.GetElapsedTime(startedAt) >= RefreshPlexAccountAccessCommand.BatchBudget
+            )
+            {
+                errors.AddRange(RefreshPlexAccountAccessCommand.BatchExpired().LogIfFailed().Errors);
+                break;
+            }
+
+            var result = await _commandExecutor.Send(
+                new RefreshPlexAccountAccessCommand(accountId) { BatchStartedAt = startedAt },
+                ct
+            );
 
             if (result.IsCancelled)
             {

@@ -64,7 +64,11 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
                     photo.DownloadStatus == DownloadStatus.MovePaused
                     && removed.Contains(partial.RemoveReapTempSuffix())
                     && (protectedPaths!.Contains(partial) || !_file.Exists(partial));
-                if (!removed.Contains(partial) && !removed.Contains(_path.GetFullPath(photo.GetLegacyPartialPath())) && !lostMoveSource)
+                if (
+                    !removed.Contains(partial)
+                    && !removed.Contains(_path.GetFullPath(photo.GetLegacyPartialPath()))
+                    && !lostMoveSource
+                )
                     continue;
                 var key = photo.ToKey();
                 var reset = await _dbContext.ResetDownloadTaskProgress(
@@ -139,7 +143,13 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
             // A plain filename can itself end in .reaptemp and overlap another task's partial.
             var names = photos
                 .SelectMany(x =>
-                    new[] { x.FileName, x.FileName.RemoveReapTempSuffix(), x.FileName.AddReaparrTempSuffixToFileName(), x.FileName + FilePathExtensions.TempDownloadFileSuffix }
+                    new[]
+                    {
+                        x.FileName,
+                        x.FileName.RemoveReapTempSuffix(),
+                        x.FileName.AddReaparrTempSuffixToFileName(),
+                        x.FileName + FilePathExtensions.TempDownloadFileSuffix,
+                    }
                 )
                 .Distinct()
                 .ToArray();
@@ -167,7 +177,14 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
             {
                 if (plain is not null)
                     paths.Add(plain + FilePathExtensions.TempDownloadFileSuffix);
-                paths.Add(_path.GetFullPath(_path.Combine(directory, Path.GetFileName(owner.FileName) + FilePathExtensions.TempDownloadFileSuffix)));
+                paths.Add(
+                    _path.GetFullPath(
+                        _path.Combine(
+                            directory,
+                            Path.GetFileName(owner.FileName) + FilePathExtensions.TempDownloadFileSuffix
+                        )
+                    )
+                );
             }
 
             // Move recovery accepts the plain source, and global retention is not captured on the row.
@@ -206,7 +223,9 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         var deletedAny = false;
 
         var legacyPartial = task.GetLegacyPartialPath();
-        foreach (var candidate in new[] { reapTempPath, plainPath, legacyPartial == reapTempPath ? null : legacyPartial })
+        foreach (
+            var candidate in new[] { reapTempPath, plainPath, legacyPartial == reapTempPath ? null : legacyPartial }
+        )
         {
             if (string.IsNullOrEmpty(candidate) || !_file.Exists(candidate))
                 continue;

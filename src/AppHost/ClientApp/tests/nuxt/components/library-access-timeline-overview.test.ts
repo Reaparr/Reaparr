@@ -7,7 +7,7 @@ import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-tes
 import { generatePlexLibrariesFromPlexServers, generatePlexServers, generateResultDTO, Seed } from '@mock';
 import { PlexLibraryPaths, PlexServerPaths } from '@api-urls';
 import { PlexAccessState, type PlexLibraryAccessTimelineDTO } from '@dto';
-import { useLibraryAccessTimelineStore, useLibraryStore, useServerStore } from '@store';
+import { useLibraryAccessTimelineStore, useLibraryStore, useServerStore, useSettingsStore } from '@store';
 import LibraryAccessTimelineOverview from '@/components/Overviews/LibraryAccessTimelineOverview.vue';
 import messages from '@/lang/en-US.json';
 
@@ -119,5 +119,44 @@ describe('LibraryAccessTimelineOverview local filters', () => {
 		const remounted = await renderOverview();
 		await vi.waitFor(() => expect(remounted.findComponent({ name: 'LibraryAccessGanttChart' }).props('intervals')).toEqual([expected[2]]));
 		expect(mock.history.get.filter((request) => request.url === timelinePath)).toHaveLength(2);
+	});
+
+	test('Should sort custom-named servers alphabetically in real mode and preserve that order in alias mode', async () => {
+		// Arrange
+		const servers = generatePlexServers({ config: { seed: 211, plexServerCount: 2 } });
+		const [first, second] = servers;
+		first!.name = 'Zeta';
+		second!.name = 'Beta';
+		const settingsStore = useSettingsStore();
+		settingsStore.serverSettings.data = [{
+			machineIdentifier: first!.machineIdentifier,
+			plexServerName: 'Alpha',
+			downloadSpeedLimit: 0,
+			allowStreamDownloader: false,
+		}];
+		mock.onGet(PlexLibraryPaths.getPlexLibraryAccessTimelineEndpoint()).reply(200, generateResultDTO({ events: [], currentState: [] }));
+		mock.onGet(PlexServerPaths.getAllPlexServersEndpoint()).reply(200, generateResultDTO(servers));
+		mock.onGet(PlexLibraryPaths.getAllPlexLibrariesEndpoint()).reply(200, generateResultDTO([]));
+		await subscribeSpyTo(useServerStore().setup()).onComplete();
+		await subscribeSpyTo(useLibraryStore().setup()).onComplete();
+		await subscribeSpyTo(useLibraryAccessTimelineStore().setup()).onComplete();
+
+		// Act
+		const wrapper = await renderOverview();
+		const serverFilter = wrapper.findAllComponents({ name: 'QSelect' })[0]!;
+
+		// Assert: real mode sorts by the displayed custom name
+		expect(serverFilter.props('options')).toEqual([
+			{ value: first!.id, label: 'Alpha' },
+			{ value: second!.id, label: 'Beta' },
+		]);
+
+		// Alias mode keeps the same order with deterministic aliases
+		settingsStore.setNameMode('server', 'alias');
+		await nextTick();
+		expect(serverFilter.props('options')).toEqual([
+			{ value: first!.id, label: useServerStore().getServerName(first!.id) },
+			{ value: second!.id, label: useServerStore().getServerName(second!.id) },
+		]);
 	});
 });

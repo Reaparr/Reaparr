@@ -46,9 +46,7 @@ public static partial class Startup
                                 "O",
                                 System.Globalization.CultureInfo.InvariantCulture
                             ),
-                            [TelemetryProtocol.ReleaseChannel] = appBuildInfo.IsDevRelease
-                                ? TelemetryProtocol.DevelopmentEnvironment
-                                : TelemetryProtocol.StableEnvironment,
+                            [TelemetryProtocol.ReleaseChannel] = appBuildInfo.GetReleaseChannel(),
                             [TelemetryProtocol.OperatingSystem] = appBuildInfo.CurrentOS.ToString(),
                             [TelemetryProtocol.RuntimePlatform] = appBuildInfo.RuntimeMode,
                             [TelemetryProtocol.RuntimeEnvironment] = appRuntimeInfo.DotnetEnvironment,

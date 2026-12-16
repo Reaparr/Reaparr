@@ -362,7 +362,9 @@ public class DeleteDownloadTaskEndpointUnitTests
         var show = await db.DownloadTaskTvShow.SingleAsync(CancellationToken);
         var target = await db.DownloadTaskTvShowEpisodeFile.AsTracking().SingleAsync(CancellationToken);
         target.DownloadStatus = DownloadStatus.Paused;
-        target.DirectoryMeta.DownloadRootPath = Mock.Container.Resolve<IPathProvider>().DefaultDownloadsDestinationFolder;
+        target.DirectoryMeta.DownloadRootPath = Mock
+            .Container.Resolve<IPathProvider>()
+            .DefaultDownloadsDestinationFolder;
         target.DirectDownloadSnapshot = null;
         var partial = Path.GetFullPath(target.DownloadFilePath);
         var owner = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
@@ -410,14 +412,17 @@ public class DeleteDownloadTaskEndpointUnitTests
 
         // Act
         var response = await TestEndpointHandleAsync(
-            new DeleteDownloadTaskEndpointRequest { DownloadTaskIds = [show.Id] }, AddFileServices
+            new DeleteDownloadTaskEndpointRequest { DownloadTaskIds = [show.Id] },
+            AddFileServices
         );
 
         // Assert
         var result = response.Response.ShouldNotBeNull();
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
-        (await db.GetDownloadStatusAsync(target.ToKey())).ShouldBe(shared ? DownloadStatus.Paused : DownloadStatus.Stopped);
+        (await db.GetDownloadStatusAsync(target.ToKey())).ShouldBe(
+            shared ? DownloadStatus.Paused : DownloadStatus.Stopped
+        );
         file.Verify();
         executor.Verify();
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();

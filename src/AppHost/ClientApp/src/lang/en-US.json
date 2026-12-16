@@ -480,9 +480,6 @@
 		"q-tree-view-table-row": {
 			"invalid-node": "The node was undefined or null"
 		},
-		"server-library-destinations-tab-content": {
-			"no-libraries": "This Plex server has no libraries to set the default destination for"
-		},
 		"account-selector": {
 			"label": "Account selector",
 			"all-accounts": "All Plex Accounts",
@@ -495,7 +492,10 @@
 		},
 		"q-status": {
 			"server-connectable": "Server is online and connectable!",
-			"server-unconnectable": "Server cannot be connected to and might be offline.."
+			"server-unconnectable": "Server cannot be connected to and might be offline.",
+			"checking": "Checking server connection…",
+			"unchecked": "Server connection has not been checked.",
+			"disabled": "Server is disabled."
 		},
 		"alert-dialog": {
 			"request-data-sent": "Request data sent:",
@@ -676,6 +676,20 @@
 			}
 		},
 		"refresh-account-access-dialog": {
+			"server-id": "Server ID: {id}",
+			"disabled": "Disabled in Reaparr. Refresh skipped.",
+			"checking": "Checking server connection…",
+			"online": "Online. Library access refreshed.",
+			"offline": "Server offline.",
+			"unchecked": "Server status not checked.",
+			"loading": "Refreshing Plex account access…",
+			"failed": "Could not refresh Plex account access.",
+			"http-status": "HTTP {code}",
+			"partial": "Some Plex accounts could not be refreshed. The available reports are shown below.",
+			"connection-error": "Could not reach Reaparr. Check your connection and try again.",
+			"masked-error": "Error details are hidden because name masking is on.",
+			"empty": "The refresh finished with no access reports.",
+			"retry": "Retry",
 			"access": {
 				"granted": "Access has been newly granted!",
 				"revoked": "Access has been lost!",
@@ -796,6 +810,11 @@
 		"alerts": {
 			"invalid-directory": "Directory is not a valid path!",
 			"valid-directory": "Directory is a valid path!"
+		},
+		"name-modes": {
+			"real": "Real names",
+			"masked": "Masked",
+			"aliases": "Aliases"
 		},
 		"commands": {
 			"add-alert": "Add Alert",
@@ -1099,19 +1118,19 @@
 			"ui": {
 				"general-settings": {
 					"mask-plex-libraries": {
-						"label": "Mask Plex Library Names",
-						"text": "This will mask the names of Plex libraries in the UI. This is useful when taking anonymous screenshots ",
-						"title": "Mask Plex Library Names"
+						"label": "Plex Library Names",
+						"text": "Choose whether Plex library names show their real names, are masked, or use consistent aliases in the UI. Useful when taking anonymous screenshots.",
+						"title": "Plex Library Names"
 					},
 					"mask-plex-accounts": {
-						"label": "Mask Plex Account Names",
-						"text": "This will mask the names of Plex accounts in the UI. This is useful when taking anonymous screenshots.",
-						"title": "Mask Plex Account Names"
+						"label": "Plex Account Names",
+						"text": "Choose whether Plex account names show their real names, are masked, or use consistent aliases in the UI. Useful when taking anonymous screenshots.",
+						"title": "Plex Account Names"
 					},
 					"mask-plex-servers": {
-						"label": "Mask Plex Server Names",
-						"text": "This will mask the names of Plex servers in the UI. This is useful when taking anonymous screenshots.",
-						"title": "Mask Plex Server Names"
+						"label": "Plex Server Names",
+						"text": "Choose whether Plex server names show their real names, are masked, or use consistent aliases in the UI. Useful when taking anonymous screenshots.",
+						"title": "Plex Server Names"
 					},
 					"toggle-animated-background": {
 						"label": "Disable Animated Background",
@@ -1287,6 +1306,9 @@
 					"delete-text": "This removes the integration from Reaparr and stops notifications to this destination.",
 					"configured": "Configured",
 					"not-configured": "Not configured",
+					"unchecked": "Not checked",
+					"reachable": "Reachable at startup",
+					"head-unsupported": "HEAD not supported",
 					"load-failed": "Could not load this notification integration.",
 					"delete-failed": "Could not delete this notification integration."
 				},

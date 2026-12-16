@@ -7,4 +7,11 @@ namespace Reaparr.Application.Contracts;
 /// <param name="PlexServerId">The id of the <see cref="PlexServer"/> to retrieve <see cref="PlexLibrary">Plex Libraries</see> for.</param>
 ///  <returns>If successful.</returns>
 public record RefreshLibraryAccessCommand(int PlexAccountId, int PlexServerId = 0)
-    : ICommand<Result<PlexLibraryAccessRefreshResponse>>;
+    : ICommand<Result<PlexLibraryAccessRefreshResponse>>
+{
+    [JsonIgnore]
+    public CancellationToken? PlexRequestToken { get; init; }
+
+    [JsonIgnore]
+    public IReadOnlySet<int>? PendingInspectionIds { get; init; }
+}

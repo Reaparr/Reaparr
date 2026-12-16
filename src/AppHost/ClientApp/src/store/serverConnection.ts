@@ -168,6 +168,12 @@ export const useServerConnectionStore = defineStore(StoreNames.ServerConnectionS
 			state.serverConnections
 				.filter((connection) => connection.plexServerId === plexServerId)
 				.some((connection) => state.connectionLoadingById[connection.id] ?? false),
+		isServerInspectionRunning: (plexServerId: number) => {
+			for (const job of useBackgroundJobsStore().running.values()) {
+				if (job.jobType === JobTypes.InspectPlexServerJob && job.data?.plexServerIds?.includes(plexServerId)) return true;
+			}
+			return false;
+		},
 		getServerConnections: computed((): PlexServerConnectionDTO[] => state.serverConnections),
 		isServerConnected: (plexServerId = 0) =>
 			state.serverConnections

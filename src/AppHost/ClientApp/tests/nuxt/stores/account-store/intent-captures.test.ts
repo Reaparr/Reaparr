@@ -30,7 +30,7 @@ describe('AccountStore telemetry intents', () => {
 		mock.onGet(PlexAccountPaths.refreshPlexAccountAccessEndpoint(42)).reply(400, generateFailedResultDTO());
 
 		// Act
-		await subscribeSpyTo(store.reSyncAccount(42)).onComplete();
+		await subscribeSpyTo(store.refreshAccess({ scope: 'account', id: 42 })).onComplete();
 
 		// Assert
 		expect(capture).toHaveBeenCalledTimes(1);

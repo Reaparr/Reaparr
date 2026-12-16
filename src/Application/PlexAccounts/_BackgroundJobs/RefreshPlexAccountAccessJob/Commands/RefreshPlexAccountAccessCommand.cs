@@ -5,7 +5,60 @@ namespace Reaparr.Application;
 /// Pass a Plex account id to refresh only that account, or zero to refresh all enabled accounts.
 /// </summary>
 public record RefreshPlexAccountAccessCommand(int PlexAccountId = 0, TelemetryTrigger Trigger = TelemetryTrigger.Manual)
-    : ICommand<Result<List<RefreshPlexAccountAccessRapportDTO>>>;
+    : ICommand<Result<List<RefreshPlexAccountAccessRapportDTO>>>
+{
+    internal long? BatchStartedAt { get; init; }
+
+    // Leave time for reconciliation and the response before the gateway closes the request at 30 seconds.
+    internal static readonly TimeSpan BatchBudget = TimeSpan.FromSeconds(24);
+
+    internal static Result BatchExpired() =>
+        ResultExtensions.Create503ServiceUnavailableResult(
+            "The account refresh deadline was reached. Retry the refresh."
+        );
+}
+
+// Only the outbound reads consume the per-account allowance. Local work still counts against the batch.
+internal sealed class PlexAccessReadBudget(TimeProvider clock, long batchStartedAt)
+{
+    private TimeSpan _remaining = TimeSpan.FromSeconds(8);
+
+    public TimeSpan BatchRemaining =>
+        RefreshPlexAccountAccessCommand.BatchBudget - clock.GetElapsedTime(batchStartedAt);
+    public TimeSpan Remaining
+    {
+        get
+        {
+            var batch = BatchRemaining;
+            return batch < _remaining ? batch : _remaining;
+        }
+    }
+
+    public Result Expired() =>
+        BatchRemaining <= TimeSpan.Zero
+            ? RefreshPlexAccountAccessCommand.BatchExpired()
+            : ResultExtensions.Create503ServiceUnavailableResult(
+                "Plex did not respond in time. Retry the account refresh."
+            );
+
+    public async Task<Result<T>> ReadAsync<T>(Func<CancellationToken, Task<Result<T>>> read, CancellationToken caller)
+    {
+        var remaining = Remaining;
+        if (caller.IsCancellationRequested)
+            return ResultExtensions.TaskIsCancelled(nameof(RefreshPlexAccountAccessCommand));
+        if (remaining <= TimeSpan.Zero)
+            return Expired().ToResult<T>();
+
+        var start = clock.GetTimestamp();
+        using var timeout = new CancellationTokenSource(remaining, clock);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(caller, timeout.Token);
+        var result = await read(linked.Token);
+        _remaining -= clock.GetElapsedTime(start);
+        return result.IsCancelled && timeout.IsCancellationRequested && !caller.IsCancellationRequested
+            ? Expired().ToResult<T>()
+            : result;
+    }
+}
 
 public class RefreshPlexAccountAccessCommandValidator : AbstractValidator<RefreshPlexAccountAccessCommand>
 {
@@ -26,6 +79,7 @@ public class RefreshPlexAccountAccessCommandHandler
     private readonly ITelemetry _telemetry;
     private readonly INotificationIntegration _notifications;
     private readonly IEventPublisher _eventPublisher;
+    private readonly TimeProvider _clock;
 
     public RefreshPlexAccountAccessCommandHandler(
         ILogger log,
@@ -35,7 +89,8 @@ public class RefreshPlexAccountAccessCommandHandler
         INotificationHubService notificationHubService,
         ITelemetry telemetry,
         INotificationIntegration notifications,
-        IEventPublisher eventPublisher
+        IEventPublisher eventPublisher,
+        TimeProvider clock
     )
     {
         _log = log.ForContext<RefreshPlexAccountAccessCommandHandler>();
@@ -46,6 +101,7 @@ public class RefreshPlexAccountAccessCommandHandler
         _telemetry = telemetry;
         _notifications = notifications;
         _eventPublisher = eventPublisher;
+        _clock = clock;
     }
 
     public async Task<Result<List<RefreshPlexAccountAccessRapportDTO>>> ExecuteAsync(
@@ -53,6 +109,8 @@ public class RefreshPlexAccountAccessCommandHandler
         CancellationToken cancellationToken
     )
     {
+        var manual = command.Trigger == TelemetryTrigger.Manual;
+        var startedAt = command.BatchStartedAt ?? (manual ? _clock.GetTimestamp() : 0);
         var plexAccountsQuery = _dbContext.PlexAccounts.AsNoTracking();
         plexAccountsQuery =
             command.PlexAccountId > 0
@@ -67,13 +125,24 @@ public class RefreshPlexAccountAccessCommandHandler
         }
 
         var rapports = new List<RefreshPlexAccountAccessRapportDTO>();
+        HashSet<int> pendingInspections = [];
         var errors = new List<IError>();
         foreach (var plexAccount in plexAccounts)
         {
-            var validationResult = await _commandExecutor.Send(
-                new ValidatePlexTokenCommand(plexAccount.GetAuthToken),
-                cancellationToken
-            );
+            if (cancellationToken.IsCancellationRequested)
+                return ResultExtensions.TaskIsCancelled(nameof(RefreshPlexAccountAccessCommand));
+
+            var budget = manual ? new PlexAccessReadBudget(_clock, startedAt) : null;
+            if (budget is not null && budget.BatchRemaining <= TimeSpan.Zero)
+            {
+                errors.AddRange(RefreshPlexAccountAccessCommand.BatchExpired().LogIfFailed().Errors);
+                break;
+            }
+
+            var validation = new ValidatePlexTokenCommand(plexAccount.GetAuthToken);
+            var validationResult = budget is null
+                ? await _commandExecutor.Send(validation, cancellationToken)
+                : await budget.ReadAsync(ct => _commandExecutor.Send(validation, ct), cancellationToken);
 
             if (validationResult.IsCancelled)
             {
@@ -90,23 +159,25 @@ public class RefreshPlexAccountAccessCommandHandler
                 continue;
             }
 
-            var applied = await _dbContext.ExecuteTransactionAsync<(bool Applied, RevokedAccess? Revoked)>(
-                async (ctx, ct) =>
-                {
-                    var current = await ctx
-                        .PlexAccounts.AsTracking()
-                        .SingleOrDefaultAsync(x => x.Id == plexAccount.Id, ct);
-                    if (current is null || current.GetAuthToken != plexAccount.GetAuthToken)
-                        return (false, null);
+            async Task<(bool Applied, RevokedAccess? Revoked)> ApplyValidation(
+                IReaparrDbContext ctx,
+                CancellationToken ct
+            )
+            {
+                var current = await ctx.PlexAccounts.AsTracking().SingleOrDefaultAsync(x => x.Id == plexAccount.Id, ct);
+                if (current is null || current.GetAuthToken != plexAccount.GetAuthToken)
+                    return (false, null);
 
-                    var wasValidated = current.IsValidated;
-                    current.IsValidated = !rejected;
-                    current.ValidatedAt = rejected ? null : DateTime.UtcNow;
-                    await ctx.SaveChangesAsync(ct);
-                    return (true, rejected ? await RevokeAllAccess(current, wasValidated, ct) : null);
-                },
-                cancellationToken
-            );
+                var wasValidated = current.IsValidated;
+                current.IsValidated = !rejected;
+                current.ValidatedAt = rejected ? null : DateTime.UtcNow;
+                await ctx.SaveChangesAsync(ct);
+                return (true, rejected ? await RevokeAllAccess(current, wasValidated, ct) : null);
+            }
+
+            var applied = budget is null
+                ? await _dbContext.ExecuteTransactionAsync(ApplyValidation, cancellationToken)
+                : await _dbContext.ExecuteTransactionAsync(ApplyValidation, budget.BatchRemaining, cancellationToken);
             if (applied.IsCancelledOrFailed)
             {
                 _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, applied);
@@ -150,8 +221,13 @@ public class RefreshPlexAccountAccessCommandHandler
                 continue;
             }
 
+            if (budget is not null && budget.Remaining <= TimeSpan.Zero)
+            {
+                errors.AddRange(budget.Expired().LogIfFailed().Errors);
+                continue;
+            }
             var serverAccessResult = await _commandExecutor.Send(
-                new RefreshPlexServerAccessCommand(plexAccount.Id),
+                new RefreshPlexServerAccessCommand(plexAccount.Id) { ReadBudget = budget },
                 cancellationToken
             );
 
@@ -203,8 +279,41 @@ public class RefreshPlexAccountAccessCommandHandler
                 return cancelResult.LogIfFailed().ToResult<List<RefreshPlexAccountAccessRapportDTO>>();
             }
 
+            var granted = serverAccessRapport
+                .Access.Where(x => x.State == PlexAccessState.Granted)
+                .Select(x => x.PlexServerId)
+                .ToArray();
+            var uncheckedServers = await _dbContext
+                .PlexAccountServers.WhereHasSyncToken()
+                .Where(x =>
+                    x.PlexAccountId == plexAccount.Id
+                    && x.PlexServer!.IsEnabled
+                    && x.PlexServer.PlexServerConnections.Any(c =>
+                        granted.Contains(x.PlexServerId) || c.LatestConnectionStatus == null
+                    )
+                    && !x.PlexServer.PlexServerConnections.Any(c => c.LatestConnectionStatus!.IsSuccessful)
+                )
+                .Select(x => x.PlexServerId)
+                .ToListAsync(cancellationToken);
+            pendingInspections.UnionWith(uncheckedServers);
+
+            var remaining = budget?.Remaining;
+            if (remaining <= TimeSpan.Zero)
+            {
+                await TrackCommittedServerAccessAsync(serverAccessRapport);
+                errors.AddRange(budget!.Expired().LogIfFailed().Errors);
+                continue;
+            }
+            using var timeout = remaining.HasValue ? new CancellationTokenSource(remaining.Value, _clock) : null;
+            using var linked = timeout is null
+                ? null
+                : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
             var libraryAccessResult = await _commandExecutor.Send(
-                new RefreshLibraryAccessCommand(plexAccount.Id),
+                new RefreshLibraryAccessCommand(plexAccount.Id)
+                {
+                    PlexRequestToken = linked?.Token,
+                    PendingInspectionIds = pendingInspections.Count == 0 ? null : pendingInspections,
+                },
                 cancellationToken
             );
             if (libraryAccessResult.IsCancelled)
@@ -230,6 +339,19 @@ public class RefreshPlexAccountAccessCommandHandler
             await _notifications.TrackPlexLibraryAccessChangedAsync(plexAccount.Id, libraryAccessRapport);
             rapports.Add(rapport);
             _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, libraryAccessResult, rapport);
+        }
+
+        // The job needs all committed grants, including accounts processed later in this batch.
+        if (pendingInspections.Count > 0)
+        {
+            var inspection = await _commandExecutor.Send(
+                new QueueInspectPlexServerJobCommand([.. pendingInspections]),
+                cancellationToken
+            );
+            if (inspection.IsCancelled)
+                return inspection.ToResult<List<RefreshPlexAccountAccessRapportDTO>>();
+            if (inspection.IsFailed)
+                errors.AddRange(inspection.LogIfFailed().Errors);
         }
 
         await _notificationHubService.SendRefreshNotificationAsync([

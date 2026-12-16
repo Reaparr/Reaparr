@@ -586,7 +586,10 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
             config.PhotoImageDownloadTasksCount = 2;
         });
         var db = IDbContext;
-        var photos = await db.DownloadTaskPhotoImageFiles.AsTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var photos = await db
+            .DownloadTaskPhotoImageFiles.AsTracking()
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
         var target = photos[0];
         var owner = photos[1];
         target.FileName = new string('あ', 90) + ".jpg";
@@ -601,7 +604,8 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
         SetupFileSystem(fs => fs.AddFile(legacy, new MockFileData(bytes)));
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x => x.OnStatusChangedAsync(target.ToKey(), DownloadStatus.Stopped, CancellationToken.None))
-            .Returns(Task.CompletedTask).Verifiable(shared ? Times.Never() : Times.Once());
+            .Returns(Task.CompletedTask)
+            .Verifiable(shared ? Times.Never() : Times.Once());
 
         // Act
         var result = await TestHandlerExecuteAsync(new DeleteDownloadTaskFilesCommand([target.ToKey()]));
@@ -614,7 +618,9 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
         if (shared)
             (await file.ReadAllBytesAsync(legacy, CancellationToken)).ShouldBe(bytes);
         var after = await db.DownloadTaskPhotoImageFiles.AsNoTracking().ToDictionaryAsync(x => x.Id, CancellationToken);
-        (after[target.Id].DownloadStatus, after[target.Id].DataReceived).ShouldBe(shared ? (DownloadStatus.Paused, 3L) : (DownloadStatus.Stopped, 0L));
+        (after[target.Id].DownloadStatus, after[target.Id].DataReceived).ShouldBe(
+            shared ? (DownloadStatus.Paused, 3L) : (DownloadStatus.Stopped, 0L)
+        );
         (after[owner.Id].DownloadStatus, after[owner.Id].DataReceived).ShouldBe((DownloadStatus.Paused, 3L));
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
     }

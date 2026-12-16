@@ -82,7 +82,10 @@ public static partial class FakeData
         .RuleFor(x => x.DebugModeEnabled, f => f.Random.Bool())
         .RuleFor(x => x.MaskServerNames, f => f.Random.Bool())
         .RuleFor(x => x.MaskLibraryNames, f => f.Random.Bool())
-        .RuleFor(x => x.MaskAccountNames, f => f.Random.Bool());
+        .RuleFor(x => x.MaskAccountNames, f => f.Random.Bool())
+        .RuleFor(x => x.AliasServerNames, f => f.Random.Bool())
+        .RuleFor(x => x.AliasLibraryNames, f => f.Random.Bool())
+        .RuleFor(x => x.AliasAccountNames, f => f.Random.Bool());
 
     private static readonly Faker<PlexServerSettingsModule> _serverSettingsFaker =
         new Faker<PlexServerSettingsModule>().StrictMode(true);

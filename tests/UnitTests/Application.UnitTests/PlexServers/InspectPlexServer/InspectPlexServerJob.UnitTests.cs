@@ -113,10 +113,6 @@ public class InspectPlexServerJobUnitTests : BaseUnitTest<InspectPlexServerJob>
             .PlexServers.OrderBy(x => x.Id)
             .Select(x => x.Id)
             .ToListAsync(CancellationToken);
-        var expectedLibraryIds = await dbContext
-            .PlexLibraries.GroupBy(x => x.PlexServerId)
-            .Select(x => x.OrderBy(y => y.Id).Select(y => y.Id).ToList())
-            .ToListAsync(CancellationToken);
         var startedServerIds = new ConcurrentDictionary<int, byte>();
         var bothConnectionChecksStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseConnectionChecks = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -147,11 +143,6 @@ public class InspectPlexServerJobUnitTests : BaseUnitTest<InspectPlexServerJob>
             .ReturnsAsync(Result.Ok(new PlexLibraryAccessRefreshResponse { OfflineServers = [], Reports = [] }))
             .Verifiable(Times.Exactly(plexServerIds.Count));
 
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<QueueLibrarySyncJobCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok())
-            .Verifiable(Times.Exactly(plexServerIds.Count));
-
         Mock.Mock<INotificationHubService>()
             .Setup(x =>
                 x.SendRefreshNotificationAsync(
@@ -173,7 +164,6 @@ public class InspectPlexServerJobUnitTests : BaseUnitTest<InspectPlexServerJob>
 
         // Assert
         startedServerIds.Keys.OrderBy(x => x).ShouldBe(plexServerIds);
-        expectedLibraryIds.ShouldNotBeEmpty();
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x =>
@@ -188,20 +178,8 @@ public class InspectPlexServerJobUnitTests : BaseUnitTest<InspectPlexServerJob>
                 x => x.Send(It.IsAny<RefreshLibraryAccessCommand>(), It.IsAny<CancellationToken>()),
                 Times.Exactly(plexServerIds.Count)
             );
-        foreach (var libraryIds in expectedLibraryIds)
-        {
-            Mock.Mock<ICommandExecutor>()
-                .Verify(
-                    x =>
-                        x.Send(
-                            It.Is<QueueLibrarySyncJobCommand>(command =>
-                                command.PlexLibraryIds.SequenceEqual(libraryIds)
-                            ),
-                            It.IsAny<CancellationToken>()
-                        ),
-                    Times.Once
-                );
-        }
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<QueueLibrarySyncJobCommand>(), It.IsAny<CancellationToken>()), Times.Never());
 
         Mock.Mock<INotificationHubService>()
             .Verify(
@@ -307,7 +285,7 @@ public class InspectPlexServerJobUnitTests : BaseUnitTest<InspectPlexServerJob>
                 Times.Never
             );
         Mock.Mock<ICommandExecutor>()
-            .Verify(x => x.Send(It.IsAny<QueueLibrarySyncJobCommand>(), It.IsAny<CancellationToken>()), Times.Once);
+            .Verify(x => x.Send(It.IsAny<QueueLibrarySyncJobCommand>(), It.IsAny<CancellationToken>()), Times.Never());
         Mock.Mock<INotificationHubService>()
             .Verify(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()), Times.Once);
         Mock.Mock<ITelemetry>().Verify();
@@ -528,5 +506,306 @@ public class InspectPlexServerJobUnitTests : BaseUnitTest<InspectPlexServerJob>
         Mock.Mock<ITelemetry>().Verify();
         Mock.Mock<ICommandExecutor>()
             .Verify(x => x.Send(It.IsAny<QueueLibrarySyncJobCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Test]
+    public async Task ShouldRefreshEveryEnabledTokenBearingAccount_WhenProbeSucceeds()
+    {
+        // Arrange
+        await SetupDatabase(90007, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 2;
+        });
+        var dbContext = IDbContext;
+        var plexServerId = await dbContext.PlexServers.Select(server => server.Id).SingleAsync(CancellationToken);
+        var accountIds = await dbContext
+            .PlexAccounts.OrderBy(account => account.Id)
+            .Select(account => account.Id)
+            .ToListAsync(CancellationToken);
+        accountIds.Count.ShouldBe(2);
+        var context = SetupJobContext([plexServerId]);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<CheckAllConnectionsStatusByPlexServerCommand>(command =>
+                        command.PlexServerId == plexServerId
+                    ),
+                    CancellationToken.None
+                )
+            )
+            .ReturnsAsync(Result.Ok(new List<PlexServerStatus>()))
+            .Verifiable(Times.Once());
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<RefreshLibraryAccessCommand>(command =>
+                        command.PlexServerId == plexServerId && accountIds.Contains(command.PlexAccountId)
+                    ),
+                    CancellationToken.None
+                )
+            )
+            .ReturnsAsync(Result.Ok(new PlexLibraryAccessRefreshResponse { Reports = [], OfflineServers = [] }))
+            .Verifiable(Times.Exactly(accountIds.Count));
+        Mock.Mock<INotificationHubService>()
+            .Setup(x =>
+                x.SendRefreshNotificationAsync(
+                    It.Is<List<RefreshDataType>>(types =>
+                        types.SequenceEqual(new[] { RefreshDataType.PlexAccount, RefreshDataType.PlexLibrary })
+                    )
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        SetupBeginJob();
+
+        // Act
+        await Sut.Execute(context);
+
+        // Assert
+        context.Result.ShouldBeNull();
+        foreach (var accountId in accountIds)
+            Mock.Mock<ICommandExecutor>()
+                .Verify(
+                    x =>
+                        x.Send(
+                            It.Is<RefreshLibraryAccessCommand>(command =>
+                                command.PlexAccountId == accountId && command.PlexServerId == plexServerId
+                            ),
+                            CancellationToken.None
+                        ),
+                    Times.Once()
+                );
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<QueueLibrarySyncJobCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+        Mock.Mock<INotificationHubService>().Verify();
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ITelemetry>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldContinueReconcilingOtherAccounts_WhenOneAccountRefreshFails()
+    {
+        // Arrange
+        await SetupDatabase(90008, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 2;
+        });
+        var dbContext = IDbContext;
+        var plexServerId = await dbContext.PlexServers.Select(server => server.Id).SingleAsync(CancellationToken);
+        var accountIds = await dbContext
+            .PlexAccounts.OrderBy(account => account.Id)
+            .Select(account => account.Id)
+            .ToListAsync(CancellationToken);
+        var context = SetupJobContext([plexServerId]);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<CheckAllConnectionsStatusByPlexServerCommand>(command =>
+                        command.PlexServerId == plexServerId
+                    ),
+                    CancellationToken.None
+                )
+            )
+            .ReturnsAsync(Result.Ok(new List<PlexServerStatus>()))
+            .Verifiable(Times.Once());
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<RefreshLibraryAccessCommand>(command =>
+                        command.PlexAccountId == accountIds[0] && command.PlexServerId == plexServerId
+                    ),
+                    CancellationToken.None
+                )
+            )
+            .ReturnsAsync(Result.Fail<PlexLibraryAccessRefreshResponse>("refresh failed"))
+            .Verifiable(Times.Once());
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<RefreshLibraryAccessCommand>(command =>
+                        command.PlexAccountId == accountIds[1] && command.PlexServerId == plexServerId
+                    ),
+                    CancellationToken.None
+                )
+            )
+            .ReturnsAsync(Result.Ok(new PlexLibraryAccessRefreshResponse { Reports = [], OfflineServers = [] }))
+            .Verifiable(Times.Once());
+        Mock.Mock<INotificationHubService>()
+            .Setup(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        SetupBeginJob();
+
+        // Act
+        await Sut.Execute(context);
+
+        // Assert
+        var terminalResult = context.Result.ShouldBeOfType<BackgroundJobResult>();
+        terminalResult.Status.ShouldBe(JobStatus.Failed);
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<INotificationHubService>().Verify();
+        Mock.Mock<ITelemetry>().Verify();
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<QueueLibrarySyncJobCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Test]
+    public async Task ShouldStopReconcilingAndSkipNotification_WhenAccountRefreshIsCancelled()
+    {
+        // Arrange
+        await SetupDatabase(90009, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 2;
+        });
+        var dbContext = IDbContext;
+        var plexServerId = await dbContext.PlexServers.Select(server => server.Id).SingleAsync(CancellationToken);
+        var accountIds = await dbContext
+            .PlexAccounts.OrderBy(account => account.Id)
+            .Select(account => account.Id)
+            .ToListAsync(CancellationToken);
+        var context = SetupJobContext([plexServerId]);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<CheckAllConnectionsStatusByPlexServerCommand>(command =>
+                        command.PlexServerId == plexServerId
+                    ),
+                    CancellationToken.None
+                )
+            )
+            .ReturnsAsync(Result.Ok(new List<PlexServerStatus>()))
+            .Verifiable(Times.Once());
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<RefreshLibraryAccessCommand>(command =>
+                        command.PlexAccountId == accountIds[0] && command.PlexServerId == plexServerId
+                    ),
+                    CancellationToken.None
+                )
+            )
+            .ReturnsAsync(
+                ResultExtensions
+                    .TaskIsCancelled(nameof(RefreshLibraryAccessCommand))
+                    .ToResult<PlexLibraryAccessRefreshResponse>()
+            )
+            .Verifiable(Times.Once());
+        Mock.Mock<INotificationHubService>()
+            .Setup(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Never());
+        SetupBeginJob();
+
+        // Act
+        await Sut.Execute(context);
+
+        // Assert
+        context.Result.ShouldBeOfType<BackgroundJobResult>().Status.ShouldBe(JobStatus.Cancelled);
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>()
+            .Verify(
+                x =>
+                    x.Send(
+                        It.Is<RefreshLibraryAccessCommand>(command => command.PlexAccountId == accountIds[1]),
+                        It.IsAny<CancellationToken>()
+                    ),
+                Times.Never()
+            );
+        Mock.Mock<INotificationHubService>().Verify();
+        Mock.Mock<ITelemetry>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldNotifyAfterProbeWithoutRefreshingAccounts_WhenNoAccountsHaveAccess()
+    {
+        // Arrange
+        await SetupDatabase(90011, config => config.PlexServerCount = 1);
+        var dbContext = IDbContext;
+        var plexServerId = await dbContext.PlexServers.Select(server => server.Id).SingleAsync(CancellationToken);
+        var context = SetupJobContext([plexServerId]);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<CheckAllConnectionsStatusByPlexServerCommand>(command =>
+                        command.PlexServerId == plexServerId
+                    ),
+                    CancellationToken.None
+                )
+            )
+            .ReturnsAsync(Result.Ok(new List<PlexServerStatus>()))
+            .Verifiable(Times.Once());
+        Mock.Mock<INotificationHubService>()
+            .Setup(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        SetupBeginJob();
+
+        // Act
+        await Sut.Execute(context);
+
+        // Assert
+        context.Result.ShouldBeNull();
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<RefreshLibraryAccessCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+        Mock.Mock<INotificationHubService>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldNotifyAfterProbeWithoutRefreshingAccounts_WhenNoEnabledTokenBearingAccountsHaveAccess()
+    {
+        // Arrange
+        await SetupDatabase(90010, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+        });
+        var dbContext = IDbContext;
+        var plexServerId = await dbContext.PlexServers.Select(server => server.Id).SingleAsync(CancellationToken);
+        (
+            await dbContext.PlexAccountServers.ExecuteUpdateAsync(
+                update => update.SetProperty(link => link.AuthToken, string.Empty),
+                CancellationToken
+            )
+        ).ShouldBe(1);
+        var context = SetupJobContext([plexServerId]);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<CheckAllConnectionsStatusByPlexServerCommand>(command =>
+                        command.PlexServerId == plexServerId
+                    ),
+                    CancellationToken.None
+                )
+            )
+            .ReturnsAsync(Result.Ok(new List<PlexServerStatus>()))
+            .Verifiable(Times.Once());
+        Mock.Mock<INotificationHubService>()
+            .Setup(x =>
+                x.SendRefreshNotificationAsync(
+                    It.Is<List<RefreshDataType>>(types =>
+                        types.SequenceEqual(new[] { RefreshDataType.PlexAccount, RefreshDataType.PlexLibrary })
+                    )
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        SetupBeginJob();
+
+        // Act
+        await Sut.Execute(context);
+
+        // Assert
+        context.Result.ShouldBeNull();
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<RefreshLibraryAccessCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<QueueLibrarySyncJobCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+        Mock.Mock<INotificationHubService>().Verify();
+        Mock.Mock<ITelemetry>().Verify();
     }
 }

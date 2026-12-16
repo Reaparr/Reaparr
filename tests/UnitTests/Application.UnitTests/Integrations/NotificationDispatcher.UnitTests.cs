@@ -6,6 +6,150 @@ namespace Reaparr.Application.UnitTests;
 public class NotificationDispatcherUnitTests : BaseUnitTest
 {
     [Test]
+    [Arguments(204, TestConnectionStatus.Success)]
+    [Arguments(403, TestConnectionStatus.InvalidApiKey)]
+    [Arguments(405, TestConnectionStatus.Unknown)]
+    [Arguments(501, TestConnectionStatus.Unknown)]
+    [Arguments(503, TestConnectionStatus.ConnectionFailed)]
+    public async Task ShouldCheckOnlyConfiguredDestinationsWithoutSendingNotifications(
+        int code,
+        TestConnectionStatus expected
+    )
+    {
+        // Arrange
+        await SetupDatabase(68740 + code);
+        var db = IDbContext;
+        var webhook = new WebhookIntegration
+        {
+            Id = Guid.NewGuid(),
+            DisplayName = "Webhook",
+            Enabled = true,
+            Url = "https://receiver.test/hook",
+            HeaderName = "X-Integration-Secret",
+            HeaderValue = "test",
+            DisabledEvents = [NotificationEvent.InstanceReady],
+        };
+        var apprise = new AppriseIntegration
+        {
+            Id = Guid.NewGuid(),
+            DisplayName = "Apprise",
+            Enabled = true,
+            Url = "https://receiver.test/base/",
+            ConfigId = "a/b",
+        };
+        var disabled = new AppriseIntegration
+        {
+            Id = Guid.NewGuid(),
+            DisplayName = "Disabled",
+            Enabled = false,
+            Url = apprise.Url,
+            ConfigId = "disabled",
+        };
+        var incomplete = new AppriseIntegration
+        {
+            Id = Guid.NewGuid(),
+            DisplayName = "Incomplete",
+            Enabled = true,
+            Url = apprise.Url,
+            ConfigId = " ",
+        };
+        db.WebhookNotificationIntegrations.Add(webhook);
+        db.AppriseNotificationIntegrations.AddRange(apprise, disabled, incomplete);
+        await db.SaveChangesAsync(CancellationToken);
+        var requests = new System.Collections.Concurrent.ConcurrentBag<string>();
+        using var receiver = new DelegateReceiver(
+            (request, _) =>
+            {
+                request.Method.ShouldBe(HttpMethod.Head);
+                request.Content.ShouldBeNull();
+                request.Options.TryGetValue(NotificationDispatcher.NotificationRequest, out var marked).ShouldBeTrue();
+                marked.ShouldBeTrue();
+                var path = request.RequestUri!.AbsolutePath;
+                requests.Add(path);
+                if (path == "/hook")
+                {
+                    request.Headers.GetValues("X-Integration-Secret").Single().ShouldBe("test");
+                    throw new HttpRequestException("private failure");
+                }
+                return Task.FromResult(new HttpResponseMessage((HttpStatusCode)code));
+            }
+        );
+        using var dispatcher = CreateDispatcher(new DispatchClock(), receiver);
+        dispatcher.GetStartupCheck(webhook).ShouldBeNull();
+
+        // Act
+        await dispatcher.CheckDestinationsOnStartupAsync(CancellationToken);
+
+        // Assert
+        dispatcher
+            .GetStartupCheck(apprise)
+            .ShouldBe(
+                new TestConnectionResult
+                {
+                    Status = expected,
+                    HttpStatusCode = code,
+                    TestedAt = DateTime.UnixEpoch,
+                }
+            );
+        dispatcher
+            .GetStartupCheck(webhook)
+            .ShouldBe(
+                new TestConnectionResult
+                {
+                    Status = TestConnectionStatus.ConnectionFailed,
+                    TestedAt = DateTime.UnixEpoch,
+                }
+            );
+        dispatcher.GetStartupCheck(disabled).ShouldBeNull();
+        dispatcher.GetStartupCheck(incomplete).ShouldBeNull();
+        webhook.HeaderValue = "changed";
+        apprise.ConfigId = "other";
+        dispatcher.GetStartupCheck(webhook).ShouldBeNull();
+        dispatcher.GetStartupCheck(apprise).ShouldBeNull();
+        requests.Order().ShouldBe(["/base/notify/a%2Fb", "/hook"]);
+    }
+
+    [Test]
+    public async Task ShouldNotReportConnectionFailure_WhenStartupCheckIsCancelled()
+    {
+        // Arrange
+        await SetupDatabase(68741);
+        var db = IDbContext;
+        var apprise = new AppriseIntegration
+        {
+            Id = Guid.NewGuid(),
+            DisplayName = "Alerts",
+            Enabled = true,
+            Url = "https://receiver.test",
+            ConfigId = "alerts",
+        };
+        db.AppriseNotificationIntegrations.Add(apprise);
+        await db.SaveChangesAsync(CancellationToken);
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var response = new TaskCompletionSource<HttpResponseMessage>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        using var receiver = new DelegateReceiver(
+            (_, token) =>
+            {
+                started.SetResult();
+                return response.Task.WaitAsync(token);
+            }
+        );
+        using var dispatcher = CreateDispatcher(new DispatchClock(), receiver);
+
+        // Act
+        var check = dispatcher.CheckDestinationsOnStartupAsync(stopping.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+        await stopping.CancelAsync();
+
+        // Assert
+        await Should.ThrowAsync<OperationCanceledException>(check);
+        dispatcher.GetStartupCheck(apprise).ShouldBeNull();
+    }
+
+    [Test]
     public async Task ShouldReadLegacyDisabledEventsWithoutChangingRetainedSelections()
     {
         await SetupDatabase(68731);

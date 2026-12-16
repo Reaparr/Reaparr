@@ -48,6 +48,12 @@ public class RefreshLibraryAccessHandler
                 return result.ToResult().LogIfFailed();
 
             plexServers = result.Value;
+            if (command.PendingInspectionIds is { Count: > 0 } pending)
+            {
+                plexServers.RemoveAll(server => pending.Contains(server.Id));
+                if (plexServers.Count == 0)
+                    return Result.Ok(new PlexLibraryAccessRefreshResponse { Reports = [], OfflineServers = [] });
+            }
         }
         else
         {
@@ -77,7 +83,7 @@ public class RefreshLibraryAccessHandler
         // Refresh Plex libraries
         var libraryResults = await Task.WhenAll(
             plexServers.Select(async server =>
-                (ServerId: server.Id, Result: await RefreshLibrary(server.Id, plexAccountId, cancellationToken))
+                (ServerId: server.Id, Result: await RefreshLibrary(server.Id, command, cancellationToken))
             )
         );
 
@@ -85,14 +91,12 @@ public class RefreshLibraryAccessHandler
         if (cancelledResults.Length > 0)
             return Result.Merge(cancelledResults).ToResult();
 
-        if (libraryResults.All(x => x.Result.IsFailed))
-            return Result.Merge(libraryResults.Select(x => x.Result).ToArray()).ToResult();
-
         var successfulServerLibraries = libraryResults
             .Where(x => x.Result.IsSuccess)
             .ToDictionary(x => x.ServerId, x => x.Result.Value);
         List<int> offlineServers = [];
         List<int> failedServers = [];
+        var onlyUnavailable = true;
         foreach (var (serverId, result) in libraryResults)
         {
             if (!result.IsFailed)
@@ -101,7 +105,26 @@ public class RefreshLibraryAccessHandler
             if (result.Has504GatewayTimeoutError())
                 offlineServers.Add(serverId);
             else
+            {
                 failedServers.Add(serverId);
+                if (!command.PlexRequestToken.HasValue || !result.HasStatusCode(HttpCodes.Status408RequestTimeout))
+                    onlyUnavailable = false;
+            }
+        }
+
+        if (successfulServerLibraries.Count == 0)
+        {
+            if (plexServerId != 0 || !onlyUnavailable)
+                return Result.Merge(libraryResults.Select(x => x.Result).ToArray()).ToResult();
+
+            return Result.Ok(
+                new PlexLibraryAccessRefreshResponse
+                {
+                    Reports = [],
+                    OfflineServers = offlineServers,
+                    FailedServers = failedServers,
+                }
+            );
         }
 
         var updateResult = await _commandExecutor.Send(
@@ -127,10 +150,12 @@ public class RefreshLibraryAccessHandler
 
     private async Task<Result<List<PlexLibrary>>> RefreshLibrary(
         int plexServerId,
-        int plexAccountId,
-        CancellationToken cancellationToken = default
+        RefreshLibraryAccessCommand command,
+        CancellationToken cancellationToken
     )
     {
+        var plexAccountId = command.PlexAccountId;
+        var plexToken = command.PlexRequestToken ?? cancellationToken;
         try
         {
             var plexServerName = await _dbContext.GetPlexServerNameById(plexServerId);
@@ -142,13 +167,25 @@ public class RefreshLibraryAccessHandler
                     plexAccountName
                 );
 
+            if (cancellationToken.IsCancellationRequested)
+                return ResultExtensions.TaskIsCancelled(nameof(RefreshLibraryAccessCommand));
+            if (plexToken.IsCancellationRequested)
+                return RefreshPlexAccountAccessCommand.BatchExpired().ToResult<List<PlexLibrary>>();
+
             var libraries = await _commandDispatcher.Send(
                 new GetLibrarySectionsCommand(plexServerId, plexAccountId),
-                cancellationToken
+                plexToken
             );
 
             if (libraries.IsCancelled)
-                return libraries.ToResult();
+            {
+                if (cancellationToken.IsCancellationRequested || !plexToken.IsCancellationRequested)
+                    return libraries.ToResult();
+
+                libraries = ResultExtensions
+                    .Create408RequestTimeoutError("Plex request timed out")
+                    .ToResult<List<PlexLibrary>>();
+            }
 
             if (libraries.HasStatusCode(HttpCodes.Status408RequestTimeout))
             {

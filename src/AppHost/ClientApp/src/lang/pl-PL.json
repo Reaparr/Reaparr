@@ -476,9 +476,6 @@
         "q-tree-view-table-row": {
             "invalid-node": "Węzeł był niezdefiniowany lub null"
         },
-        "server-library-destinations-tab-content": {
-            "no-libraries": "Ten serwer Plex nie ma bibliotek, dla których można ustawić domyślną lokalizację docelową"
-        },
         "account-selector": {
             "label": "Wybór konta",
             "all-accounts": "Wszystkie konta Plex",
@@ -491,7 +488,10 @@
         },
         "q-status": {
             "server-connectable": "Serwer jest online i można się z nim połączyć!",
-            "server-unconnectable": "Nie można połączyć się z serwerem, może być offline."
+            "server-unconnectable": "Nie można połączyć się z serwerem, może być offline.",
+            "checking": "Sprawdzanie połączenia z serwerem…",
+            "unchecked": "Połączenie z serwerem nie zostało sprawdzone.",
+            "disabled": "Serwer jest wyłączony."
         },
         "alert-dialog": {
             "request-data-sent": "Wysłano dane żądania:",
@@ -670,6 +670,20 @@
             }
         },
         "refresh-account-access-dialog": {
+            "server-id": "ID serwera: {id}",
+            "disabled": "Serwer wyłączony w Reaparr. Pominięto odświeżanie.",
+            "checking": "Sprawdzanie połączenia z serwerem…",
+            "online": "Serwer online. Odświeżono dostęp do bibliotek.",
+            "offline": "Serwer offline.",
+            "unchecked": "Nie sprawdzono stanu serwera.",
+            "loading": "Odświeżanie uprawnień kont Plex…",
+            "failed": "Nie udało się odświeżyć uprawnień kont Plex.",
+            "http-status": "HTTP {code}",
+            "partial": "Nie udało się odświeżyć niektórych kont Plex. Dostępne raporty znajdują się poniżej.",
+            "connection-error": "Nie można połączyć się z Reaparr. Sprawdź połączenie i spróbuj ponownie.",
+            "masked-error": "Szczegóły błędu są ukryte, ponieważ włączono maskowanie nazw.",
+            "empty": "Odświeżanie zakończone. Brak raportów dostępu.",
+            "retry": "Spróbuj ponownie",
             "access": {
                 "granted": "Dostęp został niedawno przyznany!",
                 "revoked": "Dostęp został utracony!",
@@ -790,6 +804,11 @@
         "alerts": {
             "invalid-directory": "Katalog nie jest prawidłową ścieżką!",
             "valid-directory": "Katalog jest prawidłową ścieżką!"
+        },
+        "name-modes": {
+            "real": "Prawdziwe nazwy",
+            "masked": "Zamaskowane",
+            "aliases": "Aliasy"
         },
         "commands": {
             "add-alert": "Dodaj alert",
@@ -1094,19 +1113,19 @@
             "ui": {
                 "general-settings": {
                     "mask-plex-libraries": {
-                        "label": "Ukryj nazwy bibliotek Plex",
-                        "text": "To ukryje nazwy bibliotek Plex w interfejsie użytkownika. Jest to przydatne podczas robienia anonimowych zrzutów ekranu.",
-                        "title": "Ukryj nazwy bibliotek Plex"
+                        "label": "Nazwy bibliotek Plex",
+                        "text": "Wybierz, czy nazwy bibliotek Plex w interfejsie użytkownika mają wyświetlać prawdziwe nazwy, być zamaskowane, czy używać spójnych aliasów. Przydatne podczas robienia anonimowych zrzutów ekranu.",
+                        "title": "Nazwy bibliotek Plex"
                     },
                     "mask-plex-accounts": {
-                        "label": "Ukryj nazwy serwerów Plex",
-                        "text": "Spowoduje to zamaskowanie nazw kont Plex w interfejsie użytkownika. Jest to przydatne podczas robienia anonimowych zrzutów ekranu.",
-                        "title": "Maskuj nazwy kont Plex"
+                        "label": "Nazwy kont Plex",
+                        "text": "Wybierz, czy nazwy kont Plex w interfejsie użytkownika mają wyświetlać prawdziwe nazwy, być zamaskowane, czy używać spójnych aliasów. Przydatne podczas robienia anonimowych zrzutów ekranu.",
+                        "title": "Nazwy kont Plex"
                     },
                     "mask-plex-servers": {
-                        "label": "Ukryj nazwy serwerów Plex",
-                        "text": "To ukryje nazwy serwerów Plex w interfejsie użytkownika. Jest to przydatne podczas robienia anonimowych zrzutów ekranu.",
-                        "title": "Ukryj nazwy serwerów Plex"
+                        "label": "Nazwy serwerów Plex",
+                        "text": "Wybierz, czy nazwy serwerów Plex w interfejsie użytkownika mają wyświetlać prawdziwe nazwy, być zamaskowane, czy używać spójnych aliasów. Przydatne podczas robienia anonimowych zrzutów ekranu.",
+                        "title": "Nazwy serwerów Plex"
                     },
                     "toggle-animated-background": {
                         "label": "Wyłącz animowane tło",
@@ -1282,6 +1301,9 @@
                     "delete-text": "Spowoduje to usunięcie integracji z Reaparr i zatrzymanie wysyłania powiadomień do tego miejsca docelowego.",
                     "configured": "Skonfigurowana",
                     "not-configured": "Nieskonfigurowana",
+                    "unchecked": "Niesprawdzona",
+                    "reachable": "Dostępna przy starcie",
+                    "head-unsupported": "HEAD nieobsługiwane",
                     "load-failed": "Nie udało się wczytać tej integracji powiadomień.",
                     "delete-failed": "Nie udało się usunąć tej integracji powiadomień."
                 },

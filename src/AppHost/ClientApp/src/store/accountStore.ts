@@ -1,6 +1,6 @@
 import { reactive, computed, toRefs } from 'vue';
 import { acceptHMRUpdate, defineStore } from 'pinia';
-import { forkJoin, merge, type Observable, of, type Subscription } from 'rxjs';
+import { defer, EMPTY, forkJoin, merge, type Observable, of, type Subscription } from 'rxjs';
 import { catchError, concatMap, finalize, map, switchMap, tap } from 'rxjs/operators';
 import type { CreatePlexAccountEndpointRequest, PlexAccountDTO } from '@dto';
 import { JobTypes, RefreshDataType } from '@dto';
@@ -9,18 +9,16 @@ import { plexAccountApi, plexServerApi } from '@api';
 import { useBackgroundJobsStore, useLibraryStore, useServerStore, useSettingsStore, useSignalrStore } from '@store';
 import { cloneDeep } from 'lodash-es';
 
+export type AccessRefreshTarget = { scope: 'account' | 'server'; id: number };
+
 interface IAccountStoreState {
 	accounts: PlexAccountDTO[];
-	accessSyncLoading: boolean;
-	accessSyncLoadingAccountId: number | null;
-	refreshingServerIds: Set<number>;
+	pendingAccessRefresh: AccessRefreshTarget | null;
 }
 
 export const useAccountStore = defineStore(StoreNames.AccountStore, () => {
 	const defaultState = {
-		accessSyncLoading: false,
-		accessSyncLoadingAccountId: null,
-		refreshingServerIds: new Set<number>(),
+		pendingAccessRefresh: null,
 		accounts: [],
 	};
 
@@ -54,47 +52,27 @@ export const useAccountStore = defineStore(StoreNames.AccountStore, () => {
 				}),
 			);
 		},
-		reSyncServer(serverId: number) {
-			telemetry.serverAccountsRefreshRequested(serverId);
-			state.refreshingServerIds.add(serverId);
-			return plexServerApi.refreshPlexServerAccountsAccessEndpoint(serverId).pipe(
-				switchMap((result) => {
-					if (!result.isSuccess) {
-						return of(result);
-					}
+		refreshAccess(target: AccessRefreshTarget) {
+			return defer(() => {
+				if (state.pendingAccessRefresh) return EMPTY;
 
-					return forkJoin([
-						actions.refreshAccounts(),
-						serverStore.refreshPlexServers(),
-						libraryStore.refreshLibraries(),
-					]).pipe(switchMap(() => of(result)));
-				}),
-				finalize(() => state.refreshingServerIds.delete(serverId)),
-			);
-		},
-		reSyncAccount(accountId: number) {
-			telemetry.accountRefreshRequested(accountId);
-			state.accessSyncLoading = true;
-			state.accessSyncLoadingAccountId = accountId;
-			return plexAccountApi.refreshPlexAccountAccessEndpoint(accountId).pipe(
-				switchMap((result) => {
-					if (!result.isSuccess) {
-						return of(result);
-					}
+				state.pendingAccessRefresh = target;
+				const pending = state.pendingAccessRefresh;
+				return requestAccessRefresh(target).pipe(
+					switchMap((result) => {
+						if (!result.isSuccess && !result.value?.length) return of(result);
 
-					return forkJoin([
-						actions.refreshAccounts(),
-						serverStore.refreshPlexServers(),
-						libraryStore.refreshLibraries(),
-					]).pipe(switchMap(() => of(result)));
-				}),
-				finalize(() => {
-					if (state.accessSyncLoadingAccountId === accountId) {
-						state.accessSyncLoading = false;
-						state.accessSyncLoadingAccountId = null;
-					}
-				}),
-			);
+						return forkJoin([
+							actions.refreshAccounts(),
+							serverStore.refreshPlexServers(),
+							libraryStore.refreshLibraries(),
+						]).pipe(map(() => result));
+					}),
+					finalize(() => {
+						if (state.pendingAccessRefresh === pending) state.pendingAccessRefresh = null;
+					}),
+				);
+			});
 		},
 		/**
      * Creates a PlexAccount in the database, returns the new accountId and then also refreshes all the Plex Servers that are accessible
@@ -143,34 +121,16 @@ export const useAccountStore = defineStore(StoreNames.AccountStore, () => {
 		getAccount(id: number): PlexAccountDTO | undefined {
 			return state.accounts.find((x) => x.id === id);
 		},
+		setActiveAccount(id: number) {
+			settingsStore.generalSettings.activeAccountId = id;
+		},
 		getAccountDisplayName(id: number): string {
-			if (settingsStore.shouldMaskAccountNames) {
-				return '**MASKED**';
-			}
-
 			const account = actions.getAccount(id);
-			if (!account) {
-				return '**UNKNOWN**';
-			}
-
-			const customName = account.displayName ?? '';
-			if (customName !== '') {
-				return customName;
-			}
-
-			return account.email;
+			return settingsStore.displayName('account', id, account ? account.displayName || account.email : '**UNKNOWN**');
 		},
 		getAccountUserName(id: number): string {
-			if (settingsStore.shouldMaskAccountNames) {
-				return '**MASKED**';
-			}
-
-			const account = actions.getAccount(id);
-			if (!account) {
-				return '**UNKNOWN**';
-			}
-
-			return account.username;
+			if (settingsStore.shouldMaskAccountNames) return settingsStore.debugSettings.aliasAccountNames ? '' : '**MASKED**';
+			return actions.getAccount(id)?.username ?? '**UNKNOWN**';
 		},
 		/**
      * Checks if there is any enabled account that has access to the server
@@ -204,6 +164,16 @@ export const useAccountStore = defineStore(StoreNames.AccountStore, () => {
 			Object.assign(state, cloneDeep(defaultState));
 		},
 	};
+
+	function requestAccessRefresh({ scope, id }: AccessRefreshTarget) {
+		if (scope === 'server') {
+			telemetry.serverAccountsRefreshRequested(id);
+			return plexServerApi.refreshPlexServerAccountsAccessEndpoint(id, { handleErrorsLocally: true });
+		}
+
+		telemetry.accountRefreshRequested(id);
+		return plexAccountApi.refreshPlexAccountAccessEndpoint(id, { handleErrorsLocally: true });
+	}
 
 	// Getters
 	const getters = {

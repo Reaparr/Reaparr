@@ -50,17 +50,38 @@ public class ServerOnlineStatusChangedHandlerUnitTests : BaseUnitTest<ServerOnli
     }
 
     [Test]
-    public async Task ShouldInvalidateServerLibrariesAndResumeQueues_WhenServerComesOnline()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldInvalidateServerLibrariesAndResumeQueues_WhenServerComesOnline(bool missingAccess)
     {
         // Arrange
         await SetupDatabase(91302, config =>
         {
+            config.PlexAccountCount = 2;
             config.PlexServerCount = 2;
             config.PlexMovieLibraryCount = 2;
             config.PlexTvShowLibraryCount = 2;
         });
         var dbContext = IDbContext;
         var targetServer = await dbContext.PlexServers.OrderBy(x => x.Id).FirstAsync(CancellationToken);
+        var accountId = await dbContext.PlexAccounts.MinAsync(x => x.Id, CancellationToken);
+        if (missingAccess)
+            (
+                await dbContext
+                    .PlexAccountLibraries.Where(x => x.PlexServerId == targetServer.Id && x.PlexAccountId == accountId)
+                    .ExecuteDeleteAsync(CancellationToken)
+            ).ShouldBe(4);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<QueueInspectPlexServerJobCommand>(c =>
+                        c.PlexServerIds.SequenceEqual(new[] { targetServer.Id })
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(missingAccess ? Times.Once() : Times.Never());
         Mock.Mock<IDownloadQueue>()
             .Setup(x =>
                 x.CheckDownloadQueue(

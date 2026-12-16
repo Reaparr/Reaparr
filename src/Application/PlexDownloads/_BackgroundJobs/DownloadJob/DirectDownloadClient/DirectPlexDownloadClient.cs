@@ -308,8 +308,12 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
 
                         // Pre-upgrade snapshots keep their original path until the transfer succeeds.
                         string? legacyPath = null;
-                        if (snapshot is { Chunks.Count: > 0 } && snapshot.FileName != downloadFilePath.RemoveReapTempSuffix()
-                            && snapshot.FileName == Path.Combine(downloadTask.DownloadDirectory, Path.GetFileName(downloadTask.FileName)))
+                        if (
+                            snapshot is { Chunks.Count: > 0 }
+                            && snapshot.FileName != downloadFilePath.RemoveReapTempSuffix()
+                            && snapshot.FileName
+                                == Path.Combine(downloadTask.DownloadDirectory, Path.GetFileName(downloadTask.FileName))
+                        )
                             legacyPath = snapshot.FileName;
 
                         if (completionSource.Task.IsCompleted)
@@ -749,7 +753,9 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         expectedFileSize = package.TotalFileSize > 0 ? package.TotalFileSize : expectedFileSize;
 
         var completedFilePath = legacyPath ?? downloadFilePath.RemoveReapTempSuffix();
-        var partialPath = legacyPath is null ? downloadFilePath : legacyPath + FilePathExtensions.TempDownloadFileSuffix;
+        var partialPath = legacyPath is null
+            ? downloadFilePath
+            : legacyPath + FilePathExtensions.TempDownloadFileSuffix;
         var existingPath = _file.Exists(completedFilePath) ? completedFilePath : partialPath;
 
         if (!_file.Exists(existingPath))

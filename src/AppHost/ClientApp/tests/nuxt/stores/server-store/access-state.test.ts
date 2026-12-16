@@ -1,10 +1,10 @@
 import { describe, beforeAll, beforeEach, test, expect } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { PlexMediaType } from '@dto';
+import { JobStatus, JobTypes, PlexMediaType, type PlexServerStatusDTO } from '@dto';
 import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-test-base';
 import { PlexAccountPaths, PlexLibraryPaths, PlexServerPaths } from '@api/api-paths';
-import { generatePlexAccount, generatePlexLibrary, generatePlexServer, generateResultDTO, Seed } from '@mock';
-import { useAccountStore, useLibraryStore, useServerStore } from '@store';
+import { generatePlexAccount, generatePlexLibrary, generatePlexServer, generatePlexServerConnection, generateResultDTO, Seed } from '@mock';
+import { useAccountStore, useBackgroundJobsStore, useLibraryStore, useServerConnectionStore, useServerStore } from '@store';
 
 describe('ServerStore access state getters', () => {
 	let { mock } = baseVars();
@@ -91,6 +91,58 @@ describe('ServerStore access state getters', () => {
 		// Assert
 		expect(libraryStore.getAllLibrariesByServerId(serverId)).toEqual([]);
 		expect(accountStore.getHasAccountServerAccess(serverId)).toBe(true);
+	});
+
+	test('Should distinguish unchecked, offline and online server connection status', () => {
+		// Arrange
+		const serverId = 101;
+		const serverStore = useServerStore();
+		const connectionStore = useServerConnectionStore();
+		const connection = generatePlexServerConnection({ id: 1, plexServerId: serverId, partialData: { latestConnectionStatus: null } });
+
+		// Act
+		connectionStore.serverConnections = [connection];
+		const uncheckedStatus = serverStore.getServerStatus(serverId);
+		connection.latestConnectionStatus = {
+			id: 1, plexServerId: serverId, plexServerConnectionId: 1, isSuccessful: false,
+			lastChecked: '2026-10-20T12:00:00Z', statusCode: 503, statusMessage: 'Unavailable',
+		} satisfies PlexServerStatusDTO;
+		const offlineStatus = serverStore.getServerStatus(serverId);
+		connection.latestConnectionStatus = { ...connection.latestConnectionStatus, isSuccessful: true, statusCode: 200 };
+		const onlineStatus = serverStore.getServerStatus(serverId);
+
+		// Assert
+		expect(uncheckedStatus).toBeNull();
+		expect(offlineStatus).toBe(false);
+		expect(onlineStatus).toBe(true);
+	});
+
+	test('Should report a server inspection as checking until the inspection job completes', () => {
+		// Arrange
+		const serverId = 101;
+		const connectionStore = useServerConnectionStore();
+		const backgroundJobsStore = useBackgroundJobsStore();
+
+		// Act
+		backgroundJobsStore.setStatusJobUpdate({
+			id: 'inspect-server-101',
+			jobType: JobTypes.InspectPlexServerJob,
+			status: JobStatus.Started,
+			jobStartTime: '2026-10-20T12:00:00Z',
+			jsonString: JSON.stringify({ plexServerIds: [serverId] }),
+		});
+		const checking = connectionStore.isServerInspectionRunning(serverId);
+		backgroundJobsStore.setStatusJobUpdate({
+			id: 'inspect-server-101',
+			jobType: JobTypes.InspectPlexServerJob,
+			status: JobStatus.Completed,
+			jobStartTime: '2026-10-20T12:00:00Z',
+			jsonString: JSON.stringify({ plexServerIds: [serverId] }),
+		});
+
+		// Assert
+		expect(checking).toBe(true);
+		expect(connectionStore.isServerInspectionRunning(serverId)).toBe(false);
 	});
 
 	test.each([

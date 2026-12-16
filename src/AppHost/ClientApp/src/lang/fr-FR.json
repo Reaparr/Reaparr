@@ -476,9 +476,6 @@
         "q-tree-view-table-row": {
             "invalid-node": "Le nœud était indéfini ou nul"
         },
-        "server-library-destinations-tab-content": {
-            "no-libraries": "Ce serveur Plex n'a pas de bibliothèques pour lesquelles définir la destination par défaut"
-        },
         "account-selector": {
             "label": "Sélecteur de comptes",
             "all-accounts": "Tous les comptes Plex",
@@ -491,7 +488,10 @@
         },
         "q-status": {
             "server-connectable": "Le serveur est en ligne et connectable !",
-            "server-unconnectable": "Le serveur ne peut pas être connecté et peut être hors ligne."
+            "server-unconnectable": "Le serveur ne peut pas être connecté et peut être hors ligne.",
+            "checking": "Vérification de la connexion au serveur…",
+            "unchecked": "La connexion au serveur n’a pas été vérifiée.",
+            "disabled": "Le serveur est désactivé."
         },
         "alert-dialog": {
             "request-data-sent": "Données de demande envoyées :",
@@ -671,6 +671,20 @@
             }
         },
         "refresh-account-access-dialog": {
+            "server-id": "ID du serveur : {id}",
+            "disabled": "Désactivé dans Reaparr. Actualisation ignorée.",
+            "checking": "Vérification de la connexion au serveur…",
+            "online": "En ligne. Accès aux bibliothèques actualisé.",
+            "offline": "Serveur hors ligne.",
+            "unchecked": "État du serveur non vérifié.",
+            "loading": "Actualisation des droits d’accès des comptes Plex…",
+            "failed": "Impossible d’actualiser les droits d’accès des comptes Plex.",
+            "http-status": "HTTP {code}",
+            "partial": "Certains comptes Plex n’ont pas pu être actualisés. Les rapports disponibles figurent ci-dessous.",
+            "connection-error": "Impossible de joindre Reaparr. Vérifiez votre connexion et réessayez.",
+            "masked-error": "Les détails de l’erreur sont masqués car le masquage des noms est activé.",
+            "empty": "Actualisation terminée. Aucun rapport d’accès disponible.",
+            "retry": "Réessayer",
             "access": {
                 "granted": "L'accès a été récemment accordé!",
                 "revoked": "L'accès a été perdu !",
@@ -791,6 +805,11 @@
         "alerts": {
             "invalid-directory": "Dossier n'est pas un chemin d'accès valide !",
             "valid-directory": "Le répertoire est un chemin valide !"
+        },
+        "name-modes": {
+            "real": "Noms réels",
+            "masked": "Masqués",
+            "aliases": "Alias"
         },
         "commands": {
             "add-alert": "Ajouter une Alert",
@@ -1095,19 +1114,19 @@
             "ui": {
                 "general-settings": {
                     "mask-plex-libraries": {
-                        "label": "Masquer les noms de bibliothèque Plex",
-                        "text": "Cela masquera les noms des bibliothèques Plex dans l'interface utilisateur. Ceci est utile lors de la prise de captures d'écran anonymes",
-                        "title": "Masquer les noms de bibliothèque Plex"
+                        "label": "Noms des bibliothèques Plex",
+                        "text": "Choisissez d'afficher les noms réels des bibliothèques Plex, de les masquer ou d'utiliser des alias cohérents dans l'interface utilisateur. Utile pour prendre des captures d'écran anonymes.",
+                        "title": "Noms des bibliothèques Plex"
                     },
                     "mask-plex-accounts": {
-                        "label": "Masquer les noms de compte Plex",
-                        "text": "Cela masquera les noms des serveurs Plex dans l'interface utilisateur. Ceci est utile lors de la prise de captures d'écran anonymes.",
-                        "title": "Masquer les noms de compte Plex"
+                        "label": "Noms des comptes Plex",
+                        "text": "Choisissez d'afficher les noms réels des comptes Plex, de les masquer ou d'utiliser des alias cohérents dans l'interface utilisateur. Utile pour prendre des captures d'écran anonymes.",
+                        "title": "Noms des comptes Plex"
                     },
                     "mask-plex-servers": {
-                        "label": "Masquer les noms de serveur Plex",
-                        "text": "Cela masquera les noms des serveurs Plex dans l'interface utilisateur. Ceci est utile lors de la prise de captures d'écran anonymes.",
-                        "title": "Masquer les noms de serveur Plex"
+                        "label": "Noms des serveurs Plex",
+                        "text": "Choisissez d'afficher les noms réels des serveurs Plex, de les masquer ou d'utiliser des alias cohérents dans l'interface utilisateur. Utile pour prendre des captures d'écran anonymes.",
+                        "title": "Noms des serveurs Plex"
                     },
                     "toggle-animated-background": {
                         "label": "Désactiver l'arrière-plan animé",
@@ -1283,6 +1302,9 @@
                     "delete-text": "Cette action supprime l’intégration de Reaparr et arrête l’envoi de notifications à cette destination.",
                     "configured": "Configurée",
                     "not-configured": "Non configurée",
+                    "unchecked": "Non vérifiée",
+                    "reachable": "Joignable au démarrage",
+                    "head-unsupported": "HEAD non pris en charge",
                     "load-failed": "Impossible de charger cette intégration de notifications.",
                     "delete-failed": "Impossible de supprimer cette intégration de notifications."
                 },

@@ -476,9 +476,6 @@
         "q-tree-view-table-row": {
             "invalid-node": "Der Knoten war nicht definiert oder null"
         },
-        "server-library-destinations-tab-content": {
-            "no-libraries": "Dieser Plex-Server verfügt über keine Bibliotheken, für die das Standardziel festgelegt werden kann"
-        },
         "account-selector": {
             "label": "Kontenauswahl",
             "all-accounts": "Alle Plex-Konten",
@@ -491,7 +488,10 @@
         },
         "q-status": {
             "server-connectable": "Server ist online und verbindbar!",
-            "server-unconnectable": "Es kann keine Verbindung zum Server hergestellt werden und er ist möglicherweise offline."
+            "server-unconnectable": "Es kann keine Verbindung zum Server hergestellt werden und er ist möglicherweise offline.",
+            "checking": "Serververbindung wird geprüft…",
+            "unchecked": "Serververbindung wurde noch nicht geprüft.",
+            "disabled": "Server ist deaktiviert."
         },
         "alert-dialog": {
             "request-data-sent": "Anfragedaten gesendet:",
@@ -670,6 +670,20 @@
             }
         },
         "refresh-account-access-dialog": {
+            "server-id": "Server-ID: {id}",
+            "disabled": "In Reaparr deaktiviert. Aktualisierung übersprungen.",
+            "checking": "Serververbindung wird geprüft…",
+            "online": "Online. Bibliothekszugriff aktualisiert.",
+            "offline": "Server offline.",
+            "unchecked": "Serverstatus nicht geprüft.",
+            "loading": "Zugriffsrechte der Plex-Konten werden aktualisiert…",
+            "failed": "Die Zugriffsrechte der Plex-Konten konnten nicht aktualisiert werden.",
+            "http-status": "HTTP {code}",
+            "partial": "Einige Plex-Konten konnten nicht aktualisiert werden. Die verfügbaren Berichte finden Sie unten.",
+            "connection-error": "Reaparr ist nicht erreichbar. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+            "masked-error": "Fehlerdetails sind ausgeblendet, weil die Namensmaskierung aktiviert ist.",
+            "empty": "Die Aktualisierung ist abgeschlossen. Es liegen keine Zugriffsberichte vor.",
+            "retry": "Erneut versuchen",
             "access": {
                 "granted": "Der Zugang wurde neu gewährt!",
                 "revoked": "Der Zugang ist verloren gegangen!",
@@ -790,6 +804,11 @@
         "alerts": {
             "invalid-directory": "ungültiger Pfad angegeben!",
             "valid-directory": "Verzeichnis ist ein gültiger Pfad!"
+        },
+        "name-modes": {
+            "real": "Echte Namen",
+            "masked": "Maskiert",
+            "aliases": "Aliase"
         },
         "commands": {
             "add-alert": "benachrichtigung hinzufügen",
@@ -1094,19 +1113,19 @@
             "ui": {
                 "general-settings": {
                     "mask-plex-libraries": {
-                        "label": "Plex-Bibliotheksnamen maskieren",
-                        "text": "Dadurch werden die Namen der Plex-Bibliotheken in der Benutzeroberfläche maskiert. Dies ist nützlich, wenn Sie anonyme Screenshots erstellen",
-                        "title": "Plex-Bibliotheksnamen maskieren"
+                        "label": "Plex-Bibliotheksnamen",
+                        "text": "Wählen Sie aus, ob Plex-Bibliotheksnamen in der Benutzeroberfläche als echte Namen, maskiert oder als einheitliche Aliase angezeigt werden. Nützlich für anonyme Screenshots.",
+                        "title": "Plex-Bibliotheksnamen"
                     },
                     "mask-plex-accounts": {
-                        "label": "Plex-Kontonamen maskieren",
-                        "text": "Dadurch werden die Namen der Plex-Konten in der Benutzeroberfläche ausgeblendet. Dies ist nützlich, wenn anonyme Screenshots erstellt werden.",
-                        "title": "Plex-Kontonamen maskieren"
+                        "label": "Plex-Kontonamen",
+                        "text": "Wählen Sie aus, ob Plex-Kontonamen in der Benutzeroberfläche als echte Namen, maskiert oder als einheitliche Aliase angezeigt werden. Nützlich für anonyme Screenshots.",
+                        "title": "Plex-Kontonamen"
                     },
                     "mask-plex-servers": {
-                        "label": "Maskieren Sie Plex-Servernamen",
-                        "text": "Dadurch werden die Namen der Plex-Server in der Benutzeroberfläche maskiert. Dies ist nützlich, wenn Sie anonyme Screenshots erstellen.",
-                        "title": "Maskieren Sie Plex-Servernamen"
+                        "label": "Plex-Servernamen",
+                        "text": "Wählen Sie aus, ob Plex-Servernamen in der Benutzeroberfläche als echte Namen, maskiert oder als einheitliche Aliase angezeigt werden. Nützlich für anonyme Screenshots.",
+                        "title": "Plex-Servernamen"
                     },
                     "toggle-animated-background": {
                         "label": "Deaktivieren Sie den animierten Hintergrund",
@@ -1282,6 +1301,9 @@
                     "delete-text": "Dadurch wird die Integration aus Reaparr entfernt und es werden keine Benachrichtigungen mehr an dieses Ziel gesendet.",
                     "configured": "Konfiguriert",
                     "not-configured": "Nicht konfiguriert",
+                    "unchecked": "Nicht geprüft",
+                    "reachable": "Beim Start erreichbar",
+                    "head-unsupported": "HEAD nicht unterstützt",
                     "load-failed": "Diese Benachrichtigungsintegration konnte nicht geladen werden.",
                     "delete-failed": "Diese Benachrichtigungsintegration konnte nicht gelöscht werden."
                 },

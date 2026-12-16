@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Mock } from 'vitest';
+import type * as Stores from '@store';
 import { defineComponent, h, nextTick, reactive, type PropType, type VNode } from 'vue';
 import { mountSuspended } from '@nuxt/test-utils/runtime';
 import { createI18n } from 'vue-i18n';
@@ -7,6 +8,7 @@ import type { DOMWrapper, VueWrapper } from '@vue/test-utils';
 import { of, type Observable } from 'rxjs';
 import { baseSetup } from '@services-test-base';
 import { PhotoAssetKind, PhotoItemKind, type PhotoAssetBrowseDTO, type PhotoAssetInspectionDTO } from '@dto';
+import { useSettingsStore } from '@store';
 import messages from '@/lang/en-US.json';
 import PhotoAssetDialog from '@/components/Photos/PhotoAssetDialog.vue';
 import { FrontendTelemetryAction } from '@composables/telemetry/events';
@@ -19,7 +21,11 @@ beforeEach(async () => {
 
 const usePhotoBrowsingStoreMock = vi.hoisted(() => vi.fn());
 const useMediaStoreMock = vi.hoisted(() => vi.fn());
-vi.mock('@store', () => ({ usePhotoBrowsingStore: usePhotoBrowsingStoreMock, useMediaStore: useMediaStoreMock }));
+vi.mock('@store', async (importOriginal) => ({
+	...await importOriginal<typeof Stores>(),
+	usePhotoBrowsingStore: usePhotoBrowsingStoreMock,
+	useMediaStore: useMediaStoreMock,
+}));
 
 type TestSlide = {
 	asset: PhotoAssetBrowseDTO;
@@ -69,6 +75,7 @@ describe('PhotoAssetDialog - image-first viewer', () => {
 	afterEach(() => {
 		mounted.forEach((wrapper) => wrapper.unmount());
 		mounted.length = 0;
+		useSettingsStore().$reset();
 		vi.restoreAllMocks();
 		vi.clearAllMocks();
 	});
@@ -585,5 +592,38 @@ describe('PhotoAssetDialog - image-first viewer', () => {
 		expect(wrapper.get('[data-cy="photo-viewer-details"]').text()).toContain('A summer photo');
 		expect(wrapper.text()).toContain('The latest asset details could not be loaded');
 		expect(store.retryInspection).toHaveBeenCalledTimes(1);
+	});
+
+	test('Should hide real server and library names across details, breadcrumbs, and memberships in masked and alias modes', async () => {
+		// Arrange
+		const settingsStore = useSettingsStore();
+		const wrapper = await render();
+		store.dialog.asset = inspection();
+		store.detailsOpen = true;
+		await nextTick();
+
+		// Act & Assert: masked mode
+		settingsStore.setNameMode('server', 'masked');
+		settingsStore.setNameMode('library', 'masked');
+		await nextTick();
+		const details = wrapper.get('[data-cy="photo-viewer-details"]');
+		const metadataValues = details.findAll('.photo-asset-dialog__metadata dd').map((el) => el.text());
+		expect(metadataValues).toContain('**MASKED**');
+		expect(details.findAll('nav a')[0]?.text()).toBe('**MASKED**');
+		expect(details.get('[data-cy="photo-asset-dialog-albums"]').text()).toContain('**MASKED**');
+		expect(details.text()).not.toContain('Holiday server');
+		expect(details.text()).not.toContain('Family photos');
+
+		// Act & Assert: alias mode
+		settingsStore.setNameMode('server', 'alias');
+		settingsStore.setNameMode('library', 'alias');
+		await nextTick();
+		const aliasedValues = details.findAll('.photo-asset-dialog__metadata dd').map((el) => el.text());
+		expect(aliasedValues).toContain('Atlas');
+		expect(aliasedValues).toContain('Cascade');
+		expect(details.findAll('nav a')[0]?.text()).toBe('Cascade');
+		expect(details.get('[data-cy="photo-asset-dialog-albums"]').text()).toContain('Cascade');
+		expect(details.text()).not.toContain('Holiday server');
+		expect(details.text()).not.toContain('Family photos');
 	});
 });

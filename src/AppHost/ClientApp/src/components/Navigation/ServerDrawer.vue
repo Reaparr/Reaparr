@@ -10,7 +10,9 @@
 				<q-item-section
 					side
 					no-wrap>
-					<QStatus :value="serverConnectionStore.isServerConnected(server.id)" />
+					<QStatus
+						:value="serverStore.getServerStatus(server.id)"
+						:checking="serverConnectionStore.isAnyConnectionLoadingForServer(server.id) || serverConnectionStore.isServerInspectionRunning(server.id)" />
 				</q-item-section>
 
 				<q-item-section>
@@ -77,10 +79,11 @@
 			<!-- No libraries available -->
 			<template v-else>
 				<q-item
-					v-if="!accountStore.refreshingServerIds.has(server.id)"
+					v-if="accountStore.pendingAccessRefresh?.scope !== 'server' || accountStore.pendingAccessRefresh.id !== server.id"
 					:data-cy="`server-drawer-item-${server.id}-no-libraries`"
+					:disable="!!accountStore.pendingAccessRefresh"
 					clickable
-					@click="runReSyncAccount(server.id)">
+					@click="dialogStore.openRefreshPlexAccountAccessDialog({ scope: 'server', id: server.id })">
 					<q-item-section>{{ t('components.server-drawer.no-libraries') }}</q-item-section>
 				</q-item>
 				<q-item
@@ -115,8 +118,6 @@
 <script setup lang="ts">
 import Log from 'consola';
 import { SortDirection, type PlexLibraryDTO, PlexMediaType } from '@dto';
-import { useSubscription } from '@vueuse/rxjs';
-import { tap } from 'rxjs/operators';
 import {
 	useLibraryStore,
 	useServerStore,
@@ -149,7 +150,7 @@ function isActiveLibrary(libraryId: number): boolean {
 function filterLibraries(plexServerId: number): PlexLibraryDTO[] {
 	return orderBy(
 		libraryStore.getLibrariesByServerId(plexServerId),
-		[(library) => getLibraryTypeSortOrder(library.type), (library) => libraryStore.getLibraryName(library.id).toLocaleLowerCase()],
+		[(library) => getLibraryTypeSortOrder(library.type), (library) => library.title.toLocaleLowerCase()],
 		[getSortOrder(SortDirection.Asc), getSortOrder(SortDirection.Asc)],
 	);
 }
@@ -194,19 +195,6 @@ function openMediaPage(library: PlexLibraryDTO): void {
 			Log.error(library.type + ' was neither a movie, tvshow or music library');
 			navigateToLibrary(`/unknown/${library.id}`);
 	}
-}
-function runReSyncAccount(serverId: number): void {
-	if (accountStore.refreshingServerIds.has(serverId)) {
-		return;
-	}
-
-	useSubscription(
-		accountStore.reSyncServer(serverId).pipe(tap((data) => {
-			if (data.isSuccess) {
-				dialogStore.openRefreshPlexAccountAccessDialog(data.value ?? []);
-			}
-		})).subscribe(),
-	);
 }
 </script>
 

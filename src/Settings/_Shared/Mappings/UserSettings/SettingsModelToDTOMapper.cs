@@ -103,6 +103,9 @@ public static class SettingsModelToDTOMapper
             MaskServerNames = dto.MaskServerNames,
             MaskLibraryNames = dto.MaskLibraryNames,
             MaskAccountNames = dto.MaskAccountNames,
+            AliasServerNames = dto.AliasServerNames,
+            AliasLibraryNames = dto.AliasLibraryNames,
+            AliasAccountNames = dto.AliasAccountNames,
         };
 
     #endregion
@@ -206,6 +209,9 @@ public static class SettingsModelToDTOMapper
             MaskServerNames = module.MaskServerNames,
             MaskLibraryNames = module.MaskLibraryNames,
             MaskAccountNames = module.MaskAccountNames,
+            AliasServerNames = module.AliasServerNames,
+            AliasLibraryNames = module.AliasLibraryNames,
+            AliasAccountNames = module.AliasAccountNames,
         };
 
     #endregion

@@ -2,10 +2,10 @@ import { beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { of } from 'rxjs';
 import { baseSetup, getAxiosMock, subscribeSpyTo } from '@services-test-base';
-import { generatePlexLibrary, generateResultDTO, generateSupportedSorts, Seed } from '@mock';
+import { generatePlexLibrary, generatePlexServers, generateResultDTO, generateSupportedSorts, Seed } from '@mock';
 import { plexLibraryApi, plexPhotoApi } from '@api';
 import { PhotoAssetKind, PhotoItemKind, PlexMediaType, SortDirection, SortType, type PhotoAlbumBrowseDTO, type PhotoAlbumPageDTO, type PhotoAssetBrowseDTO, type PhotoAssetPageDTO, type PhotoFolderChildrenDTO, type PhotoFolderPageDTO } from '@dto';
-import { useLibraryStore, usePhotoBrowsingStore } from '@store';
+import { useLibraryStore, usePhotoBrowsingStore, useServerStore, useSettingsStore } from '@store';
 import { mockPhotoMetadata } from '../../helpers/photo-metadata';
 import type { IPhotoBrowseActivation } from '@/store/photoBrowsingStore';
 import { createDefaultMediaOverviewSort, toggleMediaOverviewSort } from '@composables';
@@ -95,6 +95,25 @@ describe('PhotoBrowsingStore - range request contracts', () => {
 		expect(assets).not.toHaveBeenCalled();
 		expect(store.overviewCount).toBe(1);
 		expect(store.overviewItemAt(0)).toEqual({ kind: 'Album', album: album(1), index: 0 });
+		const settings = useSettingsStore();
+		settings.setNameMode('server', 'alias');
+		settings.setNameMode('library', 'masked');
+		expect(store.overviewItemAt(0)).toMatchObject({ album: { plexServerName: 'Atlas', plexLibraryTitle: '**MASKED**' } });
+		settings.setNameMode('server', 'real');
+		settings.setNameMode('library', 'real');
+		expect(store.overviewItemAt(0)).toMatchObject({ album: album(1) });
+
+		const server = generatePlexServers({ config: { seed: 7, plexServerCount: 1 } })[0]!;
+		server.id = 1;
+		useServerStore().servers = [server];
+		settings.serverSettings.data = [{
+			machineIdentifier: server.machineIdentifier,
+			plexServerName: 'Custom NAS',
+			downloadSpeedLimit: 0,
+			allowStreamDownloader: false,
+		}];
+		settings.setNameMode('library', 'masked');
+		expect(store.overviewItemAt(0)).toMatchObject({ album: { plexServerName: 'Server', plexLibraryTitle: '**MASKED**' } });
 	});
 	test.each([
 		{ field: SortType.AddedAt, sort: SortDirection.Desc, wire: `${SortType.AddedAt}:desc` },

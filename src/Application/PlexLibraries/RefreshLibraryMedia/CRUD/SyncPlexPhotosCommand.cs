@@ -84,8 +84,7 @@ public class SyncPlexPhotosCommandHandler : ICommandHandler<SyncPlexPhotosComman
         var desiredFolderKeys = incomingFolderByKey.Keys.ToHashSet();
 
         var createdAlbumCount = 0;
-        var updatedAlbumCount = 0;
-        var unchangedAlbumCount = 0;
+        var unchangedAlbumIds = new HashSet<int>();
         var workingAlbums = new Dictionary<int, PlexPhotoAlbum>();
         foreach (var sourceAlbum in incomingAlbums)
         {
@@ -95,10 +94,8 @@ public class SyncPlexPhotosCommandHandler : ICommandHandler<SyncPlexPhotosComman
                 sourceAlbum.Id = existing.Id;
                 entry.CurrentValues.SetValues(sourceAlbum);
                 workingAlbums[sourceAlbum.PlexApiRatingKey] = existing;
-                if (entry.Properties.Any(x => x.IsModified))
-                    updatedAlbumCount++;
-                else
-                    unchangedAlbumCount++;
+                if (!entry.Properties.Any(x => x.IsModified))
+                    unchangedAlbumIds.Add(existing.Id);
             }
             else
             {
@@ -169,6 +166,17 @@ public class SyncPlexPhotosCommandHandler : ICommandHandler<SyncPlexPhotosComman
             sourceFile.PlexPhotoFolderId = targetFolder?.Id > 0 ? targetFolder.Id : null;
             if (currentFileByKey.TryGetValue(sourceFile.PlexApiRatingKey, out var existing))
             {
+                if (
+                    existing.Size != sourceFile.Size
+                    || existing.Duration != sourceFile.Duration
+                    || existing.Width != sourceFile.Width
+                    || existing.Height != sourceFile.Height
+                )
+                {
+                    foreach (var membership in existing.AlbumMemberships)
+                        unchangedAlbumIds.Remove(membership.PlexPhotoAlbumId);
+                }
+
                 var entry = context.Entry(existing);
                 sourceFile.Id = existing.Id;
                 entry.CurrentValues.SetValues(sourceFile);
@@ -226,17 +234,17 @@ public class SyncPlexPhotosCommandHandler : ICommandHandler<SyncPlexPhotosComman
             }
         }
 
-        var retainedMemberships = new HashSet<(int AlbumId, int FileId)>();
         foreach (var membership in currentMemberships)
         {
-            var key = (membership.PlexPhotoAlbumId, membership.PlexPhotoMediaDataId);
-            if (desiredMemberships.Contains(key))
-                retainedMemberships.Add(key);
-            else
-                context.PlexPhotoAlbumMemberships.Remove(membership);
+            if (desiredMemberships.Remove((membership.PlexPhotoAlbumId, membership.PlexPhotoMediaDataId)))
+                continue;
+
+            unchangedAlbumIds.Remove(membership.PlexPhotoAlbumId);
+            context.PlexPhotoAlbumMemberships.Remove(membership);
         }
-        foreach (var key in desiredMemberships.Where(x => !retainedMemberships.Contains(x)))
+        foreach (var key in desiredMemberships)
         {
+            unchangedAlbumIds.Remove(key.AlbumId);
             context.PlexPhotoAlbumMemberships.Add(
                 new PlexPhotoAlbumMembership { PlexPhotoAlbumId = key.AlbumId, PlexPhotoMediaDataId = key.FileId }
             );
@@ -285,9 +293,9 @@ public class SyncPlexPhotosCommandHandler : ICommandHandler<SyncPlexPhotosComman
         return new CrudPhotosReport
         {
             CreatedPhotoAlbums = createdAlbumCount,
-            UpdatedPhotoAlbums = updatedAlbumCount,
+            UpdatedPhotoAlbums = incomingAlbums.Count - createdAlbumCount - unchangedAlbumIds.Count,
             DeletedPhotoAlbums = deletedAlbums.Count,
-            UnchangedPhotoAlbums = unchangedAlbumCount,
+            UnchangedPhotoAlbums = unchangedAlbumIds.Count,
             CreatedPhotos = createdFileCount,
             UpdatedPhotos = updatedFileCount,
             DeletedPhotos = deletedFiles.Count,

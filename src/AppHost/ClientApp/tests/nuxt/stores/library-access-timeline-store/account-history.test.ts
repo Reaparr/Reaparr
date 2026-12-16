@@ -4,7 +4,7 @@ import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-tes
 import { PlexLibraryPaths } from '@api-urls';
 import { PlexAccessState, type PlexLibraryAccessTimelineDTO, type PlexLibraryAccessTimelineEventDTO } from '@dto';
 import { generateResultDTO } from '@mock';
-import { useAccountStore, useLibraryAccessTimelineStore } from '@store';
+import { useAccountStore, useLibraryAccessTimelineStore, useLibraryStore, useServerStore, useSettingsStore } from '@store';
 
 interface TimelineEventInput {
 	id: number;
@@ -48,6 +48,27 @@ describe('LibraryAccessTimelineStore account history', () => {
 	beforeEach(() => {
 		mock = getAxiosMock();
 		setActivePinia(createPinia());
+	});
+
+	test('keeps historical aliases consistent with active labels without changing the original event', () => {
+		const settings = useSettingsStore();
+		const timeline = useLibraryAccessTimelineStore();
+		timeline.timeline = createTimeline([createTimelineEvent({
+			id: 1, accountId: 1, accountName: 'Private account', serverId: 1, libraryId: 1,
+			createdAt: '2026-01-01T00:00:00Z', refreshRunId: 'grant', state: PlexAccessState.Granted,
+		})]);
+		settings.setNameMode('server', 'masked');
+		expect(timeline.timelineIntervals[0]).toMatchObject({ accountName: 'Private account', serverName: '**MASKED**', libraryName: 'Shared Library' });
+		settings.setNameMode('account', 'alias');
+		settings.setNameMode('server', 'alias');
+		settings.setNameMode('library', 'alias');
+		expect(timeline.timelineIntervals[0]).toMatchObject({ accountName: 'Cedar', serverName: 'Atlas', libraryName: 'Horizon' });
+		expect(useAccountStore().getAccountDisplayName(1)).toBe('Cedar');
+		expect(useAccountStore().getAccountUserName(1)).toBe('');
+		expect(useServerStore().getServerName(1)).toBe('Atlas');
+		expect(useLibraryStore().getLibraryName(1)).toBe('Horizon');
+		settings.setNameMode('account', 'real');
+		expect(timeline.timelineIntervals[0]?.accountName).toBe('Private account');
 	});
 
 	test('Should pair interleaved history by account identity even when display names match', async () => {
