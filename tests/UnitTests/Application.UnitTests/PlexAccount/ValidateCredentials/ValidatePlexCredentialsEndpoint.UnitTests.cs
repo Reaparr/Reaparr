@@ -34,6 +34,12 @@ public class ValidatePlexCredentialsEndpointUnitTests
                         IsValidated = testAccountResponse.IsValidated,
                         ValidatedAt = testAccountResponse.ValidatedAt,
                         Is2Fa = testAccountResponse.Is2Fa,
+                        SubscriptionStatus = PlexSubscriptionStatus.Active,
+                        HasPlexPass = true,
+                        HasRemoteWatchPass = false,
+                        SubscriptionDescription = "Plex Pass",
+                        SubscriptionPlan = "lifetime",
+                        SubscribedAt = new DateTime(2022, 3, 4, 5, 6, 7, DateTimeKind.Utc),
                     }
                 )
             )
@@ -71,6 +77,12 @@ public class ValidatePlexCredentialsEndpointUnitTests
         value.Title.ShouldBe(testAccountDTO.Title);
         value.PlexId.ShouldBe(testAccountDTO.PlexId);
         value.Uuid.ShouldBe(testAccountDTO.Uuid);
+        value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Active);
+        value.HasPlexPass.ShouldBeTrue();
+        value.HasRemoteWatchPass.ShouldBeFalse();
+        value.SubscriptionDescription.ShouldBe("Plex Pass");
+        value.SubscriptionPlan.ShouldBe("lifetime");
+        value.SubscribedAt.ShouldBe(new DateTime(2022, 3, 4, 5, 6, 7, DateTimeKind.Utc));
 
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<ICommandExecutor>()

@@ -21,15 +21,17 @@ public record GetAllPlexAccountsEndpointRequest
     public bool EnabledOnly { get; init; }
 }
 
-public class GetAllPlexAccountsEndpoint : Endpoint<GetAllPlexAccountsEndpointRequest, List<PlexAccountDTO>>
+public class GetAllPlexAccountsEndpoint : Endpoint<GetAllPlexAccountsEndpointRequest, ResultDTO<List<PlexAccountDTO>>>
 {
     private readonly ILogger _log;
     private readonly IReaparrDbContext _dbContext;
+    private readonly ICommandExecutor _commandExecutor;
 
-    public GetAllPlexAccountsEndpoint(ILogger log, IReaparrDbContext dbContext)
+    public GetAllPlexAccountsEndpoint(ILogger log, IReaparrDbContext dbContext, ICommandExecutor commandExecutor)
     {
         _log = log.ForContext<GetAllPlexAccountsEndpoint>();
         _dbContext = dbContext;
+        _commandExecutor = commandExecutor;
     }
 
     public override void Configure()
@@ -54,6 +56,40 @@ public class GetAllPlexAccountsEndpoint : Endpoint<GetAllPlexAccountsEndpointReq
 
         var plexAccounts = await query.ToListAsync(ct);
 
-        await Send.FluentResult(Result.Ok(plexAccounts), x => x.ToDTO(), ct);
+        var accounts = await Task.WhenAll(plexAccounts.Select(async account =>
+        {
+            var dto = account.ToDTO();
+            if (string.IsNullOrWhiteSpace(account.GetAuthToken))
+                return dto;
+
+            var result = await _commandExecutor.Send(new ValidatePlexTokenCommand(account.GetAuthToken), ct);
+            if (result.IsCancelled)
+                return null;
+
+            if (result.IsSuccess)
+            {
+                dto.SubscriptionStatus = result.Value.SubscriptionStatus;
+                dto.HasPlexPass = result.Value.HasPlexPass;
+                dto.HasRemoteWatchPass = result.Value.HasRemoteWatchPass;
+                dto.SubscriptionDescription = result.Value.SubscriptionDescription;
+                dto.SubscriptionPlan = result.Value.SubscriptionPlan;
+                dto.SubscribedAt = result.Value.SubscribedAt;
+            }
+            else if (result.HasPlex401UnauthorizedError())
+            {
+                dto.IsValidated = false;
+                dto.ValidatedAt = null;
+            }
+
+            return dto;
+        }));
+
+        if (accounts.Any(x => x is null))
+        {
+            await Send.FluentResult(ResultExtensions.TaskIsCancelled(nameof(ValidatePlexTokenCommand)), ct);
+            return;
+        }
+
+        await Send.FluentResult(Result.Ok(accounts.ToList()), ct);
     }
 }

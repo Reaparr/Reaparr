@@ -34,6 +34,18 @@ public class ValidatePlexTokenEndpointResponse
     public required DateTime? ValidatedAt { get; init; }
 
     public required bool Is2Fa { get; init; }
+
+    public required PlexSubscriptionStatus SubscriptionStatus { get; init; } = PlexSubscriptionStatus.Unknown;
+
+    public required bool HasPlexPass { get; init; }
+
+    public required  bool HasRemoteWatchPass { get; init; }
+
+    public required string? SubscriptionDescription { get; init; }
+
+    public required string? SubscriptionPlan { get; init; }
+
+    public required DateTime? SubscribedAt { get; init; }
 }
 
 public class ValidatePlexTokenPlexAccountRequestValidator : Validator<ValidatePlexTokenEndpointRequest>
@@ -143,6 +155,12 @@ public class ValidatePlexTokenEndpoint
                 IsValidated = validateResult.Value.IsValidated,
                 ValidatedAt = validateResult.Value.ValidatedAt,
                 Is2Fa = validateResult.Value.Is2Fa,
+                SubscriptionStatus = validateResult.Value.SubscriptionStatus,
+                HasPlexPass = validateResult.Value.HasPlexPass,
+                HasRemoteWatchPass = validateResult.Value.HasRemoteWatchPass,
+                SubscriptionDescription = validateResult.Value.SubscriptionDescription,
+                SubscriptionPlan = validateResult.Value.SubscriptionPlan,
+                SubscribedAt = validateResult.Value.SubscribedAt,
             };
             _telemetry.PlexAuthenticationProcessed(
                 req.PlexAccountId,
