@@ -7,9 +7,15 @@ export default defineNuxtPlugin((nuxtApp) => {
 	let navigating = false;
 
 	// Nuxt already retries failed route imports at the intended destination.
-	router.beforeEach(() => { navigating = true; });
-	router.afterEach(() => { navigating = false; });
-	router.onError(() => { navigating = false; });
+	router.beforeEach(() => {
+		navigating = true;
+	});
+	router.afterEach(() => {
+		navigating = false;
+	});
+	router.onError(() => {
+		navigating = false;
+	});
 
 	nuxtApp.hook('app:chunkError', () => {
 		if (navigating || !navigator.onLine) return;
