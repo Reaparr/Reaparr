@@ -203,7 +203,18 @@ describe('Refresh Account Access Dialog', () => {
 			const [failedServer, offlineServer, healthyServer] = rapport!.access;
 			Object.assign(failedServer!, { isServerOffline: false, libraryRefreshFailed: true, libraryAccess: [] });
 			Object.assign(offlineServer!, { isServerOffline: true, libraryAccess: [] });
-			Object.assign(healthyServer!, { isServerOffline: false, state: PlexAccessState.Updated });
+			Object.assign(healthyServer!, {
+				isServerOffline: false,
+				state: PlexAccessState.Updated,
+				libraryAccess: plexLibraries
+					.filter((library) => library.plexServerId === healthyServer!.plexServerId)
+					.map((library) => ({
+						plexLibraryName: library.title,
+						plexLibraryId: library.id,
+						plexServerId: library.plexServerId,
+						state: PlexAccessState.Updated,
+					})),
+			});
 
 			cy.intercept('GET', PlexAccountPaths.refreshPlexAccountAccessEndpoint(plexAccounts[0]!.id), {
 				statusCode: 200,
