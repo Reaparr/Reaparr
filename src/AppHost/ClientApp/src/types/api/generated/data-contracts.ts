@@ -552,7 +552,9 @@ export enum DownloadStatus {
   IntegrityError = "IntegrityError",
   MoveError = "MoveError",
   Restarting = "Restarting",
+  PlexPassRequired = "PlexPassRequired",
 }
+
 
 export interface DownloadTaskCreationReportDTO {
   /** @format int32 */

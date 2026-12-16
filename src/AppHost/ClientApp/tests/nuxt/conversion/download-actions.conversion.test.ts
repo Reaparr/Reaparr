@@ -126,7 +126,12 @@ describe('toDownloadActions()', () => {
 		expect(paused).toEqual(expectedPaused);
 	});
 
-	test.each([DownloadStatus.AuthError, DownloadStatus.StorageError, DownloadStatus.MoveError])('Should offer Start and Restart for %s', (status) => {
+	test.each([
+		DownloadStatus.AuthError,
+		DownloadStatus.StorageError,
+		DownloadStatus.MoveError,
+		DownloadStatus.PlexPassRequired,
+	])('Should offer Start and Restart for %s', (status) => {
 		// Arrange
 		const expected = [DownloadActions.Details, DownloadActions.Start, DownloadActions.Restart, DownloadActions.Delete];
 

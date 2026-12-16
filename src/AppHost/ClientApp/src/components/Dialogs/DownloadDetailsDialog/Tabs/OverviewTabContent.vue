@@ -7,8 +7,13 @@
 				<td style="width: 25%">
 					{{ t('components.download-details-dialog.overview.status') }}
 				</td>
-				<td data-cy="download-details-dialog-status">
-					{{ downloadTask.status }}
+				<td data-cy="download-details-dialog-status" class="text-wrap">
+					<template v-if="downloadTask.status === DownloadStatus.PlexPassRequired">
+						{{ t('components.download-details-dialog.overview.pass-required') }}
+					</template>
+					<template v-else>
+						{{ downloadTask.status }}
+					</template>
 				</td>
 			</tr>
 			<tr v-if="downloadTask.fileName">
@@ -59,7 +64,7 @@
 </template>
 
 <script lang="ts" setup>
-import type { DownloadTaskDTO, ErrorDTO } from '@dto';
+import { DownloadStatus, type DownloadTaskDTO, type ErrorDTO } from '@dto';
 
 defineProps<{
 	downloadTask: DownloadTaskDTO | undefined;

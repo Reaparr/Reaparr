@@ -49,7 +49,10 @@ export function translateDownloadStatus(status: DownloadStatus) {
 			return t('general.download-status.move-error');
 		case DownloadStatus.Restarting:
 			return t('general.download-status.restarting');
+		case DownloadStatus.PlexPassRequired:
+			return t('general.download-status.plex-pass-required');
 		default:
+
 			return t('general.error.unknown');
 	}
 }

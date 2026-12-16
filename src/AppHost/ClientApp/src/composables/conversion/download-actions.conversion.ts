@@ -80,7 +80,9 @@ export function toDownloadActions(downloadStatus: DownloadStatus): DownloadActio
 		case DownloadStatus.AuthError:
 		case DownloadStatus.StorageError:
 		case DownloadStatus.MoveError:
+		case DownloadStatus.PlexPassRequired:
 			actions.push(DownloadActions.Start, DownloadActions.Restart, DownloadActions.Delete);
+
 			break;
 		case DownloadStatus.ServerUnreachable:
 			actions.push(DownloadActions.Start, DownloadActions.Stop, DownloadActions.Delete);

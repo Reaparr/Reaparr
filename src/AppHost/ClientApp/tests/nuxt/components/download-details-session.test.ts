@@ -12,6 +12,7 @@ import { useDownloadStore } from '@store';
 import { DownloadStatus, DownloadTaskType, NotificationLevel, type DownloadTaskDTO, type DownloadTaskLogDTO, type ErrorDTO } from '@dto';
 import type { ResultDTO } from '@interfaces';
 import DownloadDetailsDialog from '@/components/Dialogs/DownloadDetailsDialog/DownloadDetailsDialog.vue';
+import OverviewTabContent from '@/components/Dialogs/DownloadDetailsDialog/Tabs/OverviewTabContent.vue';
 import messages from '@/lang/en-US.json';
 
 const CardDialog = defineComponent({
@@ -96,6 +97,17 @@ describe('DownloadDetailsDialog - opening request ownership', () => {
 		mounted.push(wrapper);
 		return { wrapper, dialog: wrapper.getComponent(CardDialog), logRequests };
 	}
+
+	test('Should explain both pass options and manual retry when Plex denies a download', async () => {
+		const wrapper = await mountSuspended(OverviewTabContent, {
+			props: { downloadTask: { ...first, status: DownloadStatus.PlexPassRequired, downloadUrl: '' }, errors: [] },
+			global: { plugins: [createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })] },
+		});
+		mounted.push(wrapper);
+		const status = wrapper.get('[data-cy="download-details-dialog-status"]').text();
+		expect(status).toContain('Remote Watch Pass or Plex Pass');
+		expect(status).toContain('retry');
+	});
 
 	test('Should retain the newer details and matching log scope when an older opening responds last', async () => {
 		// Arrange
