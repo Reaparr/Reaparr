@@ -4,6 +4,8 @@ using Moq.Protected;
 using Reaparr.Application.Contracts;
 using Reaparr.Data.Contracts;
 using Reaparr.PlexApi.Contracts;
+using Serilog.Events;
+using Serilog.Sinks.TestCorrelator;
 
 namespace Reaparr.PlexApi.UnitTests;
 
@@ -595,6 +597,119 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         result.Value.VideoDecision.ShouldBe("Transcode");
         result.Value.AudioDecision.ShouldBe("Transcode");
         result.Value.TranscodedQuality.ShouldBe(VideoQuality.SD);
+
+        Mock.Mock<IPlexApiClientFactory>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldNotLogTranscodeWarnings_WhenStreamDecisionsAreUnknown()
+    {
+        // Arrange
+        await SetupDatabase(4109, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+        });
+        var dbContext = IDbContext;
+
+        var plexServer = await dbContext.PlexServers.FirstOrDefaultAsync(CancellationToken);
+        plexServer.ShouldNotBeNull();
+
+        var mediaContainer = FakePlexApiData.GetMakeDecisionDirectPlayMediaContainer();
+        using var fixture = SetupFactory(HttpStatusCode.OK, mediaContainer);
+        using var logContext = TestCorrelator.CreateContext();
+
+        var command = CreateCommand(plexServer.Id);
+
+        // Act
+        var result = await Sut.ExecuteAsync(command, CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Value.VideoDecision.ShouldBe("unknown");
+        result.Value.AudioDecision.ShouldBe("unknown");
+        var logEvents = TestCorrelator.GetLogEventsFromCurrentContext();
+        logEvents.Where(x => x.Level == LogEventLevel.Warning).ShouldBeEmpty();
+        logEvents.ShouldContain(x =>
+            x.Level == LogEventLevel.Information
+            && x.RenderMessage().Contains("video decision is unknown"));
+        logEvents.ShouldContain(x =>
+            x.Level == LogEventLevel.Information
+            && x.RenderMessage().Contains("audio decision is unknown"));
+
+        Mock.Mock<IPlexApiClientFactory>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldNotLogTranscodeWarnings_WhenStreamDecisionsAreCopy()
+    {
+        // Arrange
+        await SetupDatabase(4110, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+        });
+        var dbContext = IDbContext;
+
+        var plexServer = await dbContext.PlexServers.FirstOrDefaultAsync(CancellationToken);
+        plexServer.ShouldNotBeNull();
+
+        var mediaContainer = FakePlexApiData.GetMakeDecisionMediaContainer();
+        using var fixture = SetupFactory(HttpStatusCode.OK, mediaContainer);
+        using var logContext = TestCorrelator.CreateContext();
+
+        var command = CreateCommand(plexServer.Id);
+
+        // Act
+        var result = await Sut.ExecuteAsync(command, CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Value.VideoDecision.ShouldBe("Copy");
+        result.Value.AudioDecision.ShouldBe("Copy");
+        var logEvents = TestCorrelator.GetLogEventsFromCurrentContext();
+        logEvents.Where(x => x.Level == LogEventLevel.Warning).ShouldBeEmpty();
+        logEvents.ShouldNotContain(x => x.RenderMessage().Contains("decision is unknown"));
+
+        Mock.Mock<IPlexApiClientFactory>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldLogTranscodeWarnings_WhenStreamDecisionsAreConfirmedTranscode()
+    {
+        // Arrange
+        await SetupDatabase(4111, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+        });
+        var dbContext = IDbContext;
+
+        var plexServer = await dbContext.PlexServers.FirstOrDefaultAsync(CancellationToken);
+        plexServer.ShouldNotBeNull();
+
+        var mediaContainer = FakePlexApiData.GetMakeDecisionMediaContainerWithMismatchedDisplayTitle();
+        using var fixture = SetupFactory(HttpStatusCode.OK, mediaContainer);
+        using var logContext = TestCorrelator.CreateContext();
+
+        var command = CreateCommand(plexServer.Id);
+
+        // Act
+        var result = await Sut.ExecuteAsync(command, CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Value.VideoDecision.ShouldBe("Transcode");
+        result.Value.AudioDecision.ShouldBe("Transcode");
+        var logEvents = TestCorrelator.GetLogEventsFromCurrentContext();
+        var warnings = logEvents.Where(x => x.Level == LogEventLevel.Warning).ToList();
+        warnings
+            .Count(x => x.RenderMessage().Contains("Video is being transcoded"))
+            .ShouldBe(1);
+        warnings
+            .Count(x => x.RenderMessage().Contains("Audio is being transcoded"))
+            .ShouldBe(1);
+        logEvents.ShouldNotContain(x => x.RenderMessage().Contains("decision is unknown"));
 
         Mock.Mock<IPlexApiClientFactory>().Verify();
     }

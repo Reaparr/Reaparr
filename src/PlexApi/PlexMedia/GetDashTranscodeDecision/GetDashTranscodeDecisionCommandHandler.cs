@@ -233,7 +233,7 @@ public class GetDashTranscodeDecisionCommandHandler
             summary = summary with { SuggestedClientType = PlexDownloadClientType.Direct };
         }
 
-        if (!string.Equals(summary.VideoDecision, "copy", StringComparison.OrdinalIgnoreCase))
+        if (IsConfirmedTranscode(summary.VideoDecision))
         {
             _log.Here()
                 .Warning(
@@ -242,8 +242,13 @@ public class GetDashTranscodeDecisionCommandHandler
                     summary.VideoDecision
                 );
         }
+        else if (IsUnknownDecision(summary.VideoDecision))
+        {
+            _log.Here()
+                .Information("Plex did not report a decision for the video stream; video decision is unknown");
+        }
 
-        if (!string.Equals(summary.AudioDecision, "copy", StringComparison.OrdinalIgnoreCase))
+        if (IsConfirmedTranscode(summary.AudioDecision))
         {
             _log.Here()
                 .Warning(
@@ -251,6 +256,11 @@ public class GetDashTranscodeDecisionCommandHandler
                         + "Quality may be degraded. Decision: {Decision}",
                     summary.AudioDecision
                 );
+        }
+        else if (IsUnknownDecision(summary.AudioDecision))
+        {
+            _log.Here()
+                .Information("Plex did not report a decision for the audio stream; audio decision is unknown");
         }
 
         return Result.Ok(summary);
@@ -335,4 +345,11 @@ public class GetDashTranscodeDecisionCommandHandler
 
     private static VideoQuality GetHighestVideoQuality(VideoQuality current, VideoQuality candidate) =>
         (VideoQuality)Math.Max((int)current, (int)candidate);
+
+    private static bool IsConfirmedTranscode(string decision) =>
+        string.Equals(decision, "transcode", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(decision, "burn", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsUnknownDecision(string decision) =>
+        string.Equals(decision, "unknown", StringComparison.OrdinalIgnoreCase);
 }

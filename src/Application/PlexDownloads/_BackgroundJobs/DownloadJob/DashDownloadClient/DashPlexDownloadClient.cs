@@ -114,7 +114,9 @@ public class DashPlexDownloadClient : IPlexDownloadClient
         }
 
         var outputQuality = downloadUrlResult.Value.TranscodedQuality;
-        var normalizedFileName = DashOutputFileNameCleaner.NormalizeForDashOutput(downloadTask.FileName, outputQuality);
+        var normalizedFileName = downloadUrlResult.Value.Manifest?.Video?.Height is { } height
+            ? DashOutputFileNameCleaner.NormalizeForDashOutput(downloadTask.FileName, height)
+            : DashOutputFileNameCleaner.NormalizeForDashOutput(downloadTask.FileName, outputQuality);
         using var clientActivity = _telemetry.StartDashDownload(downloadTask, outputQuality, normalizedFileName);
         if (!string.Equals(downloadTask.FileName, normalizedFileName, StringComparison.Ordinal))
         {
@@ -132,6 +134,7 @@ public class DashPlexDownloadClient : IPlexDownloadClient
         if (downloadingResult.IsFailed)
             return downloadingResult.LogIfFailed();
 
+        await LogStreamDetailsAsync(downloadTaskKey, downloadUrlResult.Value);
         var options = await CreateDashOptions(downloadTask, downloadUrlResult.Value.DownloadUrl);
         _dashOutputFilePath = options.Output;
         using var attemptActivity = _telemetry.StartDashDownloadAttempt(
@@ -202,6 +205,40 @@ public class DashPlexDownloadClient : IPlexDownloadClient
             return Result.Ok();
 
         return await Result.Try(async Task<Result> () => await terminalWorkCompletion.Task);
+    }
+
+    private async Task LogStreamDetailsAsync(DownloadTaskKey key, GetTranscodeUrlResult result)
+    {
+        static (string Label, bool Transcoded) Decision(string value) => value.ToLowerInvariant() switch
+        {
+            "transcode" or "burn" => ("transcoding confirmed", true),
+            "copy" => ("copy", false),
+            "directplay" => ("direct play", false),
+            _ => ("unknown", false),
+        };
+
+        static string Describe(DashRepresentation? stream) => stream is null
+            ? "unknown"
+            : $"{stream.Codec ?? "unknown codec"}, {(stream.Bandwidth is { } rate ? $"{rate} bps" : "unknown bitrate")}";
+
+        var video = result.Manifest?.Video;
+        var resolution = video?.Height is { } height
+            ? video.Width is { } width ? $"{width}x{height}" : $"{height}p"
+            : result.TranscodedQuality is VideoQuality.None or VideoQuality.Unknown
+                ? "unknown resolution"
+                : $"{result.TranscodedQuality.ToResolutionLabel()} (Plex estimate)";
+        var videoDecision = Decision(result.VideoDecision);
+        var audioDecision = Decision(result.AudioDecision);
+        var level = videoDecision.Transcoded || audioDecision.Transcoded
+            ? NotificationLevel.Warning
+            : NotificationLevel.Information;
+        await _dbContext.CreateDownloadClientLog(
+            key,
+            level,
+            DownloadStatus.Downloading,
+            $"DASH stream: Video: {resolution}, {Describe(video)}. Audio: {Describe(result.Manifest?.Audio)}. "
+                + $"Plex decisions: video {videoDecision.Label}, audio {audioDecision.Label}."
+        );
     }
 
     private async Task<DashMpdCliOptions> CreateDashOptions(DownloadTaskFileBase downloadTask, string downloadUrl)

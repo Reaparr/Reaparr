@@ -58,11 +58,26 @@ public static partial class DashOutputFileNameCleaner
         "ou",
     ];
 
+    /// <summary>
+    /// Normalizes a file name for DASH output using the quality resolved by the transcode decision.
+    /// Used as the decision fallback when the DASH manifest height is not available.
+    /// </summary>
     public static string NormalizeForDashOutput(string originalFileName, VideoQuality quality)
     {
+        var height = quality is VideoQuality.None or VideoQuality.Unknown ? (int?)null : (int)quality;
+        return NormalizeForDashOutput(originalFileName, height);
+    }
+
+    /// <summary>
+    /// Normalizes a file name for DASH output using the exact video height from the DASH manifest.
+    /// A <see langword="null"/> height means the resolution is unknown and no resolution token is appended.
+    /// </summary>
+    public static string NormalizeForDashOutput(string originalFileName, int? height)
+    {
+        var qualityToken = height is null ? null : $"{height}p";
         var input = Path.GetFileNameWithoutExtension(originalFileName);
         if (string.IsNullOrWhiteSpace(input))
-            return $"download.WEB-DL.{GetQualityToken(quality)}.mkv";
+            return qualityToken is null ? "download.WEB-DL.mkv" : $"download.WEB-DL.{qualityToken}.mkv";
 
         var idTokens = ExtractIdTokens(input);
         var withoutIds = IdTokenRegex().Replace(input, " ");
@@ -79,13 +94,14 @@ public static partial class DashOutputFileNameCleaner
 
         identityTokens.AddRange(idTokens);
 
-        var qualityToken = GetQualityToken(quality);
-        var resultTokens = identityTokens
-            .Concat(["WEB-DL", qualityToken])
+        var resultTokens = qualityToken is null
+            ? identityTokens.Concat(["WEB-DL"])
+            : identityTokens.Concat(["WEB-DL", qualityToken]);
+        var sanitizedTokens = resultTokens
             .Select(SanitizeToken)
             .Where(token => !string.IsNullOrWhiteSpace(token));
 
-        return string.Join('.', resultTokens) + ".mkv";
+        return string.Join('.', sanitizedTokens) + ".mkv";
     }
 
     private static List<string> BuildIdentityTokens(List<string> tokenCandidates)
@@ -157,12 +173,6 @@ public static partial class DashOutputFileNameCleaner
 
     private static bool IsEpisodeToken(string token) => EpisodeTokenRegex().IsMatch(token);
 
-    private static string GetQualityToken(VideoQuality quality)
-    {
-        var qualityToken = quality.ToResolutionLabel();
-        return string.IsNullOrWhiteSpace(qualityToken) ? "1080p" : qualityToken;
-    }
-
     private static List<string> ExtractIdTokens(string value)
     {
         var idTokens = new List<string>();
@@ -200,7 +210,7 @@ public static partial class DashOutputFileNameCleaner
     [GeneratedRegex(@"[\s._\-\[\]\(\)\{\}]+", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex SplitTokenRegex();
 
-    [GeneratedRegex(@"^(?:\d{3,4}p|4k|8k)$", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
+    [GeneratedRegex(@"^(?:\d+p|4k|8k)$", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
     private static partial Regex QualityTokenRegex();
 
     [GeneratedRegex(

@@ -103,6 +103,63 @@ public class DashOutputFileNameCleanerUnitTests
 
         result.ShouldBe("All.Quiet.on.the.Western.Front.2022.WEB-DL.720p.mkv");
     }
+    [Test]
+    [Arguments(
+        "All Quiet on the Western Front (2022) 4K.mkv",
+        VideoQuality.Unknown,
+        "All.Quiet.on.the.Western.Front.2022.WEB-DL.mkv"
+    )]
+    [Arguments(
+        "All Quiet on the Western Front (2022) 4K.mkv",
+        VideoQuality.None,
+        "All.Quiet.on.the.Western.Front.2022.WEB-DL.mkv"
+    )]
+    [Arguments(
+        "Show.Name.2024.S01E01.1080p.WEB-DL.mkv",
+        VideoQuality.Unknown,
+        "Show.Name.2024.S01E01.WEB-DL.mkv"
+    )]
+    public void ShouldOmitResolutionToken_WhenQualityIsUnknown(
+        string input,
+        VideoQuality quality,
+        string expected
+    )
+    {
+        var result = DashOutputFileNameCleaner.NormalizeForDashOutput(input, quality);
+
+        result.ShouldBe(expected);
+    }
+
+    [Test]
+    [Arguments("22 July (2018) WEBDL-2160p.mkv", 2160, "22.July.2018.WEB-DL.2160p.mkv")]
+    [Arguments("Show (2024).mkv", 1088, "Show.2024.WEB-DL.1088p.mkv")]
+    [Arguments("Show.Name.2024.S01E01.1080p.WEB-DL.mkv", null, "Show.Name.2024.S01E01.WEB-DL.mkv")]
+    [Arguments("Show (2024).mkv", null, "Show.2024.WEB-DL.mkv")]
+    public void ShouldUseExactManifestHeightOrOmitResolution_WhenNormalizingWithHeight(
+        string input,
+        int? height,
+        string expected
+    )
+    {
+        var result = DashOutputFileNameCleaner.NormalizeForDashOutput(input, height);
+
+        result.ShouldBe(expected);
+    }
+
+    [Test]
+    [Arguments("AEGIS.1x01.Ep1.WEB-DL.1080p.mkv", null, "AEGIS.1x01.Ep1.WEB-DL.mkv")]
+    [Arguments("AEGIS.1x01.Ep1.WEB-DL.1080p.mkv", 720, "AEGIS.1x01.Ep1.WEB-DL.720p.mkv")]
+    [Arguments("Show.WEB-DL.1088p.mkv", null, "Show.WEB-DL.mkv")]
+    public void ShouldNotRetainStaleQualityToken_WhenRetryingWithAnAlreadyNormalizedName(
+        string input,
+        int? height,
+        string expected
+    )
+    {
+        var result = DashOutputFileNameCleaner.NormalizeForDashOutput(input, height);
+
+        result.ShouldBe(expected);
+    }
 
     [Test]
     public void ShouldNotDuplicateWebDlTokens_WhenNormalizingAnAlreadyNormalizedName()
@@ -128,6 +185,7 @@ public class DashOutputFileNameCleanerUnitTests
     [Test]
     [Arguments("", VideoQuality.FullHD, "download.WEB-DL.1080p.mkv")]
     [Arguments("   ", VideoQuality.HD, "download.WEB-DL.720p.mkv")]
+    [Arguments("", VideoQuality.Unknown, "download.WEB-DL.mkv")]
     public void ShouldUseDefaultDownloadName_WhenInputIsEmptyOrWhitespace(
         string input,
         VideoQuality quality,
@@ -137,6 +195,28 @@ public class DashOutputFileNameCleanerUnitTests
         var result = DashOutputFileNameCleaner.NormalizeForDashOutput(input, quality);
 
         result.ShouldBe(expected);
+    }
+
+    [Test]
+    [Arguments("", null, "download.WEB-DL.mkv")]
+    [Arguments("   ", 720, "download.WEB-DL.720p.mkv")]
+    public void ShouldUseDefaultDownloadName_WhenInputIsEmptyOrWhitespaceAndHeightIsUsed(
+        string input,
+        int? height,
+        string expected
+    )
+    {
+        var result = DashOutputFileNameCleaner.NormalizeForDashOutput(input, height);
+
+        result.ShouldBe(expected);
+    }
+
+    [Test]
+    public void ShouldUseDefaultDownloadName_WhenInputIsNullAndHeightIsUnknown()
+    {
+        var result = DashOutputFileNameCleaner.NormalizeForDashOutput(null!, (int?)null);
+
+        result.ShouldBe("download.WEB-DL.mkv");
     }
 
     [Test]

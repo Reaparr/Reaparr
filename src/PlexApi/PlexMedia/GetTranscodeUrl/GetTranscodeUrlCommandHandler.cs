@@ -21,12 +21,19 @@ public class GetTranscodeUrlCommandHandler : ICommandHandler<GetTranscodeUrlComm
     private readonly ILogger _log;
     private readonly IReaparrDbContext _dbContext;
     private readonly ICommandExecutor _commandExecutor;
+    private readonly IHttpClientFactory _httpClientFactory;
 
-    public GetTranscodeUrlCommandHandler(ILogger logger, IReaparrDbContext dbContext, ICommandExecutor commandExecutor)
+    public GetTranscodeUrlCommandHandler(
+        ILogger logger,
+        IReaparrDbContext dbContext,
+        ICommandExecutor commandExecutor,
+        IHttpClientFactory httpClientFactory
+    )
     {
         _log = logger.ForContext<GetTranscodeUrlCommandHandler>();
         _dbContext = dbContext;
         _commandExecutor = commandExecutor;
+        _httpClientFactory = httpClientFactory;
     }
 
     public async Task<Result<GetTranscodeUrlResult>> ExecuteAsync(
@@ -82,11 +89,41 @@ public class GetTranscodeUrlCommandHandler : ICommandHandler<GetTranscodeUrlComm
             .SetQueryParam("X-Plex-Playback-Id", playbackId)
             .ToString();
 
+        using var client = _httpClientFactory.CreateClient();
+        DashManifestInfo? manifest;
+        try
+        {
+            manifest = await DashManifest.InspectAsync(client, downloadUrl, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return ResultExtensions.TaskIsCancelled(nameof(GetTranscodeUrlCommand)).ToResult<GetTranscodeUrlResult>();
+        }
+
+        _log.Here().Information(
+            "DASH manifest for {DownloadTaskId}: video {Width}x{Height} {VideoCodec} {VideoBitrate} bps, audio {AudioCodec} {AudioBitrate} bps. Plex decisions: video {VideoDecision}, audio {AudioDecision}",
+            command.DownloadTaskKey.Id,
+            manifest?.Video?.Width,
+            manifest?.Video?.Height,
+            manifest?.Video?.Codec,
+            manifest?.Video?.Bandwidth,
+            manifest?.Audio?.Codec,
+            manifest?.Audio?.Bandwidth,
+            decisionSummary.VideoDecision,
+            decisionSummary.AudioDecision
+        );
+
         return Result.Ok(
             new GetTranscodeUrlResult
             {
                 DownloadUrl = downloadUrl,
-                TranscodedQuality = decisionSummary.TranscodedQuality,
+                Manifest = manifest,
+                VideoDecision = decisionSummary.VideoDecision,
+                AudioDecision = decisionSummary.AudioDecision,
+                TranscodedQuality = manifest?.Video?.Height is { } height
+                    ? height.ToString(System.Globalization.CultureInfo.InvariantCulture).ToVideoQuality()
+                    : decisionSummary.TranscodedQuality,
                 SuggestedClientType = decisionSummary.SuggestedClientType,
             }
         );
