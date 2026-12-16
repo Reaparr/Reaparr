@@ -62,7 +62,7 @@ public class DesktopStartupFailureDialog
                         TryOpenLogsWithFallbacks(safeLogsDirectory);
                         break;
                     case "open-website":
-                        TryOpenPath("https://www.reaparr.rocks/?utm_source=reaparr&utm_medium=app&utm_campaign=product_help&utm_content=desktop_startup");
+                        TryOpenPath("https://www.reaparr.rocks/?ref=app");
                         break;
                 }
             }

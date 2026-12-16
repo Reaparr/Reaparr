@@ -29,7 +29,7 @@ const list = computed((): { text: string; link?: string }[] => {
 		},
 		{
 			text: t('pages.setup.intro.list.item-2'),
-			link: 'https://www.reaparr.rocks/docs/faq?utm_source=reaparr&utm_medium=app&utm_campaign=product_help&utm_content=setup_faq',
+			link: 'https://www.reaparr.rocks/docs/faq?ref=app',
 		},
 		{
 			text: t('pages.setup.intro.list.item-3'),

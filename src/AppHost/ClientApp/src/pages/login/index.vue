@@ -74,7 +74,7 @@
 					<QCol cols="auto">
 						<!-- Remember Me -->
 						<ExternalLink
-							href="https://www.reaparr.rocks/docs/faq?utm_source=reaparr&utm_medium=app&utm_campaign=product_help&utm_content=login#forgot-creds"
+							href="https://www.reaparr.rocks/docs/faq?ref=app#forgot-creds"
 							class="link">
 							<QText :value="$t('pages.login.forgot-your-password')" />
 						</ExternalLink>

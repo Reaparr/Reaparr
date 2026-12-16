@@ -37,12 +37,12 @@ for (const [platform, architecture, rid, installerSuffix] of platforms) {
 }
 
 const table = rows => ['| Platform | Architecture | Download |', '| --- | --- | --- |', ...rows].join('\n');
-const docs = path => `https://www.reaparr.rocks/docs/${path}?utm_source=github&utm_medium=referral&utm_campaign=release_notes&utm_content=${path.split('/').pop()}`;
+const docs = 'https://www.reaparr.rocks/docs';
 const sections = [
   '## Download Reaparr',
   table(installers),
   ...(portable.length ? ['### Portable downloads', table(portable)] : []),
-  `Installation guides: [Docker](${docs('installation/docker')}) · [Unraid](${docs('installation/unraid')}) · [Synology](${docs('installation/synology')}).`,
-  `Phones can connect to a running Reaparr instance in a browser, but don’t run Reaparr themselves. See [Getting Started](${docs('getting-started')}).`,
+  `Installation guides: [Docker](${docs}/installation/docker) · [Unraid](${docs}/installation/unraid) · [Synology](${docs}/installation/synology).`,
+  `Phones can connect to a running Reaparr instance in a browser, but don’t run Reaparr themselves. See [Getting Started](${docs}/getting-started).`,
 ];
 process.stdout.write(`${sections.join('\n\n')}\n\n${body}`);

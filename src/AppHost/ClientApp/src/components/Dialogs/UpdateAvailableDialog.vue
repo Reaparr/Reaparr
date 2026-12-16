@@ -128,7 +128,7 @@
 				<QCol cols="auto">
 					<ExternalLink
 						cy="update-changelog"
-						href="https://www.reaparr.rocks/changelog?utm_source=reaparr&utm_medium=app&utm_campaign=product_help&utm_content=update_dialog">
+						href="https://www.reaparr.rocks/changelog?ref=update">
 						<BaseButton
 							flat
 							:outline="false"

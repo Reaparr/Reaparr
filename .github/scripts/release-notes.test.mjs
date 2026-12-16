@@ -44,7 +44,7 @@ function assertNotes(notes, tag, installers, portable = []) {
   }
   assert.doesNotMatch(downloads, /releases\.latest|releases\/latest|releases\.[\w-]+\.json|\.nupkg|\.sha256/);
   for (const path of ['installation/docker', 'installation/unraid', 'installation/synology', 'getting-started']) {
-    assert.ok(downloads.includes(`](https://www.reaparr.rocks/docs/${path}?utm_source=github&utm_medium=referral&utm_campaign=release_notes&utm_content=${path.split('/').pop()})`));
+    assert.ok(downloads.includes(`](https://www.reaparr.rocks/docs/${path})`));
   }
 }
 
