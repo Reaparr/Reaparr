@@ -10,7 +10,11 @@
 				data-cy="server-enabled-toggle"
 				size="lg"
 				:model-value="serverStore.getServer(plexServer.id)!.isEnabled"
-				@click="dialogStore.openDialog(DialogType.ServerHideConfirmationDialog)" />
+				:disable="confirmHideDialog"
+				:aria-busy="confirmHideDialog"
+				@update:model-value="dialogStore.openDialog(DialogType.ServerHideConfirmationDialog)">
+				<QSpinner v-if="confirmHideDialog" color="primary" size="sm" />
+			</QToggle>
 		</HelpRow>
 
 		<!-- Owned -->
@@ -21,8 +25,13 @@
 			text="Owned servers are excluded from Sonarr/Radarr source candidate lists.">
 			<QToggle
 				size="lg"
+				data-cy="server-owned-toggle"
 				:model-value="serverStore.getServer(plexServer.id)!.owned"
-				@update:model-value="onServerOwnedChanged" />
+				:disable="savingOwned"
+				:aria-busy="savingOwned"
+				@update:model-value="onServerOwnedChanged">
+				<QSpinner v-if="savingOwned" color="primary" size="sm" />
+			</QToggle>
 		</HelpRow>
 
 		<!-- Stream Downloader -->
@@ -68,6 +77,7 @@ import Log from 'consola';
 import type { PlexServerDTO } from '@dto';
 import { set } from '@vueuse/core';
 import { useSubscription } from '@vueuse/rxjs';
+import { finalize } from 'rxjs';
 import { useDialogStore, useServerStore, useSettingsStore } from '@store';
 import { DialogType } from '@enums';
 
@@ -76,6 +86,7 @@ const props = defineProps<{
 }>();
 
 const confirmHideDialog = ref(false);
+const savingOwned = ref(false);
 
 const settingsStore = useSettingsStore();
 const serverStore = useServerStore();
@@ -103,13 +114,14 @@ function onDisableServer() {
 
 	set(confirmHideDialog, true);
 
-	useSubscription(serverStore.setServerEnabled(props.plexServer.id, false).subscribe((result) => {
-		set(confirmHideDialog, false);
-		if (!result.isSuccess)
-			return;
-		dialogStore.closeDialog(DialogType.ServerHideConfirmationDialog);
-		dialogStore.closeDialog(DialogType.ServerSettingsDialog);
-	}));
+	useSubscription(serverStore.setServerEnabled(props.plexServer.id, false)
+		.pipe(finalize(() => set(confirmHideDialog, false)))
+		.subscribe((result) => {
+			if (!result.isSuccess)
+				return;
+			dialogStore.closeDialog(DialogType.ServerHideConfirmationDialog);
+			dialogStore.closeDialog(DialogType.ServerSettingsDialog);
+		}));
 }
 function onServerOwnedChanged(value: boolean) {
 	if (!props.plexServer) {
@@ -117,7 +129,10 @@ function onServerOwnedChanged(value: boolean) {
 		return;
 	}
 
-	useSubscription(serverStore.setServerOwned(props.plexServer.id, value).subscribe());
+	set(savingOwned, true);
+	useSubscription(serverStore.setServerOwned(props.plexServer.id, value)
+		.pipe(finalize(() => set(savingOwned, false)))
+		.subscribe());
 }
 </script>
 

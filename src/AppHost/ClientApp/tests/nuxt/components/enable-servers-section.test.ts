@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createPinia, setActivePinia, type Pinia } from 'pinia';
 import { defineComponent } from 'vue';
-import { of } from 'rxjs';
+import { of, Subject } from 'rxjs';
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime';
 import { createI18n } from 'vue-i18n';
 import type { VueWrapper } from '@vue/test-utils';
@@ -30,8 +30,9 @@ const passthrough = defineComponent({
 
 const iconButtonStub = defineComponent({
 	name: 'IconSquareButton',
+	props: { loading: Boolean },
 	emits: ['click'],
-	template: '<button data-cy="enable-server" @click="$emit(\'click\')" />',
+	template: '<button data-cy="enable-server" :disabled="loading" @click="$emit(\'click\')" />',
 });
 
 describe('EnableServersSection committed settings intents', () => {
@@ -82,11 +83,21 @@ describe('EnableServersSection committed settings intents', () => {
 			},
 		});
 
+		const pending = new Subject<void>();
+		serverStore.setServerEnabled.mockReturnValueOnce(pending);
+		const button = wrapper.get('[data-cy="enable-server"]');
+		await button.trigger('click');
+		expect(button.attributes('disabled')).toBeDefined();
+		pending.complete();
+		await wrapper.vm.$nextTick();
+		expect(button.attributes('disabled')).toBeUndefined();
+		expect(serverStore.setServerEnabled).toHaveBeenCalledExactlyOnceWith(42, true);
+
 		// Act
-		await wrapper.get('[data-cy="enable-server"]').trigger('click');
+		await button.trigger('click');
 
 		// Assert
-		expect(serverStore.setServerEnabled).toHaveBeenCalledExactlyOnceWith(42, true);
+		expect(serverStore.setServerEnabled).toHaveBeenCalledTimes(2);
 		expect(capture).toHaveBeenCalledExactlyOnceWith(FrontendTelemetryEvent.FrontendServerInteraction, {
 			action: FrontendTelemetryAction.Enable,
 			server_id: 42,

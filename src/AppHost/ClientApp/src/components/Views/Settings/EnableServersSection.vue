@@ -11,6 +11,7 @@
 				<q-item-section avatar>
 					<IconSquareButton
 						icon="mdi-eye-check-outline"
+						:loading="enablingServers.has(server.id)"
 						:tooltip-text="$t('general.commands.enabled')"
 						@click="onServerEnable(server.id)" />
 				</q-item-section>
@@ -30,14 +31,18 @@
 
 <script setup lang="ts">
 import { useSubscription } from '@vueuse/rxjs';
+import { finalize } from 'rxjs';
 
 const serverStore = useServerStore();
 const { t } = useI18n();
+const enablingServers = reactive(new Set<number>());
 
 function onServerEnable(plexServerId: number): void {
+	enablingServers.add(plexServerId);
 	useSubscription(
 		serverStore
 			.setServerEnabled(plexServerId, true)
+			.pipe(finalize(() => enablingServers.delete(plexServerId)))
 			.subscribe(),
 	);
 }
