@@ -16,13 +16,30 @@ public class ValidatePlexTvTokenCommandHandler
 {
     private static readonly HashSet<string> _plexPassFeatures = new(StringComparer.OrdinalIgnoreCase)
     {
-        "pass", "hardware_transcoding", "dvr", "sync", "downloads", "skip-intro", "skip_intro", "cinema_trailers",
-        "cloud_sync", "plexamp", "lyrics", "webhooks", "live-tv", "live_tv", "tuners", "trailers",
+        "pass",
+        "hardware_transcoding",
+        "dvr",
+        "sync",
+        "downloads",
+        "skip-intro",
+        "skip_intro",
+        "cinema_trailers",
+        "cloud_sync",
+        "plexamp",
+        "lyrics",
+        "webhooks",
+        "live-tv",
+        "live_tv",
+        "tuners",
+        "trailers",
     };
 
     private static readonly HashSet<string> _standardPlexPassPlans = new(StringComparer.OrdinalIgnoreCase)
     {
-        "monthly", "yearly", "annual", "lifetime",
+        "monthly",
+        "yearly",
+        "annual",
+        "lifetime",
     };
 
     private readonly IPlexApiClientFactory _plexApiClientFactory;
@@ -95,9 +112,15 @@ public class ValidatePlexTvTokenCommandHandler
                 name = NormalizeText(name);
                 date = NormalizeText(date);
                 var isRemote = IsRemoteWatchToken(name) || features?.Any(IsRemoteWatchToken) == true;
-                var isPlex = IsPlexPassToken(name) || features?.Any(_plexPassFeatures.Contains) == true
-                    || (!isRemote && name != null && _standardPlexPassPlans.Contains(name)
-                        && (description == null || IsPlexPassToken(description)));
+                var isPlex =
+                    IsPlexPassToken(name)
+                    || features?.Any(_plexPassFeatures.Contains) == true
+                    || (
+                        !isRemote
+                        && name != null
+                        && _standardPlexPassPlans.Contains(name)
+                        && (description == null || IsPlexPassToken(description))
+                    );
 
                 if ((plan == null && subscribedAt == null) || (isPlex && !plex && (name != null || date != null)))
                 {
@@ -137,5 +160,7 @@ public class ValidatePlexTvTokenCommandHandler
             CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
             out var parsed
-        ) ? parsed.UtcDateTime : null;
+        )
+            ? parsed.UtcDateTime
+            : null;
 }

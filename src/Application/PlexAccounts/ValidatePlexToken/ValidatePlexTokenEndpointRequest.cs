@@ -39,7 +39,7 @@ public class ValidatePlexTokenEndpointResponse
 
     public required bool HasPlexPass { get; init; }
 
-    public required  bool HasRemoteWatchPass { get; init; }
+    public required bool HasRemoteWatchPass { get; init; }
 
     public required string? SubscriptionDescription { get; init; }
 

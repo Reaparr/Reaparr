@@ -24,7 +24,7 @@ public record ValidatePlexTokenCommandResult
 
     public required PlexSubscriptionStatus SubscriptionStatus { get; init; } = PlexSubscriptionStatus.Unknown;
 
-    public required  bool HasPlexPass { get; init; }
+    public required bool HasPlexPass { get; init; }
 
     public required bool HasRemoteWatchPass { get; init; }
 
