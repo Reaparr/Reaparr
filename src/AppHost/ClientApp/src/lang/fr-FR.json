@@ -276,6 +276,7 @@
         },
         "download-details-dialog": {
             "overview": {
+                "pass-required": "Plex exige un Remote Watch Pass ou un Plex Pass pour ce téléchargement. Vérifiez l’abonnement du compte, puis réessayez.",
                 "destination-path": "Dossier de destination:",
                 "download-path": "Dossier de téléchargement:",
                 "download-url": "URL de téléchargement:",
@@ -883,7 +884,9 @@
         "download-status": {
             "error": "Erreur",
             "auth-error": "Auth Error",
+            "plex-pass-required": "Plex Pass requis",
             "storage-error": "Storage Error",
+
             "source-unavailable": "Source Unavailable",
             "download-client-error": "Download Client Error",
             "integrity-error": "Integrity Error",
