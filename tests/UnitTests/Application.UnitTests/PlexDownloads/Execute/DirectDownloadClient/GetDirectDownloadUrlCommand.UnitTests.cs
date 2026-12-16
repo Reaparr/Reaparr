@@ -162,6 +162,60 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
     }
 
     [Test]
+    [Arguments(true, true, HttpStatusCode.Forbidden)]
+    [Arguments(true, false, HttpStatusCode.Forbidden)]
+    [Arguments(false, true, HttpStatusCode.Forbidden)]
+    [Arguments(false, false, HttpStatusCode.Forbidden)]
+    [Arguments(true, false, HttpStatusCode.OK)]
+    public async Task ShouldOnlyReportMissingPassForExplicitDenials_WhenNeitherProbeSucceeds(
+        bool initialRequiresPass,
+        bool fallbackRequiresPass,
+        HttpStatusCode fallbackStatus
+    )
+    {
+        await SetupDatabase(90213, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+            config.MovieDownloadTasksCount = 1;
+        });
+        var file = await IDbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        const string denial =
+            "Downloading requires a Remote Watch Pass or Plex Pass. Visit plex.tv/plans to purchase one.";
+        const string other = "Downloads disabled by server owner.";
+        var handler = new SequenceStatusCodeHandler(HttpStatusCode.Forbidden, fallbackStatus)
+        {
+            InitialBody = initialRequiresPass ? denial : other,
+            FallbackBody = fallbackRequiresPass ? denial : other,
+        };
+        using var client = new HttpClient(handler);
+        Mock.Mock<IHttpClientFactory>().Setup(x => x.CreateClient(It.IsAny<string>())).Returns(client);
+
+        var result = await CreateSut()
+            .ExecuteAsync(new GetDirectDownloadUrlCommand(file.PlexServerId, file.FileLocationUrl), CancellationToken);
+
+        handler.RequestCount.ShouldBe(2);
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
+        if (fallbackStatus == HttpStatusCode.OK)
+        {
+            result.IsSuccess.ShouldBeTrue();
+            result.Value.DownloadUrl.ShouldContain("download=1");
+            return;
+        }
+
+        result.IsFailed.ShouldBeTrue();
+        result.ToResult().FindStatusCode().ShouldBe(403);
+        var error = result.Errors.ShouldHaveSingleItem();
+        if (initialRequiresPass || fallbackRequiresPass)
+        {
+            error.ShouldBeOfType<PlexPassRequiredError>();
+            error.Message.ShouldBe("Downloading requires a Remote Watch Pass or Plex Pass.");
+        }
+        else
+            error.Message.ShouldContain("probe failed for both");
+    }
+
+    [Test]
     public async Task ShouldReturnFailedResult_WhenForbiddenAndFallbackAlsoFails()
     {
         // Arrange
@@ -492,6 +546,8 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
         private readonly Queue<HttpStatusCode> _statuses = new(statuses);
 
         public int RequestCount { get; private set; }
+        public string? InitialBody { get; init; }
+        public string? FallbackBody { get; init; }
 
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
@@ -508,7 +564,11 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
             }
 
             var statusCode = _statuses.Dequeue();
-            return Task.FromResult(new HttpResponseMessage(statusCode) { RequestMessage = request });
+            var response = new HttpResponseMessage(statusCode) { RequestMessage = request };
+            var body = RequestCount == 1 ? InitialBody : FallbackBody;
+            if (body is not null)
+                response.Content = new StringContent(body);
+            return Task.FromResult(response);
         }
     }
 

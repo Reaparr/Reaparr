@@ -2,6 +2,8 @@ using System.Net;
 
 namespace Reaparr.Application;
 
+internal sealed class PlexPassRequiredError() : Error("Downloading requires a Remote Watch Pass or Plex Pass.");
+
 /// <summary>
 /// Some <see cref="PlexServer"/> need a download=1 param, and some explicitly don't.
 /// This command returns the valid DownloadURL containing either download=1 query or not
@@ -115,6 +117,15 @@ public class GetDirectDownloadUrlCommandHandler
                 new GetDirectDownloadUrlResult(downloadUrlWithFlag, downloadUrlResult.Value.plexServerToken)
             );
 
+        if (
+            fallbackProbeResult.Value.StatusCode == HttpStatusCode.Forbidden
+            && (initialProbeResult.Value.PassRequired || fallbackProbeResult.Value.PassRequired)
+        )
+        {
+            var error = new PlexPassRequiredError();
+            return Result.Fail(error).Add403ForbiddenError(error.Message).LogError();
+        }
+
         var fallbackFailure = Result
             .Fail(
                 "Plex download URL probe failed for both default URL and URL with download=1 flag. Default URL status: {InitialStatusCode} ({InitialStatusCodeInt}). Fallback URL status: {FallbackStatusCodeInt} ({FallbackStatusCode})",
@@ -168,15 +179,40 @@ public class GetDirectDownloadUrlCommandHandler
         if (responseResult.IsFailed && responseResult.IsServerUnreachable())
             return Result.Fail<ProbeResult>(responseResult.Errors);
 
-        if (responseResult.IsFailed)
-        {
-            var statusCode = (HttpStatusCode)responseResult.ToResult().FindStatusCode();
-            return Result.Ok(new ProbeResult(statusCode, (int)statusCode is >= 200 and <= 299));
-        }
-
-        using var response = responseResult.Value;
-        return Result.Ok(new ProbeResult(response.StatusCode, response.IsSuccessStatusCode));
+        using var response = responseResult.ToHttpResponseMessage(request);
+        var passRequired =
+            response.StatusCode == HttpStatusCode.Forbidden
+            && await RequiresPlexPass(response.Content, cancellationToken);
+        if (cancellationToken.IsCancellationRequested)
+            return ResultExtensions.TaskIsCancelled(nameof(ProbeDownloadUrl)).ToResult<ProbeResult>();
+        return Result.Ok(new ProbeResult(response.StatusCode, response.IsSuccessStatusCode, passRequired));
     }
 
-    private sealed record ProbeResult(HttpStatusCode StatusCode, bool IsSuccessStatusCode);
+    private static async Task<bool> RequiresPlexPass(HttpContent content, CancellationToken cancellationToken)
+    {
+        // Only inspect small denial responses. Never propagate arbitrary server content to task logs.
+        const int maxBytes = 4096;
+        if (content.Headers.ContentLength is 0 or > maxBytes)
+            return false;
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            await content.LoadIntoBufferAsync(maxBytes, timeout.Token);
+            var body = await content.ReadAsStringAsync(timeout.Token);
+            return body.Contains(
+                    "Downloading requires a Remote Watch Pass or Plex Pass",
+                    StringComparison.OrdinalIgnoreCase
+                ) || body.Contains("Downloading requires a Plex Pass", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex)
+            when (ex is HttpRequestException or IOException or InvalidOperationException or OperationCanceledException)
+        {
+            // An unreadable denial still has a valid HTTP status.
+            return false;
+        }
+    }
+
+    private sealed record ProbeResult(HttpStatusCode StatusCode, bool IsSuccessStatusCode, bool PassRequired);
 }

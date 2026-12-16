@@ -998,6 +998,10 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
             .Setup(x => x.TrackDownloadFailedAsync(key.Id, key.Type, DownloadStatus.AuthError))
             .ReturnsAsync(true)
             .Verifiable(Times.Once());
+        notifications
+            .Setup(x => x.TrackDownloadFailedAsync(key.Id, key.Type, DownloadStatus.PlexPassRequired))
+            .ReturnsAsync(true)
+            .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskScheduler>().Setup(x => x.IsServerDownloading(key.PlexServerId)).ReturnsAsync(false);
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), CancellationToken.None))
@@ -1019,6 +1023,7 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
                 DownloadStatus.MoveError,
                 DownloadStatus.AuthError,
                 DownloadStatus.AuthError,
+                DownloadStatus.PlexPassRequired,
             }
         )
             await dispatcher.OnStatusChangedAsync(key, status, CancellationToken.None);
@@ -1026,7 +1031,7 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
         // Assert
         (
             await IDbContext.DownloadTaskMovieFile.SingleAsync(x => x.Id == key.Id, CancellationToken)
-        ).DownloadStatus.ShouldBe(DownloadStatus.AuthError);
+        ).DownloadStatus.ShouldBe(DownloadStatus.PlexPassRequired);
         notifications.Verify();
         notifications.VerifyNoOtherCalls();
     }

@@ -297,8 +297,10 @@ public class TorrentsInfoEndpointUnitTests
 
     [Test]
     [Arguments(DownloadStatus.AuthError, "error")]
+    [Arguments(DownloadStatus.PlexPassRequired, "error")]
     [Arguments(DownloadStatus.StorageError, "error")]
     [Arguments(DownloadStatus.SourceUnavailable, "error")]
+
     [Arguments(DownloadStatus.DownloadClientError, "error")]
     [Arguments(DownloadStatus.IntegrityError, "error")]
     [Arguments(DownloadStatus.Restarting, "queuedDL")]

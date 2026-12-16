@@ -68,7 +68,9 @@ public static partial class EnumMapperExtensions
             case DownloadStatus.Error:
             case DownloadStatus.ServerUnreachable:
             case DownloadStatus.AuthError:
+            case DownloadStatus.PlexPassRequired:
             case DownloadStatus.StorageError:
+
             case DownloadStatus.SourceUnavailable:
             case DownloadStatus.DownloadClientError:
             case DownloadStatus.IntegrityError:

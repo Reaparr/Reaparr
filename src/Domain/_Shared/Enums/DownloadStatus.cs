@@ -147,4 +147,11 @@ public enum DownloadStatus
     /// </summary>
     [JsonStringEnumMemberName(nameof(Restarting))]
     Restarting = 21,
+
+    /// <summary>
+    /// Source denied the download because it requires a Remote Watch Pass or a Plex Pass subscription.
+    /// User intervention (purchasing Plex Pass) is typically required before retry succeeds.
+    /// </summary>
+    [JsonStringEnumMemberName(nameof(PlexPassRequired))]
+    PlexPassRequired = 22,
 }

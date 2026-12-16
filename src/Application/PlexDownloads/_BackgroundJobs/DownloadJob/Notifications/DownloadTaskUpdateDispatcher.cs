@@ -111,8 +111,13 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                 key.Type,
                 status
             ),
-            (_, DownloadStatus.AuthError or DownloadStatus.SourceUnavailable or DownloadStatus.IntegrityError) =>
-                _notifications.TrackDownloadFailedAsync(key.Id, key.Type, status),
+            (
+                _,
+                DownloadStatus.AuthError
+                    or DownloadStatus.PlexPassRequired
+                    or DownloadStatus.SourceUnavailable
+                    or DownloadStatus.IntegrityError
+            ) => _notifications.TrackDownloadFailedAsync(key.Id, key.Type, status),
             (DownloadStatus.MoveFinished, DownloadStatus.Completed) when output is { } moved =>
                 _notifications.TrackDownloadCompletedAsync(
                     key.Id,

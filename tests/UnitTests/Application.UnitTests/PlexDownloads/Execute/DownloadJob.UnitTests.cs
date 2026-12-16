@@ -723,6 +723,8 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
     [Arguments("http", DownloadStatus.DownloadClientError)]
     [Arguments("disk", DownloadStatus.StorageError)]
     [Arguments("probe401", DownloadStatus.AuthError)]
+    [Arguments("pass", DownloadStatus.PlexPassRequired)]
+    [Arguments("forbidden", DownloadStatus.DownloadClientError)]
     [Arguments("transfer401", DownloadStatus.AuthError)]
     public async Task ShouldSetExpectedStatus_WhenClientStartFails(string failureKind, DownloadStatus expectedStatus)
     {
@@ -752,6 +754,8 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
                 )
             ),
             "probe401" => Result.Fail("Unauthorized").Add401UnauthorizedError(),
+            "pass" => Result.Fail(new PlexPassRequiredError()).Add403ForbiddenError(),
+            "forbidden" => Result.Fail("Forbidden").Add403ForbiddenError(),
             "transfer401" => Result.Fail(
                 new ExceptionalError(
                     new HttpRequestException("Unauthorized", null, System.Net.HttpStatusCode.Unauthorized)
