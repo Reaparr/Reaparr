@@ -29,17 +29,6 @@ beforeEach(async () => {
 	Object.assign(useNuxtApp().$telemetry, createTelemetry({ capture }));
 });
 
-const Toggle = defineComponent({
-	props: { modelValue: { type: Boolean, default: false } },
-	emits: ['update:modelValue'],
-	setup(props, { emit }) {
-		return () => h('button', {
-			'data-cy': 'server-config-toggle',
-			onClick: () => emit('update:modelValue', !props.modelValue),
-		});
-	},
-});
-
 describe('ServerConfigTabContent - disable recovery', () => {
 	let { mock } = baseVars();
 	let pinia: Pinia;
@@ -66,12 +55,37 @@ describe('ServerConfigTabContent - disable recovery', () => {
 				plugins: [pinia, createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })],
 				stubs: {
 					HelpRow: { template: '<div><slot /></div>' },
-					QToggle: Toggle, DownloadLimitInput: true, ConfirmationDialog: Confirmation,
+					DownloadLimitInput: true, ConfirmationDialog: Confirmation,
 				},
 			},
 		});
 		return wrapper;
 	}
+
+	test.each([true, false])('Should show progress while changing ownership from %s and ignore repeat clicks', async (owned) => {
+		const server = generatePlexServers({ config: { seed: 55003, plexServerCount: 1 } })[0]!;
+		server.owned = owned;
+		mock.onGet(PlexServerPaths.getAllPlexServersEndpoint()).reply(200, generateResultDTO([server]));
+		await subscribeSpyTo(useServerStore().setup()).onComplete();
+		const result = generateResultDTO({ ...server, owned: !owned });
+		const pending = Promise.withResolvers<[number, typeof result]>();
+		mock.onPut(PlexServerPaths.setServerOwnedEndpoint(server.id)).reply(() => pending.promise);
+		const rendered = await render(server);
+		const toggle = rendered.get('[data-cy="server-owned-toggle"]');
+
+		await toggle.trigger('click');
+		expect(toggle.find('.q-spinner').exists()).toBe(true);
+		expect(toggle.attributes('aria-disabled')).toBe('true');
+		expect(toggle.attributes('aria-checked')).toBe(String(owned));
+		await toggle.trigger('click');
+		pending.resolve([200, result]);
+		await flushPromises();
+
+		expect(mock.history.put.map((request) => JSON.parse(request.data))).toEqual([{ isOwned: !owned }]);
+		expect(toggle.find('.q-spinner').exists()).toBe(false);
+		expect(toggle.attributes('aria-disabled')).toBeUndefined();
+		expect(toggle.attributes('aria-checked')).toBe(String(!owned));
+	});
 
 	test('Should retain both dialogs after failed results and transport errors, then close only after retry succeeds', async () => {
 		// Arrange
@@ -89,6 +103,11 @@ describe('ServerConfigTabContent - disable recovery', () => {
 			.onPut(endpoint).reply(() => retry.promise);
 		const rendered = await render(server);
 		const confirm = () => rendered.get('[data-cy="confirm-disable"]');
+		const enabled = rendered.get('[data-cy="server-enabled-toggle"]');
+		const openDialog = vi.spyOn(useDialogStore(), 'openDialog');
+		await enabled.trigger('click');
+		expect(openDialog).toHaveBeenCalledWith(DialogType.ServerHideConfirmationDialog);
+		expect(enabled.find('.q-spinner').exists()).toBe(false);
 
 		// Act: a normal failure emission must not close either dialog.
 		await confirm().trigger('click');
@@ -113,11 +132,14 @@ describe('ServerConfigTabContent - disable recovery', () => {
 
 		// Assert
 		expect(confirm().attributes('disabled')).toBeDefined();
+		expect(enabled.find('.q-spinner').exists()).toBe(true);
+		expect(enabled.attributes('aria-disabled')).toBe('true');
 		expect(closeDialog).not.toHaveBeenCalled();
 		retry.resolve([200, success]);
 		await flushPromises();
 		expect(confirm().attributes('disabled')).toBeUndefined();
 		expect(store.getServer(server.id)?.isEnabled).toBe(false);
+		expect(enabled.find('.q-spinner').exists()).toBe(false);
 		expect(closeDialog.mock.calls).toEqual([
 			[DialogType.ServerHideConfirmationDialog], [DialogType.ServerSettingsDialog],
 		]);
@@ -139,10 +161,9 @@ describe('ServerConfigTabContent - disable recovery', () => {
 			allowStreamDownloader: false,
 		});
 		const rendered = await render(server);
-		const toggles = rendered.findAllComponents(Toggle);
 
 		// Act
-		await toggles[2]!.trigger('click');
+		await rendered.get('[data-cy="server-stream-downloader-toggle"]').trigger('click');
 
 		// Assert
 		expect(settingsStore.getServerSettings(server.machineIdentifier)?.allowStreamDownloader).toBe(true);
