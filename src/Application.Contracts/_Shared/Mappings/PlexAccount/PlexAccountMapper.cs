@@ -27,6 +27,12 @@ public static class PlexAccountMapper
             VerificationCode = source.VerificationCode,
             PlexServerAccess = source.PlexAccountServers.Select(x => x.PlexServerId).ToList(),
             PlexLibraryAccess = source.PlexAccountLibraries.Select(x => x.PlexLibraryId).ToList(),
+            SubscriptionStatus = PlexSubscriptionStatus.Unknown,
+            HasPlexPass = false,
+            HasRemoteWatchPass = false,
+            SubscriptionDescription = null,
+            SubscriptionPlan = null,
+            SubscribedAt = null,
         };
 
     public static List<PlexAccountDTO> ToDTO(this List<PlexAccount> plexAccounts) => plexAccounts.ConvertAll(ToDTO);
