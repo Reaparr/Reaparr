@@ -89,7 +89,7 @@ describe('First manual server connection check', () => {
 			cy.getCy('server-dialog-tab-2').click();
 			const button = `check-connection-btn-${connection.id}`;
 			const row = () => cy.getCy(button).closest('.server-connection-row');
-			row().find('[data-cy="status-indicator-offline"]').should('be.visible').and('have.attr', 'negative');
+			row().find('[data-cy="status-indicator-unchecked"]').should('be.visible').and('not.have.attr', 'negative');
 			cy.then(() => {
 				readsBeforeChecks = listReads;
 			});
