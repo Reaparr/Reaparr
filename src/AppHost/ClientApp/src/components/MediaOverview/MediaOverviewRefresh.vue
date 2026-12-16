@@ -163,7 +163,8 @@
 								<QMediaTypeIcon
 									class="q-pr-sm"
 									:media-type="item.mediaType"
-									:size="20" />
+									:size="20"
+									tooltip />
 							</QCol>
 							<QCol>
 								<QProgressBar
