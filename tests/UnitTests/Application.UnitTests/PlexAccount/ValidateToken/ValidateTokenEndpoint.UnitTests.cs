@@ -94,6 +94,12 @@ public class ValidatePlexTokenEndpointUnitTests
         var commandResult = new ValidatePlexTokenCommandResult
         {
             ClientId = string.Empty,
+            SubscriptionStatus = PlexSubscriptionStatus.Unknown,
+            HasPlexPass = false,
+            HasRemoteWatchPass = false,
+            SubscriptionDescription = null,
+            SubscriptionPlan = null,
+            SubscribedAt = null,
             Username = "external-user-must-not-be-saved",
             Email = string.Empty,
             Title = string.Empty,
@@ -195,6 +201,12 @@ public class ValidatePlexTokenEndpointUnitTests
                         new ValidatePlexTokenCommandResult
                         {
                             ClientId = account.ClientId,
+                            SubscriptionStatus = PlexSubscriptionStatus.Unknown,
+                            HasPlexPass = false,
+                            HasRemoteWatchPass = false,
+                            SubscriptionDescription = null,
+                            SubscriptionPlan = null,
+                            SubscribedAt = null,
                             Username = account.Username,
                             Email = account.Email,
                             Title = account.Title,
@@ -261,6 +273,12 @@ public class ValidatePlexTokenEndpointUnitTests
         var commandResult = new ValidatePlexTokenCommandResult
         {
             ClientId = testAccountDTO.ClientId,
+            SubscriptionStatus = PlexSubscriptionStatus.Unknown,
+            HasPlexPass = false,
+            HasRemoteWatchPass = false,
+            SubscriptionDescription = null,
+            SubscriptionPlan = null,
+            SubscribedAt = null,
             Username = testAccountDTO.Username,
             Email = testAccountDTO.Email,
             Title = testAccountDTO.Title,
@@ -320,6 +338,12 @@ public class ValidatePlexTokenEndpointUnitTests
         var commandResult = new ValidatePlexTokenCommandResult
         {
             ClientId = testAccountDTO.ClientId,
+            SubscriptionStatus = PlexSubscriptionStatus.Unknown,
+            HasPlexPass = false,
+            HasRemoteWatchPass = false,
+            SubscriptionDescription = null,
+            SubscriptionPlan = null,
+            SubscribedAt = null,
             Username = testAccountDTO.Username,
             Email = testAccountDTO.Email,
             Title = testAccountDTO.Title,
@@ -376,6 +400,12 @@ public class ValidatePlexTokenEndpointUnitTests
         var commandResult = new ValidatePlexTokenCommandResult
         {
             ClientId = testAccountDTO.ClientId,
+            SubscriptionStatus = PlexSubscriptionStatus.Unknown,
+            HasPlexPass = false,
+            HasRemoteWatchPass = false,
+            SubscriptionDescription = null,
+            SubscriptionPlan = null,
+            SubscribedAt = null,
             Username = testAccountDTO.Username,
             Email = testAccountDTO.Email,
             Title = testAccountDTO.Title,
@@ -462,6 +492,12 @@ public class ValidatePlexTokenEndpointUnitTests
             new ValidatePlexTokenCommandResult
             {
                 ClientId = testAccountDTO.ClientId,
+                SubscriptionStatus = PlexSubscriptionStatus.Unknown,
+                HasPlexPass = false,
+                HasRemoteWatchPass = false,
+                SubscriptionDescription = null,
+                SubscriptionPlan = null,
+                SubscribedAt = null,
                 Username = testAccountDTO.Username,
                 Email = testAccountDTO.Email,
                 Title = testAccountDTO.Title,

@@ -33,6 +33,12 @@ public class GenerateTokenEndpointUnitTests
                         IsValidated = x.IsValidated,
                         ValidatedAt = x.ValidatedAt,
                         Is2Fa = x.Is2Fa,
+                        SubscriptionStatus = PlexSubscriptionStatus.Unknown,
+                        HasPlexPass = false,
+                        HasRemoteWatchPass = false,
+                        SubscriptionDescription = null,
+                        SubscriptionPlan = null,
+                        SubscribedAt = null,
                     }
                 );
             });
