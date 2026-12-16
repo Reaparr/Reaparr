@@ -6,7 +6,7 @@ namespace Reaparr.PlexApi.UnitTests;
 
 public class GetTranscodeUrlCommandHandlerUnitTests : BaseUnitTest<GetTranscodeUrlCommandHandler>
 {
-    private const string Manifest = """
+    private const string MANIFEST = """
         <MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Period>
           <AdaptationSet mimeType="video/mp4" codecs="avc1.640028">
             <Representation width="1920" height="1080" bandwidth="5000000" />
@@ -20,10 +20,10 @@ public class GetTranscodeUrlCommandHandlerUnitTests : BaseUnitTest<GetTranscodeU
         """;
 
     [Test]
-    [Arguments(Manifest, HttpStatusCode.OK, true)]
+    [Arguments(MANIFEST, HttpStatusCode.OK, true)]
     [Arguments("<MPD>", HttpStatusCode.OK, false)]
     [Arguments("<!DOCTYPE MPD [<!ENTITY x 'abc'>]><MPD>&x;</MPD>", HttpStatusCode.OK, false)]
-    [Arguments(Manifest, HttpStatusCode.Forbidden, false)]
+    [Arguments(MANIFEST, HttpStatusCode.Forbidden, false)]
     public async Task ShouldInspectTheDownloadSessionWithoutInferringTranscoding(
         string body,
         HttpStatusCode status,

@@ -207,7 +207,7 @@ public class DashOutputFileNameCleanerUnitTests
     [Test]
     public void ShouldUseDefaultDownloadName_WhenInputIsNullAndHeightIsUnknown()
     {
-        var result = DashOutputFileNameCleaner.NormalizeForDashOutput(null!, (int?)null);
+        var result = DashOutputFileNameCleaner.NormalizeForDashOutput(null!, null);
 
         result.ShouldBe("download.WEB-DL.mkv");
     }
