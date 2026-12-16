@@ -26,22 +26,7 @@ public class ProgressHub : Hub<IProgressHubClient>
     /// <inheritdoc/>
     public override Task OnDisconnectedAsync(Exception? exception)
     {
-        if (exception != null)
-        {
-            _log.Here()
-                .Error(
-                    exception,
-                    "Client disconnected with error from {HubName}: {ConnectionId}",
-                    nameof(ProgressHub),
-                    Context.ConnectionId
-                );
-        }
-        else
-        {
-            _log.Here()
-                .Debug("Client disconnected from {HubName}: {ConnectionId}", nameof(ProgressHub), Context.ConnectionId);
-        }
-
+        _log.Here().LogHubDisconnect(nameof(ProgressHub), Context.ConnectionId, exception);
         return base.OnDisconnectedAsync(exception);
     }
 }
