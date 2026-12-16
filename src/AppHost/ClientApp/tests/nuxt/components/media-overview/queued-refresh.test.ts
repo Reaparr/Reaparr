@@ -5,7 +5,14 @@ import { createPinia, setActivePinia, type Pinia } from 'pinia';
 import { defineComponent, h, nextTick } from 'vue';
 import { createI18n } from 'vue-i18n';
 import { baseSetup } from '@services-test-base';
-import { generateLibrarySyncJobQueue, generatePlexLibrary, generatePlexServer, Seed } from '@mock';
+import {
+	generateLibrarySyncJobQueue,
+	generateLibrarySyncProgress,
+	generateLibrarySyncProgressItem,
+	generatePlexLibrary,
+	generatePlexServer,
+	Seed,
+} from '@mock';
 import { LibrarySyncJobStatus, PlexMediaType } from '@dto';
 import { LibrarySyncWaitingReason } from '@enums';
 import { useDialogStore, useLibraryStore, useServerStore } from '@store';
@@ -104,6 +111,7 @@ describe('MediaOverviewRefresh queued presentation', () => {
 					QIcon: passthrough,
 					QProgressBar: passthrough,
 					QRow: passthrough,
+					QTooltip: { template: '<span class="q-tooltip"><slot /></span>' },
 					BaseButton: buttonStub,
 					CancelButton: buttonStub,
 				},
@@ -146,6 +154,28 @@ describe('MediaOverviewRefresh queued presentation', () => {
 		expect(wrapper.find('[data-cy="media-overview-library-sync-processing-progress"]').exists()).toBe(true);
 		expect(wrapper.find('[data-cy="cancel-library-sync-button"]').exists()).toBe(true);
 		expect(wrapper.find('[data-cy="media-overview-library-sync-processing-banner"]').attributes('aria-live')).toBe('polite');
+	});
+	test('shows translated media type tooltips for library progress rows', async () => {
+		const { processingLibrary } = setupQueuedLibrary(new Date().toISOString());
+		useLibraryStore().updateLibraryProgress(generateLibrarySyncProgress({
+			libraryId: processingLibrary.id,
+			type: PlexMediaType.TvShow,
+			received: 0,
+			total: 0,
+			items: [
+				generateLibrarySyncProgressItem(PlexMediaType.TvShow, { received: 1, total: 2 }),
+				generateLibrarySyncProgressItem(PlexMediaType.Season, { received: 1, total: 2 }),
+				generateLibrarySyncProgressItem(PlexMediaType.Episode, { received: 1, total: 2 }),
+			],
+		}));
+		const wrapper = await render(processingLibrary.id, 'panel', 'processing');
+
+		expect(wrapper.findAll('.q-tooltip').map((tooltip) => tooltip.text())).toEqual([
+			'TV Shows',
+			'Seasons',
+			'Episodes',
+		]);
+		wrapper.unmount();
 	});
 	test('cancels only queued library rows from the activity dialog and keeps processing rows intact', async () => {
 		// Arrange

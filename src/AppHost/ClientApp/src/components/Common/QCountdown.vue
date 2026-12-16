@@ -5,42 +5,58 @@
 </template>
 
 <script setup lang="ts">
+import { get } from '@vueuse/core';
+
 const props = defineProps<{
 	value: string;
 }>();
 
 const { t } = useI18n();
 
+const totalSeconds = computed(() => {
+	if (!props.value) {
+		return 0;
+	}
+
+	const [hours = '0', minutes = '0', seconds = '0'] = props.value.split(':');
+	const total = Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds);
+	return Number.isFinite(total) ? Math.max(0, Math.floor(total)) : 0;
+});
+
+const { remaining, start, stop } = useCountdown(0);
+
+watch(() => props.value, () => {
+	const seconds = get(totalSeconds);
+	if (seconds <= 0) {
+		stop();
+		return;
+	}
+
+	start(seconds);
+}, { immediate: true });
+
 const countdown = computed(() => {
 	if (!props.value) {
 		return '-';
 	}
 
-	// Split the timeSpan into hours, minutes, seconds, and milliseconds
-	const [hours, minutes, secondsWithMilliseconds] = props.value.split(':');
-
-	// Further split seconds from milliseconds
-	const [seconds] = secondsWithMilliseconds!.split('.');
-
-	// Convert to integers for further calculations if needed
-	const hoursInt = parseInt(hours!, 10);
-	const minutesInt = parseInt(minutes!, 10);
-	const secondsInt = parseInt(seconds!, 10);
-
-	const result = '';
-
-	if (hoursInt > 0) {
-		return t('components.q-countdown.hours-minute-seconds', { hours: hoursInt, minutes: minutesInt, seconds: secondsInt });
+	const total = get(remaining);
+	if (total <= 0) {
+		return '';
 	}
 
-	if (minutesInt > 0) {
-		return t('components.q-countdown.minutes-seconds', { minutes: minutesInt, seconds: secondsInt });
+	const hours = Math.floor(total / 3600);
+	const minutes = Math.floor((total % 3600) / 60);
+	const seconds = total % 60;
+
+	if (hours > 0) {
+		return t('components.q-countdown.hours-minute-seconds', { hours, minutes, seconds });
 	}
 
-	if (secondsInt > 0) {
-		return t('components.q-countdown.seconds', { seconds: secondsInt });
+	if (minutes > 0) {
+		return t('components.q-countdown.minutes-seconds', { minutes, seconds });
 	}
 
-	return result;
+	return t('components.q-countdown.seconds', { seconds });
 });
 </script>
