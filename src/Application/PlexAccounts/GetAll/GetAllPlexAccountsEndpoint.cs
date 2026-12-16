@@ -56,33 +56,35 @@ public class GetAllPlexAccountsEndpoint : Endpoint<GetAllPlexAccountsEndpointReq
 
         var plexAccounts = await query.ToListAsync(ct);
 
-        var accounts = await Task.WhenAll(plexAccounts.Select(async account =>
-        {
-            var dto = account.ToDTO();
-            if (string.IsNullOrWhiteSpace(account.GetAuthToken))
+        var accounts = await Task.WhenAll(
+            plexAccounts.Select(async account =>
+            {
+                var dto = account.ToDTO();
+                if (string.IsNullOrWhiteSpace(account.GetAuthToken))
+                    return dto;
+
+                var result = await _commandExecutor.Send(new ValidatePlexTokenCommand(account.GetAuthToken), ct);
+                if (result.IsCancelled)
+                    return null;
+
+                if (result.IsSuccess)
+                {
+                    dto.SubscriptionStatus = result.Value.SubscriptionStatus;
+                    dto.HasPlexPass = result.Value.HasPlexPass;
+                    dto.HasRemoteWatchPass = result.Value.HasRemoteWatchPass;
+                    dto.SubscriptionDescription = result.Value.SubscriptionDescription;
+                    dto.SubscriptionPlan = result.Value.SubscriptionPlan;
+                    dto.SubscribedAt = result.Value.SubscribedAt;
+                }
+                else if (result.HasPlex401UnauthorizedError())
+                {
+                    dto.IsValidated = false;
+                    dto.ValidatedAt = null;
+                }
+
                 return dto;
-
-            var result = await _commandExecutor.Send(new ValidatePlexTokenCommand(account.GetAuthToken), ct);
-            if (result.IsCancelled)
-                return null;
-
-            if (result.IsSuccess)
-            {
-                dto.SubscriptionStatus = result.Value.SubscriptionStatus;
-                dto.HasPlexPass = result.Value.HasPlexPass;
-                dto.HasRemoteWatchPass = result.Value.HasRemoteWatchPass;
-                dto.SubscriptionDescription = result.Value.SubscriptionDescription;
-                dto.SubscriptionPlan = result.Value.SubscriptionPlan;
-                dto.SubscribedAt = result.Value.SubscribedAt;
-            }
-            else if (result.HasPlex401UnauthorizedError())
-            {
-                dto.IsValidated = false;
-                dto.ValidatedAt = null;
-            }
-
-            return dto;
-        }));
+            })
+        );
 
         if (accounts.Any(x => x is null))
         {

@@ -120,9 +120,15 @@ public class PlexSignInCommandHandler : ICommandHandler<PlexSignInCommand, Resul
                 name = NormalizeText(name);
                 date = NormalizeText(date);
                 var isRemote = IsRemoteWatchToken(name) || features?.Any(IsRemoteWatchToken) == true;
-                var isPlex = IsPlexPassToken(name) || features?.Any(_plexPassFeatures.Contains) == true
-                    || (!isRemote && name != null && _standardPlexPassPlans.Contains(name)
-                        && (description == null || IsPlexPassToken(description)));
+                var isPlex =
+                    IsPlexPassToken(name)
+                    || features?.Any(_plexPassFeatures.Contains) == true
+                    || (
+                        !isRemote
+                        && name != null
+                        && _standardPlexPassPlans.Contains(name)
+                        && (description == null || IsPlexPassToken(description))
+                    );
 
                 if ((plan == null && subscribedAt == null) || (isPlex && !plex && (name != null || date != null)))
                 {
