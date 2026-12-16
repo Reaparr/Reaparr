@@ -10,6 +10,12 @@
 		<QText
 			:text-color="textColor"
 			:value="value" />
+		<q-tooltip
+			v-if="tooltip"
+			anchor="top middle"
+			self="bottom middle">
+			{{ tooltip }}
+		</q-tooltip>
 	</q-chip>
 </template>
 
@@ -25,6 +31,7 @@ const props = withDefaults(defineProps<{
 	clickable?: boolean;
 	hasBackground?: boolean;
 	cy?: string;
+	tooltip?: string;
 }>(), {
 	color: 'primary',
 	size: 'md',

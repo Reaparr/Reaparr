@@ -189,6 +189,32 @@
 			"edit-account-title": "Edit Plex Account: {name}",
 			"generate-token-button": "Generate Token"
 		},
+		"account-subscription": {
+			"loading": "Checking subscription...",
+			"column": {
+				"validated-at": "Validated At",
+				"pass": "Pass",
+				"status": "Subscription Status",
+				"plan": "Plan",
+				"subscribed-at": "Subscribed At"
+			},
+			"pass": {
+				"plex-pass": "Plex Pass",
+				"remote-watch-pass": "Remote Watch Pass",
+				"none": "No Pass",
+				"unknown": "Unknown"
+			},
+			"status": {
+				"active": "Active",
+				"inactive": "Inactive",
+				"unknown": "Unknown — validate account to check"
+			},
+			"plan": {
+				"monthly": "Monthly",
+				"yearly": "Yearly",
+				"lifetime": "Lifetime"
+			}
+		},
 		"connection-progress-text": {
 			"retry-connection": "Attempting to retry connection, { attemptIndex } of { attemptCount } attempt.",
 			"connection-connectable": "Connection is good!",
@@ -518,7 +544,7 @@
 			},
 			"invalid-token": "The credentials or token were invalid and/or have expired.",
 			"invalid-credentials": "The username or password was invalid. Please double-check your credentials and try again.",
-			"sub-header": "The token: {authToken} belongs to the Plex account:",
+			"sub-header": "This token belongs to the following Plex account:",
 			"title": "Plex.tv Authentication Token Validation"
 		},
 		"downloads-table": {

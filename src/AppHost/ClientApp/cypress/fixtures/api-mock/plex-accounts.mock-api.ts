@@ -28,5 +28,13 @@ export function setupMockPlexAccountsEndpoints(
 		}
 	});
 
+	for (const account of this.plexAccounts) {
+		cy.intercept('GET', PlexAccountPaths.getPlexAccountByIdEndpoint(account.id), {
+			statusCode: 200,
+			body: generateResultDTO(account),
+			...headers,
+		});
+	}
+
 	return this;
 }

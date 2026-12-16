@@ -185,6 +185,32 @@
             "edit-account-title": "Modifier le compte Plex: {name}",
             "generate-token-button": "Générer un jeton"
         },
+        "account-subscription": {
+            "loading": "Vérification de l'abonnement...",
+            "column": {
+                "validated-at": "Validé le",
+                "pass": "Pass",
+                "status": "Statut de l'abonnement",
+                "plan": "Forfait",
+                "subscribed-at": "Abonné depuis"
+            },
+            "pass": {
+                "plex-pass": "Plex Pass",
+                "remote-watch-pass": "Remote Watch Pass",
+                "none": "Aucun pass",
+                "unknown": "Inconnu"
+            },
+            "status": {
+                "active": "Actif",
+                "inactive": "Inactif",
+                "unknown": "Inconnu — validez le compte pour vérifier"
+            },
+            "plan": {
+                "monthly": "Mensuel",
+                "yearly": "Annuel",
+                "lifetime": "À vie"
+            }
+        },
         "connection-progress-text": {
             "retry-connection": "Tentative de nouvelle tentative de connexion, { attemptIndex } dans { attemptCount } tentative.",
             "connection-connectable": "La connexion est bonne !",
@@ -513,7 +539,7 @@
             },
             "invalid-token": "Les identifiants ou le jeton n'étaient pas valides et/ou ont expiré.",
             "invalid-credentials": "Le nom d'utilisateur ou le mot de passe est incorrect. Veuillez vérifier vos identifiants et réessayer.",
-            "sub-header": "Le jeton : {authToken} appartient au compte Plex :",
+            "sub-header": "Ce jeton appartient au compte Plex suivant :",
             "title": "Validation du jeton d'authentification Plex.tv"
         },
         "downloads-table": {

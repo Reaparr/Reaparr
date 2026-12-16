@@ -12,9 +12,7 @@
 			<QSubHeader
 				v-if="accountDialogStore.isValidated"
 				class="ph-no-capture">
-				{{ $t('components.account-token-validate-dialog.sub-header',
-					{ authToken: accountDialogStore.authenticationToken })
-				}}
+				{{ $t('components.account-token-validate-dialog.sub-header') }}
 			</QSubHeader>
 		</template>
 		<template #default>

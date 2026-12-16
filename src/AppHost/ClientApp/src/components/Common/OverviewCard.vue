@@ -44,6 +44,7 @@
 					v-for="chip in chips"
 					:key="`${chip.color}-${chip.value}`"
 					:color="chip.color"
+					:tooltip="chip.tooltip"
 					:value="chip.value" />
 			</div>
 		</QCardSection>
@@ -58,6 +59,7 @@ type OverviewCardIcon = 'plex' | 'radarr' | 'sonarr' | 'apprise' | 'webhook';
 interface OverviewCardChip {
 	value: string | number;
 	color: NamedColor;
+	tooltip?: string;
 }
 
 const props = withDefaults(defineProps<{
@@ -90,7 +92,7 @@ const emit = defineEmits<{ (event: 'click'): void }>();
 .overview-card {
   border: 2px solid red;
   min-height: 140px;
-  max-height: 140px;
+  height: 100%;
 
   &:focus-visible {
     outline: 2px solid white;
