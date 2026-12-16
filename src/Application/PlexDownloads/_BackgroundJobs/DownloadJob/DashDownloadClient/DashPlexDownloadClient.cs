@@ -113,10 +113,16 @@ public class DashPlexDownloadClient : IPlexDownloadClient
             return ensureDirectoryResult;
         }
 
-        var outputQuality = downloadUrlResult.Value.TranscodedQuality;
-        var normalizedFileName = downloadUrlResult.Value.Manifest?.Video?.Height is { } height
-            ? DashOutputFileNameCleaner.NormalizeForDashOutput(downloadTask.FileName, height)
-            : DashOutputFileNameCleaner.NormalizeForDashOutput(downloadTask.FileName, outputQuality);
+        var stream = downloadUrlResult.Value;
+        var outputQuality = stream.TranscodedQuality;
+        var normalizedFileName = downloadTask.FileName;
+        if (!stream.VideoDecision.Equals("copy", StringComparison.OrdinalIgnoreCase)
+            || !stream.AudioDecision.Equals("copy", StringComparison.OrdinalIgnoreCase))
+        {
+            normalizedFileName = stream.Manifest?.Video?.Height is { } height
+                ? DashOutputFileNameCleaner.NormalizeForDashOutput(downloadTask.FileName, height)
+                : DashOutputFileNameCleaner.NormalizeForDashOutput(downloadTask.FileName, outputQuality);
+        }
         using var clientActivity = _telemetry.StartDashDownload(downloadTask, outputQuality, normalizedFileName);
         if (!string.Equals(downloadTask.FileName, normalizedFileName, StringComparison.Ordinal))
         {

@@ -1297,14 +1297,20 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
     }
 
     [Test]
-    [Arguments(DownloadTaskType.MovieData, "mp4")]
-    [Arguments(DownloadTaskType.EpisodeData, "mp4")]
-    [Arguments(DownloadTaskType.MusicTrackData, "flac")]
-    [Arguments(DownloadTaskType.PhotoAsset, "jpg")]
-    [Arguments(DownloadTaskType.OtherVideoData, "avi")]
-    public async Task ShouldCreateDashOutputUsingMkvFilePathAndNormalizedFileName(
+    [Arguments(DownloadTaskType.MovieData, "mp4", "unknown", "unknown", false)]
+    [Arguments(DownloadTaskType.EpisodeData, "mp4", "copy", "transcode", false)]
+    [Arguments(DownloadTaskType.MusicTrackData, "flac", "unknown", "unknown", false)]
+    [Arguments(DownloadTaskType.PhotoAsset, "jpg", "unknown", "unknown", false)]
+    [Arguments(DownloadTaskType.OtherVideoData, "avi", "transcode", "copy", false)]
+    [Arguments(DownloadTaskType.MovieData, "mkv", "transcode", "transcode", false)]
+    [Arguments(DownloadTaskType.MovieData, "mkv", "copy", "copy", true)]
+    [Arguments(DownloadTaskType.EpisodeData, "mp4", "Copy", "Copy", true)]
+    public async Task ShouldPreserveOriginalFileNameOnlyWhenBothStreamsAreCopied(
         DownloadTaskType taskType,
-        string originalExtension
+        string originalExtension,
+        string videoDecision,
+        string audioDecision,
+        bool preserveName
     )
     {
         await SetupDatabase(12006, config =>
@@ -1335,7 +1341,8 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
             .. await dbContext.DownloadTaskOtherVideoFiles.ToListAsync(CancellationToken),
         ];
         var downloadTask = downloadTasks.First(x => x.DownloadTaskType == taskType);
-        downloadTask.FileName = $"Sample.Release.1080p.BluRay.x264.{originalExtension}";
+        var originalName = $"Sample.Release.1080p.BluRay.x264.{originalExtension}";
+        downloadTask.FileName = originalName;
         downloadTask.Title = "Original title";
         dbContext.Entry(downloadTask).State = EntityState.Modified;
         await dbContext.SaveChangesAsync(CancellationToken);
@@ -1343,7 +1350,16 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         var serverMachineIdentifier = await dbContext.GetPlexServerMachineIdentifierById(downloadTask.PlexServerId);
 
         SetupSpeedLimit(serverMachineIdentifier, 0);
-        SetupCommandExecutor();
+        SetupCommandExecutor(Result.Ok(new GetTranscodeUrlResult
+        {
+            DownloadUrl = "https://plex.example/start.mpd",
+            TranscodedQuality = VideoQuality.SD,
+            VideoDecision = videoDecision,
+            AudioDecision = audioDecision,
+            Manifest = taskType == DownloadTaskType.MovieData && originalExtension == "mkv"
+                ? new DashManifestInfo(new DashRepresentation(1920, 1080, "avc1", null), null)
+                : null,
+        }));
 
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
@@ -1389,21 +1405,19 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         result.IsSuccess.ShouldBeTrue();
         capturedOptions.ShouldNotBeNull();
 
-        const string expectedNormalizedName = "Sample.Release.WEB-DL.480p.mkv";
-        var expectedFinalPath = Path.Combine(downloadTask.DownloadDirectory, expectedNormalizedName);
-
-        capturedOptions!.Output.ShouldBe(expectedFinalPath);
-        capturedOptions.Output.EndsWith(".mkv", StringComparison.OrdinalIgnoreCase).ShouldBeTrue();
-        capturedOptions.Output.ShouldContain("480p");
+        result.Errors.Count.ShouldBe(0);
+        var expectedName = preserveName ? originalName : originalExtension == "mkv"
+            ? "Sample.Release.WEB-DL.1080p.mkv"
+            : "Sample.Release.WEB-DL.480p.mkv";
+        var expectedFinalPath = Path.Combine(downloadTask.DownloadDirectory, expectedName);
+        capturedOptions.Output.ShouldBe(expectedFinalPath);
 
         var persistedTask = await IDbContext.GetDownloadTaskFileAsync(key, CancellationToken);
         persistedTask.ShouldNotBeNull();
-        persistedTask.FileName.ShouldBe(expectedNormalizedName);
-        persistedTask.Title.ShouldBe(expectedNormalizedName);
+        persistedTask.FileName.ShouldBe(expectedName);
+        persistedTask.Title.ShouldBe(preserveName ? "Original title" : expectedName);
         persistedTask.DownloadFilePath.RemoveReapTempSuffix().ShouldBe(expectedFinalPath);
-        persistedTask.DestinationFilePath.ShouldBe(
-            Path.Combine(downloadTask.DestinationDirectory, expectedNormalizedName)
-        );
+        persistedTask.DestinationFilePath.ShouldBe(Path.Combine(downloadTask.DestinationDirectory, expectedName));
 
         foreach (var control in downloadTasks.Where(x => x.Id != key.Id || x.DownloadTaskType != taskType))
         {
@@ -1418,7 +1432,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
                 Times.Once()
             );
         Mock.Mock<INotificationHubService>()
-            .Verify(x => x.SendRefreshNotificationAsync(It.IsAny<RefreshDataType>()), Times.Once());
+            .Verify(x => x.SendRefreshNotificationAsync(It.IsAny<RefreshDataType>()), preserveName ? Times.Never() : Times.Once());
     }
 
     [Test]
