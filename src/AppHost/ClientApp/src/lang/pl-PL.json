@@ -541,6 +541,19 @@
             "minutes-seconds": "Pozostało{minutes} minut i {seconds} sekund",
             "seconds": "Pozostało{seconds} sekund"
         },
+        "media-type-labels": {
+            "movie": "Filmy",
+            "tv-show": "Seriale",
+            "season": "Sezony",
+            "episode": "Odcinki",
+            "music-artist": "Artyści muzyczni",
+            "music-album": "Albumy muzyczne",
+            "music-track": "Utwory muzyczne",
+            "photo-album": "Albumy zdjęć",
+            "photo-image": "Zdjęcia",
+            "other-videos": "Inne wideo",
+            "unknown": "Nieznany"
+        },
         "add-connection-dialog": {
             "header": "Dodaj połączenie do {serverName}",
             "add-connection-button": "Utwórz połączenie",
