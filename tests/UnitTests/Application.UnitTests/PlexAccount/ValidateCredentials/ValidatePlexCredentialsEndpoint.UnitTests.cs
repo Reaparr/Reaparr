@@ -109,6 +109,12 @@ public class ValidatePlexCredentialsEndpointUnitTests
 
         var signInValue = new PlexSignInCommandResult
         {
+            SubscriptionStatus = PlexSubscriptionStatus.Unknown,
+            HasPlexPass = false,
+            HasRemoteWatchPass = false,
+            SubscriptionDescription = null,
+            SubscriptionPlan = null,
+            SubscribedAt = null,
             ClientId = testAccountDTO.ClientId,
             Username = testAccountDTO.Username,
             Password = testAccountDTO.Password,
@@ -188,6 +194,12 @@ public class ValidatePlexCredentialsEndpointUnitTests
 
         var signInValue = new PlexSignInCommandResult
         {
+            SubscriptionStatus = PlexSubscriptionStatus.Unknown,
+            HasPlexPass = false,
+            HasRemoteWatchPass = false,
+            SubscriptionDescription = null,
+            SubscriptionPlan = null,
+            SubscribedAt = null,
             ClientId = Guid.NewGuid().ToString(),
             Username = testAccountDTO.Username,
             Password = testAccountDTO.Password,
@@ -269,6 +281,12 @@ public class ValidatePlexCredentialsEndpointUnitTests
 
         var signInValue = new PlexSignInCommandResult
         {
+            SubscriptionStatus = PlexSubscriptionStatus.Unknown,
+            HasPlexPass = false,
+            HasRemoteWatchPass = false,
+            SubscriptionDescription = null,
+            SubscriptionPlan = null,
+            SubscribedAt = null,
             ClientId = testAccountDTO.ClientId,
             Username = testAccountDTO.Username,
             Password = testAccountDTO.Password,
@@ -340,6 +358,12 @@ public class ValidatePlexCredentialsEndpointUnitTests
 
         var signInValue = new PlexSignInCommandResult
         {
+            SubscriptionStatus = PlexSubscriptionStatus.Unknown,
+            HasPlexPass = false,
+            HasRemoteWatchPass = false,
+            SubscriptionDescription = null,
+            SubscriptionPlan = null,
+            SubscribedAt = null,
             ClientId = testAccountDTO.ClientId,
             Username = testAccountDTO.Username,
             Password = testAccountDTO.Password,

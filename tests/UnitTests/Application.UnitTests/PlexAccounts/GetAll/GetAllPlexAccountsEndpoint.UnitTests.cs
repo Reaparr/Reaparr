@@ -152,6 +152,9 @@ public class GetAllPlexAccountsEndpointUnitTests
                         SubscriptionStatus = PlexSubscriptionStatus.Inactive,
                         HasPlexPass = false,
                         HasRemoteWatchPass = false,
+                        SubscriptionDescription = null,
+                        SubscriptionPlan = null,
+                        SubscribedAt = null,
                     }
                 )
             )

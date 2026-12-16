@@ -126,6 +126,12 @@ public class ValidatePlexTokenEndpoint
                 IsValidated = false,
                 ValidatedAt = null,
                 Is2Fa = false,
+                SubscriptionStatus = PlexSubscriptionStatus.Unknown,
+                HasPlexPass = false,
+                HasRemoteWatchPass = false,
+                SubscriptionDescription = null,
+                SubscriptionPlan = null,
+                SubscribedAt = null,
             };
             _telemetry.PlexAuthenticationProcessed(req.PlexAccountId, validateResult);
             await Send.FluentResult(Result.Ok(response), ct);
