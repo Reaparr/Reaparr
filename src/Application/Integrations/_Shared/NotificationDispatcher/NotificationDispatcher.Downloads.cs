@@ -188,7 +188,9 @@ public sealed partial class NotificationDispatcher
                 reason = status switch
                 {
                     DownloadStatus.AuthError => DownloadNotificationReason.Authentication,
+                    DownloadStatus.PlexPassRequired => DownloadNotificationReason.Authentication,
                     DownloadStatus.SourceUnavailable => DownloadNotificationReason.SourceUnavailable,
+
                     DownloadStatus.IntegrityError => DownloadNotificationReason.Integrity,
                     _ => null,
                 };

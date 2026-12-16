@@ -80,6 +80,7 @@ public class TelemetryUnitTests : BaseUnitTest
     [Arguments(DownloadStatus.Error, null, "Manual", TelemetryOutcome.Failed)]
     [Arguments(DownloadStatus.ServerUnreachable, null, "Manual", TelemetryOutcome.Failed)]
     [Arguments(DownloadStatus.AuthError, null, "Manual", TelemetryOutcome.Failed)]
+    [Arguments(DownloadStatus.PlexPassRequired, null, "Manual", TelemetryOutcome.Failed)]
     [Arguments(DownloadStatus.StorageError, null, "Manual", TelemetryOutcome.Failed)]
     [Arguments(DownloadStatus.SourceUnavailable, null, "Manual", TelemetryOutcome.Failed)]
     [Arguments(DownloadStatus.DownloadClientError, IntegrationType.Radarr, "Radarr", TelemetryOutcome.Failed)]

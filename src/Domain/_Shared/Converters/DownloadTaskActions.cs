@@ -8,6 +8,7 @@ public static class DownloadTaskActions
     [
         DownloadStatus.ServerUnreachable,
         DownloadStatus.AuthError,
+        DownloadStatus.PlexPassRequired,
         DownloadStatus.StorageError,
         DownloadStatus.SourceUnavailable,
         DownloadStatus.DownloadClientError,
@@ -91,9 +92,11 @@ public static class DownloadTaskActions
                 actions.Add(DownloadActions.Delete);
                 break;
             case DownloadStatus.AuthError:
+            case DownloadStatus.PlexPassRequired:
             case DownloadStatus.StorageError:
             case DownloadStatus.MoveError:
                 actions.Add(DownloadActions.Start);
+
                 actions.Add(DownloadActions.Restart);
                 actions.Add(DownloadActions.Delete);
                 break;

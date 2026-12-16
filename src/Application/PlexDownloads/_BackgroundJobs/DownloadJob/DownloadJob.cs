@@ -181,7 +181,8 @@ public class DownloadJob : IJob
             else if (startResult.IsFailed)
             {
                 var failedStatus =
-                    startResult.HasPlex401UnauthorizedError()
+                    startResult.Errors.Any(error => error is PlexPassRequiredError) ? DownloadStatus.PlexPassRequired
+                    : startResult.HasPlex401UnauthorizedError()
                     || (
                         clientType == PlexDownloadClientType.Direct
                         && DirectPlexDownloadClient.HasAuthenticationFailure(startResult)
@@ -260,6 +261,7 @@ public class DownloadJob : IJob
                 or DownloadStatus.Error
                 or DownloadStatus.ServerUnreachable
                 or DownloadStatus.AuthError
+                or DownloadStatus.PlexPassRequired
                 or DownloadStatus.StorageError
                 or DownloadStatus.SourceUnavailable
                 or DownloadStatus.DownloadClientError

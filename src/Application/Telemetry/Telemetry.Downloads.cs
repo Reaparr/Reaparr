@@ -205,6 +205,7 @@ public sealed partial class Telemetry
             is DownloadStatus.Error
                 or DownloadStatus.ServerUnreachable
                 or DownloadStatus.AuthError
+                or DownloadStatus.PlexPassRequired
                 or DownloadStatus.StorageError
                 or DownloadStatus.SourceUnavailable
                 or DownloadStatus.DownloadClientError

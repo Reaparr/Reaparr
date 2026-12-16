@@ -726,7 +726,8 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         result.Has401UnauthorizedError() || HasUnauthorizedTransfer(result);
 
     private static Domain.DownloadStatus GetFailureStatus(Result result) =>
-        result.HasPlex401UnauthorizedError() || HasAuthenticationFailure(result) ? Domain.DownloadStatus.AuthError
+        result.Errors.Any(error => error is PlexPassRequiredError) ? Domain.DownloadStatus.PlexPassRequired
+        : result.HasPlex401UnauthorizedError() || HasAuthenticationFailure(result) ? Domain.DownloadStatus.AuthError
         : result.Has404NotFoundError() ? Domain.DownloadStatus.SourceUnavailable
         : result.IsServerUnreachable() ? Domain.DownloadStatus.ServerUnreachable
         : result.HasStorageError() ? Domain.DownloadStatus.StorageError

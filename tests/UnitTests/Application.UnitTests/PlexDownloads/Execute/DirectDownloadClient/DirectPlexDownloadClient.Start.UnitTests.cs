@@ -1738,7 +1738,12 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
     }
 
     [Test]
-    public async Task ShouldReturnFailedResultAndPersistClientErrorLog_WhenGetDirectDownloadUrlFails()
+    [Arguments(DomainDownloadStatus.ServerUnreachable, "status 500 (InternalServerError)")]
+    [Arguments(DomainDownloadStatus.PlexPassRequired, "Remote Watch Pass or Plex Pass")]
+    public async Task ShouldReturnFailedResultAndPersistClientErrorLog_WhenGetDirectDownloadUrlFails(
+        DomainDownloadStatus expectedStatus,
+        string expectedMessage
+    )
     {
         // Arrange
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
@@ -1776,11 +1781,13 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         Mock.Mock<ICommandExecutor>()
             .Setup(m => m.Send(It.IsAny<GetDirectDownloadUrlCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(
-                Result
-                    .Fail<GetDirectDownloadUrlResult>(
-                        "Plex download URL probe failed with status 500 (InternalServerError)"
-                    )
-                    .Add500InternalServerError()
+                expectedStatus == DomainDownloadStatus.PlexPassRequired
+                    ? Result.Fail<GetDirectDownloadUrlResult>(new PlexPassRequiredError()).Add403ForbiddenError()
+                    : Result
+                        .Fail<GetDirectDownloadUrlResult>(
+                            "Plex download URL probe failed with status 500 (InternalServerError)"
+                        )
+                        .Add500InternalServerError()
             );
 
         // Act
@@ -1802,7 +1809,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
                 x =>
                     x.OnStatusChangedAsync(
                         It.Is<DownloadTaskKey>(key => key == downloadTask.ToKey()),
-                        DomainDownloadStatus.ServerUnreachable,
+                        expectedStatus,
                         It.IsAny<CancellationToken>()
                     ),
                 Times.Once()
@@ -1820,8 +1827,8 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
 
         logs.ShouldContain(x =>
             x.LogLevel == NotificationLevel.Error
-            && x.Status == DomainDownloadStatus.ServerUnreachable
-            && x.Message.Contains("status 500 (InternalServerError)", StringComparison.Ordinal)
+            && x.Status == expectedStatus
+            && x.Message.Contains(expectedMessage, StringComparison.Ordinal)
         );
     }
 

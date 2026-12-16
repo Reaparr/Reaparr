@@ -26,6 +26,7 @@ public static partial class EnumMapperExtensions
         ["IntegrityError"] = DownloadStatus.IntegrityError,
         ["SourceUnavailable"] = DownloadStatus.SourceUnavailable,
         ["Restarting"] = DownloadStatus.Restarting,
+        ["PlexPassRequired"] = DownloadStatus.PlexPassRequired,
     };
 
     private static readonly Dictionary<DownloadStatus, string> _statusToString = _stringToStatus.ToDictionary(
