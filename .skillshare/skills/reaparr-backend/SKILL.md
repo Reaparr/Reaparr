@@ -43,6 +43,8 @@ Application endpoints are organized by operation, not grouped into product-level
 
 Generic minimal-file or DRY guidance must not override this structure. In Reaparr, the operation is the vertical slice.
 
+**Forbidden: shared static methods on handlers or endpoints.** Never expose a helper on a command handler or endpoint for another operation to call. Never call another handler's or endpoint's static methods. Dispatch the existing command through `ICommandExecutor` and use its result directly. Keep operation-specific logic inline or private to its owner. Do not move a forbidden helper into a mapper, enricher, or wrapper just to bypass this rule.
+
 ## Endpoint contracts and readability
 
 Review the slice from the endpoint file first: the reader should be able to follow the request, validation, operation, and response without opening helpers that merely forward calls or hide the payload.
