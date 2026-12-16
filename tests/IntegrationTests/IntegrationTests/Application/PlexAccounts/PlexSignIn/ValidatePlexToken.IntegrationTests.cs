@@ -35,6 +35,12 @@ public class ValidatePlexTokenIntegrationTests : BaseIntegrationTests
                                             PlexId = 123,
                                             Uuid = "external-id",
                                             Is2Fa = false,
+                                            SubscriptionStatus = PlexSubscriptionStatus.Unknown,
+                                            HasPlexPass = false,
+                                            HasRemoteWatchPass = false,
+                                            SubscriptionDescription = null,
+                                            SubscriptionPlan = null,
+                                            SubscribedAt = null,
                                         }
                                     )
                                 )
@@ -86,12 +92,16 @@ public class ValidatePlexTokenIntegrationTests : BaseIntegrationTests
                 IsValidated = draft.IsValidated,
                 ValidatedAt = draft.ValidatedAt,
             },
+            DefaultJsonSerializerOptions.ConfigStandard,
             CancellationToken
         );
 
         // Assert
         response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(CancellationToken));
-        var result = await response.Content.ReadFromJsonAsync<ResultDTO<PlexAccountDTO>>(CancellationToken);
+        var result = await response.Content.ReadFromJsonAsync<ResultDTO<PlexAccountDTO>>(
+            DefaultJsonSerializerOptions.ConfigStandard,
+            CancellationToken
+        );
         result.ShouldNotBeNull();
         result.IsSuccess.ShouldBeTrue();
         result.Errors.ShouldBeEmpty();
