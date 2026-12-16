@@ -61,12 +61,13 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
     }
 
     [Test]
-    [Arguments(12345L, "12345", 0L)]
-    [Arguments(0L, null, 999L)]
+    [Arguments(12345L, "12345", 0L, false)]
+    [Arguments(0L, null, 999L, true)]
     public async Task ShouldReturnSuccessAndPersistActualOutputProgress_WhenProcessExitsZero(
         long speedLimitBytes,
         string? expectedLimitRate,
-        long reportedTotalBytes
+        long reportedTotalBytes,
+        bool confirmed
     )
     {
         // Arrange
@@ -120,7 +121,16 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         dashWrapperMock.Setup(x => x.StopAsync()).ReturnsAsync(Result.Ok());
         dashWrapperMock.Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask);
 
-        SetupCommandExecutor();
+        SetupCommandExecutor(Result.Ok(new GetTranscodeUrlResult
+        {
+            DownloadUrl = "https://plex.example/start.mpd",
+            Manifest = new DashManifestInfo(
+                new DashRepresentation(3840, 1608, "hvc1", 18000000),
+                new DashRepresentation(null, null, "ac-3", 640000)
+            ),
+            VideoDecision = confirmed ? "Copy" : "unknown",
+            AudioDecision = confirmed ? "Transcode" : "unknown",
+        }));
         Mock.Mock<ITelemetry>()
             .Setup(x =>
                 x.StartDashDownloadAttempt(It.IsAny<DownloadTaskFileBase>(), It.IsAny<string>(), It.IsAny<long>())
@@ -215,6 +225,14 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         result.Errors.Count.ShouldBe(0);
         capturedOptions.ShouldNotBeNull();
         capturedOptions.LimitRate.ShouldBe(expectedLimitRate);
+        capturedOptions.Output.ShouldEndWith(".WEB-DL.1608p.mkv");
+        var details = await dbContext.DownloadTaskMovieFileLogs.SingleAsync(
+            x => x.DownloadTaskFileId == downloadTask.Id && x.Message.StartsWith("DASH stream:"), CancellationToken
+        );
+        details.LogLevel.ShouldBe(confirmed ? NotificationLevel.Warning : NotificationLevel.Information);
+        details.Message.ShouldContain("3840x1608, hvc1, 18000000 bps");
+        details.Message.ShouldContain("Audio: ac-3, 640000 bps");
+        details.Message.ShouldEndWith(confirmed ? "video copy, audio transcoding confirmed." : "video unknown, audio unknown.");
         attemptDownloadTask.ShouldNotBeNull();
         attemptDownloadTask!.FileName.ShouldNotBeNullOrWhiteSpace();
         var verified = result.Reasons.OfType<VerifiedDownload>().ShouldHaveSingleItem();
