@@ -17,7 +17,7 @@ public class SignalRDisconnectUnitTests
         // Arrange
         const string timeout = "Client hasn't sent a message/ping within the configured ClientTimeoutInterval.";
         var sink = new DisconnectSink();
-        await using var logger = new Serilog.LoggerConfiguration().MinimumLevel.Debug().WriteTo.Sink(sink).CreateLogger();
+        await using var logger = new LoggerConfiguration().MinimumLevel.Debug().WriteTo.Sink(sink).CreateLogger();
         using Hub hub = hubName switch
         {
             nameof(DownloadHub) => new DownloadHub(logger),
@@ -26,7 +26,7 @@ public class SignalRDisconnectUnitTests
             nameof(ProgressHub) => new ProgressHub(logger),
             _ => throw new ArgumentOutOfRangeException(nameof(hubName)),
         };
-        hub.Context = Moq.Mock.Of<HubCallerContext>(x => x.ConnectionId == "client-1");
+        hub.Context = Mock.Of<HubCallerContext>(x => x.ConnectionId == "client-1");
         var cancellation = new OperationCanceledException("Server operation cancelled");
         var failure = new InvalidOperationException(timeout);
 
@@ -37,7 +37,8 @@ public class SignalRDisconnectUnitTests
         await hub.OnDisconnectedAsync(failure);
 
         // Assert
-        sink.Events.Select(x => x.Level).ShouldBe([LogEventLevel.Debug, LogEventLevel.Debug, LogEventLevel.Error, LogEventLevel.Error]);
+        sink.Events.Select(x => x.Level)
+            .ShouldBe([LogEventLevel.Debug, LogEventLevel.Debug, LogEventLevel.Error, LogEventLevel.Error]);
         sink.Events[1].RenderMessage().ShouldContain(hubName);
         sink.Events[1].RenderMessage().ShouldContain("client-1");
         sink.Events[1].Exception.ShouldBeNull();
