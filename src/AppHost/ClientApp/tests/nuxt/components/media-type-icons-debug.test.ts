@@ -1,9 +1,11 @@
 import { beforeAll, describe, expect, test } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { mountSuspended } from '@nuxt/test-utils/runtime';
+import { createI18n } from 'vue-i18n';
 import { baseSetup } from '@services-test-base';
 import { PlexMediaType } from '@dto';
 import Convert from '@class/Convert';
+import messages from '@/lang/en-US.json';
 import MediaTypeIconsDebug from '@components/DebugTools/MediaTypeIconsDebug.vue';
 
 describe('MediaTypeIconsDebug', () => {
@@ -18,7 +20,7 @@ describe('MediaTypeIconsDebug', () => {
 		// Act
 		const wrapper = await mountSuspended(MediaTypeIconsDebug, {
 			global: {
-				plugins: [pinia],
+				plugins: [pinia, createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })],
 			},
 		});
 
