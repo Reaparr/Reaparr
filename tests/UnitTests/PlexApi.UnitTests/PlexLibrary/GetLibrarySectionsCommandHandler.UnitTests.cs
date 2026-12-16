@@ -60,9 +60,10 @@ public class GetLibrarySectionsCommandHandlerUnitTests : BaseUnitTest<GetLibrary
             config.PlexAccountCount = 1;
         });
         var serverId = await IDbContext.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
-        Exception? inner = innerType == typeof(SocketException)
-            ? new SocketException((int)SocketError.ConnectionRefused)
-            : innerType == typeof(AuthenticationException) ? new AuthenticationException("Invalid certificate") : null;
+        Exception? inner =
+            innerType == typeof(SocketException) ? new SocketException((int)SocketError.ConnectionRefused)
+            : innerType == typeof(AuthenticationException) ? new AuthenticationException("Invalid certificate")
+            : null;
         var exception = new HttpRequestException("Transport failure", inner);
         var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
         transport

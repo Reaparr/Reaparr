@@ -101,18 +101,19 @@ public class GetTranscodeUrlCommandHandler : ICommandHandler<GetTranscodeUrlComm
             return ResultExtensions.TaskIsCancelled(nameof(GetTranscodeUrlCommand)).ToResult<GetTranscodeUrlResult>();
         }
 
-        _log.Here().Information(
-            "DASH manifest for {DownloadTaskId}: video {Width}x{Height} {VideoCodec} {VideoBitrate} bps, audio {AudioCodec} {AudioBitrate} bps. Plex decisions: video {VideoDecision}, audio {AudioDecision}",
-            command.DownloadTaskKey.Id,
-            manifest?.Video?.Width,
-            manifest?.Video?.Height,
-            manifest?.Video?.Codec,
-            manifest?.Video?.Bandwidth,
-            manifest?.Audio?.Codec,
-            manifest?.Audio?.Bandwidth,
-            decisionSummary.VideoDecision,
-            decisionSummary.AudioDecision
-        );
+        _log.Here()
+            .Information(
+                "DASH manifest for {DownloadTaskId}: video {Width}x{Height} {VideoCodec} {VideoBitrate} bps, audio {AudioCodec} {AudioBitrate} bps. Plex decisions: video {VideoDecision}, audio {AudioDecision}",
+                command.DownloadTaskKey.Id,
+                manifest?.Video?.Width,
+                manifest?.Video?.Height,
+                manifest?.Video?.Codec,
+                manifest?.Video?.Bandwidth,
+                manifest?.Audio?.Codec,
+                manifest?.Audio?.Bandwidth,
+                decisionSummary.VideoDecision,
+                decisionSummary.AudioDecision
+            );
 
         return Result.Ok(
             new GetTranscodeUrlResult

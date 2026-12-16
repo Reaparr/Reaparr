@@ -21,13 +21,25 @@ public class RefreshPlexAccountAccessEndpointIntegrationTestsIntegrationTests : 
                 x.MovieLibraryCount = 1;
                 x.MoviesPerLibraryCount = 3;
             };
-            config.OverrideServices = builder => builder.Register(_ => new FakeCommandExecutor()
-                .Intercept<QueueMediaOverviewRebuildCommand, Result>((_, _) => Task.FromResult(Result.Ok())))
-                .As<ICommandExecutor>().InstancePerDependency();
+            config.OverrideServices = builder =>
+                builder
+                    .Register(_ =>
+                        new FakeCommandExecutor().Intercept<QueueMediaOverviewRebuildCommand, Result>(
+                            (_, _) => Task.FromResult(Result.Ok())
+                        )
+                    )
+                    .As<ICommandExecutor>()
+                    .InstancePerDependency();
             config.HttpClientOptions = (handler, _) =>
-                handler.SetupRequest(HttpMethod.Get, "https://plex.tv/api/v2/user")
-                    .ReturnsAsync((HttpRequestMessage request, CancellationToken _) =>
-                        FakePlexApiData.GetPlexSignInResponse(new Seed(22455)).Generate().ToJsonHttpResponse(request, HttpStatusCode.OK));
+                handler
+                    .SetupRequest(HttpMethod.Get, "https://plex.tv/api/v2/user")
+                    .ReturnsAsync(
+                        (HttpRequestMessage request, CancellationToken _) =>
+                            FakePlexApiData
+                                .GetPlexSignInResponse(new Seed(22455))
+                                .Generate()
+                                .ToJsonHttpResponse(request, HttpStatusCode.OK)
+                    );
         });
         var client = container.GetApiClient();
         await client.SignIn();
@@ -35,22 +47,36 @@ public class RefreshPlexAccountAccessEndpointIntegrationTestsIntegrationTests : 
         container.DbContext.PlexAccountServers.Any().ShouldBeFalse();
         container.DbContext.PlexLibraries.Any().ShouldBeFalse();
 
-        var response = await client.GETAsync<RefreshPlexAccountAccessEndpoint, RefreshPlexAccountAccessEndpointRequest,
-            ResultDTO<List<RefreshPlexAccountAccessRapportDTO>>>(new RefreshPlexAccountAccessEndpointRequest(accountId));
+        var response = await client.GETAsync<
+            RefreshPlexAccountAccessEndpoint,
+            RefreshPlexAccountAccessEndpointRequest,
+            ResultDTO<List<RefreshPlexAccountAccessRapportDTO>>
+        >(new RefreshPlexAccountAccessEndpointRequest(accountId));
 
         response.Result.Errors.Select(x => x.Message).ShouldBeEmpty();
         response.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
         var grant = response.Result.Value.ShouldNotBeNull().Single().Access.Single();
         grant.State.ShouldBe(PlexAccessState.Granted);
         grant.IsServerOffline.ShouldBeFalse();
-        await WaitForDatabaseConditionAsync(() => container.MockProgressHubService.JobStatusUpdateList.ToList()
-            .Any(x => x.JobType == JobTypes.LibrarySyncJob && x.Status == JobStatus.Completed), maxRetries: 60, delayMs: 250);
+        await WaitForDatabaseConditionAsync(
+            () =>
+                container
+                    .MockProgressHubService.JobStatusUpdateList.ToList()
+                    .Any(x => x.JobType == JobTypes.LibrarySyncJob && x.Status == JobStatus.Completed),
+            maxRetries: 60,
+            delayMs: 250
+        );
         var db = container.DbContext;
         db.PlexAccountServers.Single().PlexServerId.ShouldBe(grant.PlexServerId);
-        db.PlexServerConnections.Any(x => x.PlexServerId == grant.PlexServerId && x.LatestConnectionStatus!.IsSuccessful).ShouldBeTrue();
+        db.PlexServerConnections.Any(x =>
+                x.PlexServerId == grant.PlexServerId && x.LatestConnectionStatus!.IsSuccessful
+            )
+            .ShouldBeTrue();
         var access = db.PlexAccountLibraries.Single();
         (access.PlexAccountId, access.PlexServerId).ShouldBe((accountId, grant.PlexServerId));
-        db.PlexMovies.Select(x => x.PlexLibraryId).ToList().ShouldBe([access.PlexLibraryId, access.PlexLibraryId, access.PlexLibraryId]);
+        db.PlexMovies.Select(x => x.PlexLibraryId)
+            .ToList()
+            .ShouldBe([access.PlexLibraryId, access.PlexLibraryId, access.PlexLibraryId]);
         var updates = container.MockProgressHubService.JobStatusUpdateList.ToList();
         foreach (var job in new[] { JobTypes.InspectPlexServerJob, JobTypes.LibrarySyncJob })
         {
