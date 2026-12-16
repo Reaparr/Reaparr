@@ -986,7 +986,7 @@
             },
             "username": {
                 "label": "Nom",
-                "text": "Le nom de l'utilisateur Plex.\n\n**Remarque :** Plex utilise votre **adresse e-mail** comme nom d'utilisateur. Si votre nom d'utilisateur ne fonctionne pas, consultez la [FAQ](https://www.reaparr.rocks/docs/faq#username-setup) pour obtenir de l'aide.",
+                "text": "Le nom de l'utilisateur Plex.\n\n**Remarque :** Plex utilise votre **adresse e-mail** comme nom d'utilisateur. Si votre nom d'utilisateur ne fonctionne pas, consultez la [FAQ](https://www.reaparr.rocks/docs/faq?utm_source=reaparr&utm_medium=app&utm_campaign=product_help&utm_content=username#username-setup) pour obtenir de l'aide.",
                 "title": "Nom"
             }
         },
@@ -1004,7 +1004,7 @@
                 },
                 "allow-stream-downloader": {
                     "label": "Autoriser le téléchargeur de flux",
-                    "text": "Lorsqu'il est activé, Reaparr utilisera le téléchargeur de flux pour ce serveur Plex.\n\n **Avertissement :** Veuillez lire la [documentation du téléchargeur de flux](https://www.reaparr.rocks/docs/configuration/stream-downloader) avant d'activer cette fonctionnalité.",
+                    "text": "Lorsqu'il est activé, Reaparr utilisera le téléchargeur de flux pour ce serveur Plex.\n\n **Avertissement :** Veuillez lire la [documentation du téléchargeur de flux](https://www.reaparr.rocks/docs/configuration/stream-downloader?utm_source=reaparr&utm_medium=app&utm_campaign=product_help&utm_content=stream_downloader) avant d'activer cette fonctionnalité.",
                     "title": "Autoriser le téléchargeur de flux"
                 }
             },

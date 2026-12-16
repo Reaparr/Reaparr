@@ -91,7 +91,7 @@ describe('Desktop update availability refresh', () => {
 			cy.getCy('updatedialog-cy').should('be.visible').within(() => {
 				cy.get('.update-dialog__tab-version').should('have.length', 1).and('have.text', availableUpdate.newestVersion);
 				cy.get('.update-dialog__notes').should('contain.text', releaseNote.notes);
-				cy.getCy('update-changelog').should('have.attr', 'href', 'https://www.reaparr.rocks/changelog');
+				cy.getCy('update-changelog').should('have.attr', 'href', 'https://www.reaparr.rocks/changelog?utm_source=reaparr&utm_medium=app&utm_campaign=product_help&utm_content=update_dialog');
 				cy.contains('button', 'Download').should('be.visible');
 			});
 		});
@@ -169,7 +169,7 @@ describe('Docker dev update checks', () => {
 			cy.wait('@checkUpdate');
 			cy.getCy('update-error').should('not.exist');
 			cy.getCy('updatedialog-cy').should('contain.text', currentVersion).and('contain.text', newestVersion);
-			cy.getCy('update-changelog').should('have.attr', 'href', 'https://www.reaparr.rocks/changelog');
+			cy.getCy('update-changelog').should('have.attr', 'href', 'https://www.reaparr.rocks/changelog?utm_source=reaparr&utm_medium=app&utm_campaign=product_help&utm_content=update_dialog');
 			cy.getCy('updatedialog-cy').contains('button', 'Download Update').should('not.exist');
 			cy.get('.update-dialog__tab-version').should('have.length', 2).last().click();
 			cy.get('.update-dialog__notes').should('contain.text', 'Earlier changes');

@@ -1,11 +1,11 @@
 blank_issues_enabled: false
 contact_links:
   - name: Getting Started Guide 🏃
-    url: https://www.reaparr.rocks/guides/getting-started
+    url: https://www.reaparr.rocks/docs/getting-started?utm_source=github&utm_medium=referral&utm_campaign=issue_template&utm_content=get_started
     about: Getting started with Reaparr
 
   - name: Frequently Asked Questions 🤔
-    url: https://www.reaparr.rocks/faq/
+    url: https://www.reaparr.rocks/docs/faq?utm_source=github&utm_medium=referral&utm_campaign=issue_template&utm_content=faq
     about: Frequently Asked Questions about Reaparr
 
   - name: Ask your own question ❓

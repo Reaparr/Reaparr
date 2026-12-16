@@ -990,7 +990,7 @@
 			},
 			"username": {
 				"label": "Username",
-				"text": "The username of your Plex account.\n\n**Note:** Plex uses your **email address** as username. If your username is not working, see the [FAQ](https://www.reaparr.rocks/docs/faq#username-setup) for help.",
+				"text": "The username of your Plex account.\n\n**Note:** Plex uses your **email address** as username. If your username is not working, see the [FAQ](https://www.reaparr.rocks/docs/faq?utm_source=reaparr&utm_medium=app&utm_campaign=product_help&utm_content=username#username-setup) for help.",
 				"title": "Username"
 			}
 		},
@@ -1008,7 +1008,7 @@
 				},
 				"allow-stream-downloader": {
 					"label": "Allow Stream Downloader",
-					"text": "When enabled, Reaparr will use the stream downloader for this Plex server.\n\n **Warning:** Read the [Stream Downloader documentation](https://www.reaparr.rocks/docs/configuration/stream-downloader) before enabling this feature.",
+					"text": "When enabled, Reaparr will use the stream downloader for this Plex server.\n\n **Warning:** Read the [Stream Downloader documentation](https://www.reaparr.rocks/docs/configuration/stream-downloader?utm_source=reaparr&utm_medium=app&utm_campaign=product_help&utm_content=stream_downloader) before enabling this feature.",
 					"title": "Allow Stream Downloader"
 				}
 			},

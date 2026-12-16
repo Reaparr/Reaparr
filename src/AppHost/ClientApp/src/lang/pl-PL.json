@@ -985,7 +985,7 @@
             },
             "username": {
                 "label": "Nazwa użytkownika",
-                "text": "Nazwa użytkownika twojego konta Plex.\n\n**Uwaga:** Plex używa **adresu e-mail** jako nazwy użytkownika. Jeśli nazwa użytkownika nie działa, zajrzyj do [FAQ](https://www.reaparr.rocks/docs/faq#username-setup) po pomoc.",
+                "text": "Nazwa użytkownika twojego konta Plex.\n\n**Uwaga:** Plex używa **adresu e-mail** jako nazwy użytkownika. Jeśli nazwa użytkownika nie działa, zajrzyj do [FAQ](https://www.reaparr.rocks/docs/faq?utm_source=reaparr&utm_medium=app&utm_campaign=product_help&utm_content=username#username-setup) po pomoc.",
                 "title": "Nazwa użytkownika"
             }
         },
@@ -1003,7 +1003,7 @@
                 },
                 "allow-stream-downloader": {
                     "label": "Zezwól na pobieranie strumieniowe",
-                    "text": "Po włączeniu Reaparr będzie używać pobierania strumieniowego dla tego serwera Plex.\n\n **Ostrzeżenie:** Przed włączeniem tej funkcji przeczytaj [dokumentację pobierania strumieniowego](https://www.reaparr.rocks/docs/configuration/stream-downloader).",
+                    "text": "Po włączeniu Reaparr będzie używać pobierania strumieniowego dla tego serwera Plex.\n\n **Ostrzeżenie:** Przed włączeniem tej funkcji przeczytaj [dokumentację pobierania strumieniowego](https://www.reaparr.rocks/docs/configuration/stream-downloader?utm_source=reaparr&utm_medium=app&utm_campaign=product_help&utm_content=stream_downloader).",
                     "title": "Zezwól na pobieranie strumieniowe"
                 }
             },

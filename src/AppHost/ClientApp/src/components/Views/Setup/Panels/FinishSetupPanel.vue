@@ -37,7 +37,7 @@ const list = computed(() => {
 		text: t('pages.setup.finished.list.item-2'),
 	},
 	{
-		link: 'https://www.reaparr.rocks/docs/contributing/translating',
+		link: 'https://www.reaparr.rocks/docs/contributing/translating?utm_source=reaparr&utm_medium=app&utm_campaign=product_help&utm_content=setup_translation',
 		text: t('pages.setup.finished.list.item-3'),
 	},
 	{
