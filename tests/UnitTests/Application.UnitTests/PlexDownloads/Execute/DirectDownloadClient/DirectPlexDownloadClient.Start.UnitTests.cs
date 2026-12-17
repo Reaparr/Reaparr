@@ -21,6 +21,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         HttpRequest,
         HttpUnauthorized,
         HttpIoException,
+        IncompleteDownload,
         Argument,
         NotSupported,
         Format,
@@ -32,6 +33,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         HttpRequest,
         HttpUnauthorized,
         Storage,
+        IncompleteDownload,
         Unknown,
     }
 
@@ -2299,6 +2301,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
     [Arguments(CompletionFailureKind.HttpRequest, DomainDownloadStatus.Error)]
     [Arguments(CompletionFailureKind.HttpUnauthorized, DomainDownloadStatus.AuthError)]
     [Arguments(CompletionFailureKind.HttpIoException, DomainDownloadStatus.Error)]
+    [Arguments(CompletionFailureKind.IncompleteDownload, DomainDownloadStatus.Error)]
     [Arguments(CompletionFailureKind.Argument, DomainDownloadStatus.Error)]
     [Arguments(CompletionFailureKind.NotSupported, DomainDownloadStatus.Error)]
     [Arguments(CompletionFailureKind.Format, DomainDownloadStatus.Error)]
@@ -2338,6 +2341,9 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
             CompletionFailureKind.HttpIoException => new HttpIOException(
                 HttpRequestError.ResponseEnded,
                 "The response ended prematurely."
+            ),
+            CompletionFailureKind.IncompleteDownload => new Downloader.Exceptions.IncompleteDownloadException(
+                "The download of chunk 0 ended prematurely: received 4096 of 10240 bytes."
             ),
             CompletionFailureKind.Argument => new ArgumentException(
                 "Invalid downloader argument.",
@@ -2464,6 +2470,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
     [Test]
     [Arguments(DirectFailureKind.HttpUnauthorized)]
     [Arguments(DirectFailureKind.Storage)]
+    [Arguments(DirectFailureKind.IncompleteDownload)]
     [Arguments(DirectFailureKind.Unknown)]
     public async Task ShouldFailWithoutRetry_WhenDownloaderThrowsNonTransientException(DirectFailureKind failureKind)
     {
@@ -2488,6 +2495,9 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
             ),
             DirectFailureKind.HttpRequest => new HttpRequestException("Connection reset."),
             DirectFailureKind.Storage => new IOException("Read failed."),
+            DirectFailureKind.IncompleteDownload => new Downloader.Exceptions.IncompleteDownloadException(
+                "The download of chunk 0 ended prematurely: received 4096 of 10240 bytes."
+            ),
             _ => new InvalidOperationException("Unexpected direct failure."),
         };
 
@@ -2574,6 +2584,191 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
                         It.IsAny<DownloadTaskKey>(),
                         DomainDownloadStatus.ServerUnreachable,
                         It.IsAny<Result>(),
+                        It.IsAny<CancellationToken>()
+                    ),
+                Times.Never()
+            );
+    }
+
+    [Test]
+    public async Task ShouldPersistProgressAndReportError_WhenCompletionCallbackReportsIncompleteTransfer()
+    {
+        // Arrange
+        await SetupDatabase(99991, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+            config.MovieDownloadTasksCount = 1;
+        });
+
+        var downloadTask = await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
+        var serverMachineIdentifier = await IDbContext.GetPlexServerMachineIdentifierById(downloadTask.PlexServerId);
+        var downloadServiceMock = new Mock<IDownloadService>();
+        const long totalBytes = 10 * 1024;
+        var package = MakeDownloadPackage(totalBytes);
+        package.Chunks = [new Chunk(0, totalBytes) { Position = totalBytes / 2 }];
+        package.SaveProgress = 50;
+        var exception = new Downloader.Exceptions.IncompleteDownloadException(
+            "The download of chunk 0 ended prematurely: received 5120 of 10240 bytes."
+        );
+
+        SetupSpeedLimitMocks(serverMachineIdentifier);
+        SetupCommandExecutor();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Setup(x =>
+                x.OnStatusChangedAsync(
+                    It.IsAny<DownloadTaskKey>(),
+                    DomainDownloadStatus.Downloading,
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Setup(x =>
+                x.OnStatusChangedAsync(
+                    It.Is<DownloadTaskKey>(key => key == downloadTask.ToKey()),
+                    DomainDownloadStatus.Error,
+                    It.Is<Result>(errorResult =>
+                        errorResult.IsFailed
+                        && errorResult.Errors.OfType<ExceptionalError>().Single().Exception == exception
+                    ),
+                    CancellationToken.None
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Setup(x =>
+                x.PersistProgressAsync(
+                    It.Is<DownloadTaskKey>(key => key == downloadTask.ToKey()),
+                    It.Is<DownloadTaskProgress>(progress =>
+                        progress.DataTotal == totalBytes
+                        && progress.DataReceived == totalBytes / 2
+                        && progress.Percentage == 50m
+                    ),
+                    It.IsAny<DirectDownloadSnapshot?>(),
+                    CancellationToken.None
+                )
+            )
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        downloadServiceMock.Setup(x => x.Clear()).Returns(Task.CompletedTask);
+        downloadServiceMock.Setup(x => x.CancelTaskAsync()).Returns(Task.CompletedTask);
+        downloadServiceMock
+            .Setup(x => x.DownloadFileTaskAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                downloadServiceMock.Raise(
+                    x => x.DownloadFileCompleted += null,
+                    downloadServiceMock.Object,
+                    new AsyncCompletedEventArgs(exception, false, package)
+                );
+                return Task.CompletedTask;
+            });
+
+        // Act
+        var sut = CreateSut(downloadServiceMock);
+        var result = await sut.Start(downloadTask.ToKey(), CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.ToString().ShouldContain(exception.Message);
+        downloadServiceMock.Verify(
+            x => x.DownloadFileTaskAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Once()
+        );
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Verify(
+                x =>
+                    x.OnStatusChangedAsync(
+                        It.IsAny<DownloadTaskKey>(),
+                        DomainDownloadStatus.DownloadFinished,
+                        It.IsAny<CancellationToken>()
+                    ),
+                Times.Never()
+            );
+    }
+
+    [Test]
+    public async Task ShouldRejectCompletion_WhenExpectedFileSizeIsUnknown()
+    {
+        // Arrange
+        await SetupDatabase(99992, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+            config.MovieDownloadTasksCount = 1;
+        });
+
+        var dbContext = IDbContext;
+        var downloadTask = await dbContext.DownloadTaskMovieFile.AsTracking().FirstAsync(CancellationToken);
+        downloadTask.DataTotal = 0;
+        await dbContext.SaveChangesAsync(CancellationToken);
+
+        var serverMachineIdentifier = await dbContext.GetPlexServerMachineIdentifierById(downloadTask.PlexServerId);
+        var downloadServiceMock = new Mock<IDownloadService>();
+        var package = MakeDownloadPackage(0);
+
+        SetupSpeedLimitMocks(serverMachineIdentifier);
+        SetupCommandExecutor();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Setup(x =>
+                x.OnStatusChangedAsync(
+                    It.IsAny<DownloadTaskKey>(),
+                    DomainDownloadStatus.Downloading,
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Setup(x =>
+                x.OnStatusChangedAsync(
+                    It.Is<DownloadTaskKey>(key => key == downloadTask.ToKey()),
+                    DomainDownloadStatus.Error,
+                    It.Is<Result>(errorResult =>
+                        errorResult.IsFailed
+                        && errorResult.Reasons.Any(error => error.Message.Contains("expected file size is unknown"))
+                    ),
+                    CancellationToken.None
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        downloadServiceMock.Setup(x => x.Clear()).Returns(Task.CompletedTask);
+        downloadServiceMock.Setup(x => x.CancelTaskAsync()).Returns(Task.CompletedTask);
+        downloadServiceMock
+            .Setup(x => x.DownloadFileTaskAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                downloadServiceMock.Raise(
+                    x => x.DownloadFileCompleted += null,
+                    downloadServiceMock.Object,
+                    new AsyncCompletedEventArgs(null, false, package)
+                );
+                return Task.CompletedTask;
+            });
+
+        // Act
+        var sut = CreateSut(downloadServiceMock);
+        var result = await sut.Start(downloadTask.ToKey(), CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Reasons.Any(error => error.Message.Contains("expected file size is unknown")).ShouldBeTrue();
+        downloadServiceMock.Verify(
+            x => x.DownloadFileTaskAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Once()
+        );
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Verify(
+                x =>
+                    x.OnStatusChangedAsync(
+                        It.IsAny<DownloadTaskKey>(),
+                        DomainDownloadStatus.DownloadFinished,
                         It.IsAny<CancellationToken>()
                     ),
                 Times.Never()
