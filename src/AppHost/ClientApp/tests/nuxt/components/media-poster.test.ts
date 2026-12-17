@@ -127,7 +127,7 @@ describe('Shared poster presentation', () => {
 	test.each([MediaPoster, MediaPosterImage])('restores and hides the same poster as server access changes', async (component) => {
 		const accountStore = useAccountStore();
 		accountStore.accounts = [generatePlexAccount({ id: 1, partialData: { isValidated: false, plexServerAccess: [2] } })];
-		const mediaItem = generatePlexMedia({ config: { seed: 903 }, partialData: { id: 41, type: PlexMediaType.Movie, hasThumb: true, plexServerId: 2, plexApiRatingKey: 420, plexApiMetaDataKey: 100 } });
+		const mediaItem = generatePlexMedia({ config: { seed: 903 }, partialData: { id: 41, type: PlexMediaType.Movie, plexLibraryId: 4, hasThumb: true, plexServerId: 2, plexApiRatingKey: 420, plexApiMetaDataKey: 100 } });
 		const mock = getAxiosMock();
 		mock.onGet('/api/PlexMedia/thumbnail').reply(200, new Blob(['poster']));
 		const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:restored');
