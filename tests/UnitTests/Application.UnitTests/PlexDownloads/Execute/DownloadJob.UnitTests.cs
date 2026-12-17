@@ -849,7 +849,8 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
         // Assert
         if (clientType == PlexDownloadClientType.Dash)
         {
-            TestCorrelator.GetLogEventsFromCurrentContext()
+            TestCorrelator
+                .GetLogEventsFromCurrentContext()
                 .Where(x => x.Level == LogEventLevel.Error && x.RenderMessage().Contains(startResult.Errors[0].Message))
                 .ShouldHaveSingleItem();
         }
