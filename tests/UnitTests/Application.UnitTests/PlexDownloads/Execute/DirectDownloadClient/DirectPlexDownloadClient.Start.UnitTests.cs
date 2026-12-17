@@ -22,6 +22,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         HttpUnauthorized,
         HttpIoException,
         IncompleteDownload,
+        StorageException,
         Argument,
         NotSupported,
         Format,
@@ -2302,6 +2303,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
     [Arguments(CompletionFailureKind.HttpUnauthorized, DomainDownloadStatus.AuthError)]
     [Arguments(CompletionFailureKind.HttpIoException, DomainDownloadStatus.Error)]
     [Arguments(CompletionFailureKind.IncompleteDownload, DomainDownloadStatus.Error)]
+    [Arguments(CompletionFailureKind.StorageException, DomainDownloadStatus.StorageError)]
     [Arguments(CompletionFailureKind.Argument, DomainDownloadStatus.Error)]
     [Arguments(CompletionFailureKind.NotSupported, DomainDownloadStatus.Error)]
     [Arguments(CompletionFailureKind.Format, DomainDownloadStatus.Error)]
@@ -2344,6 +2346,9 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
             ),
             CompletionFailureKind.IncompleteDownload => new Downloader.Exceptions.IncompleteDownloadException(
                 "The download of chunk 0 ended prematurely: received 4096 of 10240 bytes."
+            ),
+            CompletionFailureKind.StorageException => new Downloader.Exceptions.StorageException(
+                "Writing to the storage failed: There is not enough space on the disk."
             ),
             CompletionFailureKind.Argument => new ArgumentException(
                 "Invalid downloader argument.",
