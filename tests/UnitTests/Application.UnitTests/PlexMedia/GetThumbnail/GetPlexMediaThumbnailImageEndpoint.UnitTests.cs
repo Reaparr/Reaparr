@@ -531,6 +531,104 @@ public class GetPlexMediaThumbnailImageEndpointUnitTests
         clientFactory.Verify();
     }
 
+    [Test]
+    public async Task ShouldReturnPlexAuthenticationFailed_WhenServerHasNoAccessToken()
+    {
+        // Arrange
+        await SetupDatabase(1010, config =>
+        {
+            config.PlexAccountCount = 0;
+        });
+        var plexServerId = await IDbContext.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
+        var handler = new StubHttpMessageHandler();
+        using var client = new HttpClient(handler);
+        var clientFactory = new Mock<IHttpClientFactory>();
+        clientFactory
+            .Setup(x => x.CreateClient(HttpClientModule.PlexThumbnailClientName))
+            .Returns(client)
+            .Verifiable(Times.Never());
+        var request = new GetPlexMediaThumbnailImageEndpointRequest
+        {
+            PlexServerId = plexServerId,
+            PlexKey = 1,
+            MetaDataKey = 2,
+            Width = 300,
+            Height = 450,
+        };
+
+        // Act
+        var result = await TestEndpointHandleAsync(request, services =>
+        {
+            services.AddSingleton(Mock.Container.Resolve<IAppRuntimeInfo>());
+            services.AddSingleton(clientFactory.Object);
+        });
+
+        // Assert
+        result.IsValid.ShouldBeTrue();
+        result.StatusCode.ShouldBe(HttpCodes.Status601PlexAuthenticationFailed);
+        result.Endpoint.HttpContext.Response.Headers.CacheControl.ToString().ShouldBe("no-store");
+        result.Endpoint.HttpContext.Response.Body.Position = 0;
+        var failure = (
+            await JsonSerializer.DeserializeAsync<BaseResultDTO>(
+                result.Endpoint.HttpContext.Response.Body,
+                DefaultJsonSerializerOptions.ConfigStandard,
+                CancellationToken
+            )
+        ).ShouldNotBeNull();
+        failure.IsSuccess.ShouldBeFalse();
+        failure.StatusCode.ShouldBe(HttpCodes.Status601PlexAuthenticationFailed);
+        handler.RequestUris.ShouldBeEmpty();
+        clientFactory.Verify();
+    }
+
+    [Test]
+    public async Task ShouldReturnNotModified_WhenIfNoneMatchMatchesCurrentThumbnailETag()
+    {
+        // Arrange
+        await SetupDatabase(1011, config =>
+        {
+            config.PlexAccountCount = 1;
+        });
+        var plexServerId = await IDbContext.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
+        var handler = new StubHttpMessageHandler(
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3]) }
+        );
+        handler.Responses[0].Content.Headers.ContentType = new("image/jpeg");
+        using var client = new HttpClient(handler);
+        var clientFactory = new Mock<IHttpClientFactory>();
+        clientFactory
+            .Setup(x => x.CreateClient(HttpClientModule.PlexThumbnailClientName))
+            .Returns(client)
+            .Verifiable(Times.Once());
+        var request = new GetPlexMediaThumbnailImageEndpointRequest
+        {
+            PlexServerId = plexServerId,
+            PlexKey = 1,
+            MetaDataKey = 2,
+            Width = 300,
+            Height = 450,
+        };
+        var initial = await TestEndpointHandleAsync(request, services =>
+        {
+            services.AddSingleton(Mock.Container.Resolve<IAppRuntimeInfo>());
+            services.AddSingleton(clientFactory.Object);
+        });
+        initial.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        var etag = initial.Endpoint.HttpContext.Response.Headers.ETag.ToString();
+        initial.Endpoint.HttpContext.Response.Clear();
+        initial.Endpoint.HttpContext.Request.Headers.IfNoneMatch = etag;
+
+        // Act
+        await initial.Endpoint.HandleAsync(request, CancellationToken);
+
+        // Assert
+        initial.Endpoint.HttpContext.Response.StatusCode.ShouldBe(StatusCodes.Status304NotModified);
+        ((MemoryStream)initial.Endpoint.HttpContext.Response.Body).ToArray().ShouldBe([]);
+        initial.Endpoint.HttpContext.Response.Headers.ETag.ToString().ShouldBe(etag);
+        handler.RequestUris.Count.ShouldBe(1);
+        clientFactory.Verify();
+    }
+
     private sealed class StubHttpMessageHandler(params HttpResponseMessage[] responses) : HttpMessageHandler
     {
         private readonly Queue<HttpResponseMessage> _responses = new(responses);

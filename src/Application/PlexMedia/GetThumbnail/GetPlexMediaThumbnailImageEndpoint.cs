@@ -123,17 +123,19 @@ public sealed class GetPlexMediaThumbnailImageEndpoint : Endpoint<GetPlexMediaTh
 
         var plexServerId = req.PlexServerId;
 
-        var tokenResult = await _dbContext.GetPlexServerTokenAsync(plexServerId, ct);
+        var token = await _dbContext.GetAutomaticPlexServerTokenAsync(plexServerId, ct);
 
-        if (tokenResult.IsFailed)
+        // A server without a validated, enabled account token is a known state, not an
+        // exceptional one: return the standard authentication failure without logging per image.
+        if (token is null)
         {
-            _log.Here()
-                .Warning(
-                    "Failed to get Plex server token for server {PlexServerId}: {Error}",
-                    plexServerId,
-                    tokenResult.Errors.FirstOrDefault()?.Message
-                );
-            await Send.FluentResult(tokenResult.ToResult(), ct);
+            HttpContext.Response.Headers.CacheControl = "no-store";
+            await Send.FluentResult(
+                Result
+                    .Fail("Could not find any authenticationToken for PlexServer with id: {PlexServerId}", plexServerId)
+                    .AddPlex401UnauthorizedError(),
+                ct
+            );
             return;
         }
 
@@ -150,14 +152,20 @@ public sealed class GetPlexMediaThumbnailImageEndpoint : Endpoint<GetPlexMediaTh
             return;
         }
 
-        var token = tokenResult.Value.AuthToken;
+        var authToken = token.AuthToken;
 
         // Use the named PlexThumbnail HttpClient with connection pooling
         var client = _httpClientFactory.CreateClient(HttpClientModule.PlexThumbnailClientName);
 
         var thumbnailPath = $"/library/metadata/{req.PlexKey}/thumb/{req.MetaDataKey}";
-        var transcodeUrl = BuildTranscodeUrl(connectionResult.Value.Url, thumbnailPath, token, req.Width, req.Height);
-        var directUrl = BuildDirectThumbnailUrl(connectionResult.Value.Url, thumbnailPath, token);
+        var transcodeUrl = BuildTranscodeUrl(
+            connectionResult.Value.Url,
+            thumbnailPath,
+            authToken,
+            req.Width,
+            req.Height
+        );
+        var directUrl = BuildDirectThumbnailUrl(connectionResult.Value.Url, thumbnailPath, authToken);
 
         try
         {

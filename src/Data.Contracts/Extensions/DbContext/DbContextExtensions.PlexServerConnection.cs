@@ -133,6 +133,32 @@ public static partial class DbContextExtensions
     }
 
     /// <summary>
+    /// Returns the automatic account server token used to authenticate communication with the <see cref="PlexServer" />,
+    /// or null when no validated, enabled account with server access can provide a token.
+    /// Note: A non-main account token is preferred over a main account token.
+    /// </summary>
+    /// <param name="dbContext"> The <see cref="IReaparrDbContext" /> to retrieve the token from.</param>
+    /// <param name="plexServerId">The id of the <see cref="PlexServer" /> to retrieve a token for.</param>
+    /// <param name="cancellationToken"> The cancellation token to cancel operation.</param>
+    public static Task<PlexServerToken?> GetAutomaticPlexServerTokenAsync(
+        this IReaparrDbContext dbContext,
+        int plexServerId,
+        CancellationToken cancellationToken = default
+    ) =>
+        dbContext
+            .PlexAccountServers.Where(x =>
+                x.PlexServerId == plexServerId && x.PlexAccount!.IsValidated && x.PlexAccount.IsEnabled
+            )
+            .OrderBy(x => x.PlexAccount!.IsMain)
+            .Select(x => new PlexServerToken(
+                x.AuthToken,
+                x.PlexAccountId,
+                x.PlexAccount!.DisplayName,
+                x.PlexAccount.ClientId
+            ))
+            .FirstOrDefaultAsync(cancellationToken);
+
+    /// <summary>
     /// Returns an authentication token needed to authenticate communication with the <see cref="PlexServer" />.
     /// Note: An PlexAccountId of 0 can be passed to automatically retrieve first a non-main account token, and if not found a main account server token.
     /// </summary>
@@ -162,18 +188,7 @@ public static partial class DbContextExtensions
     {
         if (plexAccountId == 0)
         {
-            var token = await dbContext
-                .PlexAccountServers.Where(x =>
-                    x.PlexServerId == plexServerId && x.PlexAccount!.IsValidated && x.PlexAccount.IsEnabled
-                )
-                .OrderBy(x => x.PlexAccount!.IsMain)
-                .Select(x => new PlexServerToken(
-                    x.AuthToken,
-                    x.PlexAccountId,
-                    x.PlexAccount!.DisplayName,
-                    x.PlexAccount.ClientId
-                ))
-                .FirstOrDefaultAsync(cancellationToken);
+            var token = await dbContext.GetAutomaticPlexServerTokenAsync(plexServerId, cancellationToken);
 
             if (token is not null)
                 return Result.Ok(token);
