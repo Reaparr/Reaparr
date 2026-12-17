@@ -172,6 +172,29 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
     }
 
     [Test]
+    public async Task ShouldKeepEveryLibraryItem_WhenOriginalTitleFlagsIncludeTheInheritedValue()
+    {
+        // Arrange
+        const string listing = """
+            {"MediaContainer":{"size":3,"Metadata":[
+                {"ratingKey":"41","type":"movie","title":"Inherited","useOriginalTitle":"-1"},
+                {"ratingKey":"42","type":"movie","title":"Disabled","useOriginalTitle":"0"},
+                {"ratingKey":"43","type":"movie","title":"Enabled","useOriginalTitle":"1"}
+            ]}}
+            """;
+        var factory = _httpClientFixture.CreateFactory(HttpStatusCode.OK, listing);
+        using var client = factory.CreateClient(new PlexApiClientOptions { ConnectionUrl = "http://plex.test" });
+
+        // Act
+        var result = await client.Content.ListContentAsync(1, cancellationToken: CancellationToken).ToResponse();
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        var items = result.Value.MediaContainer.ShouldNotBeNull().Metadata.ShouldNotBeNull();
+        items.Select(x => x.ToMediaItemDTO().RatingKey).ShouldBe([41, 42, 43]);
+    }
+
+    [Test]
     public async Task ShouldNotReplayUnsafeOperation_WhenAuthenticatedPostFails()
     {
         // Arrange
