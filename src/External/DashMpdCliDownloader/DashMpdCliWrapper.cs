@@ -34,7 +34,6 @@ public class DashMpdCliWrapper : IDashMpdCliWrapper
     private Task? _disposeTask;
     private bool _disposed;
 
-    private bool _hasNetworkError;
     private string? _networkErrorLine;
 
     /// <summary>
@@ -76,7 +75,6 @@ public class DashMpdCliWrapper : IDashMpdCliWrapper
                 return ResultExtensions.TaskIsCancelled(nameof(DashMpdCliWrapper));
         }
 
-        _hasNetworkError = false;
         _networkErrorLine = null;
 
         if (!_file.Exists(_binaryPath))
@@ -228,8 +226,10 @@ public class DashMpdCliWrapper : IDashMpdCliWrapper
 
         if (IsNetworkErrorLine(dashLogEvent.Message))
         {
-            _hasNetworkError = true;
             _networkErrorLine = dashLogEvent.Message;
+            // The job reports the process failure once, with the original diagnostic.
+            if (IsManifestBadRequest(_networkErrorLine))
+                return;
         }
 
         if (string.Equals(dashLogEvent.Level, "ERROR", StringComparison.OrdinalIgnoreCase))
@@ -264,13 +264,17 @@ public class DashMpdCliWrapper : IDashMpdCliWrapper
 
     private Result CreateFailureResult(int exitCode)
     {
-        if (!_hasNetworkError)
+        if (_networkErrorLine is null)
             return Result.Fail("dash-mpd-cli exited with code {ExitCode}", exitCode);
 
-        return Result
-            .Fail("dash-mpd-cli failed with network error: {NetworkErrorLine}", _networkErrorLine ?? string.Empty)
-            .Add504GatewayTimeoutError();
+        var failure = Result.Fail("dash-mpd-cli failed with network error: {NetworkErrorLine}", _networkErrorLine);
+        return IsManifestBadRequest(_networkErrorLine)
+            ? failure.Add400BadRequestError()
+            : failure.Add504GatewayTimeoutError();
     }
+
+    private static bool IsManifestBadRequest(string line) =>
+        line.Contains("requesting DASH manifest: reqwest::Error { kind: Status(400,", StringComparison.Ordinal);
 
     private static bool IsNetworkErrorLine(string line) =>
         line.Contains(NETWORK_ERROR_TOKEN, StringComparison.OrdinalIgnoreCase)
@@ -319,8 +323,7 @@ public class DashMpdCliWrapper : IDashMpdCliWrapper
     {
         try
         {
-            var stopResult = await StopAsync();
-            stopResult.LogIfFailed();
+            await StopAsync();
         }
         catch (Exception ex)
         {

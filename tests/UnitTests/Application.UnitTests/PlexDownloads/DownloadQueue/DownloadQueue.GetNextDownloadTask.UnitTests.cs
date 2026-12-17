@@ -191,7 +191,9 @@ public class DownloadQueueGetNextDownloadTaskUnitTests : BaseUnitTest<DownloadQu
     }
 
     [Test]
-    public async Task ShouldReturnNoTask_WhenAllTasksArePaused()
+    [Arguments(DownloadStatus.Paused)]
+    [Arguments(DownloadStatus.SourceUnavailable)]
+    public async Task ShouldReturnNoTask_WhenAllTasksRequireManualStart(DownloadStatus status)
     {
         // Arrange
         await SetupDatabase(61827, config => config.MovieDownloadTasksCount = 2);
@@ -203,9 +205,9 @@ public class DownloadQueueGetNextDownloadTaskUnitTests : BaseUnitTest<DownloadQu
 
         foreach (var downloadTask in downloadTasks)
         {
-            downloadTask.SetDownloadStatus(DownloadStatus.Paused);
+            downloadTask.SetDownloadStatus(status);
             foreach (var child in downloadTask.Children)
-                child.SetDownloadStatus(DownloadStatus.Paused);
+                child.SetDownloadStatus(status);
         }
 
         await IDbContext.SaveChangesAsync(CancellationToken);

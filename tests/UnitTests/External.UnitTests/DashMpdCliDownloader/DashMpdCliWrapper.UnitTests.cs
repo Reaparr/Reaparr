@@ -68,6 +68,30 @@ public class DashMpdCliWrapperUnitTests : BaseUnitTest
     }
 
     [Test]
+    [Arguments("requesting DASH manifest: reqwest::Error { kind: Status(400, None) }", 400)]
+    [Arguments("requesting DASH manifest: reqwest::Error { kind: Status(503, None) }", 504)]
+    [Arguments("requesting DASH manifest: connection timed out", 504)]
+    public async Task ShouldDistinguishRejectedManifestsFromTransientFailures(string diagnostic, int expectedStatus)
+    {
+        // Arrange
+        await using var wrapper = CreateWrapper("/usr/bin/false");
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        var handleLine = typeof(DashMpdCliWrapper).GetMethod("HandleStdoutLine", flags).ShouldNotBeNull();
+        var failure = typeof(DashMpdCliWrapper).GetMethod("CreateFailureResult", flags).ShouldNotBeNull();
+        var line = $$"""{"level":"ERROR","message":"Download failed: network error {{diagnostic}}"}""";
+
+        // Act
+        handleLine.Invoke(wrapper, [line]);
+        var result = failure.Invoke(wrapper, [1]).ShouldBeOfType<Result>();
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Single().Message.ShouldContain(diagnostic);
+        result.GetStatusCode().ShouldBe(expectedStatus);
+        result.IsServerUnreachable().ShouldBe(expectedStatus != 400);
+    }
+
+    [Test]
     public async Task ShouldAwaitNativeRunnerBeforeStopCompletes()
     {
         // Arrange

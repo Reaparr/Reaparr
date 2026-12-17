@@ -531,7 +531,9 @@ public class StartDownloadTaskCommandMovieUnitTests : BaseUnitTest<StartDownload
     }
 
     [Test]
-    public async Task ShouldStartDownloadJob_WhenMovieTaskIsPaused()
+    [Arguments(DownloadStatus.Paused)]
+    [Arguments(DownloadStatus.SourceUnavailable)]
+    public async Task ShouldStartDownloadJob_WhenMovieTaskIsManuallyRetried(DownloadStatus status)
     {
         // Arrange
         await SetupDatabase(11106, x =>
@@ -541,7 +543,7 @@ public class StartDownloadTaskCommandMovieUnitTests : BaseUnitTest<StartDownload
 
         var dbContext = IDbContext;
         var movieFileTasks = await dbContext.DownloadTaskMovieFile.AsTracking().ToListAsync(CancellationToken);
-        movieFileTasks.SetDownloadStatus(DownloadStatus.Paused);
+        movieFileTasks.SetDownloadStatus(status);
         await dbContext.SaveChangesAsync(CancellationToken);
 
         var movieTask = await dbContext.DownloadTaskMovie.FirstAsync(CancellationToken);
@@ -555,7 +557,7 @@ public class StartDownloadTaskCommandMovieUnitTests : BaseUnitTest<StartDownload
                 )
             )
             .Returns(Task.CompletedTask)
-            .Verifiable(Times.Once());
+            .Verifiable(status == DownloadStatus.Paused ? Times.Once() : Times.Never());
         Mock.Mock<IDownloadTaskScheduler>()
             .Setup(x => x.IsDownloading(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);

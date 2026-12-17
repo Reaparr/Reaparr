@@ -93,7 +93,7 @@ public class DashPlexDownloadClient : IPlexDownloadClient
             if (statusResult.IsFailed)
                 return statusResult.LogIfFailed();
 
-            return downloadUrlResult.LogError();
+            return downloadUrlResult.ToResult();
         }
 
         // Ensure the download directory exists and has enough disk space
@@ -116,8 +116,10 @@ public class DashPlexDownloadClient : IPlexDownloadClient
         var stream = downloadUrlResult.Value;
         var outputQuality = stream.TranscodedQuality;
         var normalizedFileName = downloadTask.FileName;
-        if (!stream.VideoDecision.Equals("copy", StringComparison.OrdinalIgnoreCase)
-            || !stream.AudioDecision.Equals("copy", StringComparison.OrdinalIgnoreCase))
+        if (
+            !stream.VideoDecision.Equals("copy", StringComparison.OrdinalIgnoreCase)
+            || !stream.AudioDecision.Equals("copy", StringComparison.OrdinalIgnoreCase)
+        )
         {
             normalizedFileName = stream.Manifest?.Video?.Height is { } height
                 ? DashOutputFileNameCleaner.NormalizeForDashOutput(downloadTask.FileName, height)
@@ -153,14 +155,12 @@ public class DashPlexDownloadClient : IPlexDownloadClient
         {
             var startResult = await dashStartTask.WaitAsync(cancellationToken);
             var terminalResult = await AwaitTerminalWorkAsync();
+            if (startResult.IsFailed)
+                return startResult;
             if (terminalResult.IsFailed)
-            {
-                terminalResult.LogError();
-                if (startResult.IsSuccess)
-                    return terminalResult;
-            }
-            else if (startResult.IsSuccess)
-                startResult.WithSuccesses(terminalResult.Successes);
+                return terminalResult;
+
+            startResult.WithSuccesses(terminalResult.Successes);
 
             return startResult;
         }
@@ -382,6 +382,10 @@ public class DashPlexDownloadClient : IPlexDownloadClient
         );
     }
 
+    internal static bool IsStreamRejected(Result result) =>
+        result.Has400BadRequestError()
+        || result.Errors.Any(error => error is PlexError { Code: PlexErrorCodes.TooManyActiveStreams });
+
     private async Task<Result> HandleDownloadCompleted(DownloadTaskKey key, DashDownloadCompletedEventArgs completed)
     {
         if (Volatile.Read(ref _stopRequested) != 0 || Volatile.Read(ref _disposed))
@@ -399,7 +403,8 @@ public class DashPlexDownloadClient : IPlexDownloadClient
         if (!completed.IsSuccess)
         {
             var status =
-                completed.Result.Has404NotFoundError() ? DownloadStatus.SourceUnavailable
+                completed.Result.Has404NotFoundError() || IsStreamRejected(completed.Result)
+                    ? DownloadStatus.SourceUnavailable
                 : completed.Result.IsServerUnreachable() ? DownloadStatus.ServerUnreachable
                 : completed.Result.HasStorageError() ? DownloadStatus.StorageError
                 : DownloadStatus.DownloadClientError;
@@ -505,8 +510,7 @@ public class DashPlexDownloadClient : IPlexDownloadClient
         try
         {
             await _dashWrapper.DisposeAsync();
-            var terminalResult = await AwaitTerminalWorkAsync();
-            terminalResult.LogIfFailed();
+            await AwaitTerminalWorkAsync();
         }
         finally
         {

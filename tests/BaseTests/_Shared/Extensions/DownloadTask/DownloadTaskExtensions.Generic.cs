@@ -44,6 +44,7 @@ public static partial class DownloadTaskExtensions
         {
             case DownloadStatus.Queued:
             case DownloadStatus.Stopped:
+            case DownloadStatus.SourceUnavailable:
                 downloadTask.DataReceived = 0;
                 downloadTask.FileDataTransferred = 0;
                 break;

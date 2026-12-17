@@ -26,6 +26,48 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
     }
 
     [Test]
+    public async Task ShouldRequireManualRetry_WhenPlexRejectsClientSelectionForTooManyStreams()
+    {
+        // Arrange
+        await SetupDatabase(39401, config => config.MovieDownloadTasksCount = 1);
+        var key = (await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken)).ToKey();
+        var context = SetupJobContext(key);
+        var error = new PlexError("You have too many active streams.") { Code = 2007 };
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(It.Is<DeterminePlexDownloadClientCommand>(c => c.DownloadTaskKey == key), CancellationToken.None)
+            )
+            .ReturnsAsync(Result.Fail<PlexDownloadClientType>(error))
+            .Verifiable(Times.Once());
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Setup(x =>
+                x.OnStatusChangedAsync(
+                    key,
+                    DownloadStatus.SourceUnavailable,
+                    It.Is<Result>(r => r.Errors.Single() == error),
+                    CancellationToken.None
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        Mock.Mock<IEventPublisher>()
+            .Setup(x => x.PublishAsync(It.IsAny<SendNotificationResult>(), CancellationToken.None))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        // Act
+        await Sut.Execute(context);
+
+        // Assert
+        var job = context.Result.ShouldBeOfType<BackgroundJobResult>();
+        job.Status.ShouldBe(JobStatus.Failed);
+        job.ErrorSummary.ShouldBe(error.Message);
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+        Mock.Mock<IEventPublisher>().Verify();
+    }
+
+    [Test]
     public async Task ShouldSetFailedJobResult_WhenDownloadClientFails()
     {
         // Arrange
@@ -719,6 +761,10 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
     }
 
     [Test]
+    [Arguments("manifest400", DownloadStatus.SourceUnavailable)]
+    [Arguments("streamLimit", DownloadStatus.SourceUnavailable)]
+    [Arguments("dashTimeout", DownloadStatus.ServerUnreachable)]
+    [Arguments("direct400", DownloadStatus.DownloadClientError)]
     [Arguments("generic", DownloadStatus.DownloadClientError)]
     [Arguments("http", DownloadStatus.DownloadClientError)]
     [Arguments("disk", DownloadStatus.StorageError)]
@@ -736,10 +782,13 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
 
         var testDownloadTask = IDbContext.DownloadTaskMovieFile.First();
         var context = SetupJobContext(testDownloadTask.ToKey());
+        var clientType = failureKind is "manifest400" or "streamLimit" or "dashTimeout"
+            ? PlexDownloadClientType.Dash
+            : PlexDownloadClientType.Direct;
 
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<DeterminePlexDownloadClientCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok(PlexDownloadClientType.Direct))
+            .ReturnsAsync(Result.Ok(clientType))
             .Verifiable(Times.Once());
         Mock.Mock<IEventPublisher>()
             .Setup(x => x.PublishAsync(It.IsAny<SendNotificationResult>(), It.IsAny<CancellationToken>()))
@@ -748,6 +797,9 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
 
         var startResult = failureKind switch
         {
+            "manifest400" or "direct400" => ResultExtensions.Create400BadRequestResult("Bad request"),
+            "dashTimeout" => Result.Fail("DASH gateway timeout").Add504GatewayTimeoutError(),
+            "streamLimit" => Result.Fail(new PlexError("Too many active streams") { Code = 2007 }),
             "http" => Result.Fail(
                 new ExceptionalError(
                     new HttpIOException(HttpRequestError.ResponseEnded, "The response ended prematurely.")
@@ -784,16 +836,23 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
             .Verifiable(Times.Once());
 
         var downloadClientIndexMock = new Mock<IIndex<PlexDownloadClientType, IPlexDownloadClient>>();
-        downloadClientIndexMock.Setup(x => x[PlexDownloadClientType.Direct]).Returns(downloadClientMock.Object);
+        downloadClientIndexMock.Setup(x => x[clientType]).Returns(downloadClientMock.Object);
 
         var sut = Mock.Create<DownloadJob>(
             new NamedParameter("plexDownloadClientFactory", downloadClientIndexMock.Object)
         );
 
         // Act
+        using var logContext = TestCorrelator.CreateContext();
         await sut.Execute(context);
 
         // Assert
+        if (clientType == PlexDownloadClientType.Dash)
+        {
+            TestCorrelator.GetLogEventsFromCurrentContext()
+                .Where(x => x.Level == LogEventLevel.Error && x.RenderMessage().Contains(startResult.Errors[0].Message))
+                .ShouldHaveSingleItem();
+        }
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
                 x =>
