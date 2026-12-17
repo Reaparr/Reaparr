@@ -174,18 +174,7 @@ public sealed class BackgroundJobsSetup : IBackgroundJobsSetup
                 .RequestRecovery()
                 .Build();
 
-            var trigger = TriggerBuilder
-                .Create()
-                .WithIdentity(jobKey.Name, jobKey.Group)
-                .ForJob(jobKey)
-                .StartNow()
-                .WithCronSchedule(
-                    "0 0 * * * ?", // Every hour
-                    x => x.InTimeZone(TimeZoneInfo.Utc).WithMisfireInstruction(CronTriggerMisfireInstruction.DoNothing)
-                )
-                .Build();
-
-            await _scheduler.ScheduleJob(job, trigger, cancellationToken: cancellationToken);
+            await _scheduler.ScheduleJob(job, MediaOverviewSnapshotJob.CreateTrigger(), cancellationToken: cancellationToken);
         }
         {
             var jobKey = UpdateScheduledDownloadLimitsJob.GetJobKey();

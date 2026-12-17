@@ -6,6 +6,20 @@ namespace Reaparr.Application.UnitTests;
 public class MediaOverviewSnapshotJobUnitTests : BaseUnitTest<MediaOverviewSnapshotJob>
 {
     [Test]
+    public void ShouldFireOnlyAtFiveMinutesPastEachUtcHour()
+    {
+        var trigger = MediaOverviewSnapshotJob.CreateTrigger();
+        trigger.JobKey.ShouldBe(MediaOverviewSnapshotJob.GetJobKey());
+        trigger.ShouldBeAssignableTo<ICronTrigger>().TimeZone.ShouldBe(TimeZoneInfo.Utc);
+        var schedule = trigger.GetTriggerBuilder().StartAt(DateTimeOffset.UnixEpoch).Build();
+        var hour = new DateTimeOffset(2026, 12, 17, 23, 0, 0, TimeSpan.Zero);
+
+        schedule.GetFireTimeAfter(hour.AddSeconds(-1)).ShouldBe(hour.AddMinutes(5));
+        schedule.GetFireTimeAfter(hour.AddMinutes(5)).ShouldBe(hour.AddMinutes(65));
+        schedule.GetFireTimeAfter(hour.AddMinutes(65)).ShouldBe(hour.AddMinutes(125));
+    }
+
+    [Test]
     public async Task ShouldDispatchRebuildAndMarkJobCompleted()
     {
         // Arrange

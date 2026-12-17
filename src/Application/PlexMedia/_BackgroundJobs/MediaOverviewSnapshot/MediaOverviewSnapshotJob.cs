@@ -30,6 +30,21 @@ public sealed class MediaOverviewSnapshotJob : IJob
     public static JobKey GetJobKey() =>
         new(nameof(JobTypes.MediaOverviewSnapshotJob), nameof(JobTypes.MediaOverviewSnapshotJob));
 
+    internal static ITrigger CreateTrigger()
+    {
+        var jobKey = GetJobKey();
+        return TriggerBuilder
+            .Create()
+            .WithIdentity(jobKey.Name, jobKey.Group)
+            .ForJob(jobKey)
+            .StartNow()
+            .WithCronSchedule(
+                "0 5 * * * ?", // Between ten-minute connection checks, away from hourly refreshes.
+                x => x.InTimeZone(TimeZoneInfo.Utc).WithMisfireInstruction(CronTriggerMisfireInstruction.DoNothing)
+            )
+            .Build();
+    }
+
     public async ValueTask Execute(IJobExecutionContext context, CancellationToken cancellationToken = default)
     {
         using var telemetryScope = _telemetry.BeginJob(

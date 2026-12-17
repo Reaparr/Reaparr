@@ -31,14 +31,14 @@ public sealed partial class ReaparrDbContext
         {
             if (rows.Count == 0)
             {
-                await Set<T>().ExecuteDeleteAsync(cancellationToken);
+                if (await Set<T>().AnyAsync(cancellationToken))
+                    await Set<T>().ExecuteDeleteAsync(cancellationToken);
                 return Result.Ok();
             }
 
-            var table = Model.FindEntityType(typeof(T))!.GetTableName()!;
-            var quoted = Database
-                .GetService<Microsoft.EntityFrameworkCore.Storage.ISqlGenerationHelper>()
-                .DelimitIdentifier(table);
+            var entity = Model.FindEntityType(typeof(T))!;
+            var sql = Database.GetService<Microsoft.EntityFrameworkCore.Storage.ISqlGenerationHelper>();
+            var quoted = sql.DelimitIdentifier(entity.GetTableName()!);
             var create = $"CREATE TEMP TABLE OverviewStage AS SELECT * FROM {quoted} WHERE 0";
             var publish = $"INSERT INTO {quoted} SELECT * FROM temp.OverviewStage";
             await Database.OpenConnectionAsync(cancellationToken);
@@ -57,6 +57,26 @@ public sealed partial class ReaparrDbContext
                     );
                     await stage.CommitAsync(cancellationToken);
                 }
+
+                // Each root projects one row per canonical media ID. Probe its unique index, not the
+                // generated snapshot ID. Compare in one read snapshot under the existing rebuild lease.
+                var mediaKey = entity.GetForeignKeys().Single(key => key.IsUnique).Properties.Single();
+                var keyColumn = sql.DelimitIdentifier(mediaKey.GetColumnName());
+                var differences = entity.GetProperties()
+                    .Where(property => !property.IsPrimaryKey() && property != mediaKey)
+                    .Select(property => sql.DelimitIdentifier(property.GetColumnName()))
+                    .Select(column => $"s.{column} COLLATE BINARY IS NOT p.{column}");
+                using var compare = connection.CreateCommand();
+                compare.CommandText = $"""
+                    SELECT (SELECT COUNT(*) FROM {quoted}) = $count AND NOT EXISTS (
+                        SELECT 1 FROM temp.OverviewStage AS s
+                        LEFT JOIN {quoted} AS p ON p.{keyColumn} = s.{keyColumn}
+                        WHERE p.{keyColumn} IS NULL OR {string.Join(" OR ", differences)}
+                    )
+                    """;
+                compare.Parameters.AddWithValue("$count", rows.Count);
+                if (await compare.ExecuteScalarAsync(cancellationToken) is 1L)
+                    return Result.Ok();
 
                 return await ExecuteTransactionOnceAsync(
                     async (_, ct) =>
