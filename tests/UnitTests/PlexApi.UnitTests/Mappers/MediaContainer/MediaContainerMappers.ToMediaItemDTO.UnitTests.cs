@@ -566,6 +566,52 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
         mappedPart.Id.ShouldBe(partId);
     }
 
+    [Test]
+    public void ShouldMap64BitMediaAndPartIdsAndSizesWithoutOverflow_WhenMetadataContainerValuesExceedInt32MaxValue()
+    {
+        // Arrange: Content.ListContentAsync deserializes a MediaContainerWithMetadata
+        // whose MetadataPage.Metadata items use the Metadata/Media/Part models (see
+        // GetAllMediaByTypeFromPlexApiCommandHandler). Ids and sizes above int32
+        // used to overflow with System.Convert.ThrowInt32OverflowException.
+        const long mediaId = 9_000_000_000_000_000_000L;
+        const long partId = 9_000_000_000_000_000_001L;
+        const long partSize = 9_000_000_003L;
+
+        var source = new Metadata
+        {
+            RatingKey = "42",
+            Key = "/library/metadata/42",
+            Type = "movie",
+            Title = "Big Ids Movie",
+            Media =
+            [
+                new Media
+                {
+                    Id = mediaId,
+                    Part =
+                    [
+                        new Part
+                        {
+                            Id = partId,
+                            Key = $"/library/parts/{partId}",
+                            Size = partSize,
+                        },
+                    ],
+                },
+            ],
+        };
+
+        // Act
+        var mapped = source.ToMediaItemDTO();
+
+        // Assert
+        var mappedMedia = mapped.Media.ShouldHaveSingleItem();
+        mappedMedia.Id.ShouldBe(mediaId);
+        var mappedPart = mappedMedia.Parts.ShouldHaveSingleItem();
+        mappedPart.Id.ShouldBe(partId);
+        mappedPart.Size.ShouldBe(partSize);
+    }
+
     private static DetailMedia CreateMediaWithStream(int mediaId, int partId) =>
         new()
         {
