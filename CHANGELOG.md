@@ -1,5 +1,38 @@
 Reaparr Changelog
 
+# [0.41.0-dev.13](https://github.com/Reaparr/Reaparr/compare/v0.41.0-dev.12...v0.41.0-dev.13) (2026-12-17)
+
+
+### Bug Fixes
+
+* **WebAPI:** Await Quartz initialization before querying jobs or registering listeners ([84772d6](https://github.com/Reaparr/Reaparr/commit/84772d6ff028717c318775044e13409d4f5be8a5))
+* **WebAPI:** Complete ValidatePlexToken integration test subscription contract and JSON options ([dad33e9](https://github.com/Reaparr/Reaparr/commit/dad33e98f396273ce93a4b0fababbf9ff08690d9))
+* **WebAPI:** Handle missing server access without thumbnail error floods ([42102db](https://github.com/Reaparr/Reaparr/commit/42102db1aa7e08a4c9b028db6dfa789c3a1e661d))
+* **WebAPI:** Initialize required subscription fields in unauthorized responses and test fixtures ([a9cbfb2](https://github.com/Reaparr/Reaparr/commit/a9cbfb2f8d204858ea10869dc6cf218e1a44402e))
+* **WebAPI:** Log SignalR client heartbeat timeouts at debug level ([075cc21](https://github.com/Reaparr/Reaparr/commit/075cc2183309547c3c4f366f4f9b6ea6f2255789))
+* **WebAPI:** Preserve local media when Plex returns incomplete library pages ([acc1c78](https://github.com/Reaparr/Reaparr/commit/acc1c782b7d0e36c7d00e98474fd824b562912a9))
+* **WebAPI:** Preserve original filenames when DASH copies both video and audio ([dde0f1a](https://github.com/Reaparr/Reaparr/commit/dde0f1ad4607e96b75a9ccbb9911b0ad38006ac6))
+* **Web-UI:** Provide plexLibraryId in MediaPoster access test fixture ([74138a9](https://github.com/Reaparr/Reaparr/commit/74138a9961f2189b2c351685c0761c19c1cd5dfd))
+* **Web-UI:** Recover from stale lazy imports once per build ([34180fb](https://github.com/Reaparr/Reaparr/commit/34180fb115e0c5bb4927cfb9f294b59bc5e56f79))
+* **Web-UI:** Register i18n plugin in MediaTypeIconsDebug unit test ([287b1d9](https://github.com/Reaparr/Reaparr/commit/287b1d9f8a4ee6df94dfbd61f3edda24db354e25))
+* **WebAPI:** Resolve InspectCode naming, qualifier, and redundant cast warnings ([fb859f2](https://github.com/Reaparr/Reaparr/commit/fb859f203273f514edecb1fcf849d757c2747b38))
+* **Web-UI:** Skip desktop messages when the Photino bridge is unavailable ([a3fe4e0](https://github.com/Reaparr/Reaparr/commit/a3fe4e01325019326719e154980664cada8f46cb))
+* **Web-UI:** Skip thumbnail requests until server access returns ([17381c1](https://github.com/Reaparr/Reaparr/commit/17381c1905aef381076eb6198dee247180f0a4f1))
+* **Web-UI:** Split chunk-recovery router hooks to satisfy ESLint ([9036fa4](https://github.com/Reaparr/Reaparr/commit/9036fa4a89ec0e1deaab65370cbd153a6b272b23))
+* **WebAPI:** Stop automatic retries and duplicate logging for rejected DASH streams ([446fef9](https://github.com/Reaparr/Reaparr/commit/446fef995fa5081be2411857a2cf9fe8bd9035d3))
+* **WebAPI:** Upgrade OpenPlexApi to 0.4.1-preview and handle omitted network flags ([3cbc638](https://github.com/Reaparr/Reaparr/commit/3cbc6389965b6b1ca2bdb1049cd42dbb6b620ba3))
+* **WebAPI:** Upgrade OpenPlexApi to 0.4.2-preview to accept inherited title flags ([2afcfa1](https://github.com/Reaparr/Reaparr/commit/2afcfa10ad16d2b5d8ba1c8e7c0442d71e45ed54))
+* **WebAPI:** Use DASH manifest quality for filenames and report Plex stream decisions accurately ([96992c6](https://github.com/Reaparr/Reaparr/commit/96992c62796503b11bf34c50d387355e6e6dc129))
+
+
+### Features
+
+* **Web-UI:** Add library sync countdown and media type tooltips ([4ced531](https://github.com/Reaparr/Reaparr/commit/4ced531efb12d7e9b6c6f5d497eecb9a5bc46a29))
+* **Web-UI:** Explain Plex pass requirements and offer download retry ([33c1ede](https://github.com/Reaparr/Reaparr/commit/33c1ede7fa893b77def974ab479a2769fa0a738e))
+* **WebAPI:** Include Plex Pass and Remote Watch Pass details in account responses ([8a70c24](https://github.com/Reaparr/Reaparr/commit/8a70c24d5f6e67061a5e897c8a085dbeba4e856d))
+* **WebAPI:** Report Plex pass requirements as a distinct download status ([3312033](https://github.com/Reaparr/Reaparr/commit/33120338ebd438c20e5ab0b15fbea9bd02e9dff8))
+* **Web-UI:** Show Plex subscription badges and clarify token validation dialogs ([98631e8](https://github.com/Reaparr/Reaparr/commit/98631e8d92ed5abdfbe8e07e8b4e911cd27f0023))
+
 # [0.41.0-dev.12](https://github.com/Reaparr/Reaparr/compare/v0.41.0-dev.11...v0.41.0-dev.12) (2026-12-15)
 
 
