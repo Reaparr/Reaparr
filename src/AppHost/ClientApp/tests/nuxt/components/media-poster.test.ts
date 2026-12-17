@@ -4,10 +4,10 @@ import { of } from 'rxjs';
 import { defineComponent, h, nextTick, onMounted, ref } from 'vue';
 import { mountSuspended } from '@nuxt/test-utils/runtime';
 import { createI18n } from 'vue-i18n';
-import { baseSetup } from '@services-test-base';
-import { generatePlexMedia } from '@mock';
+import { baseSetup, getAxiosMock } from '@services-test-base';
+import { generatePlexAccount, generatePlexMedia } from '@mock';
 import { PlexMediaType } from '@dto';
-import { useMediaOverviewStore, useMediaStore } from '@store';
+import { useAccountStore, useMediaOverviewStore, useMediaStore } from '@store';
 import MediaPoster from '@/components/MediaOverview/PosterTable/MediaPoster.vue';
 import MediaPosterImage from '@/components/MediaOverview/PosterTable/MediaPosterImage.vue';
 import MediaPosterCard from '@/components/MediaOverview/PosterTable/MediaPosterCard.vue';
@@ -121,6 +121,31 @@ describe('Shared poster presentation', () => {
 		} finally {
 			wrapper.unmount();
 			load.mockRestore();
+		}
+	});
+
+	test.each([MediaPoster, MediaPosterImage])('restores and hides the same poster as server access changes', async (component) => {
+		const accountStore = useAccountStore();
+		accountStore.accounts = [generatePlexAccount({ id: 1, partialData: { isValidated: false, plexServerAccess: [2] } })];
+		const mediaItem = generatePlexMedia({ config: { seed: 903 }, partialData: { id: 41, type: PlexMediaType.Movie, hasThumb: true, plexServerId: 2, plexApiRatingKey: 420, plexApiMetaDataKey: 100 } });
+		const mock = getAxiosMock();
+		mock.onGet('/api/PlexMedia/thumbnail').reply(200, new Blob(['poster']));
+		const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:restored');
+		const options = { props: { mediaItem }, global: { plugins: plugins(), stubs: { QImg: { props: ['src'], template: '<img :src="src">' }, QGlowContainer: glowContainerStub, MediaPosterImageContent: true as const } } };
+		const wrapper = component === MediaPoster ? await mountSuspended(MediaPoster, options) : await mountSuspended(MediaPosterImage, options);
+		try {
+			expect(wrapper.find('img').exists()).toBe(false);
+			expect(mock.history.get).toHaveLength(0);
+			accountStore.accounts[0]!.isValidated = true;
+			await vi.waitFor(() => expect(wrapper.get('img').attributes('src')).toBe('blob:restored'));
+			accountStore.accounts[0]!.isEnabled = false;
+			await nextTick();
+			expect(wrapper.find('img').exists()).toBe(false);
+			expect(mock.history.get).toHaveLength(1);
+		} finally {
+			wrapper.unmount();
+			createUrl.mockRestore();
+			mock.restore();
 		}
 	});
 
