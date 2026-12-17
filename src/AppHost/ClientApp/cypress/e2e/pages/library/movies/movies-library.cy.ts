@@ -4,7 +4,10 @@ import { generatePlexMediaStatisticsDTO, generateResultDTO } from '@mock';
 
 describe('Display media collection on the Library detail page', () => {
 	it('displays the new poster rendition when the same movie is returned with a new artwork key', () => {
-		cy.basePageSetup({ plexAccountCount: 1, plexServerCount: 1, plexMovieLibraryCount: 1, movieCount: 1, isLoggedIn: true }).then(({ mediaData, plexLibraries }) => {
+		cy.basePageSetup({
+			plexAccountCount: 1, plexServerCount: 1, plexMovieLibraryCount: 1, movieCount: 1, isLoggedIn: true,
+			override: { plexAccounts: (accounts) => accounts.map((account) => ({ ...account, isValidated: true })) },
+		}).then(({ mediaData, plexLibraries }) => {
 			const library = plexLibraries.find((item) => item.type === PlexMediaType.Movie)!;
 			const movie = mediaData.find((item) => item.libraryId === library.id)!.media[0]!;
 			cy.intercept({ method: 'GET', pathname: '/api/PlexMedia' }, (req) => {
@@ -40,6 +43,24 @@ describe('Display media collection on the Library detail page', () => {
 				cy.wrap(aborted).should('have.been.calledOnce').then(() => release.resolve(undefined));
 				cy.get('#poster-table img').should('have.prop', 'naturalWidth', 102);
 			});
+		});
+	});
+
+	it('shows the movie without requesting artwork when the account has lost server access', () => {
+		cy.basePageSetup({
+			seed: 47020, plexAccountCount: 1, plexServerCount: 1, plexMovieLibraryCount: 1, movieCount: 1, isLoggedIn: true,
+			override: { plexAccounts: (accounts) => accounts.map((account) => ({ ...account, isValidated: true, plexServerAccess: [] })) },
+		}).then(({ mediaData, plexLibraries }) => {
+			const library = plexLibraries.find((item) => item.type === PlexMediaType.Movie)!;
+			const movie = mediaData.find((item) => item.libraryId === library.id)!.media[0]!;
+			cy.intercept({ method: 'GET', pathname: '/api/PlexMedia' }, {
+				body: generateResultDTO(generatePlexMediaStatisticsDTO([{ ...movie, title: 'Offline movie', hasThumb: true, plexApiRatingKey: 42, plexApiMetaDataKey: 101, sortIndex: 1 }])),
+			});
+			cy.intercept({ method: 'GET', pathname: '/api/PlexMedia/thumbnail' }, () => {
+				throw new Error('Unexpected thumbnail request for an inaccessible server');
+			});
+			cy.visit(route(`/movies/${library.id}`));
+			cy.get('#poster-table').should('contain.text', 'Offline movie').find('img').should('not.exist');
 		});
 	});
 

@@ -13,6 +13,7 @@ export type AccessRefreshTarget = { scope: 'account' | 'server'; id: number };
 
 interface IAccountStoreState {
 	accounts: PlexAccountDTO[];
+	accountsLoaded: boolean;
 	pendingAccessRefresh: AccessRefreshTarget | null;
 }
 
@@ -20,6 +21,7 @@ export const useAccountStore = defineStore(StoreNames.AccountStore, () => {
 	const defaultState = {
 		pendingAccessRefresh: null,
 		accounts: [],
+		accountsLoaded: false,
 	};
 
 	const state = reactive<IAccountStoreState>(cloneDeep(defaultState));
@@ -48,6 +50,7 @@ export const useAccountStore = defineStore(StoreNames.AccountStore, () => {
 				tap((result) => {
 					if (result.isSuccess && result.value) {
 						state.accounts = result.value;
+						state.accountsLoaded = true;
 					}
 				}),
 			);

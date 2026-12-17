@@ -92,11 +92,14 @@ const loading = ref(true);
 const settingsStore = useSettingsStore();
 const mediaStore = useMediaStore();
 
-// Watch for changes in mediaItem or active state (handles RecycleScroller element recycling)
+// Watch for changes in mediaItem, active state (handles RecycleScroller element recycling) or server
+// access; a known inaccessible server is skipped by the store while access is unknown or denied
+// and re-requested when a validated account gains access.
 // Only load thumbnail when the view is active to skip work on off-screen items
 watch([
 	() => props.active, () => props.mediaItem.id, () => props.mediaItem.plexServerId,
 	() => props.mediaItem.plexApiRatingKey, () => props.mediaItem.plexApiMetaDataKey, () => props.mediaItem.hasThumb,
+	() => mediaStore.canRequestThumbnail(props.mediaItem.plexServerId),
 ], ([isActive]) => {
 	if (isActive) {
 		loadThumbnail(props.mediaItem);

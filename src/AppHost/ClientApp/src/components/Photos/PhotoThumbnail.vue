@@ -97,7 +97,11 @@ useSubscription(requests.pipe(
 	}),
 ).subscribe());
 
-watch(() => [props.plexServerId, props.plexApiRatingKey, props.plexApiMetaDataKey, props.hasThumbnail, props.title, props.width, props.height], () => requests.next(), { immediate: true });
+watch([
+	() => props.plexServerId, () => props.plexApiRatingKey, () => props.plexApiMetaDataKey,
+	() => props.hasThumbnail, () => props.title, () => props.width, () => props.height,
+	() => mediaStore.canRequestThumbnail(props.plexServerId),
+], () => requests.next(), { immediate: true });
 
 onBeforeUnmount(() => requests.complete());
 </script>

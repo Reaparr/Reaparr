@@ -7,6 +7,7 @@ import { PhotoAssetKind, PhotoImageRepresentation } from '@dto';
 import { StoreNames, type ISetupResult } from '@interfaces';
 import { plexMediaApi, plexPhotoApi } from '@api';
 import { axiosObservable } from '@api/base';
+import { useAccountStore } from '@store';
 import { cloneDeep, clamp } from 'lodash-es';
 import Log from 'consola';
 import type { AxiosRequestConfig } from 'axios';
@@ -66,6 +67,7 @@ export const useMediaStore = defineStore(StoreNames.MediaStore, () => {
 	const state = reactive<IMediaUrlStoreState>(cloneDeep(defaultState));
 	const thumbnailUrls = new Set<string>();
 	let thumbnailGeneration = 0;
+	const accountStore = useAccountStore();
 
 	const photoImageCache = new Map<string, IPhotoImageCacheEntry>();
 	const photoImageUrls = new Map<string, IPhotoImageCacheEntry>();
@@ -96,6 +98,7 @@ export const useMediaStore = defineStore(StoreNames.MediaStore, () => {
 			const generation = thumbnailGeneration;
 			return defer(() => {
 				if (generation !== thumbnailGeneration) return of('');
+				if (!canRequestThumbnail(query.plexServerId)) return of('');
 				const existing = state.mediaUrls.find((entry) => sameRendition(entry, query));
 				if (existing) return of(existing.url);
 				return axiosObservable<Blob | BaseResultDTO>({
@@ -356,8 +359,16 @@ export const useMediaStore = defineStore(StoreNames.MediaStore, () => {
 		URL.revokeObjectURL(entry.url);
 	}
 
+	function canRequestThumbnail(plexServerId: number): boolean {
+		// An empty response is authoritative, unlike the initial state before setup.
+		return (!accountStore.accountsLoaded && accountStore.accounts.length === 0)
+			|| accountStore.accounts.some((account) =>
+				account.isEnabled && account.isValidated && account.plexServerAccess.includes(plexServerId));
+	}
+
 	const getters = {
 		photoPreviewSize: computed<IPhotoPreviewSize>(() => currentPhotoPreviewSize()),
+		canRequestThumbnail,
 	};
 	return {
 		...toRefs(state), ...actions, ...getters,
