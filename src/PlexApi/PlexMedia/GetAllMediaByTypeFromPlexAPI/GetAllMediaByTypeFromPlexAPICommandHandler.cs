@@ -123,9 +123,34 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
                     .LogIfFailed();
 
             var items = (page.Metadata ?? []).Select(static item => item.ToMediaItemDTO()).ToList();
-            if (page.TotalSize.HasValue)
-                totalSize = page.TotalSize.Value;
-            if (items.Count != Math.Min(paging.Size, totalSize - paging.Offset))
+
+            // A page whose declared window does not match its items cannot be trusted.
+            if (page.Size is { } pageSize && pageSize != items.Count)
+                return Result
+                    .Fail<List<LibraryMediaItemDTO>>(
+                        "Plex returned a library media page whose reported size does not match its items"
+                    )
+                    .LogIfFailed();
+
+            // A shrinking total means the enumeration changed mid-sync; fail closed instead of
+            // persisting a partial inventory that would delete items locally.
+            if (page.TotalSize is { } updatedTotal && updatedTotal < totalSize)
+                return Result
+                    .Fail<List<LibraryMediaItemDTO>>("Plex shrank the library media total during enumeration")
+                    .LogIfFailed();
+
+            if (page.TotalSize is { } grownTotal && grownTotal > totalSize)
+                totalSize = grownTotal;
+
+            if (items.Count > paging.Size)
+                return Result
+                    .Fail<List<LibraryMediaItemDTO>>("Plex returned more library media items than requested")
+                    .LogIfFailed();
+
+            // Plex may legitimately cap a page below the requested size; advancing by the
+            // actual count keeps the loop moving. An empty page before the reported end
+            // makes no progress and would loop forever.
+            if (items.Count == 0)
                 return Result
                     .Fail<List<LibraryMediaItemDTO>>("Plex returned an incomplete library media page")
                     .LogIfFailed();
