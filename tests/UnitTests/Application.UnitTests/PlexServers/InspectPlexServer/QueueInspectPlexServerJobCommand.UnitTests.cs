@@ -30,7 +30,7 @@ public class QueueInspectPlexServerJobCommandUnitTests : BaseCommandUnitTest<Que
             null
         );
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns("node");
+        scheduler.Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>())).ReturnsAsync("node");
         scheduler.Setup(x => x.Exists(It.IsAny<JobKey>(), CancellationToken)).ReturnsAsync(false);
         scheduler
             .Setup(x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), CancellationToken))

@@ -48,13 +48,14 @@ public class GetAllBackgroundJobsEndpoint
             if (result.Count > 0)
             {
                 // Quartz can record the outcome before releasing the running fire. Match only this scheduler boot.
+                var instanceId = await _schedulerService.GetSchedulerInstanceId(ct);
                 var ids = result.Select(x => x.Id).ToArray();
                 var finished = await _dbContext
                     .SqlQuery<string>(
                         $"""
                         SELECT FIRE_INSTANCE_ID AS Value FROM QRTZ_EXECUTION_HISTORY
                         WHERE SCHED_NAME = {_schedulerService.SchedulerName}
-                          AND INSTANCE_NAME = {_schedulerService.SchedulerInstanceId}
+                          AND INSTANCE_NAME = {instanceId}
                         """
                     )
                     .Where(id => ids.Contains(id))

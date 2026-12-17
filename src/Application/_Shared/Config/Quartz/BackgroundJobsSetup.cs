@@ -36,6 +36,8 @@ public sealed class BackgroundJobsSetup : IBackgroundJobsSetup
     {
         return await Result.Try(async Task () =>
         {
+            // ListenerManager is synchronous, but Quartz may still be building the scheduler.
+            await _scheduler.GetStatus(cancellationToken);
             RegisterListeners();
 
             if (_appRuntimeInfo.IsIntegrationTestMode)

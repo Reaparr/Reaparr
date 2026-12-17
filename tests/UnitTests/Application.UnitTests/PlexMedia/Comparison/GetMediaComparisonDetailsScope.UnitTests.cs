@@ -116,7 +116,7 @@ public class GetMediaComparisonDetailsScopeUnitTests : BaseUnitTest
         // Arrange
         var (remote, owned) = await SetupLibrariesAsync(mediaType);
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns("test-scheduler");
+        scheduler.Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>())).ReturnsAsync("test-scheduler");
         scheduler
             .Setup(x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), CancellationToken))
             .ReturnsAsync(new PagedResult<FireInstance>([], false))
@@ -161,7 +161,7 @@ public class GetMediaComparisonDetailsScopeUnitTests : BaseUnitTest
             .SetupGet(x => x.JobDetail)
             .Returns(JobBuilder.Create<PlexLibraryComparisonJob>().WithIdentity(key).Build());
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns("test-scheduler");
+        scheduler.Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>())).ReturnsAsync("test-scheduler");
         scheduler
             .Setup(x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), CancellationToken))
             .ReturnsAsync(

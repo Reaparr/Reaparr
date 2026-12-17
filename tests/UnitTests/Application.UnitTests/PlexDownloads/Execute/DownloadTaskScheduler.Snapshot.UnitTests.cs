@@ -16,7 +16,9 @@ public class DownloadTaskSchedulerSnapshotUnitTests : BaseUnitTest<DownloadTaskS
         var targetJobKey = DownloadJob.GetJobKey(target.Id);
         var otherJobKey = DownloadJob.GetJobKey(otherServer.Id);
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_INSTANCE_ID);
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_INSTANCE_ID);
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -91,7 +93,9 @@ public class DownloadTaskSchedulerSnapshotUnitTests : BaseUnitTest<DownloadTaskS
         var target = CreateKey(4);
         var jobKey = DownloadJob.GetJobKey(target.Id);
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_INSTANCE_ID);
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_INSTANCE_ID);
         var queryCount = 0;
         scheduler
             .Setup(x =>
@@ -161,7 +165,9 @@ public class DownloadTaskSchedulerSnapshotUnitTests : BaseUnitTest<DownloadTaskS
         var disappeared = CreateKey(8);
         var missingPayload = CreateKey(9);
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_INSTANCE_ID);
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_INSTANCE_ID);
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(

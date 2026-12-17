@@ -39,7 +39,10 @@ public class QuartzRunningJobUpdatesUnitTests : BaseUnitTest
         data["QRTZ_RECOVERY_DATA"] = "not-payload-recovery";
         var detail = JobBuilder.Create<LibrarySyncJob>().WithIdentity(key).UsingJobData(data).Build();
         var scheduler = new Mock<IScheduler>(MockBehavior.Strict);
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(LOCAL_NODE).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(CancellationToken))
+            .ReturnsAsync(LOCAL_NODE)
+            .Verifiable(Times.Once());
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -141,7 +144,10 @@ public class QuartzRunningJobUpdatesUnitTests : BaseUnitTest
         };
         var detail = JobBuilder.Create<LibrarySyncJob>().WithIdentity(key).UsingJobData(data).Build();
         var scheduler = new Mock<IScheduler>(MockBehavior.Strict);
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(LOCAL_NODE).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(CancellationToken))
+            .ReturnsAsync(LOCAL_NODE)
+            .Verifiable(Times.Once());
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -192,7 +198,10 @@ public class QuartzRunningJobUpdatesUnitTests : BaseUnitTest
         var payload = new LibrarySyncJobPayload(23, 71);
         var detail = JobBuilder.Create<LibrarySyncJob>().WithIdentity(key).UsingJobData(payload.ToJobDataMap()).Build();
         var scheduler = new Mock<IScheduler>(MockBehavior.Strict);
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(LOCAL_NODE).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(CancellationToken))
+            .ReturnsAsync(LOCAL_NODE)
+            .Verifiable(Times.Once());
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -260,7 +269,10 @@ public class QuartzRunningJobUpdatesUnitTests : BaseUnitTest
     {
         // Arrange
         var scheduler = new Mock<IScheduler>(MockBehavior.Strict);
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(LOCAL_NODE).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(CancellationToken))
+            .ReturnsAsync(LOCAL_NODE)
+            .Verifiable(Times.Once());
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -300,7 +312,10 @@ public class QuartzRunningJobUpdatesUnitTests : BaseUnitTest
         var firedAt = new DateTimeOffset(2026, 11, 18, 12, 0, 0, TimeSpan.Zero);
         var detail = JobBuilder.Create<LibrarySyncJob>().WithIdentity(key).Build();
         var scheduler = new Mock<IScheduler>(MockBehavior.Strict);
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(LOCAL_NODE).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(CancellationToken))
+            .ReturnsAsync(LOCAL_NODE)
+            .Verifiable(Times.Once());
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(

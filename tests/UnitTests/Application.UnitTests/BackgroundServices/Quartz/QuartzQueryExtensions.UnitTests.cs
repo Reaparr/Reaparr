@@ -207,7 +207,10 @@ public class QuartzQueryExtensionsUnitTests : BaseUnitTest
             _ => new JobKey(key.Name, key.Group),
         };
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(LOCAL_NODE).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(CancellationToken))
+            .ReturnsAsync(LOCAL_NODE)
+            .Verifiable(Times.Once());
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -261,7 +264,10 @@ public class QuartzQueryExtensionsUnitTests : BaseUnitTest
         }
         else
         {
-            scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(LOCAL_NODE).Verifiable(Times.Once());
+            scheduler
+                .Setup(x => x.GetSchedulerInstanceId(CancellationToken))
+                .ReturnsAsync(LOCAL_NODE)
+                .Verifiable(Times.Once());
             scheduler
                 .Setup(x =>
                     x.QueryFireInstances(
@@ -380,6 +386,27 @@ public class QuartzQueryExtensionsUnitTests : BaseUnitTest
     }
 
     [Test]
+    public async Task ShouldPropagateSchedulerResolutionFailure_WhenQueryingLocalFirings()
+    {
+        // Arrange
+        var failure = new InvalidOperationException("Scheduler initialization failed");
+        var scheduler = Mock.Mock<IScheduler>();
+        scheduler.Setup(x => x.GetSchedulerInstanceId(CancellationToken)).ThrowsAsync(failure);
+
+        // Act
+        var exception = await Should.ThrowAsync<InvalidOperationException>(() =>
+            scheduler.Object.GetLocalExecutingFireInstances(CancellationToken)
+        );
+
+        // Assert
+        exception.ShouldBeSameAs(failure);
+        scheduler.Verify(
+            x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), It.IsAny<CancellationToken>()),
+            Times.Never()
+        );
+    }
+
+    [Test]
     public async Task ShouldReturnAllLocalExecutingFiringsInOrder_WhenQuerySpansPages()
     {
         // Arrange
@@ -388,7 +415,10 @@ public class QuartzQueryExtensionsUnitTests : BaseUnitTest
         var second = CreateFire(null, "second");
         var third = CreateFire(key, "third");
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(LOCAL_NODE).Verifiable(Times.Exactly(2));
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(CancellationToken))
+            .ReturnsAsync(LOCAL_NODE)
+            .Verifiable(Times.Once());
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -433,7 +463,10 @@ public class QuartzQueryExtensionsUnitTests : BaseUnitTest
     {
         // Arrange
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(LOCAL_NODE).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(CancellationToken))
+            .ReturnsAsync(LOCAL_NODE)
+            .Verifiable(Times.Once());
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -479,7 +512,7 @@ public class QuartzQueryExtensionsUnitTests : BaseUnitTest
             Times.Never()
         );
         scheduler.Verify(x => x.QueryJobs(It.IsAny<JobQuery>(), It.IsAny<CancellationToken>()), Times.Never());
-        scheduler.VerifyGet(x => x.SchedulerInstanceId, Times.Never());
+        scheduler.Verify(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()), Times.Never());
     }
 
     [Test]
@@ -488,7 +521,10 @@ public class QuartzQueryExtensionsUnitTests : BaseUnitTest
         // Arrange
         var key = new JobKey("target", nameof(JobTypes.DownloadJob));
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(LOCAL_NODE).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(CancellationToken))
+            .ReturnsAsync(LOCAL_NODE)
+            .Verifiable(Times.Once());
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -533,7 +569,10 @@ public class QuartzQueryExtensionsUnitTests : BaseUnitTest
         var sameNameOtherGroup = new JobKey(key.Name, nameof(JobTypes.LibrarySyncJob));
         var other = new JobKey("other", key.Group);
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(LOCAL_NODE).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(CancellationToken))
+            .ReturnsAsync(LOCAL_NODE)
+            .Verifiable(Times.Once());
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -587,7 +626,10 @@ public class QuartzQueryExtensionsUnitTests : BaseUnitTest
         // Arrange
         var key = new JobKey("target", nameof(JobTypes.DownloadJob));
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(LOCAL_NODE).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(CancellationToken))
+            .ReturnsAsync(LOCAL_NODE)
+            .Verifiable(Times.Once());
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
