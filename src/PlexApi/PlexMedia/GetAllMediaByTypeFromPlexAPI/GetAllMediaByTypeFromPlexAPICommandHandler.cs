@@ -56,14 +56,25 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
         var mediaList = new List<LibraryMediaItemDTO>();
         var libraryKey = int.Parse(plexLibrary.Key);
 
-        // Get the total size of the library
+        var includeStreams =
+            mediaType
+            is PlexMediaType.Movie
+                or PlexMediaType.Episode
+                or PlexMediaType.MusicTrack
+                or PlexMediaType.OtherVideos;
+
+        // Use the same Plex API version and projection for the count and every page.
         var totalResponse = await client
             .Content.ListContentAsync(
                 libraryKey,
+                xPlexPmsApiVersion: includeStreams ? "1.0" : default(Option<string>),
                 xPlexContainerStart: 0,
                 xPlexContainerSize: 0,
                 type: (MediaType)mediaType.ToPlexMetadataTypeId(),
                 sort: "titleSort:asc",
+                includeMeta: BoolInt.True,
+                includeGuids: BoolInt.True,
+                includeOptionalElements: includeStreams ? "Stream" : default(Option<string>),
                 cancellationToken: ct
             )
             .ToResponse();
@@ -84,16 +95,12 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
         // Retrieve the media for this library
         var startTime = DateTime.UtcNow; // Start time for estimation
         var ratingKeys = new HashSet<int>();
-        var includeStreams =
-            mediaType
-            is PlexMediaType.Movie
-                or PlexMediaType.Episode
-                or PlexMediaType.MusicTrack
-                or PlexMediaType.OtherVideos;
 
-        while (mediaList.Count < totalSize)
+        // Plex offsets count returned rows, including duplicates when the library changes.
+        var nextOffset = 0;
+        while (nextOffset < totalSize)
         {
-            paging.StartPage(mediaList.Count, totalSize);
+            paging.StartPage(nextOffset, totalSize);
             var pageResponse = await client
                 .Content.ListContentAsync(
                     libraryKey,
@@ -108,72 +115,64 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
                     cancellationToken: ct
                 )
                 .ToResponse();
-            if (pageResponse.IsCancelledOrFailed)
-                return pageResponse.ToResult().LogIfFailed();
+            if (pageResponse.IsCancelled || ct.IsCancellationRequested)
+                return ResultExtensions.TaskIsCancelled(nameof(GetAllMediaByTypeFromPlexApiCommand)).LogIfFailed();
 
-            var page = pageResponse.Value.MediaContainer;
-            if (page is null || page.TotalSize is < 0)
-                return Result
-                    .Fail<List<LibraryMediaItemDTO>>("Plex returned an invalid library media page")
-                    .LogIfFailed();
-
-            if (page.Offset is { } offset && offset != paging.Offset)
-                return Result
-                    .Fail<List<LibraryMediaItemDTO>>("Plex returned a library media page at an unexpected offset")
-                    .LogIfFailed();
-
-            var items = (page.Metadata ?? []).Select(static item => item.ToMediaItemDTO()).ToList();
-
-            // A page whose declared window does not match its items cannot be trusted.
-            if (page.Size is { } pageSize && pageSize != items.Count)
-                return Result
-                    .Fail<List<LibraryMediaItemDTO>>(
-                        "Plex returned a library media page whose reported size does not match its items"
-                    )
-                    .LogIfFailed();
-
-            // A shrinking total means the enumeration changed mid-sync; fail closed instead of
-            // persisting a partial inventory that would delete items locally.
-            if (page.TotalSize is { } updatedTotal && updatedTotal < totalSize)
-                return Result
-                    .Fail<List<LibraryMediaItemDTO>>("Plex shrank the library media total during enumeration")
-                    .LogIfFailed();
-
-            if (page.TotalSize is { } grownTotal && grownTotal > totalSize)
-                totalSize = grownTotal;
-
-            if (items.Count > paging.Size)
-                return Result
-                    .Fail<List<LibraryMediaItemDTO>>("Plex returned more library media items than requested")
-                    .LogIfFailed();
-
-            // Plex may legitimately cap a page below the requested size; advancing by the
-            // actual count keeps the loop moving. An empty page before the reported end
-            // makes no progress and would loop forever.
-            if (items.Count == 0)
-                return Result
-                    .Fail<List<LibraryMediaItemDTO>>("Plex returned an incomplete library media page")
-                    .LogIfFailed();
-
-            foreach (var item in items)
+            if (pageResponse.IsFailed)
             {
-                if (!ratingKeys.Add(item.RatingKey))
-                    return Result
-                        .Fail<List<LibraryMediaItemDTO>>(
-                            $"Plex returned overlapping library media pages for library {plexLibrary.Name} with id {plexLibrary.Id} on server with id {plexLibrary.PlexServerId}"
-                        )
-                        .LogIfFailed();
-
-                mediaList.Add(item);
+                if (mediaList.Count == 0)
+                    return pageResponse.ToResult().LogIfFailed();
+                break;
             }
 
-            await SendProgress(plexLibrary.Id, mediaType, startTime, mediaList.Count, totalSize);
+            var page = pageResponse.Value.MediaContainer;
+            if (page?.Metadata is not { Count: > 0 } items || (page.Offset is { } offset && offset != nextOffset))
+            {
+                if (mediaList.Count == 0)
+                    return Result
+                        .Fail<List<LibraryMediaItemDTO>>("Plex returned no usable library media")
+                        .LogIfFailed();
+                break;
+            }
+
+            var previousCount = mediaList.Count;
+            foreach (var metadata in items)
+            {
+                var item = metadata.ToMediaItemDTO();
+                if (ratingKeys.Add(item.RatingKey))
+                    mediaList.Add(item);
+            }
+
+            if (mediaList.Count == previousCount)
+                break;
+
+            nextOffset += items.Count;
+            if (page.TotalSize is >= 0 and var updatedTotal)
+                totalSize = updatedTotal;
+
+            await SendProgress(
+                plexLibrary.Id,
+                mediaType,
+                startTime,
+                mediaList.Count,
+                Math.Max(mediaList.Count, totalSize)
+            );
 
             if (ct.IsCancellationRequested)
             {
                 return ResultExtensions.TaskIsCancelled(nameof(GetAllMediaByTypeFromPlexApiCommand)).LogIfFailed();
             }
         }
+
+        if (mediaList.Count < totalSize)
+            _log.Here()
+                .Warning(
+                    "Using partial Plex inventory for library {PlexLibraryId}: received {MediaCount} of {TotalSize} {MediaType} items",
+                    plexLibrary.Id,
+                    mediaList.Count,
+                    totalSize,
+                    mediaType
+                );
 
         _log.Here()
             .Information(
