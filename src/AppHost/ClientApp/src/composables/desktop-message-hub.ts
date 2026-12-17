@@ -10,6 +10,7 @@ declare const window: Window & {
 };
 
 export function sendDesktopMessage(message: DesktopMessageDTO): void {
+	if (!canSendDesktopMessage()) return;
 	window.external.sendMessage(JSON.stringify(message));
 }
 
