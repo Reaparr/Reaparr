@@ -22,7 +22,9 @@ public class MoveDownloadFileJobSchedulerUnitTests : BaseUnitTest<MoveDownloadFi
         context.SetupGet(x => x.JobDetail).Returns(jobDetail.Object);
         var runningChecks = 0;
 
-        Mock.Mock<IScheduler>().SetupGet(x => x.SchedulerInstanceId).Returns("test-scheduler");
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync("test-scheduler");
         Mock.Mock<IScheduler>()
             .Setup(x =>
                 x.QueryFireInstances(
@@ -88,7 +90,9 @@ public class MoveDownloadFileJobSchedulerUnitTests : BaseUnitTest<MoveDownloadFi
             PlexServerId = 1,
             PlexLibraryId = 1,
         };
-        Mock.Mock<IScheduler>().SetupGet(x => x.SchedulerInstanceId).Returns("test-scheduler");
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync("test-scheduler");
         var jobKey = MoveDownloadFileJob.GetJobKey(key.Id);
         var jobDetail = new Mock<IJobDetail>();
         jobDetail.SetupGet(x => x.Key).Returns(jobKey);
@@ -150,7 +154,9 @@ public class MoveDownloadFileJobSchedulerUnitTests : BaseUnitTest<MoveDownloadFi
         var trigger = new Mock<ITrigger>();
         trigger.SetupGet(x => x.Key).Returns(new TriggerKey(jobKey.Name, jobKey.Group));
 
-        Mock.Mock<IScheduler>().SetupGet(x => x.SchedulerInstanceId).Returns("test-scheduler");
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync("test-scheduler");
         Mock.Mock<IScheduler>()
             .Setup(x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), CancellationToken))
             .Returns(new ValueTask<PagedResult<FireInstance>>(new PagedResult<FireInstance>([], false)))
@@ -218,7 +224,9 @@ public class MoveDownloadFileJobSchedulerUnitTests : BaseUnitTest<MoveDownloadFi
         var trigger = new Mock<ITrigger>();
         trigger.SetupGet(x => x.Key).Returns(new TriggerKey(jobKey.Name, jobKey.Group));
 
-        Mock.Mock<IScheduler>().SetupGet(x => x.SchedulerInstanceId).Returns("test-scheduler");
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync("test-scheduler");
         Mock.Mock<IScheduler>()
             .Setup(x => x.Exists(jobKey, CancellationToken))
             .ReturnsAsync(true)
@@ -275,7 +283,9 @@ public class MoveDownloadFileJobSchedulerUnitTests : BaseUnitTest<MoveDownloadFi
 
         IJobDetail? scheduledDetail = null;
 
-        Mock.Mock<IScheduler>().SetupGet(x => x.SchedulerInstanceId).Returns("test-scheduler");
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync("test-scheduler");
         Mock.Mock<IScheduler>()
             .Setup(x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), CancellationToken))
             .Returns(new ValueTask<PagedResult<FireInstance>>(new PagedResult<FireInstance>([], false)))
@@ -348,7 +358,9 @@ public class MoveDownloadFileJobSchedulerUnitTests : BaseUnitTest<MoveDownloadFi
         var otherJob = new Mock<IJobDetail>();
         otherJob.SetupGet(x => x.JobDataMap).Returns(new MoveDownloadFileJobPayload(otherKey).ToJobDataMap());
 
-        Mock.Mock<IScheduler>().SetupGet(x => x.SchedulerInstanceId).Returns("test-scheduler");
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync("test-scheduler");
         Mock.Mock<IScheduler>()
             .Setup(x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), CancellationToken.None))
             .Returns(new ValueTask<PagedResult<FireInstance>>(new PagedResult<FireInstance>([], false)))

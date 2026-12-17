@@ -29,7 +29,7 @@ public class InvalidateLibraryComparisonJobsCommandUnitTests
             .SetupGet(x => x.JobDataMap)
             .Returns(new PlexLibraryComparisonJobPayload(7, 8).ToJobDataMap());
 
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns("test-scheduler");
+        scheduler.Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>())).ReturnsAsync("test-scheduler");
         scheduler
             .Setup(x =>
                 x.QueryJobs(
@@ -457,7 +457,7 @@ public class InvalidateLibraryComparisonJobsCommandUnitTests
         const string schedulerInstanceId = "test-scheduler";
         var jobDetail = new Mock<IJobDetail>();
         jobDetail.SetupGet(x => x.JobDataMap).Returns(payload.ToJobDataMap());
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(schedulerInstanceId);
+        scheduler.Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>())).ReturnsAsync(schedulerInstanceId);
         scheduler
             .Setup(x =>
                 x.QueryJobs(

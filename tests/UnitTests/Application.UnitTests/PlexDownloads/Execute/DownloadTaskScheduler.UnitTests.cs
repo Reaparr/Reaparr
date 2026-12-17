@@ -9,7 +9,9 @@ public class DownloadTaskSchedulerUnitTests : BaseUnitTest<DownloadTaskScheduler
     [Test]
     public async Task ShouldSucceed_WhenJobCompletesBeforeInterrupt()
     {
-        Mock.Mock<IScheduler>().SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_INSTANCE_ID);
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_INSTANCE_ID);
         // Arrange
         var key = new DownloadTaskKey
         {
@@ -56,7 +58,9 @@ public class DownloadTaskSchedulerUnitTests : BaseUnitTest<DownloadTaskScheduler
     [Test]
     public async Task ShouldFail_WhenJobRemainsRunningAfterInterruptFails()
     {
-        Mock.Mock<IScheduler>().SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_INSTANCE_ID);
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_INSTANCE_ID);
         // Arrange
         var key = new DownloadTaskKey
         {
@@ -111,7 +115,10 @@ public class DownloadTaskSchedulerUnitTests : BaseUnitTest<DownloadTaskScheduler
         var scheduler = Mock.Mock<IScheduler>();
         var running = false;
         var interrupted = false;
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_INSTANCE_ID).Verifiable(Times.Exactly(3));
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_INSTANCE_ID)
+            .Verifiable(Times.Exactly(3));
         scheduler
             .Setup(x => x.QueryFireInstances(It.Is<FireInstanceQuery>(q => IsRunningQuery(q, 0)), CancellationToken))
             .ReturnsAsync(() => new PagedResult<FireInstance>(running ? [CreateFireInstance(key)] : [], false))
@@ -151,7 +158,9 @@ public class DownloadTaskSchedulerUnitTests : BaseUnitTest<DownloadTaskScheduler
     [Test]
     public async Task ShouldDeleteQueuedJob_WhenStoppingQueuedDownload()
     {
-        Mock.Mock<IScheduler>().SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_INSTANCE_ID);
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_INSTANCE_ID);
         // Arrange
         var key = new DownloadTaskKey
         {
@@ -206,7 +215,9 @@ public class DownloadTaskSchedulerUnitTests : BaseUnitTest<DownloadTaskScheduler
     [Test]
     public async Task ShouldReturnCancelledResult_WhenCompletionWaitIsCancelled()
     {
-        Mock.Mock<IScheduler>().SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_INSTANCE_ID);
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_INSTANCE_ID);
         // Arrange
         var key = new DownloadTaskKey
         {
@@ -289,7 +300,9 @@ public class DownloadTaskSchedulerUnitTests : BaseUnitTest<DownloadTaskScheduler
     [Test]
     public async Task ShouldReplaceInactiveJob_WhenStartingDownload()
     {
-        Mock.Mock<IScheduler>().SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_INSTANCE_ID);
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_INSTANCE_ID);
         // Arrange
         var key = new DownloadTaskKey
         {
@@ -347,7 +360,9 @@ public class DownloadTaskSchedulerUnitTests : BaseUnitTest<DownloadTaskScheduler
     [Test]
     public async Task ShouldReturnQueuedKeyForRequestedServer()
     {
-        Mock.Mock<IScheduler>().SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_INSTANCE_ID);
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_INSTANCE_ID);
         // Arrange
         var targetKey = new DownloadTaskKey
         {

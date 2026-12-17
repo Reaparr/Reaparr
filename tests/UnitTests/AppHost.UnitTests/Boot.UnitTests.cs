@@ -479,7 +479,9 @@ public class BootUnitTests : BaseUnitTest<Boot>
                 return new ValueTask(releaseStandby.Task);
             })
             .Verifiable(Times.Once());
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns("boot-shutdown-test");
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync("boot-shutdown-test");
         scheduler
             .Setup(x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), CancellationToken.None))
             .ReturnsAsync(new PagedResult<FireInstance>([], false))

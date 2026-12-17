@@ -267,7 +267,9 @@ public class GetMusicMediaComparisonDetailsCommandUnitTests : BaseCommandUnitTes
                         )
             )
             .Verifiable(Times.Once());
-        Mock.Mock<IScheduler>().SetupGet(x => x.SchedulerInstanceId).Returns("test-scheduler");
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync("test-scheduler");
         Mock.Mock<IScheduler>()
             .Setup(x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), CancellationToken))
             .ReturnsAsync(new PagedResult<FireInstance>([], false));

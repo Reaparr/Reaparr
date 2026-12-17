@@ -17,7 +17,7 @@ public class GetAllBackgroundJobsEndpointUnitTests
         var executionContexts = executingJobs.ToList();
         var scheduler = Mock.Mock<IScheduler>();
         scheduler.SetupGet(x => x.SchedulerName).Returns("Reaparr Scheduler");
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns("test-scheduler");
+        scheduler.Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>())).ReturnsAsync("test-scheduler");
         var firingItems = executionContexts
             .Select(context =>
             {
@@ -137,6 +137,41 @@ public class GetAllBackgroundJobsEndpointUnitTests
 
     private static T Deserialize<T>(string json) =>
         JsonSerializer.Deserialize<T>(json, DefaultJsonSerializerOptions.ConfigStandard)!;
+
+    [Test]
+    public async Task ShouldWaitForSchedulerIdentity_WhenBackgroundJobsAreRequestedDuringStartup()
+    {
+        // Arrange
+        SetupScheduler([]);
+        var scheduler = Mock.Mock<IScheduler>();
+        var identity = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .Returns(new ValueTask<string>(identity.Task));
+
+        // Act
+        var request = TestEndpointHandleAsync(new GetAllBackgroundJobsEndpointRequest());
+        request.IsCompleted.ShouldBeFalse();
+        scheduler.Verify(
+            x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), It.IsAny<CancellationToken>()),
+            Times.Never()
+        );
+        identity.SetResult("test-scheduler");
+        var response = (await request).Response;
+
+        // Assert
+        response.ShouldNotBeNull();
+        response.IsSuccess.ShouldBeTrue();
+        response.Value.ShouldNotBeNull().ShouldBeEmpty();
+        scheduler.Verify(
+            x =>
+                x.QueryFireInstances(
+                    It.Is<FireInstanceQuery>(q => q.SchedulerInstanceId == "test-scheduler"),
+                    It.IsAny<CancellationToken>()
+                ),
+            Times.Once()
+        );
+    }
 
     [Test]
     public async Task ShouldReturnEmptyList_WhenNoBackgroundJobIsRunning()

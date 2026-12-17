@@ -235,7 +235,7 @@ public class RefreshPlexMusicLibraryComparisonReuseCommandUnitTests
             .Verifiable(Times.Exactly(3));
 
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns("test-scheduler");
+        scheduler.Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>())).ReturnsAsync("test-scheduler");
         scheduler
             .SetupSequence(x => x.QueryJobs(It.IsAny<JobQuery>(), CancellationToken))
             .Throws(new InvalidOperationException("comparison scheduler unavailable"))
@@ -373,7 +373,7 @@ public class RefreshPlexMusicLibraryComparisonReuseCommandUnitTests
     )
     {
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns("test-scheduler");
+        scheduler.Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>())).ReturnsAsync("test-scheduler");
         var times = shouldInvalidate ? Times.Once() : Times.Never();
         scheduler
             .Setup(x => x.QueryJobs(It.IsAny<JobQuery>(), CancellationToken))

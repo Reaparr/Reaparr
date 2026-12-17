@@ -14,7 +14,10 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         var key = new JobKey("requested", nameof(JobTypes.LibrarySyncJob));
         var unrelatedKey = new JobKey(key.Name, nameof(JobTypes.DownloadJob));
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_NODE).Verifiable(Times.Exactly(2));
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_NODE)
+            .Verifiable(Times.Exactly(2));
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -61,8 +64,8 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         var expectedSucceeded = deleted || !stillCancellable;
         var scheduler = Mock.Mock<IScheduler>();
         scheduler
-            .SetupGet(x => x.SchedulerInstanceId)
-            .Returns(SCHEDULER_NODE)
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_NODE)
             .Verifiable(Times.Exactly(expectedSucceeded ? 2 : 1));
         scheduler
             .Setup(x =>
@@ -117,7 +120,10 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         var key = new JobKey("completed-trigger", nameof(JobTypes.LibrarySyncJob));
         var triggerQueries = 0;
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_NODE).Verifiable(Times.Exactly(2));
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_NODE)
+            .Verifiable(Times.Exactly(2));
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -165,7 +171,10 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         var key = new JobKey("started-during-delete", nameof(JobTypes.LibrarySyncJob));
         var executionQueries = 0;
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_NODE).Verifiable(Times.Exactly(2));
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_NODE)
+            .Verifiable(Times.Exactly(2));
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -228,8 +237,8 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         var callerToken = caller.Token;
         var scheduler = Mock.Mock<IScheduler>();
         scheduler
-            .SetupGet(x => x.SchedulerInstanceId)
-            .Returns(SCHEDULER_NODE)
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_NODE)
             .Verifiable(Times.Exactly(waitForCompletion ? 2 : 1));
         scheduler
             .Setup(x =>
@@ -308,7 +317,10 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         var key = new JobKey("running", nameof(JobTypes.LibrarySyncJob));
         var executionQueries = 0;
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_NODE).Verifiable(Times.Exactly(2));
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_NODE)
+            .Verifiable(Times.Exactly(2));
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -366,7 +378,10 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
             ? new OperationCanceledException("Completion was cancelled")
             : new InvalidOperationException("Completion lookup failed");
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_NODE).Verifiable(Times.Exactly(2));
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_NODE)
+            .Verifiable(Times.Exactly(2));
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -426,7 +441,10 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         using var caller = new CancellationTokenSource();
         var callerToken = caller.Token;
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_NODE).Verifiable(Times.Exactly(2));
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_NODE)
+            .Verifiable(Times.Exactly(2));
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -489,7 +507,10 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         var callerToken = caller.Token;
         var failure = new OperationCanceledException(callerToken);
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_NODE).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_NODE)
+            .Verifiable(Times.Once());
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -527,7 +548,10 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         using var caller = new CancellationTokenSource();
         var callerToken = caller.Token;
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_NODE).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_NODE)
+            .Verifiable(Times.Once());
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -567,7 +591,10 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         var executionQueries = 0;
         var queriedTokens = new List<CancellationToken>();
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_NODE).Verifiable(Times.Exactly(2));
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_NODE)
+            .Verifiable(Times.Exactly(2));
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -610,7 +637,10 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         var key = new JobKey("timed-out", nameof(JobTypes.LibrarySyncJob));
         CancellationToken timeoutToken = default;
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_NODE).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_NODE)
+            .Verifiable(Times.Once());
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -651,7 +681,10 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         await caller.CancelAsync();
         var callerToken = caller.Token;
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_NODE).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_NODE)
+            .Verifiable(Times.Once());
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -689,7 +722,10 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         var key = new JobKey("lookup-failed", nameof(JobTypes.LibrarySyncJob));
         var failure = new InvalidOperationException("Cannot inspect execution");
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_NODE).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_NODE)
+            .Verifiable(Times.Once());
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -729,7 +765,7 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         result.IsSuccess.ShouldBeTrue();
         result.IsCancelled.ShouldBeFalse();
         result.Errors.Count.ShouldBe(0);
-        scheduler.VerifyGet(x => x.SchedulerInstanceId, Times.Never());
+        scheduler.Verify(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()), Times.Never());
         scheduler.Verify(
             x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), It.IsAny<CancellationToken>()),
             Times.Never()
@@ -747,7 +783,10 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         var callerToken = caller.Token;
         var queriedTokens = new List<CancellationToken>();
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_NODE).Verifiable(Times.Exactly(2));
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_NODE)
+            .Verifiable(Times.Exactly(2));
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -792,7 +831,10 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         var lastFailure = new InvalidOperationException("Last failing wait");
         var executionQueries = 0;
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_NODE).Verifiable(Times.Exactly(3));
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_NODE)
+            .Verifiable(Times.Exactly(3));
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -840,7 +882,10 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         await caller.CancelAsync();
         var callerToken = caller.Token;
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_NODE).Verifiable(Times.Exactly(2));
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_NODE)
+            .Verifiable(Times.Exactly(2));
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -880,7 +925,10 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
     {
         // Arrange
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_NODE).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_NODE)
+            .Verifiable(Times.Once());
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -913,7 +961,10 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         var key = new JobKey("finishing", nameof(JobTypes.LibrarySyncJob));
         var executionQueries = 0;
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_NODE).Verifiable(Times.Exactly(2));
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_NODE)
+            .Verifiable(Times.Exactly(2));
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -949,7 +1000,10 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         await caller.CancelAsync();
         var callerToken = caller.Token;
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_NODE).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_NODE)
+            .Verifiable(Times.Once());
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -986,7 +1040,10 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         // Arrange
         var failure = new InvalidOperationException("Scheduler lookup failed");
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_NODE).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_NODE)
+            .Verifiable(Times.Once());
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -1020,7 +1077,10 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         var key = new JobKey("never-finishes", nameof(JobTypes.LibrarySyncJob));
         var executionQueries = 0;
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns(SCHEDULER_NODE).Verifiable(Times.AtLeastOnce());
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_NODE)
+            .Verifiable(Times.AtLeastOnce());
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -1050,7 +1110,7 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         elapsed.Elapsed.ShouldBeGreaterThanOrEqualTo(TimeSpan.FromSeconds(30));
         executionQueries.ShouldBeGreaterThan(1);
         scheduler.Verify();
-        scheduler.VerifyGet(x => x.SchedulerInstanceId, Times.Exactly(executionQueries));
+        scheduler.Verify(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()), Times.Exactly(executionQueries));
         scheduler.Verify(
             x =>
                 x.QueryFireInstances(

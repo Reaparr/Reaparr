@@ -73,7 +73,9 @@ public class ApplyOwnedMovieComparisonStateCommandUnitTests : BaseCommandUnitTes
         await SetLibraryUpdatedAtAsync(ownedLibrary.Id, new DateTime(2026, 7, 22, 10, 5, 0, DateTimeKind.Utc));
 
         var ownedMovie = await GetLibraryMovieAsync(ownedLibrary.Id);
-        Mock.Mock<IScheduler>().SetupGet(x => x.SchedulerInstanceId).Returns("test-scheduler");
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync("test-scheduler");
         Mock.Mock<IScheduler>()
             .Setup(x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), It.IsAny<CancellationToken>()))
             .Returns(new ValueTask<PagedResult<FireInstance>>(new PagedResult<FireInstance>([], false)));
@@ -175,7 +177,9 @@ public class ApplyOwnedMovieComparisonStateCommandUnitTests : BaseCommandUnitTes
         await SetOwnedOverrideAsync(ownedLibrary.PlexServerId, true);
 
         var ownedMovie = await GetLibraryMovieAsync(ownedLibrary.Id);
-        Mock.Mock<IScheduler>().SetupGet(x => x.SchedulerInstanceId).Returns("test-scheduler");
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync("test-scheduler");
         Mock.Mock<IScheduler>()
             .Setup(x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), It.IsAny<CancellationToken>()))
             .Returns(new ValueTask<PagedResult<FireInstance>>(new PagedResult<FireInstance>([], false)));

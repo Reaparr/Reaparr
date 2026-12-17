@@ -13,7 +13,7 @@ public class MoveDownloadFileJobSchedulerSnapshotUnitTests : BaseUnitTest<MoveDo
         var targetJobKey = MoveDownloadFileJob.GetJobKey(target.Id);
         var otherJobKey = MoveDownloadFileJob.GetJobKey(otherServer.Id);
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns("snapshot-node");
+        scheduler.Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>())).ReturnsAsync("snapshot-node");
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -61,7 +61,7 @@ public class MoveDownloadFileJobSchedulerSnapshotUnitTests : BaseUnitTest<MoveDo
         var key = MoveDownloadFileJob.GetJobKey(target.Id);
         var unrelated = new JobKey("other", nameof(JobTypes.DownloadJob));
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns("snapshot-node");
+        scheduler.Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>())).ReturnsAsync("snapshot-node");
         scheduler
             .Setup(x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), CancellationToken.None))
             .ReturnsAsync(new PagedResult<FireInstance>([CreateFiring(unrelated)], false))
@@ -103,7 +103,7 @@ public class MoveDownloadFileJobSchedulerSnapshotUnitTests : BaseUnitTest<MoveDo
         var cron = CreateKey(6);
         var disappeared = CreateKey(7);
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.SchedulerInstanceId).Returns("snapshot-node");
+        scheduler.Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>())).ReturnsAsync("snapshot-node");
         scheduler
             .Setup(x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), CancellationToken.None))
             .ReturnsAsync(new PagedResult<FireInstance>([], false))

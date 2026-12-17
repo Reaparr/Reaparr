@@ -385,6 +385,7 @@ public static partial class QuartzExtensions
         CancellationToken cancellationToken = default
     )
     {
+        var instanceId = await scheduler.GetSchedulerInstanceId(cancellationToken);
         var firings = new List<FireInstance>();
         var skip = 0;
         while (true)
@@ -392,7 +393,7 @@ public static partial class QuartzExtensions
             var page = await scheduler.QueryFireInstances(
                 new FireInstanceQuery
                 {
-                    SchedulerInstanceId = scheduler.SchedulerInstanceId,
+                    SchedulerInstanceId = instanceId,
                     State = FireInstanceState.Executing,
                     Skip = skip,
                     Take = PagedQuery.DefaultTake,
