@@ -527,6 +527,43 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
         Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
     }
 
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldReportRetryableTimeout_WhenProbeExceedsProbeTimeout(bool fallback)
+    {
+        // Arrange
+        await SetupDatabase(90214, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+            config.MovieDownloadTasksCount = 1;
+        });
+
+        var downloadTask = await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
+        var handler = new HangingProbeHandler(fallback ? HttpStatusCode.Forbidden : null);
+        using var httpClient = new HttpClient(handler);
+        Mock.Mock<IHttpClientFactory>().Setup(x => x.CreateClient(It.IsAny<string>())).Returns(httpClient);
+        var sut = Mock.Create<GetDirectDownloadUrlCommandHandler>(
+            new TypedParameter(typeof(IReaparrDbContext), IDbContext),
+            new TypedParameter(typeof(TimeSpan?), (TimeSpan?)TimeSpan.FromMilliseconds(200))
+        );
+
+        // Act
+        var result = await sut.ExecuteAsync(
+            new GetDirectDownloadUrlCommand(downloadTask.PlexServerId, downloadTask.FileLocationUrl),
+            CancellationToken
+        );
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.IsServerUnreachable().ShouldBeTrue();
+        result.ToResult().FindStatusCode().ShouldBe((int)HttpStatusCode.RequestTimeout);
+        result.Errors.ShouldContain(x => x.Message.Contains("Direct download URL probe timed out"));
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
+    }
+
     private GetDirectDownloadUrlCommandHandler CreateSut() =>
         Mock.Create<GetDirectDownloadUrlCommandHandler>(new TypedParameter(typeof(IReaparrDbContext), IDbContext));
 
@@ -613,6 +650,22 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
             DefaultProbeStarted.TrySetResult();
             var defaultStatusCode = await DefaultProbeResult.Task.WaitAsync(cancellationToken);
             return new HttpResponseMessage(defaultStatusCode) { RequestMessage = request };
+        }
+    }
+
+    private sealed class HangingProbeHandler(HttpStatusCode? initialStatus = null) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
+        {
+            var hasDownloadFlag = request.RequestUri?.Query.Contains("download=1", StringComparison.Ordinal) == true;
+            if (!hasDownloadFlag && initialStatus is { } status)
+                return new HttpResponseMessage(status) { RequestMessage = request };
+
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("Probe should have been cancelled by its timeout.");
         }
     }
 
