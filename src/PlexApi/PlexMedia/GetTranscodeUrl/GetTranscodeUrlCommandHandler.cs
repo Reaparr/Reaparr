@@ -70,7 +70,7 @@ public class GetTranscodeUrlCommandHandler : ICommandHandler<GetTranscodeUrlComm
         );
 
         if (decisionResult.IsFailed)
-            return decisionResult.ToResult().LogError();
+            return decisionResult.ToResult();
 
         var decisionSummary = decisionResult.Value;
 

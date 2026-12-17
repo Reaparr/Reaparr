@@ -64,7 +64,7 @@ public class DeterminePlexDownloadClientCommandHandler
         );
 
         if (decisionResult.IsFailed)
-            return decisionResult.ToResult().LogIfFailed();
+            return decisionResult.ToResult();
 
         var clientType = decisionResult.Value.SuggestedClientType;
         _log.Here()

@@ -248,6 +248,41 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         };
 
     [Test]
+    public async Task ShouldRejectPlayback_WhenPlexReportsTooManyActiveStreamsOverHttp200()
+    {
+        // Arrange
+        await SetupDatabase(4112, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+        });
+        var server = await IDbContext.PlexServers.SingleAsync(CancellationToken);
+        const string reason = "You have too many active streams.";
+        using var fixture = SetupFactory(
+            HttpStatusCode.OK,
+            new
+            {
+                MediaContainer = new
+                {
+                    size = 0,
+                    generalDecisionCode = 2007,
+                    generalDecisionText = reason,
+                },
+            }
+        );
+
+        // Act
+        var result = await Sut.ExecuteAsync(CreateCommand(server.Id), CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        var error = result.Errors.Single().ShouldBeOfType<PlexError>();
+        error.Code.ShouldBe(2007);
+        error.Message.ShouldBe(reason);
+        Mock.Mock<IPlexApiClientFactory>().Verify();
+    }
+
+    [Test]
     public async Task ShouldReturnFailedResult_WhenDecisionResponseIsMissingMediaContainer()
     {
         // Arrange

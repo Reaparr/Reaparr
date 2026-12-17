@@ -812,11 +812,8 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
 
         result.IsFailed.ShouldBeTrue();
         result.ShouldBeSameAs(networkErrorResult);
-        var error = TestCorrelator
-            .GetLogEventsFromCurrentContext()
-            .Where(x => x.Level == LogEventLevel.Error)
-            .ShouldHaveSingleItem();
-        error.MessageTemplate.Text.ShouldStartWith(networkErrorResult.Errors[0].Message);
+        result.GetStatusCode().ShouldBe(504);
+        TestCorrelator.GetLogEventsFromCurrentContext().ShouldNotContain(x => x.Level == LogEventLevel.Error);
 
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
@@ -840,8 +837,11 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
     }
 
     [Test]
-    public async Task ShouldSetSourceUnavailableStatus_WhenDashCompletesWithNotFoundError()
+    [Arguments(400)]
+    [Arguments(404)]
+    public async Task ShouldSetSourceUnavailableStatus_WhenDashRejectsTheSource(int statusCode)
     {
+        // Arrange
         await SetupDatabase(12010, config =>
         {
             config.PlexServerCount = 1;
@@ -894,7 +894,10 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         var outputSubject = new Subject<string>();
         var completionSubject = new Subject<DashDownloadCompletedEventArgs>();
 
-        var notFoundResult = Result.Fail("dash-mpd-cli failed with not found").Add404NotFoundError();
+        var rejection =
+            statusCode == 400
+                ? ResultExtensions.Create400BadRequestResult("DASH manifest rejected")
+                : ResultExtensions.Create404NotFoundResult("DASH manifest missing");
 
         var dashWrapperMock = new Mock<IDashMpdCliWrapper>();
         dashWrapperMock.Setup(x => x.Progress).Returns(progressSubject.AsObservable());
@@ -904,17 +907,28 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
             .Setup(x => x.StartAsync(It.IsAny<DashMpdCliOptions>()))
             .Returns(() =>
             {
-                completionSubject.OnNext(new DashDownloadCompletedEventArgs(false, 1, notFoundResult));
-                return Task.FromResult(notFoundResult);
+                completionSubject.OnNext(new DashDownloadCompletedEventArgs(false, 1, rejection));
+                return Task.FromResult(rejection);
             });
         dashWrapperMock.Setup(x => x.StopAsync()).ReturnsAsync(Result.Ok());
         dashWrapperMock.Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask);
 
         var sut = CreateSut(dashWrapperMock);
+        using var logs = TestCorrelator.CreateContext();
+
+        // Act
         var result = await sut.Start(downloadTask.ToKey(), CancellationToken);
+        await sut.DisposeAsync();
 
+        // Assert
         result.IsFailed.ShouldBeTrue();
-
+        result.Errors.Count.ShouldBe(1);
+        result.GetStatusCode().ShouldBe(statusCode);
+        TestCorrelator
+            .GetLogEventsFromCurrentContext()
+            .ShouldNotContain(x =>
+                x.Level == LogEventLevel.Error && x.RenderMessage().Contains(rejection.Errors[0].Message)
+            );
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
                 x =>
@@ -1350,16 +1364,21 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         var serverMachineIdentifier = await dbContext.GetPlexServerMachineIdentifierById(downloadTask.PlexServerId);
 
         SetupSpeedLimit(serverMachineIdentifier, 0);
-        SetupCommandExecutor(Result.Ok(new GetTranscodeUrlResult
-        {
-            DownloadUrl = "https://plex.example/start.mpd",
-            TranscodedQuality = VideoQuality.SD,
-            VideoDecision = videoDecision,
-            AudioDecision = audioDecision,
-            Manifest = taskType == DownloadTaskType.MovieData && originalExtension == "mkv"
-                ? new DashManifestInfo(new DashRepresentation(1920, 1080, "avc1", null), null)
-                : null,
-        }));
+        SetupCommandExecutor(
+            Result.Ok(
+                new GetTranscodeUrlResult
+                {
+                    DownloadUrl = "https://plex.example/start.mpd",
+                    TranscodedQuality = VideoQuality.SD,
+                    VideoDecision = videoDecision,
+                    AudioDecision = audioDecision,
+                    Manifest =
+                        taskType == DownloadTaskType.MovieData && originalExtension == "mkv"
+                            ? new DashManifestInfo(new DashRepresentation(1920, 1080, "avc1", null), null)
+                            : null,
+                }
+            )
+        );
 
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
@@ -1406,8 +1425,9 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         capturedOptions.ShouldNotBeNull();
 
         result.Errors.Count.ShouldBe(0);
-        var expectedName = preserveName ? originalName : originalExtension == "mkv"
-            ? "Sample.Release.WEB-DL.1080p.mkv"
+        var expectedName =
+            preserveName ? originalName
+            : originalExtension == "mkv" ? "Sample.Release.WEB-DL.1080p.mkv"
             : "Sample.Release.WEB-DL.480p.mkv";
         var expectedFinalPath = Path.Combine(downloadTask.DownloadDirectory, expectedName);
         capturedOptions.Output.ShouldBe(expectedFinalPath);
@@ -1432,7 +1452,10 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
                 Times.Once()
             );
         Mock.Mock<INotificationHubService>()
-            .Verify(x => x.SendRefreshNotificationAsync(It.IsAny<RefreshDataType>()), preserveName ? Times.Never() : Times.Once());
+            .Verify(
+                x => x.SendRefreshNotificationAsync(It.IsAny<RefreshDataType>()),
+                preserveName ? Times.Never() : Times.Once()
+            );
     }
 
     [Test]

@@ -124,6 +124,18 @@ public class GetDashTranscodeDecisionCommandHandler
         var mediaContainer = decisionResponse.Value.MediaContainer;
         if (mediaContainer is null)
             return Result.Fail("Invalid decision response: missing MediaContainer").LogError();
+
+        // Plex can refuse playback in a successful HTTP response, before a manifest exists.
+        if (mediaContainer.GeneralDecisionCode == PlexErrorCodes.TooManyActiveStreams)
+        {
+            return Result.Fail(
+                new PlexError(mediaContainer.GeneralDecisionText ?? "Too many active Plex streams.")
+                {
+                    Code = PlexErrorCodes.TooManyActiveStreams,
+                }
+            );
+        }
+
         var summary = new GetDashTranscodeDecisionResult
         {
             GeneralDecisionCode = mediaContainer.GeneralDecisionCode?.ToString() ?? "unknown",

@@ -123,17 +123,18 @@ public class DownloadJob : IJob
 
             if (clientTypeResult.IsFailed)
             {
+                var failure = clientTypeResult.ToResult();
+                var status = DashPlexDownloadClient.IsStreamRejected(failure)
+                    ? DownloadStatus.SourceUnavailable
+                    : DownloadStatus.DownloadClientError;
                 await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
                     downloadTask.ToKey(),
-                    DownloadStatus.DownloadClientError,
-                    clientTypeResult.ToResult(),
+                    status,
+                    failure,
                     cancellationToken
                 );
-                await _eventPublisher.PublishAsync(
-                    new SendNotificationResult(clientTypeResult.ToResult()),
-                    cancellationToken
-                );
-                return clientTypeResult.ToResult();
+                await _eventPublisher.PublishAsync(new SendNotificationResult(failure), cancellationToken);
+                return failure;
             }
 
             var clientType = clientTypeResult.Value;
@@ -188,7 +189,12 @@ public class DownloadJob : IJob
                         && DirectPlexDownloadClient.HasAuthenticationFailure(startResult)
                     )
                         ? DownloadStatus.AuthError
-                    : startResult.Has404NotFoundError() ? DownloadStatus.SourceUnavailable
+                    : startResult.Has404NotFoundError()
+                    || (
+                        clientType == PlexDownloadClientType.Dash
+                        && DashPlexDownloadClient.IsStreamRejected(startResult)
+                    )
+                        ? DownloadStatus.SourceUnavailable
                     : startResult.IsServerUnreachable() ? DownloadStatus.ServerUnreachable
                     : startResult.HasStorageError() ? DownloadStatus.StorageError
                     : DownloadStatus.DownloadClientError;
@@ -240,7 +246,7 @@ public class DownloadJob : IJob
         if (executionResult.IsCancelledOrFailed)
         {
             context.SetResult(executionResult.IsCancelled ? JobStatus.Cancelled : JobStatus.Failed, executionResult);
-            executionResult.LogIfFailed();
+            ResultExtensions.LogIfFailed(executionResult);
             _telemetry.CaptureErrors(executionResult, TelemetryActivity.Download);
         }
 
