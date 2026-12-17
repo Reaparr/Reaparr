@@ -83,7 +83,7 @@ RUN case "${TARGETPLATFORM}" in \
 # Stage 3a - .NET runtime (Alpine/musl-based; compatible with the Alpine final image)
 FROM mcr.microsoft.com/dotnet/aspnet:11.0-alpine3.24 AS dotnet-runtime
 
-# Stage 3b - glibc donor: Ubuntu noble ships glibc 2.39, satisfying dash-mpd-cli's >= 2.38 requirement.
+# Stage 3b - Ubuntu noble supplies glibc 2.39 for the ARM64 dash-mpd-cli binary.
 # This stage is never included in the final image; only individual .so files are bind-mounted from it.
 FROM ubuntu:24.04 AS glibc-source
 
@@ -150,38 +150,14 @@ RUN apk add --no-cache bash icu-libs krb5-libs libgcc libintl libssl3 libstdc++ 
 ## Copy .NET runtime from official image
 COPY --from=dotnet-runtime /usr/share/dotnet /usr/share/dotnet
 
-## Copy glibc from the Ubuntu noble stage so that dash-mpd-cli (glibc-linked, requires >= 2.38)
-## can execute on musl Alpine. Only the three libs the binary actually needs are copied.
-## /lib64/ld-linux-*.so.2 is the ELF interpreter the kernel invokes for glibc-linked executables.
-## dotnet itself uses the Alpine/musl runtime copied above, so there is no loader conflict.
+## The ARM64 CLI needs glibc and its matching libgcc, not Alpine's musl-linked libgcc.
+## Keep them in the GNU loader's search path, separate from the .NET musl runtime.
 RUN --mount=type=bind,from=glibc-source,source=/lib,target=/mnt/glibc-src \
-    ARCH=$(uname -m) && \
-    case "${ARCH}" in \
-      x86_64) \
-        TRIPLE=x86_64-linux-gnu; \
-        LOADER=ld-linux-x86-64.so.2; \
-        LOADER_DEST=/lib64/${LOADER}; \
-        ;; \
-      aarch64) \
-        TRIPLE=aarch64-linux-gnu; \
-        LOADER=ld-linux-aarch64.so.1; \
-        LOADER_DEST=/lib/${LOADER}; \
-        ;; \
-      *) \
-        echo "Unsupported architecture: ${ARCH}"; \
-        exit 1; \
-        ;; \
-    esac && \
-    mkdir -p /lib/${TRIPLE} /lib64 && \
-    cp /mnt/glibc-src/${TRIPLE}/libc.so.6 /lib/${TRIPLE}/libc.so.6 && \
-    cp /mnt/glibc-src/${TRIPLE}/libm.so.6 /lib/${TRIPLE}/libm.so.6 && \
-    if [ -f "/mnt/glibc-src/${TRIPLE}/${LOADER}" ]; then \
-      cp "/mnt/glibc-src/${TRIPLE}/${LOADER}" "${LOADER_DEST}"; \
-    elif [ -f "/mnt/glibc-src/${LOADER}" ]; then \
-      cp "/mnt/glibc-src/${LOADER}" "${LOADER_DEST}"; \
-    else \
-      echo "Could not locate ${LOADER} in glibc donor stage"; \
-      exit 1; \
+    if [ "${TARGETPLATFORM}" = "linux/arm64" ]; then \
+      src=/mnt/glibc-src/aarch64-linux-gnu && \
+      mkdir -p /lib/aarch64-linux-gnu && \
+      cp "${src}/libc.so.6" "${src}/libm.so.6" "${src}/libgcc_s.so.1" /lib/aarch64-linux-gnu/ && \
+      cp "${src}/ld-linux-aarch64.so.1" /lib/ld-linux-aarch64.so.1; \
     fi
 
 ## Make dotnet command available
@@ -193,6 +169,14 @@ COPY --from=gpac-builder /src/gpac/bin/gcc/MP4Box /usr/local/bin/MP4Box
 ## Copy to final image
 WORKDIR /app
 COPY --from=back-end /app/publish .
+# Publish artifacts can lose execute bits. Verify the actual helper as the service user.
+RUN case "${TARGETPLATFORM}" in \
+      linux/amd64) DASH_CLI=/app/dash-mpd-cli/binary/dash-mpd-cli-linux-amd64 ;; \
+      linux/arm64) DASH_CLI=/app/dash-mpd-cli/binary/dash-mpd-cli-linux-aarch64 ;; \
+      *) echo "Unsupported TARGETPLATFORM: ${TARGETPLATFORM}"; exit 1 ;; \
+    esac && \
+    chmod 0755 "${DASH_CLI}" && \
+    s6-setuidgid abc "${DASH_CLI}" --version
 COPY --from=frontend-public / /app/wwwroot
 ## Static assets are served by the non-root abc user; normalize restrictive source modes.
 RUN chmod -R u=rwX,go=rX /app/wwwroot
