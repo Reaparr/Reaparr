@@ -665,10 +665,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
 
             if (
                 package is { IsSupportDownloadInRange: true, TotalFileSize: > 0, Chunks.Length: > 0 }
-                && (
-                    args.Error is HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded }
-                    || args.Error.InnerException is HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded }
-                )
+                && IsIncompleteTransfer(args.Error)
             )
             {
                 // The completion callback can advance beyond the last sampled progress update.
@@ -722,6 +719,27 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
             .Errors.OfType<ExceptionalError>()
             .Any(error => error.Exception is HttpRequestException { StatusCode: HttpStatusCode.Unauthorized });
 
+    /// <summary>
+    /// Detects a transfer that ended before the full payload was received: an HTTP response
+    /// that ended prematurely (HttpIOException with ResponseEnded) or a chunk that the download
+    /// service reports as incomplete. These failures leave the download incomplete and must
+    /// never be treated as successful completions; the received progress is persisted instead
+    /// so a later attempt can resume rather than restart from zero.
+    /// </summary>
+    private static bool IsIncompleteTransfer(Exception? exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (
+                current is HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded }
+                || current is Downloader.Exceptions.IncompleteDownloadException
+            )
+                return true;
+        }
+
+        return false;
+    }
+
     internal static bool HasAuthenticationFailure(Result result) =>
         result.Has401UnauthorizedError() || HasUnauthorizedTransfer(result);
 
@@ -752,6 +770,15 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         // Plex's indexed media size can differ from the representation served for download.
         // Prefer the transfer's total; retain the indexed size when no transfer length is available.
         expectedFileSize = package.TotalFileSize > 0 ? package.TotalFileSize : expectedFileSize;
+
+        if (expectedFileSize <= 0)
+        {
+            return Result
+                .Fail<long>(
+                    $"Download completion for {_filename} could not be verified because the expected file size is unknown; refusing to mark the download as complete. Package reported {package.ReceivedBytesSize} received bytes, {package.TotalFileSize} total bytes and {package.SaveProgress:F2}% save progress."
+                )
+                .LogError();
+        }
 
         var completedFilePath = legacyPath ?? downloadFilePath.RemoveReapTempSuffix();
         var partialPath = legacyPath is null
