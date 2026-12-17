@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Text;
 using Moq.Protected;
 using Reaparr.PlexApi.Contracts;
 
@@ -96,8 +97,43 @@ public class GetLibrarySectionsCommandHandlerUnitTests : BaseUnitTest<GetLibrary
     }
 
     [Test]
+    public async Task ShouldFailWithoutInventoryAndReport502_WhenPlexTransportIsTemporarilyUnavailable()
+    {
+        // Arrange
+        await SetupDatabase(9302, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+        });
+        var serverId = await IDbContext.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
+        var exception = new HttpRequestException("Transport failure", new SocketException((int)SocketError.TryAgain));
+        var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
+        transport
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>()
+            )
+            .ThrowsAsync(exception);
+        using var fixture = SetupTransport(transport.Object);
+
+        // Act
+        var result = await Sut.ExecuteAsync(new GetLibrarySectionsCommand(serverId), CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.ValueOrDefault.ShouldBeNull();
+        result.GetStatusCodeReason()!.Metadata[ResultExtensions.StatusCodeName].ShouldBe(502);
+        result.Errors.OfType<ExceptionalError>().ShouldBeEmpty();
+        result.Errors.Select(x => x.Message).ShouldContain("Plex server could not be reached: Transport failure");
+    }
+
+    [Test]
     [Arguments(HttpStatusCode.Unauthorized)]
     [Arguments(HttpStatusCode.InternalServerError)]
+    [Arguments(HttpStatusCode.ServiceUnavailable)]
     public async Task ShouldFailSectionFetchAndPreserveExpectedHttpStatus(HttpStatusCode status)
     {
         // Arrange
@@ -115,7 +151,17 @@ public class GetLibrarySectionsCommandHandlerUnitTests : BaseUnitTest<GetLibrary
                 ItExpr.IsAny<HttpRequestMessage>(),
                 ItExpr.IsAny<CancellationToken>()
             )
-            .ReturnsAsync(() => new HttpResponseMessage(status));
+            .ReturnsAsync(() =>
+            {
+                var response = new HttpResponseMessage(status);
+                if (status == HttpStatusCode.ServiceUnavailable)
+                    response.Content = new StringContent(
+                        """{"errors":[{"code":503,"status":503,"message":"Maintenance in progress"}]}""",
+                        Encoding.UTF8,
+                        "application/json"
+                    );
+                return response;
+            });
         using var fixture = SetupTransport(transport.Object);
 
         // Act
@@ -128,6 +174,15 @@ public class GetLibrarySectionsCommandHandlerUnitTests : BaseUnitTest<GetLibrary
         {
             result.HasPlex401UnauthorizedError().ShouldBeTrue();
             result.HasError<ExceptionalError>(out _).ShouldBeFalse();
+        }
+        else if (status == HttpStatusCode.ServiceUnavailable)
+        {
+            result.GetStatusCodeReason()!.Metadata[ResultExtensions.StatusCodeName].ShouldBe(503);
+            result.HasError<ExceptionalError>().ShouldBeFalse();
+            var error = result.Errors.OfType<PlexError>().Single();
+            error.Code.ShouldBe(503);
+            error.Status.ShouldBe(503);
+            error.Message.ShouldBe("Maintenance in progress");
         }
         else
         {
