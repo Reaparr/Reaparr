@@ -92,6 +92,11 @@ public class HeaderAuthenticationPipelineIntegrationTests : BaseIntegrationTests
         statusRoleContexts.ShouldContain(statusContext);
         settingsRoleContexts.Overlaps(statusRoleContexts).ShouldBeFalse();
 
+        // After both scopes close, the next cookie-less request must also get a fresh identity context.
+        await AssertAuthenticatedRequestAsync(container, client, statusPath, statusPath, CancellationToken);
+        probe.UserLookups.Count.ShouldBe(3);
+        probe.UserLookups.Select(x => x.ContextId).Distinct().Count().ShouldBe(3);
+
         static async Task AssertAuthenticatedRequestAsync(
             BaseContainer container,
             HttpClient client,
