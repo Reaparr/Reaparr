@@ -25,19 +25,24 @@ public class GetDirectDownloadUrlCommandValidator : AbstractValidator<GetDirectD
 public class GetDirectDownloadUrlCommandHandler
     : ICommandHandler<GetDirectDownloadUrlCommand, Result<GetDirectDownloadUrlResult>>
 {
+    private static readonly TimeSpan DefaultProbeTimeout = TimeSpan.FromSeconds(15);
+
     private readonly HttpClient _httpClient;
     private readonly IReaparrDbContext _dbContext;
     private readonly IEventPublisher _eventPublisher;
+    private readonly TimeSpan _probeTimeout;
 
     public GetDirectDownloadUrlCommandHandler(
         IHttpClientFactory httpClientFactory,
         IReaparrDbContext dbContext,
-        IEventPublisher eventPublisher
+        IEventPublisher eventPublisher,
+        TimeSpan? probeTimeout = null
     )
     {
         _httpClient = httpClientFactory.CreateClient();
         _dbContext = dbContext;
         _eventPublisher = eventPublisher;
+        _probeTimeout = probeTimeout ?? DefaultProbeTimeout;
     }
 
     public async Task<Result<GetDirectDownloadUrlResult>> ExecuteAsync(
@@ -158,22 +163,34 @@ public class GetDirectDownloadUrlCommandHandler
     private async Task<Result<ProbeResult>> ProbeDownloadUrl(string downloadUrl, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
+        // The factory default HttpClient.Timeout is 100 seconds per attempt. Bound the
+        // availability probe with its own deadline so a hung server cannot stall the caller,
+        // while leaving the caller's cancellation token untouched.
+        using var probeTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        probeTimeout.CancelAfter(_probeTimeout);
         var responseResult = await _httpClient.SendResultAsync(
             request,
             HttpCompletionOption.ResponseHeadersRead,
-            cancellationToken
+            probeTimeout.Token
         );
 
         if (responseResult.IsCancelled)
         {
-            if (cancellationToken.IsCancellationRequested || !responseResult.Has408RequestTimeout())
+            // Caller cancellation must stay distinguishable from a probe timeout.
+            if (cancellationToken.IsCancellationRequested)
                 return responseResult.ToResult<ProbeResult>();
 
-            return Result.Fail<ProbeResult>(
-                new Error("Direct download URL probe timed out.")
-                    .WithMetadata(ResultExtensions.StatusCodeName, (int)HttpStatusCode.RequestTimeout)
-                    .CausedBy(responseResult.Errors)
-            );
+            // A timeout of the probe itself is a retryable failure, not a cancellation.
+            if (probeTimeout.IsCancellationRequested || responseResult.Has408RequestTimeout())
+            {
+                return Result.Fail<ProbeResult>(
+                    new Error("Direct download URL probe timed out.")
+                        .WithMetadata(ResultExtensions.StatusCodeName, (int)HttpStatusCode.RequestTimeout)
+                        .CausedBy(responseResult.Errors)
+                );
+            }
+
+            return responseResult.ToResult<ProbeResult>();
         }
 
         if (responseResult.IsFailed && responseResult.IsServerUnreachable())
