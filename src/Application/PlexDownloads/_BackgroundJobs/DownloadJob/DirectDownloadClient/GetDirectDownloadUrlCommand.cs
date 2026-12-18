@@ -25,7 +25,7 @@ public class GetDirectDownloadUrlCommandValidator : AbstractValidator<GetDirectD
 public class GetDirectDownloadUrlCommandHandler
     : ICommandHandler<GetDirectDownloadUrlCommand, Result<GetDirectDownloadUrlResult>>
 {
-    private static readonly TimeSpan DefaultProbeTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan _defaultProbeTimeout = TimeSpan.FromSeconds(15);
 
     private readonly HttpClient _httpClient;
     private readonly IReaparrDbContext _dbContext;
@@ -42,7 +42,7 @@ public class GetDirectDownloadUrlCommandHandler
         _httpClient = httpClientFactory.CreateClient();
         _dbContext = dbContext;
         _eventPublisher = eventPublisher;
-        _probeTimeout = probeTimeout ?? DefaultProbeTimeout;
+        _probeTimeout = probeTimeout ?? _defaultProbeTimeout;
     }
 
     public async Task<Result<GetDirectDownloadUrlResult>> ExecuteAsync(
