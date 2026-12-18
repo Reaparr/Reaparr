@@ -82,7 +82,6 @@ function isCredentialProperty(name: string): boolean {
 	return key.endsWith('token') || key.endsWith('apikey') || credentialPropertyNames[key] === true;
 }
 
-
 function hasPlexAccountContext(element?: Element): boolean {
 	if (!element) return false;
 	const ownContext = element.getAttribute('data-cy');
