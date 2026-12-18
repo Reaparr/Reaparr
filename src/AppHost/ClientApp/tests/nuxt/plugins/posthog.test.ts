@@ -109,13 +109,7 @@ describe('PostHog browser plugin', () => {
 			responseBody: JSON.stringify({ result: 'found', accessToken: 'secret' }),
 		} satisfies CapturedNetworkRequest);
 		// Assert
-		expect(maskedNetwork).toMatchObject({ name: 'https://example.test/api?q=movie#fragment', duration: 12,
-			requestHeaders: { Authorization: '[redacted]', 'Content-Type': 'application/json' },
-			responseHeaders: { 'Set-Cookie': '[redacted]', 'X-Request-ID': 'request-123' },
-		});
-		expect(JSON.parse(maskedNetwork!.requestBody!)).toEqual({ search: 'exact search', password: '[redacted]', nested: { apiKey: '[redacted]', page: 2 } });
-		expect(JSON.parse(maskedNetwork!.responseBody!)).toEqual({ result: 'found', accessToken: '[redacted]' });
-		expect(JSON.stringify(maskedNetwork)).not.toContain('secret');
+		expect(maskedNetwork).toEqual({ name: 'https://example.test/api?q=movie#fragment', entryType: 'resource', startTime: 0, duration: 12 });
 		const exception = sanitizeCapture({ uuid: '00000000-0000-4000-8000-000000000001', event: '$exception', properties: {
 			token: bootstrap.projectToken, request: { body: { search: 'movie', password: 'secret' } },
 			response: { headers: { Authorization: 'Bearer secret', 'Content-Type': 'application/json' }, data: { found: true } },
@@ -231,9 +225,9 @@ describe('PostHog browser plugin', () => {
 		expect(new URLSearchParams(url.hash.slice(1)).get('tab')).toBe('details');
 		expect(url.href).not.toContain('secret');
 		const formRequest = maskReplayNetworkRequest({ ...request, name: '/api/debug', requestBody: 'search=movie&password=secret' });
-		expect(formRequest?.requestBody).toBe('search=movie&password=%5Bredacted%5D');
+		expect(formRequest).not.toHaveProperty('requestBody');
 		const textResponse = maskReplayNetworkRequest({ ...request, name: '/api/debug', responseBody: 'ordinary failure details' });
-		expect(textResponse?.responseBody).toBe('ordinary failure details');
+		expect(textResponse).not.toHaveProperty('responseBody');
 	});
 
 	test.each([
@@ -263,16 +257,18 @@ describe('PostHog browser plugin', () => {
 		},
 	);
 
-	test('Should redact account references without losing unrelated media fields', () => {
-		const request: CapturedNetworkRequest = {
-			name: '/api/PlexMedia/12', entryType: 'resource', startTime: 0, duration: 1,
-			requestBody: JSON.stringify({ activeAccountId: 7, access: [{ plexAccountId: 7, plexAccountName: 'private-user' }] }),
-			responseBody: JSON.stringify({ title: 'Inception', plexLibraryId: 3, plexServerId: 1, uuid: 'media-uuid' }),
-		};
-		const masked = maskReplayNetworkRequest(request);
-		expect(masked!.name).toBe(`${window.location.origin}/api/PlexMedia/12`);
-		expect(JSON.parse(masked!.requestBody!)).toEqual({ activeAccountId: '[redacted]', access: [{ plexAccountId: '[redacted]', plexAccountName: '[redacted]' }] });
-		expect(JSON.parse(masked!.responseBody!)).toEqual({ title: 'Inception', plexLibraryId: 3, plexServerId: 1, uuid: 'media-uuid' });
+	test('Should redact account references without losing unrelated media event fields', () => {
+		const masked = sanitizeCapture({
+			uuid: '00000000-0000-4000-8000-000000000019', event: 'media',
+			properties: {
+				token: bootstrap.projectToken, activeAccountId: 7, access: [{ plexAccountId: 7, plexAccountName: 'private-user' }],
+				title: 'Inception', plexLibraryId: 3, plexServerId: 1, uuid: 'media-uuid',
+			},
+		});
+		expect(masked?.properties).toMatchObject({
+			activeAccountId: '[redacted]', access: [{ plexAccountId: '[redacted]', plexAccountName: '[redacted]' }],
+			title: 'Inception', plexLibraryId: 3, plexServerId: 1, uuid: 'media-uuid',
+		});
 	});
 
 	test('Should redact Plex credentials and account data from exception messages and stacks', () => {
@@ -399,7 +395,7 @@ describe('PostHog browser plugin', () => {
 			capture_heatmaps: true,
 		}));
 		expect(posthogMock.client.register).toHaveBeenCalledWith(expect.objectContaining({ $geoip_disable: false }));
-		expect(posthogMock.client.set_config).toHaveBeenCalledWith(expect.objectContaining({ session_recording: expect.objectContaining({ recordBody: true, recordHeaders: true }) }));
+		expect(posthogMock.client.set_config).toHaveBeenCalledWith(expect.objectContaining({ session_recording: expect.objectContaining({ recordBody: false, recordHeaders: false }) }));
 		const recording = posthogMock.client.set_config.mock.calls
 			.map(([config]) => config.session_recording)
 			.find((config) => config?.canvasCapture);

@@ -176,7 +176,7 @@ export function maskReplayAttribute(name: string, value: string, element?: Eleme
 	return value;
 }
 
-/** Keep native debugging content; credentials are redacted before replay leaves the browser. */
+/** Keep network metadata only, even if the recorder supplies headers or bodies. */
 export function maskReplayNetworkRequest(data: CapturedNetworkRequest): CapturedNetworkRequest | null {
 	const url = new URL(data.name, window.location.href);
 	if (/\/e\/(?:submit|submit-batch|i|s|e|batch|capture|flags|decide|array|static)(?:\/|$)/.test(url.pathname)) return null;
@@ -185,24 +185,10 @@ export function maskReplayNetworkRequest(data: CapturedNetworkRequest): Captured
 	// Even failed account responses may echo a username in unstructured text.
 	if (/\/api\/plexaccount(?:\/|$)/i.test(url.pathname)) return null;
 	const masked = { ...data, name: redactUrlCredentials(data.name) };
-	for (const key of ['requestHeaders', 'responseHeaders'] as const) {
-		if (masked[key]) masked[key] = sanitizeValue(masked[key], '') as CapturedNetworkRequest[typeof key];
-	}
-	for (const key of ['requestBody', 'responseBody'] as const) {
-		const body = masked[key];
-		if (!body) continue;
-		try {
-			masked[key] = JSON.stringify(sanitizeValue(JSON.parse(body), ''));
-		} catch {
-			// Opaque authentication payloads cannot safely be projected field by field.
-			if (/authentication|login|token/i.test(url.pathname)) masked[key] = '[redacted]';
-			else if (body.includes('=')) {
-				const form = new URLSearchParams(body);
-				redactParameters(form);
-				masked[key] = form.toString();
-			}
-		}
-	}
+	delete masked.requestHeaders;
+	delete masked.responseHeaders;
+	delete masked.requestBody;
+	delete masked.responseBody;
 	return masked;
 }
 
@@ -329,8 +315,8 @@ export default defineNuxtPlugin({
 				maskAllInputs: true,
 				maskCapturedNetworkRequestFn: maskReplayNetworkRequest,
 				maskAttributeFn: maskReplayAttribute,
-				recordHeaders: true,
-				recordBody: true,
+				recordHeaders: false,
+				recordBody: false,
 				captureJsonLd: false,
 				collectFonts: false,
 				inlineStylesheet: true,
