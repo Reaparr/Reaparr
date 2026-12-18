@@ -5,7 +5,9 @@ namespace Reaparr.Application.UnitTests;
 public class MoveDownloadFileJobSchedulerUnitTests : BaseUnitTest<MoveDownloadFileJobScheduler>
 {
     [Test]
-    public async Task ShouldSucceed_WhenJobCompletesBeforeInterrupt()
+    [Arguments(0)]
+    [Arguments(1)]
+    public async Task ShouldSucceed_WhenJobCompletesBeforeInterrupt(int stalePolls)
     {
         // Arrange
         var key = new DownloadTaskKey
@@ -41,7 +43,7 @@ public class MoveDownloadFileJobSchedulerUnitTests : BaseUnitTest<MoveDownloadFi
                 (FireInstanceQuery _, CancellationToken _) =>
                     new ValueTask<PagedResult<FireInstance>>(
                         new PagedResult<FireInstance>(
-                            runningChecks++ == 0
+                            runningChecks++ <= stalePolls
                                 ?
                                 [
                                     new FireInstance(
@@ -60,7 +62,7 @@ public class MoveDownloadFileJobSchedulerUnitTests : BaseUnitTest<MoveDownloadFi
                         )
                     )
             )
-            .Verifiable(Times.Exactly(2));
+            .Verifiable(Times.Exactly(2 + stalePolls));
         Mock.Mock<IScheduler>()
             .Setup(x => x.Exists(jobKey, CancellationToken))
             .ReturnsAsync(false)
@@ -120,7 +122,7 @@ public class MoveDownloadFileJobSchedulerUnitTests : BaseUnitTest<MoveDownloadFi
                     )
                 )
             )
-            .Verifiable(Times.Exactly(2));
+            .Verifiable(Times.AtLeast(2));
         Mock.Mock<IScheduler>()
             .Setup(x => x.Exists(jobKey, CancellationToken))
             .ReturnsAsync(false)
@@ -135,7 +137,8 @@ public class MoveDownloadFileJobSchedulerUnitTests : BaseUnitTest<MoveDownloadFi
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.Count.ShouldBeGreaterThan(0);
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.Single().Message.ShouldBe($"Timed out waiting for Quartz job {jobKey} to complete");
         Mock.Mock<IScheduler>().Verify();
     }
 

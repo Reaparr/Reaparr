@@ -7,7 +7,9 @@ public class DownloadTaskSchedulerUnitTests : BaseUnitTest<DownloadTaskScheduler
     private const string SCHEDULER_INSTANCE_ID = "test-scheduler";
 
     [Test]
-    public async Task ShouldSucceed_WhenJobCompletesBeforeInterrupt()
+    [Arguments(0)]
+    [Arguments(1)]
+    public async Task ShouldSucceed_WhenJobCompletesBeforeInterrupt(int stalePolls)
     {
         Mock.Mock<IScheduler>()
             .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
@@ -33,10 +35,10 @@ public class DownloadTaskSchedulerUnitTests : BaseUnitTest<DownloadTaskScheduler
             )
             .Returns(() =>
                 new ValueTask<PagedResult<FireInstance>>(
-                    new PagedResult<FireInstance>(runningChecks++ == 0 ? [fire] : [], false)
+                    new PagedResult<FireInstance>(runningChecks++ <= stalePolls ? [fire] : [], false)
                 )
             )
-            .Verifiable(Times.Exactly(2));
+            .Verifiable(Times.Exactly(2 + stalePolls));
         Mock.Mock<IScheduler>()
             .Setup(x => x.Exists(jobKey, CancellationToken))
             .ReturnsAsync(false)
@@ -80,7 +82,7 @@ public class DownloadTaskSchedulerUnitTests : BaseUnitTest<DownloadTaskScheduler
                 )
             )
             .Returns(new ValueTask<PagedResult<FireInstance>>(new PagedResult<FireInstance>([fire], false)))
-            .Verifiable(Times.Exactly(2));
+            .Verifiable(Times.AtLeast(2));
         Mock.Mock<IScheduler>()
             .Setup(x => x.Exists(jobKey, CancellationToken))
             .ReturnsAsync(false)
@@ -96,7 +98,7 @@ public class DownloadTaskSchedulerUnitTests : BaseUnitTest<DownloadTaskScheduler
         // Assert
         result.IsFailed.ShouldBeTrue();
         result.IsCancelled.ShouldBeFalse();
-        result.Errors.Count.ShouldBe(1);
+        result.Errors.Single().Message.ShouldBe($"Timed out waiting for Quartz job {jobKey} to complete");
         Mock.Mock<IScheduler>().Verify();
     }
 

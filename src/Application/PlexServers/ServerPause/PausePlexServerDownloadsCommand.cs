@@ -50,13 +50,27 @@ public class PausePlexServerDownloadsCommandHandler : ICommandHandler<PausePlexS
             .PlexServers.Where(x => x.Id == command.PlexServerId)
             .ExecuteUpdateAsync(p => p.SetProperty(x => x.IsDownloadsPausedByUser, true), cancellationToken);
 
-        _telemetry.ServerDownloadControlProcessed(command.PlexServerId, TelemetryAction.Pause, true);
+        var result = Result.Ok();
         var downloadingKeys = await _downloadTaskScheduler.GetCurrentlyDownloadingKeysByServer(command.PlexServerId);
         foreach (var downloadKey in downloadingKeys)
         {
-            await _commandExecutor.Send(new PauseDownloadTaskCommand(downloadKey.Id), cancellationToken);
+            var pauseResult = await _commandExecutor.Send(
+                new PauseDownloadTaskCommand(downloadKey.Id),
+                cancellationToken
+            );
+            if (pauseResult.IsCancelledOrFailed)
+            {
+                result.WithErrors(pauseResult.Errors);
+                if (pauseResult.IsCancelled)
+                    break;
+            }
         }
 
+        // Keep the server paused so a failed stop cannot admit more downloads.
+        if (result.IsCancelledOrFailed)
+            return result.LogIfFailed();
+
+        _telemetry.ServerDownloadControlProcessed(command.PlexServerId, TelemetryAction.Pause, true);
         _log.Here()
             .Information(
                 "PlexServer {PlexServerName} with id: {PlexServerId} has been paused",
@@ -64,6 +78,6 @@ public class PausePlexServerDownloadsCommandHandler : ICommandHandler<PausePlexS
                 command.PlexServerId
             );
 
-        return Result.Ok();
+        return result;
     }
 }

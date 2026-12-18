@@ -230,22 +230,22 @@ public static partial class QuartzExtensions
             return isCancellable ? Result.Ok() : Result.Fail(new QuartzJobNotScheduledError(key));
 
         var interrupted = await scheduler.Interrupt(key, cancellationToken);
-        if (!interrupted)
+        if (!waitForCompletion)
         {
-            if (await scheduler.IsJobExecuting(key, cancellationToken))
+            if (!interrupted && await scheduler.IsJobExecuting(key, cancellationToken))
                 return Result.Fail("Failed to interrupt running Quartz job {JobKey}", key);
 
             return Result.Ok();
         }
 
-        if (!waitForCompletion)
-            return Result.Ok();
-
-        var completionResult = await scheduler.AwaitJobCompletion(key, cancellationToken);
-        if (completionResult.IsCancelled || cancellationToken.IsCancellationRequested)
-            return ResultExtensions.TaskIsCancelled(nameof(CancelJob));
-
-        return completionResult.IsSuccess ? Result.Ok() : completionResult;
+        // Quartz removes the interruptible context before completion listeners run. The job store
+        // still reports that firing as executing until the listeners finish and Quartz clears it.
+        var completionResult = interrupted
+            ? await scheduler.AwaitJobCompletion(key, cancellationToken)
+            : await scheduler.AwaitJobCompletion(key, cancellationToken, timeoutSeconds: 2);
+        return cancellationToken.IsCancellationRequested || completionResult.IsCancelled
+            ? ResultExtensions.TaskIsCancelled(nameof(CancelJob))
+            : completionResult;
     }
 
     /// <summary>
@@ -288,13 +288,19 @@ public static partial class QuartzExtensions
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
-        return await Result.Try(async Task<Result> () =>
+        var result = await Result.Try(async Task<Result> () =>
         {
             while (await scheduler.IsJobExecuting(key, timeout.Token))
                 await Task.Delay(200, timeout.Token);
 
             return Result.Ok();
         });
+
+        // A single stuck job must not cancel the rest of a batch pause.
+        if (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested && result.IsCancelled)
+            return Result.Fail("Timed out waiting for Quartz job {JobKey} to complete", key);
+
+        return result;
     }
 
     /// <summary>
