@@ -151,6 +151,150 @@ public class PauseDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<PauseD
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldKeepFailedTracksActiveAndPauseRemainingMovesUnlessCancelled_WhenPausingAlbum(bool cancelled)
+    {
+        // Arrange
+        await SetupDatabase(88326, c =>
+        {
+            c.PlexMusicLibraryCount = 1;
+            c.MusicArtistDownloadTasksCount = 1;
+            c.MusicAlbumDownloadTasksCount = 1;
+            c.MusicTrackDownloadTasksCount = 4;
+            c.MusicTrackFileDownloadTasksCount = 1;
+        });
+        var db = IDbContext;
+        var album = await db.DownloadTaskMusicAlbums.SingleAsync(CancellationToken);
+        var keys = await db.GetDownloadableChildTaskKeys(album.ToKey(), CancellationToken);
+        keys.Count.ShouldBe(4);
+        var downloading = keys[0];
+        var moving = keys[1];
+        var waiting = keys[2];
+        var queued = keys[3];
+        await db.SetDownloadStatus(downloading, DownloadStatus.Downloading);
+        await db.SetDownloadStatus(moving, DownloadStatus.Moving);
+        await db.SetDownloadStatus(waiting, DownloadStatus.DownloadFinished);
+        await db.SetDownloadStatus(queued, DownloadStatus.Queued);
+        await db
+            .DownloadTaskMusicTrackFiles.Where(x => x.Id == moving.Id)
+            .ExecuteUpdateAsync(
+                p => p.SetProperty(x => x.FileDataTransferred, 64L).SetProperty(x => x.FileTransferSpeed, 128),
+                CancellationToken
+            );
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
+        var downloadFailure = new Error("Download still running");
+        var moveFailure = cancelled ? ResultExtensions.TaskIsCancelled("move") : Result.Fail("Move still running");
+        var downloads = Mock.Mock<IDownloadTaskScheduler>();
+        downloads
+            .Setup(x => x.IsDownloading(downloading, CancellationToken))
+            .ReturnsAsync(true)
+            .Verifiable(Times.Once());
+        downloads.Setup(x => x.IsDownloading(queued, CancellationToken)).ReturnsAsync(false).Verifiable(Times.Once());
+        downloads
+            .Setup(x => x.StopDownloadTaskJob(downloading, CancellationToken, true))
+            .ReturnsAsync(Result.Fail(downloadFailure))
+            .Verifiable(Times.Once());
+        var moves = Mock.Mock<IMoveDownloadFileScheduler>();
+        moves.Setup(x => x.IsDownloadFileMoving(moving, CancellationToken)).ReturnsAsync(true).Verifiable(Times.Once());
+        moves
+            .Setup(x => x.StopMoveDownloadFileJob(moving, CancellationToken))
+            .ReturnsAsync(moveFailure)
+            .Verifiable(Times.Once());
+        moves
+            .Setup(x => x.IsDownloadFileMoving(waiting, CancellationToken))
+            .ReturnsAsync(false)
+            .Verifiable(cancelled ? Times.Never() : Times.Once());
+        Mock.Mock<IMoveDownloadFileQueue>()
+            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(cancelled ? Times.Never() : Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new PauseDownloadTaskCommand(album.Id));
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBe(cancelled);
+        result.Errors.ShouldBe([downloadFailure, moveFailure.Errors.Single()]);
+        (await db.GetDownloadStatusAsync(downloading)).ShouldBe(DownloadStatus.Downloading);
+        (await db.GetDownloadStatusAsync(queued)).ShouldBe(DownloadStatus.Paused);
+        (await db.GetDownloadStatusAsync(waiting)).ShouldBe(
+            cancelled ? DownloadStatus.DownloadFinished : DownloadStatus.MovePaused
+        );
+        var active = await db
+            .DownloadTaskMusicTrackFiles.AsNoTracking()
+            .SingleAsync(x => x.Id == moving.Id, CancellationToken);
+        active.DownloadStatus.ShouldBe(DownloadStatus.Moving);
+        active.FileDataTransferred.ShouldBe(64L);
+        active.FileTransferSpeed.ShouldBe(128);
+        downloads.Verify();
+        moves.Verify();
+        Mock.Mock<IMoveDownloadFileQueue>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldPreserveUnconfirmedTracksAndPauseSiblings_WhenQuartzThrowsDuringAlbumPause()
+    {
+        // Arrange
+        await SetupDatabase(88327, c =>
+        {
+            c.PlexMusicLibraryCount = 1;
+            c.MusicArtistDownloadTasksCount = 1;
+            c.MusicAlbumDownloadTasksCount = 1;
+            c.MusicTrackDownloadTasksCount = 5;
+            c.MusicTrackFileDownloadTasksCount = 1;
+        });
+        var db = IDbContext;
+        var album = await db.DownloadTaskMusicAlbums.SingleAsync(CancellationToken);
+        var keys = await db.GetDownloadableChildTaskKeys(album.ToKey(), CancellationToken);
+        var unknown = keys[0];
+        var active = keys[1];
+        var queued = keys[2];
+        var moving = keys[3];
+        var waiting = keys[4];
+        await db.SetDownloadStatus(unknown, DownloadStatus.Downloading);
+        await db.SetDownloadStatus(active, DownloadStatus.Downloading);
+        await db.SetDownloadStatus(queued, DownloadStatus.Queued);
+        await db.SetDownloadStatus(moving, DownloadStatus.Moving);
+        await db.SetDownloadStatus(waiting, DownloadStatus.DownloadFinished);
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
+        var lookupFailure = new Quartz.SchedulerException("lookup failed");
+        var downloadFailure = new Quartz.SchedulerException("interrupt failed");
+        var moveFailure = new Quartz.SchedulerException("move interrupt failed");
+        var downloads = Mock.Mock<IDownloadTaskScheduler>();
+        downloads.Setup(x => x.IsDownloading(unknown, CancellationToken)).ThrowsAsync(lookupFailure);
+        downloads.Setup(x => x.IsDownloading(active, CancellationToken)).ReturnsAsync(true);
+        downloads.Setup(x => x.IsDownloading(queued, CancellationToken)).ReturnsAsync(false);
+        downloads.Setup(x => x.StopDownloadTaskJob(active, CancellationToken, true)).ThrowsAsync(downloadFailure);
+        var moves = Mock.Mock<IMoveDownloadFileScheduler>();
+        moves.Setup(x => x.IsDownloadFileMoving(moving, CancellationToken)).ReturnsAsync(true);
+        moves.Setup(x => x.StopMoveDownloadFileJob(moving, CancellationToken)).ThrowsAsync(moveFailure);
+        moves.Setup(x => x.IsDownloadFileMoving(waiting, CancellationToken)).ReturnsAsync(false);
+        Mock.Mock<IMoveDownloadFileQueue>()
+            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new PauseDownloadTaskCommand(album.Id));
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result
+            .Errors.Select(x => x.ShouldBeOfType<ExceptionalError>().Exception)
+            .ShouldBe([lookupFailure, downloadFailure, moveFailure]);
+        (await db.GetDownloadStatusAsync(unknown)).ShouldBe(DownloadStatus.Downloading);
+        (await db.GetDownloadStatusAsync(active)).ShouldBe(DownloadStatus.Downloading);
+        (await db.GetDownloadStatusAsync(queued)).ShouldBe(DownloadStatus.Paused);
+        (await db.GetDownloadStatusAsync(moving)).ShouldBe(DownloadStatus.Moving);
+        (await db.GetDownloadStatusAsync(waiting)).ShouldBe(DownloadStatus.MovePaused);
+        downloads.Verify(x => x.StopDownloadTaskJob(unknown, It.IsAny<CancellationToken>(), true), Times.Never());
+        Mock.Mock<IMoveDownloadFileQueue>().Verify();
+    }
+
+    [Test]
     public async Task ShouldPauseQueuedSiblingTracksBeforeStoppingDownloadingTrack_WhenPausingMusicAlbum()
     {
         // Arrange

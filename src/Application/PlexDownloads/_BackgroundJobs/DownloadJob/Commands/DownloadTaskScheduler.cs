@@ -55,10 +55,8 @@ public class DownloadTaskScheduler : IDownloadTaskScheduler
         if (cancelResult.IsCancelled)
             return ResultExtensions.TaskIsCancelled(nameof(StopDownloadTaskJob)).LogWarning();
 
-        if (cancelResult.IsFailed)
-            return cancelResult.LogIfFailed();
-
-        return Result.Ok();
+        // The caller knows whether a job that already ended satisfies the requested operation.
+        return cancelResult;
     }
 
     public async Task<bool> IsDownloading(

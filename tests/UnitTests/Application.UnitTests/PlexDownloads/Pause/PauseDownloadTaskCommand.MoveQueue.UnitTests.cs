@@ -5,9 +5,15 @@ namespace Reaparr.Application.UnitTests;
 public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<PauseDownloadTaskCommand>
 {
     [Test]
-    [Arguments(DownloadStatus.MoveFinished, false)]
-    [Arguments(DownloadStatus.Completed, true)]
-    public async Task ShouldPreserveFinalMovie_WhenMoveFinishesDuringPause(DownloadStatus final, bool automatic)
+    [Arguments(DownloadStatus.MoveFinished, false, false)]
+    [Arguments(DownloadStatus.Completed, true, false)]
+    [Arguments(DownloadStatus.MoveFinished, true, true)]
+    [Arguments(DownloadStatus.Completed, false, true)]
+    public async Task ShouldPreserveFinalMovie_WhenMoveFinishesDuringPause(
+        DownloadStatus final,
+        bool automatic,
+        bool unscheduled
+    )
     {
         // Arrange
         await SetupDatabase(33002, config => config.MovieDownloadTasksCount = 1);
@@ -28,7 +34,9 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
                 file.FileDataTransferred = file.CurrentFileTransferBytesOffset = file.DataTotal;
                 await db.SaveChangesAsync(CancellationToken);
                 await db.DetermineDownloadStatus(key, CancellationToken);
-                return Result.Ok();
+                return unscheduled
+                    ? Result.Fail(new QuartzJobNotScheduledError(MoveDownloadFileJob.GetJobKey(key.Id)))
+                    : Result.Ok();
             })
             .Verifiable(Times.Once());
 
@@ -125,7 +133,7 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
     [Test]
     [Arguments(true)]
     [Arguments(false)]
-    public async Task ShouldContinueOnlyForAnEndedJob_WhenDeferredStopFails(bool ended)
+    public async Task ShouldPauseLaterSiblingsAndOnlyReconcileAnEndedJob_WhenDeferredStopFails(bool ended)
     {
         // Arrange
         await SetupDatabase(33004, config =>
@@ -176,7 +184,7 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
         scheduler
             .Setup(x => x.StopDownloadTaskJob(later, CancellationToken, true))
             .ReturnsAsync(Result.Ok())
-            .Verifiable(ended ? Times.Once() : Times.Never());
+            .Verifiable(Times.Once());
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Setup(x => x.IsDownloadFileMoving(first, CancellationToken))
             .ReturnsAsync(false)
@@ -198,7 +206,7 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
             ended ? DownloadStatus.MovePaused : DownloadStatus.Downloading
         );
         (await db.GetDownloadStatusAsync(queued)).ShouldBe(DownloadStatus.Paused);
-        (await db.GetDownloadStatusAsync(later)).ShouldBe(ended ? DownloadStatus.Paused : DownloadStatus.Downloading);
+        (await db.GetDownloadStatusAsync(later)).ShouldBe(DownloadStatus.Paused);
         scheduler.Verify();
         Mock.Mock<IMoveDownloadFileScheduler>().Verify();
         Mock.Mock<IMoveDownloadFileQueue>().Verify();

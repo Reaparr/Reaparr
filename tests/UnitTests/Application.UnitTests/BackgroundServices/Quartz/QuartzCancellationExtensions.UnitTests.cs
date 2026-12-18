@@ -341,7 +341,7 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         scheduler.Setup(x => x.Interrupt(key, CancellationToken)).ReturnsAsync(false).Verifiable(Times.Once());
 
         // Act
-        var result = await scheduler.Object.CancelJob(key, CancellationToken);
+        var result = await scheduler.Object.CancelJob(key, CancellationToken, waitForCompletion: false);
 
         // Assert
         result.IsSuccess.ShouldBe(!stillRunning);
@@ -364,10 +364,13 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
     public async Task ShouldPreserveCompletionFailureOrCancellation_WhenTheInterruptedJobCannotBeAwaited(
-        bool completionCancelled
+        bool completionCancelled,
+        bool interrupted
     )
     {
         // Arrange
@@ -397,7 +400,7 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
             .ReturnsAsync(new PagedResult<FireInstance>([CreateFire(key)], false))
             .Verifiable(Times.Once());
         scheduler.Setup(x => x.Exists(key, callerToken)).ReturnsAsync(false).Verifiable(Times.Once());
-        scheduler.Setup(x => x.Interrupt(key, callerToken)).ReturnsAsync(true).Verifiable(Times.Once());
+        scheduler.Setup(x => x.Interrupt(key, callerToken)).ReturnsAsync(interrupted).Verifiable(Times.Once());
         scheduler
             .Setup(x =>
                 x.QueryFireInstances(
@@ -434,7 +437,11 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
     }
 
     [Test]
-    public async Task ShouldReturnCancellation_WhenTheCallerCancelsEvenThoughTheCompletionLookupSucceeds()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldReturnCancellation_WhenTheCallerCancelsEvenThoughTheCompletionLookupSucceeds(
+        bool interrupted
+    )
     {
         // Arrange
         var key = new JobKey("caller-cancelled", nameof(JobTypes.LibrarySyncJob));
@@ -463,7 +470,7 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         scheduler
             .Setup(x => x.Interrupt(key, callerToken))
             .Callback(caller.Cancel)
-            .ReturnsAsync(true)
+            .ReturnsAsync(interrupted)
             .Verifiable(Times.Once());
         scheduler
             .Setup(x =>
@@ -631,7 +638,7 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
     }
 
     [Test]
-    public async Task ShouldReturnCancellation_WhenAZeroSecondCompletionTimeoutExpiresWhileTheJobRuns()
+    public async Task ShouldReturnFailureNotCallerCancellation_WhenAZeroSecondCompletionTimeoutExpiresWhileTheJobRuns()
     {
         // Arrange
         var key = new JobKey("timed-out", nameof(JobTypes.LibrarySyncJob));
@@ -662,12 +669,8 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.IsCancelled.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(1);
-        result
-            .Errors.Single()
-            .ShouldBeOfType<ExceptionalError>()
-            .Exception.ShouldBeAssignableTo<OperationCanceledException>();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.Single().Message.ShouldBe($"Timed out waiting for Quartz job {key} to complete");
         timeoutToken.IsCancellationRequested.ShouldBeTrue();
         scheduler.Verify();
     }

@@ -66,7 +66,7 @@ public class MoveDownloadFileJobScheduler : IMoveDownloadFileScheduler
         if (cancelResult.IsCancelled)
             return ResultExtensions.TaskIsCancelled(nameof(StopMoveDownloadFileJob)).LogWarning();
 
-        return cancelResult.IsCancelledOrFailed ? cancelResult.LogIfFailed() : Result.Ok();
+        return cancelResult;
     }
 
     public async Task<bool> IsDownloadFileMoving(

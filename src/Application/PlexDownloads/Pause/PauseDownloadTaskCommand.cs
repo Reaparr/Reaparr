@@ -51,11 +51,12 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
         var filesById = (await _dbContext.GetDownloadTaskFilesAsync(downloadTasks, cancellationToken)).ToDictionary(x =>
             x.Id
         );
+        List<Result>? failures = null;
         var continueMoveQueue = false;
-        async Task<Result> FinishAsync(Result result)
+        async Task<Result> FinishAsync(bool continueMoveQueue1)
         {
             // Settle every selected child before considering a waiting move.
-            if (continueMoveQueue && !command.AutoPause)
+            if (continueMoveQueue1 && !command.AutoPause)
             {
                 var queueResult = await Result.Try(() =>
                     _moveDownloadFileQueue.CheckMoveDownloadFileJobQueue(CancellationToken.None)
@@ -63,11 +64,35 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
                 queueResult.LogIfFailed();
             }
 
-            return result;
+            return failures switch
+            {
+                null => Result.Ok(),
+                [var failure] => failure,
+                _ => failures.Merge(),
+            };
         }
 
         var activeDownloadTasks = new List<DownloadTaskKey>();
         var fileTransferTasks = new List<DownloadTaskKey>();
+
+        void RecordFailure(Result failure) => (failures ??= []).Add(failure.LogIfFailed());
+
+        async Task PauseDownloadAsync(DownloadTaskKey downloadTaskKey)
+        {
+            await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
+                downloadTaskKey,
+                command.AutoPause ? DownloadStatus.AutoPaused : DownloadStatus.Paused,
+                cancellationToken
+            );
+
+            // The guarded pause leaves a child that reached file transfer for the move scheduler below.
+            var current = await _dbContext.GetDownloadStatusAsync(downloadTaskKey);
+            if (current is null or DownloadStatus.Completed or DownloadStatus.MoveFinished)
+                return;
+
+            if (current.Value.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer)
+                fileTransferTasks.Add(downloadTaskKey);
+        }
 
         // Pause idle/queued siblings first so stopping an active download cannot let DownloadJobListener start a queued sibling.
         foreach (var downloadTaskKey in downloadTasks)
@@ -96,61 +121,74 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
                 continue;
             }
 
-            if (await _downloadTaskScheduler.IsDownloading(downloadTaskKey, cancellationToken))
+            try
             {
-                activeDownloadTasks.Add(downloadTaskKey);
+                if (await _downloadTaskScheduler.IsDownloading(downloadTaskKey, cancellationToken))
+                {
+                    activeDownloadTasks.Add(downloadTaskKey);
+                    continue;
+                }
+            }
+            catch (SchedulerException ex)
+            {
+                RecordFailure(Result.Fail(new ExceptionalError(ex)));
                 continue;
             }
 
-            await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-                downloadTaskKey,
-                command.AutoPause ? DownloadStatus.AutoPaused : DownloadStatus.Paused,
-                cancellationToken
-            );
-
-            // The guarded pause leaves a child that reached file transfer for the move scheduler below.
-            var current = await _dbContext.GetDownloadStatusAsync(downloadTaskKey);
-            if (current is null or DownloadStatus.Completed or DownloadStatus.MoveFinished)
-                continue;
-
-            if (current.Value.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer)
-                fileTransferTasks.Add(downloadTaskKey);
+            await PauseDownloadAsync(downloadTaskKey);
         }
 
         foreach (var downloadTaskKey in activeDownloadTasks)
         {
-            var stopResult = await _downloadTaskScheduler.StopDownloadTaskJob(downloadTaskKey, cancellationToken);
-            // A job can finish while queued siblings are being paused. The guarded update below follows its new phase.
-            if (stopResult.IsCancelledOrFailed && stopResult.Errors is not [QuartzJobNotScheduledError])
-                return await FinishAsync(stopResult.LogIfFailed());
-
-            await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-                downloadTaskKey,
-                command.AutoPause ? DownloadStatus.AutoPaused : DownloadStatus.Paused,
-                cancellationToken
-            );
-
-            // The guarded pause leaves a child that reached file transfer for the move scheduler below.
-            var current = await _dbContext.GetDownloadStatusAsync(downloadTaskKey);
-            if (current is null or DownloadStatus.Completed or DownloadStatus.MoveFinished)
+            Result stopResult;
+            try
+            {
+                stopResult = await _downloadTaskScheduler.StopDownloadTaskJob(downloadTaskKey, cancellationToken);
+            }
+            catch (SchedulerException ex)
+            {
+                RecordFailure(Result.Fail(new ExceptionalError(ex)));
                 continue;
+            }
 
-            if (current.Value.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer)
-                fileTransferTasks.Add(downloadTaskKey);
+            // A job can finish while queued siblings are being paused. Follow its new phase instead.
+            if (stopResult.IsFailed && stopResult.Reasons is not [QuartzJobNotScheduledError])
+            {
+                RecordFailure(stopResult);
+                if (stopResult.IsCancelled)
+                    return await FinishAsync(continueMoveQueue);
+
+                continue;
+            }
+
+            await PauseDownloadAsync(downloadTaskKey);
         }
 
         foreach (var downloadTaskKey in fileTransferTasks)
         {
             // DownloadFinished is already in the file-transfer phase. Cancel a queued or running move before preserving it as paused.
-            var isMoving = await _moveDownloadFileScheduler.IsDownloadFileMoving(downloadTaskKey, cancellationToken);
-            if (isMoving)
+            try
             {
-                var stopMoveResult = await _moveDownloadFileScheduler.StopMoveDownloadFileJob(
-                    downloadTaskKey,
-                    cancellationToken
-                );
-                if (stopMoveResult.IsCancelledOrFailed)
-                    return await FinishAsync(stopMoveResult.LogIfFailed());
+                if (await _moveDownloadFileScheduler.IsDownloadFileMoving(downloadTaskKey, cancellationToken))
+                {
+                    var stopResult = await _moveDownloadFileScheduler.StopMoveDownloadFileJob(
+                        downloadTaskKey,
+                        cancellationToken
+                    );
+                    if (stopResult.IsFailed && stopResult.Reasons is not [QuartzJobNotScheduledError])
+                    {
+                        RecordFailure(stopResult);
+                        if (stopResult.IsCancelled)
+                            return await FinishAsync(continueMoveQueue);
+
+                        continue;
+                    }
+                }
+            }
+            catch (SchedulerException ex)
+            {
+                RecordFailure(Result.Fail(new ExceptionalError(ex)));
+                continue;
             }
 
             // A rename can finish during cancellation. Never turn its final output back into a cleanup candidate.
@@ -172,6 +210,6 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
             continueMoveQueue = true;
         }
 
-        return await FinishAsync(Result.Ok());
+        return await FinishAsync(continueMoveQueue);
     }
 }
