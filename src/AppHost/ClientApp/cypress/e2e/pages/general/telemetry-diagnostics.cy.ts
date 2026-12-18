@@ -263,7 +263,7 @@ describe('Telemetry diagnostics', () => {
 		});
 	});
 
-	(isolatedNativeBuild ? it : it.skip)('Should retain native Plex network debug data without credential values', () => {
+	(isolatedNativeBuild ? it : it.skip)('Should retain network metadata without headers or bodies', () => {
 		cy.intercept('GET', TelemetryPaths.getBrowserTelemetryBootstrapEndpoint(), {
 			body: generateResultDTO<BrowserTelemetryBootstrapDTO>({ apiHost: 'https://posthog.isolated.test', projectToken: 'phc_cypress', distinctId: 'c8b4b3fa-a606-477a-9079-79833ea61558', releaseVersion: '0.41.0-dev.1', buildDate: '2026-11-29T12:34:56Z', releaseChannel: 'dev', runtimeEnvironment: 'Production', runtimeMode: 'docker', runtimeIdentifier: 'browser', platform: 'browser' }),
 		});
@@ -297,10 +297,11 @@ describe('Telemetry diagnostics', () => {
 			const request = requests.map(asRecord).find((entry) => String(entry?.name).includes('/api/plex/debug-network'));
 			const serialized = JSON.stringify(request ?? {});
 			expect(serialized).to.contain('safe-plex-query-marker');
-			expect(serialized).to.contain('safe-plex-body-marker');
-			expect(serialized).to.contain('safe-plex-response-marker');
-			expect(serialized).to.contain('safe-plex-header-marker');
-			expect(serialized).not.to.contain('network-credential-sentinel');
+			const recorded = JSON.stringify(requests);
+			expect(recorded).not.to.contain('safe-plex-body-marker');
+			expect(recorded).not.to.contain('safe-plex-response-marker');
+			expect(recorded).not.to.contain('safe-plex-header-marker');
+			expect(recorded).not.to.contain('network-credential-sentinel');
 			const pageview = nativeCaptures.find((capture) => capture.event === '$pageview');
 			expect(pageview?.properties.$current_url).to.contain('/');
 			expect(pageview?.properties.$geoip_disable).to.equal(false);
