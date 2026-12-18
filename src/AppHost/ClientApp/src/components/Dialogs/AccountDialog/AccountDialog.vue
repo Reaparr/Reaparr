@@ -10,7 +10,7 @@
 		<!-- Dialog Header -->
 		<template #title>
 			<div class="row items-center no-wrap q-pr-xl">
-				<div class="col ellipsis">
+				<div class="col ellipsis ph-no-capture">
 					<QText
 						size="h5"
 						bold="bold">
