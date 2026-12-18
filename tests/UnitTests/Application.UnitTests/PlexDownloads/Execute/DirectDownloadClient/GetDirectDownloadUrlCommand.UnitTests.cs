@@ -528,9 +528,11 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ShouldReportRetryableTimeout_WhenProbeExceedsProbeTimeout(bool fallback)
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    [Arguments(true, true)]
+    public async Task ShouldReportRetryableTimeout_WhenProbeExceedsProbeTimeout(bool fallback, bool stalledBody)
     {
         // Arrange
         await SetupDatabase(90214, config =>
@@ -541,7 +543,7 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
         });
 
         var downloadTask = await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
-        var handler = new HangingProbeHandler(fallback ? HttpStatusCode.Forbidden : null);
+        var handler = new HangingProbeHandler(fallback ? HttpStatusCode.Forbidden : null, stalledBody);
         using var httpClient = new HttpClient(handler);
         Mock.Mock<IHttpClientFactory>().Setup(x => x.CreateClient(It.IsAny<string>())).Returns(httpClient);
         var sut = Mock.Create<GetDirectDownloadUrlCommandHandler>(
@@ -653,7 +655,22 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
         }
     }
 
-    private sealed class HangingProbeHandler(HttpStatusCode? initialStatus = null) : HttpMessageHandler
+    private sealed class StalledDenialContent : HttpContent
+    {
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 1;
+            return true;
+        }
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            throw new InvalidOperationException("Expected a cancellable body read.");
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken token) =>
+            Task.Delay(Timeout.InfiniteTimeSpan, token);
+    }
+
+    private sealed class HangingProbeHandler(HttpStatusCode? initialStatus = null, bool stalledBody = false) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
@@ -663,6 +680,16 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
             var hasDownloadFlag = request.RequestUri?.Query.Contains("download=1", StringComparison.Ordinal) == true;
             if (!hasDownloadFlag && initialStatus is { } status)
                 return new HttpResponseMessage(status) { RequestMessage = request };
+            if (stalledBody)
+            {
+                if (hasDownloadFlag && initialStatus is null)
+                    return new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = request };
+                return new HttpResponseMessage(HttpStatusCode.Forbidden)
+                {
+                    RequestMessage = request,
+                    Content = new StalledDenialContent(),
+                };
+            }
 
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             throw new InvalidOperationException("Probe should have been cancelled by its timeout.");
