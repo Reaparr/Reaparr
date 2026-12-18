@@ -111,7 +111,10 @@ public class ValidatePlexCredentialsEndpoint
         if (signInResult.HasPlexErrorEnterVerificationCode())
         {
             _log.Here()
-                .Warning("The PlexAccount with displayName {PlexAccountDisplayName} requires a verification code (2FA)", req.DisplayName);
+                .Warning(
+                    "The PlexAccount with displayName {PlexAccountDisplayName} requires a verification code (2FA)",
+                    req.DisplayName
+                );
             var response = new ValidatePlexCredentialsDTO
             {
                 IsUnAuthorized = true,
@@ -159,7 +162,8 @@ public class ValidatePlexCredentialsEndpoint
 
         if (signInResult.IsSuccess)
         {
-            _log.Here().Debug("The PlexAccount with displayName {PlexAccountDisplayName} has been validated", req.DisplayName);
+            _log.Here()
+                .Debug("The PlexAccount with displayName {PlexAccountDisplayName} has been validated", req.DisplayName);
 
             var response = new ValidatePlexCredentialsDTO
             {

@@ -266,12 +266,13 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
             result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeSameAs(interruption);
             Mock.Mock<IDownloadTaskUpdateDispatcher>()
                 .Verify(
-                    x => x.PersistProgressAsync(
-                        key,
-                        It.IsAny<DownloadTaskProgress>(),
-                        It.IsAny<DirectDownloadSnapshot?>(),
-                        It.IsAny<CancellationToken>()
-                    ),
+                    x =>
+                        x.PersistProgressAsync(
+                            key,
+                            It.IsAny<DownloadTaskProgress>(),
+                            It.IsAny<DirectDownloadSnapshot?>(),
+                            It.IsAny<CancellationToken>()
+                        ),
                     Times.Never()
                 );
             fileSystem.File.Exists(snapshot.FileName).ShouldBeFalse();
