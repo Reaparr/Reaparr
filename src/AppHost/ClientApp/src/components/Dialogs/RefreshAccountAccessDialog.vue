@@ -20,7 +20,7 @@
 			<q-tabs
 				v-model="tab"
 				dense
-				class="text-grey"
+				class="text-grey ph-no-capture"
 				active-color="primary"
 				indicator-color="primary"
 				align="justify"

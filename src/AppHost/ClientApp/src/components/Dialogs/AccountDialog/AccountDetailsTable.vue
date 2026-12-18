@@ -1,6 +1,6 @@
 <template>
 	<q-markup-table
-		class="account-details-table"
+		class="account-details-table ph-no-capture"
 		:data-cy="cy"
 		wrap-cells>
 		<tbody>

@@ -22,7 +22,7 @@
 						clickable
 						tabindex="0"
 						@click="accountStore.setActiveAccount(account.id)">
-						<q-item-section class="account-selector-details">
+						<q-item-section class="account-selector-details ph-no-capture">
 							<q-item-label>{{ account.displayName }}</q-item-label>
 							<q-item-label
 								v-if="account.username"

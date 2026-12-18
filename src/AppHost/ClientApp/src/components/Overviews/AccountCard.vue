@@ -3,7 +3,7 @@
 	<OverviewCard
 		v-if="account"
 		mode="edit"
-		class="account-card"
+		class="account-card ph-no-capture"
 		:cy="`account-card-id-${account.id}`"
 		icon="plex"
 		:title="accountStore.getAccountDisplayName(account.id)"

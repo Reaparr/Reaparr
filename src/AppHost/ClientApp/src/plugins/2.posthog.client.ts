@@ -54,7 +54,20 @@ const credentialPropertyNames: Record<string, true> = {
 	authorization: true, proxyauthorization: true, apikey: true, password: true, confirmpassword: true, currentpassword: true, newpassword: true,
 	cookie: true, cookies: true, setcookie: true, credential: true, credentials: true, secret: true, sid: true,
 	headervalue: true, verificationcode: true,
+	// Plex account personal data; replay must never retain these in captured bodies or headers.
+	username: true, email: true, xplexusername: true, xplexemail: true,
 };
+// Plex account identifiers appear outside Plex account endpoints too (e.g. library access reports).
+const plexAccountPropertyNames: Record<string, true> = {
+	plexaccountid: true, plexaccountids: true, plexaccountname: true, plexaccountdisplayname: true,
+	activeaccountid: true, accountid: true, xplexclientidentifier: true,
+};
+// data-cy/name values that embed a Plex account id or mark elements carrying account display data.
+const plexAccountAttributePatterns: readonly RegExp[] = [
+	/^refresh-account-\d+-btn$/i,
+	/^refresh-account-access-(?:tab|tree)-\d+$/i,
+	/^account-card-id-\d+$/i,
+];
 const ignoredBrowserExceptionPatterns: readonly RegExp[] = [
 	/^ResizeObserver loop (?:completed with undelivered notifications\.?|limit exceeded)$/i,
 	/autofillFieldData\.autoCompleteType\.includes/i,
@@ -69,6 +82,23 @@ function isCredentialProperty(name: string): boolean {
 	return key.endsWith('token') || key.endsWith('apikey') || credentialPropertyNames[key] === true;
 }
 
+
+function hasPlexAccountContext(element?: Element): boolean {
+	if (!element) return false;
+	const ownContext = element.getAttribute('data-cy');
+	if (ownContext && plexAccountAttributePatterns.some((pattern) => pattern.test(ownContext))) return true;
+	const container = element.closest('[data-cy]');
+	const containerContext = container?.getAttribute('data-cy');
+	return !!containerContext && /^refresh-account-access-tree-\d+$/i.test(containerContext);
+}
+
+/** Strip URLs (with credential parameters) and email addresses from free-form diagnostic text. */
+function redactPersonalText(value: string): string {
+	return value
+		.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"'<>)]+/gi, (url) => redactUrlCredentials(url))
+		.replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '[redacted]');
+}
+
 function looksLikeUrl(value: string): boolean {
 	const trimmed = value.trim();
 	return /^(?:https?:)?\/\//i.test(trimmed)
@@ -80,7 +110,7 @@ function looksLikeUrl(value: string): boolean {
 /** Redact credential parameters without dropping repeated diagnostic values or nested URLs. */
 function redactParameters(parameters: URLSearchParams): void {
 	for (const key of [...parameters.keys()]) {
-		if (isCredentialProperty(key)) {
+		if (isCredentialProperty(key) || plexAccountPropertyNames[normalizedPropertyName(key)]) {
 			parameters.set(key, '[redacted]');
 			continue;
 		}
@@ -102,6 +132,7 @@ export function redactUrlCredentials(value: string): string {
 		if (!['http:', 'https:'].includes(url.protocol)) return value;
 		url.username = '';
 		url.password = '';
+		url.pathname = url.pathname.replace(/(\/api\/plexaccount)\/.*/i, '$1');
 		redactParameters(url.searchParams);
 		const fragment = url.hash.slice(1);
 		const queryStart = fragment.indexOf('?');
@@ -139,6 +170,8 @@ export function maskReplayAttribute(name: string, value: string, element?: Eleme
 	if (element?.namespaceURI === 'http://www.w3.org/2000/svg') {
 		if (/^(?:href|xlink:href)$/.test(attribute) && /^#[a-zA-Z_][\w:.-]*$/.test(value)) return value;
 	}
+	if (plexAccountAttributePatterns.some((pattern) => pattern.test(value))) return '[redacted]';
+	if ((attribute === 'name' || attribute === 'aria-label' || attribute === 'title') && hasPlexAccountContext(element)) return '[redacted]';
 	if (replayUrlAttributes[attribute] || attribute === 'xlink:href') return redactUrlCredentials(value);
 	return value;
 }
@@ -149,6 +182,8 @@ export function maskReplayNetworkRequest(data: CapturedNetworkRequest): Captured
 	if (/\/e\/(?:submit|submit-batch|i|s|e|batch|capture|flags|decide|array|static)(?:\/|$)/.test(url.pathname)) return null;
 	// Notification destinations may carry secrets in the URL or a custom header value.
 	if (/\/api\/integration(?:\/?$|\/(?:apprise|webhooks)(?:\/|$))/i.test(url.pathname)) return null;
+	// Even failed account responses may echo a username in unstructured text.
+	if (/\/api\/plexaccount(?:\/|$)/i.test(url.pathname)) return null;
 	const masked = { ...data, name: redactUrlCredentials(data.name) };
 	for (const key of ['requestHeaders', 'responseHeaders'] as const) {
 		if (masked[key]) masked[key] = sanitizeValue(masked[key], '') as CapturedNetworkRequest[typeof key];
@@ -174,11 +209,24 @@ export function maskReplayNetworkRequest(data: CapturedNetworkRequest): Captured
 function sanitizeValue(value: unknown, propertyName: string): unknown {
 	if (typeof value === 'string') {
 		const normalizedName = normalizedPropertyName(propertyName);
+		if (normalizedName === 'exceptionmessage' || normalizedName === 'exceptionstacktraceraw') return redactPersonalText(value);
 		return replayUrlPropertyNames[normalizedName] || normalizedName.endsWith('url') || normalizedName.endsWith('referrer')
 			? redactUrlCredentials(value)
 			: value;
 	}
-	if (Array.isArray(value)) return value.map((item) => sanitizeValue(item, propertyName));
+	if (Array.isArray(value)) {
+		const normalizedName = normalizedPropertyName(propertyName);
+		if (normalizedName === 'exceptionlist') {
+			return value.map((item) => {
+				if (!item || typeof item !== 'object') return item;
+				const record = sanitizeValue(item, '') as Record<string, unknown>;
+				return typeof record.value === 'string'
+					? { ...record, value: redactPersonalText(record.value) }
+					: record;
+			});
+		}
+		return value.map((item) => sanitizeValue(item, propertyName));
+	}
 	if (!value || typeof value !== 'object') return value;
 
 	const normalizedName = normalizedPropertyName(propertyName);
@@ -186,7 +234,7 @@ function sanitizeValue(value: unknown, propertyName: string): unknown {
 
 	const sanitized: Record<string, unknown> = {};
 	for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-		if (isCredentialProperty(key)) {
+		if (isCredentialProperty(key) || plexAccountPropertyNames[normalizedPropertyName(key)] === true) {
 			sanitized[key] = '[redacted]';
 			continue;
 		}

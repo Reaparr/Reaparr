@@ -253,15 +253,71 @@ describe('PostHog browser plugin', () => {
 		expect(maskReplayNetworkRequest(request)).toBeNull();
 	});
 
-	test('Should strip application credentials from recorded API traffic', () => {
+	test.each(['/api/PlexAccount', '/api/PlexAccount/7', '/base/api/PlexAccount/generate-token/7', '/api/PlexAccount/validate/token'])(
+		'Should exclude account traffic from replay (%s)', (name) => {
+			expect(maskReplayNetworkRequest({
+				name, entryType: 'resource', startTime: 0, duration: 1,
+				requestBody: JSON.stringify({ username: 'private-user', manualAuthenticationToken: 'request-secret' }),
+				responseBody: 'Account with username private-user already exists',
+			})).toBeNull();
+		},
+	);
+
+	test('Should redact account references without losing unrelated media fields', () => {
 		const request: CapturedNetworkRequest = {
-			name: '/api/PlexAccount/validate/token', entryType: 'resource', startTime: 0, duration: 1,
-			requestBody: JSON.stringify({ manualAuthenticationToken: 'request-secret', plexAccountId: 7 }),
-			responseBody: JSON.stringify({ value: { customAuthenticationToken: 'response-secret', isValidated: true } }),
+			name: '/api/PlexMedia/12', entryType: 'resource', startTime: 0, duration: 1,
+			requestBody: JSON.stringify({ activeAccountId: 7, access: [{ plexAccountId: 7, plexAccountName: 'private-user' }] }),
+			responseBody: JSON.stringify({ title: 'Inception', plexLibraryId: 3, plexServerId: 1, uuid: 'media-uuid' }),
 		};
 		const masked = maskReplayNetworkRequest(request);
-		expect(JSON.parse(masked!.requestBody!)).toEqual({ manualAuthenticationToken: '[redacted]', plexAccountId: 7 });
-		expect(JSON.parse(masked!.responseBody!)).toEqual({ value: { customAuthenticationToken: '[redacted]', isValidated: true } });
+		expect(masked!.name).toBe(`${window.location.origin}/api/PlexMedia/12`);
+		expect(JSON.parse(masked!.requestBody!)).toEqual({ activeAccountId: '[redacted]', access: [{ plexAccountId: '[redacted]', plexAccountName: '[redacted]' }] });
+		expect(JSON.parse(masked!.responseBody!)).toEqual({ title: 'Inception', plexLibraryId: 3, plexServerId: 1, uuid: 'media-uuid' });
+	});
+
+	test('Should redact Plex credentials and account data from exception messages and stacks', () => {
+		// Arrange
+		const exception: CaptureResult = {
+			uuid: '00000000-0000-4000-8000-000000000020',
+			event: '$exception',
+			properties: {
+				token: bootstrap.projectToken,
+				$exception_message: 'Failed https://plex.example.test/api/v2?X-Plex-Token=secret for plex-user@example.test',
+				$exception_list: [{ type: 'Error', value: 'at https://192.168.1.5:32400/library/metadata/7?X-Plex-Token=stack-secret' }],
+				$exception_stack_trace_raw: 'Error\n at https://192.168.1.5:32400/identity?X-Plex-Token=raw-secret',
+			},
+		};
+
+		// Act
+		const sanitized = sanitizeCapture(exception);
+
+		// Assert
+		expect(sanitized).not.toBeNull();
+		expect(sanitized!.properties.$exception_message)
+			.toBe('Failed https://plex.example.test/api/v2?X-Plex-Token=%5Bredacted%5D for [redacted]');
+		expect(sanitized!.properties.$exception_list).toEqual([{
+			type: 'Error',
+			value: 'at https://192.168.1.5:32400/library/metadata/7?X-Plex-Token=%5Bredacted%5D',
+		}]);
+		expect(sanitized!.properties.$exception_stack_trace_raw).not.toContain('raw-secret');
+		expect(JSON.stringify(sanitized)).not.toContain('plex-user@example.test');
+	});
+
+	test('Should mask Plex account identifiers and display data in replay attributes', () => {
+		// Arrange
+		const selectorItem = document.createElement('div');
+		selectorItem.setAttribute('data-cy', 'refresh-account-7-btn');
+		const card = document.createElement('div');
+		card.setAttribute('data-cy', 'account-card-id-7');
+
+		// Act / Assert
+		expect(maskReplayAttribute('data-cy', 'refresh-account-access-tab-7')).toBe('[redacted]');
+		expect(maskReplayAttribute('data-cy', 'refresh-account-access-tree-7')).toBe('[redacted]');
+		expect(maskReplayAttribute('name', '7', selectorItem)).toBe('[redacted]');
+		expect(maskReplayAttribute('aria-label', 'Display Name', selectorItem)).toBe('[redacted]');
+		expect(maskReplayAttribute('title', 'Display Name', card)).toBe('[redacted]');
+		expect(maskReplayAttribute('data-cy', 'refresh-account-access-loading')).toBe('refresh-account-access-loading');
+		expect(maskReplayAttribute('data-cy', 'login-username-input')).toBe('login-username-input');
 	});
 
 	test('Should initialize from public bootstrap before login and continue through logout', async () => {
