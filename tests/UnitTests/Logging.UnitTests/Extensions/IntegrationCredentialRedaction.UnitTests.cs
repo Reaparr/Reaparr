@@ -11,16 +11,13 @@ public class IntegrationCredentialRedactionUnitTests : BaseUnitTest
     public void ShouldMaskIntegrationCredentialPropertiesHeadersAndUrlQueryValues()
     {
         // Arrange
-        try
+        SetAppRuntimeInfo(x => x.IsUnmasked = false);
+        var runtimeInfo = Mock.Container.Resolve<IAppRuntimeInfo>();
+        var pathProvider = Mock.Container.Resolve<IPathProvider>();
+        var testLogConfig = new TestLogConfig(runtimeInfo, pathProvider, Mock.Container.Resolve<IAppBuildInfo>());
+
+        using (var log = testLogConfig.GetLogger())
         {
-            SetAppRuntimeInfo(x => x.IsUnmasked = false);
-            var runtimeInfo = Mock.Container.Resolve<IAppRuntimeInfo>();
-            var pathProvider = Mock.Container.Resolve<IPathProvider>();
-            LogFactory.SetupLogging(
-                new TestLogConfig(runtimeInfo, pathProvider, Mock.Container.Resolve<IAppBuildInfo>()),
-                runtimeInfo
-            );
-            var log = LogFactory.Create<IntegrationCredentialRedactionUnitTests>();
             var secrets = new[]
             {
                 "arr-secret",
@@ -56,10 +53,6 @@ public class IntegrationCredentialRedactionUnitTests : BaseUnitTest
             messages.ShouldAllBe(x => x.Contains("***MASKED***"));
             foreach (var secret in secrets)
                 messages.ShouldAllBe(x => !x.Contains(secret, StringComparison.Ordinal));
-        }
-        finally
-        {
-            LogFactory.CloseAndFlush();
         }
     }
 

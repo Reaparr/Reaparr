@@ -10,19 +10,17 @@ public class LogMaskingUnitTests : BaseUnitTest<LogMaskingUnitTests>
     public void ShouldHaveMaskedData_WhenLogPropertyIsConfiguredToBeMasked()
     {
         // Arrange
-        try
+        SetAppRuntimeInfo(x => x.IsUnmasked = false);
+
+        var runtimeInfo = Mock.Container.Resolve<IAppRuntimeInfo>();
+        var pathProvider = Mock.Container.Resolve<IPathProvider>();
+        var appBuildInfo = Mock.Container.Resolve<IAppBuildInfo>();
+        var testLogConfig = new TestLogConfig(runtimeInfo, pathProvider, appBuildInfo);
+
+        runtimeInfo.IsUnmasked.ShouldBeFalse();
+
+        using (var log = testLogConfig.GetLogger())
         {
-            SetAppRuntimeInfo(x => x.IsUnmasked = false);
-
-            var runtimeInfo = Mock.Container.Resolve<IAppRuntimeInfo>();
-            var pathProvider = Mock.Container.Resolve<IPathProvider>();
-            var appBuildInfo = Mock.Container.Resolve<IAppBuildInfo>();
-            var testLogConfig = new TestLogConfig(runtimeInfo, pathProvider, appBuildInfo);
-
-            runtimeInfo.IsUnmasked.ShouldBeFalse();
-
-            LogFactory.SetupLogging(testLogConfig, runtimeInfo);
-            var log = LogFactory.Create<LogMaskingUnitTests>();
             using (var context = TestCorrelator.CreateContext())
             {
                 // Act
@@ -53,7 +51,7 @@ public class LogMaskingUnitTests : BaseUnitTest<LogMaskingUnitTests>
 
                 // Assert
                 var logEvents = TestCorrelator.GetLogEventsFromContextId(context.Id).ToList();
-                logEvents.ShouldNotBeEmpty();
+                logEvents.Count.ShouldBe(13);
 
                 foreach (var logEvent in logEvents)
                 {
@@ -81,11 +79,6 @@ public class LogMaskingUnitTests : BaseUnitTest<LogMaskingUnitTests>
                 message.ShouldContain("Library name");
                 message.ShouldContain("Server name");
             }
-        }
-        finally
-        {
-            // Always restore the previous state and clean up logger
-            LogFactory.CloseAndFlush();
         }
     }
 }
