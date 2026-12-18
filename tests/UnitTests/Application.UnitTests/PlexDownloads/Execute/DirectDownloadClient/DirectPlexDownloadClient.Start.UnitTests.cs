@@ -2610,7 +2610,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         var serverMachineIdentifier = await IDbContext.GetPlexServerMachineIdentifierById(downloadTask.PlexServerId);
         var downloadServiceMock = new Mock<IDownloadService>();
         const long totalBytes = 10 * 1024;
-        var package = MakeDownloadPackage(totalBytes);
+        var package = MakeDownloadPackage();
         package.Chunks = [new Chunk(0, totalBytes) { Position = totalBytes / 2 }];
         package.SaveProgress = 50;
         var exception = new Downloader.Exceptions.IncompleteDownloadException(
