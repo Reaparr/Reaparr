@@ -174,7 +174,11 @@ public sealed class BackgroundJobsSetup : IBackgroundJobsSetup
                 .RequestRecovery()
                 .Build();
 
-            await _scheduler.ScheduleJob(job, MediaOverviewSnapshotJob.CreateTrigger(), cancellationToken: cancellationToken);
+            await _scheduler.ScheduleJob(
+                job,
+                MediaOverviewSnapshotJob.CreateTrigger(),
+                cancellationToken: cancellationToken
+            );
         }
         {
             var jobKey = UpdateScheduledDownloadLimitsJob.GetJobKey();

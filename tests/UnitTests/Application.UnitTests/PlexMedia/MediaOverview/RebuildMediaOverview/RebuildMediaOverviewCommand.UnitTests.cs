@@ -8,7 +8,10 @@ public class RebuildMediaOverviewCommandUnitTests : BaseCommandUnitTest<RebuildM
     public async Task ShouldAvoidAllPersistentWrites_WhenEveryRootIsUnchanged()
     {
         SetupDependencies(builder =>
-            builder.RegisterType<MediaOverviewRebuildCoordinator>().As<IMediaOverviewRebuildCoordinator>().SingleInstance()
+            builder
+                .RegisterType<MediaOverviewRebuildCoordinator>()
+                .As<IMediaOverviewRebuildCoordinator>()
+                .SingleInstance()
         );
         await SetupDatabase(76202, config =>
         {
@@ -38,14 +41,21 @@ public class RebuildMediaOverviewCommandUnitTests : BaseCommandUnitTest<RebuildM
         (await context.MediaOverviewMusicArtistSnapshots.CountAsync(CancellationToken)).ShouldBe(2);
         (await context.MediaOverviewPhotoAlbumSnapshots.CountAsync(CancellationToken)).ShouldBe(2);
         (await context.MediaOverviewOtherVideoSnapshots.CountAsync(CancellationToken)).ShouldBe(2);
-        Type[] roots = [typeof(MediaOverviewMovieSnapshot), typeof(MediaOverviewTvShowSnapshot),
-            typeof(MediaOverviewMusicArtistSnapshot), typeof(MediaOverviewPhotoAlbumSnapshot), typeof(MediaOverviewOtherVideoSnapshot)];
+        Type[] roots =
+        [
+            typeof(MediaOverviewMovieSnapshot),
+            typeof(MediaOverviewTvShowSnapshot),
+            typeof(MediaOverviewMusicArtistSnapshot),
+            typeof(MediaOverviewPhotoAlbumSnapshot),
+            typeof(MediaOverviewOtherVideoSnapshot),
+        ];
         foreach (var root in roots)
         {
             var table = context.Model.FindEntityType(root)!.GetTableName()!;
             foreach (var operation in new[] { "INSERT", "UPDATE", "DELETE" })
             {
-                var sql = $"CREATE TRIGGER \"Reject{operation}{table}\" BEFORE {operation} ON \"{table}\" "
+                var sql =
+                    $"CREATE TRIGGER \"Reject{operation}{table}\" BEFORE {operation} ON \"{table}\" "
                     + "BEGIN SELECT RAISE(ABORT, 'unexpected snapshot write'); END;";
                 await context.Database.ExecuteSqlRawAsync(sql, CancellationToken);
             }
@@ -71,36 +81,68 @@ public class RebuildMediaOverviewCommandUnitTests : BaseCommandUnitTest<RebuildM
         movies.Count.ShouldBe(4);
         var library = movies[0].PlexLibraryId;
         var otherLibrary = movies.First(x => x.PlexLibraryId != library).PlexLibraryId;
-        MediaOverviewMovieSnapshot Row(int index) => new()
-        {
-            PlexMovieId = movies[index].Id, PlexLibraryId = library, TitleRank = 0, YearRank = 0,
-            AddedAtRank = 0, UpdatedAtRank = 0, DurationRank = 0, MediaSizeRank = 0, QualityRank = 0,
-        };
+        MediaOverviewMovieSnapshot Row(int index) =>
+            new()
+            {
+                PlexMovieId = movies[index].Id,
+                PlexLibraryId = library,
+                TitleRank = 0,
+                YearRank = 0,
+                AddedAtRank = 0,
+                UpdatedAtRank = 0,
+                DurationRank = 0,
+                MediaSizeRank = 0,
+                QualityRank = 0,
+            };
         async Task Publish(params MediaOverviewMovieSnapshot[] rows)
         {
             var result = await context.ReplaceOverviewSnapshotAsync(rows, CancellationToken);
             result.IsSuccess.ShouldBeTrue();
             result.Errors.Count.ShouldBe(0);
-            var actual = await context.MediaOverviewMovieSnapshots.AsNoTracking().OrderBy(x => x.PlexMovieId).ToListAsync(CancellationToken);
+            var actual = await context
+                .MediaOverviewMovieSnapshots.AsNoTracking()
+                .OrderBy(x => x.PlexMovieId)
+                .ToListAsync(CancellationToken);
             actual.Select(Values).ShouldBe(rows.OrderBy(x => x.PlexMovieId).Select(Values));
         }
-        static object Values(MediaOverviewMovieSnapshot x) => new
-        {
-            x.PlexMovieId, x.PlexLibraryId, x.TitleRank, x.YearRank, x.AddedAtRank, x.UpdatedAtRank,
-            x.DurationRank, x.MediaSizeRank, x.QualityRank,
-        };
+        static object Values(MediaOverviewMovieSnapshot x) =>
+            new
+            {
+                x.PlexMovieId,
+                x.PlexLibraryId,
+                x.TitleRank,
+                x.YearRank,
+                x.AddedAtRank,
+                x.UpdatedAtRank,
+                x.DurationRank,
+                x.MediaSizeRank,
+                x.QualityRank,
+            };
 
         await Publish(Row(0));
         await Publish(Row(1));
         await Publish(Row(1), Row(0));
-        var ids = await context.MediaOverviewMovieSnapshots.OrderBy(x => x.PlexMovieId).Select(x => x.Id).ToArrayAsync(CancellationToken);
+        var ids = await context
+            .MediaOverviewMovieSnapshots.OrderBy(x => x.PlexMovieId)
+            .Select(x => x.Id)
+            .ToArrayAsync(CancellationToken);
         await Publish(Row(0), Row(1));
-        (await context.MediaOverviewMovieSnapshots.OrderBy(x => x.PlexMovieId).Select(x => x.Id).ToArrayAsync(CancellationToken)).ShouldBe(ids);
+        (
+            await context
+                .MediaOverviewMovieSnapshots.OrderBy(x => x.PlexMovieId)
+                .Select(x => x.Id)
+                .ToArrayAsync(CancellationToken)
+        ).ShouldBe(ids);
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
         var interrupted = await context.ReplaceOverviewSnapshotAsync(new[] { Row(1) }, cancelled.Token);
         interrupted.IsCancelled.ShouldBeTrue();
-        (await context.MediaOverviewMovieSnapshots.OrderBy(x => x.PlexMovieId).Select(x => x.Id).ToArrayAsync(CancellationToken)).ShouldBe(ids);
+        (
+            await context
+                .MediaOverviewMovieSnapshots.OrderBy(x => x.PlexMovieId)
+                .Select(x => x.Id)
+                .ToArrayAsync(CancellationToken)
+        ).ShouldBe(ids);
         await Publish(Row(0));
         var changed = Row(0);
         changed.TitleRank = 1;
@@ -137,9 +179,17 @@ public class RebuildMediaOverviewCommandUnitTests : BaseCommandUnitTest<RebuildM
         var artist = await context.PlexMusicArtists.SingleAsync(CancellationToken);
         var row = new MediaOverviewMusicArtistSnapshot
         {
-            PlexArtistId = artist.Id, PlexLibraryId = artist.PlexLibraryId, SearchTitle = "Artist",
-            NavigationTitleLabel = "A", AddedAt = DateTime.UnixEpoch, UpdatedAt = null,
-            TitleRank = 0, AddedAtRank = 0, UpdatedAtRank = 0, DurationRank = 0, MediaSizeRank = 0,
+            PlexArtistId = artist.Id,
+            PlexLibraryId = artist.PlexLibraryId,
+            SearchTitle = "Artist",
+            NavigationTitleLabel = "A",
+            AddedAt = DateTime.UnixEpoch,
+            UpdatedAt = null,
+            TitleRank = 0,
+            AddedAtRank = 0,
+            UpdatedAtRank = 0,
+            DurationRank = 0,
+            MediaSizeRank = 0,
         };
         async Task Publish()
         {
@@ -195,9 +245,12 @@ public class RebuildMediaOverviewCommandUnitTests : BaseCommandUnitTest<RebuildM
 
         await using var setupContext = (ReaparrDbContext)IDbContext;
         // Force a real replacement: an identical rebuild must never reach the insert trigger.
-        (await setupContext.MediaOverviewMovieSnapshots.ExecuteUpdateAsync(
-            setters => setters.SetProperty(x => x.TitleRank, -1), CancellationToken
-        )).ShouldBe(3);
+        (
+            await setupContext.MediaOverviewMovieSnapshots.ExecuteUpdateAsync(
+                setters => setters.SetProperty(x => x.TitleRank, -1),
+                CancellationToken
+            )
+        ).ShouldBe(3);
         var snapshotTable = setupContext.Model.FindEntityType(typeof(MediaOverviewMovieSnapshot))!.GetTableName()!;
         var quotedTable = $"\"{snapshotTable.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
         var triggerSql =

@@ -62,7 +62,8 @@ public sealed partial class ReaparrDbContext
                 // generated snapshot ID. Compare in one read snapshot under the existing rebuild lease.
                 var mediaKey = entity.GetForeignKeys().Single(key => key.IsUnique).Properties.Single();
                 var keyColumn = sql.DelimitIdentifier(mediaKey.GetColumnName());
-                var differences = entity.GetProperties()
+                var differences = entity
+                    .GetProperties()
                     .Where(property => !property.IsPrimaryKey() && property != mediaKey)
                     .Select(property => sql.DelimitIdentifier(property.GetColumnName()))
                     .Select(column => $"s.{column} COLLATE BINARY IS NOT p.{column}");
