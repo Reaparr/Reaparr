@@ -182,7 +182,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
         var library = CreateMovieLibrary();
         using var logs = TestCorrelator.CreateContext();
         var items = Enumerable.Range(1, 6).Select(id => CreateItem(id, "movie")).ToArray();
-        var stopEarly = scenario is "truncated" or "repeated" or "wrong-offset" or "one-unique-item";
+        var stopEarly = scenario is "truncated" or "wrong-offset" or "one-unique-item";
         var requests = new List<IDictionary<string, string>>();
         var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
         transport
@@ -254,6 +254,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
             "complete" => [1, 2, 3, 4, 5, 6],
             "transport-failure" => [1, 2, 3, 4],
             "one-unique-item" => [1],
+            "repeated" => [1, 2, 5, 6],
             "overlapping" => [1, 2, 4, 5, 6],
             "same-page-duplicate" => [1, 2, 3, 5, 6],
             _ => [1, 2],
@@ -268,6 +269,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
             "complete" => [(2, 6), (4, 6), (6, 6)],
             "transport-failure" => [(2, 6), (4, 6)],
             "one-unique-item" => [(1, 6)],
+            "repeated" => [(2, 6), (2, 6), (4, 6)],
             "overlapping" or "same-page-duplicate" => [(2, 6), (3, 6), (5, 6)],
             _ => [(2, 6)],
         };

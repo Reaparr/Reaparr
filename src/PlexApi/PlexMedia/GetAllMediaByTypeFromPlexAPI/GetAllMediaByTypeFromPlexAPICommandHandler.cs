@@ -135,16 +135,12 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
                 break;
             }
 
-            var previousCount = mediaList.Count;
             foreach (var metadata in items)
             {
                 var item = metadata.ToMediaItemDTO();
                 if (ratingKeys.Add(item.RatingKey))
                     mediaList.Add(item);
             }
-
-            if (mediaList.Count == previousCount)
-                break;
 
             nextOffset += items.Count;
             if (page.TotalSize is >= 0 and var updatedTotal)
