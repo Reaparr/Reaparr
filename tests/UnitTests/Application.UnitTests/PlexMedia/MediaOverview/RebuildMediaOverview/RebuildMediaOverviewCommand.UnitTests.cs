@@ -94,13 +94,12 @@ public class RebuildMediaOverviewCommandUnitTests : BaseCommandUnitTest<RebuildM
                 MediaSizeRank = 0,
                 QualityRank = 0,
             };
-        async Task Publish(params MediaOverviewMovieSnapshot[] rows)
+        async Task Publish(ReaparrDbContext db, params MediaOverviewMovieSnapshot[] rows)
         {
-            var result = await context.ReplaceOverviewSnapshotAsync(rows, CancellationToken);
+            var result = await db.ReplaceOverviewSnapshotAsync(rows, CancellationToken);
             result.IsSuccess.ShouldBeTrue();
             result.Errors.Count.ShouldBe(0);
-            var actual = await context
-                .MediaOverviewMovieSnapshots.AsNoTracking()
+            var actual = await db.MediaOverviewMovieSnapshots.AsNoTracking()
                 .OrderBy(x => x.PlexMovieId)
                 .ToListAsync(CancellationToken);
             actual.Select(Values).ShouldBe(rows.OrderBy(x => x.PlexMovieId).Select(Values));
@@ -119,14 +118,14 @@ public class RebuildMediaOverviewCommandUnitTests : BaseCommandUnitTest<RebuildM
                 x.QualityRank,
             };
 
-        await Publish(Row(0));
-        await Publish(Row(1));
-        await Publish(Row(1), Row(0));
+        await Publish(context, Row(0));
+        await Publish(context, Row(1));
+        await Publish(context, Row(1), Row(0));
         var ids = await context
             .MediaOverviewMovieSnapshots.OrderBy(x => x.PlexMovieId)
             .Select(x => x.Id)
             .ToArrayAsync(CancellationToken);
-        await Publish(Row(0), Row(1));
+        await Publish(context, Row(0), Row(1));
         (
             await context
                 .MediaOverviewMovieSnapshots.OrderBy(x => x.PlexMovieId)
@@ -143,26 +142,26 @@ public class RebuildMediaOverviewCommandUnitTests : BaseCommandUnitTest<RebuildM
                 .Select(x => x.Id)
                 .ToArrayAsync(CancellationToken)
         ).ShouldBe(ids);
-        await Publish(Row(0));
+        await Publish(context, Row(0));
         var changed = Row(0);
         changed.TitleRank = 1;
-        await Publish(changed);
+        await Publish(context, changed);
         changed.YearRank = 2;
-        await Publish(changed);
+        await Publish(context, changed);
         changed.AddedAtRank = 3;
-        await Publish(changed);
+        await Publish(context, changed);
         changed.UpdatedAtRank = 4;
-        await Publish(changed);
+        await Publish(context, changed);
         changed.DurationRank = 5;
-        await Publish(changed);
+        await Publish(context, changed);
         changed.MediaSizeRank = 6;
-        await Publish(changed);
+        await Publish(context, changed);
         changed.QualityRank = 7;
-        await Publish(changed);
+        await Publish(context, changed);
         changed.PlexLibraryId = otherLibrary;
-        await Publish(changed);
-        await Publish();
-        await Publish();
+        await Publish(context, changed);
+        await Publish(context);
+        await Publish(context);
     }
 
     [Test]
@@ -191,12 +190,12 @@ public class RebuildMediaOverviewCommandUnitTests : BaseCommandUnitTest<RebuildM
             DurationRank = 0,
             MediaSizeRank = 0,
         };
-        async Task Publish()
+        async Task Publish(ReaparrDbContext db)
         {
-            var result = await context.ReplaceOverviewSnapshotAsync(new[] { row }, CancellationToken);
+            var result = await db.ReplaceOverviewSnapshotAsync(new[] { row }, CancellationToken);
             result.IsSuccess.ShouldBeTrue();
             result.Errors.Count.ShouldBe(0);
-            var stored = await context.MediaOverviewMusicArtistSnapshots.AsNoTracking().SingleAsync(CancellationToken);
+            var stored = await db.MediaOverviewMusicArtistSnapshots.AsNoTracking().SingleAsync(CancellationToken);
             stored.PlexArtistId.ShouldBe(artist.Id);
             stored.SearchTitle.ShouldBe(row.SearchTitle);
             stored.NavigationTitleLabel.ShouldBe(row.NavigationTitleLabel);
@@ -206,21 +205,21 @@ public class RebuildMediaOverviewCommandUnitTests : BaseCommandUnitTest<RebuildM
             stored.AddedAt.ShouldBe(row.AddedAt);
         }
 
-        await Publish();
+        await Publish(context);
         row.SearchTitle = "artist";
-        await Publish();
+        await Publish(context);
         row.NavigationTitleLabel = "B";
-        await Publish();
+        await Publish(context);
         row.UpdatedAt = DateTime.UnixEpoch;
-        await Publish();
+        await Publish(context);
         row.UpdatedAt = null;
-        await Publish();
+        await Publish(context);
         row.Duration = 123;
-        await Publish();
+        await Publish(context);
         row.MediaSize = 5000000000L;
-        await Publish();
+        await Publish(context);
         row.AddedAt = DateTime.UnixEpoch.AddDays(1);
-        await Publish();
+        await Publish(context);
     }
 
     [Test]
