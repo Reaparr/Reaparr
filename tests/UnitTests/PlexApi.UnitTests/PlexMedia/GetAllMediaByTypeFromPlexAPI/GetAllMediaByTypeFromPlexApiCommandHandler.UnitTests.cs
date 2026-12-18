@@ -418,6 +418,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
         // Arrange
         var library = CreateMovieLibrary();
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        var cancelAsync = cancellation.CancelAsync;
         var requests = new List<(int Start, int Size)>();
         var transport = PlexApiHttpClientFixture.CreateStrictHandler(
             async (request, _) =>
@@ -429,7 +430,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
                 if (start == 2 && cancelAt == "request")
                     throw new OperationCanceledException(new CancellationToken(true));
                 if (start == 2 && cancelAt == "response")
-                    await cancellation.CancelAsync();
+                    await cancelAsync();
                 var items = Enumerable.Range(start + 1, size).Select(id => CreateItem(id, "movie")).ToArray();
                 return CreateResponse(4, start, items)
                     .MediaContainerWithMetadata.ToJsonHttpResponse(request, HttpStatusCode.OK);
@@ -446,7 +447,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
                     )
                 )
             )
-            .Returns(() => cancelAt == "progress" ? cancellation.CancelAsync() : Task.CompletedTask)
+            .Returns(() => cancelAt == "progress" ? cancelAsync() : Task.CompletedTask)
             .Verifiable(Times.Once());
         var handler = Mock.Create<GetAllMediaByTypeFromPlexApiCommandHandler>();
 
