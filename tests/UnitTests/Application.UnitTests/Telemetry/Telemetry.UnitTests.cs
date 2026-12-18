@@ -1187,7 +1187,16 @@ public class TelemetryUnitTests : BaseUnitTest
             .Returns(true)
             .Verifiable(Times.Once());
         client
-            .Setup(x => x.CaptureException(failure, IDENTITY, It.IsAny<Dictionary<string, object>>(), null, null, null))
+            .Setup(x =>
+                x.CaptureException(
+                    It.IsAny<Exception>(),
+                    IDENTITY,
+                    It.IsAny<Dictionary<string, object>>(),
+                    null,
+                    null,
+                    null
+                )
+            )
             .Callback<Exception, string, Dictionary<string, object>?, GroupCollection?, object?, DateTimeOffset?>(
                 (exception, _, properties, _, _, _) =>
                 {
@@ -1257,7 +1266,8 @@ public class TelemetryUnitTests : BaseUnitTest
         terminal.Status.ShouldBe(JobStatus.Failed);
         terminal.ErrorSummary.ShouldBe(failure.Message);
         var captured = captures.Single();
-        captured.Exception.ShouldBeSameAs(failure);
+        captured.Exception.Message.ShouldBe(failure.GetType().FullName);
+        captured.Exception.InnerException.ShouldBeNull();
         captured.Properties.ShouldNotContainKey(TelemetryProperty.ExceptionStackTraces);
         var worker = captured.Activity.ShouldNotBeNull();
         worker.OperationName.ShouldBe(nameof(TelemetryActivity.PlexAccessRefresh));
@@ -1354,11 +1364,11 @@ public class TelemetryUnitTests : BaseUnitTest
         await telemetry.InitializeAsync();
 
         // Act
-        telemetry.CaptureException(failure, TelemetryActivity.PlexAccessRefresh);
+        telemetry.CaptureException(failure, TelemetryActivity.Download);
 
         // Assert
         var properties = captured.ShouldNotBeNull();
-        properties[TelemetryProperty.Stage].ShouldBe(nameof(TelemetryActivity.PlexAccessRefresh));
+        properties[TelemetryProperty.Stage].ShouldBe(nameof(TelemetryActivity.Download));
         var traces = JsonSerializer.SerializeToElement(properties[TelemetryProperty.ExceptionStackTraces]);
         var trace = traces.EnumerateArray().Single();
         trace.GetProperty("type").GetString().ShouldBe(typeof(OperationCanceledException).FullName);
@@ -2064,7 +2074,7 @@ public class TelemetryUnitTests : BaseUnitTest
 
         var change = events.ShouldHaveSingleItem();
         change.Name.ShouldBe(nameof(TelemetryEvent.LibraryAccessChanged));
-        change.Properties[TelemetryProperty.AccountId].ShouldBe(7);
+        change.Properties.ContainsKey(TelemetryProperty.AccountId).ShouldBeFalse();
         change.Properties[TelemetryProperty.RefreshRunId].ShouldBe(refreshRunId);
         change.Properties[TelemetryProperty.Libraries.Granted].ShouldBe(1);
         change.Properties[TelemetryProperty.Libraries.Revoked].ShouldBe(1);
@@ -2265,7 +2275,7 @@ public class TelemetryUnitTests : BaseUnitTest
                 nameof(TelemetryScope.Server),
             ]);
         events.ShouldAllBe(x => (string)x.Properties[TelemetryProperty.Trigger] == nameof(TelemetryTrigger.Manual));
-        events[0].Properties[TelemetryProperty.AccountId].ShouldBe(7);
+        events.ShouldAllBe(x => !x.Properties.ContainsKey(TelemetryProperty.AccountId));
         events[1].Properties[TelemetryProperty.ServerId].ShouldBe(13);
         events[0].Properties.ContainsKey(TelemetryProperty.Accounts.AccountCount).ShouldBeFalse();
         events[6].Properties[TelemetryProperty.Accounts.AccountCount].ShouldBe(2);
@@ -2390,7 +2400,7 @@ public class TelemetryUnitTests : BaseUnitTest
                 nameof(TelemetryOutcome.Succeeded),
                 nameof(TelemetryOutcome.Succeeded),
             ]);
-        events.ShouldAllBe(x => (int)x.Properties[TelemetryProperty.AccountId] == 42);
+        events.ShouldAllBe(x => !x.Properties.ContainsKey(TelemetryProperty.AccountId));
         events[0].Properties[TelemetryProperty.Trigger].ShouldBe(nameof(TelemetryTrigger.Manual));
         events[7].Properties[TelemetryProperty.Trigger].ShouldBe(nameof(TelemetryTrigger.Scheduled));
         var reportProperties = events[7].Properties;
@@ -2892,7 +2902,9 @@ public class TelemetryUnitTests : BaseUnitTest
         var payload = JsonSerializer.Serialize(events.Select(x => x.Properties));
         payload.ShouldNotContain(signIn.Password);
         payload.ShouldNotContain(signIn.AuthenticationToken);
-        events[2].Properties[TelemetryProperty.AccountId].ShouldBe(12);
+        payload.ShouldNotContain(signIn.Username);
+        payload.ShouldNotContain(signIn.Uuid);
+        events.ShouldAllBe(x => !x.Properties.ContainsKey(TelemetryProperty.AccountId));
         user.Verify();
         client.Verify();
     }

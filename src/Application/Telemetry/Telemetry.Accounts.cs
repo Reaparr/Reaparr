@@ -5,11 +5,7 @@ public sealed partial class Telemetry
     /// <inheritdoc/>
     public void PlexAccountChanged(TelemetryAction action, int accountId, PlexAccount? account)
     {
-        var properties = new Dictionary<string, object>
-        {
-            [TelemetryProperty.Action] = action.ToString(),
-            [TelemetryProperty.AccountId] = accountId,
-        };
+        var properties = new Dictionary<string, object> { [TelemetryProperty.Action] = action.ToString() };
 
         if (account is not null)
             properties[TelemetryProperty.Accounts.Account] = AccountProperties(account);
@@ -25,7 +21,7 @@ public sealed partial class Telemetry
     )
     {
         var outcome = AuthenticationOutcome(TelemetryAuthenticationMethod.Token, authentication, result);
-        CapturePlexAuthenticationProcessed(TelemetryAuthenticationMethod.Token, accountId, outcome);
+        CapturePlexAuthenticationProcessed(TelemetryAuthenticationMethod.Token, outcome);
     }
 
     /// <inheritdoc/>
@@ -37,7 +33,7 @@ public sealed partial class Telemetry
     )
     {
         var outcome = AuthenticationOutcome(method, authentication, result);
-        CapturePlexAuthenticationProcessed(method, accountId, outcome);
+        CapturePlexAuthenticationProcessed(method, outcome);
     }
 
     private static TelemetryOutcome AuthenticationOutcome(
@@ -68,17 +64,12 @@ public sealed partial class Telemetry
             : TelemetryOutcome.Failed;
     }
 
-    private void CapturePlexAuthenticationProcessed(
-        TelemetryAuthenticationMethod method,
-        int? accountId,
-        TelemetryOutcome outcome
-    )
+    private void CapturePlexAuthenticationProcessed(TelemetryAuthenticationMethod method, TelemetryOutcome outcome)
     {
         var properties = new Dictionary<string, object>
         {
             [TelemetryProperty.Method] = method.ToString(),
             [TelemetryProperty.Outcome] = outcome.ToString(),
-            [TelemetryProperty.AccountId] = accountId!,
         };
 
         Capture(TelemetryEvent.PlexAuthenticationProcessed, properties);
@@ -94,7 +85,7 @@ public sealed partial class Telemetry
     )
     {
         var outcome = AccessRefreshRequestedOutcome(scope, result, serverId, accountCount, result.ValueOrDefault);
-        CapturePlexAccessRefreshRequested(scope, accountId, serverId, accountCount, outcome);
+        CapturePlexAccessRefreshRequested(scope, serverId, accountCount, outcome);
     }
 
     /// <inheritdoc/>
@@ -107,7 +98,7 @@ public sealed partial class Telemetry
     )
     {
         var outcome = AccessRefreshRequestedOutcome(scope, result, serverId, accountCount, null);
-        CapturePlexAccessRefreshRequested(scope, accountId, serverId, accountCount, outcome);
+        CapturePlexAccessRefreshRequested(scope, serverId, accountCount, outcome);
     }
 
     private static TelemetryOutcome AccessRefreshRequestedOutcome(
@@ -144,7 +135,6 @@ public sealed partial class Telemetry
 
     private void CapturePlexAccessRefreshRequested(
         TelemetryScope scope,
-        int? accountId,
         int? serverId,
         int accountCount,
         TelemetryOutcome outcome
@@ -155,7 +145,6 @@ public sealed partial class Telemetry
             [TelemetryProperty.Scope] = scope.ToString(),
             [TelemetryProperty.Trigger] = nameof(TelemetryTrigger.Manual),
             [TelemetryProperty.Outcome] = outcome.ToString(),
-            [TelemetryProperty.AccountId] = accountId!,
             [TelemetryProperty.ServerId] = serverId!,
         };
 
@@ -172,7 +161,7 @@ public sealed partial class Telemetry
             result.IsCancelled ? TelemetryOutcome.Cancelled
             : result.IsFailed ? TelemetryOutcome.Failed
             : TelemetryOutcome.Succeeded;
-        CapturePlexAccessRefreshFinished(accountId, trigger, outcome, null);
+        CapturePlexAccessRefreshFinished(trigger, outcome, null);
     }
 
     /// <inheritdoc/>
@@ -188,7 +177,7 @@ public sealed partial class Telemetry
             : result.IsFailed ? TelemetryOutcome.Partial
             : result.Value.OfflineServers.Count > 0 ? TelemetryOutcome.Partial
             : TelemetryOutcome.Succeeded;
-        CapturePlexAccessRefreshFinished(accountId, trigger, outcome, rapport);
+        CapturePlexAccessRefreshFinished(trigger, outcome, rapport);
     }
 
     /// <inheritdoc/>
@@ -203,11 +192,10 @@ public sealed partial class Telemetry
             result.IsCancelled ? TelemetryOutcome.Cancelled
             : result.IsFailed ? TelemetryOutcome.Partial
             : TelemetryOutcome.Succeeded;
-        CapturePlexAccessRefreshFinished(accountId, trigger, outcome, rapport);
+        CapturePlexAccessRefreshFinished(trigger, outcome, rapport);
     }
 
     private void CapturePlexAccessRefreshFinished(
-        int accountId,
         TelemetryTrigger trigger,
         TelemetryOutcome outcome,
         RefreshPlexAccountAccessRapportDTO? rapport
@@ -215,7 +203,6 @@ public sealed partial class Telemetry
     {
         var properties = new Dictionary<string, object>
         {
-            [TelemetryProperty.AccountId] = accountId,
             [TelemetryProperty.Trigger] = trigger.ToString(),
             [TelemetryProperty.Outcome] = outcome.ToString(),
         };
@@ -411,11 +398,6 @@ public sealed partial class Telemetry
     private static Dictionary<string, object> AccountProperties(PlexAccount account) =>
         new()
         {
-            [TelemetryProperty.Accounts.Id] = account.Id,
-            [TelemetryProperty.Accounts.AccountDisplayName] = account.DisplayName,
-            [TelemetryProperty.Accounts.Username] = account.Username,
-            [TelemetryProperty.Accounts.PlexId] = account.PlexId,
-            [TelemetryProperty.Accounts.Uuid] = account.Uuid,
             [TelemetryProperty.Accounts.IsEnabled] = account.IsEnabled,
             [TelemetryProperty.Accounts.IsMain] = account.IsMain,
             [TelemetryProperty.Accounts.IsValidated] = account.IsValidated,

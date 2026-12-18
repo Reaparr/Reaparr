@@ -251,7 +251,6 @@ public sealed partial class Telemetry
             new Dictionary<string, object>
             {
                 [TelemetryProperty.RefreshRunId] = refreshRunId,
-                [TelemetryProperty.AccountId] = accountId,
                 [TelemetryProperty.Libraries.Access] = access,
                 [TelemetryProperty.Libraries.Granted] = granted,
                 [TelemetryProperty.Libraries.Revoked] = access.Count - granted,

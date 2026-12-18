@@ -213,6 +213,7 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         const string pollingRoute = PublicApiRoutes.DownloadClient + "/torrents/info";
         app.MapGet(pollingRoute, Respond);
         app.MapGet(PROBE_PATH, Respond);
+        app.MapGet("/api/PlexAccount/{id}", Respond);
         app.MapGet("/identity", Respond);
         await app.StartAsync(CancellationToken);
         using var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient();
@@ -224,6 +225,7 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         await SendAsync(client, pollingPath, "slow-poll");
         await SendAsync(client, pollingPath, "failed-poll", 503);
         await SendAsync(client, PROBE_PATH, "ordinary-api");
+        await SendAsync(client, "/api/PlexAccount/826491?username=hidden-plex-user", "account-operation");
         using (
             source
                 .StartActivity(nameof(TelemetryActivity.ScheduledConnectionCheck), ActivityKind.Consumer)
@@ -245,6 +247,9 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         exported.ShouldContain("slow-poll");
         exported.ShouldContain("failed-poll");
         exported.ShouldContain("ordinary-api");
+        exported.ShouldContain("account-operation");
+        exported.ShouldNotContain("826491");
+        exported.ShouldNotContain("hidden-plex-user");
         exported.ShouldNotContain("scheduled-success");
         exported.ShouldContain("scheduled-failure");
         exported.ShouldContain("manual-success");
@@ -388,6 +393,15 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                 requestLogs = TestCorrelator.GetLogEventsFromContextId(capture.Id).ToArray();
                 operationLogger.Verbose("Below the configured log threshold");
                 operationLogger.Information("Native telemetry operation {ApiKey}", LOG_SECRET);
+                operationLogger.Warning("Plex account {PlexAccountDisplayName}", "private-plex-name");
+                operationLogger.Warning(
+                    "Request {@Request}",
+                    new { ActiveAccountId = 826491, Email = "private-plex-email" }
+                );
+                operationLogger.Warning("Plex account private-inline-name");
+                operationLogger.Warning(new IOException("Plex account private-error-name"), "Account lookup failed");
+                operationLogger.Warning("Lookup: {Reason}", "Plex account private-reason-name");
+                telemetry.HttpRequestFailed(new IOException("private-plex-failure"), "GET", "/api/PlexAccount/826491");
                 telemetry.NotificationsCleared(17);
                 return Results.Accepted();
             });
@@ -477,9 +491,18 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                     .GetProperty(TelemetryProperty.Outcome)
                     .GetString()
                     .ShouldBe(nameof(TelemetryOutcome.Succeeded));
-                var nativeError = sdkEvents
-                    .Single(item => item.GetProperty("event").GetString() == TelemetryProtocol.ExceptionEvent)
-                    .GetProperty("properties");
+                var errors = sdkEvents
+                    .Where(item => item.GetProperty("event").GetString() == TelemetryProtocol.ExceptionEvent)
+                    .Select(item => item.GetProperty("properties"))
+                    .ToArray();
+                var accountError = errors.Single(item =>
+                    item.GetProperty(TelemetryProperty.HttpRoute).GetString() == "/api/PlexAccount"
+                );
+                accountError.GetRawText().ShouldNotContain("private-plex-failure");
+                accountError.GetRawText().ShouldNotContain("826491");
+                var nativeError = errors.Single(item =>
+                    item.GetProperty(TelemetryProperty.HttpRoute).GetString() == FAILURE_PATH
+                );
                 nativeError.GetProperty(TelemetryProtocol.TraceId).GetString().ShouldBe(operationTrace.ToHexString());
                 nativeError.GetProperty(TelemetryProtocol.SessionId).GetString().ShouldBe(SESSION);
                 nativeError.GetProperty(TelemetryProperty.HttpRoute).GetString().ShouldBe(FAILURE_PATH);
@@ -515,6 +538,14 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                     {
                         attributes.ShouldContain("telemetry.sdk.name");
                         attributes.ShouldContain("serilog");
+                        attributes.ShouldContain("Plex account {PlexAccountDisplayName}");
+                        attributes.ShouldContain("Request {@Request}");
+                        attributes.Contains("private-plex-name", StringComparison.Ordinal).ShouldBe(unmasked);
+                        attributes.Contains("private-plex-email", StringComparison.Ordinal).ShouldBe(unmasked);
+                        attributes.Contains("826491", StringComparison.Ordinal).ShouldBe(unmasked);
+                        attributes.ShouldNotContain("private-inline-name");
+                        attributes.ShouldNotContain("Account lookup failed");
+                        attributes.ShouldNotContain("private-reason-name");
                         attributes.ShouldContain("telemetry.sdk.language");
                         attributes.ShouldContain("dotnet");
                         attributes.ShouldContain("telemetry.sdk.version");
@@ -536,7 +567,13 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                 localLog.Contains(LOG_SECRET, StringComparison.Ordinal).ShouldBe(unmasked);
                 localLog.ShouldNotContain("Below the configured log threshold");
                 var localEvents = buffer.GetAll();
-                localEvents.Length.ShouldBe(2);
+                localEvents.Length.ShouldBe(7);
+                localLog.ShouldContain("private-inline-name");
+                localLog.ShouldContain("Account lookup failed");
+                localLog.ShouldContain("private-reason-name");
+                localLog.Contains("private-plex-name", StringComparison.Ordinal).ShouldBe(unmasked);
+                localLog.Contains("private-plex-email", StringComparison.Ordinal).ShouldBe(unmasked);
+                localLog.Contains("826491", StringComparison.Ordinal).ShouldBe(unmasked);
                 localEvents[0].Message.ShouldBe("Startup before identity");
                 localEvents[1].Message.Contains(LOG_SECRET, StringComparison.Ordinal).ShouldBe(unmasked);
             }

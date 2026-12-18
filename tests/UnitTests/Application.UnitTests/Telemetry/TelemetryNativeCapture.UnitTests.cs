@@ -56,6 +56,7 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
         );
         using var source = new ActivitySource(TelemetryProtocol.ActivitySourceName);
         var settings = new UserSettings();
+        settings.GeneralSettings.ActiveAccountId = 837621;
         settings.DownloadManagerSettings.DownloadSegments = 0;
         settings.DownloadManagerSettings.KeepCompletedInDownloadFolder = false;
         settings.DownloadManagerSettings.DownloadSchedule = new DownloadSchedule
@@ -149,6 +150,7 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
             .GetString()
             .ShouldBe("http://192.168.1.5:5000/reaparr?section=42");
         profile.GetRawText().ShouldNotContain("excluded-legacy-api-key");
+        profileProperties.GetRawText().ShouldNotContain("activeAccountId");
         profile.GetProperty("$name").GetString().ShouldNotBeNullOrWhiteSpace();
         profile
             .GetProperty(TelemetryProfileProperty.BuildTime)
