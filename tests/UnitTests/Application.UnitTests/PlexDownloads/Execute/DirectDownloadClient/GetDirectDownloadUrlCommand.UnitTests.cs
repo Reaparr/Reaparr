@@ -666,11 +666,15 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
         protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
             throw new InvalidOperationException("Expected a cancellable body read.");
 
-        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken token) =>
-            Task.Delay(Timeout.InfiniteTimeSpan, token);
+        protected override Task SerializeToStreamAsync(
+            Stream stream,
+            TransportContext? context,
+            CancellationToken token
+        ) => Task.Delay(Timeout.InfiniteTimeSpan, token);
     }
 
-    private sealed class HangingProbeHandler(HttpStatusCode? initialStatus = null, bool stalledBody = false) : HttpMessageHandler
+    private sealed class HangingProbeHandler(HttpStatusCode? initialStatus = null, bool stalledBody = false)
+        : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,

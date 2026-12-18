@@ -84,8 +84,11 @@ public class ValidatePlexCredentialsEndpointUnitTests
         value.SubscriptionDescription.ShouldBe("Plex Pass");
         value.SubscriptionPlan.ShouldBe("lifetime");
         value.SubscribedAt.ShouldBe(new DateTime(2022, 3, 4, 5, 6, 7, DateTimeKind.Utc));
-        Serilog.Sinks.TestCorrelator.TestCorrelator.GetLogEventsFromContextId(logs.Id)
-            .ShouldContain(e => e.Properties.ContainsKey("PlexAccountDisplayName") && e.RenderMessage().Contains("has been validated"));
+        Serilog
+            .Sinks.TestCorrelator.TestCorrelator.GetLogEventsFromContextId(logs.Id)
+            .ShouldContain(e =>
+                e.Properties.ContainsKey("PlexAccountDisplayName") && e.RenderMessage().Contains("has been validated")
+            );
 
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<ICommandExecutor>()
@@ -336,8 +339,12 @@ public class ValidatePlexCredentialsEndpointUnitTests
         value.IsValidated.ShouldBeFalse();
         value.ValidatedAt.ShouldBe(null);
         value.Is2Fa.ShouldBeTrue();
-        Serilog.Sinks.TestCorrelator.TestCorrelator.GetLogEventsFromContextId(logs.Id)
-            .ShouldContain(e => e.Properties.ContainsKey("PlexAccountDisplayName") && e.RenderMessage().Contains("requires a verification code"));
+        Serilog
+            .Sinks.TestCorrelator.TestCorrelator.GetLogEventsFromContextId(logs.Id)
+            .ShouldContain(e =>
+                e.Properties.ContainsKey("PlexAccountDisplayName")
+                && e.RenderMessage().Contains("requires a verification code")
+            );
         value.Username.ShouldBe(testAccountDTO.Username);
         value.Password.ShouldBe(testAccountDTO.Password);
         value.ClientId.ShouldBe(testAccountDTO.ClientId);

@@ -204,8 +204,10 @@ public class GetDirectDownloadUrlCommandHandler
             return ResultExtensions.TaskIsCancelled(nameof(ProbeDownloadUrl)).ToResult<ProbeResult>();
         if (probeTimeout.IsCancellationRequested)
             return Result.Fail<ProbeResult>(
-                new Error("Direct download URL probe timed out.")
-                    .WithMetadata(ResultExtensions.StatusCodeName, (int)HttpStatusCode.RequestTimeout)
+                new Error("Direct download URL probe timed out.").WithMetadata(
+                    ResultExtensions.StatusCodeName,
+                    (int)HttpStatusCode.RequestTimeout
+                )
             );
         return Result.Ok(new ProbeResult(response.StatusCode, response.IsSuccessStatusCode, passRequired));
     }

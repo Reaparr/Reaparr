@@ -1220,7 +1220,10 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
                 (_, targetPath, _) =>
                 {
                     SetupVerifiedFile(fileMock, Mock.Mock<IFileInfoFactory>(), targetPath, downloadTask.DataTotal);
-                    fakePackage.Chunks = [new Chunk(0, downloadTask.DataTotal - 1) { Position = downloadTask.DataTotal }];
+                    fakePackage.Chunks =
+                    [
+                        new Chunk(0, downloadTask.DataTotal - 1) { Position = downloadTask.DataTotal },
+                    ];
                     downloadServiceMock.Raise(
                         x => x.DownloadProgressChanged += null,
                         downloadServiceMock.Object,
@@ -1267,11 +1270,12 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
 
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
-                x => x.OnProgressUpdated(
-                    downloadTask.ToKey(),
-                    It.Is<DownloadTaskProgress>(progress => progress.DataReceived == downloadTask.DataTotal / 4),
-                    null
-                ),
+                x =>
+                    x.OnProgressUpdated(
+                        downloadTask.ToKey(),
+                        It.Is<DownloadTaskProgress>(progress => progress.DataReceived == downloadTask.DataTotal / 4),
+                        null
+                    ),
                 Times.Once()
             );
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
@@ -2690,12 +2694,13 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
-                x => x.PersistProgressAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadTaskProgress>(),
-                    It.IsAny<DirectDownloadSnapshot?>(),
-                    It.IsAny<CancellationToken>()
-                ),
+                x =>
+                    x.PersistProgressAsync(
+                        It.IsAny<DownloadTaskKey>(),
+                        It.IsAny<DownloadTaskProgress>(),
+                        It.IsAny<DirectDownloadSnapshot?>(),
+                        It.IsAny<CancellationToken>()
+                    ),
                 Times.Never()
             );
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
