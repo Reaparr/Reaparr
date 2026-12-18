@@ -75,7 +75,8 @@ public class LogMaskingUnitTests : BaseUnitTest<LogMaskingUnitTests>
                     .ShouldHaveSingleItem()
                     .RenderMessage();
                 message.ShouldContain("Library title");
-                message.ShouldContain("Account display name");
+                message.ShouldNotContain("Account display name");
+                message.ShouldContain("***MASKED***");
                 message.ShouldContain("Library name");
                 message.ShouldContain("Server name");
             }
