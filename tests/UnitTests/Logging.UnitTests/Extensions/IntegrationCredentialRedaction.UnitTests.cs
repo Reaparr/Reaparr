@@ -108,6 +108,7 @@ public class IntegrationCredentialRedactionUnitTests : BaseUnitTest
             request.Account.AuthenticationToken,
             request.Account.CustomAuthenticationToken,
             request.Account.Password,
+            request.Account.DisplayName,
         };
         using var context = TestCorrelator.CreateContext();
 
@@ -119,7 +120,6 @@ public class IntegrationCredentialRedactionUnitTests : BaseUnitTest
         var message = logEvent.RenderMessage();
         message.ShouldContain("POST");
         message.ShouldContain("/api/PlexAccount");
-        message.ShouldContain("Visible-account-label");
         foreach (var secret in secrets)
         {
             if (unmasked)

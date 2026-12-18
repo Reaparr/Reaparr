@@ -21,7 +21,7 @@ public class LogConfigUnitTests : BaseUnitTest
         var runtime = new MockAppRuntimeInfo { SEQ_Url = string.Empty, IsUnmasked = unmasked };
         var build = new MockAppBuildInfo { TelemetryHost = string.Empty, TelemetryProjectToken = string.Empty };
         const string name = "PlainAccountAlias";
-        await using (var logger = new ProductionLogConfig(runtime, paths.Object, build).GetLogger(LogEventLevel.Debug))
+        await using (var logger = new ProductionLogConfig(runtime, paths.Object, build).GetLogger())
         {
             logger.Debug("Validated {PlexAccountDisplayName}", name);
             logger.Warning("Verification required for {PlexAccountDisplayName}", name);
