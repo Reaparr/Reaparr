@@ -99,7 +99,8 @@ public class RebuildMediaOverviewCommandUnitTests : BaseCommandUnitTest<RebuildM
             var result = await db.ReplaceOverviewSnapshotAsync(rows, CancellationToken);
             result.IsSuccess.ShouldBeTrue();
             result.Errors.Count.ShouldBe(0);
-            var actual = await db.MediaOverviewMovieSnapshots.AsNoTracking()
+            var actual = await db
+                .MediaOverviewMovieSnapshots.AsNoTracking()
                 .OrderBy(x => x.PlexMovieId)
                 .ToListAsync(CancellationToken);
             actual.Select(Values).ShouldBe(rows.OrderBy(x => x.PlexMovieId).Select(Values));
