@@ -232,10 +232,14 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                                     100
                                 );
                                 Volatile.Write(ref _lastObservedProgressPercentagePercent, progressPercentagePercent);
+                                // Chunk positions can include writes still queued behind this writer event.
+                                var sampledSnapshot = _downloader.Package.ToSnapshot();
                                 _downloadTaskUpdateDispatcher.OnProgressUpdated(
                                     downloadTaskKey,
                                     progress,
-                                    _downloader.Package.ToSnapshot()
+                                    sampledSnapshot.Chunks.Sum(chunk => chunk.Position) <= args.ReceivedBytesSize
+                                        ? sampledSnapshot
+                                        : null
                                 );
                             }
                         });
@@ -319,7 +323,9 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                         if (completionSource.Task.IsCompleted)
                         {
                             var completionArgs = await completionSource.Task;
-                            latestCallbackSnapshot = (completionArgs.UserState as DownloadPackage)?.ToSnapshot();
+                            latestCallbackSnapshot = completionArgs.Error is TaskCanceledException
+                                ? (completionArgs.UserState as DownloadPackage)?.ToSnapshot()
+                                : null;
                             return await ProcessDownloadCompletedAsync(
                                 completionArgs,
                                 downloadTaskKey,
@@ -663,27 +669,8 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
             if (args.Error is TaskCanceledException)
                 return errorResult;
 
-            if (
-                package is { IsSupportDownloadInRange: true, TotalFileSize: > 0, Chunks.Length: > 0 }
-                && IsIncompleteTransfer(args.Error)
-            )
-            {
-                // The completion callback can advance beyond the last sampled progress update.
-                var receivedBytes = package.ReceivedBytesSize;
-                var progressResult = await _downloadTaskUpdateDispatcher.PersistProgressAsync(
-                    key,
-                    new DownloadTaskProgress
-                    {
-                        DataTotal = package.TotalFileSize,
-                        DataReceived = receivedBytes,
-                        Percentage = receivedBytes * 100m / package.TotalFileSize,
-                    },
-                    package.ToSnapshot(),
-                    CancellationToken.None
-                );
-                progressResult.LogIfFailed();
-            }
-
+            // Downloader closes storage before this callback and can hide a flush failure behind
+            // the original transfer error. Never advance persisted offsets from the failed package.
             errorResult.LogError();
             await SetDownloadStatusAsync(GetFailureStatus(errorResult), errorResult);
             return errorResult;
@@ -718,27 +705,6 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         result
             .Errors.OfType<ExceptionalError>()
             .Any(error => error.Exception is HttpRequestException { StatusCode: HttpStatusCode.Unauthorized });
-
-    /// <summary>
-    /// Detects a transfer that ended before the full payload was received: an HTTP response
-    /// that ended prematurely (HttpIOException with ResponseEnded) or a chunk that the download
-    /// service reports as incomplete. These failures leave the download incomplete and must
-    /// never be treated as successful completions; the received progress is persisted instead
-    /// so a later attempt can resume rather than restart from zero.
-    /// </summary>
-    private static bool IsIncompleteTransfer(Exception? exception)
-    {
-        for (var current = exception; current is not null; current = current.InnerException)
-        {
-            if (
-                current is HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded }
-                || current is Downloader.Exceptions.IncompleteDownloadException
-            )
-                return true;
-        }
-
-        return false;
-    }
 
     internal static bool HasAuthenticationFailure(Result result) =>
         result.Has401UnauthorizedError() || HasUnauthorizedTransfer(result);

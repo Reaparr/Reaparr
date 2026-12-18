@@ -1220,6 +1220,18 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
                 (_, targetPath, _) =>
                 {
                     SetupVerifiedFile(fileMock, Mock.Mock<IFileInfoFactory>(), targetPath, downloadTask.DataTotal);
+                    fakePackage.Chunks = [new Chunk(0, downloadTask.DataTotal - 1) { Position = downloadTask.DataTotal }];
+                    downloadServiceMock.Raise(
+                        x => x.DownloadProgressChanged += null,
+                        downloadServiceMock.Object,
+                        new DownloadProgressChangedEventArgs("Main")
+                        {
+                            TotalBytesToReceive = downloadTask.DataTotal,
+                            ReceivedBytesSize = downloadTask.DataTotal / 4,
+                        }
+                    );
+                    scheduler.AdvanceBy(TimeSpan.FromMilliseconds(300));
+                    fakePackage.Chunks[0].Position = downloadTask.DataTotal / 2;
 
                     downloadServiceMock.Raise(
                         x => x.DownloadProgressChanged += null,
@@ -1233,10 +1245,10 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
                     );
 
                     scheduler.AdvanceBy(TimeSpan.FromMilliseconds(300));
+                    fakePackage.ClearChunks();
                     downloadServiceMock.Raise(
                         x => x.DownloadFileCompleted += null,
                         downloadServiceMock.Object,
-                        // UserState must be a DownloadPackage — the production handler casts and dereferences it
                         new AsyncCompletedEventArgs(null, false, fakePackage)
                     );
                     return Task.CompletedTask;
@@ -1253,8 +1265,15 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         // Assert
         result.IsSuccess.ShouldBeTrue();
 
-        // The DownloadProgressChanged handler should forward a non-null snapshot to the dispatcher.
-        // Verifying the mock proves the Rx sample fired and the handler ran.
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Verify(
+                x => x.OnProgressUpdated(
+                    downloadTask.ToKey(),
+                    It.Is<DownloadTaskProgress>(progress => progress.DataReceived == downloadTask.DataTotal / 4),
+                    null
+                ),
+                Times.Once()
+            );
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
                 x =>
@@ -2596,7 +2615,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
     }
 
     [Test]
-    public async Task ShouldPersistProgressAndReportError_WhenCompletionCallbackReportsIncompleteTransfer()
+    public async Task ShouldRejectUnconfirmedOffsets_WhenCompletionCallbackReportsIncompleteTransfer()
     {
         // Arrange
         await SetupDatabase(99991, config =>
@@ -2643,21 +2662,6 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
             )
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.PersistProgressAsync(
-                    It.Is<DownloadTaskKey>(key => key == downloadTask.ToKey()),
-                    It.Is<DownloadTaskProgress>(progress =>
-                        progress.DataTotal == totalBytes
-                        && progress.DataReceived == totalBytes / 2
-                        && progress.Percentage == 50m
-                    ),
-                    It.IsAny<DirectDownloadSnapshot?>(),
-                    CancellationToken.None
-                )
-            )
-            .ReturnsAsync(Result.Ok())
-            .Verifiable(Times.Once());
         downloadServiceMock.Setup(x => x.Clear()).Returns(Task.CompletedTask);
         downloadServiceMock.Setup(x => x.CancelTaskAsync()).Returns(Task.CompletedTask);
         downloadServiceMock
@@ -2684,6 +2688,16 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
             Times.Once()
         );
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Verify(
+                x => x.PersistProgressAsync(
+                    It.IsAny<DownloadTaskKey>(),
+                    It.IsAny<DownloadTaskProgress>(),
+                    It.IsAny<DirectDownloadSnapshot?>(),
+                    It.IsAny<CancellationToken>()
+                ),
+                Times.Never()
+            );
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
                 x =>

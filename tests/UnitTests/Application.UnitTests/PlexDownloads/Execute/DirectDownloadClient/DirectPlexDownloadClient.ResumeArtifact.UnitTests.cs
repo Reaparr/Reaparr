@@ -173,25 +173,7 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
         var interruption = new HttpIOException(HttpRequestError.ResponseEnded, "The response ended prematurely.");
         if (interrupted)
         {
-            var terminalUpdates = new MockSequence();
             Mock.Mock<IDownloadTaskUpdateDispatcher>()
-                .InSequence(terminalUpdates)
-                .Setup(x =>
-                    x.PersistProgressAsync(
-                        key,
-                        It.Is<DownloadTaskProgress>(p =>
-                            p.DataTotal == 32 && p.DataReceived == 16 && p.Percentage == 50
-                        ),
-                        It.Is<DirectDownloadSnapshot>(s =>
-                            s.FileName == snapshot.FileName && s.Chunks[0].Position == 12 && s.Chunks[1].Position == 4
-                        ),
-                        CancellationToken.None
-                    )
-                )
-                .ReturnsAsync(Result.Ok())
-                .Verifiable(Times.Once());
-            Mock.Mock<IDownloadTaskUpdateDispatcher>()
-                .InSequence(terminalUpdates)
                 .Setup(x =>
                     x.OnStatusChangedAsync(
                         key,
@@ -282,6 +264,16 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
             result.IsFailed.ShouldBeTrue();
             result.Errors.Count.ShouldBe(1);
             result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeSameAs(interruption);
+            Mock.Mock<IDownloadTaskUpdateDispatcher>()
+                .Verify(
+                    x => x.PersistProgressAsync(
+                        key,
+                        It.IsAny<DownloadTaskProgress>(),
+                        It.IsAny<DirectDownloadSnapshot?>(),
+                        It.IsAny<CancellationToken>()
+                    ),
+                    Times.Never()
+                );
             fileSystem.File.Exists(snapshot.FileName).ShouldBeFalse();
             (await fileSystem.File.ReadAllBytesAsync(task.DownloadFilePath, CancellationToken)).ShouldBe(
                 Enumerable.Repeat((byte)7, 32).ToArray()
