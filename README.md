@@ -1,5 +1,13 @@
 <a href="https://www.reaparr.rocks/"><img src="https://raw.githubusercontent.com/Reaparr/Docs/refs/heads/master/public/og-image.png" alt="Reaparr: Plex media downloader"></a>
 
+<p align="center">
+  <a href="https://github.com/Reaparr/Reaparr/stargazers"><img src="https://img.shields.io/github/stars/Reaparr/Reaparr?style=flat&amp;logo=github&amp;label=GitHub%20stars&amp;color=facc15" alt="Reaparr stars on GitHub" width="127" height="20"></a>
+  <a href="https://github.com/Reaparr?tab=followers"><img src="https://img.shields.io/github/followers/Reaparr?style=flat&amp;logo=github&amp;label=Followers&amp;color=facc15" alt="Reaparr followers on GitHub" width="101" height="20"></a>
+  <a href="https://hub.docker.com/r/reaparr/reaparr/"><img src="https://img.shields.io/docker/stars/reaparr/reaparr?logo=docker&amp;logoColor=white&amp;label=Docker%20stars&amp;color=0d78d5" alt="Reaparr stars on Docker Hub" width="113" height="20"></a>
+  <a href="https://hub.docker.com/r/reaparr/reaparr/"><img src="https://img.shields.io/docker/pulls/reaparr/reaparr?logo=docker&amp;logoColor=white&amp;label=Docker%20pulls&amp;color=0d78d5" alt="Reaparr pulls on Docker Hub" width="133" height="20"></a>
+  <a href="https://discord.com/invite/k2KvDJbnNm"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdiscord.com%2Fapi%2Fv10%2Finvites%2Fk2KvDJbnNm%3Fwith_counts%3Dtrue&amp;query=%24.approximate_member_count&amp;label=Discord&amp;suffix=%20members&amp;logo=discord&amp;logoColor=white&amp;color=5865F2" alt="Reaparr Discord members — join the server" width="155" height="20"></a>
+</p>
+
 https://github.com/user-attachments/assets/9da2a09a-b62d-4579-b018-39d00168c739
 
 # Reaparr
