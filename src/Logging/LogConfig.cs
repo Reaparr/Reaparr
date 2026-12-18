@@ -33,32 +33,47 @@ public class LogConfig : SlimLogConfig
             {
                 options.MaskingOperators.Clear();
                 options.MaskingOperators = [new EmailAddressMaskingOperator(), new UrlMaskingOperator()];
-                var sensitiveProperties = new[]
-                {
+                string[] sensitiveProperties =
+                [
+                    "AccountId",
+                    "account_id",
+                    "ActiveAccountId",
+                    "AccountName",
+                    "Account",
+                    "PlexAccount",
+                    "PlexAccountId",
+                    "PlexAccountIds",
+                    "PlexAccountName",
+                    "PlexAccountDisplayName",
+                    "PlexId",
+                    "Uuid",
+                    "ClientId",
+                    "Email",
                     "UserName",
+                    "DisplayName",
+                    "AuthToken",
+                    "PlexAuthToken",
+                    "ManualAuthenticationToken",
+                    "AuthenticationToken",
+                    "CustomAuthenticationToken",
+                    "VerificationCode",
+                    "Password",
                     "PublicAddress",
                     "PlexServerConnectionUrl",
                     "PlexServerConnection",
                     "PlexServerStatus",
                     "DownloadUrl",
-                    "AuthToken",
                     "AccessToken",
                     "RefreshToken",
-                    "PlexAuthToken",
-                    "ManualAuthenticationToken",
-                    "AuthenticationToken",
-                    "CustomAuthenticationToken",
                     "Token",
-                    "Password",
                     "ApiKey",
                     "ArrApiKey",
                     "QBittorrentApiKey",
                     "TorznabApiKey",
-                    "VerificationCode",
                     "Authorization",
                     "SID",
                     "MachineIdentifier",
-                };
+                ];
 
                 foreach (var property in sensitiveProperties)
                 {
@@ -83,6 +98,7 @@ public class LogConfig : SlimLogConfig
             config.WriteTo.Logger(telemetry =>
                 telemetry
                     .Filter.ByExcluding(Serilog.Filters.Matching.WithProperty("DownloadProgress", true))
+                    .Filter.ByExcluding(PostHogLogEnricher.HasAccountFreeText)
                     .Enrich.With(PostHogLogEnricher.Instance)
                     .WriteTo.OpenTelemetry(
                         options =>
@@ -139,6 +155,25 @@ public class LogConfig : SlimLogConfig
         public static readonly PostHogLogEnricher Instance = new();
 
         private PostHogLogEnricher() { }
+
+        // Structured values follow IsUnmasked. Pre-rendered messages and exceptions have no property to mask.
+        internal static bool HasAccountFreeText(LogEvent entry)
+        {
+            if (entry.Exception is { } error && PlexAccountPrivacy.ContainsAccountData(error))
+                return true;
+
+            if (
+                PlexAccountPrivacy.ContainsAccountData(entry.MessageTemplate.Text)
+                && !entry.MessageTemplate.Tokens.Any(token => token is Serilog.Parsing.PropertyToken)
+            )
+                return true;
+
+            foreach (var value in entry.Properties.Values)
+                if (value is ScalarValue { Value: string text } && PlexAccountPrivacy.ContainsAccountData(text))
+                    return true;
+
+            return false;
+        }
 
         public void Enrich(LogEvent logEvent, ILogEventPropertyFactory propertyFactory)
         {

@@ -1401,7 +1401,7 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
             .ShouldBe([(servers[0].Id, false), (servers[1].Id, true)]);
         capturedProperties.ShouldNotBeNull();
         capturedProperties[TelemetryProperty.Outcome].ShouldBe(nameof(TelemetryOutcome.Partial));
-        capturedProperties[TelemetryProperty.AccountId].ShouldBe(account.Id);
+        capturedProperties.ShouldNotContainKey(TelemetryProperty.AccountId);
         capturedProperties[TelemetryProperty.Trigger].ShouldBe(nameof(TelemetryTrigger.Manual));
         capturedProperties[TelemetryProperty.Accounts.AccessCount].ShouldBe(2);
         user.Verify();

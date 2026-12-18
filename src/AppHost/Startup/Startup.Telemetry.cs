@@ -90,6 +90,19 @@ public static partial class Startup
         public override void OnEnd(Activity data)
         {
             if (
+                data.GetTagItem("url.path") is string requestPath
+                && PlexAccountPrivacy.ContainsAccountData(requestPath)
+            )
+            {
+                data.SetTag("url.path", null);
+                data.SetTag("url.query", null);
+            }
+            if (data.GetTagItem("url.full") is string target && PlexAccountPrivacy.ContainsAccountData(target))
+                data.SetTag("url.full", null);
+            if (data.StatusDescription is { } description && PlexAccountPrivacy.ContainsAccountData(description))
+                data.SetStatus(data.Status);
+
+            if (
                 data.Kind is not (ActivityKind.Client or ActivityKind.Server)
                 || data.Status == ActivityStatusCode.Error
                 || data.Duration >= TimeSpan.FromMilliseconds(250)

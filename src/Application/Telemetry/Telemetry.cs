@@ -302,7 +302,22 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
             if (exception is not null)
             {
                 Activity.Current?.SetStatus(ActivityStatusCode.Error);
-                AddTextOnlyStackTraces(exception, properties);
+                // Account failures can embed names or credentials anywhere in the exception chain.
+                if (
+                    properties.GetValueOrDefault(TelemetryProperty.HttpRoute) is string route
+                    && route.Contains(ApiRoutes.PlexAccountController, StringComparison.OrdinalIgnoreCase)
+                )
+                {
+                    properties[TelemetryProperty.HttpRoute] = ApiRoutes.PlexAccountController;
+                    exception = new InvalidOperationException(exception.GetType().FullName);
+                }
+                else if (
+                    properties.GetValueOrDefault(TelemetryProperty.Stage) is nameof(TelemetryActivity.PlexAccessRefresh)
+                    || PlexAccountPrivacy.ContainsAccountData(exception)
+                )
+                    exception = new InvalidOperationException(exception.GetType().FullName);
+                else
+                    AddTextOnlyStackTraces(exception, properties);
                 return _client.CaptureException(exception, _telemetryId, properties, groups: null, flags: null);
             }
 
@@ -362,7 +377,11 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
             var properties = new Dictionary<string, object> { [TelemetryProfileProperty.Name] = _telemetryName };
             foreach (var module in settings.EnumerateObject())
             foreach (var property in module.Value.EnumerateObject())
+            {
+                if (property.NameEquals("activeAccountId"))
+                    continue;
                 properties[$"{TelemetryProfileProperty.SettingsPrefix}{module.Name}.{property.Name}"] = property.Value;
+            }
 
             var header = _settings.AuthenticationSettings.HeaderAuthentication;
             properties[TelemetryProfileProperty.HeaderAuthentication] = JsonSerializer.SerializeToElement(

@@ -58,7 +58,6 @@ public class RefreshPlexAccountAccessEndpointUnitTests
             TelemetryOutcome.Cancelled => TelemetryOutcome.Cancelled,
             _ => TelemetryOutcome.Failed,
         };
-        int? expectedAccountId = accountId > 0 ? accountId : null;
         var expectedIssues = outcome == TelemetryOutcome.Failed ? 1 : 0;
         var user = new Mock<IUserService>(MockBehavior.Strict);
         using var source = new ActivitySource(TelemetryProtocol.ActivitySourceName);
@@ -94,7 +93,7 @@ public class RefreshPlexAccountAccessEndpointUnitTests
                         (string)properties[TelemetryProperty.Scope] == nameof(TelemetryScope.Account)
                         && (string)properties[TelemetryProperty.Trigger] == nameof(TelemetryTrigger.Manual)
                         && (string)properties[TelemetryProperty.Outcome] == expectedEventOutcome.ToString()
-                        && (int?)properties[TelemetryProperty.AccountId] == expectedAccountId
+                        && !properties.ContainsKey(TelemetryProperty.AccountId)
                         && properties.GetValueOrDefault(TelemetryProperty.ServerId) == null
                     ),
                     null,
@@ -107,7 +106,9 @@ public class RefreshPlexAccountAccessEndpointUnitTests
         client
             .Setup(x =>
                 x.CaptureException(
-                    failure,
+                    It.Is<Exception>(error =>
+                        error.Message == failure.GetType().FullName && error.InnerException == null
+                    ),
                     identity,
                     It.Is<Dictionary<string, object>>(properties =>
                         (string)properties[TelemetryProperty.Stage] == nameof(TelemetryActivity.PlexAccessRefresh)
