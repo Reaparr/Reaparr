@@ -11,6 +11,7 @@ public class ValidatePlexCredentialsEndpointUnitTests
     public async Task ShouldReturnValidatedAccount_WhenSignInSucceeds()
     {
         // Arrange
+        using var logs = Serilog.Sinks.TestCorrelator.TestCorrelator.CreateContext();
         var seed = new Seed(2058);
         var testAccountDTO = FakeData.GetPlexAccount(seed).Generate().ToDTO();
 
@@ -83,6 +84,8 @@ public class ValidatePlexCredentialsEndpointUnitTests
         value.SubscriptionDescription.ShouldBe("Plex Pass");
         value.SubscriptionPlan.ShouldBe("lifetime");
         value.SubscribedAt.ShouldBe(new DateTime(2022, 3, 4, 5, 6, 7, DateTimeKind.Utc));
+        Serilog.Sinks.TestCorrelator.TestCorrelator.GetLogEventsFromContextId(logs.Id)
+            .ShouldContain(e => e.Properties.ContainsKey("PlexAccountDisplayName") && e.RenderMessage().Contains("has been validated"));
 
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<ICommandExecutor>()
@@ -273,6 +276,7 @@ public class ValidatePlexCredentialsEndpointUnitTests
     public async Task ShouldRequireVerificationCode_WhenThePlexAPIRespondsWithA2Fa()
     {
         // Arrange
+        using var logs = Serilog.Sinks.TestCorrelator.TestCorrelator.CreateContext();
         var seed = new Seed(203958);
         var testAccountDTO = FakeData.GetPlexAccount(seed).Generate().ToDTO();
         testAccountDTO.IsValidated = false;
@@ -332,6 +336,8 @@ public class ValidatePlexCredentialsEndpointUnitTests
         value.IsValidated.ShouldBeFalse();
         value.ValidatedAt.ShouldBe(null);
         value.Is2Fa.ShouldBeTrue();
+        Serilog.Sinks.TestCorrelator.TestCorrelator.GetLogEventsFromContextId(logs.Id)
+            .ShouldContain(e => e.Properties.ContainsKey("PlexAccountDisplayName") && e.RenderMessage().Contains("requires a verification code"));
         value.Username.ShouldBe(testAccountDTO.Username);
         value.Password.ShouldBe(testAccountDTO.Password);
         value.ClientId.ShouldBe(testAccountDTO.ClientId);

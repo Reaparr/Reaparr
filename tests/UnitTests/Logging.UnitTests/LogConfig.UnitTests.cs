@@ -11,6 +11,29 @@ namespace Reaparr.Logging.UnitTests;
 public class LogConfigUnitTests : BaseUnitTest
 {
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldRespectMaskingMode_WhenWritingAccountDisplayName(bool unmasked)
+    {
+        var directory = Directory.CreateTempSubdirectory(nameof(LogConfigUnitTests));
+        var paths = new Mock<IPathProvider>();
+        paths.SetupGet(x => x.LogsDirectory).Returns(directory.FullName);
+        var runtime = new MockAppRuntimeInfo { SEQ_Url = string.Empty, IsUnmasked = unmasked };
+        var build = new MockAppBuildInfo { TelemetryHost = string.Empty, TelemetryProjectToken = string.Empty };
+        const string name = "PlainAccountAlias";
+        await using (var logger = new ProductionLogConfig(runtime, paths.Object, build).GetLogger(LogEventLevel.Debug))
+        {
+            logger.Debug("Validated {PlexAccountDisplayName}", name);
+            logger.Warning("Verification required for {PlexAccountDisplayName}", name);
+        }
+
+        var file = Directory.GetFiles(directory.FullName, "log*.txt").ShouldHaveSingleItem();
+        var lines = await File.ReadAllLinesAsync(file, CancellationToken);
+        lines.Single(line => line.Contains("Validated ")).Contains(name).ShouldBe(unmasked);
+        lines.Single(line => line.Contains("Verification required for ")).Contains(name).ShouldBe(unmasked);
+    }
+
+    [Test]
     public async Task ShouldPersistOnlyAcceptedEvents_WhenTelemetryAndSeqAreAbsent()
     {
         // Arrange
