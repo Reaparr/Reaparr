@@ -14,6 +14,8 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
     private static readonly ResiliencePropertyKey<int> _latestRetryAttemptKey = new("LatestRetryAttempt");
     private static readonly ResiliencePropertyKey<int> _retryCountKey = new("RetryCount");
     private static readonly ResiliencePropertyKey<long> _startTimestampKey = new("StartTimestamp");
+    private static readonly ResiliencePropertyKey<TimeSpan?> _rateLimitDelayKey = new("RateLimitDelay");
+    private static readonly ResiliencePropertyKey<bool> _usedRateLimitDelayKey = new("UsedRateLimitDelay");
     private static readonly ResiliencePropertyKey<ILogger?> _loggerKey = new("Logger");
 
     private static readonly ConcurrentDictionary<
@@ -45,6 +47,8 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
         context.Properties.Set(_latestRetryAttemptKey, 0);
         context.Properties.Set(_retryCountKey, retryCount);
         context.Properties.Set(_startTimestampKey, RetryTimeProvider.GetTimestamp());
+        context.Properties.Set(_rateLimitDelayKey, null);
+        context.Properties.Set(_usedRateLimitDelayKey, false);
         context.Properties.Set(_loggerKey, _log);
 
         try
@@ -107,11 +111,14 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
         return delay > TimeSpan.Zero ? delay : null;
     }
 
+    private static TimeSpan GetExponentialBackoffDelay(int attemptNumber) =>
+        TimeSpan.FromMilliseconds(200 * Math.Pow(2, attemptNumber));
+
     private static TimeSpan ComputeTotalTimeout(TimeSpan attemptTimeout, int retryCount)
     {
         var totalTimeout = attemptTimeout * (retryCount + 1);
         for (var index = 0; index < retryCount; index++)
-            totalTimeout += TimeSpan.FromMilliseconds(200 * Math.Pow(2, index));
+            totalTimeout += GetExponentialBackoffDelay(index);
         return totalTimeout;
     }
 
@@ -145,46 +152,89 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
                 {
                     ShouldHandle = args =>
                     {
+                        args.Context.Properties.Set(_rateLimitDelayKey, null);
                         var request = args.Context.Properties.GetValue(_requestKey, null!);
                         var plexRequest = request.GetBufferJsonResponse();
                         if (plexRequest && request.Method.Method is not ("GET" or "HEAD"))
                             return ValueTask.FromResult(false);
 
+                        var usedRateLimitDelay = args.Context.Properties.GetValue(_usedRateLimitDelayKey, false);
                         if (args.Outcome.Result is { } response)
                         {
-                            // Keep a cooldown that leaves no time for a full next attempt as a live 429
+                            if (!IsTransient(response.StatusCode, plexRequest))
+                                return ValueTask.FromResult(false);
+
+                            // Keep a cooldown that leaves no time for a full next attempt as a live response
                             // instead of waiting for it and exhausting the overall timeout mid-attempt.
                             if (GetRateLimitDelay(response, timeProvider) is { } delay)
                             {
                                 var exceedsAttemptTimeout = attemptTimeout is null || delay > attemptTimeout;
                                 var noRemainingBudget =
-                                    attemptTimeout is { } perAttemptTimeout
+                                    attemptTimeout is { } rateLimitAttemptTimeout
                                     && totalTimeout is { } total
                                     && !CanRetryWithinRemainingBudget(
                                         args.Context,
                                         delay,
-                                        perAttemptTimeout,
+                                        rateLimitAttemptTimeout,
                                         total,
                                         timeProvider
                                     );
                                 if (exceedsAttemptTimeout || noRemainingBudget)
                                     return ValueTask.FromResult(false);
+
+                                args.Context.Properties.Set(_rateLimitDelayKey, delay);
+                                return ValueTask.FromResult(true);
                             }
-                            return ValueTask.FromResult(IsTransient(response.StatusCode, plexRequest));
+
+                            if (
+                                usedRateLimitDelay
+                                && attemptTimeout is { } fallbackAttemptTimeout
+                                && totalTimeout is { } fallbackTotal
+                                && !CanRetryWithinRemainingBudget(
+                                    args.Context,
+                                    GetExponentialBackoffDelay(args.AttemptNumber),
+                                    fallbackAttemptTimeout,
+                                    fallbackTotal,
+                                    timeProvider
+                                )
+                            )
+                                return ValueTask.FromResult(false);
+
+                            return ValueTask.FromResult(true);
                         }
 
                         if (args.Context.CancellationToken.IsCancellationRequested)
                             return ValueTask.FromResult(false);
 
-                        return ValueTask.FromResult(IsConnectivityFailure(args.Outcome.Exception));
+                        if (!IsConnectivityFailure(args.Outcome.Exception))
+                            return ValueTask.FromResult(false);
+
+                        if (
+                            usedRateLimitDelay
+                            && attemptTimeout is { } exceptionAttemptTimeout
+                            && totalTimeout is { } exceptionTotal
+                            && !CanRetryWithinRemainingBudget(
+                                args.Context,
+                                GetExponentialBackoffDelay(args.AttemptNumber),
+                                exceptionAttemptTimeout,
+                                exceptionTotal,
+                                timeProvider
+                            )
+                        )
+                            return ValueTask.FromResult(false);
+
+                        return ValueTask.FromResult(true);
                     },
                     MaxRetryAttempts = retryCount,
-                    DelayGenerator = args => ValueTask.FromResult(GetRateLimitDelay(args.Outcome.Result, timeProvider)),
+                    DelayGenerator = static args =>
+                        ValueTask.FromResult(args.Context.Properties.GetValue(_rateLimitDelayKey, null)),
                     Delay = TimeSpan.FromMilliseconds(200),
                     BackoffType = DelayBackoffType.Exponential,
                     UseJitter = false,
                     OnRetry = static args =>
                     {
+                        if (args.Context.Properties.GetValue(_rateLimitDelayKey, null) is not null)
+                            args.Context.Properties.Set(_usedRateLimitDelayKey, true);
                         args.Context.Properties.Set(_latestRetryAttemptKey, args.AttemptNumber + 1);
                         var request = args.Context.Properties.GetValue(_requestKey, null!);
                         if (

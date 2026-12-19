@@ -355,6 +355,92 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
     }
 
     [Test]
+    [Arguments(HttpStatusCode.TooManyRequests)]
+    [Arguments(HttpStatusCode.ServiceUnavailable)]
+    public async Task ShouldStopRetryingWithoutRetryAfter_WhenPriorRateLimitWaitExhaustedAttemptBudget(
+        HttpStatusCode secondStatus
+    )
+    {
+        // Arrange
+        var clock = new RetryBudgetClock(new RetryClock());
+        var firstResponse = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+        firstResponse.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(
+            TimeSpan.FromSeconds(10)
+        );
+        var gate1 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate2 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var terminal = new MultiGatedTerminalHandler(
+            [gate1.Task, gate2.Task],
+            () => firstResponse,
+            () => new HttpResponseMessage(secondStatus),
+            () => new HttpResponseMessage(HttpStatusCode.OK)
+        );
+        using var client = new HttpMessageInvoker(
+            new DefaultHttpClientRetryHandler(Log) { InnerHandler = terminal, RetryTimeProvider = clock }
+        );
+        using var request = new HttpRequestMessage(HttpMethod.Get, "http://plex.test/library");
+        request.SetBufferJsonResponse();
+        request.SetPlexAttemptTimeout(TimeSpan.FromSeconds(10));
+        request.SetRetryCount(2);
+
+        // Act
+        var pending = client.SendAsync(request, CancellationToken);
+        await clock.NextTimerAsync(CancellationToken); // Overall timeout (30.6s)
+        await clock.NextTimerAsync(CancellationToken); // Attempt 1 timeout (10s)
+        clock.Advance(TimeSpan.FromSeconds(9)); // t = 9s
+        gate1.SetResult();
+
+        var backoff = await clock.NextTimerAsync(CancellationToken);
+        backoff.DueTime.ShouldBe(TimeSpan.FromSeconds(10));
+        clock.Advance(TimeSpan.FromSeconds(10)); // t = 19s
+        backoff.Advance(backoff.DueTime);
+
+        await clock.NextTimerAsync(CancellationToken); // Attempt 2 timeout (10s)
+        clock.Advance(TimeSpan.FromSeconds(9)); // t = 28s; only 2.6s remain in overall budget
+        gate2.SetResult();
+
+        using var response = await pending.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+
+        // Assert
+        response.StatusCode.ShouldBe(secondStatus);
+        terminal.RequestCount.ShouldBe(2);
+    }
+
+    [Test]
+    public async Task ShouldEvaluateHttpDateRetryAfterOnce_WhenRetrying()
+    {
+        // Arrange
+        var clock = new RetryBudgetClock(new RetryClock());
+        var limited = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+        limited.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(
+            clock.GetUtcNow().AddSeconds(3)
+        );
+        var utcCallsBefore = clock.UtcNowCallCount;
+        var terminal = new SequenceTerminalHandler(() => limited, () => new HttpResponseMessage(HttpStatusCode.OK));
+        using var client = new HttpMessageInvoker(
+            new DefaultHttpClientRetryHandler(Log) { InnerHandler = terminal, RetryTimeProvider = clock }
+        );
+        using var request = new HttpRequestMessage(HttpMethod.Get, "http://plex.test/library");
+        request.SetBufferJsonResponse();
+        request.SetPlexAttemptTimeout(TimeSpan.FromSeconds(10));
+        request.SetRetryCount(1);
+
+        // Act
+        var pending = client.SendAsync(request, CancellationToken);
+        await clock.NextTimerAsync(CancellationToken); // Overall timeout
+        await clock.NextTimerAsync(CancellationToken); // Attempt 1 timeout
+        var backoff = await clock.NextTimerAsync(CancellationToken);
+        backoff.DueTime.ShouldBe(TimeSpan.FromSeconds(3));
+        backoff.Advance(backoff.DueTime);
+        using var response = await pending.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+
+        // Assert
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        terminal.RequestCount.ShouldBe(2);
+        (clock.UtcNowCallCount - utcCallsBefore).ShouldBe(1);
+    }
+
+    [Test]
     [Arguments("PUT", false, 503, 2)]
     [Arguments("POST", false, 503, 2)]
     [Arguments("GET", true, 522, 2)]
@@ -506,11 +592,21 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
 
     private sealed class RetryBudgetClock(RetryClock timers) : TimeProvider
     {
+        private static readonly DateTimeOffset _epoch = new(2026, 12, 19, 12, 0, 0, TimeSpan.Zero);
         private long _ticks;
+        private int _utcNowCalls;
+
+        public int UtcNowCallCount => Volatile.Read(ref _utcNowCalls);
 
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
         public override long GetTimestamp() => Volatile.Read(ref _ticks);
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            Interlocked.Increment(ref _utcNowCalls);
+            return _epoch.AddTicks(Volatile.Read(ref _ticks));
+        }
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
             timers.CreateTimer(callback, state, dueTime, period);
@@ -519,6 +615,26 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
             timers.NextTimerAsync(cancellationToken);
 
         public void Advance(TimeSpan amount) => Interlocked.Add(ref _ticks, amount.Ticks);
+    }
+
+    private sealed class MultiGatedTerminalHandler(Task[] gates, params Func<HttpResponseMessage>[] responses)
+        : HttpMessageHandler
+    {
+        private int _requestCount;
+        public int RequestCount => Volatile.Read(ref _requestCount);
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
+        {
+            var index = Interlocked.Increment(ref _requestCount) - 1;
+            if (index < gates.Length)
+                await gates[index].WaitAsync(cancellationToken);
+            var response = responses[Math.Min(index, responses.Length - 1)]();
+            response.RequestMessage = request;
+            return response;
+        }
     }
 
     private sealed class GatedTerminalHandler(Task gate, params Func<HttpResponseMessage>[] responses)
