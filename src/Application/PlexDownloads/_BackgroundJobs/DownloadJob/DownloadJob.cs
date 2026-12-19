@@ -196,6 +196,7 @@ public class DownloadJob : IJob
                     )
                         ? DownloadStatus.SourceUnavailable
                     : startResult.IsServerUnreachable() ? DownloadStatus.ServerUnreachable
+                    : DownloadDirectoryAccessDeniedError.IsAccessDenied(startResult) ? DownloadStatus.Paused
                     : startResult.HasStorageError() ? DownloadStatus.StorageError
                     : DownloadStatus.DownloadClientError;
 

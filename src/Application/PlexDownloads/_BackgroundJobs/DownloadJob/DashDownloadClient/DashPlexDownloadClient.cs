@@ -106,7 +106,10 @@ public class DashPlexDownloadClient : IPlexDownloadClient
 
         if (ensureDirectoryResult.IsFailed)
         {
-            var storageErrorResult = await SetDownloadStatusAsync(DownloadStatus.StorageError, ensureDirectoryResult);
+            var status = DownloadDirectoryAccessDeniedError.IsAccessDenied(ensureDirectoryResult)
+                ? DownloadStatus.Paused
+                : DownloadStatus.StorageError;
+            var storageErrorResult = await SetDownloadStatusAsync(status, ensureDirectoryResult);
             if (storageErrorResult.IsFailed)
                 return storageErrorResult.LogIfFailed();
 

@@ -87,6 +87,24 @@ public class EnsureDownloadDirectoryCommandUnitTests : BaseCommandUnitTest<Ensur
     }
 
     [Test]
+    public async Task ShouldExplainHowToResume_WhenDirectoryAccessIsDenied()
+    {
+        // Arrange
+        const string directory = "/downloads/denied";
+        Mock.Mock<IDirectory>().Setup(x => x.CreateDirectory(directory)).Throws(new UnauthorizedAccessException());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new EnsureDownloadDirectoryCommand(directory, 100));
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        var error = result.Errors.ShouldHaveSingleItem().ShouldBeOfType<DownloadDirectoryAccessDeniedError>();
+        error.Message.ShouldContain(directory);
+        error.Message.ShouldContain("resume");
+        Mock.Mock<IDirectory>().Verify(x => x.CreateDirectory(directory), Times.Once());
+    }
+
+    [Test]
     public async Task ShouldReturnFailedResult_WhenDiskSpaceCheckFails()
     {
         // Arrange — use a Windows-style path that MockFileSystem on Linux cannot resolve to a drive,

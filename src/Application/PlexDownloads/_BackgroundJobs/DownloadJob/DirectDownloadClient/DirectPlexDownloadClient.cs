@@ -144,7 +144,10 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
 
         if (ensureDirectoryResult.IsFailed)
         {
-            await SetDownloadStatusAsync(Domain.DownloadStatus.StorageError, ensureDirectoryResult);
+            var status = DownloadDirectoryAccessDeniedError.IsAccessDenied(ensureDirectoryResult)
+                ? Domain.DownloadStatus.Paused
+                : Domain.DownloadStatus.StorageError;
+            await SetDownloadStatusAsync(status, ensureDirectoryResult);
             return ensureDirectoryResult;
         }
 
@@ -715,6 +718,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         : result.HasPlex401UnauthorizedError() || HasAuthenticationFailure(result) ? Domain.DownloadStatus.AuthError
         : result.Has404NotFoundError() ? Domain.DownloadStatus.SourceUnavailable
         : result.IsServerUnreachable() ? Domain.DownloadStatus.ServerUnreachable
+        : DownloadDirectoryAccessDeniedError.IsAccessDenied(result) ? Domain.DownloadStatus.Paused
         : result.HasStorageError() ? Domain.DownloadStatus.StorageError
         : Domain.DownloadStatus.Error;
 

@@ -630,7 +630,12 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
     }
 
     [Test]
-    public async Task ShouldReturnFailedResultAndPersistStorageError_WhenCreateFileStreamFails()
+    [Arguments(false, DomainDownloadStatus.StorageError)]
+    [Arguments(true, DomainDownloadStatus.Paused)]
+    public async Task ShouldPersistStorageFailureStatus_WhenDirectoryPreparationFails(
+        bool denied,
+        DomainDownloadStatus expected
+    )
     {
         // Arrange
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
@@ -695,7 +700,9 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         // Make EnsureDownloadDirectoryCommand fail (registered last to override the general ICommand<Result> setup)
         Mock.Mock<ICommandExecutor>()
             .Setup(m => m.Send(It.IsAny<EnsureDownloadDirectoryCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Fail("Disk full"));
+            .ReturnsAsync(
+                denied ? Result.Fail(new DownloadDirectoryAccessDeniedError("/downloads")) : Result.Fail("Disk full")
+            );
 
         // Act
         var fileMock = new Mock<IFile>();
@@ -716,7 +723,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
                 x =>
                     x.OnStatusChangedAsync(
                         It.IsAny<DownloadTaskKey>(),
-                        DomainDownloadStatus.StorageError,
+                        expected,
                         It.IsAny<Result>(),
                         It.IsAny<CancellationToken>()
                     ),
@@ -2321,7 +2328,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
     [Arguments(CompletionFailureKind.NetworkTimeoutMessage, DomainDownloadStatus.ServerUnreachable)]
     [Arguments(CompletionFailureKind.TimedOutMessage, DomainDownloadStatus.ServerUnreachable)]
     [Arguments(CompletionFailureKind.Storage, DomainDownloadStatus.StorageError)]
-    [Arguments(CompletionFailureKind.UnauthorizedStorage, DomainDownloadStatus.StorageError)]
+    [Arguments(CompletionFailureKind.UnauthorizedStorage, DomainDownloadStatus.Paused)]
     [Arguments(CompletionFailureKind.HttpRequest, DomainDownloadStatus.Error)]
     [Arguments(CompletionFailureKind.HttpUnauthorized, DomainDownloadStatus.AuthError)]
     [Arguments(CompletionFailureKind.HttpIoException, DomainDownloadStatus.Error)]

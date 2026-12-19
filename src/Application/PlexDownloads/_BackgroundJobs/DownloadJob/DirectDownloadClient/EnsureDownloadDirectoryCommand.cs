@@ -11,6 +11,23 @@ public class EnsureDownloadDirectoryCommandValidator : AbstractValidator<EnsureD
     }
 }
 
+/// <summary>
+/// The download directory cannot be created because the application user lacks filesystem
+/// permissions. Automatic retries cannot succeed; the user must fix the directory permissions
+/// and restart the download manually.
+/// </summary>
+internal sealed class DownloadDirectoryAccessDeniedError : Error
+{
+    public DownloadDirectoryAccessDeniedError(string directory)
+        : base(
+            $"The download directory '{directory}' is not writable by the application. Check the directory permissions and resume the download."
+        ) { }
+
+    internal static bool IsAccessDenied(Result result) =>
+        result.HasException<UnauthorizedAccessException>()
+        || result.Errors.Any(error => error is DownloadDirectoryAccessDeniedError);
+}
+
 public class EnsureDownloadDirectoryCommandHandler : ICommandHandler<EnsureDownloadDirectoryCommand, Result>
 {
     private readonly IPath _path;
@@ -29,7 +46,16 @@ public class EnsureDownloadDirectoryCommandHandler : ICommandHandler<EnsureDownl
 
         var createDirectoryResult = Result.Try(() => _directory.CreateDirectory(directory));
         if (createDirectoryResult.IsFailed)
+        {
+            if (createDirectoryResult.HasException<UnauthorizedAccessException>())
+                return Task.FromResult(
+                    Result
+                        .Fail(new DownloadDirectoryAccessDeniedError(directory).CausedBy(createDirectoryResult.Errors))
+                        .LogError()
+                );
+
             return Task.FromResult(createDirectoryResult.LogIfFailed().ToResult());
+        }
 
         // Zero indicates an unknown or empty file size; directory creation still runs, but no space threshold applies.
         if (fileSize == 0)
