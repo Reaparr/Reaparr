@@ -1,3 +1,4 @@
+using System.Net;
 using Semver;
 
 namespace Reaparr.Application;
@@ -97,6 +98,20 @@ public class CheckForUpdatesCommandHandler : ICommandHandler<CheckForUpdatesComm
             var updateResult = await Result.Try(() => _velopackManager.CheckForUpdatesAsync());
             if (updateResult.IsFailed)
             {
+                if (
+                    updateResult.Errors[0] is ExceptionalError { Exception: HttpRequestException http }
+                    && (
+                        http.StatusCode == HttpStatusCode.TooManyRequests
+                        || (
+                            http.StatusCode == HttpStatusCode.Forbidden
+                            && http.Message.Contains("rate limit", StringComparison.OrdinalIgnoreCase)
+                        )
+                    )
+                )
+                    return ResultExtensions
+                        .Create429TooManyRequestsResult("GitHub rate limited the update check")
+                        .ToResult<AppUpdateCheckResult>();
+
                 _log.Here()
                     .Warning(
                         "Velopack update check failed; AppId: {AppId}; VelopackCurrentVersion: {VelopackCurrentVersion}; BuildInformationalVersion: {InformationalVersion}; Errors: {Errors}",

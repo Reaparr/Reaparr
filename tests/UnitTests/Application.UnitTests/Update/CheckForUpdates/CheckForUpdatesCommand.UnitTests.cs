@@ -1,3 +1,4 @@
+using System.Net;
 using Serilog.Core;
 using Serilog.Events;
 using Velopack;
@@ -259,6 +260,45 @@ public class CheckForUpdatesCommandUnitTests : BaseUnitTest<CheckForUpdatesComma
             Times.Never()
         );
         manager.Verify();
+    }
+
+    [Test]
+    [Arguments(HttpStatusCode.TooManyRequests, "Too Many Requests", true)]
+    [Arguments(HttpStatusCode.Forbidden, "403 (rate limit exceeded).", true)]
+    [Arguments(HttpStatusCode.Forbidden, "Forbidden", false)]
+    public async Task ShouldDistinguishVelopackRateLimitingFromAccessDenied(
+        HttpStatusCode status,
+        string message,
+        bool throttled
+    )
+    {
+        // Arrange
+        var manager = new Mock<UpdateManager>(
+            new Mock<IUpdateSource>().Object,
+            null!,
+            new Mock<IVelopackLocator>(MockBehavior.Loose).Object
+        );
+        manager.Setup(x => x.IsInstalled).Returns(true);
+        manager.Setup(x => x.AppId).Returns("Reaparr");
+        manager.Setup(x => x.CurrentVersion).Returns(new SemanticVersion(1, 0, 0));
+        var failure = new HttpRequestException(message, null, status);
+        manager.Setup(x => x.CheckForUpdatesAsync()).ThrowsAsync(failure);
+        var executor = Mock.Mock<ICommandExecutor>();
+        var sut = new CheckForUpdatesCommandHandler(
+            Log,
+            executor.Object,
+            new MockAppBuildInfo { RuntimeMode = "desktop" },
+            manager.Object
+        );
+
+        // Act
+        var result = await sut.ExecuteAsync(new CheckForUpdatesCommand(), CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.HasStatusCode(429).ShouldBe(throttled);
+        result.HasError<ExceptionalError>().ShouldBe(!throttled);
+        executor.VerifyNoOtherCalls();
     }
 
     public enum FallbackOutcome
