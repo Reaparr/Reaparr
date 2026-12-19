@@ -131,9 +131,13 @@ public class GetAccessiblePlexServersCommandHandler
             return Result.Merge(result[0].ToResult(), result[1].ToResult());
 
         if (result[0].IsFailed || result[1].IsFailed)
-            return Result.Ok(
-                new PlexDevicesDiscovery(result[0].ValueOrDefault ?? result[1].ValueOrDefault ?? [], null)
+        {
+            var partialServers = (result[0].ValueOrDefault ?? result[1].ValueOrDefault ?? []).FindAll(x =>
+                x.Provides.Contains("server") && !string.IsNullOrWhiteSpace(x.AccessToken)
             );
+            DeduplicateConnections(partialServers);
+            return Result.Ok(new PlexDevicesDiscovery(partialServers, null));
+        }
 
         var deviceList1 = result[0].Value.FindAll(x => x.Provides.Contains("server"));
         var deviceList2 = result[1].Value.FindAll(x => x.Provides.Contains("server"));
@@ -157,11 +161,17 @@ public class GetAccessiblePlexServersCommandHandler
             server.Connections.AddRange(expanded.Connections);
         }
 
-        var uniqueConnections = new HashSet<string>();
-        foreach (var server in deviceList1)
-            server.Connections.RemoveAll(connection => !uniqueConnections.Add(connection.Uri));
+        deviceList1.RemoveAll(server => string.IsNullOrWhiteSpace(server.AccessToken));
+        DeduplicateConnections(deviceList1);
 
         return Result.Ok(new PlexDevicesDiscovery(deviceList1, observed));
+    }
+
+    private static void DeduplicateConnections(List<PlexDevice> servers)
+    {
+        var uniqueConnections = new HashSet<string>();
+        foreach (var server in servers)
+            server.Connections.RemoveAll(connection => !uniqueConnections.Add(connection.Uri));
     }
 
     private sealed record PlexDevicesDiscovery(

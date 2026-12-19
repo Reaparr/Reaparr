@@ -350,6 +350,74 @@ public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<Refre
     }
 
     [Test]
+    public async Task ShouldPreserveMissingConnections_WhenServerDiscoveryIsPartial()
+    {
+        // Arrange
+        await SetupDatabase(66199, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexServerCount = 1;
+        });
+
+        var dbContext = IDbContext;
+        var plexAccount = await dbContext.PlexAccounts.SingleAsync(CancellationToken);
+        var server = await dbContext.PlexServers.SingleAsync(CancellationToken);
+        var access = new PlexServerAccessDTO
+        {
+            PlexServer = server,
+            AccessToken = new ServerAccessTokenDTO
+            {
+                PlexAccountId = plexAccount.Id,
+                MachineIdentifier = server.MachineIdentifier,
+                AccessToken = "token-1",
+                IsServerOwned = true,
+            },
+        };
+
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<GetAccessiblePlexServersCommand>(c => c.PlexAccountId == plexAccount.Id),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ReturnsAsync(Result.Ok(new PlexServerDiscoveryResult([access], ObservedServerIdentifiers: null)))
+            .Verifiable(Times.Once());
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<AddOrUpdatePlexServersCommand>(c => c.PreserveMissingConnections && c.PlexServers.Count == 1),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ReturnsAsync(Result.Ok(new PlexServerRapport()))
+            .Verifiable(Times.Once());
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<AddOrUpdatePlexAccountServersCommand>(c =>
+                        c.PlexAccountId == plexAccount.Id && c.ObservedServerIdentifiers == null
+                    ),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ReturnsAsync(Result.Ok(new RefreshPlexServerAccessRapport(plexAccount.Id, plexAccount.DisplayName)))
+            .Verifiable(Times.Once());
+        Mock.SendRefreshNotification(isVerifiable: true);
+
+        // Act
+        var result = await TestHandlerExecuteAsync<RefreshPlexServerAccessRapport>(
+            new RefreshPlexServerAccessCommand(plexAccount.Id)
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.ShouldBeEmpty();
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<INotificationHubService>().Verify();
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task ShouldPreserveAccessAndNotNotify_WhenAccessibleServerRetrievalFails(bool cancelled)

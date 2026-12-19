@@ -132,13 +132,50 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
         // Assert
         result.IsSuccess.ShouldBeTrue(result.ToString());
         result.Errors.ShouldBeEmpty();
-        result.Value.ObservedServerIdentifiers.ShouldNotBeNull().ShouldContain("client-3-anon");
         result
-            .Value.Servers.Single(x => x.PlexServer.MachineIdentifier == "client-3-anon")
-            .AccessToken.AccessToken.ShouldBeEmpty();
+            .Value.ObservedServerIdentifiers.ShouldNotBeNull()
+            .Order()
+            .ShouldBe(["client-1-anon", "client-2-anon", "client-3-anon", "client-4-anon"]);
+        result.Value.Servers.Any(x => x.PlexServer.MachineIdentifier == "client-3-anon").ShouldBeFalse();
         result
             .Value.Servers.Single(x => x.PlexServer.MachineIdentifier == "client-1-anon")
             .AccessToken.AccessToken.ShouldBe("token-1-anon");
+    }
+
+    [Test]
+    public async Task ShouldTolerateEmptyProvidesAndDeduplicatePartialViewConnections_WhenOneResourceViewFails()
+    {
+        // Arrange
+        await SetupDatabase(1234, config => config.PlexAccountCount = 1);
+        var account = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
+        var resources = Newtonsoft.Json.Linq.JArray.Parse(PlexApiWrapperTestData.Response1);
+        var primary = resources.Single(x => (string?)x["clientIdentifier"] == "client-1-anon");
+        var connections = (Newtonsoft.Json.Linq.JArray)primary["connections"]!;
+        connections.Add(connections[0].DeepClone());
+        resources.Single(x => (string?)x["clientIdentifier"] == "client-3-anon")["accessToken"] = null;
+        resources.Add(Newtonsoft.Json.Linq.JObject.Parse("""{"provides":""}"""));
+        using var fixture = SetCallMock(
+            account,
+            (HttpStatusCode.OK, resources.ToString(Formatting.None)),
+            (HttpStatusCode.ServiceUnavailable, "unavailable")
+        );
+
+        // Act
+        var result = await Sut.ExecuteAsync(new GetAccessiblePlexServersCommand(account.Id), CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.ShouldBeEmpty();
+        result.Value.ObservedServerIdentifiers.ShouldBeNull();
+        result
+            .Value.Servers.Select(x => x.PlexServer.MachineIdentifier)
+            .Order()
+            .ShouldBe(["client-1-anon", "client-2-anon", "client-4-anon"]);
+        var urls = result
+            .Value.Servers.Single(x => x.PlexServer.MachineIdentifier == "client-1-anon")
+            .PlexServer.PlexServerConnections.Select(x => x.Url)
+            .ToList();
+        urls.Count.ShouldBe(urls.Distinct().Count());
     }
 
     [Test]
@@ -395,12 +432,17 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
         var secondOnly = response2.PlexDevices!.First(x => x.Provides.Contains("server"));
         secondOnly.ClientIdentifier = "second-view-only";
         secondOnly.AccessToken = string.Empty;
-        var expectedServers = response1.PlexDevices!
-            .Concat(response2.PlexDevices!)
+        var expectedServers = response1
+            .PlexDevices!.Concat(response2.PlexDevices!)
             .Where(x => x.Provides.Contains("server") && x != secondOnly)
             .ToList();
         var expectedIds = expectedServers.Select(x => x.ClientIdentifier).Order().ToArray();
-        var expectedUrls = expectedServers.SelectMany(x => x.Connections).Select(x => x.Uri).Distinct().Order().ToArray();
+        var expectedUrls = expectedServers
+            .SelectMany(x => x.Connections)
+            .Select(x => x.Uri)
+            .Distinct()
+            .Order()
+            .ToArray();
         using var fixture = SetCallMock(plexAccount, response1, response2);
 
         // Act
@@ -411,7 +453,10 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
         result.IsSuccess.ShouldBeTrue();
         result.Errors.ShouldBeEmpty();
         result.Value.Servers.Select(x => x.PlexServer.MachineIdentifier).Order().ShouldBe(expectedIds);
-        result.Value.ObservedServerIdentifiers.ShouldNotBeNull().Order().ShouldBe(expectedIds.Append("second-view-only").Order());
+        result
+            .Value.ObservedServerIdentifiers.ShouldNotBeNull()
+            .Order()
+            .ShouldBe(expectedIds.Append("second-view-only").Order());
 
         var connections = result.Value.Servers.SelectMany(x => x.PlexServer.PlexServerConnections);
         connections.Select(x => x.Url).Order().ShouldBe(expectedUrls);

@@ -335,6 +335,45 @@ public class AddOrUpdatePlexServerCommandUnitTests : BaseUnitTest<AddOrUpdatePle
         }
     }
 
+    [Test]
+    public async Task ShouldPreserveExistingConnections_WhenPartialDiscoveryPreservesMissingConnections()
+    {
+        // Arrange
+        var seed = await SetupDatabase(5012, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexServerConnectionPerServerCount = 3;
+        });
+
+        var dbContext = IDbContext;
+        var existingServer = await dbContext
+            .PlexServers.Include(x => x.PlexServerConnections)
+            .SingleAsync(CancellationToken);
+        var originalUrls = existingServer.PlexServerConnections.Select(x => x.Url).Order().ToList();
+        originalUrls.Count.ShouldBe(3);
+
+        var retainedConnection = existingServer.PlexServerConnections.First();
+        existingServer.PlexServerConnections = [retainedConnection];
+        var extraConnection = FakeData.GetPlexServerConnections(seed, plexServerId: 0).Generate();
+        existingServer.PlexServerConnections.Add(extraConnection);
+
+        // Act
+        var result = await Sut.ExecuteAsync(
+            new AddOrUpdatePlexServersCommand([existingServer], PreserveMissingConnections: true),
+            CancellationToken
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.ShouldBeEmpty();
+        var afterUrls = await IDbContext
+            .PlexServerConnections.Where(x => x.PlexServerId == existingServer.Id)
+            .Select(x => x.Url)
+            .Order()
+            .ToListAsync(CancellationToken);
+        afterUrls.ShouldBe(originalUrls.Append(extraConnection.Url).Order().ToList());
+    }
+
     private static void ShouldMatchPlexServer(PlexServer actual, PlexServer expected)
     {
         actual.Name.ShouldBe(expected.Name);
