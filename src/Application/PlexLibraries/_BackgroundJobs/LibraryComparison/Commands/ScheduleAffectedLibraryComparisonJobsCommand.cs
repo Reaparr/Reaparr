@@ -60,8 +60,16 @@ public class ScheduleAffectedLibraryComparisonJobsCommandHandler
         if (!sourceLibrary.Type.SupportsComparison())
             return Result.Ok();
 
-        var targetLibraries = await _dbContext
-            .PlexLibraries.Where(x => x.Id != sourceLibrary.Id && x.Type == sourceLibrary.Type)
+        var candidates = _dbContext.PlexLibraries.Where(x => x.Type == sourceLibrary.Type);
+        if (sourceLibrary.Type == PlexMediaType.MusicArtist)
+        {
+            candidates = _dbContext.QueryComparableMusicLibraries();
+            if (!await candidates.AnyAsync(x => x.Id == sourceLibrary.Id, cancellationToken))
+                return Result.Ok();
+        }
+
+        var targetLibraries = await candidates
+            .Where(x => x.Id != sourceLibrary.Id)
             .SelectOwnership()
             .ToListAsync(cancellationToken);
 
