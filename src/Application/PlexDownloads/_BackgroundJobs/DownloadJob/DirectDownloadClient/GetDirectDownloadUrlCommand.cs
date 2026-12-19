@@ -174,43 +174,33 @@ public class GetDirectDownloadUrlCommandHandler
             probeTimeout.Token
         );
 
-        if (responseResult.IsCancelled)
+        if (responseResult.IsCancelled && cancellationToken.IsCancellationRequested)
+            return responseResult.ToResult<ProbeResult>();
+
+        if (responseResult.HasError<ExceptionalError>())
         {
-            // Caller cancellation must stay distinguishable from a probe timeout.
-            if (cancellationToken.IsCancellationRequested)
-                return responseResult.ToResult<ProbeResult>();
-
-            // A timeout of the probe itself is a retryable failure, not a cancellation.
             if (probeTimeout.IsCancellationRequested || responseResult.Has408RequestTimeout())
-            {
-                return Result.Fail<ProbeResult>(
-                    new Error("Direct download URL probe timed out.")
-                        .WithMetadata(ResultExtensions.StatusCodeName, (int)HttpStatusCode.RequestTimeout)
-                        .CausedBy(responseResult.Errors)
-                );
-            }
-
+                return ProbeTimedOut();
             return responseResult.ToResult<ProbeResult>();
         }
 
+        using var response = responseResult.ToHttpResponseMessage(request);
+        if (response.StatusCode == HttpStatusCode.RequestTimeout)
+            return ProbeTimedOut();
         if (responseResult.IsFailed && responseResult.IsServerUnreachable())
             return Result.Fail<ProbeResult>(responseResult.Errors);
-
-        using var response = responseResult.ToHttpResponseMessage(request);
         var passRequired =
             response.StatusCode == HttpStatusCode.Forbidden
             && await RequiresPlexPass(response.Content, probeTimeout.Token);
         if (cancellationToken.IsCancellationRequested)
             return ResultExtensions.TaskIsCancelled(nameof(ProbeDownloadUrl)).ToResult<ProbeResult>();
         if (probeTimeout.IsCancellationRequested)
-            return Result.Fail<ProbeResult>(
-                new Error("Direct download URL probe timed out.").WithMetadata(
-                    ResultExtensions.StatusCodeName,
-                    (int)HttpStatusCode.RequestTimeout
-                )
-            );
+            return ProbeTimedOut();
         return Result.Ok(new ProbeResult(response.StatusCode, response.IsSuccessStatusCode, passRequired));
     }
+
+    private static Result<ProbeResult> ProbeTimedOut() =>
+        ResultExtensions.Create408RequestTimeoutError("Direct download URL probe timed out.").ToResult<ProbeResult>();
 
     private static async Task<bool> RequiresPlexPass(HttpContent content, CancellationToken cancellationToken)
     {
