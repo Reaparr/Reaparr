@@ -13,6 +13,7 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
     private static readonly ResiliencePropertyKey<HttpRequestMessage> _requestKey = new("Request");
     private static readonly ResiliencePropertyKey<int> _latestRetryAttemptKey = new("LatestRetryAttempt");
     private static readonly ResiliencePropertyKey<int> _retryCountKey = new("RetryCount");
+    private static readonly ResiliencePropertyKey<long> _startTimestampKey = new("StartTimestamp");
     private static readonly ResiliencePropertyKey<ILogger?> _loggerKey = new("Logger");
 
     private static readonly ConcurrentDictionary<
@@ -43,6 +44,7 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
         context.Properties.Set(_requestKey, request);
         context.Properties.Set(_latestRetryAttemptKey, 0);
         context.Properties.Set(_retryCountKey, retryCount);
+        context.Properties.Set(_startTimestampKey, RetryTimeProvider.GetTimestamp());
         context.Properties.Set(_loggerKey, _log);
 
         try
@@ -105,20 +107,37 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
         return delay > TimeSpan.Zero ? delay : null;
     }
 
+    private static TimeSpan ComputeTotalTimeout(TimeSpan attemptTimeout, int retryCount)
+    {
+        var totalTimeout = attemptTimeout * (retryCount + 1);
+        for (var index = 0; index < retryCount; index++)
+            totalTimeout += TimeSpan.FromMilliseconds(200 * Math.Pow(2, index));
+        return totalTimeout;
+    }
+
+    private static bool CanRetryWithinRemainingBudget(
+        ResilienceContext context,
+        TimeSpan rateLimitDelay,
+        TimeSpan perAttemptTimeout,
+        TimeSpan totalTimeout,
+        TimeProvider timeProvider
+    )
+    {
+        var startedAt = context.Properties.GetValue(_startTimestampKey, default(long));
+        var elapsed = timeProvider.GetElapsedTime(startedAt);
+        return elapsed + rateLimitDelay + perAttemptTimeout <= totalTimeout;
+    }
+
     private static ResiliencePipeline<HttpResponseMessage> CreateRetryPipeline(
         int retryCount,
         TimeSpan? attemptTimeout,
         TimeProvider timeProvider
     )
     {
+        var totalTimeout = attemptTimeout is { } timeout ? ComputeTotalTimeout(timeout, retryCount) : (TimeSpan?)null;
         var builder = new ResiliencePipelineBuilder<HttpResponseMessage> { TimeProvider = timeProvider };
-        if (attemptTimeout is { } timeout)
-        {
-            var totalTimeout = timeout * (retryCount + 1);
-            for (var index = 0; index < retryCount; index++)
-                totalTimeout += TimeSpan.FromMilliseconds(200 * Math.Pow(2, index));
-            builder.AddTimeout(totalTimeout);
-        }
+        if (totalTimeout is { } budget)
+            builder.AddTimeout(budget);
 
         if (retryCount > 0)
             builder.AddRetry(
@@ -133,12 +152,24 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
 
                         if (args.Outcome.Result is { } response)
                         {
-                            // Keep a long cooldown as a 429 instead of exhausting the overall timeout waiting for it.
-                            if (
-                                GetRateLimitDelay(response, timeProvider) is { } delay
-                                && (attemptTimeout is null || delay > attemptTimeout)
-                            )
-                                return ValueTask.FromResult(false);
+                            // Keep a cooldown that leaves no time for a full next attempt as a live 429
+                            // instead of waiting for it and exhausting the overall timeout mid-attempt.
+                            if (GetRateLimitDelay(response, timeProvider) is { } delay)
+                            {
+                                var exceedsAttemptTimeout = attemptTimeout is null || delay > attemptTimeout;
+                                var noRemainingBudget =
+                                    attemptTimeout is { } perAttemptTimeout
+                                    && totalTimeout is { } total
+                                    && !CanRetryWithinRemainingBudget(
+                                        args.Context,
+                                        delay,
+                                        perAttemptTimeout,
+                                        total,
+                                        timeProvider
+                                    );
+                                if (exceedsAttemptTimeout || noRemainingBudget)
+                                    return ValueTask.FromResult(false);
+                            }
                             return ValueTask.FromResult(IsTransient(response.StatusCode, plexRequest));
                         }
 
