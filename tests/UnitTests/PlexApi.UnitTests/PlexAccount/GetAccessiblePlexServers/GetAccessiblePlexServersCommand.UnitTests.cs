@@ -83,6 +83,54 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
     }
 
     [Test]
+    public async Task ShouldKeepTokenlessSharesObserved_WhenResourcesAlsoContainSparsePlayers()
+    {
+        // Arrange
+        await SetupDatabase(1234, config => config.PlexAccountCount = 1);
+        var account = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
+        var resources = Newtonsoft.Json.Linq.JArray.Parse(PlexApiWrapperTestData.Response1);
+        var shared = resources.Single(x => (string?)x["clientIdentifier"] == "client-3-anon");
+        shared["accessToken"] = null;
+        resources.Add(Newtonsoft.Json.Linq.JObject.Parse("""{"provides":"client,player"}"""));
+        var body = resources.ToString(Formatting.None);
+        using var fixture = SetCallMock(account, (HttpStatusCode.OK, body), (HttpStatusCode.OK, body));
+
+        // Act
+        var result = await Sut.ExecuteAsync(new GetAccessiblePlexServersCommand(account.Id), CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.ShouldBeEmpty();
+        result.Value.ObservedServerIdentifiers.ShouldNotBeNull().ShouldContain("client-3-anon");
+        result
+            .Value.Servers.Single(x => x.PlexServer.MachineIdentifier == "client-3-anon")
+            .AccessToken.AccessToken.ShouldBeEmpty();
+        result
+            .Value.Servers.Single(x => x.PlexServer.MachineIdentifier == "client-1-anon")
+            .AccessToken.AccessToken.ShouldBe("token-1-anon");
+    }
+
+    [Test]
+    [Arguments("[{}]")]
+    [Arguments("[{\"provides\":\"server\"}]")]
+    [Arguments("[")]
+    public async Task ShouldNotReportAuthoritativeAbsence_WhenOneResourceViewIsMalformed(string body)
+    {
+        // Arrange
+        await SetupDatabase(1234, config => config.PlexAccountCount = 1);
+        var account = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
+        using var fixture = SetCallMock(account, (HttpStatusCode.OK, body), (HttpStatusCode.OK, "[]"));
+
+        // Act
+        var result = await Sut.ExecuteAsync(new GetAccessiblePlexServersCommand(account.Id), CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Value.Servers.ShouldBeEmpty();
+        result.Value.ObservedServerIdentifiers.ShouldBeNull();
+    }
+
+    [Test]
     public async Task ShouldReturnEmptyResult_WhenPlexAccountHasAnEmptyAuthToken()
     {
         // Arrange
