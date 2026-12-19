@@ -559,6 +559,75 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
     }
 
     [Test]
+    [Arguments("\"-1\"")]
+    [Arguments("-1")]
+    public async Task ShouldLeaveCreditsMarkerPreferenceUnset_WhenListingShowsWithInheritSentinel(string value)
+    {
+        // Arrange
+        var factory = _httpClientFixture.CreateFactory(
+            HttpStatusCode.OK,
+            $$$"""
+            {"MediaContainer":{"Metadata":[
+              {"title":"Inherited","type":"show","enableCreditsMarkerGeneration":{{{value}}},"ratingKey":"42"},
+              {"title":"Second","type":"show","ratingKey":"43"}
+            ]}}
+            """
+        );
+        using var client = factory.CreateClient(new PlexApiClientOptions { ConnectionUrl = "http://plex.test" });
+
+        // Act
+        var result = await client.Content.ListContentAsync(1, cancellationToken: CancellationToken).ToResponse();
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.ShouldBeEmpty();
+        var items = result.Value.MediaContainer!.Metadata!;
+        items.Select(x => x.RatingKey).ShouldBe(["42", "43"]);
+        items[0].EnableCreditsMarkerGeneration.ShouldBeNull();
+        items[1].Title.ShouldBe("Second");
+    }
+
+    [Test]
+    [Arguments("\"0\"", false)]
+    [Arguments("\"1\"", true)]
+    [Arguments("\"-1\"", null)]
+    public async Task ShouldNormalizeCreditsMarkerPreferences_WhenReadingDetailAndBrowseMetadata(
+        string value,
+        bool? expected
+    )
+    {
+        // Arrange
+        var body = $$$"""
+            {"MediaContainer":{"Metadata":[
+              {"title":"Show","type":"show","enableCreditsMarkerGeneration":{{{value}}},"ratingKey":"42"}
+            ]}}
+            """;
+        var factory = _httpClientFixture.CreateFactory(HttpStatusCode.OK, body);
+        using var client = factory.CreateClient(new PlexApiClientOptions { ConnectionUrl = "http://plex.test" });
+
+        // Act
+        var detailResult = await client
+            .Content.GetMetadataItemAsync("42", cancellationToken: CancellationToken)
+            .ToResponse();
+        var browseResult = await client
+            .Library.GetMetadataChildrenAsync(42, cancellationToken: CancellationToken)
+            .ToResponse();
+
+        // Assert
+        detailResult.IsSuccess.ShouldBeTrue(detailResult.ToString());
+        detailResult.Errors.ShouldBeEmpty();
+        var detailItem = detailResult.Value.MediaContainer!.Metadata!.Single();
+        detailItem.RatingKey.ShouldBe("42");
+        detailItem.EnableCreditsMarkerGeneration.ShouldBe(expected);
+
+        browseResult.IsSuccess.ShouldBeTrue(browseResult.ToString());
+        browseResult.Errors.ShouldBeEmpty();
+        var browseItem = browseResult.Value.MediaContainer!.Metadata!.Single();
+        browseItem.RatingKey.ShouldBe("42");
+        browseItem.EnableCreditsMarkerGeneration.ShouldBe(expected);
+    }
+
+    [Test]
     public async Task ShouldReturnPlainFailedResultWithout502_WhenResponseJsonIsMalformed()
     {
         // Arrange
