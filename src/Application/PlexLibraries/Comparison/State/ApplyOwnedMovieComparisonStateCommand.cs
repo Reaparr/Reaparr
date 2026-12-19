@@ -83,18 +83,20 @@ public class ApplyOwnedMovieComparisonStateCommandHandler
 
         var itemIds = items.Select(x => x.Id).ToHashSet();
 
-        var upgradeIds = await _dbContext
-            .PlexMovieComparisons.Where(x =>
-                currentRemoteLibraryIds.Contains(x.RemotePlexLibraryId)
-                && x.OwnedPlexLibraryId == command.OwnedLibraryId
-                && itemIds.Contains(x.OwnedPlexMediaId)
-                && x.HitState == PlexMediaComparisonHitState.HigherQuality
-            )
-            .Select(x => x.OwnedPlexMediaId)
-            .Distinct()
-            .ToListAsync(ct);
-
-        var upgradeIdSet = upgradeIds.ToHashSet();
+        var upgradeIdSet = await _dbContext.ToHashSetInIdBatchesAsync(
+            itemIds,
+            (db, batch) =>
+                db
+                    .PlexMovieComparisons.Where(x =>
+                        currentRemoteLibraryIds.Contains(x.RemotePlexLibraryId)
+                        && x.OwnedPlexLibraryId == command.OwnedLibraryId
+                        && batch.Contains(x.OwnedPlexMediaId)
+                        && x.HitState == PlexMediaComparisonHitState.HigherQuality
+                    )
+                    .Select(x => x.OwnedPlexMediaId)
+                    .Distinct(),
+            ct
+        );
 
         foreach (var item in items)
         {

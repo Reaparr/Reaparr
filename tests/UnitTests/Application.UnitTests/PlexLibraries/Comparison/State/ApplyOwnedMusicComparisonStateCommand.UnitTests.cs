@@ -579,4 +579,132 @@ public class ApplyOwnedMusicComparisonStateCommandUnitTests : BaseCommandUnitTes
                 PlexMediaComparisonState.PartialAndHigherQuality.ToComparisonId(),
             ]);
     }
+
+    [Test]
+    public async Task ShouldProjectStateForLargeItemBatch_WhenItemsExceedSqliteVariableLimit()
+    {
+        // Arrange
+        await SetupDatabase(86, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexMusicLibraryCount = 1;
+            config.PlexAccountCount = 1;
+            config.MusicArtistCount = 1;
+            config.MusicAlbumCount = 1;
+            config.MusicTrackCount = 1;
+        });
+
+        var dbContext = IDbContext;
+        var libraries = await dbContext.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var remoteLibrary = libraries[0];
+        var ownedLibrary = libraries[1];
+        await SetOwnedOverrideAsync(remoteLibrary.PlexServerId, false);
+        await SetOwnedOverrideAsync(ownedLibrary.PlexServerId, true);
+        await AddCurrentScopeAsync(remoteLibrary, ownedLibrary);
+
+        var remoteArtist = await dbContext.PlexMusicArtists.SingleAsync(
+            x => x.PlexLibraryId == remoteLibrary.Id,
+            CancellationToken
+        );
+        var ownedArtist = await dbContext.PlexMusicArtists.SingleAsync(
+            x => x.PlexLibraryId == ownedLibrary.Id,
+            CancellationToken
+        );
+        var remoteAlbum = await dbContext.PlexMusicAlbums.SingleAsync(
+            x => x.PlexLibraryId == remoteLibrary.Id,
+            CancellationToken
+        );
+        var ownedAlbum = await dbContext.PlexMusicAlbums.SingleAsync(
+            x => x.PlexLibraryId == ownedLibrary.Id,
+            CancellationToken
+        );
+        var remoteTrack = await dbContext.PlexMusicTracks.SingleAsync(
+            x => x.PlexLibraryId == remoteLibrary.Id,
+            CancellationToken
+        );
+        var ownedTrack = await dbContext.PlexMusicTracks.SingleAsync(
+            x => x.PlexLibraryId == ownedLibrary.Id,
+            CancellationToken
+        );
+
+        dbContext.PlexMusicArtistComparisons.Add(
+            new PlexMusicArtistComparison
+            {
+                RemotePlexLibraryId = remoteLibrary.Id,
+                OwnedPlexLibraryId = ownedLibrary.Id,
+                RemotePlexMediaId = remoteArtist.Id,
+                OwnedPlexMediaId = ownedArtist.Id,
+                MatchType = PlexMediaComparisonMatchType.PlexArtistGuid,
+                ComparedAt = DateTime.UtcNow,
+            }
+        );
+        dbContext.PlexMusicAlbumComparisons.Add(
+            new PlexMusicAlbumComparison
+            {
+                RemotePlexLibraryId = remoteLibrary.Id,
+                OwnedPlexLibraryId = ownedLibrary.Id,
+                RemotePlexMediaId = remoteAlbum.Id,
+                OwnedPlexMediaId = ownedAlbum.Id,
+                MatchType = PlexMediaComparisonMatchType.PlexAlbumGuid,
+                ComparedAt = DateTime.UtcNow,
+            }
+        );
+        dbContext.PlexMusicTrackComparisons.Add(
+            new PlexMusicTrackComparison
+            {
+                RemotePlexLibraryId = remoteLibrary.Id,
+                OwnedPlexLibraryId = ownedLibrary.Id,
+                RemotePlexMediaId = remoteTrack.Id,
+                OwnedPlexMediaId = ownedTrack.Id,
+                HitState = PlexMediaComparisonHitState.HigherQuality,
+                MatchType = PlexMediaComparisonMatchType.PlexTrackGuid,
+                ComparedAt = DateTime.UtcNow,
+            }
+        );
+        await dbContext.SaveChangesAsync(CancellationToken);
+
+        var items = new List<PlexMediaSlimDTO>(120_003);
+        for (var i = 0; i < 40_000; i++)
+        {
+            items.Add(CreateSyntheticItem(PlexMediaType.MusicArtist, 1_000_000 + i, ownedLibrary));
+            items.Add(CreateSyntheticItem(PlexMediaType.MusicAlbum, 2_000_000 + i, ownedLibrary));
+            items.Add(CreateSyntheticItem(PlexMediaType.MusicTrack, 3_000_000 + i, ownedLibrary));
+        }
+        items.Add(ownedArtist.ToSlimDTOMapper());
+        items.Add(ownedAlbum.ToSlimDTOMapper());
+        items.Add(ownedTrack.ToSlimDTOMapper());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new ApplyOwnedMusicComparisonStateCommand(items, ownedLibrary.Id));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.ShouldBeEmpty();
+        items.Take(120_000).ShouldAllBe(x => x.ComparisonId == PlexMediaComparisonState.Owned.ToComparisonId());
+        items[^3].ComparisonId.ShouldBe(PlexMediaComparisonState.HigherQuality.ToComparisonId());
+        items[^2].ComparisonId.ShouldBe(PlexMediaComparisonState.HigherQuality.ToComparisonId());
+        items[^1].ComparisonId.ShouldBe(PlexMediaComparisonState.HigherQuality.ToComparisonId());
+    }
+
+    private static PlexMediaSlimDTO CreateSyntheticItem(PlexMediaType mediaType, int id, PlexLibrary library) =>
+        new()
+        {
+            Id = id,
+            PlexApiRatingKey = id,
+            PlexApiMetaDataKey = id,
+            Title = $"Owned {id}",
+            SortIndex = id,
+            Year = 2020,
+            Duration = 0,
+            MediaSize = 0,
+            ChildCount = 0,
+            GrandChildCount = 0,
+            AddedAt = DateTime.UtcNow,
+            UpdatedAt = null,
+            PlexLibraryId = library.Id,
+            PlexServerId = library.PlexServerId,
+            Type = mediaType,
+            HasThumb = false,
+            Qualities = [],
+        };
 }

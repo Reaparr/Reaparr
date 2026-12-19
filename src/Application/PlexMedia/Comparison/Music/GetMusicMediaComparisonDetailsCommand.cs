@@ -80,37 +80,54 @@ public class GetMusicMediaComparisonDetailsCommandHandler
             .ToListAsync(ct);
 
         var albumIds = albums.Select(x => x.Id).ToHashSet();
-        var tracks = await _dbContext
-            .PlexMusicTracks.Include(x => x.MediaDataList)
-            .Where(x => x.PlexLibraryId == artist.PlexLibraryId && albumIds.Contains(x.PlexAlbumId))
+        var tracks = (
+            await _dbContext.ToListInIdBatchesAsync(
+                albumIds,
+                (db, batch) =>
+                    db
+                        .PlexMusicTracks.Include(x => x.MediaDataList)
+                        .Where(x => x.PlexLibraryId == artist.PlexLibraryId && batch.Contains(x.PlexAlbumId)),
+                ct
+            )
+        )
             .OrderBy(x => x.DiscNumber)
             .ThenBy(x => x.TrackNumber)
             .ThenBy(x => x.Id)
-            .ToListAsync(ct);
+            .ToList();
 
-        var albumHitIds = await _dbContext
-            .PlexMusicAlbumComparisons.Where(x =>
-                x.RemotePlexLibraryId == artist.PlexLibraryId
-                && currentOwnedLibraryIds.Contains(x.OwnedPlexLibraryId)
-                && albumIds.Contains(x.RemotePlexMediaId)
-            )
-            .Select(x => x.RemotePlexMediaId)
-            .ToHashSetAsync(ct);
+        var albumHitIds = await _dbContext.ToHashSetInIdBatchesAsync(
+            albumIds,
+            (db, batch) =>
+                db
+                    .PlexMusicAlbumComparisons.Where(x =>
+                        x.RemotePlexLibraryId == artist.PlexLibraryId
+                        && currentOwnedLibraryIds.Contains(x.OwnedPlexLibraryId)
+                        && batch.Contains(x.RemotePlexMediaId)
+                    )
+                    .Select(x => x.RemotePlexMediaId),
+            ct
+        );
 
         var trackIds = tracks.Select(x => x.Id).ToHashSet();
-        var hits = await _dbContext
-            .PlexMusicTrackComparisons.Where(x =>
-                x.RemotePlexLibraryId == artist.PlexLibraryId
-                && currentOwnedLibraryIds.Contains(x.OwnedPlexLibraryId)
-                && trackIds.Contains(x.RemotePlexMediaId)
-            )
-            .ToListAsync(ct);
+        var hits = await _dbContext.ToListInIdBatchesAsync(
+            trackIds,
+            (db, batch) =>
+                db.PlexMusicTrackComparisons.Where(x =>
+                    x.RemotePlexLibraryId == artist.PlexLibraryId
+                    && currentOwnedLibraryIds.Contains(x.OwnedPlexLibraryId)
+                    && batch.Contains(x.RemotePlexMediaId)
+                ),
+            ct
+        );
 
         var ownedTrackIds = hits.Select(x => x.OwnedPlexMediaId).ToHashSet();
-        var ownedTracks = await _dbContext
-            .PlexMusicTracks.Include(x => x.MediaDataList)
-            .Where(x => ownedTrackIds.Contains(x.Id))
-            .ToDictionaryAsync(x => x.Id, ct);
+        var ownedTracks = await _dbContext.ToDictionaryInIdBatchesAsync(
+            ownedTrackIds,
+            (db, batch) => db.PlexMusicTracks.Include(x => x.MediaDataList).Where(x => batch.Contains(x.Id)),
+            x => x.Id,
+            x => x,
+            ct
+        );
 
         return BuildRemoteMusicRows(albums, tracks, albumHitIds, hits, ownedTracks);
     }
@@ -142,43 +159,59 @@ public class GetMusicMediaComparisonDetailsCommandHandler
             .ToListAsync(ct);
 
         var albumIds = albums.Select(x => x.Id).ToHashSet();
-        var tracks = await _dbContext
-            .PlexMusicTracks.Include(x => x.MediaDataList)
-            .Where(x => currentRemoteLibraryIds.Contains(x.PlexLibraryId) && albumIds.Contains(x.PlexAlbumId))
+        var tracks = (
+            await _dbContext.ToListInIdBatchesAsync(
+                albumIds,
+                (db, batch) =>
+                    db
+                        .PlexMusicTracks.Include(x => x.MediaDataList)
+                        .Where(x => currentRemoteLibraryIds.Contains(x.PlexLibraryId) && batch.Contains(x.PlexAlbumId)),
+                ct
+            )
+        )
             .OrderBy(x => x.DiscNumber)
             .ThenBy(x => x.TrackNumber)
             .ThenBy(x => x.Id)
-            .ToListAsync(ct);
+            .ToList();
 
-        var albumHitIds = await (
-            from comparison in _dbContext.PlexMusicAlbumComparisons
-            join ownedAlbum in _dbContext.PlexMusicAlbums on comparison.OwnedPlexMediaId equals ownedAlbum.Id
-            where
-                comparison.OwnedPlexLibraryId == artist.PlexLibraryId
-                && currentRemoteLibraryIds.Contains(comparison.RemotePlexLibraryId)
-                && albumIds.Contains(comparison.RemotePlexMediaId)
-                && ownedAlbum.PlexArtistId == artist.Id
-            select comparison.RemotePlexMediaId
-        ).ToHashSetAsync(ct);
+        var albumHitIds = await _dbContext.ToHashSetInIdBatchesAsync(
+            albumIds,
+            (db, batch) =>
+                from comparison in db.PlexMusicAlbumComparisons
+                join ownedAlbum in db.PlexMusicAlbums on comparison.OwnedPlexMediaId equals ownedAlbum.Id
+                where
+                    comparison.OwnedPlexLibraryId == artist.PlexLibraryId
+                    && currentRemoteLibraryIds.Contains(comparison.RemotePlexLibraryId)
+                    && batch.Contains(comparison.RemotePlexMediaId)
+                    && ownedAlbum.PlexArtistId == artist.Id
+                select comparison.RemotePlexMediaId,
+            ct
+        );
 
         var trackIds = tracks.Select(x => x.Id).ToHashSet();
-        var hits = await (
-            from comparison in _dbContext.PlexMusicTrackComparisons
-            join ownedTrack in _dbContext.PlexMusicTracks on comparison.OwnedPlexMediaId equals ownedTrack.Id
-            join ownedAlbum in _dbContext.PlexMusicAlbums on ownedTrack.PlexAlbumId equals ownedAlbum.Id
-            where
-                comparison.OwnedPlexLibraryId == artist.PlexLibraryId
-                && currentRemoteLibraryIds.Contains(comparison.RemotePlexLibraryId)
-                && trackIds.Contains(comparison.RemotePlexMediaId)
-                && ownedAlbum.PlexArtistId == artist.Id
-            select comparison
-        ).ToListAsync(ct);
+        var hits = await _dbContext.ToListInIdBatchesAsync(
+            trackIds,
+            (db, batch) =>
+                from comparison in db.PlexMusicTrackComparisons
+                join ownedTrack in db.PlexMusicTracks on comparison.OwnedPlexMediaId equals ownedTrack.Id
+                join ownedAlbum in db.PlexMusicAlbums on ownedTrack.PlexAlbumId equals ownedAlbum.Id
+                where
+                    comparison.OwnedPlexLibraryId == artist.PlexLibraryId
+                    && currentRemoteLibraryIds.Contains(comparison.RemotePlexLibraryId)
+                    && batch.Contains(comparison.RemotePlexMediaId)
+                    && ownedAlbum.PlexArtistId == artist.Id
+                select comparison,
+            ct
+        );
 
         var ownedTrackIds = hits.Select(x => x.OwnedPlexMediaId).ToHashSet();
-        var ownedTracks = await _dbContext
-            .PlexMusicTracks.Include(x => x.MediaDataList)
-            .Where(x => ownedTrackIds.Contains(x.Id))
-            .ToDictionaryAsync(x => x.Id, ct);
+        var ownedTracks = await _dbContext.ToDictionaryInIdBatchesAsync(
+            ownedTrackIds,
+            (db, batch) => db.PlexMusicTracks.Include(x => x.MediaDataList).Where(x => batch.Contains(x.Id)),
+            x => x.Id,
+            x => x,
+            ct
+        );
 
         return BuildRemoteMusicRows(albums, tracks, albumHitIds, hits, ownedTracks);
     }

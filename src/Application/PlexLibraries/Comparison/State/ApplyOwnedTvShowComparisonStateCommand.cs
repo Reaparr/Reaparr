@@ -83,41 +83,47 @@ public class ApplyOwnedTvShowComparisonStateCommandHandler
 
         var itemIds = items.Select(x => x.Id).ToHashSet();
 
-        var showHits = await (
-            from comparison in _dbContext.PlexTvShowComparisons
-            join remoteTvShow in _dbContext.PlexTvShows on comparison.RemotePlexMediaId equals remoteTvShow.Id
-            where
-                currentRemoteLibraryIds.Contains(comparison.RemotePlexLibraryId)
-                && comparison.OwnedPlexLibraryId == command.OwnedLibraryId
-                && itemIds.Contains(comparison.OwnedPlexMediaId)
-            select new
-            {
-                comparison.OwnedPlexMediaId,
-                comparison.HitState,
-                RemoteEpisodeCount = remoteTvShow.GrandChildCount,
-            }
-        ).ToListAsync(ct);
+        var showHits = await _dbContext.ToListInIdBatchesAsync(
+            itemIds,
+            (db, batch) =>
+                from comparison in db.PlexTvShowComparisons
+                join remoteTvShow in db.PlexTvShows on comparison.RemotePlexMediaId equals remoteTvShow.Id
+                where
+                    currentRemoteLibraryIds.Contains(comparison.RemotePlexLibraryId)
+                    && comparison.OwnedPlexLibraryId == command.OwnedLibraryId
+                    && batch.Contains(comparison.OwnedPlexMediaId)
+                select new
+                {
+                    comparison.OwnedPlexMediaId,
+                    comparison.HitState,
+                    RemoteEpisodeCount = remoteTvShow.GrandChildCount,
+                },
+            ct
+        );
 
         var showUpgradeIdSet = showHits
             .Where(x => x.HitState == PlexMediaComparisonHitState.HigherQuality)
             .Select(x => x.OwnedPlexMediaId)
             .ToHashSet();
 
-        var episodeHits = await (
-            from comparison in _dbContext.PlexEpisodeComparisons
-            join episode in _dbContext.PlexTvShowEpisodes on comparison.OwnedPlexMediaId equals episode.Id
-            where
-                currentRemoteLibraryIds.Contains(comparison.RemotePlexLibraryId)
-                && comparison.OwnedPlexLibraryId == command.OwnedLibraryId
-                && itemIds.Contains(episode.TvShowId)
-            select new
-            {
-                episode.TvShowId,
-                comparison.RemotePlexMediaId,
-                comparison.OwnedPlexMediaId,
-                comparison.HitState,
-            }
-        ).ToListAsync(ct);
+        var episodeHits = await _dbContext.ToListInIdBatchesAsync(
+            itemIds,
+            (db, batch) =>
+                from comparison in db.PlexEpisodeComparisons
+                join episode in db.PlexTvShowEpisodes on comparison.OwnedPlexMediaId equals episode.Id
+                where
+                    currentRemoteLibraryIds.Contains(comparison.RemotePlexLibraryId)
+                    && comparison.OwnedPlexLibraryId == command.OwnedLibraryId
+                    && batch.Contains(episode.TvShowId)
+                select new
+                {
+                    episode.TvShowId,
+                    comparison.RemotePlexMediaId,
+                    comparison.OwnedPlexMediaId,
+                    comparison.HitState,
+                },
+            ct
+        );
 
         var episodeHitLookup = episodeHits
             .GroupBy(x => x.TvShowId)

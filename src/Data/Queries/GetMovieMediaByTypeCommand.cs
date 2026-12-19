@@ -101,16 +101,7 @@ public sealed class GetMovieMediaByTypeCommandHandler
                     return candidatesResult.ToResult<PagedMediaQueryResult>();
 
                 var candidates = candidatesResult.Value;
-                response.TotalCount = candidates.Count;
-                response.MediaSize = candidates.Sum(x => x.Item.MediaSize);
-                response.TotalMediaSize = response.MediaSize;
-
-                var filteredIds = candidates.Select(x => x.Item.Id).ToHashSet();
-                var materialized = await sortedMovieQuery
-                    .Where(x => filteredIds.Contains(x.Id))
-                    .ProjectMovieNavigationIndexRows()
-                    .ToListAsync(cancellationToken);
-                response.NavigationIndexes = MediaNavigationIndexBuilder.Build(materialized, sortType);
+                SetComparisonSummary(response, candidates, sortType);
 
                 var pageCandidates = GetComparisonPage(candidates, response);
                 var pageMetadata = await LoadMoviePageMetadataAsync(
@@ -181,10 +172,11 @@ public sealed class GetMovieMediaByTypeCommandHandler
         CancellationToken cancellationToken
     )
     {
-        var rows = await _dbContext
-            .PlexMovies.Where(x => pageIds.Contains(x.Id))
-            .ProjectMovieMetadataRows()
-            .ToListAsync(cancellationToken);
+        var rows = await _dbContext.ToListInIdBatchesAsync(
+            pageIds,
+            (db, batch) => db.PlexMovies.Where(x => batch.Contains(x.Id)).ProjectMovieMetadataRows(),
+            cancellationToken
+        );
 
         return (
             rows.SelectMany(x => x.Roles).Distinct().Order().ToList(),

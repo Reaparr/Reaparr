@@ -439,7 +439,7 @@ public class ApplyRemoteTvShowComparisonStateCommandUnitTests
         }
         await dbContext.SaveChangesAsync(CancellationToken);
 
-        var items = new List<PlexMediaSlimDTO> { CreateTvShowItem(remoteTvShow) };
+        var items = new List<PlexMediaSlimDTO>(40_001);
         for (var i = 0; i < 40_000; i++)
         {
             items.Add(
@@ -465,6 +465,7 @@ public class ApplyRemoteTvShowComparisonStateCommandUnitTests
                 }
             );
         }
+        items.Add(CreateTvShowItem(remoteTvShow));
 
         // Act
         var result = await TestHandlerExecuteAsync(
@@ -474,7 +475,7 @@ public class ApplyRemoteTvShowComparisonStateCommandUnitTests
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.ShouldBeEmpty();
-        items[0].ComparisonId.ShouldBe(PlexMediaComparisonState.Owned.ToComparisonId());
-        items.Skip(1).ShouldAllBe(x => x.ComparisonId == PlexMediaComparisonState.Missing.ToComparisonId());
+        items.Take(40_000).ShouldAllBe(x => x.ComparisonId == PlexMediaComparisonState.Missing.ToComparisonId());
+        items[^1].ComparisonId.ShouldBe(PlexMediaComparisonState.Owned.ToComparisonId());
     }
 }

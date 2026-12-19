@@ -107,22 +107,12 @@ public sealed class GetTvShowMediaByTypeCommandHandler
                     return candidatesResult.ToResult<PagedMediaQueryResult>();
 
                 var candidates = candidatesResult.Value;
-                response.TotalCount = candidates.Count;
+                SetComparisonSummary(response, candidates, sortType);
                 foreach (var candidate in candidates)
                 {
                     response.SeasonCount += candidate.Item.ChildCount;
                     response.EpisodeCount += candidate.Item.GrandChildCount;
                 }
-
-                response.MediaSize = candidates.Sum(x => x.Item.MediaSize);
-                response.TotalMediaSize = response.MediaSize;
-
-                var filteredIds = candidates.Select(x => x.Item.Id).ToHashSet();
-                var materialized = await sortedTvShowQuery
-                    .Where(x => filteredIds.Contains(x.Id))
-                    .ProjectTvShowNavigationIndexRows()
-                    .ToListAsync(cancellationToken);
-                response.NavigationIndexes = MediaNavigationIndexBuilder.Build(materialized, sortType);
 
                 var pageCandidates = GetComparisonPage(candidates, response);
                 var pageMetadata = await LoadTvShowPageMetadataAsync(
@@ -201,10 +191,11 @@ public sealed class GetTvShowMediaByTypeCommandHandler
         CancellationToken cancellationToken
     )
     {
-        var rows = await _dbContext
-            .PlexTvShows.Where(x => pageIds.Contains(x.Id))
-            .ProjectTvShowMetadataRows()
-            .ToListAsync(cancellationToken);
+        var rows = await _dbContext.ToListInIdBatchesAsync(
+            pageIds,
+            (db, batch) => db.PlexTvShows.Where(x => batch.Contains(x.Id)).ProjectTvShowMetadataRows(),
+            cancellationToken
+        );
 
         return (
             rows.SelectMany(x => x.Roles).Distinct().Order().ToList(),

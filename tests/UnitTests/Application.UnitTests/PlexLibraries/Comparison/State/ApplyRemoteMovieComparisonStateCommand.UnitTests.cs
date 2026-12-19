@@ -429,7 +429,7 @@ public class ApplyRemoteMovieComparisonStateCommandUnitTests
         );
         await dbContext.SaveChangesAsync(CancellationToken);
 
-        var items = new List<PlexMediaSlimDTO> { CreateMovieItem(remoteMovie) };
+        var items = new List<PlexMediaSlimDTO>(40_001);
         for (var i = 0; i < 40_000; i++)
         {
             items.Add(
@@ -455,6 +455,7 @@ public class ApplyRemoteMovieComparisonStateCommandUnitTests
                 }
             );
         }
+        items.Add(CreateMovieItem(remoteMovie));
 
         // Act
         var result = await TestHandlerExecuteAsync(new ApplyRemoteMovieComparisonStateCommand(items, remoteLibrary.Id));
@@ -462,7 +463,7 @@ public class ApplyRemoteMovieComparisonStateCommandUnitTests
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
-        items[0].ComparisonId.ShouldBe(PlexMediaComparisonState.HigherQuality.ToComparisonId());
-        items.Skip(1).ShouldAllBe(x => x.ComparisonId == PlexMediaComparisonState.Missing.ToComparisonId());
+        items.Take(40_000).ShouldAllBe(x => x.ComparisonId == PlexMediaComparisonState.Missing.ToComparisonId());
+        items[^1].ComparisonId.ShouldBe(PlexMediaComparisonState.HigherQuality.ToComparisonId());
     }
 }

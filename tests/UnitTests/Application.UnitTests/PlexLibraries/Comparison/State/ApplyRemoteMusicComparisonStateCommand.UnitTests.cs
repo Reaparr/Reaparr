@@ -770,18 +770,16 @@ public class ApplyRemoteMusicComparisonStateCommandUnitTests
         );
         await dbContext.SaveChangesAsync(CancellationToken);
 
-        var items = new List<PlexMediaSlimDTO>
-        {
-            remoteArtist.ToSlimDTOMapper(),
-            remoteAlbum.ToSlimDTOMapper(),
-            remoteTrack.ToSlimDTOMapper(),
-        };
+        var items = new List<PlexMediaSlimDTO>(120_003);
         for (var i = 0; i < 40_000; i++)
         {
             items.Add(CreateSyntheticItem(PlexMediaType.MusicArtist, 1_000_000 + i, libraries[0]));
             items.Add(CreateSyntheticItem(PlexMediaType.MusicAlbum, 2_000_000 + i, libraries[0]));
             items.Add(CreateSyntheticItem(PlexMediaType.MusicTrack, 3_000_000 + i, libraries[0]));
         }
+        items.Add(remoteArtist.ToSlimDTOMapper());
+        items.Add(remoteAlbum.ToSlimDTOMapper());
+        items.Add(remoteTrack.ToSlimDTOMapper());
 
         // Act
         var result = await TestHandlerExecuteAsync(new ApplyRemoteMusicComparisonStateCommand(items, libraries[0].Id));
@@ -789,10 +787,10 @@ public class ApplyRemoteMusicComparisonStateCommandUnitTests
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
-        items[0].ComparisonId.ShouldBe(PlexMediaComparisonState.Owned.ToComparisonId());
-        items[1].ComparisonId.ShouldBe(PlexMediaComparisonState.Owned.ToComparisonId());
-        items[2].ComparisonId.ShouldBe(PlexMediaComparisonState.Owned.ToComparisonId());
-        items.Skip(3).ShouldAllBe(x => x.ComparisonId == PlexMediaComparisonState.Missing.ToComparisonId());
+        items.Take(120_000).ShouldAllBe(x => x.ComparisonId == PlexMediaComparisonState.Missing.ToComparisonId());
+        items[^3].ComparisonId.ShouldBe(PlexMediaComparisonState.Owned.ToComparisonId());
+        items[^2].ComparisonId.ShouldBe(PlexMediaComparisonState.Owned.ToComparisonId());
+        items[^1].ComparisonId.ShouldBe(PlexMediaComparisonState.Owned.ToComparisonId());
     }
 
     private static PlexMediaSlimDTO CreateSyntheticItem(PlexMediaType mediaType, int id, PlexLibrary library) =>
