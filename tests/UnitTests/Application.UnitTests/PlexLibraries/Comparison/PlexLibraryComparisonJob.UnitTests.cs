@@ -162,6 +162,7 @@ public class PlexLibraryComparisonJobUnitTests : BaseUnitTest<PlexLibraryCompari
     [Test]
     [Arguments(PlexMediaType.Movie, JobStatus.Completed)]
     [Arguments(PlexMediaType.TvShow, JobStatus.Completed)]
+    [Arguments(PlexMediaType.TvShow, JobStatus.Cancelled)]
     [Arguments(PlexMediaType.MusicArtist, JobStatus.Completed)]
     [Arguments(PlexMediaType.Movie, JobStatus.Failed)]
     [Arguments(PlexMediaType.Movie, JobStatus.Cancelled)]
@@ -242,6 +243,12 @@ public class PlexLibraryComparisonJobUnitTests : BaseUnitTest<PlexLibraryCompari
 
         // Assert
         updates.Select(x => x.Status).ShouldBe([JobStatus.Started, outcome]);
+        if (outcome == JobStatus.Cancelled)
+            Mock.Mock<ITelemetry>()
+                .Verify(
+                    x => x.CaptureErrors(It.IsAny<ResultBase>(), TelemetryActivity.LibraryComparison),
+                    Times.Never()
+                );
         if (mediaType == PlexMediaType.MusicArtist && outcome == JobStatus.Cancelled)
             executor.Verify(
                 x => x.Send(It.IsAny<CompareMusicPlexLibraryCommand>(), It.IsAny<CancellationToken>()),
