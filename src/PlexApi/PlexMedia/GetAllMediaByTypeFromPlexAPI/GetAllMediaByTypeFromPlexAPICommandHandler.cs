@@ -122,19 +122,51 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
                 return pageResponse.ToResult().LogIfFailed();
 
             var page = pageResponse.Value.MediaContainer;
-            if (page?.Metadata is not { Count: > 0 } items || (page.Offset is { } offset && offset != nextOffset))
+            if (
+                page is null
+                || (page.Offset is { } offset && offset != nextOffset)
+                || (nextOffset > 0 && page.Offset is null)
+            )
                 return Result.Fail<List<LibraryMediaItemDTO>>("Plex returned no usable library media").LogIfFailed();
 
+            if (page.Metadata is not { Count: > 0 } items)
+            {
+                // Valid live deletion can shrink the library right to the already-read boundary on the final tail page.
+                if (nextOffset > 0 && page.TotalSize == nextOffset && mediaList.Count >= nextOffset)
+                {
+                    totalSize = nextOffset;
+                    break;
+                }
+
+                return Result.Fail<List<LibraryMediaItemDTO>>("Plex returned no usable library media").LogIfFailed();
+            }
+
+            var addedCount = 0;
             foreach (var metadata in items)
             {
                 var item = metadata.ToMediaItemDTO();
                 if (ratingKeys.Add(item.RatingKey))
+                {
                     mediaList.Add(item);
+                    addedCount++;
+                }
             }
 
+            if (addedCount == 0)
+                return Result
+                    .Fail<List<LibraryMediaItemDTO>>("Plex repeated an already-retrieved library page")
+                    .LogIfFailed();
+
             nextOffset += items.Count;
-            if (page.TotalSize is >= 0 and var updatedTotal)
+            if (page.TotalSize is { } updatedTotal)
+            {
+                if (updatedTotal < nextOffset)
+                    return Result
+                        .Fail<List<LibraryMediaItemDTO>>("Plex reported an inconsistent library media total")
+                        .LogIfFailed();
+
                 totalSize = updatedTotal;
+            }
 
             await SendProgress(
                 plexLibrary.Id,

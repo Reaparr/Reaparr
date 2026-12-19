@@ -170,7 +170,6 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
     [Test]
     [Arguments("complete")]
     [Arguments("overlapping")]
-    [Arguments("repeated")]
     [Arguments("same-page-duplicate")]
     public async Task ShouldReturnUniqueAvailableItems_WhenPagingCompletesWithDuplicateRows(string scenario)
     {
@@ -202,8 +201,6 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
                         page[0] = CreateItem(2, "movie");
                         page[0].Title = "Duplicate";
                     }
-                    if (start == 2 && scenario == "repeated")
-                        page = items.Take(2).ToArray();
                     if (start == 2 && scenario == "same-page-duplicate")
                         page[1] = page[0];
                     return CreateResponse(items.Length, start, page)
@@ -231,7 +228,6 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
         result.Errors.Count.ShouldBe(0);
         int[] expected = scenario switch
         {
-            "repeated" => [1, 2, 5, 6],
             "overlapping" => [1, 2, 4, 5, 6],
             "same-page-duplicate" => [1, 2, 3, 5, 6],
             _ => [1, 2, 3, 4, 5, 6],
@@ -243,7 +239,6 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
         (int, int)[] expectedProgress = scenario switch
         {
             "complete" => [(2, 6), (4, 6), (6, 6)],
-            "repeated" => [(2, 6), (2, 6), (4, 6)],
             "overlapping" or "same-page-duplicate" => [(2, 6), (3, 6), (5, 6)],
             _ => [],
         };
@@ -269,12 +264,13 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
     [Test]
     [Arguments("truncated")]
     [Arguments("wrong-offset")]
+    [Arguments("missing-offset")]
+    [Arguments("repeated")]
+    [Arguments("contradictory-total")]
     [Arguments("rate-limit")]
     [Arguments("transport-failure")]
     [Arguments("one-unique-item")]
-    public async Task ShouldPropagateFailureInsteadOfPublishingPartialInventory_WhenLaterPageIsUnusable(
-        string scenario
-    )
+    public async Task ShouldPropagateFailureInsteadOfPublishingPartialInventory_WhenLaterPageIsUnusable(string scenario)
     {
         // Arrange
         var library = CreateMovieLibrary();
@@ -312,9 +308,14 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
                         return new HttpResponseMessage(status) { RequestMessage = request };
                     if (start == 2 && scenario == "truncated")
                         page = [];
+                    if (start == 2 && scenario == "repeated")
+                        page = items.Take(2).ToArray();
                     var offset = start == 2 && scenario == "wrong-offset" ? 1 : start;
-                    return CreateResponse(items.Length, offset, page)
-                        .MediaContainerWithMetadata.ToJsonHttpResponse(request, HttpStatusCode.OK);
+                    long? total = start == 2 && scenario == "contradictory-total" ? 0L : items.Length;
+                    var response = CreateResponse(total, offset, page);
+                    if (start == 2 && scenario == "missing-offset")
+                        response.MediaContainerWithMetadata!.MediaContainer!.Offset = null;
+                    return response.MediaContainerWithMetadata.ToJsonHttpResponse(request, HttpStatusCode.OK);
                 }
             )
             .Verifiable(Times.Exactly(scenario == "transport-failure" ? 4 : 3));
@@ -341,11 +342,14 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
         else if (scenario is "transport-failure" or "one-unique-item")
             result.Has503ServiceUnavailableError().ShouldBeTrue();
         else
-            result.Errors.Single().Message.ShouldBe("Plex returned no usable library media");
-        result.Errors.Count.ShouldBe(scenario is "truncated" or "wrong-offset" ? 1 : 2);
-        (string, string)[] windows = scenario == "transport-failure"
-            ? [("0", "0"), ("0", "2"), ("2", "2"), ("4", "2")]
-            : [("0", "0"), ("0", "2"), ("2", "2")];
+            result.Errors.ShouldHaveSingleItem();
+        result.Errors.Count.ShouldBe(
+            scenario is "truncated" or "wrong-offset" or "missing-offset" or "repeated" or "contradictory-total" ? 1 : 2
+        );
+        (string, string)[] windows =
+            scenario == "transport-failure"
+                ? [("0", "0"), ("0", "2"), ("2", "2"), ("4", "2")]
+                : [("0", "0"), ("0", "2"), ("2", "2")];
         requests.Select(q => (q["X-Plex-Container-Start"], q["X-Plex-Container-Size"])).ShouldBe(windows);
         (int, int)[] expectedProgress = scenario switch
         {
@@ -606,10 +610,8 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
     }
 
     [Test]
-    [Arguments(0L)]
-    [Arguments(3L)]
+    [Arguments(4L)]
     [Arguments(5L)]
-    [Arguments(-1L)]
     [Arguments(null)]
     public async Task ShouldKeepReceivedItemsAndAdjustRemainingWindow_WhenTotalChangesMidEnumeration(long? newTotal)
     {
@@ -620,7 +622,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
         var progress = new List<(int Received, int Total)>();
         var expectedTotal = newTotal switch
         {
-            0 or 3 => 4,
+            4 => 4,
             5 => 5,
             _ => 6,
         };
@@ -674,6 +676,110 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
             requests.ShouldBe([(0, 0), (0, 2), (2, 2), (4, expectedTotal - 4)]);
             progress.ShouldBe([(2, 6), (4, expectedTotal), (expectedTotal, expectedTotal)]);
         }
+        transport.Verify();
+        Mock.Mock<IPlexApiClientFactory>().Verify();
+        Mock.Mock<ILibrarySyncProgressStore>().Verify();
+    }
+
+    [Test]
+    [Arguments(0L)]
+    [Arguments(3L)]
+    [Arguments(-1L)]
+    public async Task ShouldFail_WhenLaterPageReportsTotalBelowAlreadyRetrievedOffset(long inconsistentTotal)
+    {
+        // Arrange
+        var library = CreateMovieLibrary();
+        var items = Enumerable.Range(1, 6).Select(id => CreateItem(id, "movie")).ToArray();
+        var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
+        transport
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>()
+            )
+            .ReturnsAsync(
+                (HttpRequestMessage request, CancellationToken _) =>
+                {
+                    var query = request.ParseQueryToDictionary();
+                    var start = int.Parse(query["X-Plex-Container-Start"]);
+                    var size = int.Parse(query["X-Plex-Container-Size"]);
+                    var page = items.Skip(start).Take(size).ToArray();
+                    var total = start >= 2 ? inconsistentTotal : items.Length;
+                    return CreateResponse(total, start, page)
+                        .MediaContainerWithMetadata.ToJsonHttpResponse(request, HttpStatusCode.OK);
+                }
+            )
+            .Verifiable(Times.Exactly(3));
+        SetupFactory(library.PlexServerId, transport.Object);
+        Mock.Mock<ILibrarySyncProgressStore>()
+            .Setup(x =>
+                x.UpdateItemAsync(library.Id, It.Is<LibraryProgressItem>(p => p.MediaType == PlexMediaType.Movie))
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync<List<LibraryMediaItemDTO>>(
+            new GetAllMediaByTypeFromPlexApiCommand(library, PlexMediaType.Movie, 2)
+        );
+
+        // Assert
+        result.IsFailed.ShouldBeTrue(result.ToString());
+        result.Errors.Count.ShouldBe(1);
+        transport.Verify();
+        Mock.Mock<IPlexApiClientFactory>().Verify();
+        Mock.Mock<ILibrarySyncProgressStore>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldSucceed_WhenLiveDeletionShrinksTotalToAlreadyReadBoundaryOnFinalPage()
+    {
+        // Arrange
+        var library = CreateMovieLibrary();
+        var items = Enumerable.Range(1, 4).Select(id => CreateItem(id, "movie")).ToArray();
+        var requests = new List<(int Start, int Size)>();
+        var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
+        transport
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>()
+            )
+            .ReturnsAsync(
+                (HttpRequestMessage request, CancellationToken _) =>
+                {
+                    var query = request.ParseQueryToDictionary();
+                    var start = int.Parse(query["X-Plex-Container-Start"]);
+                    var size = int.Parse(query["X-Plex-Container-Size"]);
+                    requests.Add((start, size));
+                    // Probe and pages 0..3 see 5 items; item 5 is deleted right before the final tail page at offset 4.
+                    var total = start == 4 ? 4 : 5;
+                    var page = start == 4 ? [] : items.Skip(start).Take(size).ToArray();
+                    return CreateResponse(total, start, page)
+                        .MediaContainerWithMetadata.ToJsonHttpResponse(request, HttpStatusCode.OK);
+                }
+            )
+            .Verifiable(Times.Exactly(4));
+        SetupFactory(library.PlexServerId, transport.Object);
+        Mock.Mock<ILibrarySyncProgressStore>()
+            .Setup(x =>
+                x.UpdateItemAsync(library.Id, It.Is<LibraryProgressItem>(p => p.MediaType == PlexMediaType.Movie))
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Exactly(2));
+
+        // Act
+        var result = await TestHandlerExecuteAsync<List<LibraryMediaItemDTO>>(
+            new GetAllMediaByTypeFromPlexApiCommand(library, PlexMediaType.Movie, 2)
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.ShouldBeEmpty();
+        result.Value.Select(x => x.RatingKey).ShouldBe([1, 2, 3, 4]);
+        requests.ShouldBe([(0, 0), (0, 2), (2, 2), (4, 1)]);
         transport.Verify();
         Mock.Mock<IPlexApiClientFactory>().Verify();
         Mock.Mock<ILibrarySyncProgressStore>().Verify();
