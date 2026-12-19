@@ -25,7 +25,7 @@ public class GetAllMediaEpisodesCommandHandler
         if (mediaListResult.IsFailed)
             return mediaListResult.ToResult().LogIfFailed();
 
-        var mediaList = mediaListResult.Value.ToPlexTvShowEpisodes();
+        var mediaList = mediaListResult.Value.ConsumePlexTvShowEpisodes();
         return Result.Ok(mediaList);
     }
 }
