@@ -354,6 +354,19 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
             )
         );
 
+        if (
+            result.Errors.Any(error =>
+                error is ExceptionalError { Exception: HttpRequestException { StatusCode: HttpStatusCode.NotFound } }
+            )
+        )
+        {
+            var missing = ResultExtensions.Create404NotFoundResult(
+                "Plex no longer serves the requested download file."
+            );
+            await SetDownloadStatusAsync(Domain.DownloadStatus.SourceUnavailable, missing);
+            return missing;
+        }
+
         await PublishAccountInvalidatedFor401Async(
             result,
             downloadAccountId,
@@ -670,7 +683,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         if (args.Error is not null)
         {
             var errorResult = Result.Fail(new ExceptionalError(args.Error));
-            if (args.Error is TaskCanceledException)
+            if (args.Error is TaskCanceledException or HttpRequestException { StatusCode: HttpStatusCode.NotFound })
                 return errorResult;
 
             // Downloader closes storage before this callback and can hide a flush failure behind

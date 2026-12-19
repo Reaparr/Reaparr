@@ -2503,6 +2503,67 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldMarkSourceUnavailable_WhenTransferReturnsNotFound(bool callback)
+    {
+        // Arrange
+        await SetupDatabase(99987, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+            config.MovieDownloadTasksCount = 1;
+        });
+        var file = await IDbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        SetupSpeedLimitMocks(await IDbContext.GetPlexServerMachineIdentifierById(file.PlexServerId));
+        SetupCommandExecutor();
+        var downloader = new Mock<IDownloadService>();
+        var error = new HttpRequestException("Not Found", null, HttpStatusCode.NotFound);
+        downloader.Setup(x => x.Clear()).Returns(Task.CompletedTask);
+        downloader.Setup(x => x.CancelTaskAsync()).Returns(Task.CompletedTask);
+        downloader
+            .Setup(x => x.DownloadFileTaskAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                if (!callback)
+                    return Task.FromException(error);
+                downloader.Raise(
+                    x => x.DownloadFileCompleted += null,
+                    downloader.Object,
+                    new AsyncCompletedEventArgs(error, false, MakeDownloadPackage())
+                );
+                return Task.CompletedTask;
+            })
+            .Verifiable(Times.Once());
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher
+            .Setup(x => x.OnStatusChangedAsync(file.ToKey(), DomainDownloadStatus.Downloading, CancellationToken.None))
+            .Returns(Task.CompletedTask);
+        dispatcher
+            .Setup(x =>
+                x.OnStatusChangedAsync(
+                    file.ToKey(),
+                    DomainDownloadStatus.SourceUnavailable,
+                    It.Is<Result>(failure => failure.Has404NotFoundError()),
+                    CancellationToken.None
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await CreateSut(downloader).Start(file.ToKey(), CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Has404NotFoundError().ShouldBeTrue();
+        result.HasError<ExceptionalError>().ShouldBeFalse();
+        downloader.Verify();
+        dispatcher.Verify();
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     [Arguments(DirectFailureKind.HttpUnauthorized)]
     [Arguments(DirectFailureKind.Storage)]
     [Arguments(DirectFailureKind.IncompleteDownload)]
