@@ -391,4 +391,78 @@ public class ApplyRemoteMovieComparisonStateCommandUnitTests
         result.IsSuccess.ShouldBeTrue();
         items[0].ComparisonId.ShouldBe(PlexMediaComparisonState.NotCompared.ToComparisonId());
     }
+
+    [Test]
+    public async Task ShouldProjectStateForLargeItemBatch_WhenItemsExceedSqliteVariableLimit()
+    {
+        // Arrange
+        await SetupDatabase(48, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexMovieLibraryCount = 1;
+            config.PlexAccountCount = 1;
+            config.MovieCount = 1;
+        });
+
+        var dbContext = IDbContext;
+        var libraries = await dbContext.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var remoteLibrary = libraries[0];
+        var ownedLibrary = libraries[1];
+        await SetOwnedOverrideAsync(remoteLibrary.PlexServerId, false);
+        await SetOwnedOverrideAsync(ownedLibrary.PlexServerId, true);
+        await SetLibraryUpdatedAtAsync(remoteLibrary.Id, new DateTime(2026, 7, 22, 8, 0, 0, DateTimeKind.Utc));
+        await SetLibraryUpdatedAtAsync(ownedLibrary.Id, new DateTime(2026, 7, 22, 8, 5, 0, DateTimeKind.Utc));
+        remoteLibrary = await GetLibraryAsync(remoteLibrary.Id);
+        ownedLibrary = await GetLibraryAsync(ownedLibrary.Id);
+
+        var remoteMovie = await GetLibraryMovieAsync(remoteLibrary.Id);
+        var ownedMovie = await GetLibraryMovieAsync(ownedLibrary.Id);
+        await AddCurrentScopeAsync(remoteLibrary, ownedLibrary);
+        dbContext.PlexMovieComparisons.Add(
+            CreateMovieComparison(
+                remoteLibrary.Id,
+                ownedLibrary.Id,
+                remoteMovie.Id,
+                ownedMovie.Id,
+                PlexMediaComparisonHitState.HigherQuality
+            )
+        );
+        await dbContext.SaveChangesAsync(CancellationToken);
+
+        var items = new List<PlexMediaSlimDTO> { CreateMovieItem(remoteMovie) };
+        for (var i = 0; i < 40_000; i++)
+        {
+            items.Add(
+                new PlexMediaSlimDTO
+                {
+                    Id = 1_000_000 + i,
+                    PlexApiRatingKey = 1_000_000 + i,
+                    PlexApiMetaDataKey = 1_000_000 + i,
+                    Title = $"Missing {i}",
+                    SortIndex = i,
+                    Year = 2020,
+                    Duration = 0,
+                    MediaSize = 0,
+                    ChildCount = 0,
+                    GrandChildCount = 0,
+                    AddedAt = DateTime.UtcNow,
+                    UpdatedAt = null,
+                    PlexLibraryId = remoteLibrary.Id,
+                    PlexServerId = remoteLibrary.PlexServerId,
+                    Type = PlexMediaType.Movie,
+                    HasThumb = false,
+                    Qualities = [],
+                }
+            );
+        }
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new ApplyRemoteMovieComparisonStateCommand(items, remoteLibrary.Id));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        items[0].ComparisonId.ShouldBe(PlexMediaComparisonState.HigherQuality.ToComparisonId());
+        items.Skip(1).ShouldAllBe(x => x.ComparisonId == PlexMediaComparisonState.Missing.ToComparisonId());
+    }
 }
