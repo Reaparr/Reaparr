@@ -15,6 +15,7 @@ public class PlexApiClientFactory : IPlexApiClientFactory
     {
         var options = HostConfiguration.CreateDefaultJsonSerializerOptions();
         options.Converters.Insert(0, new PlexListedMetadataConverter());
+        options.Converters.Insert(0, new PlexServerResourcesConverter());
         return new JsonSerializerOptionsProvider(options);
     }
 
@@ -149,7 +150,11 @@ public class PlexApiClientFactory : IPlexApiClientFactory
     // Some Plex servers send this show preference as a string instead of a JSON boolean.
     private sealed class PlexListedMetadataConverter : ListedMetadataJsonConverter
     {
-        public override ListedMetadata Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        public override ListedMetadata Read(
+            ref Utf8JsonReader reader,
+            Type typeToConvert,
+            JsonSerializerOptions options
+        )
         {
             const string property = "enableCreditsMarkerGeneration";
             var item = reader;
@@ -170,6 +175,52 @@ public class PlexApiClientFactory : IPlexApiClientFactory
                 return base.Read(ref normalized, typeToConvert, options);
             }
         }
+    }
+
+    // Plex.tv also lists players, which may omit fields required by the generated server model.
+    private sealed class PlexServerResourcesConverter : System.Text.Json.Serialization.JsonConverter<List<PlexDevice>>
+    {
+        public override List<PlexDevice> Read(
+            ref Utf8JsonReader reader,
+            Type typeToConvert,
+            JsonSerializerOptions options
+        )
+        {
+            if (reader.TokenType != JsonTokenType.StartArray)
+                throw new JsonException("Expected a Plex resource list.");
+
+            var servers = new List<PlexDevice>();
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+            {
+                if (
+                    JsonNode.Parse(ref reader) is not JsonObject device
+                    || device["provides"] is not JsonValue provides
+                    || !provides.TryGetValue<string>(out var capabilities)
+                    || string.IsNullOrWhiteSpace(capabilities)
+                )
+                    throw new JsonException("Missing Plex resource capabilities.");
+
+                if (!capabilities.Split(',').Contains("server"))
+                    continue;
+
+                if (
+                    device["clientIdentifier"] is not JsonValue id
+                    || !id.TryGetValue<string>(out var identifier)
+                    || string.IsNullOrWhiteSpace(identifier)
+                )
+                    throw new JsonException("Missing Plex server identifier.");
+
+                // A tokenless share is still present. Do not revoke it or invent new credentials.
+                device["accessToken"] ??= string.Empty;
+                device.TryAdd("ownerId", null);
+                device.TryAdd("sourceTitle", null);
+                servers.Add(device.Deserialize<PlexDevice>(options) ?? throw new JsonException("Invalid Plex server."));
+            }
+            return servers;
+        }
+
+        public override void Write(Utf8JsonWriter writer, List<PlexDevice> value, JsonSerializerOptions options) =>
+            JsonSerializer.Serialize(writer, (IEnumerable<PlexDevice>)value, options);
     }
 
     private static bool IsProtectedQueryKey(string key) =>
