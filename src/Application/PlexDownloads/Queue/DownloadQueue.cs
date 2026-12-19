@@ -13,6 +13,14 @@ public class DownloadQueue : IDownloadQueue
     /// task from being selected repeatedly in a tight listener-triggered loop.
     /// </summary>
     private static readonly TimeSpan _retryCooldown = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan _maxRetryCooldown = TimeSpan.FromMinutes(30);
+    private static readonly DownloadStatus[] _retryBackoffStatuses =
+    [
+        DownloadStatus.Error,
+        DownloadStatus.StorageError,
+        DownloadStatus.ServerUnreachable,
+        DownloadStatus.DownloadClientError,
+    ];
     private static readonly DownloadStatus[] _candidateStatuses =
     [
         DownloadStatus.Downloading,
@@ -36,6 +44,8 @@ public class DownloadQueue : IDownloadQueue
     private readonly Channel<ServerCheck> _plexServersToCheckChannel = Channel.CreateUnbounded<ServerCheck>();
     private readonly ConcurrentDictionary<Guid, DateTimeOffset> _retryCooldownUntil = new();
     private readonly Dictionary<int, DateTimeOffset> _retryChecksAt = new();
+    private readonly ConcurrentDictionary<Guid, (int ServerId, long DataReceived, TimeSpan Delay)> _retryBackoff =
+        new();
 
     public DownloadQueue(
         ILogger log,
@@ -247,6 +257,7 @@ public class DownloadQueue : IDownloadQueue
             _candidateStatuses,
             cancellationToken
         );
+        PruneRetryBackoff(plexServerId, downloadTasks);
         var nextDownloadTaskResult = GetNextDownloadTask(downloadTasks, out var nextRetryAt);
         if (nextDownloadTaskResult.IsCancelledOrFailed)
             return nextDownloadTaskResult;
@@ -275,13 +286,14 @@ public class DownloadQueue : IDownloadQueue
         if (schedulingResult.IsFailed)
             return schedulingResult.ToResult<DownloadTaskGeneric?>().LogIfFailed();
 
-        _retryCooldownUntil[nextDownloadTask.Id] = _timeProvider.GetUtcNow() + _retryCooldown;
+        var cooldown = GetRetryCooldown(nextDownloadTask);
+        _retryCooldownUntil[nextDownloadTask.Id] = _timeProvider.GetUtcNow() + cooldown;
         _log.Here()
             .Debug(
                 "Scheduled download task {DownloadTaskId} ({NextDownloadTaskFullTitle}); retry cooldown {Cooldown}",
                 nextDownloadTask.Id,
                 nextDownloadTask.FullTitle,
-                _retryCooldown
+                cooldown
             );
         return Result.Ok<DownloadTaskGeneric?>(nextDownloadTask);
     }
@@ -306,6 +318,37 @@ public class DownloadQueue : IDownloadQueue
             );
     }
 
+    private void PruneRetryBackoff(int serverId, List<DownloadTaskGeneric> candidates)
+    {
+        if (_retryBackoff.IsEmpty)
+            return;
+
+        var stale = new HashSet<Guid>();
+        foreach (var (id, state) in _retryBackoff)
+            if (state.ServerId == serverId)
+                stale.Add(id);
+
+        KeepCandidates(candidates);
+        foreach (var id in stale)
+        {
+            _retryBackoff.TryRemove(id, out _);
+            _retryCooldownUntil.TryRemove(id, out _);
+        }
+
+        void KeepCandidates(List<DownloadTaskGeneric> tasks)
+        {
+            foreach (var task in tasks)
+            {
+                if (stale.Count == 0)
+                    break;
+                if (task.Children.Count > 0)
+                    KeepCandidates(task.Children);
+                else if (_retryBackoffStatuses.Contains(task.DownloadStatus))
+                    stale.Remove(task.Id);
+            }
+        }
+    }
+
     private bool IsInRetryCooldown(DownloadTaskGeneric task, ref DateTimeOffset? nextRetryAt)
     {
         if (!_retryCooldownUntil.TryGetValue(task.Id, out var until))
@@ -319,6 +362,29 @@ public class DownloadQueue : IDownloadQueue
 
         nextRetryAt = nextRetryAt is null || until < nextRetryAt ? until : nextRetryAt;
         return true;
+    }
+
+    /// <summary>
+    /// Computes the cooldown before the same task may be picked again. Fresh or user-driven
+    /// attempts use the base cooldown; consecutive automatic failure retries back off
+    /// progressively up to <see cref="_maxRetryCooldown"/>. The progression resets when the
+    /// task received new data since the previous attempt (actual progress) or returned to a
+    /// non-failure status such as a manual restart's Queued state.
+    /// </summary>
+    private TimeSpan GetRetryCooldown(DownloadTaskGeneric downloadTask)
+    {
+        if (!_retryBackoffStatuses.Contains(downloadTask.DownloadStatus))
+            return _retryCooldown;
+
+        var delay = _retryCooldown;
+        if (
+            _retryBackoff.TryGetValue(downloadTask.Id, out var previous)
+            && downloadTask.DataReceived == previous.DataReceived
+        )
+            delay = TimeSpan.FromTicks(Math.Min(previous.Delay.Ticks * 2, _maxRetryCooldown.Ticks));
+
+        _retryBackoff[downloadTask.Id] = new(downloadTask.PlexServerId, downloadTask.DataReceived, delay);
+        return delay;
     }
 
     /// <summary>

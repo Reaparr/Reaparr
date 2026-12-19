@@ -217,6 +217,62 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
     }
 
     [Test]
+    public async Task ShouldCapRepeatedFailuresAndResetAfterProgressOrManualRequeue()
+    {
+        // Arrange
+        await SetupDatabase(58130, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 1;
+            config.MovieDownloadTasksCount = 1;
+        });
+        var file = await IDbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        await IDbContext.SetDownloadStatus(file.ToKey(), DownloadStatus.ServerUnreachable);
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(file.PlexServerId))
+            .ReturnsAsync([]);
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Setup(x => x.StartDownloadTaskJob(file.ToKey(), It.IsAny<CancellationToken>()))
+            .ReturnOk();
+        var queue = Sut;
+
+        // Act and assert: every interval blocks until its exact deadline, including at the cap.
+        foreach (var minutes in new[] { 1, 2, 4, 8, 16, 30, 30 })
+        {
+            var started = await queue.CheckDownloadQueueServer(file.PlexServerId, CancellationToken);
+            started.Value.ShouldNotBeNull().Id.ShouldBe(file.Id);
+            _clock.Advance(TimeSpan.FromMinutes(minutes) - TimeSpan.FromSeconds(1));
+            var blocked = await queue.CheckDownloadQueueServer(file.PlexServerId, CancellationToken);
+            blocked.Value.ShouldBeNull();
+            _clock.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        await IDbContext
+            .DownloadTaskMovieFile.Where(x => x.Id == file.Id)
+            .ExecuteUpdateAsync(
+                update => update.SetProperty(x => x.DataReceived, x => x.DataReceived + 1),
+                CancellationToken
+            );
+        (await queue.CheckDownloadQueueServer(file.PlexServerId, CancellationToken))
+            .Value.ShouldNotBeNull()
+            .Id.ShouldBe(file.Id);
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        (await queue.CheckDownloadQueueServer(file.PlexServerId, CancellationToken))
+            .Value.ShouldNotBeNull()
+            .Id.ShouldBe(file.Id);
+        await IDbContext.SetDownloadStatus(file.ToKey(), DownloadStatus.Queued);
+        (await queue.CheckDownloadQueueServer(file.PlexServerId, CancellationToken))
+            .Value.ShouldNotBeNull()
+            .Id.ShouldBe(file.Id);
+        await IDbContext.SetDownloadStatus(file.ToKey(), DownloadStatus.Paused);
+        _clock.Advance(TimeSpan.FromHours(1));
+        (await queue.CheckDownloadQueueServer(file.PlexServerId, CancellationToken)).Value.ShouldBeNull();
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Verify(x => x.StartDownloadTaskJob(file.ToKey(), It.IsAny<CancellationToken>()), Times.Exactly(10));
+    }
+
+    [Test]
     [Arguments(DownloadStatus.Queued)]
     [Arguments(DownloadStatus.AutoPaused)]
     [Arguments(DownloadStatus.ServerUnreachable)]
