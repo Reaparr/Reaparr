@@ -269,9 +269,7 @@ public class CompareTvShowPlexLibraryCommandHandler : ICommandHandler<CompareTvS
             )
         )
         {
-            throw new InvalidOperationException(
-                "A Plex library changed while its comparison snapshot was being processed"
-            );
+            throw new OperationCanceledException("TV comparison superseded by a library change");
         }
     }
 
