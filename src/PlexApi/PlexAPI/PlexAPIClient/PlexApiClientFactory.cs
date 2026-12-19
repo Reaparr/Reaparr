@@ -232,7 +232,6 @@ public class PlexApiClientFactory : IPlexApiClientFactory
                     JsonNode.Parse(ref reader) is not JsonObject device
                     || device["provides"] is not JsonValue provides
                     || !provides.TryGetValue<string>(out var capabilities)
-                    || string.IsNullOrWhiteSpace(capabilities)
                 )
                     throw new JsonException("Missing Plex resource capabilities.");
 

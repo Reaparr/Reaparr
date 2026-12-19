@@ -1,6 +1,7 @@
 namespace Reaparr.Application;
 
-public record AddOrUpdatePlexServersCommand(List<PlexServer> PlexServers) : ICommand<Result<PlexServerRapport>>;
+public record AddOrUpdatePlexServersCommand(List<PlexServer> PlexServers, bool PreserveMissingConnections = false)
+    : ICommand<Result<PlexServerRapport>>;
 
 public class AddOrUpdatePlexServersCommandValidator : AbstractValidator<AddOrUpdatePlexServersCommand>
 {
@@ -117,7 +118,7 @@ public class AddOrUpdatePlexServersCommandHandler
                         }
                     );
 
-                SyncPlexServerConnections(incomingPlexServer, existingServer);
+                SyncPlexServerConnections(incomingPlexServer, existingServer, command.PreserveMissingConnections);
                 rapport.Updated.Add(incomingPlexServer.Id);
             }
             else
@@ -147,7 +148,11 @@ public class AddOrUpdatePlexServersCommandHandler
         return Result.Ok(rapport);
     }
 
-    private void SyncPlexServerConnections(PlexServer plexServer, PlexServer existingServer)
+    private void SyncPlexServerConnections(
+        PlexServer plexServer,
+        PlexServer existingServer,
+        bool preserveMissingConnections
+    )
     {
         // Create or Update PlexServerConnections
         foreach (var newConnection in plexServer.PlexServerConnections)
@@ -182,6 +187,9 @@ public class AddOrUpdatePlexServersCommandHandler
                     isCustom;
             }
         }
+
+        if (preserveMissingConnections)
+            return;
 
         foreach (var existingConnection in existingServer.PlexServerConnections.ToList())
         {

@@ -94,7 +94,10 @@ public class RefreshPlexServerAccessCommandHandler
         {
             var serverList = discovery.Servers.Select(x => x.PlexServer).ToList();
             var updateResult = await _commandExecutor.Send(
-                new AddOrUpdatePlexServersCommand(serverList),
+                new AddOrUpdatePlexServersCommand(
+                    serverList,
+                    PreserveMissingConnections: discovery.ObservedServerIdentifiers is null
+                ),
                 cancellationToken
             );
             if (updateResult.IsCancelledOrFailed)
