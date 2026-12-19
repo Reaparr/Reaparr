@@ -96,6 +96,15 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
                     or HttpStatusCode.ServiceUnavailable
                     or HttpStatusCode.GatewayTimeout;
 
+    private static TimeSpan? GetRateLimitDelay(HttpResponseMessage? response, TimeProvider clock)
+    {
+        if (response?.StatusCode != HttpStatusCode.TooManyRequests || response.Headers.RetryAfter is not { } header)
+            return null;
+
+        var delay = header.Delta ?? (header.Date - clock.GetUtcNow());
+        return delay > TimeSpan.Zero ? delay : null;
+    }
+
     private static ResiliencePipeline<HttpResponseMessage> CreateRetryPipeline(
         int retryCount,
         TimeSpan? attemptTimeout,
@@ -115,7 +124,7 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
             builder.AddRetry(
                 new RetryStrategyOptions<HttpResponseMessage>
                 {
-                    ShouldHandle = static args =>
+                    ShouldHandle = args =>
                     {
                         var request = args.Context.Properties.GetValue(_requestKey, null!);
                         var plexRequest = request.GetBufferJsonResponse();
@@ -123,7 +132,15 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
                             return ValueTask.FromResult(false);
 
                         if (args.Outcome.Result is { } response)
+                        {
+                            // Keep a long cooldown as a 429 instead of exhausting the overall timeout waiting for it.
+                            if (
+                                GetRateLimitDelay(response, timeProvider) is { } delay
+                                && (attemptTimeout is null || delay > attemptTimeout)
+                            )
+                                return ValueTask.FromResult(false);
                             return ValueTask.FromResult(IsTransient(response.StatusCode, plexRequest));
+                        }
 
                         if (args.Context.CancellationToken.IsCancellationRequested)
                             return ValueTask.FromResult(false);
@@ -131,6 +148,7 @@ internal sealed class DefaultHttpClientRetryHandler(ILogger log) : DelegatingHan
                         return ValueTask.FromResult(IsConnectivityFailure(args.Outcome.Exception));
                     },
                     MaxRetryAttempts = retryCount,
+                    DelayGenerator = args => ValueTask.FromResult(GetRateLimitDelay(args.Outcome.Result, timeProvider)),
                     Delay = TimeSpan.FromMilliseconds(200),
                     BackoffType = DelayBackoffType.Exponential,
                     UseJitter = false,

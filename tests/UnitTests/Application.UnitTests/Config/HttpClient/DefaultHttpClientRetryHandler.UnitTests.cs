@@ -240,6 +240,46 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
     }
 
     [Test]
+    [Arguments(false, 3)]
+    [Arguments(true, 3)]
+    [Arguments(false, 60)]
+    [Arguments(true, 60)]
+    public async Task ShouldRespectRetryAfterWithinPlexTimeout_WhenRateLimited(bool date, int seconds)
+    {
+        // Arrange
+        var clock = new RetryClock();
+        var limited = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+        limited.Headers.RetryAfter = date
+            ? new System.Net.Http.Headers.RetryConditionHeaderValue(clock.GetUtcNow().AddSeconds(seconds))
+            : new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(seconds));
+        var terminal = new SequenceTerminalHandler(() => limited, () => new HttpResponseMessage(HttpStatusCode.OK));
+        using var client = new HttpMessageInvoker(
+            new DefaultHttpClientRetryHandler(Log) { InnerHandler = terminal, RetryTimeProvider = clock }
+        );
+        using var request = new HttpRequestMessage(HttpMethod.Get, "http://plex.test/library");
+        request.SetBufferJsonResponse();
+        request.SetPlexAttemptTimeout(TimeSpan.FromSeconds(10));
+        request.SetRetryCount(1);
+
+        // Act
+        var pending = client.SendAsync(request, CancellationToken);
+        if (seconds == 3)
+        {
+            await clock.NextTimerAsync(CancellationToken); // Overall timeout
+            await clock.NextTimerAsync(CancellationToken); // Attempt timeout
+            var backoff = await clock.NextTimerAsync(CancellationToken);
+            backoff.DueTime.ShouldBeInRange(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(3));
+            terminal.RequestCount.ShouldBe(1);
+            backoff.Advance(backoff.DueTime);
+        }
+        using var response = await pending.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+
+        // Assert
+        response.StatusCode.ShouldBe(seconds == 3 ? HttpStatusCode.OK : HttpStatusCode.TooManyRequests);
+        terminal.RequestCount.ShouldBe(seconds == 3 ? 2 : 1);
+    }
+
+    [Test]
     [Arguments("PUT", false, 503, 2)]
     [Arguments("POST", false, 503, 2)]
     [Arguments("GET", true, 522, 2)]
