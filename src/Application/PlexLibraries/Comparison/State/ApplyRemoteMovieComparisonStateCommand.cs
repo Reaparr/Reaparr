@@ -83,19 +83,23 @@ public class ApplyRemoteMovieComparisonStateCommandHandler
 
         var itemIds = items.Select(x => x.Id).ToHashSet();
 
-        var hits = await _dbContext
-            .PlexMovieComparisons.Where(x =>
-                x.RemotePlexLibraryId == command.RemoteLibraryId
-                && currentOwnedLibraryIds.Contains(x.OwnedPlexLibraryId)
-                && itemIds.Contains(x.RemotePlexMediaId)
-            )
-            .Select(x => new
-            {
-                x.RemotePlexMediaId,
-                x.OwnedPlexLibraryId,
-                x.HitState,
-            })
-            .ToListAsync(ct);
+        var hits = await _dbContext.ToListInIdBatchesAsync(
+            itemIds,
+            (db, batch) =>
+                db
+                    .PlexMovieComparisons.Where(x =>
+                        x.RemotePlexLibraryId == command.RemoteLibraryId
+                        && currentOwnedLibraryIds.Contains(x.OwnedPlexLibraryId)
+                        && batch.Contains(x.RemotePlexMediaId)
+                    )
+                    .Select(x => new
+                    {
+                        x.RemotePlexMediaId,
+                        x.OwnedPlexLibraryId,
+                        x.HitState,
+                    }),
+            ct
+        );
 
         var hitLookup = hits.GroupBy(x => x.RemotePlexMediaId).ToDictionary(g => g.Key, g => g.ToList());
 
