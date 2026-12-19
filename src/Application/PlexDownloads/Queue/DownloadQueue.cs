@@ -343,8 +343,22 @@ public class DownloadQueue : IDownloadQueue
                     break;
                 if (task.Children.Count > 0)
                     KeepCandidates(task.Children);
-                else if (_retryBackoffStatuses.Contains(task.DownloadStatus))
-                    stale.Remove(task.Id);
+                else if (
+                    task.DownloadStatus == DownloadStatus.Downloading
+                    || _retryBackoffStatuses.Contains(task.DownloadStatus)
+                )
+                {
+                    if (!stale.Remove(task.Id) || !_retryBackoff.TryGetValue(task.Id, out var previous))
+                        continue;
+
+                    // An in-flight retry is not a manual restart. Only progress shortens its existing deadline.
+                    if (task.DataReceived > previous.DataReceived)
+                    {
+                        _retryBackoff.TryRemove(task.Id, out _);
+                        if (_retryCooldownUntil.TryGetValue(task.Id, out var until))
+                            _retryCooldownUntil[task.Id] = until - previous.Delay + _retryCooldown;
+                    }
+                }
             }
         }
     }
@@ -379,7 +393,7 @@ public class DownloadQueue : IDownloadQueue
         var delay = _retryCooldown;
         if (
             _retryBackoff.TryGetValue(downloadTask.Id, out var previous)
-            && downloadTask.DataReceived == previous.DataReceived
+            && downloadTask.DataReceived <= previous.DataReceived
         )
             delay = TimeSpan.FromTicks(Math.Min(previous.Delay.Ticks * 2, _maxRetryCooldown.Ticks));
 

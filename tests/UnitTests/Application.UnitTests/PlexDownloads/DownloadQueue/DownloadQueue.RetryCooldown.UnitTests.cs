@@ -217,6 +217,58 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
     }
 
     [Test]
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task ShouldUseBaseDeadlineOnlyAfterProgress_WhenRetryIsInFlight(
+        bool progressed,
+        bool checkDuringTransfer
+    )
+    {
+        // Arrange
+        await SetupDatabase(58131, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 1;
+            config.MovieDownloadTasksCount = 1;
+        });
+        var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        await db.SetDownloadStatus(key, DownloadStatus.ServerUnreachable);
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler.Setup(x => x.GetCurrentlyDownloadingKeysByServer(file.PlexServerId)).ReturnsAsync([]);
+        scheduler.Setup(x => x.StartDownloadTaskJob(key, It.IsAny<CancellationToken>())).ReturnOk();
+        var queue = Sut;
+        (await queue.CheckDownloadQueueServer(file.PlexServerId, CancellationToken)).Value.ShouldNotBeNull();
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        (await queue.CheckDownloadQueueServer(file.PlexServerId, CancellationToken)).Value.ShouldNotBeNull();
+
+        // Act
+        await db.SetDownloadStatus(key, DownloadStatus.Downloading);
+        if (progressed)
+            await db
+                .DownloadTaskMovieFile.Where(x => x.Id == file.Id)
+                .ExecuteUpdateAsync(
+                    x => x.SetProperty(y => y.DataReceived, y => y.DataReceived + 1),
+                    CancellationToken
+                );
+        if (checkDuringTransfer || !progressed)
+            (await queue.CheckDownloadQueueServer(file.PlexServerId, CancellationToken)).IsFailed.ShouldBeTrue();
+        await db.SetDownloadStatus(key, DownloadStatus.ServerUnreachable);
+
+        // Assert
+        _clock.Advance(TimeSpan.FromSeconds(progressed ? 59 : 119));
+        (await queue.CheckDownloadQueueServer(file.PlexServerId, CancellationToken)).Value.ShouldBeNull();
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        (await queue.CheckDownloadQueueServer(file.PlexServerId, CancellationToken))
+            .Value.ShouldNotBeNull()
+            .Id.ShouldBe(file.Id);
+        scheduler.Verify(x => x.StartDownloadTaskJob(key, It.IsAny<CancellationToken>()), Times.Exactly(3));
+    }
+
+    [Test]
     public async Task ShouldCapRepeatedFailuresAndResetAfterProgressOrManualRequeue()
     {
         // Arrange
