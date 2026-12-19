@@ -518,6 +518,47 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
     }
 
     [Test]
+    [Arguments("\"0\"", false)]
+    [Arguments("\"1\"", true)]
+    [Arguments("0", false)]
+    [Arguments("1", true)]
+    [Arguments("true", true)]
+    [Arguments("false", false)]
+    [Arguments("\"invalid\"", null)]
+    [Arguments("2", null)]
+    public async Task ShouldAcceptOnlyBooleanCreditsSettings_WhenListingShows(string value, bool? expected)
+    {
+        // Arrange
+        var factory = _httpClientFixture.CreateFactory(
+            HttpStatusCode.OK,
+            $$$"""
+            {"MediaContainer":{"Metadata":[
+              {"title":"First","type":"show","enableCreditsMarkerGeneration":{{{value}}},"ratingKey":"42"},
+              {"title":"Second","type":"show","ratingKey":"43"}
+            ]}}
+            """
+        );
+        using var client = factory.CreateClient(new PlexApiClientOptions { ConnectionUrl = "http://plex.test" });
+
+        // Act
+        var result = await client.Content.ListContentAsync(1, cancellationToken: CancellationToken).ToResponse();
+
+        // Assert
+        if (expected is null)
+        {
+            result.IsFailed.ShouldBeTrue();
+            result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeOfType<System.Text.Json.JsonException>();
+            return;
+        }
+
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        var items = result.Value.MediaContainer!.Metadata!;
+        items.Select(x => x.RatingKey).ShouldBe(["42", "43"]);
+        items[0].EnableCreditsMarkerGeneration.ShouldBe(expected);
+        items[1].Title.ShouldBe("Second");
+    }
+
+    [Test]
     public async Task ShouldReturnPlainFailedResultWithout502_WhenResponseJsonIsMalformed()
     {
         // Arrange
