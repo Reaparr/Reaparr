@@ -27,27 +27,71 @@ public class CompareMusicPlexLibraryCommandHandler : ICommandHandler<CompareMusi
     public async Task<Result> ExecuteAsync(CompareMusicPlexLibraryCommand command, CancellationToken cancellationToken)
     {
         using var activity = _telemetry.StartMusicComparison(command.OwnedPlexLibraryId, command.RemotePlexLibraryId);
+        return await Result.Try(async Task<Result> () =>
+        {
+            var snapshot = await LoadSnapshotAsync(_dbContext, command, cancellationToken);
+            if (snapshot.Remote is null || snapshot.Owned is null)
+                return Result.Fail("Music comparison requires current enabled remote and owned Music libraries.");
+
+            var comparedAt = DateTime.UtcNow;
+            var batches = new List<ComparisonBatch>();
+            var lastArtistId = 0;
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var remoteArtists = await _dbContext
+                    .PlexMusicArtists.Where(x => x.PlexLibraryId == command.RemotePlexLibraryId && x.Id > lastArtistId)
+                    .OrderBy(x => x.Id)
+                    .Take(BATCH_SIZE)
+                    .ToListAsync(cancellationToken);
+                if (remoteArtists.Count == 0)
+                    break;
+
+                var batch = new ComparisonBatch();
+                await BuildBatchAsync(_dbContext, command, remoteArtists, comparedAt, batch, cancellationToken);
+                if (batch.Artists.Count > 0)
+                    batches.Add(batch);
+                lastArtistId = remoteArtists[^1].Id;
+            }
+
+            return await PublishAsync(command, snapshot, comparedAt, batches, cancellationToken);
+        });
+    }
+
+    private static async Task<(long? Remote, long? Owned)> LoadSnapshotAsync(
+        IReaparrDbContext ctx,
+        CompareMusicPlexLibraryCommand command,
+        CancellationToken ct
+    )
+    {
+        var eligible = ctx.QueryComparableMusicLibraries();
+        var remote = await eligible
+            .WhereIsNotOwned()
+            .Where(x => x.Id == command.RemotePlexLibraryId)
+            .Select(x => (long?)x.ContentChangedAt)
+            .SingleOrDefaultAsync(ct);
+        var owned = await eligible
+            .WhereIsOwned()
+            .Where(x => x.Id == command.OwnedPlexLibraryId)
+            .Select(x => (long?)x.ContentChangedAt)
+            .SingleOrDefaultAsync(ct);
+        return (remote, owned);
+    }
+
+    private async Task<Result> PublishAsync(
+        CompareMusicPlexLibraryCommand command,
+        (long? Remote, long? Owned) snapshot,
+        DateTime comparedAt,
+        List<ComparisonBatch> batches,
+        CancellationToken cancellationToken
+    )
+    {
         var result = await _dbContext.ExecuteTransactionAsync(
             async (ctx, ct) =>
             {
-                var eligible = ctx.PlexLibraries.Where(x =>
-                    x.Type == PlexMediaType.MusicArtist
-                    && x.IsEnabled
-                    && !x.Outdated
-                    && x.SyncedAt != null
-                    && x.SyncedContentChangedAt == x.ContentChangedAt
-                );
-                var remoteEligible = await eligible
-                    .WhereIsNotOwned()
-                    .AnyAsync(x => x.Id == command.RemotePlexLibraryId, CancellationToken.None);
-                var ownedEligible = await eligible
-                    .WhereIsOwned()
-                    .AnyAsync(x => x.Id == command.OwnedPlexLibraryId, CancellationToken.None);
-
-                if (!remoteEligible || !ownedEligible)
+                if (await LoadSnapshotAsync(ctx, command, ct) != snapshot)
                     return false;
 
-                var comparedAt = DateTime.UtcNow;
                 await ctx
                     .PlexMusicTrackComparisons.Where(x =>
                         x.RemotePlexLibraryId == command.RemotePlexLibraryId
@@ -67,24 +111,14 @@ public class CompareMusicPlexLibraryCommandHandler : ICommandHandler<CompareMusi
                     )
                     .ExecuteDeleteAsync(ct);
 
-                var lastArtistId = 0;
-                while (true)
+                foreach (var batch in batches)
                 {
-                    var lastArtistIdForBatch = lastArtistId;
-                    var remoteArtists = await ctx
-                        .PlexMusicArtists.Where(x =>
-                            x.PlexLibraryId == command.RemotePlexLibraryId && x.Id > lastArtistIdForBatch
-                        )
-                        .OrderBy(x => x.Id)
-                        .Take(BATCH_SIZE)
-                        .ToListAsync(ct);
-                    if (remoteArtists.Count == 0)
-                        break;
-
-                    await WriteBatchAsync(ctx, command, remoteArtists, comparedAt, ct);
+                    ct.ThrowIfCancellationRequested();
+                    ctx.PlexMusicArtistComparisons.AddRange(batch.Artists);
+                    ctx.PlexMusicAlbumComparisons.AddRange(batch.Albums);
+                    ctx.PlexMusicTrackComparisons.AddRange(batch.Tracks);
                     await ctx.SaveChangesAsync(ct);
                     ctx.ClearChangeTracker();
-                    lastArtistId = remoteArtists[^1].Id;
                 }
 
                 var scope = await ctx
@@ -94,7 +128,7 @@ public class CompareMusicPlexLibraryCommandHandler : ICommandHandler<CompareMusi
                             x.RemotePlexLibraryId == command.RemotePlexLibraryId
                             && x.OwnedPlexLibraryId == command.OwnedPlexLibraryId
                             && x.MediaType == PlexMediaType.MusicArtist,
-                        CancellationToken.None
+                        ct
                     );
                 if (scope is null)
                     ctx.PlexComparisonScopes.Add(
@@ -118,7 +152,7 @@ public class CompareMusicPlexLibraryCommandHandler : ICommandHandler<CompareMusi
             return result.ToResult().LogIfFailed();
 
         if (!result.Value)
-            return Result.Fail("Music comparison requires current enabled remote and owned Music libraries.");
+            return ResultExtensions.TaskIsCancelled("Music comparison superseded by a library change");
 
         _log.Here()
             .Information(
@@ -129,11 +163,19 @@ public class CompareMusicPlexLibraryCommandHandler : ICommandHandler<CompareMusi
         return Result.Ok();
     }
 
-    private static async Task WriteBatchAsync(
+    private sealed class ComparisonBatch
+    {
+        public List<PlexMusicArtistComparison> Artists { get; } = [];
+        public List<PlexMusicAlbumComparison> Albums { get; } = [];
+        public List<PlexMusicTrackComparison> Tracks { get; } = [];
+    }
+
+    private static async Task BuildBatchAsync(
         IReaparrDbContext ctx,
         CompareMusicPlexLibraryCommand command,
         List<PlexMusicArtist> remoteArtists,
         DateTime comparedAt,
+        ComparisonBatch batch,
         CancellationToken ct
     )
     {
@@ -209,7 +251,7 @@ public class CompareMusicPlexLibraryCommandHandler : ICommandHandler<CompareMusi
 
             foreach (var owned in matches)
             {
-                ctx.PlexMusicArtistComparisons.Add(
+                batch.Artists.Add(
                     new PlexMusicArtistComparison
                     {
                         RemotePlexLibraryId = command.RemotePlexLibraryId,
@@ -330,7 +372,7 @@ public class CompareMusicPlexLibraryCommandHandler : ICommandHandler<CompareMusi
 
                 foreach (var owned in matches)
                 {
-                    ctx.PlexMusicAlbumComparisons.Add(
+                    batch.Albums.Add(
                         new PlexMusicAlbumComparison
                         {
                             RemotePlexLibraryId = command.RemotePlexLibraryId,
@@ -341,7 +383,7 @@ public class CompareMusicPlexLibraryCommandHandler : ICommandHandler<CompareMusi
                             MatchType = matchType,
                         }
                     );
-                    WriteTracks(ctx, command, Tracks(remote), Tracks(owned), audioSelections, comparedAt);
+                    WriteTracks(batch, command, Tracks(remote), Tracks(owned), audioSelections, comparedAt);
                 }
             }
         }
@@ -393,7 +435,7 @@ public class CompareMusicPlexLibraryCommandHandler : ICommandHandler<CompareMusi
         );
 
     private static void WriteTracks(
-        IReaparrDbContext ctx,
+        ComparisonBatch batch,
         CompareMusicPlexLibraryCommand command,
         AlbumTracks remoteTracks,
         AlbumTracks ownedTracks,
@@ -449,7 +491,7 @@ public class CompareMusicPlexLibraryCommandHandler : ICommandHandler<CompareMusi
             foreach (var owned in matches)
             {
                 var ownedSelection = SelectAudio(owned, audioSelections);
-                ctx.PlexMusicTrackComparisons.Add(
+                batch.Tracks.Add(
                     new PlexMusicTrackComparison
                     {
                         RemotePlexLibraryId = command.RemotePlexLibraryId,
