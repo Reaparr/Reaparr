@@ -98,6 +98,42 @@ public class CompareTvShowPlexLibraryCommandHandler : ICommandHandler<CompareTvS
             cancellationToken
         );
 
+        // Only hit rows need to survive until publication, not the candidate graphs.
+        var batches = new List<ComparisonBatch>();
+        var lastRemoteShowId = 0;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var remoteShows = await LoadShowBatchAsync(
+                _dbContext,
+                remoteLibraryId,
+                lastRemoteShowId,
+                BATCH_SIZE,
+                cancellationToken
+            );
+            if (remoteShows.Count == 0)
+                break;
+
+            var candidates = await LoadOwnedShowCandidatesAsync(
+                _dbContext,
+                ownedLibraryId,
+                remoteShows,
+                cancellationToken
+            );
+            var batch = await BuildComparisonBatchAsync(
+                _dbContext,
+                remoteLibraryId,
+                ownedLibraryId,
+                remoteShows,
+                candidates,
+                now,
+                cancellationToken
+            );
+            if (batch.ShowRows.Count > 0 || batch.SeasonRows.Count > 0 || batch.EpisodeRows.Count > 0)
+                batches.Add(batch);
+            lastRemoteShowId = remoteShows[^1].Id;
+        }
+
         var transactionResult = await _dbContext.ExecuteTransactionAsync(
             async (ctx, txCt) =>
             {
@@ -128,37 +164,9 @@ public class CompareTvShowPlexLibraryCommandHandler : ICommandHandler<CompareTvS
                 var showCount = 0;
                 var seasonCount = 0;
                 var episodeCount = 0;
-                var lastRemoteShowId = 0;
-
-                while (true)
+                foreach (var batch in batches)
                 {
                     txCt.ThrowIfCancellationRequested();
-                    var remoteShows = await LoadShowBatchAsync(
-                        ctx,
-                        remoteLibraryId,
-                        lastRemoteShowId,
-                        BATCH_SIZE,
-                        txCt
-                    );
-                    if (remoteShows.Count == 0)
-                        break;
-
-                    var ownedShowCandidates = await LoadOwnedShowCandidatesAsync(
-                        ctx,
-                        ownedLibraryId,
-                        remoteShows,
-                        txCt
-                    );
-                    var batch = await BuildComparisonBatchAsync(
-                        ctx,
-                        remoteLibraryId,
-                        ownedLibraryId,
-                        remoteShows,
-                        ownedShowCandidates,
-                        now,
-                        txCt
-                    );
-
                     if (batch.ShowRows.Count > 0)
                         ctx.PlexTvShowComparisons.AddRange(batch.ShowRows);
                     if (batch.SeasonRows.Count > 0)
@@ -166,14 +174,12 @@ public class CompareTvShowPlexLibraryCommandHandler : ICommandHandler<CompareTvS
                     if (batch.EpisodeRows.Count > 0)
                         ctx.PlexEpisodeComparisons.AddRange(batch.EpisodeRows);
 
-                    if (batch.ShowRows.Count > 0 || batch.SeasonRows.Count > 0 || batch.EpisodeRows.Count > 0)
-                        await ctx.SaveChangesAsync(txCt);
+                    await ctx.SaveChangesAsync(txCt);
 
                     ctx.ClearChangeTracker();
                     showCount += batch.ShowRows.Count;
                     seasonCount += batch.SeasonRows.Count;
                     episodeCount += batch.EpisodeRows.Count;
-                    lastRemoteShowId = remoteShows[^1].Id;
                 }
 
                 await EnsureLibrarySnapshotsUnchangedAsync(
