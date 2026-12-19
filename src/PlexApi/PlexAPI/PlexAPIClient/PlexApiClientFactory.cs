@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Flurl;
 using OpenPlexApi.Client;
 using OpenPlexApi.Model;
@@ -14,7 +15,27 @@ public class PlexApiClientFactory : IPlexApiClientFactory
     private static JsonSerializerOptionsProvider CreateJsonOptions()
     {
         var options = HostConfiguration.CreateDefaultJsonSerializerOptions();
-        options.Converters.Insert(0, new PlexListedMetadataConverter());
+        options.Converters.Insert(
+            0,
+            new PlexCreditsMarkerPreferenceConverter<ListedMetadata, ListedMetadataJsonConverter>()
+        );
+        options.Converters.Insert(
+            0,
+            new PlexCreditsMarkerPreferenceConverter<DetailMetadata, DetailMetadataJsonConverter>()
+        );
+        options.Converters.Insert(
+            0,
+            new PlexCreditsMarkerPreferenceConverter<BrowseMetadata, BrowseMetadataJsonConverter>()
+        );
+        options.Converters.Insert(0, new PlexCreditsMarkerPreferenceConverter<Metadata, MetadataJsonConverter>());
+        options.Converters.Insert(
+            0,
+            new PlexCreditsMarkerPreferenceConverter<SectionLeafMetadata, SectionLeafMetadataJsonConverter>()
+        );
+        options.Converters.Insert(
+            0,
+            new PlexCreditsMarkerPreferenceConverter<DecisionMetadata, DecisionMetadataJsonConverter>()
+        );
         options.Converters.Insert(0, new PlexServerResourcesConverter());
         return new JsonSerializerOptionsProvider(options);
     }
@@ -147,38 +168,53 @@ public class PlexApiClientFactory : IPlexApiClientFactory
         return new PlexClient(httpClient, authToken, effectiveClientId, configureRequest, _jsonOptions);
     }
 
-    // Some Plex servers send this show preference as a string instead of a JSON boolean.
-    private sealed class PlexListedMetadataConverter : ListedMetadataJsonConverter
+    // Some Plex servers encode enableCreditsMarkerGeneration as a tri-state numeric/string preference (-1/0/1).
+    private sealed class PlexCreditsMarkerPreferenceConverter<T, TInner> : JsonConverter<T>
+        where TInner : JsonConverter<T>, new()
     {
-        public override ListedMetadata Read(
-            ref Utf8JsonReader reader,
-            Type typeToConvert,
-            JsonSerializerOptions options
-        )
+        private readonly TInner _inner = new();
+
+        public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         {
             const string property = "enableCreditsMarkerGeneration";
             var item = reader;
             try
             {
-                return base.Read(ref reader, typeToConvert, options);
+                return _inner.Read(ref reader, typeToConvert, options)!;
             }
             catch (InvalidOperationException) when (reader.TokenType is JsonTokenType.String or JsonTokenType.Number)
             {
-                var metadata = JsonNode.Parse(ref item);
-                if (metadata?[property] is not JsonValue flag || flag.ToString() is not ("0" or "1"))
+                if (JsonNode.Parse(ref item) is not JsonObject metadata || metadata[property] is not JsonValue flag)
                     throw;
 
-                metadata[property] = flag.ToString() == "1";
+                switch (flag.ToString())
+                {
+                    case "0":
+                        metadata[property] = false;
+                        break;
+                    case "1":
+                        metadata[property] = true;
+                        break;
+                    case "-1":
+                        metadata.Remove(property);
+                        break;
+                    default:
+                        throw;
+                }
+
                 var normalized = new Utf8JsonReader(JsonSerializer.SerializeToUtf8Bytes(metadata));
                 normalized.Read();
                 reader = item;
-                return base.Read(ref normalized, typeToConvert, options);
+                return _inner.Read(ref normalized, typeToConvert, options)!;
             }
         }
+
+        public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) =>
+            _inner.Write(writer, value, options);
     }
 
     // Plex.tv also lists players, which may omit fields required by the generated server model.
-    private sealed class PlexServerResourcesConverter : System.Text.Json.Serialization.JsonConverter<List<PlexDevice>>
+    private sealed class PlexServerResourcesConverter : JsonConverter<List<PlexDevice>>
     {
         public override List<PlexDevice> Read(
             ref Utf8JsonReader reader,
