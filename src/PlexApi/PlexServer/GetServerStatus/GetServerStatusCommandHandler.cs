@@ -23,6 +23,8 @@ public class GetServerStatusCommandHandler : ICommandHandler<GetServerStatusComm
             {
                 ConnectionUrl = connection.Url,
                 Timeout = command.Timeout,
+                // Every connection is probed again on the next sweep. Allow one transient failure.
+                RetryCount = 1,
                 RetryProgressAction = command.ProgressAction,
             }
         );

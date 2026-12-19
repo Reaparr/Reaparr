@@ -153,7 +153,9 @@ public class GetServerStatusCommandHandlerUnitTests : BaseUnitTest<GetServerStat
     }
 
     [Test]
-    public async Task ShouldRetryWithDefaultPollyPolicyAndReportOffline_WhenIdentityReturnsServiceUnavailable()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldRetryOnceAndReportOffline_WhenIdentityRemainsUnavailable(bool timeout)
     {
         // Arrange
         await SetupDatabase(9405, config =>
@@ -166,6 +168,8 @@ public class GetServerStatusCommandHandlerUnitTests : BaseUnitTest<GetServerStat
             (_, _) =>
             {
                 attempts++;
+                if (timeout)
+                    throw new Polly.Timeout.TimeoutRejectedException("identity probe timed out");
                 return Task.FromResult(
                     new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
                     {
@@ -182,10 +186,10 @@ public class GetServerStatusCommandHandlerUnitTests : BaseUnitTest<GetServerStat
         );
 
         // Assert
-        attempts.ShouldBe(4);
+        attempts.ShouldBe(2);
         result.IsSuccess.ShouldBeTrue();
         result.Value.IsSuccessful.ShouldBeFalse();
-        result.Value.StatusCode.ShouldBe(503);
+        result.Value.StatusCode.ShouldBe(timeout ? 408 : 503);
         result.Value.StatusMessage.ShouldBe("The Plex server could not be reached, most likely it's offline.");
     }
 
