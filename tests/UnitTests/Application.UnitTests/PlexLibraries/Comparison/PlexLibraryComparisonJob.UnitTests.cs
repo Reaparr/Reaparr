@@ -166,6 +166,7 @@ public class PlexLibraryComparisonJobUnitTests : BaseUnitTest<PlexLibraryCompari
     [Arguments(PlexMediaType.Movie, JobStatus.Failed)]
     [Arguments(PlexMediaType.Movie, JobStatus.Cancelled)]
     [Arguments(PlexMediaType.MusicArtist, JobStatus.Failed)]
+    [Arguments(PlexMediaType.MusicArtist, JobStatus.Cancelled)]
     public async Task ShouldPublishConsumableCompletionOnlyAfterSuccess_WhenComparisonLifecycleIsDelivered(
         PlexMediaType mediaType,
         JobStatus outcome
@@ -184,6 +185,18 @@ public class PlexLibraryComparisonJobUnitTests : BaseUnitTest<PlexLibraryCompari
         var owned = libraries[1];
         await SetOwnedOverrideAsync(remote.PlexServerId, false);
         await SetOwnedOverrideAsync(owned.PlexServerId, true);
+        if (mediaType == PlexMediaType.MusicArtist)
+            await IDbContext.PlexLibraries.ExecuteUpdateAsync(
+                x =>
+                    x.SetProperty(y => y.Outdated, false)
+                        .SetProperty(y => y.SyncedAt, DateTime.UtcNow)
+                        .SetProperty(y => y.SyncedContentChangedAt, y => y.ContentChangedAt)
+                        .SetProperty(
+                            y => y.ContentChangedAt,
+                            y => outcome == JobStatus.Cancelled ? y.ContentChangedAt + 1 : y.ContentChangedAt
+                        ),
+                CancellationToken
+            );
         var payload = new PlexLibraryComparisonJobPayload(owned.Id, remote.Id);
         var mockMergedJobDataMap = payload.ToJobDataMap();
         var context = new Mock<IJobExecutionContext>();
@@ -229,6 +242,11 @@ public class PlexLibraryComparisonJobUnitTests : BaseUnitTest<PlexLibraryCompari
 
         // Assert
         updates.Select(x => x.Status).ShouldBe([JobStatus.Started, outcome]);
+        if (mediaType == PlexMediaType.MusicArtist && outcome == JobStatus.Cancelled)
+            executor.Verify(
+                x => x.Send(It.IsAny<CompareMusicPlexLibraryCommand>(), It.IsAny<CancellationToken>()),
+                Times.Never()
+            );
         var wire = updates[1].ToDTO();
         wire.JobType.ShouldBe(JobTypes.LibraryComparisonJob);
         if (outcome == JobStatus.Completed)

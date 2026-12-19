@@ -27,7 +27,14 @@ public class ScheduleAffectedLibraryComparisonJobsCommandUnitTests
         var dbContext = IDbContext;
         var libraries = await dbContext.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
         libraries.Count.ShouldBe(5);
-        await dbContext.PlexLibraries.ExecuteUpdateAsync(x => x.SetProperty(y => y.Type, type), CancellationToken);
+        await dbContext.PlexLibraries.ExecuteUpdateAsync(
+            x =>
+                x.SetProperty(y => y.Type, type)
+                    .SetProperty(y => y.Outdated, false)
+                    .SetProperty(y => y.SyncedAt, DateTime.UtcNow)
+                    .SetProperty(y => y.SyncedContentChangedAt, y => y.ContentChangedAt),
+            CancellationToken
+        );
         await dbContext
             .PlexLibraries.Where(x => x.Id == libraries[3].Id)
             .ExecuteUpdateAsync(x => x.SetProperty(y => y.Type, PlexMediaType.OtherVideos), CancellationToken);
@@ -208,20 +215,40 @@ public class ScheduleAffectedLibraryComparisonJobsCommandUnitTests
     }
 
     [Test]
-    [Arguments(false, false)]
     [Arguments(false, true)]
-    [Arguments(true, false)]
     [Arguments(true, true)]
-    public async Task ShouldSkipCurrentMusicScopesAndScheduleOnlyMissingOrInvalidPairs(
-        bool sourceOwned,
-        bool sourceOutdated
-    )
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    public async Task ShouldNotScheduleMusic_WhenEitherLibraryNeedsSync(bool sourceOwned, bool sourceOutdated)
     {
         // Arrange
-        var fixture = await ArrangeMusicScopeFixtureAsync(91115, sourceOwned, sourceOutdated);
+        var fixture = await ArrangeMusicLibrariesAsync(91119, sourceOwned, sourceOutdated, 2);
+        if (!sourceOutdated)
+            await fixture
+                .DbContext.PlexLibraries.Where(x => x.Id == fixture.Libraries[1].Id)
+                .ExecuteUpdateAsync(x => x.SetProperty(y => y.SyncedAt, (DateTime?)null), CancellationToken);
+
+        // Act
+        var result = await TestHandlerExecuteAsync(
+            new ScheduleAffectedLibraryComparisonJobsCommand(fixture.Libraries[0].Id)
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        Mock.Mock<IScheduler>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldSkipCurrentMusicScopesAndScheduleOnlyMissingOrInvalidPairs(bool sourceOwned)
+    {
+        // Arrange
+        var fixture = await ArrangeMusicScopeFixtureAsync(91115, sourceOwned, false);
         var dbContext = fixture.DbContext;
         var source = fixture.Libraries[0];
-        var expectedTargetIndexes = sourceOutdated ? new[] { 1, 2, 3, 4, 5 } : new[] { 2, 3, 4, 5 };
+        var expectedTargetIndexes = new[] { 2, 4, 5 };
         var expectedPayloads = expectedTargetIndexes
             .Select(index =>
                 sourceOwned
@@ -439,7 +466,14 @@ public class ScheduleAffectedLibraryComparisonJobsCommandUnitTests
         });
         var dbContext = IDbContext;
         var libraries = await dbContext.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
-        await dbContext.PlexLibraries.ExecuteUpdateAsync(x => x.SetProperty(y => y.Type, type), CancellationToken);
+        await dbContext.PlexLibraries.ExecuteUpdateAsync(
+            x =>
+                x.SetProperty(y => y.Type, type)
+                    .SetProperty(y => y.Outdated, false)
+                    .SetProperty(y => y.SyncedAt, DateTime.UtcNow)
+                    .SetProperty(y => y.SyncedContentChangedAt, y => y.ContentChangedAt),
+            CancellationToken
+        );
         await SetOwnedOverrideAsync(libraries[0].PlexServerId, false);
         await SetOwnedOverrideAsync(libraries[1].PlexServerId, true);
         var key = PlexLibraryComparisonJob.GetJobKey(libraries[1].Id, libraries[0].Id);

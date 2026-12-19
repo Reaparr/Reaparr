@@ -132,6 +132,16 @@ public class PlexLibraryComparisonJob : IJob
                 );
                 break;
             case PlexMediaType.MusicArtist:
+                // A sync may have invalidated either library during the scheduling delay.
+                var currentCount = await _dbContext
+                    .QueryComparableMusicLibraries()
+                    .CountAsync(x => x.Id == remoteLibrary.Id || x.Id == ownedLibrary.Id, cancellationToken);
+                if (currentCount != 2)
+                {
+                    context.SetResult(JobStatus.Cancelled, "Music library sync is no longer current");
+                    return;
+                }
+
                 result = await _commandExecutor.Send(
                     new CompareMusicPlexLibraryCommand(ownedLibrary.Id, remoteLibrary.Id),
                     cancellationToken

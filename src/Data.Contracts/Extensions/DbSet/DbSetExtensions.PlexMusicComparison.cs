@@ -37,6 +37,15 @@ public sealed class MusicArtistComparisonCandidateRow
 
 public static class DbSetExtensionsPlexMusicComparison
 {
+    public static IQueryable<PlexLibrary> QueryComparableMusicLibraries(this IReaparrDbContext dbContext) =>
+        dbContext.PlexLibraries.Where(x =>
+            x.Type == PlexMediaType.MusicArtist
+            && x.IsEnabled
+            && !x.Outdated
+            && x.SyncedAt != null
+            && x.SyncedContentChangedAt == x.ContentChangedAt
+        );
+
     /// <summary>
     /// Returns completed, current music comparison scopes for scheduling. A scope is current only when
     /// both libraries still have non-stale data; ownership and media type are applied by the shared query.
