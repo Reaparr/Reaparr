@@ -119,21 +119,11 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
                 return ResultExtensions.TaskIsCancelled(nameof(GetAllMediaByTypeFromPlexApiCommand)).LogIfFailed();
 
             if (pageResponse.IsFailed)
-            {
-                if (mediaList.Count == 0)
-                    return pageResponse.ToResult().LogIfFailed();
-                break;
-            }
+                return pageResponse.ToResult().LogIfFailed();
 
             var page = pageResponse.Value.MediaContainer;
             if (page?.Metadata is not { Count: > 0 } items || (page.Offset is { } offset && offset != nextOffset))
-            {
-                if (mediaList.Count == 0)
-                    return Result
-                        .Fail<List<LibraryMediaItemDTO>>("Plex returned no usable library media")
-                        .LogIfFailed();
-                break;
-            }
+                return Result.Fail<List<LibraryMediaItemDTO>>("Plex returned no usable library media").LogIfFailed();
 
             foreach (var metadata in items)
             {
