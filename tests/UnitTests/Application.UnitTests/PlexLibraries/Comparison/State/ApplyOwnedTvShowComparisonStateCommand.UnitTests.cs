@@ -266,4 +266,94 @@ public class ApplyOwnedTvShowComparisonStateCommandUnitTests
         result.IsSuccess.ShouldBeTrue();
         items[0].ComparisonId.ShouldBe(PlexMediaComparisonState.Pending.ToComparisonId());
     }
+
+    [Test]
+    public async Task ShouldProjectStateForLargeItemBatch_WhenItemsExceedSqliteVariableLimit()
+    {
+        // Arrange
+        await SetupDatabase(70, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexTvShowLibraryCount = 1;
+            config.PlexAccountCount = 1;
+            config.TvShowCount = 1;
+            config.TvShowSeasonCount = 1;
+            config.TvShowEpisodeCount = 1;
+        });
+
+        var dbContext = IDbContext;
+        var libraries = await dbContext.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var remoteLibrary = libraries[0];
+        var ownedLibrary = libraries[1];
+        await SetOwnedOverrideAsync(remoteLibrary.PlexServerId, false);
+        await SetOwnedOverrideAsync(ownedLibrary.PlexServerId, true);
+
+        var remoteTvShow = await GetLibraryTvShowAsync(remoteLibrary.Id);
+        var ownedTvShow = await GetLibraryTvShowAsync(ownedLibrary.Id);
+        var remoteEpisode = await dbContext.PlexTvShowEpisodes.SingleAsync(
+            x => x.PlexLibraryId == remoteLibrary.Id,
+            CancellationToken
+        );
+        var ownedEpisode = await dbContext.PlexTvShowEpisodes.SingleAsync(
+            x => x.PlexLibraryId == ownedLibrary.Id,
+            CancellationToken
+        );
+        await AddCurrentScopeAsync(remoteLibrary, ownedLibrary);
+        dbContext.PlexTvShowComparisons.Add(
+            CreateTvShowComparison(
+                remoteLibrary.Id,
+                ownedLibrary.Id,
+                remoteTvShow.Id,
+                ownedTvShow.Id,
+                PlexMediaComparisonHitState.HigherQuality
+            )
+        );
+        dbContext.PlexEpisodeComparisons.Add(
+            CreateEpisodeComparison(
+                remoteLibrary.Id,
+                ownedLibrary.Id,
+                remoteEpisode.Id,
+                ownedEpisode.Id,
+                PlexMediaComparisonHitState.HigherQuality
+            )
+        );
+        await dbContext.SaveChangesAsync(CancellationToken);
+
+        var items = new List<PlexMediaSlimDTO>(40_001);
+        for (var i = 0; i < 40_000; i++)
+        {
+            items.Add(
+                new PlexMediaSlimDTO
+                {
+                    Id = 1_000_000 + i,
+                    PlexApiRatingKey = 1_000_000 + i,
+                    PlexApiMetaDataKey = 1_000_000 + i,
+                    Title = $"Owned {i}",
+                    SortIndex = i,
+                    Year = 2020,
+                    Duration = 0,
+                    MediaSize = 0,
+                    ChildCount = 0,
+                    GrandChildCount = 0,
+                    AddedAt = DateTime.UtcNow,
+                    UpdatedAt = null,
+                    PlexLibraryId = ownedLibrary.Id,
+                    PlexServerId = ownedLibrary.PlexServerId,
+                    Type = PlexMediaType.TvShow,
+                    HasThumb = false,
+                    Qualities = [],
+                }
+            );
+        }
+        items.Add(CreateTvShowItem(ownedTvShow));
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new ApplyOwnedTvShowComparisonStateCommand(items, ownedLibrary.Id));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.ShouldBeEmpty();
+        items.Take(40_000).ShouldAllBe(x => x.ComparisonId == PlexMediaComparisonState.Owned.ToComparisonId());
+        items[^1].ComparisonId.ShouldBe(PlexMediaComparisonState.HigherQuality.ToComparisonId());
+    }
 }

@@ -44,16 +44,17 @@ public static partial class DbContextExtensions
 
     /// <summary>
     /// Materializes a query built per batch of <paramref name="ids"/> into a dictionary, avoiding SQLite's
-    /// SQL-variable limit for large IN clauses. Duplicate keys throw, matching <see cref="Enumerable.ToDictionary"/>.
+    /// SQL-variable limit for large IN clauses. Duplicate keys throw, matching <c>Enumerable.ToDictionary</c>.
     /// </summary>
-    public static async Task<Dictionary<TKey, TValue>> ToDictionaryInIdBatchesAsync<TEntity, TKey, TValue>(
+    public static async Task<Dictionary<TKey, TValue>> ToDictionaryInIdBatchesAsync<TEntity, TBatchKey, TKey, TValue>(
         this IReaparrDbContext dbContext,
-        IReadOnlySet<TKey> ids,
-        Func<IReaparrDbContext, TKey[], IQueryable<TEntity>> queryFactory,
+        IReadOnlySet<TBatchKey> ids,
+        Func<IReaparrDbContext, TBatchKey[], IQueryable<TEntity>> queryFactory,
         Func<TEntity, TKey> keySelector,
         Func<TEntity, TValue> valueSelector,
         CancellationToken cancellationToken
     )
+        where TBatchKey : notnull
         where TKey : notnull
     {
         var entries = new Dictionary<TKey, TValue>();
