@@ -524,6 +524,7 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
         result.IsCancelled.ShouldBe(outcome == "cancel");
         result.IsServerUnreachable().ShouldBe(outcome != "cancel");
         result.ToResult().FindStatusCode().ShouldBe(outcome == "cancel" ? 0 : 408);
+        result.HasError<ExceptionalError>().ShouldBe(outcome == "cancel");
         Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
     }
 
@@ -563,6 +564,7 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
         result.IsServerUnreachable().ShouldBeTrue();
         result.ToResult().FindStatusCode().ShouldBe((int)HttpStatusCode.RequestTimeout);
         result.Errors.ShouldContain(x => x.Message.Contains("Direct download URL probe timed out"));
+        result.HasError<ExceptionalError>().ShouldBeFalse();
         Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
     }
 
