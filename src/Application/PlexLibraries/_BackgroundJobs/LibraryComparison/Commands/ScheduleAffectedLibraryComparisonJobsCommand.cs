@@ -97,28 +97,39 @@ public class ScheduleAffectedLibraryComparisonJobsCommandHandler
         if (pairs.Count == 0)
             return Result.Ok();
 
-        // Resolve active comparison keys once before dispatching child commands, so repeated updates do not spam
-        // schedule requests for pairs that are already queued or running.
-        var activeComparisonJobKeys = (await _scheduler.GetJobKeys(JobTypes.LibraryComparisonJob, cancellationToken))
-            .Select(x => x)
-            .ToHashSet();
+        var activeComparisonJobKeys = (
+            await _scheduler.GetJobKeys(JobTypes.LibraryComparisonJob, cancellationToken)
+        ).ToHashSet();
+        var executeAt = DateTimeOffset.UtcNow.Add(_comparisonJobDelay);
+        var comparisonJobs = new List<(JobKey, PlexLibraryComparisonJobPayload)>();
+        foreach (var (ownedId, remoteId) in pairs)
+        {
+            var key = PlexLibraryComparisonJob.GetJobKey(ownedId, remoteId);
+            if (activeComparisonJobKeys.Contains(key))
+            {
+                if (sourceLibrary.Type == PlexMediaType.Movie)
+                    continue;
 
-        pairs = pairs
-            .Where(pair =>
-                !activeComparisonJobKeys.Contains(
-                    PlexLibraryComparisonJob.GetJobKey(pair.OwnedLibraryId, pair.RemoteLibraryId)
-                )
-            )
-            .ToList();
+                // A running comparison may have read the previous sync. Its one-shot trigger is
+                // spent, unlike a pending (including blocked) trigger that will read the new data.
+                var triggers = await _scheduler.QueryTriggers(new TriggerQuery { Job = key }, cancellationToken);
+                if (triggers.Items.Any(x => x.NextFireTimeUtc.HasValue || x.State == TriggerState.Paused))
+                    continue;
 
-        var comparisonJobs = pairs
-            .Select(pair =>
-                (
-                    PlexLibraryComparisonJob.GetJobKey(pair.OwnedLibraryId, pair.RemoteLibraryId),
-                    new PlexLibraryComparisonJobPayload(pair.OwnedLibraryId, pair.RemoteLibraryId)
-                )
-            )
-            .ToList();
+                var triggerKey = new TriggerKey(key.Name, key.Group);
+                var replacement = TriggerBuilder
+                    .Create()
+                    .WithIdentity(triggerKey)
+                    .ForJob(key)
+                    .StartAt(executeAt)
+                    .WithSimpleSchedule(x => x.WithMisfireInstruction(SimpleTriggerMisfireInstruction.FireNow))
+                    .Build();
+                if (await _scheduler.RescheduleJob(triggerKey, replacement, cancellationToken) is not null)
+                    continue;
+                // The old firing completed during lookup. Schedule a new pair if it is now absent.
+            }
+            comparisonJobs.Add((key, new PlexLibraryComparisonJobPayload(ownedId, remoteId)));
+        }
 
         if (comparisonJobs.Count == 0)
             return Result.Ok();
@@ -126,7 +137,7 @@ public class ScheduleAffectedLibraryComparisonJobsCommandHandler
         var schedulingResult = await _scheduler.ExecuteJobs<PlexLibraryComparisonJob, PlexLibraryComparisonJobPayload>(
             comparisonJobs,
             cancellationToken,
-            DateTimeOffset.UtcNow.Add(_comparisonJobDelay)
+            executeAt
         );
 
         if (schedulingResult.IsFailed)

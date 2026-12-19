@@ -32,6 +32,8 @@ public class CompareMusicPlexLibraryCommandHandler : ICommandHandler<CompareMusi
             var snapshot = await LoadSnapshotAsync(_dbContext, command, cancellationToken);
             if (snapshot.Remote is null || snapshot.Owned is null)
                 return Result.Fail("Music comparison requires current enabled remote and owned Music libraries.");
+            if (snapshot.Remote.Syncing || snapshot.Owned.Syncing)
+                return ResultExtensions.TaskIsCancelled("Music comparison superseded by a library change");
 
             var comparedAt = DateTime.UtcNow;
             var batches = new List<ComparisonBatch>();
@@ -58,29 +60,22 @@ public class CompareMusicPlexLibraryCommandHandler : ICommandHandler<CompareMusi
         });
     }
 
-    private static async Task<(long? Remote, long? Owned)> LoadSnapshotAsync(
+    private static Task<(LibraryComparisonSnapshot? Remote, LibraryComparisonSnapshot? Owned)> LoadSnapshotAsync(
         IReaparrDbContext ctx,
         CompareMusicPlexLibraryCommand command,
         CancellationToken ct
-    )
-    {
-        var eligible = ctx.QueryComparableMusicLibraries();
-        var remote = await eligible
-            .WhereIsNotOwned()
-            .Where(x => x.Id == command.RemotePlexLibraryId)
-            .Select(x => (long?)x.ContentChangedAt)
-            .SingleOrDefaultAsync(ct);
-        var owned = await eligible
-            .WhereIsOwned()
-            .Where(x => x.Id == command.OwnedPlexLibraryId)
-            .Select(x => (long?)x.ContentChangedAt)
-            .SingleOrDefaultAsync(ct);
-        return (remote, owned);
-    }
+    ) =>
+        LibraryComparisonSnapshot.LoadAsync(
+            ctx,
+            PlexMediaType.MusicArtist,
+            command.RemotePlexLibraryId,
+            command.OwnedPlexLibraryId,
+            ct
+        );
 
     private async Task<Result> PublishAsync(
         CompareMusicPlexLibraryCommand command,
-        (long? Remote, long? Owned) snapshot,
+        (LibraryComparisonSnapshot? Remote, LibraryComparisonSnapshot? Owned) snapshot,
         DateTime comparedAt,
         List<ComparisonBatch> batches,
         CancellationToken cancellationToken
