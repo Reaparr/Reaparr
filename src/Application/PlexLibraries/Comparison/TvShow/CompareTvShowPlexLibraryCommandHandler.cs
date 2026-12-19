@@ -91,12 +91,15 @@ public class CompareTvShowPlexLibraryCommandHandler : ICommandHandler<CompareTvS
     )
     {
         var now = DateTime.UtcNow;
-        var librarySnapshots = await LoadLibrarySnapshotsAsync(
+        var librarySnapshots = await LibraryComparisonSnapshot.LoadAsync(
             _dbContext,
+            PlexMediaType.TvShow,
             remoteLibraryId,
             ownedLibraryId,
             cancellationToken
         );
+        if (librarySnapshots.Remote is not { Syncing: false } || librarySnapshots.Owned is not { Syncing: false })
+            return ResultExtensions.TaskIsCancelled("TV comparison superseded by a library change");
 
         // Only hit rows need to survive until publication, not the candidate graphs.
         var batches = new List<ComparisonBatch>();
@@ -237,37 +240,22 @@ public class CompareTvShowPlexLibraryCommandHandler : ICommandHandler<CompareTvS
         return Result.Ok();
     }
 
-    private static Task<Dictionary<int, long>> LoadLibrarySnapshotsAsync(
-        IReaparrDbContext context,
-        int remoteLibraryId,
-        int ownedLibraryId,
-        CancellationToken cancellationToken
-    ) =>
-        context
-            .PlexLibraries.Where(x => x.Id == remoteLibraryId || x.Id == ownedLibraryId)
-            .Select(x => new { x.Id, x.ContentChangedAt })
-            .ToDictionaryAsync(x => x.Id, x => x.ContentChangedAt, cancellationToken);
-
     private static async Task EnsureLibrarySnapshotsUnchangedAsync(
         IReaparrDbContext context,
         int remoteLibraryId,
         int ownedLibraryId,
-        Dictionary<int, long> expectedSnapshots,
+        (LibraryComparisonSnapshot? Remote, LibraryComparisonSnapshot? Owned) expectedSnapshots,
         CancellationToken cancellationToken
     )
     {
-        var currentSnapshots = await LoadLibrarySnapshotsAsync(
+        var currentSnapshots = await LibraryComparisonSnapshot.LoadAsync(
             context,
+            PlexMediaType.TvShow,
             remoteLibraryId,
             ownedLibraryId,
             cancellationToken
         );
-        if (
-            expectedSnapshots.Count != currentSnapshots.Count
-            || expectedSnapshots.Any(x =>
-                !currentSnapshots.TryGetValue(x.Key, out var currentSnapshot) || currentSnapshot != x.Value
-            )
-        )
+        if (currentSnapshots != expectedSnapshots)
         {
             throw new OperationCanceledException("TV comparison superseded by a library change");
         }
