@@ -83,6 +83,37 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
     }
 
     [Test]
+    [Arguments(null, "expanded")]
+    [Arguments(" ", "expanded")]
+    [Arguments("primary", "primary")]
+    public async Task ShouldKeepUsableCredentials_WhenResourceViewsDiffer(string? primaryToken, string expected)
+    {
+        // Arrange
+        await SetupDatabase(1234, config => config.PlexAccountCount = 1);
+        var account = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
+        var resources = Newtonsoft.Json.Linq.JArray.Parse(PlexApiWrapperTestData.Response1);
+        var shared = resources.Single(x => (string?)x["clientIdentifier"] == "client-3-anon");
+        shared["accessToken"] = primaryToken;
+        var first = new Newtonsoft.Json.Linq.JArray(shared.DeepClone());
+        shared["accessToken"] = "expanded";
+        using var fixture = SetCallMock(
+            account,
+            (HttpStatusCode.OK, first.ToString(Formatting.None)),
+            (HttpStatusCode.OK, resources.ToString(Formatting.None))
+        );
+
+        // Act
+        var result = await Sut.ExecuteAsync(new GetAccessiblePlexServersCommand(account.Id), CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        var servers = result.Value.Servers.ToDictionary(x => x.PlexServer.MachineIdentifier);
+        servers["client-3-anon"].AccessToken.AccessToken.ShouldBe(expected);
+        servers["client-1-anon"].AccessToken.AccessToken.ShouldBe("token-1-anon");
+        result.Value.ObservedServerIdentifiers.ShouldNotBeNull().ShouldContain("client-1-anon");
+    }
+
+    [Test]
     public async Task ShouldKeepTokenlessSharesObserved_WhenResourcesAlsoContainSparsePlayers()
     {
         // Arrange
@@ -364,6 +395,12 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
         var secondOnly = response2.PlexDevices!.First(x => x.Provides.Contains("server"));
         secondOnly.ClientIdentifier = "second-view-only";
         secondOnly.AccessToken = string.Empty;
+        var expectedServers = response1.PlexDevices!
+            .Concat(response2.PlexDevices!)
+            .Where(x => x.Provides.Contains("server") && x != secondOnly)
+            .ToList();
+        var expectedIds = expectedServers.Select(x => x.ClientIdentifier).Order().ToArray();
+        var expectedUrls = expectedServers.SelectMany(x => x.Connections).Select(x => x.Uri).Distinct().Order().ToArray();
         using var fixture = SetCallMock(plexAccount, response1, response2);
 
         // Act
@@ -372,13 +409,12 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        result.Value.Servers.Count.ShouldBe(serverCount);
-        result.Value.Servers.Select(x => x.PlexServer.MachineIdentifier).ShouldNotContain("second-view-only");
-        result.Value.ObservedServerIdentifiers.ShouldNotBeNull().ShouldContain("second-view-only");
+        result.Errors.ShouldBeEmpty();
+        result.Value.Servers.Select(x => x.PlexServer.MachineIdentifier).Order().ShouldBe(expectedIds);
+        result.Value.ObservedServerIdentifiers.ShouldNotBeNull().Order().ShouldBe(expectedIds.Append("second-view-only").Order());
 
-        var connections = result.Value.Servers.SelectMany(x => x.PlexServer.PlexServerConnections).ToList();
-
-        connections.Select(connection => connection.Url).ShouldBeUnique();
+        var connections = result.Value.Servers.SelectMany(x => x.PlexServer.PlexServerConnections);
+        connections.Select(x => x.Url).Order().ShouldBe(expectedUrls);
     }
 
     [Test]

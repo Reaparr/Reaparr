@@ -138,26 +138,28 @@ public class GetAccessiblePlexServersCommandHandler
         var deviceList1 = result[0].Value.FindAll(x => x.Provides.Contains("server"));
         var deviceList2 = result[1].Value.FindAll(x => x.Provides.Contains("server"));
         // A server listed by either resource view is not confirmed absent, even without an access token.
-        var observed = deviceList1.Concat(deviceList2).Select(device => device.ClientIdentifier).ToHashSet();
+        var observed = deviceList1.Select(device => device.ClientIdentifier).ToHashSet();
+        foreach (var expanded in deviceList2)
+        {
+            observed.Add(expanded.ClientIdentifier);
+            var server = deviceList1.FirstOrDefault(x => x.ClientIdentifier == expanded.ClientIdentifier);
+            if (server is null)
+            {
+                if (!string.IsNullOrWhiteSpace(expanded.AccessToken))
+                    deviceList1.Add(expanded);
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(server.AccessToken) && !string.IsNullOrWhiteSpace(expanded.AccessToken))
+                server.AccessToken = expanded.AccessToken;
+            server.DnsRebindingProtection ??= expanded.DnsRebindingProtection;
+            server.NatLoopbackSupported ??= expanded.NatLoopbackSupported;
+            server.Connections.AddRange(expanded.Connections);
+        }
 
         var uniqueConnections = new HashSet<string>();
-
-        foreach (var device1 in deviceList1)
-        {
-            var device2 = deviceList2.FirstOrDefault(x => x.ClientIdentifier == device1.ClientIdentifier);
-            if (device2 is null)
-                continue;
-
-            device1.DnsRebindingProtection ??= device2.DnsRebindingProtection;
-            device1.NatLoopbackSupported ??= device2.NatLoopbackSupported;
-            if (device2.Connections is not { Count: > 0 } otherConnections)
-                continue;
-
-            device1.Connections = device1
-                .Connections.Concat(otherConnections)
-                .Where(connection => uniqueConnections.Add(connection.Uri))
-                .ToList();
-        }
+        foreach (var server in deviceList1)
+            server.Connections.RemoveAll(connection => !uniqueConnections.Add(connection.Uri));
 
         return Result.Ok(new PlexDevicesDiscovery(deviceList1, observed));
     }
