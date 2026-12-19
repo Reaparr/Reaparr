@@ -1,11 +1,22 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Flurl;
 using OpenPlexApi.Client;
+using OpenPlexApi.Model;
 
 namespace Reaparr.PlexApi;
 
 public class PlexApiClientFactory : IPlexApiClientFactory
 {
     private static readonly Uri _plexTvBaseUri = new("https://plex.tv/api/v2");
+    private static readonly JsonSerializerOptionsProvider _jsonOptions = CreateJsonOptions();
+
+    private static JsonSerializerOptionsProvider CreateJsonOptions()
+    {
+        var options = HostConfiguration.CreateDefaultJsonSerializerOptions();
+        options.Converters.Insert(0, new PlexListedMetadataConverter());
+        return new JsonSerializerOptionsProvider(options);
+    }
 
     private readonly IReaparrDbContextFactory _dbContextFactory;
     private readonly IHttpClientFactory _httpClientFactory;
@@ -132,7 +143,33 @@ public class PlexApiClientFactory : IPlexApiClientFactory
         };
 
         var effectiveClientId = string.IsNullOrEmpty(clientId) ? null : clientId;
-        return new PlexClient(httpClient, authToken, effectiveClientId, configureRequest);
+        return new PlexClient(httpClient, authToken, effectiveClientId, configureRequest, _jsonOptions);
+    }
+
+    // Some Plex servers send this show preference as a string instead of a JSON boolean.
+    private sealed class PlexListedMetadataConverter : ListedMetadataJsonConverter
+    {
+        public override ListedMetadata Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            const string property = "enableCreditsMarkerGeneration";
+            var item = reader;
+            try
+            {
+                return base.Read(ref reader, typeToConvert, options);
+            }
+            catch (InvalidOperationException) when (reader.TokenType is JsonTokenType.String or JsonTokenType.Number)
+            {
+                var metadata = JsonNode.Parse(ref item);
+                if (metadata?[property] is not JsonValue flag || flag.ToString() is not ("0" or "1"))
+                    throw;
+
+                metadata[property] = flag.ToString() == "1";
+                var normalized = new Utf8JsonReader(JsonSerializer.SerializeToUtf8Bytes(metadata));
+                normalized.Read();
+                reader = item;
+                return base.Read(ref normalized, typeToConvert, options);
+            }
+        }
     }
 
     private static bool IsProtectedQueryKey(string key) =>
