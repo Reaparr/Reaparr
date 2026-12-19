@@ -107,9 +107,6 @@ public class ScheduleAffectedLibraryComparisonJobsCommandHandler
             var key = PlexLibraryComparisonJob.GetJobKey(ownedId, remoteId);
             if (activeComparisonJobKeys.Contains(key))
             {
-                if (sourceLibrary.Type == PlexMediaType.Movie)
-                    continue;
-
                 // A running comparison may have read the previous sync. Its one-shot trigger is
                 // spent, unlike a pending (including blocked) trigger that will read the new data.
                 var triggers = await _scheduler.QueryTriggers(new TriggerQuery { Job = key }, cancellationToken);

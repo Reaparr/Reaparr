@@ -90,10 +90,15 @@ public class CompareMoviePlexLibraryCommandHandler : ICommandHandler<CompareMovi
     )
     {
         var now = DateTime.UtcNow;
-        var librarySnapshots = await _dbContext
-            .PlexLibraries.Where(x => x.Id == remoteLibraryId || x.Id == ownedLibraryId)
-            .Select(x => new { x.Id, x.ContentChangedAt })
-            .ToDictionaryAsync(x => x.Id, x => x.ContentChangedAt, cancellationToken);
+        var librarySnapshots = await LibraryComparisonSnapshot.LoadAsync(
+            _dbContext,
+            PlexMediaType.Movie,
+            remoteLibraryId,
+            ownedLibraryId,
+            cancellationToken
+        );
+        if (librarySnapshots.Remote is not { Syncing: false } || librarySnapshots.Owned is not { Syncing: false })
+            return ResultExtensions.TaskIsCancelled("Movie comparison superseded by a library change");
 
         // Load remote movies with their quality
         var remoteMovies = await _dbContext
@@ -194,20 +199,15 @@ public class CompareMoviePlexLibraryCommandHandler : ICommandHandler<CompareMovi
         var transactionResult = await _dbContext.ExecuteTransactionAsync(
             async (ctx, txCt) =>
             {
-                var currentLibrarySnapshots = await ctx
-                    .PlexLibraries.Where(x => x.Id == remoteLibraryId || x.Id == ownedLibraryId)
-                    .Select(x => new { x.Id, x.ContentChangedAt })
-                    .ToDictionaryAsync(x => x.Id, x => x.ContentChangedAt, txCt);
-
-                var librariesChanged =
-                    librarySnapshots.Count != currentLibrarySnapshots.Count
-                    || librarySnapshots.Any(x =>
-                        !currentLibrarySnapshots.TryGetValue(x.Key, out var updatedAt) || updatedAt != x.Value
-                    );
-                if (librariesChanged)
-                    throw new InvalidOperationException(
-                        "A Plex library changed while its comparison snapshot was being processed"
-                    );
+                var currentLibrarySnapshots = await LibraryComparisonSnapshot.LoadAsync(
+                    ctx,
+                    PlexMediaType.Movie,
+                    remoteLibraryId,
+                    ownedLibraryId,
+                    txCt
+                );
+                if (currentLibrarySnapshots != librarySnapshots)
+                    throw new OperationCanceledException("Movie comparison superseded by a library change");
 
                 var state = await ctx
                     .PlexComparisonScopes.AsTracking()

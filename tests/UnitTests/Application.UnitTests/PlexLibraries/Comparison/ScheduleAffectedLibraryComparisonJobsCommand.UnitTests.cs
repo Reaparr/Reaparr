@@ -455,6 +455,7 @@ public class ScheduleAffectedLibraryComparisonJobsCommandUnitTests
 
     [Test]
     [Arguments(PlexMediaType.Movie, "queued")]
+    [Arguments(PlexMediaType.Movie, "running")]
     [Arguments(PlexMediaType.MusicArtist, "queued")]
     [Arguments(PlexMediaType.TvShow, "blocked")]
     [Arguments(PlexMediaType.TvShow, "running")]

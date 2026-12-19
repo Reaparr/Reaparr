@@ -8,6 +8,10 @@ namespace Reaparr.Application.UnitTests;
 public class LibraryComparisonPublicationUnitTests : BaseUnitTest
 {
     [Test]
+    [Arguments(PlexMediaType.Movie, "content")]
+    [Arguments(PlexMediaType.Movie, "refresh")]
+    [Arguments(PlexMediaType.Movie, "processing")]
+    [Arguments(PlexMediaType.Movie, "ownership")]
     [Arguments(PlexMediaType.TvShow, "content")]
     [Arguments(PlexMediaType.TvShow, "refresh")]
     [Arguments(PlexMediaType.TvShow, "processing")]
@@ -24,6 +28,7 @@ public class LibraryComparisonPublicationUnitTests : BaseUnitTest
         {
             config.PlexServerCount = 2;
             config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = type == PlexMediaType.Movie ? 1 : 0;
             config.PlexTvShowLibraryCount = type == PlexMediaType.TvShow ? 1 : 0;
             config.PlexMusicLibraryCount = type == PlexMediaType.MusicArtist ? 1 : 0;
         });
@@ -82,16 +87,22 @@ public class LibraryComparisonPublicationUnitTests : BaseUnitTest
         var telemetry = Mock.Mock<ITelemetry>().Object;
 
         // Act
-        var result =
-            type == PlexMediaType.TvShow
-                ? await new CompareTvShowPlexLibraryCommandHandler(Log, writer, telemetry).ExecuteAsync(
-                    new CompareTvShowPlexLibraryCommand(owned.Id, remote.Id),
-                    CancellationToken
-                )
-                : await new CompareMusicPlexLibraryCommandHandler(writer, Log, telemetry).ExecuteAsync(
-                    new CompareMusicPlexLibraryCommand(owned.Id, remote.Id),
-                    CancellationToken
-                );
+        var result = type switch
+        {
+            PlexMediaType.Movie => await new CompareMoviePlexLibraryCommandHandler(Log, writer, telemetry).ExecuteAsync(
+                new CompareMoviePlexLibraryCommand(owned.Id, remote.Id),
+                CancellationToken
+            ),
+            PlexMediaType.TvShow => await new CompareTvShowPlexLibraryCommandHandler(
+                Log,
+                writer,
+                telemetry
+            ).ExecuteAsync(new CompareTvShowPlexLibraryCommand(owned.Id, remote.Id), CancellationToken),
+            _ => await new CompareMusicPlexLibraryCommandHandler(writer, Log, telemetry).ExecuteAsync(
+                new CompareMusicPlexLibraryCommand(owned.Id, remote.Id),
+                CancellationToken
+            ),
+        };
 
         // Assert
         result.IsCancelled.ShouldBeTrue(result.ToString());
