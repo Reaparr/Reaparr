@@ -68,6 +68,48 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
     }
 
     [Test]
+    public async Task ShouldMarkSourceUnavailable_WhenClientSelectionReturns404NotFound()
+    {
+        // Arrange
+        await SetupDatabase(39402, config => config.MovieDownloadTasksCount = 1);
+        var key = (await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken)).ToKey();
+        var context = SetupJobContext(key);
+        var notFound = Result.Fail<PlexDownloadClientType>("Plex media item not found").Add404NotFoundError();
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(It.Is<DeterminePlexDownloadClientCommand>(c => c.DownloadTaskKey == key), CancellationToken.None)
+            )
+            .ReturnsAsync(notFound)
+            .Verifiable(Times.Once());
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Setup(x =>
+                x.OnStatusChangedAsync(
+                    key,
+                    DownloadStatus.SourceUnavailable,
+                    It.Is<Result>(r => r.Has404NotFoundError()),
+                    CancellationToken.None
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        Mock.Mock<IEventPublisher>()
+            .Setup(x => x.PublishAsync(It.IsAny<SendNotificationResult>(), CancellationToken.None))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        // Act
+        await Sut.Execute(context);
+
+        // Assert
+        var job = context.Result.ShouldBeOfType<BackgroundJobResult>();
+        job.Status.ShouldBe(JobStatus.Failed);
+        job.ErrorSummary.ShouldBe(notFound.Errors[0].Message);
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+        Mock.Mock<IEventPublisher>().Verify();
+    }
+
+    [Test]
     public async Task ShouldSetFailedJobResult_WhenDownloadClientFails()
     {
         // Arrange
