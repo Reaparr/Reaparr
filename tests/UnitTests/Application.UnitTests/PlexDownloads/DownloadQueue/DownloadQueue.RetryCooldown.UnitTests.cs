@@ -217,12 +217,16 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
     }
 
     [Test]
-    [Arguments(false, false)]
-    [Arguments(true, false)]
-    [Arguments(true, true)]
+    [Arguments(false, false, 0L)]
+    [Arguments(false, true, 0L)]
+    [Arguments(false, true, 1024L)]
+    [Arguments(true, false, 0L)]
+    [Arguments(true, true, 0L)]
+    [Arguments(true, true, 1024L)]
     public async Task ShouldUseBaseDeadlineOnlyAfterProgress_WhenRetryIsInFlight(
         bool progressed,
-        bool checkDuringTransfer
+        bool checkDuringTransfer,
+        long initialDataReceived
     )
     {
         // Arrange
@@ -236,6 +240,10 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
         var db = IDbContext;
         var file = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
         var key = file.ToKey();
+        if (initialDataReceived > 0)
+            await db
+                .DownloadTaskMovieFile.Where(x => x.Id == file.Id)
+                .ExecuteUpdateAsync(x => x.SetProperty(y => y.DataReceived, initialDataReceived), CancellationToken);
         await db.SetDownloadStatus(key, DownloadStatus.ServerUnreachable);
         var scheduler = Mock.Mock<IDownloadTaskScheduler>();
         scheduler.Setup(x => x.GetCurrentlyDownloadingKeysByServer(file.PlexServerId)).ReturnsAsync([]);
@@ -254,7 +262,7 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
                     x => x.SetProperty(y => y.DataReceived, y => y.DataReceived + 1),
                     CancellationToken
                 );
-        if (checkDuringTransfer || !progressed)
+        if (checkDuringTransfer)
             (await queue.CheckDownloadQueueServer(file.PlexServerId, CancellationToken)).IsFailed.ShouldBeTrue();
         await db.SetDownloadStatus(key, DownloadStatus.ServerUnreachable);
 
