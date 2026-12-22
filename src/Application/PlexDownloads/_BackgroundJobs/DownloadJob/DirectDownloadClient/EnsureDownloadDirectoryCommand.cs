@@ -23,9 +23,25 @@ internal sealed class DownloadDirectoryAccessDeniedError : Error
             $"The download directory '{directory}' is not writable by the application. Check the directory permissions and resume the download."
         ) { }
 
+    internal static bool IsAccessDenied(Exception? exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is UnauthorizedAccessException)
+                return true;
+            if (current is AggregateException aggregate && aggregate.InnerExceptions.Any(IsAccessDenied))
+                return true;
+        }
+
+        return false;
+    }
+
     internal static bool IsAccessDenied(Result result) =>
-        result.HasException<UnauthorizedAccessException>()
-        || result.Errors.Any(error => error is DownloadDirectoryAccessDeniedError);
+        result.Errors.Any(error => error is DownloadDirectoryAccessDeniedError)
+        || (
+            result.HasError<ExceptionalError>(out var exceptionalErrors)
+            && exceptionalErrors.Any(error => IsAccessDenied(error.Exception))
+        );
 }
 
 public class EnsureDownloadDirectoryCommandHandler : ICommandHandler<EnsureDownloadDirectoryCommand, Result>
@@ -48,11 +64,7 @@ public class EnsureDownloadDirectoryCommandHandler : ICommandHandler<EnsureDownl
         if (createDirectoryResult.IsFailed)
         {
             if (createDirectoryResult.HasException<UnauthorizedAccessException>())
-                return Task.FromResult(
-                    Result
-                        .Fail(new DownloadDirectoryAccessDeniedError(directory).CausedBy(createDirectoryResult.Errors))
-                        .LogError()
-                );
+                return Task.FromResult(Result.Fail(new DownloadDirectoryAccessDeniedError(directory)).LogError());
 
             return Task.FromResult(createDirectoryResult.LogIfFailed().ToResult());
         }
