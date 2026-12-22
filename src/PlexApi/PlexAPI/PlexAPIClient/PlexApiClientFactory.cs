@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -34,7 +35,72 @@ public class PlexApiClientFactory : IPlexApiClientFactory
         );
         options.Converters.Insert(
             0,
-            new PlexCreditsMarkerPreferenceConverter<DecisionMetadata, DecisionMetadataJsonConverter>()
+            new PlexDecisionModelConverter<DecisionMetadata, DecisionMetadataJsonConverter>(
+                int32Properties:
+                [
+                    "absoluteIndex",
+                    "childCount",
+                    "distance",
+                    "duration",
+                    "index",
+                    "lastRatedAt",
+                    "leafCount",
+                    "parentIndex",
+                    "playlistItemID",
+                    "ratingCount",
+                    "viewCount",
+                    "viewedLeafCount",
+                    "viewOffset",
+                    "year",
+                    "skipCount",
+                    "musicAnalysisVersion",
+                ],
+                int64Properties: ["addedAt", "updatedAt"],
+                floatProperties: ["audienceRating", "userRating", "rating"],
+                normalizeCreditsMarkerPreference: true
+            )
+        );
+        options.Converters.Insert(
+            0,
+            new PlexDecisionModelConverter<DecisionMedia, DecisionMediaJsonConverter>(
+                int32Properties: ["audioChannels", "bitrate", "duration", "height", "width"],
+                int64Properties: ["id"],
+                floatProperties: ["aspectRatio"]
+            )
+        );
+        options.Converters.Insert(
+            0,
+            new PlexDecisionModelConverter<DecisionPart, DecisionPartJsonConverter>(
+                int32Properties: ["duration", "packetLength", "syncItemId", "deepAnalysisVersion"],
+                int64Properties: ["id", "size"],
+                floatProperties: []
+            )
+        );
+        options.Converters.Insert(
+            0,
+            new PlexDecisionModelConverter<DecisionStream, DecisionStreamJsonConverter>(
+                int32Properties:
+                [
+                    "id",
+                    "bitDepth",
+                    "bitrate",
+                    "channels",
+                    "codedHeight",
+                    "codedWidth",
+                    "DOVIBLCompatID",
+                    "DOVILevel",
+                    "DOVIProfile",
+                    "height",
+                    "index",
+                    "level",
+                    "refFrames",
+                    "samplingRate",
+                    "streamType",
+                    "width",
+                ],
+                int64Properties: [],
+                floatProperties: ["frameRate"]
+            )
         );
         options.Converters.Insert(0, new PlexServerResourcesConverter());
         return new JsonSerializerOptionsProvider(options);
@@ -168,6 +234,28 @@ public class PlexApiClientFactory : IPlexApiClientFactory
         return new PlexClient(httpClient, authToken, effectiveClientId, configureRequest, _jsonOptions);
     }
 
+    private static bool TryNormalizeCreditsMarkerPreference(JsonObject metadata)
+    {
+        const string property = "enableCreditsMarkerGeneration";
+        if (metadata[property] is not JsonValue flag)
+            return false;
+
+        switch (flag.ToString())
+        {
+            case "0":
+                metadata[property] = false;
+                return true;
+            case "1":
+                metadata[property] = true;
+                return true;
+            case "-1":
+                metadata.Remove(property);
+                return true;
+            default:
+                return false;
+        }
+    }
+
     // Some Plex servers encode enableCreditsMarkerGeneration as a tri-state numeric/string preference (-1/0/1).
     private sealed class PlexCreditsMarkerPreferenceConverter<T, TInner> : JsonConverter<T>
         where TInner : JsonConverter<T>, new()
@@ -176,7 +264,6 @@ public class PlexApiClientFactory : IPlexApiClientFactory
 
         public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         {
-            const string property = "enableCreditsMarkerGeneration";
             var item = reader;
             try
             {
@@ -184,25 +271,92 @@ public class PlexApiClientFactory : IPlexApiClientFactory
             }
             catch (InvalidOperationException) when (reader.TokenType is JsonTokenType.String or JsonTokenType.Number)
             {
-                if (JsonNode.Parse(ref item) is not JsonObject metadata || metadata[property] is not JsonValue flag)
+                if (
+                    JsonNode.Parse(ref item) is not JsonObject metadata
+                    || !TryNormalizeCreditsMarkerPreference(metadata)
+                )
                     throw;
 
-                switch (flag.ToString())
+                var normalized = new Utf8JsonReader(JsonSerializer.SerializeToUtf8Bytes(metadata));
+                normalized.Read();
+                reader = item;
+                return _inner.Read(ref normalized, typeToConvert, options)!;
+            }
+        }
+
+        public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) =>
+            _inner.Write(writer, value, options);
+    }
+
+    // Plex transcode decision payloads frequently serialize numeric attributes (e.g. aspectRatio, id, addedAt) as quoted strings.
+    private sealed class PlexDecisionModelConverter<T, TInner>(
+        string[] int32Properties,
+        string[] int64Properties,
+        string[] floatProperties,
+        bool normalizeCreditsMarkerPreference = false
+    ) : JsonConverter<T>
+        where TInner : JsonConverter<T>, new()
+    {
+        private readonly TInner _inner = new();
+
+        public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            var item = reader;
+            try
+            {
+                return _inner.Read(ref reader, typeToConvert, options)!;
+            }
+            catch (InvalidOperationException) when (reader.TokenType is JsonTokenType.String or JsonTokenType.Number)
+            {
+                if (JsonNode.Parse(ref item) is not JsonObject obj)
+                    throw;
+
+                var changed = normalizeCreditsMarkerPreference && TryNormalizeCreditsMarkerPreference(obj);
+
+                foreach (var property in int32Properties)
                 {
-                    case "0":
-                        metadata[property] = false;
-                        break;
-                    case "1":
-                        metadata[property] = true;
-                        break;
-                    case "-1":
-                        metadata.Remove(property);
-                        break;
-                    default:
-                        throw;
+                    if (
+                        obj[property] is JsonValue value
+                        && value.TryGetValue<string>(out var raw)
+                        && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+                    )
+                    {
+                        obj[property] = parsed;
+                        changed = true;
+                    }
                 }
 
-                var normalized = new Utf8JsonReader(JsonSerializer.SerializeToUtf8Bytes(metadata));
+                foreach (var property in int64Properties)
+                {
+                    if (
+                        obj[property] is JsonValue value
+                        && value.TryGetValue<string>(out var raw)
+                        && long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+                    )
+                    {
+                        obj[property] = parsed;
+                        changed = true;
+                    }
+                }
+
+                foreach (var property in floatProperties)
+                {
+                    if (
+                        obj[property] is JsonValue value
+                        && value.TryGetValue<string>(out var raw)
+                        && double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+                        && double.IsFinite(parsed)
+                    )
+                    {
+                        obj[property] = parsed;
+                        changed = true;
+                    }
+                }
+
+                if (!changed)
+                    throw;
+
+                var normalized = new Utf8JsonReader(JsonSerializer.SerializeToUtf8Bytes(obj));
                 normalized.Read();
                 reader = item;
                 return _inner.Read(ref normalized, typeToConvert, options)!;
