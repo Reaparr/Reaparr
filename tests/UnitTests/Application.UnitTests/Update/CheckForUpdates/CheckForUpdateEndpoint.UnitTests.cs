@@ -285,4 +285,31 @@ public class CheckForUpdateEndpointUnitTests
 
         Mock.Mock<ICommandExecutor>().Verify();
     }
+
+    [Test]
+    public async Task ShouldReturnTooManyRequestsStatus_WhenUpdateCheckIsRateLimited()
+    {
+        // Arrange
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<CheckForUpdatesCommand>(), CancellationToken))
+            .ReturnsAsync(
+                ResultExtensions
+                    .Create429TooManyRequestsResult("GitHub rate limited the update check")
+                    .ToResult<AppUpdateCheckResult>()
+            )
+            .Verifiable(Times.Once());
+
+        // Act
+        var endpointResult = await TestEndpointHandleAsync();
+        var result = endpointResult.Response;
+
+        // Assert
+        endpointResult.Endpoint.HttpContext.Response.StatusCode.ShouldBe(StatusCodes.Status429TooManyRequests);
+        result.ShouldNotBeNull();
+        result.IsSuccess.ShouldBeFalse();
+        result.StatusCode.ShouldBe(StatusCodes.Status429TooManyRequests);
+        result.Errors.ShouldHaveSingleItem().Message.ShouldContain("rate limited");
+
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
 }
