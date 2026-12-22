@@ -77,4 +77,29 @@ public class PlexMediaDataMapperPlexTvShowEpisodeUnitTests : BaseUnitTest
         // Assert
         episodes.ShouldBeEmpty();
     }
+
+    [Test]
+    public void ShouldConsumeFromTailIncrementallyAndPreserveExistingTargetOrder_WhenConsumingIntoTarget()
+    {
+        // Arrange
+        var first = FakeData.GetLibraryMediaItemDTO(new Seed(628301), mediaType: PlexMediaType.Movie).Generate();
+        var second = FakeData.GetLibraryMediaItemDTO(new Seed(628302), mediaType: PlexMediaType.Movie).Generate();
+        var third = FakeData.GetLibraryMediaItemDTO(new Seed(628303), mediaType: PlexMediaType.Movie).Generate();
+        var expectedRatingKeys = new[] { -1, first.RatingKey, second.RatingKey, third.RatingKey };
+        var source = new List<LibraryMediaItemDTO> { first, second, third };
+        var target = new List<int> { -1 };
+        var observedSourceCounts = new List<int>();
+
+        // Act
+        source.ConsumeInto(target, item =>
+        {
+            observedSourceCounts.Add(source.Count);
+            return item.RatingKey;
+        });
+
+        // Assert
+        source.ShouldBeEmpty();
+        observedSourceCounts.ShouldBe([3, 2, 1]);
+        target.ShouldBe(expectedRatingKeys);
+    }
 }
