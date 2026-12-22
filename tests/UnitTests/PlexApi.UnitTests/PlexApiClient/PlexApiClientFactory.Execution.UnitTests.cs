@@ -628,6 +628,120 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
     }
 
     [Test]
+    public async Task ShouldAcceptQuotedNumericFields_WhenReadingTranscodeDecision()
+    {
+        // Arrange
+        var body = """
+            {
+              "MediaContainer": {
+                "Metadata": [
+                  {
+                    "title": "Decision Movie",
+                    "type": "movie",
+                    "ratingKey": "42",
+                    "addedAt": "1700000000",
+                    "updatedAt": "1700000500",
+                    "year": "2024",
+                    "audienceRating": "8.7",
+                    "enableCreditsMarkerGeneration": "-1",
+                    "Media": [
+                      {
+                        "id": "12345",
+                        "aspectRatio": "1.78",
+                        "bitrate": "8000",
+                        "width": "1920",
+                        "height": "1080",
+                        "duration": "5400000",
+                        "audioChannels": "6",
+                        "Part": [
+                          {
+                            "id": "99",
+                            "size": "1048576",
+                            "duration": "5400000",
+                            "decision": "transcode",
+                            "Stream": [
+                              {
+                                "id": "7",
+                                "streamType": "1",
+                                "bitrate": "7500",
+                                "frameRate": "23.976",
+                                "width": "1920",
+                                "height": "1080",
+                                "decision": "copy"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+            """;
+        var factory = _httpClientFixture.CreateFactory(HttpStatusCode.OK, body);
+        using var client = factory.CreateClient(new PlexApiClientOptions { ConnectionUrl = "http://plex.test" });
+
+        // Act
+        var result = await client
+            .Transcoder.MakeDecisionAsync(
+                MakeDecisionTranscodeTypeParameter.Video,
+                cancellationToken: CancellationToken
+            )
+            .ToResponse();
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.ShouldBeEmpty();
+        var metadata = result.Value.MediaContainer!.Metadata!.Single();
+        metadata.AddedAt.ShouldBe(1700000000L);
+        metadata.UpdatedAt.ShouldBe(1700000500L);
+        metadata.Year.ShouldBe(2024);
+        metadata.AudienceRating.ShouldBe(8.7f);
+        metadata.EnableCreditsMarkerGeneration.ShouldBeNull();
+        var media = metadata.Media!.Single();
+        media.Id.ShouldBe(12345L);
+        media.AspectRatio.ShouldBe(1.78f);
+        media.Bitrate.ShouldBe(8000);
+        media.Width.ShouldBe(1920);
+        media.Height.ShouldBe(1080);
+        media.AudioChannels.ShouldBe(6);
+        var part = media.Part!.Single();
+        part.Id.ShouldBe(99L);
+        part.Size.ShouldBe(1048576L);
+        var stream = part.Stream!.Single();
+        stream.Id.ShouldBe(7);
+        stream.StreamType.ShouldBe(1);
+        stream.Bitrate.ShouldBe(7500);
+        stream.FrameRate.ShouldBe(23.976f);
+    }
+
+    [Test]
+    [Arguments("""{"title":"Bad","type":"movie","addedAt":"never"}""")]
+    [Arguments("""{"title":"Bad","type":"movie","Media":[{"id":"abc"}]}""")]
+    [Arguments("""{"title":"Bad","type":"movie","Media":[{"aspectRatio":"wide"}]}""")]
+    [Arguments("""{"title":"Bad","type":"movie","Media":[{"aspectRatio":"NaN"}]}""")]
+    public async Task ShouldRejectNonNumericQuotedFields_WhenReadingTranscodeDecision(string metadataJson)
+    {
+        // Arrange
+        var body = $$$"""{"MediaContainer":{"Metadata":[{{{metadataJson}}}]}}""";
+        var factory = _httpClientFixture.CreateFactory(HttpStatusCode.OK, body);
+        using var client = factory.CreateClient(new PlexApiClientOptions { ConnectionUrl = "http://plex.test" });
+
+        // Act
+        var result = await client
+            .Transcoder.MakeDecisionAsync(
+                MakeDecisionTranscodeTypeParameter.Video,
+                cancellationToken: CancellationToken
+            )
+            .ToResponse();
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeOfType<System.Text.Json.JsonException>();
+    }
+
+    [Test]
     public async Task ShouldReturnPlainFailedResultWithout502_WhenResponseJsonIsMalformed()
     {
         // Arrange
