@@ -90,6 +90,10 @@ public static class ResultDTOMapper
         if (result.HasStatusCode(StatusCodes.Status409Conflict))
             return StatusCodes.Status409Conflict;
 
+        // Status Code 429 Too Many Requests
+        if (result.Has429TooManyRequestsError())
+            return StatusCodes.Status429TooManyRequests;
+
         // Status Code 502 Bad Gateway
         if (result.Has502BadGatewayError())
             return StatusCodes.Status502BadGateway;

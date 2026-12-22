@@ -288,6 +288,7 @@ public class ResultExtensionsGeneralTests
     [Arguments(HttpCodes.Status401Unauthorized)]
     [Arguments(HttpCodes.Status601PlexAuthenticationFailed)]
     [Arguments((int)HttpStatusCode.Conflict)]
+    [Arguments((int)HttpStatusCode.TooManyRequests)]
     public void ShouldPreserveHttpStatus_WhenConvertingNonGenericFailureToDto(int statusCode)
     {
         // Arrange
@@ -309,6 +310,7 @@ public class ResultExtensionsGeneralTests
     [Arguments(HttpCodes.Status401Unauthorized)]
     [Arguments(HttpCodes.Status601PlexAuthenticationFailed)]
     [Arguments((int)HttpStatusCode.Conflict)]
+    [Arguments((int)HttpStatusCode.TooManyRequests)]
     public void ShouldPreserveHttpStatus_WhenConvertingGenericFailureToDto(int statusCode)
     {
         // Arrange
@@ -331,6 +333,7 @@ public class ResultExtensionsGeneralTests
     [Arguments(HttpCodes.Status401Unauthorized)]
     [Arguments(HttpCodes.Status601PlexAuthenticationFailed)]
     [Arguments((int)HttpStatusCode.Conflict)]
+    [Arguments((int)HttpStatusCode.TooManyRequests)]
     public void ShouldPreserveHttpStatus_WhenConvertingMappedFailureToDto(int statusCode)
     {
         // Arrange
