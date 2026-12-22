@@ -2,19 +2,8 @@ namespace Reaparr.PlexApi;
 
 public static partial class PlexMediaDataMapper
 {
-    public static List<PlexTvShowEpisode> ConsumePlexTvShowEpisodes(this List<LibraryMediaItemDTO> source)
-    {
-        // Consume from the tail so each raw episode's stream graph can be collected without shifting the list.
-        var episodes = new List<PlexTvShowEpisode>(source.Count);
-        for (var index = source.Count - 1; index >= 0; index--)
-        {
-            episodes.Add(source[index].ToPlexTvShowEpisode());
-            source.RemoveAt(index);
-        }
-
-        episodes.Reverse();
-        return episodes;
-    }
+    public static List<PlexTvShowEpisode> ConsumePlexTvShowEpisodes(this List<LibraryMediaItemDTO> source) =>
+        source.ConsumeToList(static x => x.ToPlexTvShowEpisode());
 
     public static PlexTvShowEpisode ToPlexTvShowEpisode(this LibraryMediaItemDTO source) =>
         new()

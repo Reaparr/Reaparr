@@ -7,6 +7,38 @@ public static partial class PlexMediaDataMapper
     [GeneratedRegex("[^0-9]", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex MyRegex();
 
+    public static List<T> ConsumeToList<T>(this List<LibraryMediaItemDTO> source, Func<LibraryMediaItemDTO, T> mapper)
+    {
+        var results = new List<T>(source.Count);
+        source.ConsumeInto(results, mapper);
+        return results;
+    }
+
+    public static void ConsumeInto<T>(
+        this List<LibraryMediaItemDTO> source,
+        ICollection<T> target,
+        Func<LibraryMediaItemDTO, T> mapper
+    )
+    {
+        if (target is List<T> targetList)
+        {
+            // Consume from the tail so each raw DTO and its stream graph become collectable without shifting the list.
+            var startIndex = targetList.Count;
+            targetList.EnsureCapacity(startIndex + source.Count);
+            for (var index = source.Count - 1; index >= 0; index--)
+            {
+                targetList.Add(mapper(source[index]));
+                source.RemoveAt(index);
+            }
+
+            targetList.Reverse(startIndex, targetList.Count - startIndex);
+            return;
+        }
+
+        foreach (var item in source.ConsumeToList(mapper))
+            target.Add(item);
+    }
+
     private static string? GetImdbId(this List<MetaDataGuidsDTO> guids) =>
         guids.Find(x => x.Id.Contains("imdb"))?.Id.Replace("imdb://", "");
 
@@ -56,22 +88,28 @@ public static partial class PlexMediaDataMapper
     /// <returns></returns>
     private static int RetrieveMetaDataKey(LibraryMediaItemDTO metadata)
     {
-        List<string> list = [metadata.Thumb, metadata.Art, metadata.Theme];
+        if (TryParseTrailingMetadataKey(metadata.Thumb, out var key))
+            return key;
 
-        foreach (var entry in list)
-            if (!string.IsNullOrEmpty(entry))
-            {
-                // We want the last number
-                // Example: /library/metadata/457047/thumb/1587006741
-                var splitStrings = entry.Split('/').ToList();
-                if (splitStrings.Count > 2)
-                {
-                    if (int.TryParse(splitStrings.Last(), out var result))
-                        return result;
-                }
-            }
+        if (TryParseTrailingMetadataKey(metadata.Art, out key))
+            return key;
 
-        return 0;
+        return TryParseTrailingMetadataKey(metadata.Theme, out key) ? key : 0;
+    }
+
+    private static bool TryParseTrailingMetadataKey(string? entry, out int key)
+    {
+        key = 0;
+        if (string.IsNullOrEmpty(entry))
+            return false;
+
+        // Example: /library/metadata/457047/thumb/1587006741 (requires at least two '/' separators).
+        var span = entry.AsSpan();
+        var lastSlash = span.LastIndexOf('/');
+        if (lastSlash <= 0 || span[..lastSlash].IndexOf('/') < 0)
+            return false;
+
+        return int.TryParse(span[(lastSlash + 1)..], out key);
     }
 
     /// <summary>

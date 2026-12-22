@@ -24,7 +24,7 @@ public class GetAllSeasonsCommandHandler : ICommandHandler<GetAllMediaSeasonsCom
         if (mediaListResult.IsFailed)
             return mediaListResult.ToResult().LogIfFailed();
 
-        var mediaList = mediaListResult.Value.ToPlexTvShowSeasons();
+        var mediaList = mediaListResult.Value.ConsumeToList(static x => x.ToPlexTvShowSeason());
         return Result.Ok(mediaList);
     }
 }

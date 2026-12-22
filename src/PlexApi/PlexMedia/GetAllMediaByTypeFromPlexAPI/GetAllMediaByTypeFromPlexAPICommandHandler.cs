@@ -93,8 +93,10 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
         }
 
         // Retrieve the media for this library
+        var initialCapacity = Math.Min(totalSize, 200_000);
+        mediaList.EnsureCapacity(initialCapacity);
         var startTime = DateTime.UtcNow; // Start time for estimation
-        var ratingKeys = new HashSet<int>();
+        var ratingKeys = new HashSet<int>(initialCapacity);
 
         // Plex offsets count returned rows, including duplicates when the library changes.
         var nextOffset = 0;

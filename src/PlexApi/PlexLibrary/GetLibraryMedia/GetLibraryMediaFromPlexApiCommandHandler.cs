@@ -119,6 +119,7 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
             .Try(Result<LibraryMetadata> () =>
             {
                 var media = OrderMedia(mediaResult.Value, mediaType);
+                mediaResult.Value.Clear();
                 var isMusic = mediaType.IsMusicType();
                 var metadata = new LibraryMetadata(library)
                 {
@@ -137,28 +138,28 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
                 switch (mediaType)
                 {
                     case PlexMediaType.Movie:
-                        library.Movies.AddRange(media.ToPlexMovies());
+                        media.ConsumeInto(library.Movies, static x => x.ToPlexMovie());
                         break;
                     case PlexMediaType.TvShow:
-                        library.TvShows.AddRange(media.ToPlexTvShows());
+                        media.ConsumeInto(library.TvShows, static x => x.ToPlexTvShow());
                         break;
                     case PlexMediaType.MusicArtist:
-                        library.Music.AddRange(media.ToPlexMusicArtists());
+                        media.ConsumeInto(library.Music, static x => x.ToPlexMusicArtist());
                         break;
                     case PlexMediaType.MusicAlbum:
-                        library.Albums.AddRange(media.ToPlexMusicAlbums());
+                        media.ConsumeInto(library.Albums, static x => x.ToPlexMusicAlbum());
                         break;
                     case PlexMediaType.MusicTrack:
-                        library.Tracks.AddRange(media.ToPlexMusicTracks());
+                        media.ConsumeInto(library.Tracks, static x => x.ToPlexMusicTrack());
                         break;
                     case PlexMediaType.PhotoAlbum:
-                        library.PhotoAlbums.AddRange(media.ToPlexPhotoAlbums());
+                        media.ConsumeInto(library.PhotoAlbums, static x => x.ToPlexPhotoAlbum());
                         break;
                     case PlexMediaType.PhotoImage:
-                        library.PhotoMediaData.AddRange(media.ToPlexPhotoMediaDataList());
+                        media.ConsumeInto(library.PhotoMediaData, static x => x.ToPlexPhotoMediaData());
                         break;
                     case PlexMediaType.OtherVideos:
-                        library.OtherVideos.AddRange(media.ToPlexOtherVideos());
+                        media.ConsumeInto(library.OtherVideos, static x => x.ToPlexOtherVideo());
                         break;
                     default:
                         return Result.Fail("Type {PlexMediaType} is not supported for library retrieval", mediaType);
