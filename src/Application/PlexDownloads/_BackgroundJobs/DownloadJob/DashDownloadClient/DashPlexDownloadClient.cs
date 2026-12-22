@@ -409,6 +409,7 @@ public class DashPlexDownloadClient : IPlexDownloadClient
                 completed.Result.Has404NotFoundError() || IsStreamRejected(completed.Result)
                     ? DownloadStatus.SourceUnavailable
                 : completed.Result.IsServerUnreachable() ? DownloadStatus.ServerUnreachable
+                : DownloadDirectoryAccessDeniedError.IsAccessDenied(completed.Result) ? DownloadStatus.Paused
                 : completed.Result.HasStorageError() ? DownloadStatus.StorageError
                 : DownloadStatus.DownloadClientError;
             var statusResult = await SetDownloadStatusAsync(status, completed.Result);

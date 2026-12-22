@@ -98,6 +98,7 @@ public class EnsureDownloadDirectoryCommandUnitTests : BaseCommandUnitTest<Ensur
 
         // Assert
         result.IsFailed.ShouldBeTrue();
+        result.HasError<ExceptionalError>().ShouldBeFalse();
         var error = result.Errors.ShouldHaveSingleItem().ShouldBeOfType<DownloadDirectoryAccessDeniedError>();
         error.Message.ShouldContain(directory);
         error.Message.ShouldContain("resume");

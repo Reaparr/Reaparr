@@ -18,6 +18,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         TimedOutMessage,
         Storage,
         UnauthorizedStorage,
+        WrappedUnauthorizedStorage,
         HttpRequest,
         HttpUnauthorized,
         HttpIoException,
@@ -2329,6 +2330,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
     [Arguments(CompletionFailureKind.TimedOutMessage, DomainDownloadStatus.ServerUnreachable)]
     [Arguments(CompletionFailureKind.Storage, DomainDownloadStatus.StorageError)]
     [Arguments(CompletionFailureKind.UnauthorizedStorage, DomainDownloadStatus.Paused)]
+    [Arguments(CompletionFailureKind.WrappedUnauthorizedStorage, DomainDownloadStatus.Paused)]
     [Arguments(CompletionFailureKind.HttpRequest, DomainDownloadStatus.Error)]
     [Arguments(CompletionFailureKind.HttpUnauthorized, DomainDownloadStatus.AuthError)]
     [Arguments(CompletionFailureKind.HttpIoException, DomainDownloadStatus.Error)]
@@ -2364,6 +2366,10 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
             CompletionFailureKind.TimedOutMessage => new InvalidOperationException("The request timed out."),
             CompletionFailureKind.Storage => new IOException("Disk write failed."),
             CompletionFailureKind.UnauthorizedStorage => new UnauthorizedAccessException("Access denied."),
+            CompletionFailureKind.WrappedUnauthorizedStorage => new Downloader.Exceptions.StorageException(
+                "Writing to the storage failed: Access denied.",
+                new UnauthorizedAccessException("Access denied.")
+            ),
             CompletionFailureKind.HttpRequest => new HttpRequestException("Connection reset."),
             CompletionFailureKind.HttpUnauthorized => new HttpRequestException(
                 "Unauthorized",
