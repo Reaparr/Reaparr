@@ -51,7 +51,8 @@ public class ApplicationModule : Module
                 new GithubSource(
                     "https://github.com/Reaparr/Reaparr",
                     context.Resolve<IAppRuntimeInfo>().GitHubToken,
-                    context.Resolve<IAppBuildInfo>().IsDevRelease
+                    context.Resolve<IAppBuildInfo>().IsDevRelease,
+                    new GitHubRateLimitFileDownloader()
                 )
             ))
             .SingleInstance();
