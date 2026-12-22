@@ -228,7 +228,7 @@ public class DashMpdCliWrapper : IDashMpdCliWrapper
         {
             _networkErrorLine = dashLogEvent.Message;
             // The job reports the process failure once, with the original diagnostic.
-            if (IsManifestBadRequest(_networkErrorLine))
+            if (IsManifestBadRequest(_networkErrorLine) || IsNotFoundError(_networkErrorLine))
                 return;
         }
 
@@ -268,13 +268,16 @@ public class DashMpdCliWrapper : IDashMpdCliWrapper
             return Result.Fail("dash-mpd-cli exited with code {ExitCode}", exitCode);
 
         var failure = Result.Fail("dash-mpd-cli failed with network error: {NetworkErrorLine}", _networkErrorLine);
-        return IsManifestBadRequest(_networkErrorLine)
-            ? failure.Add400BadRequestError()
+        return IsManifestBadRequest(_networkErrorLine) ? failure.Add400BadRequestError()
+            : IsNotFoundError(_networkErrorLine) ? failure.Add404NotFoundError()
             : failure.Add504GatewayTimeoutError();
     }
 
     private static bool IsManifestBadRequest(string line) =>
         line.Contains("requesting DASH manifest: reqwest::Error { kind: Status(400,", StringComparison.Ordinal);
+
+    private static bool IsNotFoundError(string line) =>
+        line.Contains("reqwest::Error { kind: Status(404,", StringComparison.Ordinal);
 
     private static bool IsNetworkErrorLine(string line) =>
         line.Contains(NETWORK_ERROR_TOKEN, StringComparison.OrdinalIgnoreCase)

@@ -69,6 +69,8 @@ public class DashMpdCliWrapperUnitTests : BaseUnitTest
 
     [Test]
     [Arguments("requesting DASH manifest: reqwest::Error { kind: Status(400, None) }", 400)]
+    [Arguments("requesting DASH manifest: reqwest::Error { kind: Status(404, None) }", 404)]
+    [Arguments("fetching segment: reqwest::Error { kind: Status(404, None) }", 404)]
     [Arguments("requesting DASH manifest: reqwest::Error { kind: Status(503, None) }", 504)]
     [Arguments("requesting DASH manifest: connection timed out", 504)]
     public async Task ShouldDistinguishRejectedManifestsFromTransientFailures(string diagnostic, int expectedStatus)
@@ -88,7 +90,8 @@ public class DashMpdCliWrapperUnitTests : BaseUnitTest
         result.IsFailed.ShouldBeTrue();
         result.Errors.Single().Message.ShouldContain(diagnostic);
         result.GetStatusCode().ShouldBe(expectedStatus);
-        result.IsServerUnreachable().ShouldBe(expectedStatus != 400);
+        result.Has404NotFoundError().ShouldBe(expectedStatus == 404);
+        result.IsServerUnreachable().ShouldBe(expectedStatus == 504);
     }
 
     [Test]
