@@ -284,4 +284,71 @@ public class PlexLibraryComparisonJobUnitTests : BaseUnitTest<PlexLibraryCompari
             mockMergedJobDataMap.ContainsKey(nameof(LibraryComparisonCompletedDTO)).ShouldBeFalse();
         }
     }
+
+    [Test]
+    public async Task ShouldRecordCancelledWithoutErrorTelemetry_WhenMusicComparisonCommandCancels()
+    {
+        // Arrange
+        await SetupDatabase(963523, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexMusicLibraryCount = 1;
+        });
+        var libraries = await IDbContext.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var remote = libraries[0];
+        var owned = libraries[1];
+        await SetOwnedOverrideAsync(remote.PlexServerId, false);
+        await SetOwnedOverrideAsync(owned.PlexServerId, true);
+        await IDbContext.PlexLibraries.ExecuteUpdateAsync(
+            x =>
+                x.SetProperty(y => y.Outdated, false)
+                    .SetProperty(y => y.SyncedAt, DateTime.UtcNow)
+                    .SetProperty(y => y.SyncedContentChangedAt, y => y.ContentChangedAt),
+            CancellationToken
+        );
+        var payload = new PlexLibraryComparisonJobPayload(owned.Id, remote.Id);
+        var mockMergedJobDataMap = payload.ToJobDataMap();
+        var context = new Mock<IJobExecutionContext>();
+        context.SetupAllProperties();
+        context.SetupGet(x => x.CancellationToken).Returns(CancellationToken);
+        context.SetupGet(x => x.MergedJobDataMap).Returns(mockMergedJobDataMap);
+        context
+            .SetupGet(x => x.JobDetail)
+            .Returns(
+                JobBuilder
+                    .Create<PlexLibraryComparisonJob>()
+                    .WithIdentity(PlexLibraryComparisonJob.GetJobKey(owned.Id, remote.Id))
+                    .Build()
+            );
+        context.SetupGet(x => x.FireInstanceId).Returns("test-fire-instance");
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x =>
+                x.Send(
+                    It.Is<CompareMusicPlexLibraryCommand>(c =>
+                        c.OwnedPlexLibraryId == owned.Id && c.RemotePlexLibraryId == remote.Id
+                    ),
+                    context.Object.CancellationToken
+                )
+            )
+            .ReturnsAsync(ResultExtensions.TaskIsCancelled("Music comparison superseded by a library change"))
+            .Verifiable(Times.Once());
+        var updates = new List<JobStatusUpdate<string>>();
+        Mock.Mock<IProgressHubService>()
+            .Setup(x => x.SendJobStatusUpdateAsync(It.IsAny<JobStatusUpdate<string>>()))
+            .Callback<JobStatusUpdate<string>>(updates.Add)
+            .Returns(Task.CompletedTask);
+        var listener = Mock.Create<AllJobListener>();
+
+        // Act
+        await listener.JobToBeExecuted(context.Object, CancellationToken);
+        await Sut.Execute(context.Object, context.Object.CancellationToken);
+        await listener.JobWasExecuted(context.Object, null, CancellationToken);
+
+        // Assert
+        updates.Select(x => x.Status).ShouldBe([JobStatus.Started, JobStatus.Cancelled]);
+        executor.Verify();
+        Mock.Mock<ITelemetry>()
+            .Verify(x => x.CaptureErrors(It.IsAny<ResultBase>(), TelemetryActivity.LibraryComparison), Times.Never());
+    }
 }

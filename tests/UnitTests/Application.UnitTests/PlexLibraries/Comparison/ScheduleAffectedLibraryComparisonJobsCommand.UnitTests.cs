@@ -575,6 +575,161 @@ public class ScheduleAffectedLibraryComparisonJobsCommandUnitTests
     }
 
     [Test]
+    public async Task ShouldRescheduleRecoveredComparisonJob_WhenTriggerIsInRecoveringGroup()
+    {
+        // Arrange
+        await SetupDatabase(91115, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexTvShowLibraryCount = 1;
+        });
+        var dbContext = IDbContext;
+        var libraries = await dbContext.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        await SetOwnedOverrideAsync(libraries[0].PlexServerId, false);
+        await SetOwnedOverrideAsync(libraries[1].PlexServerId, true);
+        var key = PlexLibraryComparisonJob.GetJobKey(libraries[1].Id, libraries[0].Id);
+        var recoveringTriggerKey = new TriggerKey("recover_1234", "RECOVERING_JOBS");
+        var standardTriggerKey = new TriggerKey(key.Name, key.Group);
+        var scheduler = Mock.Mock<IScheduler>();
+        scheduler
+            .Setup(x =>
+                x.QueryJobs(
+                    It.Is<JobQuery>(query =>
+                        query.Group != null && query.Group.CompareToValue == nameof(JobTypes.LibraryComparisonJob)
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(
+                new PagedResult<JobHeader>(
+                    [new JobHeader(key, null, typeof(PlexLibraryComparisonJob).FullName!, false, true, false, true)],
+                    false
+                )
+            )
+            .Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.QueryTriggers(It.Is<TriggerQuery>(q => q.Job == key), CancellationToken))
+            .ReturnsAsync(
+                new PagedResult<TriggerHeader>(
+                    [
+                        new TriggerHeader(
+                            recoveringTriggerKey,
+                            key,
+                            null,
+                            "SIMPLE",
+                            TriggerState.Normal,
+                            DateTimeOffset.UnixEpoch,
+                            null,
+                            null,
+                            null,
+                            null,
+                            5,
+                            null,
+                            null,
+                            0
+                        ),
+                    ],
+                    false
+                )
+            )
+            .Verifiable(Times.Once());
+        var before = DateTimeOffset.UtcNow;
+        scheduler
+            .Setup(x =>
+                x.RescheduleJob(
+                    recoveringTriggerKey,
+                    It.Is<ITrigger>(t =>
+                        t.JobKey == key && t.Key == standardTriggerKey && t.StartTimeUtc >= before.AddMinutes(1)
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(before.AddMinutes(2))
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new ScheduleAffectedLibraryComparisonJobsCommand(libraries[0].Id));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.ShouldBeEmpty();
+        scheduler.Verify();
+        scheduler.Verify(
+            x =>
+                x.ScheduleJobs(
+                    It.IsAny<IReadOnlyDictionary<IJobDetail, IReadOnlyCollection<ITrigger>>>(),
+                    It.IsAny<ScheduleJobOptions>(),
+                    It.IsAny<CancellationToken>()
+                ),
+            Times.Never()
+        );
+    }
+
+    [Test]
+    public async Task ShouldScheduleRemainingPairs_WhenConcurrentSyncCausesObjectAlreadyExists()
+    {
+        // Arrange
+        await SetupDatabase(91116, config =>
+        {
+            config.PlexServerCount = 3;
+            config.PlexMovieLibraryCount = 1;
+        });
+        var dbContext = IDbContext;
+        var libraries = await dbContext.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        await SetOwnedOverrideAsync(libraries[0].PlexServerId, false);
+        await SetOwnedOverrideAsync(libraries[1].PlexServerId, true);
+        await SetOwnedOverrideAsync(libraries[2].PlexServerId, true);
+        var collidingKey = PlexLibraryComparisonJob.GetJobKey(libraries[1].Id, libraries[0].Id);
+        var remainingKey = PlexLibraryComparisonJob.GetJobKey(libraries[2].Id, libraries[0].Id);
+
+        var scheduler = Mock.Mock<IScheduler>();
+        scheduler
+            .Setup(x => x.QueryJobs(It.IsAny<JobQuery>(), CancellationToken))
+            .ReturnsAsync(new PagedResult<JobHeader>([], false));
+        scheduler.Setup(x => x.Exists(It.IsAny<JobKey>(), CancellationToken)).ReturnsAsync(false);
+        scheduler
+            .Setup(x =>
+                x.ScheduleJobs(
+                    It.Is<IReadOnlyDictionary<IJobDetail, IReadOnlyCollection<ITrigger>>>(jobs => jobs.Count == 2),
+                    It.Is<ScheduleJobOptions>(options => !options.Replace),
+                    CancellationToken
+                )
+            )
+            .ThrowsAsync(new ObjectAlreadyExistsException("Concurrent sync already scheduled job"))
+            .Verifiable(Times.Once());
+        scheduler
+            .Setup(x =>
+                x.ScheduleJob(
+                    It.Is<IJobDetail>(detail => detail.Key == collidingKey),
+                    It.IsAny<ITrigger>(),
+                    It.IsAny<ScheduleJobOptions>(),
+                    CancellationToken
+                )
+            )
+            .ThrowsAsync(new ObjectAlreadyExistsException("Concurrent sync already scheduled job"))
+            .Verifiable(Times.Once());
+        scheduler
+            .Setup(x =>
+                x.ScheduleJob(
+                    It.Is<IJobDetail>(detail => detail.Key == remainingKey),
+                    It.IsAny<ITrigger>(),
+                    It.IsAny<ScheduleJobOptions>(),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(DateTimeOffset.UtcNow.AddMinutes(2))
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new ScheduleAffectedLibraryComparisonJobsCommand(libraries[0].Id));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.ShouldBeEmpty();
+        scheduler.Verify();
+    }
+
+    [Test]
     [Arguments(PlexMediaType.MusicArtist)]
     public async Task ShouldNotSchedule_WhenNoEligiblePairExists(PlexMediaType type)
     {

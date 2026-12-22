@@ -113,15 +113,15 @@ public class ScheduleAffectedLibraryComparisonJobsCommandHandler
                 if (triggers.Items.Any(x => x.NextFireTimeUtc.HasValue || x.State == TriggerState.Paused))
                     continue;
 
-                var triggerKey = new TriggerKey(key.Name, key.Group);
+                var existingTriggerKey = triggers.Items.FirstOrDefault()?.Key ?? new TriggerKey(key.Name, key.Group);
                 var replacement = TriggerBuilder
                     .Create()
-                    .WithIdentity(triggerKey)
+                    .WithIdentity(new TriggerKey(key.Name, key.Group))
                     .ForJob(key)
                     .StartAt(executeAt)
                     .WithSimpleSchedule(x => x.WithMisfireInstruction(SimpleTriggerMisfireInstruction.FireNow))
                     .Build();
-                if (await _scheduler.RescheduleJob(triggerKey, replacement, cancellationToken) is not null)
+                if (await _scheduler.RescheduleJob(existingTriggerKey, replacement, cancellationToken) is not null)
                     continue;
                 // The old firing completed during lookup. Schedule a new pair if it is now absent.
             }
