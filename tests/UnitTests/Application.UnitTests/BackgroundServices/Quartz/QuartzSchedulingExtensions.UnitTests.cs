@@ -353,6 +353,62 @@ public class QuartzSchedulingExtensionsUnitTests : BaseUnitTest
     }
 
     [Test]
+    public async Task ShouldScheduleRemainingJobsAndPropagateUnexpectedFallbackErrors_WhenBatchHitsDuplicateKey()
+    {
+        // Arrange
+        var duplicateKey = LibrarySyncJob.GetJobKey(17, 42);
+        var remainingKey = LibrarySyncJob.GetJobKey(17, 43);
+        var unexpectedException = new SchedulerException("fallback rejected");
+        var scheduler = Mock.Mock<IScheduler>();
+        scheduler.Setup(x => x.Exists(duplicateKey, CancellationToken)).ReturnsAsync(false).Verifiable(Times.Once());
+        scheduler.Setup(x => x.Exists(remainingKey, CancellationToken)).ReturnsAsync(false).Verifiable(Times.Once());
+        scheduler
+            .Setup(x =>
+                x.ScheduleJobs(
+                    It.Is<IReadOnlyDictionary<IJobDetail, IReadOnlyCollection<ITrigger>>>(jobs => jobs.Count == 2),
+                    It.Is<ScheduleJobOptions>(options => !options.Replace),
+                    CancellationToken
+                )
+            )
+            .ThrowsAsync(new ObjectAlreadyExistsException("already exists"))
+            .Verifiable(Times.Once());
+        scheduler
+            .Setup(x =>
+                x.ScheduleJob(
+                    It.Is<IJobDetail>(job => job.Key.Equals(duplicateKey)),
+                    It.IsAny<ITrigger>(),
+                    It.IsAny<ScheduleJobOptions>(),
+                    CancellationToken
+                )
+            )
+            .ThrowsAsync(new ObjectAlreadyExistsException("already exists"))
+            .Verifiable(Times.Once());
+        scheduler
+            .Setup(x =>
+                x.ScheduleJob(
+                    It.Is<IJobDetail>(job => job.Key.Equals(remainingKey)),
+                    It.IsAny<ITrigger>(),
+                    It.IsAny<ScheduleJobOptions>(),
+                    CancellationToken
+                )
+            )
+            .ThrowsAsync(unexpectedException)
+            .Verifiable(Times.Once());
+
+        // Act
+        var thrown = await Should.ThrowAsync<SchedulerException>(() =>
+            scheduler.Object.ExecuteJobs<LibrarySyncJob, LibrarySyncJobPayload>(
+                [(duplicateKey, new LibrarySyncJobPayload(17, 42)), (remainingKey, new LibrarySyncJobPayload(17, 43))],
+                CancellationToken
+            )
+        );
+
+        // Assert
+        thrown.ShouldBeSameAs(unexpectedException);
+        scheduler.Verify();
+    }
+
+    [Test]
     [Arguments(0)]
     [Arguments(1)]
     [Arguments(2)]
