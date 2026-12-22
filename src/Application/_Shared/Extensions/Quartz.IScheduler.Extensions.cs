@@ -105,25 +105,31 @@ public static partial class QuartzExtensions
         if (jobsAndTriggers.Count == 0)
             return Result.Ok();
 
-        var batchResult = await Result.Try(async Task () =>
-            await scheduler.ScheduleJobs(jobsAndTriggers, new ScheduleJobOptions { Replace = false }, cancellationToken)
-        );
-        if (batchResult.IsSuccess)
-            return Result.Ok();
-
-        if (!batchResult.HasException<ObjectAlreadyExistsException>())
-            return batchResult;
-
-        foreach (var (detail, triggers) in jobsAndTriggers)
+        try
         {
-            var singleResult = await Result.Try(async Task () =>
-                await scheduler.ScheduleJob(detail, triggers.Single(), cancellationToken: cancellationToken)
+            await scheduler.ScheduleJobs(
+                jobsAndTriggers,
+                new ScheduleJobOptions { Replace = false },
+                cancellationToken
             );
-            if (singleResult.IsFailed && !singleResult.HasException<ObjectAlreadyExistsException>())
-                return singleResult;
+            return Result.Ok();
         }
+        catch (ObjectAlreadyExistsException)
+        {
+            foreach (var (detail, triggers) in jobsAndTriggers)
+            {
+                try
+                {
+                    await scheduler.ScheduleJob(detail, triggers.Single(), cancellationToken: cancellationToken);
+                }
+                catch (ObjectAlreadyExistsException)
+                {
+                    // Another caller scheduled this key concurrently.
+                }
+            }
 
-        return Result.Ok();
+            return Result.Ok();
+        }
     }
 
     /// <summary>
