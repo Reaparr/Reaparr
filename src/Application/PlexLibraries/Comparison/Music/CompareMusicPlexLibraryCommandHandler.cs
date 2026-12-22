@@ -41,8 +41,11 @@ public class CompareMusicPlexLibraryCommandHandler : ICommandHandler<CompareMusi
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                var cursorArtistId = lastArtistId;
                 var remoteArtists = await _dbContext
-                    .PlexMusicArtists.Where(x => x.PlexLibraryId == command.RemotePlexLibraryId && x.Id > lastArtistId)
+                    .PlexMusicArtists.Where(x =>
+                        x.PlexLibraryId == command.RemotePlexLibraryId && x.Id > cursorArtistId
+                    )
                     .OrderBy(x => x.Id)
                     .Take(BATCH_SIZE)
                     .ToListAsync(cancellationToken);
