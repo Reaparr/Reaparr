@@ -103,11 +103,11 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
     private void CaptureException(
         Exception exception,
         TelemetryActivity operation,
-        (string File, string Member, int Line)? tryCaller
+        (string File, string Member, int Line)? callerLocation
     )
     {
         var properties = new Dictionary<string, object> { [TelemetryProperty.Stage] = operation.ToString() };
-        if (tryCaller is { } caller)
+        if (callerLocation is { } caller)
         {
             properties[TelemetryProperty.CallerFile] = caller.File;
             properties[TelemetryProperty.CallerMember] = caller.Member;
@@ -122,16 +122,31 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
     /// </summary>
     public void CaptureErrors(ResultBase result, TelemetryActivity operation)
     {
-        if (!IsAdmitted)
+        if (!IsAdmitted || !result.IsFailed)
             return;
 
         var cancelled = result.IsCancelled;
-        if (result.IsFailed)
-            Activity.Current?.SetStatus(cancelled ? ActivityStatusCode.Unset : ActivityStatusCode.Error);
+        Activity.Current?.SetStatus(cancelled ? ActivityStatusCode.Unset : ActivityStatusCode.Error);
+        if (cancelled)
+            return;
 
-        if (!cancelled && result.HasError<ExceptionalError>(out var errors))
-            foreach (var error in errors)
-                CaptureException(error.Exception, operation, error.TryCaller);
+        // HasError stops at the first matching level. Merged results can also share causes.
+        HashSet<Exception>? captured = null;
+        foreach (var reason in result.Reasons)
+            if (reason is IError error)
+                CaptureError(error);
+
+        void CaptureError(IError error)
+        {
+            if (
+                error is IExceptionalError exceptional
+                && (captured ??= new(ReferenceEqualityComparer.Instance)).Add(exceptional.Exception)
+            )
+                CaptureException(exceptional.Exception, operation, (exceptional as ExceptionalError)?.Caller);
+
+            foreach (var cause in error.Reasons)
+                CaptureError(cause);
+        }
     }
 
     /// <summary>

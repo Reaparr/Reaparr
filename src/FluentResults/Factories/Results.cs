@@ -262,19 +262,28 @@ namespace Reaparr.FluentResults
             return errors.Any() ? Fail(errors.Select(error => func(error))) : Ok();
         }
 
-        private static Result FailFromTry(IError error, string memberName, string sourceFilePath, int sourceLineNumber)
+        private static Result FailFromTry(
+            Exception exception,
+            Func<Exception, IError> catchHandler,
+            string memberName,
+            string sourceFilePath,
+            int sourceLineNumber
+        )
         {
-            var caller = (Path.GetFileName(sourceFilePath), memberName, sourceLineNumber);
+            var error = catchHandler(exception);
             SetCaller(error);
             return Fail(error);
 
             void SetCaller(IError reason)
             {
-                if (reason is ExceptionalError exceptional)
-                    exceptional.TryCaller ??= caller;
-                else
-                    foreach (var cause in reason.Reasons)
-                        SetCaller(cause);
+                // Handlers may attach independent failures that already have their own locations.
+                if (
+                    reason is ExceptionalError exceptional
+                    && (ReferenceEquals(reason, error) || ReferenceEquals(exceptional.Exception, exception))
+                )
+                    exceptional.SetCaller(memberName, sourceFilePath, sourceLineNumber, fromTry: true);
+                foreach (var cause in reason.Reasons)
+                    SetCaller(cause);
             }
         }
 
@@ -299,7 +308,7 @@ namespace Reaparr.FluentResults
             }
             catch (Exception e)
             {
-                return FailFromTry(catchHandler(e), memberName, sourceFilePath, sourceLineNumber);
+                return FailFromTry(e, catchHandler, memberName, sourceFilePath, sourceLineNumber);
             }
         }
 
@@ -324,7 +333,7 @@ namespace Reaparr.FluentResults
             }
             catch (Exception e)
             {
-                return FailFromTry(catchHandler(e), memberName, sourceFilePath, sourceLineNumber);
+                return FailFromTry(e, catchHandler, memberName, sourceFilePath, sourceLineNumber);
             }
         }
 
@@ -349,7 +358,7 @@ namespace Reaparr.FluentResults
             }
             catch (Exception e)
             {
-                return FailFromTry(catchHandler(e), memberName, sourceFilePath, sourceLineNumber);
+                return FailFromTry(e, catchHandler, memberName, sourceFilePath, sourceLineNumber);
             }
         }
 
@@ -373,7 +382,7 @@ namespace Reaparr.FluentResults
             }
             catch (Exception e)
             {
-                return FailFromTry(catchHandler(e), memberName, sourceFilePath, sourceLineNumber);
+                return FailFromTry(e, catchHandler, memberName, sourceFilePath, sourceLineNumber);
             }
         }
 
@@ -397,7 +406,7 @@ namespace Reaparr.FluentResults
             }
             catch (Exception e)
             {
-                return FailFromTry(catchHandler(e), memberName, sourceFilePath, sourceLineNumber);
+                return FailFromTry(e, catchHandler, memberName, sourceFilePath, sourceLineNumber);
             }
         }
 
@@ -421,7 +430,7 @@ namespace Reaparr.FluentResults
             }
             catch (Exception e)
             {
-                return FailFromTry(catchHandler(e), memberName, sourceFilePath, sourceLineNumber);
+                return FailFromTry(e, catchHandler, memberName, sourceFilePath, sourceLineNumber);
             }
         }
 
@@ -445,7 +454,7 @@ namespace Reaparr.FluentResults
             }
             catch (Exception e)
             {
-                return FailFromTry(catchHandler(e), memberName, sourceFilePath, sourceLineNumber);
+                return FailFromTry(e, catchHandler, memberName, sourceFilePath, sourceLineNumber);
             }
         }
 
@@ -469,7 +478,7 @@ namespace Reaparr.FluentResults
             }
             catch (Exception e)
             {
-                return FailFromTry(catchHandler(e), memberName, sourceFilePath, sourceLineNumber);
+                return FailFromTry(e, catchHandler, memberName, sourceFilePath, sourceLineNumber);
             }
         }
 
@@ -493,7 +502,7 @@ namespace Reaparr.FluentResults
             }
             catch (Exception e)
             {
-                return FailFromTry(catchHandler(e), memberName, sourceFilePath, sourceLineNumber);
+                return FailFromTry(e, catchHandler, memberName, sourceFilePath, sourceLineNumber);
             }
         }
 
@@ -517,7 +526,7 @@ namespace Reaparr.FluentResults
             }
             catch (Exception e)
             {
-                return FailFromTry(catchHandler(e), memberName, sourceFilePath, sourceLineNumber);
+                return FailFromTry(e, catchHandler, memberName, sourceFilePath, sourceLineNumber);
             }
         }
 
@@ -541,7 +550,7 @@ namespace Reaparr.FluentResults
             }
             catch (Exception e)
             {
-                return FailFromTry(catchHandler(e), memberName, sourceFilePath, sourceLineNumber);
+                return FailFromTry(e, catchHandler, memberName, sourceFilePath, sourceLineNumber);
             }
         }
 
@@ -565,7 +574,7 @@ namespace Reaparr.FluentResults
             }
             catch (Exception e)
             {
-                return FailFromTry(catchHandler(e), memberName, sourceFilePath, sourceLineNumber);
+                return FailFromTry(e, catchHandler, memberName, sourceFilePath, sourceLineNumber);
             }
         }
     }

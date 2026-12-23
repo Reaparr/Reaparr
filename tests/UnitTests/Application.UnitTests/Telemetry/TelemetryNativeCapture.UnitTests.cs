@@ -427,13 +427,46 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
             var error = result.Errors.Single().ShouldBeOfType<ExceptionalError>();
             error.Exception.ShouldBeSameAs(failure);
             error.Metadata.ShouldBeEmpty();
-            var caller = error.TryCaller.ShouldNotBeNull();
+            var caller = error.Caller;
             caller.File.ShouldBe("TelemetryNativeCapture.UnitTests.cs");
             caller.Member.ShouldBe(nameof(ShouldPreserveTheOriginalCallSite_WhenAnyTryOverloadCatchesAnException));
             caller.Line.ShouldBeGreaterThan(previousLine);
             previousLine = caller.Line;
         }
     }
+
+    [Test]
+    public void ShouldKeepTheInnerTryLocation_WhenCustomHandlersNestAndForwardResults()
+    {
+        // Arrange
+        var original = new IOException("Write failed");
+        var secondary = new InvalidOperationException("Cleanup failed");
+        var first = Result.Try((Action)(() => throw original), WrapFailure);
+        var inner = first.Errors.Single().ShouldBeOfType<ExceptionalError>();
+        var originalCaller = inner.Caller;
+        var independent = new ExceptionalError(new IOException("Earlier failure"));
+        var independentCaller = independent.Caller;
+
+        // Act
+        var forwarded = Result.Try((Action)(() => throw secondary), ex =>
+            new ExceptionalError(ex).CausedBy(inner).CausedBy(independent)
+        );
+        var converted = Result.Try(() => forwarded.ToResult<int>()).ToResult();
+
+        // Assert
+        converted.IsFailed.ShouldBeTrue();
+        var outer = converted.Errors.Single().ShouldBeOfType<ExceptionalError>();
+        outer.Exception.ShouldBeSameAs(secondary);
+        outer.Caller.Line.ShouldBeGreaterThan(originalCaller.Line);
+        outer.Reasons.ShouldBe(new IError[] { inner, independent });
+        independent.Caller.ShouldBe(independentCaller);
+        inner.Exception.ShouldBeSameAs(original);
+        inner.Caller.ShouldBe(originalCaller);
+        originalCaller.Member.ShouldBe(nameof(ShouldKeepTheInnerTryLocation_WhenCustomHandlersNestAndForwardResults));
+        converted.ToResultDTO().Errors.Single().Reasons.ShouldAllBe(reason => reason.Metadata.Count == 0);
+    }
+
+    private static IError WrapFailure(Exception exception) => new ExceptionalError("Wrapped", exception);
 
     private static Exception CreateException()
     {
