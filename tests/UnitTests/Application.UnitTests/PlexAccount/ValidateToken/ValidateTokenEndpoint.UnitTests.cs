@@ -32,12 +32,7 @@ public class ValidatePlexTokenEndpointUnitTests
             IsValidated = true,
             ValidatedAt = DateTime.UtcNow,
             Is2Fa = false,
-            SubscriptionStatus = PlexSubscriptionStatus.Active,
-            HasPlexPass = false,
-            HasRemoteWatchPass = true,
-            SubscriptionDescription = "Remote Watch Pass",
-            SubscriptionPlan = "monthly",
-            SubscribedAt = new DateTime(2025, 5, 1, 0, 0, 0, DateTimeKind.Utc),
+            SubscriptionStatus = PlexSubscriptionStatus.RemoteWatchPass,
         };
 
         Mock.Mock<ICommandExecutor>()
@@ -71,12 +66,7 @@ public class ValidatePlexTokenEndpointUnitTests
         value.Title.ShouldBe(testAccountResponse.Title);
         value.PlexId.ShouldBe(testAccountResponse.PlexId);
         value.Uuid.ShouldBe(testAccountResponse.Uuid);
-        value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Active);
-        value.HasPlexPass.ShouldBeFalse();
-        value.HasRemoteWatchPass.ShouldBeTrue();
-        value.SubscriptionDescription.ShouldBe("Remote Watch Pass");
-        value.SubscriptionPlan.ShouldBe("monthly");
-        value.SubscribedAt.ShouldBe(new DateTime(2025, 5, 1, 0, 0, 0, DateTimeKind.Utc));
+        value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.RemoteWatchPass);
 
         Mock.Mock<ICommandExecutor>()
             .Verify(x => x.Send(It.IsAny<ValidatePlexTokenCommand>(), It.IsAny<CancellationToken>()), Times.Once());
@@ -95,11 +85,6 @@ public class ValidatePlexTokenEndpointUnitTests
         {
             ClientId = string.Empty,
             SubscriptionStatus = PlexSubscriptionStatus.Unknown,
-            HasPlexPass = false,
-            HasRemoteWatchPass = false,
-            SubscriptionDescription = null,
-            SubscriptionPlan = null,
-            SubscribedAt = null,
             Username = "external-user-must-not-be-saved",
             Email = string.Empty,
             Title = string.Empty,
@@ -178,6 +163,7 @@ public class ValidatePlexTokenEndpointUnitTests
                 p.SetProperty(x => x.Password, string.Empty)
                     .SetProperty(x => x.CustomAuthenticationToken, "Saved-Token")
                     .SetProperty(x => x.AuthenticationToken, "saved-token")
+                    .SetProperty(x => x.SubscriptionStatus, PlexSubscriptionStatus.RemoteWatchPass)
                     .SetProperty(x => x.IsValidated, !accepted)
                     .SetProperty(x => x.ValidatedAt, previous),
             CancellationToken
@@ -201,12 +187,7 @@ public class ValidatePlexTokenEndpointUnitTests
                         new ValidatePlexTokenCommandResult
                         {
                             ClientId = account.ClientId,
-                            SubscriptionStatus = PlexSubscriptionStatus.Unknown,
-                            HasPlexPass = false,
-                            HasRemoteWatchPass = false,
-                            SubscriptionDescription = null,
-                            SubscriptionPlan = null,
-                            SubscribedAt = null,
+                            SubscriptionStatus = PlexSubscriptionStatus.PlexPass,
                             Username = account.Username,
                             Email = account.Email,
                             Title = account.Title,
@@ -250,6 +231,9 @@ public class ValidatePlexTokenEndpointUnitTests
         persisted.GetAuthToken.ShouldBe(replaced ? "replacement" : "Saved-Token");
         persisted.IsValidated.ShouldBe(sameToken || !accepted);
         persisted.ValidatedAt.ShouldBe(sameToken ? checkedAt : previous);
+        persisted.SubscriptionStatus.ShouldBe(
+            sameToken ? PlexSubscriptionStatus.PlexPass : PlexSubscriptionStatus.RemoteWatchPass
+        );
         var access = await db.GetPlexServerTokenAsync(link.PlexServerId, CancellationToken);
         access.IsSuccess.ShouldBe(sameToken || !accepted);
         if (access.IsSuccess)
@@ -274,11 +258,6 @@ public class ValidatePlexTokenEndpointUnitTests
         {
             ClientId = testAccountDTO.ClientId,
             SubscriptionStatus = PlexSubscriptionStatus.Unknown,
-            HasPlexPass = false,
-            HasRemoteWatchPass = false,
-            SubscriptionDescription = null,
-            SubscriptionPlan = null,
-            SubscribedAt = null,
             Username = testAccountDTO.Username,
             Email = testAccountDTO.Email,
             Title = testAccountDTO.Title,
@@ -339,11 +318,6 @@ public class ValidatePlexTokenEndpointUnitTests
         {
             ClientId = testAccountDTO.ClientId,
             SubscriptionStatus = PlexSubscriptionStatus.Unknown,
-            HasPlexPass = false,
-            HasRemoteWatchPass = false,
-            SubscriptionDescription = null,
-            SubscriptionPlan = null,
-            SubscribedAt = null,
             Username = testAccountDTO.Username,
             Email = testAccountDTO.Email,
             Title = testAccountDTO.Title,
@@ -401,11 +375,6 @@ public class ValidatePlexTokenEndpointUnitTests
         {
             ClientId = testAccountDTO.ClientId,
             SubscriptionStatus = PlexSubscriptionStatus.Unknown,
-            HasPlexPass = false,
-            HasRemoteWatchPass = false,
-            SubscriptionDescription = null,
-            SubscriptionPlan = null,
-            SubscribedAt = null,
             Username = testAccountDTO.Username,
             Email = testAccountDTO.Email,
             Title = testAccountDTO.Title,
@@ -493,11 +462,6 @@ public class ValidatePlexTokenEndpointUnitTests
             {
                 ClientId = testAccountDTO.ClientId,
                 SubscriptionStatus = PlexSubscriptionStatus.Unknown,
-                HasPlexPass = false,
-                HasRemoteWatchPass = false,
-                SubscriptionDescription = null,
-                SubscriptionPlan = null,
-                SubscribedAt = null,
                 Username = testAccountDTO.Username,
                 Email = testAccountDTO.Email,
                 Title = testAccountDTO.Title,

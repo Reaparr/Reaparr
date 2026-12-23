@@ -42,16 +42,6 @@ public record ValidatePlexCredentialsDTO
     public required bool Is2Fa { get; init; }
 
     public PlexSubscriptionStatus SubscriptionStatus { get; init; } = PlexSubscriptionStatus.Unknown;
-
-    public bool HasPlexPass { get; init; }
-
-    public bool HasRemoteWatchPass { get; init; }
-
-    public string? SubscriptionDescription { get; init; }
-
-    public string? SubscriptionPlan { get; init; }
-
-    public DateTime? SubscribedAt { get; init; }
 }
 
 public class ValidatePlexCredentialsEndpointRequestValidator : Validator<ValidatePlexCredentialsEndpointRequest>
@@ -180,11 +170,6 @@ public class ValidatePlexCredentialsEndpoint
                 ValidatedAt = signInResult.Value.ValidatedAt,
                 Is2Fa = signInResult.Value.Is2Fa,
                 SubscriptionStatus = signInResult.Value.SubscriptionStatus,
-                HasPlexPass = signInResult.Value.HasPlexPass,
-                HasRemoteWatchPass = signInResult.Value.HasRemoteWatchPass,
-                SubscriptionDescription = signInResult.Value.SubscriptionDescription,
-                SubscriptionPlan = signInResult.Value.SubscriptionPlan,
-                SubscribedAt = signInResult.Value.SubscribedAt,
             };
             _telemetry.PlexAuthenticationProcessed(
                 TelemetryAuthenticationMethod.Credentials,

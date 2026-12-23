@@ -55,11 +55,6 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
                         new ValidatePlexTokenCommandResult
                         {
                             SubscriptionStatus = PlexSubscriptionStatus.Unknown,
-                            HasPlexPass = false,
-                            HasRemoteWatchPass = false,
-                            SubscriptionDescription = null,
-                            SubscriptionPlan = null,
-                            SubscribedAt = null,
                             ClientId = account.ClientId,
                             Username = account.Username,
                             Email = account.Email,
@@ -197,6 +192,10 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
             config.PlexServerCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
+        await IDbContext.PlexAccounts.ExecuteUpdateAsync(
+            s => s.SetProperty(x => x.SubscriptionStatus, PlexSubscriptionStatus.PlexPass),
+            CancellationToken
+        );
         var account = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
         var serverId = await IDbContext.PlexAccountServers.Select(x => x.PlexServerId).SingleAsync(CancellationToken);
         var libraryId = await IDbContext
@@ -222,11 +221,6 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
                             new ValidatePlexTokenCommandResult
                             {
                                 SubscriptionStatus = PlexSubscriptionStatus.Unknown,
-                                HasPlexPass = false,
-                                HasRemoteWatchPass = false,
-                                SubscriptionDescription = null,
-                                SubscriptionPlan = null,
-                                SubscribedAt = null,
                                 ClientId = account.ClientId,
                                 Username = account.Username,
                                 Email = account.Email,
@@ -281,7 +275,11 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
         result.GetStatusCode().ShouldBe(503);
         result.ValueOrDefault.ShouldNotBeNull().ShouldBeEmpty();
         result.Errors.Single().Message.ShouldBe("Plex did not respond in time. Retry the account refresh.");
-        (await IDbContext.PlexAccounts.SingleAsync(CancellationToken)).IsValidated.ShouldBeTrue();
+        var saved = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
+        saved.IsValidated.ShouldBeTrue();
+        saved.SubscriptionStatus.ShouldBe(
+            validation ? PlexSubscriptionStatus.PlexPass : PlexSubscriptionStatus.Unknown
+        );
         (await IDbContext.PlexAccountServers.Select(x => x.PlexServerId).SingleAsync(CancellationToken)).ShouldBe(
             serverId
         );
@@ -375,11 +373,6 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
                         new ValidatePlexTokenCommandResult
                         {
                             SubscriptionStatus = PlexSubscriptionStatus.Unknown,
-                            HasPlexPass = false,
-                            HasRemoteWatchPass = false,
-                            SubscriptionDescription = null,
-                            SubscriptionPlan = null,
-                            SubscribedAt = null,
                             ClientId = account.ClientId,
                             Username = account.Username,
                             Email = account.Email,
@@ -504,11 +497,6 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
                     new ValidatePlexTokenCommandResult
                     {
                         SubscriptionStatus = PlexSubscriptionStatus.Unknown,
-                        HasPlexPass = false,
-                        HasRemoteWatchPass = false,
-                        SubscriptionDescription = null,
-                        SubscriptionPlan = null,
-                        SubscribedAt = null,
                         ClientId = account.ClientId,
                         Username = account.Username,
                         Email = account.Email,
@@ -717,6 +705,7 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
                             p =>
                                 p.SetProperty(x => x.Password, string.Empty)
                                     .SetProperty(x => x.CustomAuthenticationToken, "replacement-token")
+                                    .SetProperty(x => x.SubscriptionStatus, PlexSubscriptionStatus.RemoteWatchPass)
                                     .SetProperty(x => x.IsValidated, rejected)
                                     .SetProperty(x => x.ValidatedAt, replacementTimestamp),
                             CancellationToken
@@ -728,11 +717,6 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
                         new ValidatePlexTokenCommandResult
                         {
                             SubscriptionStatus = PlexSubscriptionStatus.Unknown,
-                            HasPlexPass = false,
-                            HasRemoteWatchPass = false,
-                            SubscriptionDescription = null,
-                            SubscriptionPlan = null,
-                            SubscribedAt = null,
                             ClientId = account.ClientId,
                             Username = account.Username,
                             Email = account.Email,
@@ -771,6 +755,7 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
         else
         {
             var current = await after.PlexAccounts.SingleAsync(CancellationToken);
+            current.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.RemoteWatchPass);
             (current.Id, current.GetAuthToken, current.IsValidated, current.ValidatedAt).ShouldBe(
                 (account.Id, "replacement-token", rejected, replacementTimestamp)
             );
@@ -867,11 +852,6 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
                     new ValidatePlexTokenCommandResult
                     {
                         SubscriptionStatus = PlexSubscriptionStatus.Unknown,
-                        HasPlexPass = false,
-                        HasRemoteWatchPass = false,
-                        SubscriptionDescription = null,
-                        SubscriptionPlan = null,
-                        SubscribedAt = null,
                         ClientId = account.ClientId,
                         Username = account.Username,
                         Email = account.Email,
@@ -979,11 +959,6 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
             var validation = new ValidatePlexTokenCommandResult
             {
                 SubscriptionStatus = PlexSubscriptionStatus.Unknown,
-                HasPlexPass = false,
-                HasRemoteWatchPass = false,
-                SubscriptionDescription = null,
-                SubscriptionPlan = null,
-                SubscribedAt = null,
                 ClientId = account.ClientId,
                 Username = account.Username,
                 Email = account.Email,
@@ -1138,12 +1113,7 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
                 Result.Ok(
                     new ValidatePlexTokenCommandResult
                     {
-                        SubscriptionStatus = PlexSubscriptionStatus.Unknown,
-                        HasPlexPass = false,
-                        HasRemoteWatchPass = false,
-                        SubscriptionDescription = null,
-                        SubscriptionPlan = null,
-                        SubscribedAt = null,
+                        SubscriptionStatus = PlexSubscriptionStatus.PlexPass,
                         ClientId = plexAccount.ClientId,
                         Username = plexAccount.Username,
                         Email = plexAccount.Email,
@@ -1202,6 +1172,8 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
         result.Value.Count.ShouldBe(1);
+        var saved = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
+        saved.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.PlexPass);
         (publishedServer!.PlexAccountId, publishedServer.PlexAccountName).ShouldBe(
             (plexAccount.Id, plexAccount.DisplayName)
         );
@@ -1325,11 +1297,6 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
                     new ValidatePlexTokenCommandResult
                     {
                         SubscriptionStatus = PlexSubscriptionStatus.Unknown,
-                        HasPlexPass = false,
-                        HasRemoteWatchPass = false,
-                        SubscriptionDescription = null,
-                        SubscriptionPlan = null,
-                        SubscribedAt = null,
                         ClientId = account.ClientId,
                         Username = account.Username,
                         Email = account.Email,
@@ -1432,11 +1399,6 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
                     new ValidatePlexTokenCommandResult
                     {
                         SubscriptionStatus = PlexSubscriptionStatus.Unknown,
-                        HasPlexPass = false,
-                        HasRemoteWatchPass = false,
-                        SubscriptionDescription = null,
-                        SubscriptionPlan = null,
-                        SubscribedAt = null,
                         ClientId = account.ClientId,
                         Username = account.Username,
                         Email = account.Email,
@@ -1548,11 +1510,6 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
                     new ValidatePlexTokenCommandResult
                     {
                         SubscriptionStatus = PlexSubscriptionStatus.Unknown,
-                        HasPlexPass = false,
-                        HasRemoteWatchPass = false,
-                        SubscriptionDescription = null,
-                        SubscriptionPlan = null,
-                        SubscribedAt = null,
                         ClientId = plexAccount.ClientId,
                         Username = plexAccount.Username,
                         Email = plexAccount.Email,
@@ -1690,6 +1647,7 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
             },
         ]);
         plexAccount.IsValidated = previouslyValidated;
+        plexAccount.SubscriptionStatus = PlexSubscriptionStatus.RemoteWatchPass;
         plexAccount.ValidatedAt = previouslyValidated ? DateTime.UtcNow : null;
         await dbContext.SaveChangesAsync(CancellationToken);
 
@@ -1782,6 +1740,7 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
         updatedAccount.IsValidated.ShouldBeFalse();
         updatedAccount.ValidatedAt.ShouldBeNull();
         updatedAccount.IsEnabled.ShouldBeTrue();
+        updatedAccount.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Unknown);
         (
             await IDbContext
                 .PlexAccountLibraries.Select(x => new

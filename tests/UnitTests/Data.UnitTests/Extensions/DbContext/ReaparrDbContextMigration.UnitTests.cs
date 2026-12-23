@@ -709,6 +709,18 @@ public class ReaparrDbContextMigrationUnitTests : BaseUnitTest
         var expectedColumns = ensureCreatedSchema
             .Schema.Columns.Where(x => modelTables.Contains(x.Table))
             .Where(x => x.Table != "PlexServers" || x.Name != "DeletionState")
+            .Where(x =>
+                x.Table != "PlexAccounts"
+                || x.Name
+                    is not (
+                        "SubscriptionStatus"
+                        or "HasPlexPass"
+                        or "HasRemoteWatchPass"
+                        or "SubscriptionDescription"
+                        or "SubscriptionPlan"
+                        or "SubscribedAt"
+                    )
+            )
             .Select(x =>
             {
                 if (x.Table == legacyDefault.Table && x.Name == legacyDefault.Name)
@@ -863,7 +875,11 @@ public class ReaparrDbContextMigrationUnitTests : BaseUnitTest
     [Test]
     public async Task ShouldKeepExistingServersActive_WhenMigratingDeletionState()
     {
-        await SetupDatabase(59308, config => config.PlexMovieLibraryCount = 1);
+        await SetupDatabase(59308, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
+        });
         using var context = IDbContext;
         var database = ((DbContext)context).Database;
         var migrator = database.GetService<IMigrator>();
@@ -883,6 +899,19 @@ public class ReaparrDbContextMigrationUnitTests : BaseUnitTest
         ).ShouldBe(0);
 
         await migrator.MigrateAsync("AddPlexServerDeletionState", CancellationToken);
+
+        var account = await context.PlexAccounts.AsNoTracking().SingleAsync(CancellationToken);
+        account.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Unknown);
+        (
+            await ReadScalarStringAsync(connection, "SELECT SubscriptionStatus FROM PlexAccounts", CancellationToken)
+        ).ShouldBe("Unknown");
+        await context.PlexAccounts.ExecuteUpdateAsync(
+            setters => setters.SetProperty(x => x.SubscriptionStatus, PlexSubscriptionStatus.RemoteWatchPass),
+            CancellationToken
+        );
+        (
+            await ReadScalarStringAsync(connection, "SELECT SubscriptionStatus FROM PlexAccounts", CancellationToken)
+        ).ShouldBe("RemoteWatchPass");
 
         (await ReadScalarStringAsync(connection, "SELECT DeletionState FROM PlexServers", CancellationToken)).ShouldBe(
             "Active"

@@ -48,15 +48,5 @@ public record PlexAccountDTO
     public required List<int> PlexServerAccess { get; set; }
     public required List<int> PlexLibraryAccess { get; set; }
 
-    public required PlexSubscriptionStatus SubscriptionStatus { get; set; } = PlexSubscriptionStatus.Unknown;
-
-    public required bool HasPlexPass { get; set; }
-
-    public required bool HasRemoteWatchPass { get; set; }
-
-    public required string? SubscriptionDescription { get; set; }
-
-    public required string? SubscriptionPlan { get; set; }
-
-    public required DateTime? SubscribedAt { get; set; }
+    public required PlexSubscriptionStatus SubscriptionStatus { get; set; }
 }

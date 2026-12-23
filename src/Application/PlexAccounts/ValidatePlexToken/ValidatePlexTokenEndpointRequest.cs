@@ -35,17 +35,7 @@ public class ValidatePlexTokenEndpointResponse
 
     public required bool Is2Fa { get; init; }
 
-    public required PlexSubscriptionStatus SubscriptionStatus { get; init; } = PlexSubscriptionStatus.Unknown;
-
-    public required bool HasPlexPass { get; init; }
-
-    public required bool HasRemoteWatchPass { get; init; }
-
-    public required string? SubscriptionDescription { get; init; }
-
-    public required string? SubscriptionPlan { get; init; }
-
-    public required DateTime? SubscribedAt { get; init; }
+    public required PlexSubscriptionStatus SubscriptionStatus { get; init; }
 }
 
 public class ValidatePlexTokenPlexAccountRequestValidator : Validator<ValidatePlexTokenEndpointRequest>
@@ -105,7 +95,7 @@ public class ValidatePlexTokenEndpoint
         // If the PlexAPI rejects the token with 401 Unauthorized
         if (validateResult.HasPlex401UnauthorizedError())
         {
-            await PersistValidationResult(req, false, null, ct);
+            await PersistValidationResult(req, null, ct);
 
             _log.Here()
                 .Warning(
@@ -127,11 +117,6 @@ public class ValidatePlexTokenEndpoint
                 ValidatedAt = null,
                 Is2Fa = false,
                 SubscriptionStatus = PlexSubscriptionStatus.Unknown,
-                HasPlexPass = false,
-                HasRemoteWatchPass = false,
-                SubscriptionDescription = null,
-                SubscriptionPlan = null,
-                SubscribedAt = null,
             };
             _telemetry.PlexAuthenticationProcessed(req.PlexAccountId, validateResult);
             await Send.FluentResult(Result.Ok(response), ct);
@@ -140,7 +125,7 @@ public class ValidatePlexTokenEndpoint
 
         if (validateResult.IsSuccess)
         {
-            await PersistValidationResult(req, validateResult.Value.IsValidated, validateResult.Value.ValidatedAt, ct);
+            await PersistValidationResult(req, validateResult.Value, ct);
 
             _log.Here()
                 .Information(
@@ -162,11 +147,6 @@ public class ValidatePlexTokenEndpoint
                 ValidatedAt = validateResult.Value.ValidatedAt,
                 Is2Fa = validateResult.Value.Is2Fa,
                 SubscriptionStatus = validateResult.Value.SubscriptionStatus,
-                HasPlexPass = validateResult.Value.HasPlexPass,
-                HasRemoteWatchPass = validateResult.Value.HasRemoteWatchPass,
-                SubscriptionDescription = validateResult.Value.SubscriptionDescription,
-                SubscriptionPlan = validateResult.Value.SubscriptionPlan,
-                SubscribedAt = validateResult.Value.SubscribedAt,
             };
             _telemetry.PlexAuthenticationProcessed(
                 req.PlexAccountId,
@@ -184,8 +164,7 @@ public class ValidatePlexTokenEndpoint
 
     private async Task PersistValidationResult(
         ValidatePlexTokenEndpointRequest request,
-        bool isValidated,
-        DateTime? validatedAt,
+        ValidatePlexTokenCommandResult? validation,
         CancellationToken ct
     )
     {
@@ -202,8 +181,12 @@ public class ValidatePlexTokenEndpoint
             )
             .ExecuteUpdateAsync(
                 p =>
-                    p.SetProperty(x => x.IsValidated, isValidated)
-                        .SetProperty(x => x.ValidatedAt, isValidated ? validatedAt : null),
+                    p.SetProperty(x => x.IsValidated, validation?.IsValidated ?? false)
+                        .SetProperty(x => x.ValidatedAt, validation?.ValidatedAt)
+                        .SetProperty(
+                            x => x.SubscriptionStatus,
+                            validation?.SubscriptionStatus ?? PlexSubscriptionStatus.Unknown
+                        ),
                 ct
             );
         if (updated != 0)

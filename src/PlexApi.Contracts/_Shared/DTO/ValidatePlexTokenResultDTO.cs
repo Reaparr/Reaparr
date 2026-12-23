@@ -22,15 +22,5 @@ public record ValidatePlexTokenCommandResult
 
     public required bool Is2Fa { get; init; }
 
-    public required PlexSubscriptionStatus SubscriptionStatus { get; init; } = PlexSubscriptionStatus.Unknown;
-
-    public required bool HasPlexPass { get; init; }
-
-    public required bool HasRemoteWatchPass { get; init; }
-
-    public required string? SubscriptionDescription { get; init; }
-
-    public required string? SubscriptionPlan { get; init; }
-
-    public required DateTime? SubscribedAt { get; init; }
+    public required PlexSubscriptionStatus SubscriptionStatus { get; init; }
 }

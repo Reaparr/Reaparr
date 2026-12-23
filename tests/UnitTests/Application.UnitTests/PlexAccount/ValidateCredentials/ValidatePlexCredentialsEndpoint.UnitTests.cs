@@ -35,12 +35,7 @@ public class ValidatePlexCredentialsEndpointUnitTests
                         IsValidated = testAccountResponse.IsValidated,
                         ValidatedAt = testAccountResponse.ValidatedAt,
                         Is2Fa = testAccountResponse.Is2Fa,
-                        SubscriptionStatus = PlexSubscriptionStatus.Active,
-                        HasPlexPass = true,
-                        HasRemoteWatchPass = false,
-                        SubscriptionDescription = "Plex Pass",
-                        SubscriptionPlan = "lifetime",
-                        SubscribedAt = new DateTime(2022, 3, 4, 5, 6, 7, DateTimeKind.Utc),
+                        SubscriptionStatus = PlexSubscriptionStatus.PlexPass,
                     }
                 )
             )
@@ -78,12 +73,7 @@ public class ValidatePlexCredentialsEndpointUnitTests
         value.Title.ShouldBe(testAccountDTO.Title);
         value.PlexId.ShouldBe(testAccountDTO.PlexId);
         value.Uuid.ShouldBe(testAccountDTO.Uuid);
-        value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Active);
-        value.HasPlexPass.ShouldBeTrue();
-        value.HasRemoteWatchPass.ShouldBeFalse();
-        value.SubscriptionDescription.ShouldBe("Plex Pass");
-        value.SubscriptionPlan.ShouldBe("lifetime");
-        value.SubscribedAt.ShouldBe(new DateTime(2022, 3, 4, 5, 6, 7, DateTimeKind.Utc));
+        value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.PlexPass);
         Serilog
             .Sinks.TestCorrelator.TestCorrelator.GetLogEventsFromContextId(logs.Id)
             .ShouldContain(e =>
@@ -116,11 +106,6 @@ public class ValidatePlexCredentialsEndpointUnitTests
         var signInValue = new PlexSignInCommandResult
         {
             SubscriptionStatus = PlexSubscriptionStatus.Unknown,
-            HasPlexPass = false,
-            HasRemoteWatchPass = false,
-            SubscriptionDescription = null,
-            SubscriptionPlan = null,
-            SubscribedAt = null,
             ClientId = testAccountDTO.ClientId,
             Username = testAccountDTO.Username,
             Password = testAccountDTO.Password,
@@ -201,11 +186,6 @@ public class ValidatePlexCredentialsEndpointUnitTests
         var signInValue = new PlexSignInCommandResult
         {
             SubscriptionStatus = PlexSubscriptionStatus.Unknown,
-            HasPlexPass = false,
-            HasRemoteWatchPass = false,
-            SubscriptionDescription = null,
-            SubscriptionPlan = null,
-            SubscribedAt = null,
             ClientId = Guid.NewGuid().ToString(),
             Username = testAccountDTO.Username,
             Password = testAccountDTO.Password,
@@ -289,11 +269,6 @@ public class ValidatePlexCredentialsEndpointUnitTests
         var signInValue = new PlexSignInCommandResult
         {
             SubscriptionStatus = PlexSubscriptionStatus.Unknown,
-            HasPlexPass = false,
-            HasRemoteWatchPass = false,
-            SubscriptionDescription = null,
-            SubscriptionPlan = null,
-            SubscribedAt = null,
             ClientId = testAccountDTO.ClientId,
             Username = testAccountDTO.Username,
             Password = testAccountDTO.Password,
@@ -372,11 +347,6 @@ public class ValidatePlexCredentialsEndpointUnitTests
         var signInValue = new PlexSignInCommandResult
         {
             SubscriptionStatus = PlexSubscriptionStatus.Unknown,
-            HasPlexPass = false,
-            HasRemoteWatchPass = false,
-            SubscriptionDescription = null,
-            SubscriptionPlan = null,
-            SubscribedAt = null,
             ClientId = testAccountDTO.ClientId,
             Username = testAccountDTO.Username,
             Password = testAccountDTO.Password,

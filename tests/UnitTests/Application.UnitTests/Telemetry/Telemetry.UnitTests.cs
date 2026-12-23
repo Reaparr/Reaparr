@@ -2792,11 +2792,6 @@ public class TelemetryUnitTests : BaseUnitTest
         var signIn = new PlexSignInCommandResult
         {
             SubscriptionStatus = PlexSubscriptionStatus.Unknown,
-            HasPlexPass = false,
-            HasRemoteWatchPass = false,
-            SubscriptionDescription = null,
-            SubscriptionPlan = null,
-            SubscribedAt = null,
             ClientId = "client",
             Username = "user@example.test",
             Password = "secret-password",
@@ -2812,11 +2807,6 @@ public class TelemetryUnitTests : BaseUnitTest
         var validation = new ValidatePlexTokenCommandResult
         {
             SubscriptionStatus = PlexSubscriptionStatus.Unknown,
-            HasPlexPass = false,
-            HasRemoteWatchPass = false,
-            SubscriptionDescription = null,
-            SubscriptionPlan = null,
-            SubscribedAt = null,
             ClientId = signIn.ClientId,
             Username = signIn.Username,
             Email = signIn.Email,

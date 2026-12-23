@@ -24,7 +24,8 @@ public partial class FakeData
         .RuleFor(x => x.IsAuthTokenMode, _ => false)
         .Ignore(x => x.VerificationCode)
         .Ignore(x => x.PlexAccountServers)
-        .Ignore(x => x.PlexAccountLibraries);
+        .Ignore(x => x.PlexAccountLibraries)
+        .Ignore(x => x.SubscriptionStatus);
 
     public static Faker<PlexAccount> GetPlexAccount(int seed) => GetPlexAccount(new Seed(seed));
 

@@ -6,9 +6,12 @@ public enum PlexSubscriptionStatus
     [JsonStringEnumMemberName(nameof(Unknown))]
     Unknown = 0,
 
-    [JsonStringEnumMemberName(nameof(Inactive))]
-    Inactive = 1,
+    [JsonStringEnumMemberName(nameof(None))]
+    None = 1,
 
-    [JsonStringEnumMemberName(nameof(Active))]
-    Active = 2,
+    [JsonStringEnumMemberName(nameof(PlexPass))]
+    PlexPass = 2,
+
+    [JsonStringEnumMemberName(nameof(RemoteWatchPass))]
+    RemoteWatchPass = 3,
 }

@@ -100,6 +100,12 @@ public class PlexAccount : BaseEntity
     /// </summary>
     public required bool IsMain { get; init; }
 
+    /// <summary>
+    /// The pass reported by Plex. Unknown until validation establishes the account's entitlements.
+    /// </summary>
+    [Column(Order = 15)]
+    public PlexSubscriptionStatus SubscriptionStatus { get; set; } = PlexSubscriptionStatus.Unknown;
+
     #region Relationships
 
     /// <summary>
@@ -125,6 +131,9 @@ public class PlexAccount : BaseEntity
         PlexAccountLibraries.Where(x => x.PlexLibrary != null).Select(x => x.PlexLibrary!).ToList();
 
     public string GetAuthToken => IsAuthTokenMode ? CustomAuthenticationToken : AuthenticationToken;
+
+    public bool HasSameCredentials(PlexAccount other) =>
+        GetAuthToken == other.GetAuthToken && Username == other.Username && Password == other.Password;
 
     /// <summary>
     /// Gets or sets whether this <see cref="PlexAccount"/> is 2FA protected.

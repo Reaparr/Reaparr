@@ -8,70 +8,32 @@ public class GetAllPlexAccountsEndpointUnitTests
     >
 {
     [Test]
-    public async Task ShouldIncludeSubscriptionsAndReportRejectedTokensWithoutChangingStoredAccounts()
+    public async Task ShouldReturnPersistedSubscriptionsWithoutCallingPlexApi()
     {
         // Arrange
         await SetupDatabase(81202, config => config.PlexAccountCount = 3);
         var dbContext = IDbContext;
         var accounts = await dbContext.PlexAccounts.OrderBy(x => x.Id).ToListAsync(CancellationToken);
         var plexPassAccount = accounts[0];
-        var unauthorizedAccount = accounts[1];
-        var timeoutAccount = accounts[2];
+        var noPassAccount = accounts[1];
+        var unknownAccount = accounts[2];
+
+        await dbContext
+            .PlexAccounts.Where(x => x.Id == plexPassAccount.Id)
+            .ExecuteUpdateAsync(
+                p => p.SetProperty(x => x.SubscriptionStatus, PlexSubscriptionStatus.PlexPass),
+                CancellationToken
+            );
+
+        await dbContext
+            .PlexAccounts.Where(x => x.Id == noPassAccount.Id)
+            .ExecuteUpdateAsync(
+                p => p.SetProperty(x => x.SubscriptionStatus, PlexSubscriptionStatus.None),
+                CancellationToken
+            );
 
         Mock.Mock<ICommandExecutor>()
-            .Setup(x =>
-                x.Send(
-                    It.Is<ValidatePlexTokenCommand>(c => c.AuthenticationToken == plexPassAccount.GetAuthToken),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .ReturnsAsync(
-                Result.Ok(
-                    new ValidatePlexTokenCommandResult
-                    {
-                        ClientId = plexPassAccount.ClientId,
-                        Username = plexPassAccount.Username,
-                        Email = plexPassAccount.Email,
-                        Title = plexPassAccount.Title,
-                        PlexId = plexPassAccount.PlexId,
-                        Uuid = plexPassAccount.Uuid,
-                        AuthenticationToken = plexPassAccount.GetAuthToken,
-                        IsValidated = true,
-                        ValidatedAt = DateTime.UtcNow,
-                        Is2Fa = false,
-                        SubscriptionStatus = PlexSubscriptionStatus.Active,
-                        HasPlexPass = true,
-                        HasRemoteWatchPass = false,
-                        SubscriptionDescription = "Plex Pass",
-                        SubscriptionPlan = "lifetime",
-                        SubscribedAt = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-                    }
-                )
-            )
-            .Verifiable(Times.Once());
-
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x =>
-                x.Send(
-                    It.Is<ValidatePlexTokenCommand>(c => c.AuthenticationToken == unauthorizedAccount.GetAuthToken),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .ReturnsAsync(Result.Fail<ValidatePlexTokenCommandResult>("Unauthorized").AddPlex401UnauthorizedError())
-            .Verifiable(Times.Once());
-
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x =>
-                x.Send(
-                    It.Is<ValidatePlexTokenCommand>(c => c.AuthenticationToken == timeoutAccount.GetAuthToken),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .ReturnsAsync(Result.Fail<ValidatePlexTokenCommandResult>("Timeout").Add408RequestTimeoutError())
-            .Verifiable(Times.Once());
-
-        Mock.Mock<INotificationHubService>()
-            .Setup(x => x.SendRefreshNotificationAsync(RefreshDataType.PlexAccount))
+            .Setup(x => x.Send(It.IsAny<ValidatePlexTokenCommand>(), It.IsAny<CancellationToken>()))
             .Verifiable(Times.Never());
 
         // Act
@@ -87,32 +49,13 @@ public class GetAllPlexAccountsEndpointUnitTests
         resultList.Count.ShouldBe(3);
 
         resultList[0].Id.ShouldBe(plexPassAccount.Id);
-        resultList[0].IsValidated.ShouldBeTrue();
-        resultList[0].SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Active);
-        resultList[0].HasPlexPass.ShouldBeTrue();
-        resultList[0].SubscriptionPlan.ShouldBe("lifetime");
-
-        resultList[1].Id.ShouldBe(unauthorizedAccount.Id);
-        resultList[1].IsValidated.ShouldBeFalse();
-        resultList[1].ValidatedAt.ShouldBeNull();
-        resultList[1].SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Unknown);
-
-        resultList[2].Id.ShouldBe(timeoutAccount.Id);
-        resultList[2].IsValidated.ShouldBeTrue();
+        resultList[0].SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.PlexPass);
+        resultList[1].Id.ShouldBe(noPassAccount.Id);
+        resultList[1].SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.None);
+        resultList[2].Id.ShouldBe(unknownAccount.Id);
         resultList[2].SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Unknown);
 
-        var persistedStates = await dbContext
-            .PlexAccounts.OrderBy(x => x.Id)
-            .Select(x => new { x.Id, x.IsValidated })
-            .ToListAsync(CancellationToken);
-        persistedStates.ShouldBe([
-            new { Id = plexPassAccount.Id, IsValidated = true },
-            new { Id = unauthorizedAccount.Id, IsValidated = true },
-            new { Id = timeoutAccount.Id, IsValidated = true },
-        ]);
-
         Mock.Mock<ICommandExecutor>().Verify();
-        Mock.Mock<INotificationHubService>().Verify();
     }
 
     [Test]
@@ -137,7 +80,7 @@ public class GetAllPlexAccountsEndpointUnitTests
         await db.SaveChangesAsync(CancellationToken);
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<ValidatePlexTokenCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Fail<ValidatePlexTokenCommandResult>("Timeout").Add408RequestTimeoutError());
+            .Verifiable(Times.Never());
 
         // Act
         var result = await TestEndpointHandleAsync(new GetAllPlexAccountsEndpointRequest());
@@ -146,10 +89,11 @@ public class GetAllPlexAccountsEndpointUnitTests
         var account = result.Response.ShouldNotBeNull().Value.ShouldNotBeNull().Single();
         account.PlexServerAccess.ShouldBe([disabledId]);
         account.PlexLibraryAccess.ShouldBe([libraryId]);
+        Mock.Mock<ICommandExecutor>().Verify();
     }
 
     [Test]
-    public async Task ShouldOnlyValidateEnabledAccounts_WhenEnabledOnlyIsTrue()
+    public async Task ShouldOnlyReturnEnabledAccounts_WhenEnabledOnlyIsTrue()
     {
         // Arrange
         await SetupDatabase(81203, config => config.PlexAccountCount = 2);
@@ -160,45 +104,15 @@ public class GetAllPlexAccountsEndpointUnitTests
         await dbContext
             .PlexAccounts.Where(x => x.Id == disabledAccount.Id)
             .ExecuteUpdateAsync(p => p.SetProperty(x => x.IsEnabled, false), CancellationToken);
+        await dbContext
+            .PlexAccounts.Where(x => x.Id == enabledAccount.Id)
+            .ExecuteUpdateAsync(
+                p => p.SetProperty(x => x.SubscriptionStatus, PlexSubscriptionStatus.None),
+                CancellationToken
+            );
 
         Mock.Mock<ICommandExecutor>()
-            .Setup(x =>
-                x.Send(
-                    It.Is<ValidatePlexTokenCommand>(c => c.AuthenticationToken == enabledAccount.GetAuthToken),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .ReturnsAsync(
-                Result.Ok(
-                    new ValidatePlexTokenCommandResult
-                    {
-                        ClientId = enabledAccount.ClientId,
-                        Username = enabledAccount.Username,
-                        Email = enabledAccount.Email,
-                        Title = enabledAccount.Title,
-                        PlexId = enabledAccount.PlexId,
-                        Uuid = enabledAccount.Uuid,
-                        AuthenticationToken = enabledAccount.GetAuthToken,
-                        IsValidated = true,
-                        ValidatedAt = DateTime.UtcNow,
-                        Is2Fa = false,
-                        SubscriptionStatus = PlexSubscriptionStatus.Inactive,
-                        HasPlexPass = false,
-                        HasRemoteWatchPass = false,
-                        SubscriptionDescription = null,
-                        SubscriptionPlan = null,
-                        SubscribedAt = null,
-                    }
-                )
-            )
-            .Verifiable(Times.Once());
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x =>
-                x.Send(
-                    It.Is<ValidatePlexTokenCommand>(c => c.AuthenticationToken == disabledAccount.GetAuthToken),
-                    It.IsAny<CancellationToken>()
-                )
-            )
+            .Setup(x => x.Send(It.IsAny<ValidatePlexTokenCommand>(), It.IsAny<CancellationToken>()))
             .Verifiable(Times.Never());
 
         // Act
@@ -209,7 +123,7 @@ public class GetAllPlexAccountsEndpointUnitTests
         endpointResult.StatusCode.ShouldBe(StatusCodes.Status200OK);
         var resultList = endpointResult.Response.ShouldNotBeNull().Value.ShouldNotBeNull();
         resultList.Select(x => x.Id).ShouldBe([enabledAccount.Id]);
-        resultList[0].SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Inactive);
+        resultList[0].SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.None);
         Mock.Mock<ICommandExecutor>().Verify();
     }
 
@@ -246,7 +160,7 @@ public class GetAllPlexAccountsEndpointUnitTests
 
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<ValidatePlexTokenCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Fail<ValidatePlexTokenCommandResult>("Timeout").Add408RequestTimeoutError());
+            .Verifiable(Times.Never());
 
         // Act
         var result = await TestEndpointHandleAsync(new GetAllPlexAccountsEndpointRequest());
@@ -255,10 +169,11 @@ public class GetAllPlexAccountsEndpointUnitTests
         var account = result.Response.ShouldNotBeNull().Value.ShouldNotBeNull().Single();
         account.PlexServerAccess.OrderBy(x => x).ToList().ShouldBe([enabledActive.Id, disabledActive.Id]);
         account.PlexLibraryAccess.OrderBy(x => x).ToList().ShouldBe(activeLibraryIds);
+        Mock.Mock<ICommandExecutor>().Verify();
     }
 
     [Test]
-    public async Task ShouldSkipRemoteValidationButStillFilterDeletingServerAccess_WhenLocalOnlyIsTrue()
+    public async Task ShouldReturnUnknownSubscriptionsAndStillFilterDeletingServerAccess()
     {
         // Arrange
         await SetupDatabase(81206, config =>
@@ -286,7 +201,7 @@ public class GetAllPlexAccountsEndpointUnitTests
             .Verifiable(Times.Never());
 
         // Act
-        var endpointResult = await TestEndpointHandleAsync(new GetAllPlexAccountsEndpointRequest(localOnly: true));
+        var endpointResult = await TestEndpointHandleAsync(new GetAllPlexAccountsEndpointRequest());
 
         // Assert
         endpointResult.IsValid.ShouldBeTrue();
@@ -300,39 +215,10 @@ public class GetAllPlexAccountsEndpointUnitTests
         foreach (var dto in resultList)
         {
             dto.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Unknown);
-            dto.HasPlexPass.ShouldBeFalse();
-            dto.HasRemoteWatchPass.ShouldBeFalse();
-            dto.SubscriptionPlan.ShouldBeNull();
-            dto.SubscribedAt.ShouldBeNull();
             dto.PlexServerAccess.ShouldBe([activeServer.Id]);
             dto.PlexLibraryAccess.ShouldBe(activeLibraryIds);
         }
 
-        Mock.Mock<ICommandExecutor>().Verify();
-    }
-
-    [Test]
-    public async Task ShouldReportCancellationWithoutPartialAccounts_WhenValidationIsCancelled()
-    {
-        // Arrange
-        await SetupDatabase(81207, config => config.PlexAccountCount = 2);
-        var cancelled = ResultExtensions
-            .TaskIsCancelled(nameof(ValidatePlexTokenCommand))
-            .ToResult<ValidatePlexTokenCommandResult>();
-
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<ValidatePlexTokenCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(cancelled)
-            .Verifiable(Times.Exactly(2));
-
-        // Act
-        var endpointResult = await TestEndpointHandleAsync(new GetAllPlexAccountsEndpointRequest());
-
-        // Assert
-        endpointResult.IsValid.ShouldBeTrue();
-        endpointResult.Response.ShouldNotBeNull();
-        endpointResult.Response.IsSuccess.ShouldBeFalse();
-        endpointResult.Response.Value.ShouldBeNull();
         Mock.Mock<ICommandExecutor>().Verify();
     }
 }
