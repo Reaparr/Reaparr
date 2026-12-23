@@ -1,13 +1,13 @@
 ---
 name: reaparr-backend-unit-tests
-description: Use whenever creating, changing, debugging, or auditing Reaparr C# backend unit tests under tests/UnitTests. Enforces TUnit execution, whole-class coverage audits, red-first regression proof, exact persisted-state assertions, strict mock contracts, and mutation-resistant tests.
+description: Use when creating, changing, debugging or auditing Reaparr C# unit tests under tests/UnitTests. Covers TUnit, regression evidence, persisted state and mock contracts.
 ---
 
 # Reaparr Backend Unit Tests
 
 ## Required First Skill
 
-Load `reaparr-backend` before this skill. For command handlers also load `reaparr-command-handler-patterns`; for TUnit runner behavior load `tunit`.
+Load `reaparr-backend` before this skill. For command handlers also load `reaparr-command-handler-patterns`. Runner behavior lives in `reaparr-backend`'s `.NET test runner MCP` section; for repairing failures load `reaparr-fix-back-end-tests`.
 
 ## Proof Standard
 
@@ -41,11 +41,9 @@ Build a behavior matrix containing every:
 
 Test every distinct observable success, early-return, and mutation path. Risk-rank failure/cancellation paths; test every path capable of data loss, false success, wrong scope, inconsistent state, or incorrect downstream work. Record why any mapped failure path is omitted.
 
-### 2. Audit the whole existing test class
+### 2. Check existing coverage
 
-When a production behavior or its test class is touched, audit every test in that class against the behavior matrix.
-
-Each weak, stale, misleading, or duplicate test must be strengthened, split, renamed, or deleted. Do not leave weak legacy tests beside stronger replacements.
+Review the owning class for overlapping scenarios. Strengthen affected cases rather than adding duplicates. Keep unrelated tests intact unless the requested scope is a class-wide audit.
 
 Use the existing `ShouldExpectedBehavior_WhenCondition` naming structure. The name must accurately describe what the assertions prove.
 
@@ -61,13 +59,9 @@ Use stable seeds and existing `BaseTests` builders. For state-changing behavior:
 
 Snapshot only rows relevant to the named scenario. Do not snapshot unrelated tables merely to inflate strictness.
 
-### 4. Prove regression tests red first
+### 4. Establish regression evidence
 
-For a reported bug, run the new focused regression against the pre-fix production behavior before accepting the fix.
-
-Prefer an isolated worktree or equivalent isolated copy. If that is unavailable, attempt another safe method that preserves current user changes. Record the exact failing assertion.
-
-If pre-fix execution is impossible, alert the user, state every attempted method and the exact blocker, and explicitly mark red proof unavailable. Green proof may proceed, but completion must carry that exception.
+Use the reported failure, CI evidence or a clear source path to identify the assertion that detects the defect. Reproduce once before editing only when the cause is unclear. Do not create another worktree or revert user changes for red proof. Verify affected tests after all related edits.
 
 ### 5. Implement with project harnesses
 
@@ -83,9 +77,7 @@ If pre-fix execution is impossible, alert the user, state every attempted method
 
 ### 6. Verify narrowly
 
-Run native diagnostics for each changed test file, then run the changed test or class through `dotnet-test-mcp`. A targeted green run is sufficient unless the change affects shared test infrastructure or the user requests broader execution.
-
-Never claim a test passed without completed execution output.
+Follow `reaparr-backend` **Verification Gates** and **.NET test runner MCP**. Select the changed behavior and affected callers, including consumers of any shared fixture change.
 
 ## Assertion Contract
 
@@ -260,11 +252,11 @@ Rejected because:
 All conditions are mandatory:
 
 - complete behavior matrix produced;
-- whole existing test class audited;
+- affected cases and callers checked for gaps and duplication;
 - each retained test has a clear counterfactual defect it kills;
 - every distinct observable success/early-return/mutation path covered;
 - risky failure paths covered and omissions justified;
-- reported regression demonstrated red against pre-fix behavior, or explicit unavailable-red exception reported;
+- regression evidence identified separately from the post-fix test result;
 - exact result, target-state, collection, interaction, and non-interaction assertions present;
 - no unused expected values, broad contract matchers, stale names, assertion helpers, duplicate coverage, or success-only tests remain;
 - changed files have zero diagnostics;

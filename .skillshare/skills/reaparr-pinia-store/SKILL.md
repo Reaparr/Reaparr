@@ -5,17 +5,7 @@ description: Use when creating or updating Pinia stores in the Reaparr frontend 
 
 # Reaparr Pinia Store
 
-## Native Tool Requirement
-
-Use native repository tools (`read`, `edit`, `write`, `glob`, `lsp`, and short `bash` commands) for all frontend file operations, searches, symbol inspection, refactors, and diagnostics.
-
-Retry a failed native tool once with a narrower request before changing approach.
----
-
-> **This skill overrides generic Pinia skills for this project.**  
-> Every store uses Composition API, RxJS Observables exclusively for async, and follows a strict internal declaration order.
-
----
+Load `reaparr-frontend` first. This skill owns setup, action contracts, subscriptions, reset and reconciliation. Paths are relative to ClientApp. Use `src/store/downloadStore.ts` for live state, `src/store/integrationStore.ts` for request-backed refresh, and `src/store/globalStore.ts` for session ownership. Follow maintained code rather than copying a full store into a new feature.
 
 ## Strict Internal Order
 
@@ -30,172 +20,20 @@ Every store **must** declare its internals in this exact order — no exceptions
 7. `return { ...toRefs(state), ...actions, ...getters }`
 8. HMR block (`acceptHMRUpdate`)
 
----
+Keep in-flight snapshot buffers, indexes and subscription handles scoped to the store instance, outside its public reactive state. Reset session-bound work explicitly (see `pendingSnapshot`). `$reset()` must also restore fresh state with `Object.assign(state, cloneDeep(defaultState))`. Check `globalStore.resetSessionState` for teardown and `setupDependencies` for startup; not every store needs a blocking initial fetch.
 
-## Canonical Template
+## API and stream ownership
 
-```typescript
-import Log from 'consola';
-import { defineStore, acceptHMRUpdate } from 'pinia';
-import { reactive, computed, toRefs } from 'vue';
-import type { Observable } from 'rxjs';
-import { of } from 'rxjs';
-import { switchMap, tap, map, catchError } from 'rxjs/operators';
-import type { MyDTO } from '@dto';
-import { StoreNames, type ISetupResult } from '@interfaces';
-import { myApi } from '@api';
-import { RefreshDataType } from '@dto';
-import { cloneDeep } from 'lodash-es';
-import { useSignalrStore } from '@store';
+- Use the configured `@api` singletons, generated `@dto` types and `@api-urls` route helpers. Check the actual response contract. A successful command may have no payload, and a failed result may arrive as a normal emission. Do not replace a failure with empty data or success.
+- For request actions return the RxJS observable to the caller. Update state in `tap` on success and use `map` only for a required transformation. Avoid copying a collection back through the stream. Never both subscribe internally and return the same cold request for another subscription.
+- Store-owned work such as SignalR refresh listeners needs an explicit lifetime. Follow the owning store's setup and teardown; check repeated setup, unsubscribe, logout and login. Keep component subscriptions with the component. Don't convert established observable flows to promises or copy the async session-reset exception into ordinary actions.
+- Choose concurrency from the contract: `switchMap` for superseded reads, `concatMap` for ordered work; do not let a later click silently cancel a required write. Account for error and cancellation in busy-state cleanup, and ensure an obsolete response can't overwrite newer data. Keep refresh failures distinct from mutation failures.
 
-interface IMyStoreState {
-  items: MyDTO[];
-}
+## Refresh, Patch & Command Correctness
 
-export const useMyStore = defineStore(StoreNames.MyStore, () => {
-  // 1. defaultState
-  const defaultState: IMyStoreState = { items: [] };
-
-  // 2. state
-  const state = reactive<IMyStoreState>(cloneDeep(defaultState));
-
-  // 3. Inter-store deps
-  const signalRStore = useSignalrStore();
-
-  // 4. Actions
-  const actions = {
-    setup(): Observable<ISetupResult> {
-      signalRStore
-        .getRefreshNotification(RefreshDataType.MyEntity)
-        .pipe(switchMap(() => actions.refresh()))
-        .subscribe();
-
-      return fetchAndSetItems().pipe(
-        map((result) => ({ name: StoreNames.MyStore, isSuccess: !!result?.isSuccess })),
-        catchError((err) => {
-          Log.error(err);
-          return of({ name: StoreNames.MyStore, isSuccess: false });
-        }),
-      );
-    },
-
-    refresh(): Observable<MyDTO[]> {
-      return fetchAndSetItems().pipe(map(() => [...state.items]));
-    },
-
-    $reset() {
-      Object.assign(state, cloneDeep(defaultState));
-    },
-  };
-
-  // 5. Private helpers
-  function fetchAndSetItems() {
-    return myApi.getAllEndpoint().pipe(
-      tap((result) => {
-        if (result.isSuccess) {
-          state.items = result.value ?? [];
-        }
-      }),
-    );
-  }
-
-  // 6. Getters
-  const getters = {
-    // Non-reactive lookup — plain function
-    getItem: (id: number): MyDTO | null =>
-      state.items.find((x) => x.id === id) ?? null,
-
-    // Reactive computed getter
-    getVisibleItems: computed((): MyDTO[] => state.items.filter((x) => x.isVisible)),
-  };
-
-  // 7. Return
-  return { ...toRefs(state), ...actions, ...getters };
-});
-
-// 8. HMR
-if (import.meta.hot) {
-  import.meta.hot.accept(acceptHMRUpdate(useMyStore, import.meta.hot));
-}
-```
-
----
-
-## API Endpoints (Generated, Observable-First)
-
-All API endpoints are **auto-generated** in `src/types/api/generated/` and **always return `Observable<T>`** — never Promises.
-
-**Never** instantiate generated classes directly. Import the pre-instantiated singleton from `@api`:
-
-```typescript
-// ✅ Correct
-import { plexServerApi, downloadApi } from '@api';
-
-// ❌ Wrong — never do this
-import { PlexServerApi } from '@api/generated/PlexServer';
-const api = new PlexServerApi();
-```
-
-Every response shape is `{ isSuccess: boolean, value?: T }`. Always guard on `isSuccess`:
-
-```typescript
-myApi.getSomething(id).pipe(
-  tap((result) => {
-    if (result.isSuccess && result.value) {
-      // safe to use result.value
-    }
-  }),
-)
-```
-
----
-
-## RxJS Patterns
-
-Reaparr stores are **heavily RxJS**. Use operators instead of async/await:
-
-| Pattern | Use |
-|---|---|
-| Transform result | `map((r) => r.value)` |
-| Side-effect (state update) | `tap((r) => { if (r.isSuccess) state.items = r.value; })` |
-| Chain calls | `switchMap((r) => r.isSuccess ? otherApi.call() : of(r))` |
-| Error recovery | `catchError((e) => { Log.error(e); return of(fallback); })` |
-| Conditional chain | `switchMap((r) => r.isSuccess ? nextCall() : of(r))` |
-
-**Never** subscribe inside actions — callers subscribe. The exception is `setup()`, which subscribes to SignalR notifications internally.
-
----
-
-## State Mutation Rules
-
-| Mutation | Pattern |
-|---|---|
-| Replace array | `state.items = newArray` |
-| Update one element | `state.items.splice(idx, 1, updated)` — never `state.items[idx] = ...` |
-| Add element | `state.items.push(item)` |
-| Remove element | `state.items = state.items.filter(...)` |
-| Reset | `Object.assign(state, cloneDeep(defaultState))` |
-
----
-
-## Getters: Plain vs Computed
-
-```typescript
-const getters = {
-  // Plain function — non-reactive, parameterized lookup
-  getItem: (id: number): MyDTO | null =>
-    state.items.find((x) => x.id === id) ?? null,
-
-  // computed() — reactive, no parameters, used in templates
-  getVisibleItems: computed((): MyDTO[] =>
-    state.items.filter((x) => x.isVisible)
-  ),
-};
-```
-
-Use `computed()` only when the getter is reactive and used directly in templates without arguments.
-
----
+- **Downloads:** follow `reaparr-download-lifecycle` for the wire contract. `applyDownloadPatch` updates changing values on indexed nodes, preserving stable metadata. Keep its array-keyed index consistent with subtree deletion. `finishSnapshot` ignores superseded responses and replays buffered patches newer than the response watermark per server. Unknown nodes can require a new snapshot; don't loop on failed or cancelled reads. Reset sequence state on reconnect.
+- **Actions:** start, stop, pause and restart rely on patches. Clear and delete request a snapshot only after success. Respect `deleteSelectedDownloads`' intersection with the IDs originally confirmed; never expand the target after a refresh. In `serverStore`, distinguish accepted server deletion from physical cleanup; test the later failure/recovery path, not just the immediate response.
+- **Mutation:** use `splice` for a single replacement, `push` to append, and replace the array for a new authoritative list. Preserve unchanged objects when processing frequent patches. Use a plain function for a parameterized lookup, `computed` for reactive derived values, not a mirror of existing state.
 
 ## Naming & Registration
 
@@ -204,54 +42,4 @@ Use `computed()` only when the getter is reactive and used directly in templates
 - File name: `<name>Store.ts` in `src/store/`
 - Barrel export: add `export * from './<name>Store';` to `src/store/index.ts`
 
-**Add `StoreNames` entry first** — the enum is in `@interfaces`, not auto-generated.
-
----
-
-## Path Aliases
-
-| Alias | Resolves to |
-|---|---|
-| `@api` | `src/types/api/` (generated API singletons at `index.ts`) |
-| `@dto` | DTOs |
-| `@interfaces` | Interfaces, enums (`StoreNames`, `ISetupResult`) |
-| `@store` | Store barrel (`src/store/index.ts`) |
-
----
-
-## Logging & Utilities
-
-### Logging — always use `consola`
-
-```typescript
-import Log from 'consola'; // MUST be the first import in the file
-```
-
-Never use `console.log`, `console.error`, `console.warn`, or any other `console.*`. Use `Log.log`, `Log.error`, `Log.warn`, `Log.info`, etc.
-
-### Utility functions — always prefer `lodash-es`
-
-Before writing any custom utility (sort, clone, group, deduplicate, merge, pick, omit, …), check `lodash-es` first. Import only what you need:
-
-```typescript
-import { cloneDeep, orderBy, groupBy, uniqBy, merge, pick, omit } from 'lodash-es';
-```
-
-Never hand-roll implementations that lodash-es already provides.
-
----
-
-
-
-| Mistake | Fix |
-|---|---|
-| Using `async/await` in actions | Replace with RxJS operators |
-| Using `console.log` / `console.error` | Use `import Log from 'consola'` and `Log.log` / `Log.error` |
-| Re-implementing utility functions | Prefer `lodash-es` — `cloneDeep`, `orderBy`, `groupBy`, `uniqBy`, `merge`, etc. |
-| Calling `subscribe()` inside non-setup actions | Return the Observable; caller subscribes |
-| `state.items[i] = x` for array element update | Use `state.items.splice(i, 1, x)` |
-| Importing generated API class and newing it | Import singleton from `@api` |
-| Missing `$reset()` | Always include; uses `Object.assign(state, cloneDeep(defaultState))` |
-| Missing HMR block | Always add `acceptHMRUpdate` at file end |
-| Wrong internal order | Follow the 8-step order above exactly |
-| Forgetting `StoreNames` entry | Add to enum in `@interfaces` before wiring store |
+Check aliases in `nuxt.config.ts`. Test through `reaparr-frontend-unit-tests`: count actual requests, delay a response past a newer event and check state after reset where relevant.

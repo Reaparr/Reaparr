@@ -74,9 +74,9 @@ Existing resources are updated; missing resources are created with `forceSave=tr
 
 ### Update
 
-`PUT /api/Integration/Sonarr/{integrationId}/Configure` updates name, URL, API key, category, and download folder. Current behavior changes a configured integration to `ChangesPending` only when the category changes. This differs from Radarr, which also reacts to URL and API-key changes. Preserve or deliberately reconcile that contract; do not assume symmetry.
+`PUT /api/Integration/Sonarr/{integrationId}/Configure` updates name, URL, API key, category, and download folder. A configured integration becomes `ChangesPending` when URL, Sonarr API key, or category changes. A URL or API-key change also resets the connection-test status to `Unknown` and clears the stored test result. Setup must run again to reconcile Sonarr resources.
 
-Sonarr update validation requires an absolute HTTP(S) URL without query or fragment.
+Sonarr update validation requires an absolute HTTP(S) URL.
 
 ### Delete
 
@@ -131,7 +131,7 @@ Route: `/api/public/integrations/{integrationId}/indexer/api`.
 - any query type with no query, IDs, season, or episode -> RSS
 - otherwise -> active search
 
-Sonarr's `/api/v3/indexer/test` sends a queryless TV request. It therefore executes `GetTorznabRssFeedCommand`, not `SearchTvCommand`. Diagnose setup-validation latency on the RSS path first.
+Sonarr's `/api/v3/indexer/test` sends a queryless TV request. It therefore executes `GetTorznabRssFeedCommand`, not `SearchTvShowCommand`. Diagnose setup-validation latency on the RSS path first.
 
 The RSS path must remain bounded:
 
@@ -140,8 +140,8 @@ The RSS path must remain bounded:
 3. Apply server/library/category eligibility only to each bounded episode-data batch.
 4. Project and globally order at most `offset + limit + 1` candidates.
 
-The parent index must cover those columns in the same sequence; SQLite can reverse-scan the existing ascending composite index for this all-descending query. `PlexServerId` plus `PlexApiRatingKey` is the unique Plex media identity, so a database `Id` tie-breaker is unnecessary. Predicates that force table lookups can still turn a 100-item validation feed into a multi-second scan, especially on Unraid `/mnt/user` storage and during media-overview warmup.
-Use exactly `AddedAt DESC`, `PlexServerId DESC`, and `PlexApiRatingKey DESC` in the parent query, media-data query, and final in-memory merge. Do not add database IDs, machine identifiers, media IDs, or part IDs as additional RSS sort keys.
+The parent index must cover those columns in the same sequence; SQLite can reverse-scan the existing ascending composite index for this all-descending query. Predicates that force table lookups can still turn a 100-item validation feed into a multi-second scan, especially on Unraid `/mnt/user` storage and during media-overview warmup.
+Use exactly `AddedAt DESC`, `PlexServerId DESC`, then `PlexApiRatingKey DESC` in the parent query, media-data query, and final in-memory merge, appending the row `Id` (`DataId` in the merge) as the final deterministic tie-breaker. Do not add machine identifiers, media IDs, or part IDs as additional RSS sort keys beyond that single `Id` tie-breaker.
 
 ### qBittorrent compatibility
 
@@ -181,8 +181,7 @@ Do not mechanically copy Radarr behavior into Sonarr:
 - Sonarr accepts Episode torrents; Radarr accepts Movie torrents.
 - Sonarr external cleanup accumulates failures; Radarr cleanup is fail-fast.
 - `TestAllSonarrDownloadClientsAsync` requires a 2xx response; Radarr also treats `400 Bad Request` as an accepted test result.
-- Sonarr setup cancellation currently emits fewer early progress updates than Radarr.
-- Sonarr update marks `ChangesPending` only for category changes; Radarr includes URL and API-key changes.
+- Sonarr's download-client setup emits a `Connecting` failure progress update in its timeout/HTTP-error catch blocks; Radarr's does not.
 
 When harmonizing an intentional difference, update both implementations and their observable tests in one change.
 

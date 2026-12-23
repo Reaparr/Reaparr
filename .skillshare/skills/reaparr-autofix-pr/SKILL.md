@@ -79,7 +79,7 @@ A green pipeline means only that the pipeline is green. The user decides whether
 
 ## Authorization Model
 
-Invoking this skill is explicit authorization to make narrowly scoped pipeline-repair commits and push them to the existing current-branch PR without asking before each commit or push.
+Loading this skill does not authorize writes. The automatic delivery loop requires explicit user authorization to commit and push pipeline repairs on this PR. With that authorization, do not ask again for each in-scope batch. Otherwise stop at the authorized boundary.
 
 That standing authorization covers only changes directly justified by a failure in the current GitHub CI run. It does not authorize feature changes, broad refactors, history rewriting, PR metadata changes, branch changes, or merging.
 
@@ -121,19 +121,7 @@ At the beginning of a repair session, reread:
 
 The checked-in workflow is canonical. Do not rely on a stale gate list in this skill if the workflow has changed.
 
-The current workflow includes these possible gates:
-
-- `Actionlint` for `.github/**` changes, with shellcheck and pyflakes enabled;
-- frontend TypeScript typecheck;
-- frontend Vitest unit tests;
-- frontend ESLint;
-- frontend Cypress integration tests in Firefox, parallelized through Cypress Cloud;
-- backend locked restore and solution build on .NET 10;
-- every backend TUnit project in the workflow's unit-test matrix;
-- backend integration tests;
-- code-coverage report generation;
-- Docker builds for amd64 and arm64;
-- desktop builds for Windows, Linux, and macOS.
+Derive the applicable gates from job conditions, path filters and matrices for this SHA. Check the composite setup actions and `global.json` for SDK selection. Distinguish ClientApp's local Firefox script from CI's pinned Chrome and `cypress-split` shards (see `reaparr-frontend-integration-tests`). InspectCode groups may continue past the test deadline; a green test matrix alone is not a green workflow.
 
 Trust the workflow conditions when deciding whether a skipped job is legitimately non-applicable. Docker and desktop reusable workflows are downstream pipeline gates and must be monitored even when frontend/backend path-filtered jobs are skipped.
 

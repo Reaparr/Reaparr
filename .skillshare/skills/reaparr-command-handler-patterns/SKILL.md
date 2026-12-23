@@ -1,6 +1,6 @@
 ---
 name: reaparr-command-handler-patterns
-description: Use when creating or updating Reaparr backend FastEndpoints command/handler pairs (`ICommand` + `ICommandHandler`), especially when adding validators, Result-based responses, and command dispatch via `ICommandExecutor`.
+description: Use when creating, changing or reviewing Reaparr backend commands, handlers, validators, Result propagation and ICommandExecutor dispatch.
 ---
 
 # Reaparr Command/Handler Patterns
@@ -35,7 +35,7 @@ This keeps validation/error middleware and handler composition consistent with t
 ## When to Use
 
 Use this skill when:
-- creating a new command/handler pair in backend projects (`Application`, `BackgroundJobs`, `PlexApi`, etc.)
+- creating or reviewing a command/handler pair in `Application`, its feature jobs, `PlexApi` or another backend project
 - adding validation rules for a command
 - wiring command-to-command dispatch with `ICommandExecutor`
 - updating existing handlers to follow Reaparr Result/logging conventions
@@ -53,7 +53,6 @@ For endpoint inheritance and organization, use `reaparr-backend`; for frontend w
 Example references:
 - `src/Application/PlexDownloads/Start/StartDownloadTaskCommand.cs`
 - `src/Application.Contracts/PlexDownloads/Stop/StopDownloadTaskCommand.cs`
-- `src/BackgroundJobs.Contracts/QueueLibrarySyncJobCommand.cs`
 
 ### 2) Validator
 
@@ -62,13 +61,13 @@ Example references:
 - Add guard rules for required/invalid inputs (`NotEmpty`, `GreaterThan(0)`, `Must(...)`, etc.).
 
 Example references:
-- `src/Application/PlexDownloads/Execute/DownloadClient/GetDashDownloadUrlCommand.cs`
-- `src/BackgroundJobs/LibrarySync/Commands/QueueLibrarySyncJob/QueueLibrarySyncJobCommandHandler.cs`
+- `src/Application/PlexDownloads/Start/StartDownloadTaskCommand.cs`
+- `src/Application/PlexLibraries/_BackgroundJobs/LibrarySync/Commands/QueueLibrarySyncJobCommand.cs`
 
 ### 3) Handler
 
 - Implement `ICommandHandler<TCommand, TResult>`.
-- Inject Serilog logger as `ILogger log` and assign with explicit constructor assignment:
+- Inject only dependencies the operation uses. For direct logging use `ILogger log` and explicit constructor assignment:
   - `_log = log.ForContext<YourHandler>();`
 - Prefer `var` for locals.
 - Return `Result`/`Result<T>` only; never return `null`.
@@ -76,83 +75,53 @@ Example references:
 
 Example references:
 - `src/Application/PlexServers/RefreshAccess/RefreshPlexServerAccessCommand.cs`
-- `src/Application/PlexDownloads/Continue/ContinueDownloadTaskCommand.cs`
+- `src/Application/PlexLibraries/_BackgroundJobs/LibrarySync/Commands/QueueLibrarySyncJobCommand.cs`
 - `src/Domain/_Shared/FastEndpoints/CommandExecutor.cs`
 
 ## Error Handling and Result Rules
 
-- Prefer safe result composition patterns:
-  - `return Result.Ok();`
-  - `return Result.Ok(value);`
-  - `return Result.Fail("message").LogError();`
-  - `return Result.Fail(new ExceptionalError(ex)).LogError();`
-- For exception boundaries, use either:
-  - `await Result.Try(async () => { ... })`, or
-  - explicit `try/catch` with `Result.Fail(new ExceptionalError(ex))`
-- Do not swallow unexpected exceptions without converting to a failed `Result`.
+Follow **Result Handling** in `reaparr-backend`. Do not wrap the whole handler or `_commandExecutor.Send(...)` in `Result.Try` or a manual catch. The pipeline already contains command exceptions. Reserve `Result.Try` for a real, otherwise unhandled exception boundary.
+
+- Trust validator guarantees. Check current state and permissions in the handler, not the same input twice.
+- For required work, stop on `IsCancelledOrFailed`, use `LogIfFailed()` and preserve the original errors. Convert only when the enclosing return type differs. Do not throw for handled cancellation or fabricate success after a failed dependency.
+- For deliberately best-effort work, log the result without replacing the primary outcome. Do not remove an existing diagnostic just because another layer may log.
 
 ## Command Pipeline Notes (Reaparr-specific)
 
 - Commands are executed through `ICommandExecutor.Send(...)`.
-- Validation is enforced by command middleware (`ValidationPipeline<TRequest, TResponse>`) for `TResponse : ResultBase`.
-- Keep command responses as `Result`-based types for pipeline compatibility.
+- `ValidationPipeline<TRequest, TResponse>` runs the registered validators and returns their failures before invoking the handler. No registered validator means no validation. Direct handler calls bypass this middleware; do not use them to prove invalid-input rejection.
+- Both middleware and executor require `TResponse : ResultBase, new()`. The middleware converts exceptions from `next()` to `ExceptionalError`; the executor also contains failures during resolution, validation and scope disposal.
+- Await dispatch. Nested commands reuse the current operation, HTTP dispatch borrows request services, and top-level background dispatch owns an async scope. This governs disposal, not transaction sharing or reuse of transient DbContexts. Do not capture a scoped dependency in detached work or bypass the resolver with direct handler execution. See `tests/UnitTests/AppHost.UnitTests/CommandExecutor.UnitTests.cs`.
 
 References:
 - `src/Domain/_Shared/FastEndpoints/ICommandExecutor.cs`
-- `src/Application/_Shared/Config/FastEndpoints/Pipelines/ValidationPipeline.cs`
+- `src/Application.Contracts/_Shared/FastEndpoints/Pipelines/ValidationPipeline.cs`
 
-## Baseline Template
+## Composition examples
 
-Use this as the starting point and adjust fields/rules for the specific command.
+For required discovery, as in `RefreshPlexServerAccessCommandHandler`, handle any domain-specific recovery first. Otherwise guard before reading the payload:
 
 ```csharp
-using FastEndpoints;
-using FluentValidation;
+var result = await _commandExecutor.Send(new GetAccessiblePlexServersCommand(plexAccountId), cancellationToken);
+if (result.IsCancelledOrFailed)
+    return result.ToResult().LogIfFailed();
 
-public record $NAME$Command(string Request) : ICommand<Result<$RETURNTYPE$>>;
-
-public class $NAME$CommandValidator : AbstractValidator<$NAME$Command>
-{
-    public $NAME$CommandValidator()
-    {
-        RuleFor(x => x).NotNull();
-        RuleFor(x => x.Request).NotEmpty().MaximumLength(2000);
-        // Add command-specific rules here...
-    }
-}
-
-public class $NAME$CommandHandler : ICommandHandler<$NAME$Command, Result<$RETURNTYPE$>>
-{
-    private readonly ILogger _log;
-    private readonly ICommandExecutor _commandExecutor;
-
-    public $NAME$CommandHandler(ILogger log, ICommandExecutor commandExecutor)
-    {
-        _log = log.ForContext<$NAME$CommandHandler>();
-        _commandExecutor = commandExecutor;
-    }
-
-    public async Task<Result<$RETURNTYPE$>> ExecuteAsync(
-        $NAME$Command command,
-        CancellationToken cancellationToken
-    )
-    {
-        return await Result.Try(async () =>
-        {
-            var request = command.Request;
-
-            // TODO: implement command logic
-
-            return Result.Ok(default($RETURNTYPE$)!);
-        });
-    }
-}
+var discovery = result.Value;
 ```
+
+For a best-effort dispatch **after durable admission**, as in `QueueLibrarySyncJobCommandHandler`, a failed wake-up does not undo the queued work:
+
+```csharp
+var dispatchResult = await _commandExecutor.Send(new CheckQueuedPlexLibraryToSyncCommand(), cancellationToken);
+dispatchResult.LogIfFailed();
+```
+
+When reviewing, check what was actually persisted and what the caller was promised before choosing between these flows. Do not copy the second pattern for required work.
 
 ## Common Mistakes to Avoid
 
 - Using `ILogger<T>` directly instead of repo convention (`ILogger` + `ForContext<THandler>()`).
 - Omitting validator classes for commands.
 - Returning `null` or raw values where `Result`/`Result<T>` is expected.
-- Forgetting to propagate `cancellationToken` on async calls.
+- Applying one token rule to every call. Follow the backend skill's cost and cleanup rules; preserve deliberate `CancellationToken.None` and propagate the caller token for cancellable work.
 - Putting shared command records in implementation projects when they belong in `*.Contracts`.

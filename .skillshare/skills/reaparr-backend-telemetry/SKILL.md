@@ -72,6 +72,7 @@ Low-noise boundaries:
 - Library sync keeps queue admission and persisted terminal outcomes. Comparison keeps terminal outcomes. Separate `LibrarySyncStarted` and `LibraryComparisonStarted` analytics were removed; native job spans retain execution timing. Do not recreate start events just to time work.
 - Aggregate server connection checks suppress constituent analytics and emit one aggregate result when enabled. Standalone checks retain their own event. Preserve existing periodic-check suppression.
 - Keep logical download lifecycle facts distinct from per-file/attempt spans. Do not turn progress ticks, retries, or every child file into duplicate product-usage counts.
+- Check both general media and photo search. Preserve the exact submitted search text in their existing event fields, not just a flag, length or normalized terms. In `MediaQueryFinished`, term detection gates analytics, not error capture: ordinary browsing should not count as a search, but an unexpected browse failure must still be reported.
 - Log a consumed/handled failure at its owning boundary. In particular, do not reintroduce the redundant DASH final-result log alongside existing terminal-failure logging.
 
 Before reducing coverage further, name the question that remains answerable and the information lost. Measure deployed event/log/span volume before proposing sampling changes; low-noise analytics does not imply low total trace/log volume.
@@ -95,7 +96,21 @@ Quartz helpers carry traceparent, tracestate, and session context in existing jo
 
 Unexpected exceptions use native SDK exception capture through the facade. Expected rejection/cancellation is an outcome, not automatically an error-tracking exception. Request middleware preserves the original exception and excludes ordinary request-abort cancellation. Automatic HTTP instrumentation does not separately record exceptions where explicit error ownership is configured; preserve the ingestion-host exclusion to avoid tracing telemetry's own outbound traffic.
 
+Before diagnosing a missing span, check `Startup.Telemetry.cs`. The proxy path and outbound ingestion/asset destinations are excluded. `RoutineRequestProcessor` removes account-sensitive URL data and suppresses selected fast, successful GET/HEAD spans (including scheduled identity probes, polling, health and static assets). Do not generalize that filter to slow or failed operations.
+
+`AllJobListener` captures unexpected escaped failures, excluding already reported job failures and requested cancellation. Keep this separate from the feature's own handled-result capture and lifecycle publication. Check request scope disposal in `tests/UnitTests/AppHost.UnitTests/Middleware/TelemetryContextMiddleware.UnitTests.cs` and job propagation in `tests/UnitTests/Application.UnitTests/BackgroundServices/Quartz/QuartzTelemetryMetadata.UnitTests.cs`.
+
+### Result exceptions
+
+- Preserve the original exception, its stack and its first capture site through `Result.Try`, direct `ExceptionalError`, `CausedBy`, custom handlers and result conversions. Keep caller file **name**, member and line in diagnostic context, not public error metadata. Respect the existing account privacy boundary.
+- `Telemetry.CaptureErrors` owns traversal. Check every branch of nested and merged results, not just the first match. Capture each distinct unexpected exception instance once per `CaptureErrors` call, even when several errors share it. Preserve cancellation suppression and ordinary rejection semantics. Operational warning logs and exception capture are separate decisions.
+- For a shared change, cover the applicable sync, `Task` and `ValueTask` overloads, payload and non-payload results, forwarding and shared causes. Check the native serialized exception and caller properties, not just the presence of an event. See `tests/UnitTests/Application.UnitTests/Telemetry/TelemetryNativeCapture.UnitTests.cs`.
+
 ## Verification and investigation
+
+For a reported incident, correlate the deployed version, time window, operation and trace with nearby logs before blaming the frame named by PostHog. Check whether the current source already fixes it. Distinguish an actionable defect from an expected rejection, recovered attempt or historical occurrence. Do not declare a production fix from a local test or an old event count.
+
+For coverage claims, first check which release channels actually shipped the change. Measure browser-session propagation on browser-originated work, not all scheduled jobs. Follow one real interaction through its matching event, trace and logs; unrelated samples with similar timestamps do not prove correlation.
 
 For changes, use the smallest relevant checks after all related edits:
 

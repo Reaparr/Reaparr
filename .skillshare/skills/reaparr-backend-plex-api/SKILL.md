@@ -10,7 +10,7 @@ Load `reaparr-backend` first. Use this skill whenever the task depends on what R
 ## What this integration is based on
 
 - **Wire contract:** the [OpenPlexApi specification](https://github.com/OpenPlexApi/OpenPlexApi.Specification) describes the Plex.tv and Plex Media Server (PMS) operations. Identify the host first: `CreateTvClient(...)` targets `https://plex.tv/api/v2`, not a user's server. For PMS, preserve the selected server connection and its token; never send server requests through the cloud factory.
-- **Callable C# API:** `src/PlexApi/PlexApi.csproj` pins the `OpenPlexApi` NuGet package; `src/PlexApi/packages.lock.json` records the resolved dependencies. That package is generated from the spec by [OpenPlexApi.CSharp.SDK](https://github.com/OpenPlexApi/OpenPlexApi.CSharp.SDK) using OpenAPI Generator `7.28.0` (`csharp`, `generichost`) with custom templates exposing a single disposable `IPlexClient` / `PlexClient` facade and generic `IApiResponse<T>` / `IApiResponse` responses. Always check the pinned SDK version and its generated `OpenPlexApi.Api`, `OpenPlexApi.Client`, and `OpenPlexApi.Model` types rather than guessing from upstream `master`.
+- **Callable C# API:** `src/PlexApi/PlexApi.csproj` pins the `OpenPlexApi` package; `src/PlexApi/packages.lock.json` records resolved dependencies. Check that version's generated API, client and models, not the default branch of [OpenPlexApi.CSharp.SDK](https://github.com/OpenPlexApi/OpenPlexApi.CSharp.SDK).
 - **Reaparr contract:** the existing command, its consumers, and their behavior tests determine what must survive any change.
 
 ## Change the outbound call, not its callers
@@ -18,7 +18,7 @@ Load `reaparr-backend` first. Use this skill whenever the task depends on what R
 1. Identify the existing handler and which callers depend on its success payload, Plex errors, status codes, or cancellation. Change that outbound operation in place. For a new operation, follow the nearest operation folder and `reaparr-command-handler-patterns`: expose a Reaparr `ICommand<Result<T>>` and Reaparr DTO/result type in `src/PlexApi.Contracts` when consumed across projects; implement it in `src/PlexApi`. An SDK method does not, by itself, need a new Reaparr HTTP route.
 2. Create the client via `IPlexApiClientFactory` (`using var client = ...`) and **call the generated SDK operation directly inside the handler**:
    - **Plex.tv (`https://plex.tv/api/v2`):** `using var client = _plexApiClientFactory.CreateTvClient(authToken, clientId, options);`
-   - **PMS by server ID (resolves server token, account `ClientId`, and chosen connection URL):** `var clientResult = await _plexApiClientFactory.CreateClientAsync(plexServerId, ...); using var client = clientResult.Value;`
+   - **PMS by server ID:** use `CreateClientAsync` to resolve the server token, account `ClientId` and chosen connection. Guard the result before accessing `.Value` as in the PMS example below.
    - **PMS with explicit options (e.g., probes, custom URL, or explicit `ClientId`):** `using var client = _plexApiClientFactory.CreateClient(authToken, options);` or `CreateClient(options);` (omits `X-Plex-Client-Identifier` when `options.ClientId` is null/empty; never invent a hardcoded default client ID).
    - `X-Plex-Token` and `X-Plex-Client-Identifier` are bound on `PlexClient` instantiation, not passed to individual API methods. Never put credentials on shared static `HttpClient` defaults or reuse one `PlexClient` across different destinations/accounts.
    - Keep generated `OpenPlexApi.Model` types inside `src/PlexApi`; do not expose them in `src/PlexApi.Contracts` or add a wrapper service/interface per endpoint.
@@ -50,38 +50,17 @@ if (response.IsCancelledOrFailed)
 
 On success, map in the same handler with `response.Map(account => new PlexSignInCommandResult { ... })`.
 
-### Call-site syntax: PMS server call
+### PMS server call
 
-For PMS operations backed by a stored server (`CreateClientAsync` resolves token, account `ClientId`, and connection URL):
-
-```csharp
-var clientResult = await _plexApiClientFactory.CreateClientAsync(
-    plexLibrary.PlexServerId,
-    timeout: 30,
-    retryCount: 3,
-    cancellationToken: ct
-);
-if (clientResult.IsCancelledOrFailed)
-    return clientResult.ToResult().LogIfFailed();
-
-using var client = clientResult.Value;
-var response = await client
-    .Content.ListContentAsync(
-        libraryKey,
-        xPlexContainerStart: 0,
-        xPlexContainerSize: 0,
-        type: (MediaType)mediaType.ToPlexMetadataTypeId(),
-        sort: "titleSort:asc",
-        cancellationToken: ct
-    )
-    .ToResponse();
-```
+See `src/PlexApi/PlexLibrary/GetLibraryMedia/GetLibraryMediaTotalsCommand.cs` for `CreateClientAsync`, guarded disposal and `ListContentAsync`. The zero-size request is for progress totals only. Missing estimates are recoverable there; do not copy that recovery into inventory retrieval.
 
 ## Transport, retries, and request options
 
 - `PlexApiClientFactory` obtains a single default `HttpClient` from `IHttpClientFactory` backed by `DefaultHttpClientRetryHandler` (Polly v8).
-- Per-client `Timeout`, `RetryCount` (including `0`, handled natively by Polly with an empty pass-through pipeline), `RetryProgressAction`, and sanitized `AdditionalQuery` (applied with Flurl) flow through `PlexApiClientOptions` and `PlexClient`'s `configureRequest` callback into `HttpRequestMessage.Options` (`SetRetryCount` / `SetRetryProgressCallback`).
-- Never write custom retry loops in handlers, stack extra `HttpClient` wrappers, or introduce `AsyncLocal` callback scopes. If the default transport causes a concrete consumer-visible problem, show the failing behavior and get explicit agreement before adding transport infrastructure.
+- `PlexApiClientFactory.CreateClientCore` disables the client-wide timeout and sets a **per-attempt** timeout and JSON buffering on the request. A retry count of zero means one attempt, not an unlimited timeout. Keep `RetryProgressAction` distinct from `OnTimeoutRetry`. `AdditionalQuery` overrides allowed URL keys after protected keys are excluded; it is not a retry option.
+- Check the factory's registered converters before diagnosing an SDK defect. Credits-marker preferences, decision payload numbers and server resources have targeted handling. Use the real factory in tests so these conversions and request options run; see `tests/UnitTests/PlexApi.UnitTests/PlexApiClient/PlexApiClientFactory.Execution.UnitTests.cs`.
+- `DefaultHttpClientRetryHandler` limits Plex retries to GET/HEAD and budgets the entire operation. A 429 delay must leave room for another full attempt; returning the response can be intentional. Preserve this in `tests/UnitTests/Application.UnitTests/Config/HttpClient/DefaultHttpClientRetryHandler.UnitTests.cs`. Do not stack retry loops, HTTP wrappers or callback scopes in handlers.
+- Before proposing backoff, trace one failing request through transport retries and the library pager. Retrying the same request and retrying a smaller page solve different problems. Check what the current branch already does, count actual HTTP attempts, and verify that recovery resumes at the same offset without skipping or duplicating records. A recovered attempt is not a failed sync.
 
 ## Reference handlers
 
@@ -92,10 +71,14 @@ var response = await client
 
 ## Maintaining an operation and upstream fixes
 
+- For a deserialization failure, identify the operation, JSON path, offending wire value/type and expected model type from a minimal sanitized excerpt. Compare the pinned SDK and factory converters first. Use the existing `ToResponse()` diagnostic rather than adding payload logging or catches to individual handlers. Check sibling response models. Verify the caller preserves inventory on failed decoding, distinct from a valid empty response (backend **Plex API authority**).
+- For sync, distinguish **progress estimates** from **inventory integrity**. A missing or stale preflight count alone must not reject usable media. Filter isolated invalid or duplicate records where the operation allows it. Preserve the operation's paging guarantees: a stalled page or failed retrieval is not proof of an empty library. Test valid empty, usable records with a bad estimate, and incomplete retrieval separately when changing this logic.
+- Keep expected transport failures at the shared response boundary. Check typed and bodyless operations together: caller cancellation, timeout and connection refusal must remain distinguishable without turning routine failures into unexpected exception reports. Do not discard unexpected causes to reduce noise.
+
 - All outbound Plex API handlers in `src/PlexApi` use `OpenPlexApi`. Never add new `LukeHagar.PlexAPI.SDK` (Speakeasy) calls (it remains only in `PlexApi.Contracts` / `tests/BaseTests` fake-data builders and a few legacy mapper overloads until tests are migrated).
 - If a signature, enum name, or payload looks wrong, compare the real Plex wire traffic (secrets removed), the matching revision of `OpenPlexApi.Specification`, and the generated code in `OpenPlexApi.CSharp.SDK`:
   - Wrong path, content type, parameter, `required` list, or enum naming (`x-enum-varnames` with double-quoted `PascalCase` names, keeping `enum` wire values unchanged) belongs in `OpenPlexApi.Specification`.
-  - Generator template or mapping issues belong in `OpenPlexApi.CSharp.SDK` (`templates/libraries/generichost/` and `scripts/generate.sh`), released via `.github/workflows/regenerate.yml` and consumed as a pinned `OpenPlexApi` NuGet package.
+  - Generator template or mapping issues belong in the upstream `OpenPlexApi.CSharp.SDK` repository. Inspect its generation configuration and release workflow at the matching revision, then consume the released package through Reaparr's pin.
   - Never patch generated C# or vendor a local SDK copy inside Reaparr.
 - On an `OpenPlexApi` NuGet upgrade, update the version pin in `src/PlexApi/PlexApi.csproj` and solution `packages.lock.json` files together, align any renamed enum members/models, and run `Reaparr.PlexApi.UnitTests` and affected caller tests. Update this skill if the maintained pattern changes.
 
