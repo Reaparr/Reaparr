@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Reaparr.Data.Migrations;
 
 /// <inheritdoc />
-public partial class _20261223163146_AddPlexServerDeletionState : Migration
+public partial class _20261223225136_AddPlexServerDeletionState : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -19,6 +19,16 @@ public partial class _20261223163146_AddPlexServerDeletionState : Migration
             nullable: false,
             defaultValue: "Active")
             .Annotation("Relational:ColumnOrder", 25);
+
+        migrationBuilder.AddColumn<string>(
+            name: "SubscriptionStatus",
+            table: "PlexAccounts",
+            type: "TEXT",
+            unicode: false,
+            maxLength: 20,
+            nullable: false,
+            defaultValue: "Unknown")
+            .Annotation("Relational:ColumnOrder", 15);
     }
 
     /// <inheritdoc />
@@ -27,5 +37,9 @@ public partial class _20261223163146_AddPlexServerDeletionState : Migration
         migrationBuilder.DropColumn(
             name: "DeletionState",
             table: "PlexServers");
+
+        migrationBuilder.DropColumn(
+            name: "SubscriptionStatus",
+            table: "PlexAccounts");
     }
 }

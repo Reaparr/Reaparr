@@ -15,7 +15,7 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261223163146_AddPlexServerDeletionState";
+    public override string LastMigrationId => "20261223225136_AddPlexServerDeletionState";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1604,6 +1604,15 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                 b.Property<long>("PlexId")
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(7);
+
+                b.Property<string>("SubscriptionStatus")
+                    .IsRequired()
+                    .ValueGeneratedOnAdd()
+                    .HasMaxLength(20)
+                    .IsUnicode(false)
+                    .HasColumnType("TEXT")
+                    .HasDefaultValue("Unknown")
+                    .HasColumnOrder(15);
 
                 b.Property<string>("Title")
                     .IsRequired()

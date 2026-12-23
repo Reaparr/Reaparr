@@ -11,8 +11,8 @@ using Reaparr.Data;
 namespace Reaparr.Data.Migrations;
 
 [DbContext(typeof(ReaparrDbContext))]
-[Migration("20261223163146_AddPlexServerDeletionState")]
-partial class _20261223163146_AddPlexServerDeletionState
+[Migration("20261223225136_AddPlexServerDeletionState")]
+partial class _20261223225136_AddPlexServerDeletionState
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -1602,6 +1602,15 @@ partial class _20261223163146_AddPlexServerDeletionState
                 b.Property<long>("PlexId")
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(7);
+
+                b.Property<string>("SubscriptionStatus")
+                    .IsRequired()
+                    .ValueGeneratedOnAdd()
+                    .HasMaxLength(20)
+                    .IsUnicode(false)
+                    .HasColumnType("TEXT")
+                    .HasDefaultValue("Unknown")
+                    .HasColumnOrder(15);
 
                 b.Property<string>("Title")
                     .IsRequired()
