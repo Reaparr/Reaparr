@@ -121,12 +121,7 @@ public class ValidatePlexTvTokenCommandHandlerUnitTests : BaseUnitTest
         result.Value.AuthenticationToken.ShouldBe("returned-token");
         result.Value.Is2Fa.ShouldBeTrue();
         result.Value.IsValidated.ShouldBeTrue();
-        result.Value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Inactive);
-        result.Value.HasPlexPass.ShouldBeFalse();
-        result.Value.HasRemoteWatchPass.ShouldBeFalse();
-        result.Value.SubscriptionDescription.ShouldBeNull();
-        result.Value.SubscriptionPlan.ShouldBeNull();
-        result.Value.SubscribedAt.ShouldBeNull();
+        result.Value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.None);
         transport.Verify();
         Mock.Mock<IHttpClientFactory>().Verify();
     }
@@ -150,22 +145,24 @@ public class ValidatePlexTvTokenCommandHandlerUnitTests : BaseUnitTest
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
-        result.Value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Active);
-        result.Value.HasPlexPass.ShouldBeTrue();
-        result.Value.HasRemoteWatchPass.ShouldBeFalse();
-        result.Value.SubscriptionDescription.ShouldBe("Plex Pass");
-        result.Value.SubscriptionPlan.ShouldBe("yearly");
-        result.Value.SubscribedAt.ShouldBe(new DateTime(2024, 7, 1, 8, 0, 0, DateTimeKind.Utc));
+        result.Value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.PlexPass);
     }
 
     [Test]
-    public async Task ShouldMapRemoteWatchPass_WhenPlexReturnsRemoteWatchEntitlementOnly()
+    [Arguments("""["remote-watch-pass", "plex-pass"]""", PlexSubscriptionStatus.PlexPass)]
+    [Arguments("""["plex-pass", "remote-watch-pass"]""", PlexSubscriptionStatus.PlexPass)]
+    [Arguments("""["remote-watch-pass"]""", PlexSubscriptionStatus.RemoteWatchPass)]
+    [Arguments("[]", PlexSubscriptionStatus.None)]
+    public async Task ShouldSelectHighestPass_WhenPlexReturnsEntitlements(
+        string entitlements,
+        PlexSubscriptionStatus expected
+    )
     {
         // Arrange
         using var fixture = new PlexApiHttpClientFixture(Log);
         var factory = fixture.CreateFactory(
             HttpStatusCode.OK,
-            """{"id":42,"uuid":"plex-account","username":"sample-user","title":"Sample account","friendlyName":"Sample account","email":"user@example.com","authToken":"returned-token","joinedAt":1577836800,"hasPassword":true,"twoFactorEnabled":false,"subscription":{"active":false,"status":"Inactive"},"subscriptions":[],"entitlements":["remote-watch-pass"]}"""
+            $$"""{"id":42,"uuid":"plex-account","username":"sample-user","title":"Sample account","friendlyName":"Sample account","email":"user@example.com","authToken":"returned-token","joinedAt":1577836800,"hasPassword":true,"twoFactorEnabled":false,"subscription":{"active":false,"status":"Inactive","plan":"plex-pass"},"subscriptions":[],"entitlements":{{entitlements}}}"""
         );
 
         // Act
@@ -177,11 +174,6 @@ public class ValidatePlexTvTokenCommandHandlerUnitTests : BaseUnitTest
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
-        result.Value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Active);
-        result.Value.HasPlexPass.ShouldBeFalse();
-        result.Value.HasRemoteWatchPass.ShouldBeTrue();
-        result.Value.SubscriptionDescription.ShouldBeNull();
-        result.Value.SubscriptionPlan.ShouldBeNull();
-        result.Value.SubscribedAt.ShouldBeNull();
+        result.Value.SubscriptionStatus.ShouldBe(expected);
     }
 }

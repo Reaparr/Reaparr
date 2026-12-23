@@ -33,12 +33,7 @@ public class PlexSignInCommandHandlerUnitTests : BaseUnitTest
         result.Value.Password.ShouldBe(command.Password);
         result.Value.AuthenticationToken.ShouldBe("returned-token");
         result.Value.Is2Fa.ShouldBeFalse();
-        result.Value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Inactive);
-        result.Value.HasPlexPass.ShouldBeFalse();
-        result.Value.HasRemoteWatchPass.ShouldBeFalse();
-        result.Value.SubscriptionDescription.ShouldBeNull();
-        result.Value.SubscriptionPlan.ShouldBeNull();
-        result.Value.SubscribedAt.ShouldBeNull();
+        result.Value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.None);
     }
 
     [Test]
@@ -64,12 +59,7 @@ public class PlexSignInCommandHandlerUnitTests : BaseUnitTest
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
-        result.Value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Active);
-        result.Value.HasPlexPass.ShouldBeTrue();
-        result.Value.HasRemoteWatchPass.ShouldBeFalse();
-        result.Value.SubscriptionDescription.ShouldBe("Plex Pass");
-        result.Value.SubscriptionPlan.ShouldBe("lifetime");
-        result.Value.SubscribedAt.ShouldBe(new DateTime(2020, 5, 15, 10, 30, 0, DateTimeKind.Utc));
+        result.Value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.PlexPass);
     }
 
     [Test]
@@ -95,22 +85,21 @@ public class PlexSignInCommandHandlerUnitTests : BaseUnitTest
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
-        result.Value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Active);
-        result.Value.HasPlexPass.ShouldBeFalse();
-        result.Value.HasRemoteWatchPass.ShouldBeTrue();
-        result.Value.SubscriptionDescription.ShouldBe("Remote Watch Pass");
-        result.Value.SubscriptionPlan.ShouldBe("monthly");
-        result.Value.SubscribedAt.ShouldBe(new DateTime(2025, 5, 1, 12, 0, 0, DateTimeKind.Utc));
+        result.Value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.RemoteWatchPass);
     }
 
     [Test]
-    public async Task ShouldMapBothPasses_WhenSubscriptionsListContainsPlexPassAndRemoteWatchPass()
+    [Arguments(
+        """[{"active":true,"status":"Active","plan":"lifetime","subscribedAt":"2021-01-01T00:00:00Z","features":["pass","hardware_transcoding"]},{"active":true,"status":"Active","plan":"remote-watch-pass-monthly","subscribedAt":"2025-06-01T00:00:00Z","features":["remote_watch"]}]"""
+    )]
+    [Arguments("""[{"active":true,"status":"Active","features":["remote_watch","plex-pass"]}]""")]
+    public async Task ShouldPreferPlexPass_WhenBothPassesAreActive(string subscriptions)
     {
         // Arrange
         using var fixture = new PlexApiHttpClientFixture(Log);
         var factory = fixture.CreateFactory(
             HttpStatusCode.Created,
-            """{"id":42,"uuid":"user-42","username":"sample-user","title":"Sample","friendlyName":"Sample","email":"user@example.test","authToken":"returned-token","joinedAt":1577836800,"hasPassword":true,"twoFactorEnabled":false,"subscription":{"active":false,"status":"Inactive"},"subscriptions":[{"active":true,"status":"Active","plan":"lifetime","subscribedAt":"2021-01-01T00:00:00Z","features":["pass","hardware_transcoding"]},{"active":true,"status":"Active","plan":"remote-watch-pass-monthly","subscribedAt":"2025-06-01T00:00:00Z","features":["remote_watch"]}],"pastSubscriptions":[],"trials":[]}"""
+            $$"""{"id":42,"uuid":"user-42","username":"sample-user","title":"Sample","friendlyName":"Sample","email":"user@example.test","authToken":"returned-token","joinedAt":1577836800,"hasPassword":true,"twoFactorEnabled":false,"subscription":{"active":false,"status":"Inactive"},"subscriptions":{{subscriptions}},"pastSubscriptions":[],"trials":[]}"""
         );
         var command = new PlexSignInCommand
         {
@@ -126,15 +115,11 @@ public class PlexSignInCommandHandlerUnitTests : BaseUnitTest
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
-        result.Value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Active);
-        result.Value.HasPlexPass.ShouldBeTrue();
-        result.Value.HasRemoteWatchPass.ShouldBeTrue();
-        result.Value.SubscriptionPlan.ShouldBe("lifetime");
-        result.Value.SubscribedAt.ShouldBe(new DateTime(2021, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        result.Value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.PlexPass);
     }
 
     [Test]
-    public async Task ShouldPreserveRawSubscriptionDetailsWithoutMisclassifying_WhenPlexReturnsUnknownActiveTier()
+    public async Task ShouldReturnNone_WhenActiveSubscriptionGrantsNeitherPass()
     {
         // Arrange
         using var fixture = new PlexApiHttpClientFixture(Log);
@@ -156,12 +141,7 @@ public class PlexSignInCommandHandlerUnitTests : BaseUnitTest
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
-        result.Value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Active);
-        result.Value.HasPlexPass.ShouldBeFalse();
-        result.Value.HasRemoteWatchPass.ShouldBeFalse();
-        result.Value.SubscriptionDescription.ShouldBe("Plex Arcade");
-        result.Value.SubscriptionPlan.ShouldBe("arcade-monthly");
-        result.Value.SubscribedAt.ShouldBe(new DateTime(2025, 2, 3, 4, 5, 6, DateTimeKind.Utc));
+        result.Value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.None);
     }
 
     [Test]

@@ -7,7 +7,7 @@ namespace Reaparr.Application;
 public record GetAllPlexAccountsEndpointRequest
 {
     /// <summary>
-    /// NOTE: This constructor is needed to make the query param optional in the front-end typescript-api generation.
+    /// NOTE: This constructor is needed to make the query params optional in the front-end typescript-api generation.
     /// </summary>
     public GetAllPlexAccountsEndpointRequest(bool enabledOnly = false)
     {
@@ -25,13 +25,11 @@ public class GetAllPlexAccountsEndpoint : Endpoint<GetAllPlexAccountsEndpointReq
 {
     private readonly ILogger _log;
     private readonly IReaparrDbContext _dbContext;
-    private readonly ICommandExecutor _commandExecutor;
 
-    public GetAllPlexAccountsEndpoint(ILogger log, IReaparrDbContext dbContext, ICommandExecutor commandExecutor)
+    public GetAllPlexAccountsEndpoint(ILogger log, IReaparrDbContext dbContext)
     {
         _log = log.ForContext<GetAllPlexAccountsEndpoint>();
         _dbContext = dbContext;
-        _commandExecutor = commandExecutor;
     }
 
     public override void Configure()
@@ -47,51 +45,12 @@ public class GetAllPlexAccountsEndpoint : Endpoint<GetAllPlexAccountsEndpointReq
     public override async Task HandleAsync(GetAllPlexAccountsEndpointRequest req, CancellationToken ct)
     {
         _log.Here().DebugApiCall(HttpContext, req);
-        var query = _dbContext
-            .PlexAccounts.Include(x => x.PlexAccountServers)
-            .Include(x => x.PlexAccountLibraries)
-            .AsQueryable();
+        var query = _dbContext.PlexAccounts.IncludeServerAndLibraryAccessForActiveServers();
         if (req.EnabledOnly)
             query = query.Where(x => x.IsEnabled);
 
         var plexAccounts = await query.ToListAsync(ct);
 
-        var accounts = await Task.WhenAll(
-            plexAccounts.Select(async account =>
-            {
-                var dto = account.ToDTO();
-                if (string.IsNullOrWhiteSpace(account.GetAuthToken))
-                    return dto;
-
-                var result = await _commandExecutor.Send(new ValidatePlexTokenCommand(account.GetAuthToken), ct);
-                if (result.IsCancelled)
-                    return null;
-
-                if (result.IsSuccess)
-                {
-                    dto.SubscriptionStatus = result.Value.SubscriptionStatus;
-                    dto.HasPlexPass = result.Value.HasPlexPass;
-                    dto.HasRemoteWatchPass = result.Value.HasRemoteWatchPass;
-                    dto.SubscriptionDescription = result.Value.SubscriptionDescription;
-                    dto.SubscriptionPlan = result.Value.SubscriptionPlan;
-                    dto.SubscribedAt = result.Value.SubscribedAt;
-                }
-                else if (result.HasPlex401UnauthorizedError())
-                {
-                    dto.IsValidated = false;
-                    dto.ValidatedAt = null;
-                }
-
-                return dto;
-            })
-        );
-
-        if (accounts.Any(x => x is null))
-        {
-            await Send.FluentResult(ResultExtensions.TaskIsCancelled(nameof(ValidatePlexTokenCommand)), ct);
-            return;
-        }
-
-        await Send.FluentResult(Result.Ok(accounts.ToList()), ct);
+        await Send.FluentResult(Result.Ok(plexAccounts.ToDTO()), ct);
     }
 }

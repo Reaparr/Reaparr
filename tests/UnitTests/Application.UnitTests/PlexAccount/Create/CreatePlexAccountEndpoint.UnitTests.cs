@@ -45,6 +45,12 @@ public class CreatePlexAccountEndpointUnitTests
         );
         createdAccount.ShouldNotBeNull();
         createdAccount.Username.ShouldBe(newAccount.Username);
+        createdAccount.IsValidated.ShouldBeTrue();
+        createdAccount.ValidatedAt.ShouldBe(newAccount.ValidatedAt);
+        createdAccount.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Unknown);
+
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<ValidatePlexTokenCommand>(), It.IsAny<CancellationToken>()), Times.Never);
 
         Mock.Mock<ICommandExecutor>()
             .Verify(

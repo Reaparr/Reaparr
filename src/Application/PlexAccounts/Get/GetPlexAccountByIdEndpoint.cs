@@ -14,13 +14,11 @@ public class GetPlexAccountByIdEndpoint : Endpoint<GetPlexAccountByIdEndpointReq
 {
     private readonly ILogger _log;
     private readonly IReaparrDbContext _dbContext;
-    private readonly ICommandExecutor _commandExecutor;
 
-    public GetPlexAccountByIdEndpoint(ILogger log, IReaparrDbContext dbContext, ICommandExecutor commandExecutor)
+    public GetPlexAccountByIdEndpoint(ILogger log, IReaparrDbContext dbContext)
     {
         _log = log.ForContext<GetPlexAccountByIdEndpoint>();
         _dbContext = dbContext;
-        _commandExecutor = commandExecutor;
     }
 
     public override void Configure()
@@ -53,32 +51,6 @@ public class GetPlexAccountByIdEndpoint : Endpoint<GetPlexAccountByIdEndpointReq
         _log.Here()
             .Debug("Found an {NameOfPlexAccount} with the id: {AccountId}", nameof(PlexAccount), req.PlexAccountId);
 
-        var dto = plexAccount.ToDTO();
-        if (!string.IsNullOrWhiteSpace(plexAccount.GetAuthToken))
-        {
-            var result = await _commandExecutor.Send(new ValidatePlexTokenCommand(plexAccount.GetAuthToken), ct);
-            if (result.IsCancelled)
-            {
-                await Send.FluentResult(result.ToResult(), ct);
-                return;
-            }
-
-            if (result.IsSuccess)
-            {
-                dto.SubscriptionStatus = result.Value.SubscriptionStatus;
-                dto.HasPlexPass = result.Value.HasPlexPass;
-                dto.HasRemoteWatchPass = result.Value.HasRemoteWatchPass;
-                dto.SubscriptionDescription = result.Value.SubscriptionDescription;
-                dto.SubscriptionPlan = result.Value.SubscriptionPlan;
-                dto.SubscribedAt = result.Value.SubscribedAt;
-            }
-            else if (result.HasPlex401UnauthorizedError())
-            {
-                dto.IsValidated = false;
-                dto.ValidatedAt = null;
-            }
-        }
-
-        await Send.FluentResult(Result.Ok(dto), ct);
+        await Send.FluentResult(Result.Ok(plexAccount.ToDTO()), ct);
     }
 }
