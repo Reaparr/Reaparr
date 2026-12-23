@@ -10,6 +10,9 @@
         /// </summary>
         public Exception Exception { get; }
 
+        /// <summary>The Result.Try call site, separate from metadata exposed by the API.</summary>
+        public (string File, string Member, int Line)? TryCaller { get; internal set; }
+
         /// <summary>
         /// Initialize a new instance with an exception
         /// </summary>

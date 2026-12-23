@@ -89,7 +89,8 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
         // Act
         await telemetry.InitializeAsync();
         telemetry.NotificationsCleared(0);
-        telemetry.CaptureException(exception, TelemetryActivity.Download);
+        var result = Result.Try((Action)(() => throw exception), ex => new Error("Download failed").CausedBy(ex));
+        telemetry.CaptureErrors(result, TelemetryActivity.Download);
         await client.FlushAsync();
 
         // Assert
@@ -190,6 +191,12 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
         error.GetProperty(TelemetryProtocol.SpanId).GetString().ShouldBe(activity.SpanId.ToHexString());
         error.GetProperty(TelemetryProtocol.SessionId).GetString().ShouldBe(session);
         error.GetProperty(TelemetryProperty.Stage).GetString().ShouldBe(nameof(TelemetryActivity.Download));
+        error.GetProperty("caller_file").GetString().ShouldBe("TelemetryNativeCapture.UnitTests.cs");
+        error
+            .GetProperty("caller_member")
+            .GetString()
+            .ShouldBe(nameof(ShouldExportNativeSettingsProfilesAndOriginalExceptionChains_WhenTelemetryIsConfigured));
+        error.GetProperty("caller_line").GetInt32().ShouldBeGreaterThan(0);
         var exceptions = error.GetProperty("$exception_list").EnumerateArray().ToArray();
         exceptions
             .Select(item => item.GetProperty("type").GetString())
@@ -387,6 +394,45 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
         activity.GetTagItem(TelemetryProperty.Downloads.DestinationPath).ShouldBe(destinationPath);
         activity.GetTagItem(TelemetryProperty.TaskId).ShouldBe(downloadTask.Id);
         user.Verify();
+    }
+
+    [Test]
+    public async Task ShouldPreserveTheOriginalCallSite_WhenAnyTryOverloadCatchesAnException()
+    {
+        // Arrange
+        var failure = new IOException("Directory unavailable");
+
+        // Act
+        ResultBase[] results =
+        [
+            Result.Try((Action)(() => throw failure)),
+            await Result.Try(() => Task.FromException(failure)),
+            await Result.Try(() => ValueTask.FromException(failure)),
+            Result.Try((Func<int>)(() => throw failure)),
+            await Result.Try(() => Task.FromException<int>(failure)),
+            await Result.Try(() => ValueTask.FromException<int>(failure)),
+            Result.Try((Func<Result>)(() => throw failure)),
+            await Result.Try(() => Task.FromException<Result>(failure)),
+            await Result.Try(() => ValueTask.FromException<Result>(failure)),
+            Result.Try((Func<Result<int>>)(() => throw failure)),
+            await Result.Try(() => Task.FromException<Result<int>>(failure)),
+            await Result.Try(() => ValueTask.FromException<Result<int>>(failure)),
+        ];
+
+        // Assert
+        var previousLine = 0;
+        foreach (var result in results)
+        {
+            result.IsFailed.ShouldBeTrue();
+            var error = result.Errors.Single().ShouldBeOfType<ExceptionalError>();
+            error.Exception.ShouldBeSameAs(failure);
+            error.Metadata.ShouldBeEmpty();
+            var caller = error.TryCaller.ShouldNotBeNull();
+            caller.File.ShouldBe("TelemetryNativeCapture.UnitTests.cs");
+            caller.Member.ShouldBe(nameof(ShouldPreserveTheOriginalCallSite_WhenAnyTryOverloadCatchesAnException));
+            caller.Line.ShouldBeGreaterThan(previousLine);
+            previousLine = caller.Line;
+        }
     }
 
     private static Exception CreateException()

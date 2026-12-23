@@ -98,11 +98,23 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
     /// Sends the original exception through native error tracking with the operation and current trace/session context.
     /// </summary>
     public void CaptureException(Exception exception, TelemetryActivity operation) =>
-        Capture(
-            TelemetryProtocol.ExceptionEvent,
-            new Dictionary<string, object> { [TelemetryProperty.Stage] = operation.ToString() },
-            exception: exception
-        );
+        CaptureException(exception, operation, null);
+
+    private void CaptureException(
+        Exception exception,
+        TelemetryActivity operation,
+        (string File, string Member, int Line)? tryCaller
+    )
+    {
+        var properties = new Dictionary<string, object> { [TelemetryProperty.Stage] = operation.ToString() };
+        if (tryCaller is { } caller)
+        {
+            properties[TelemetryProperty.CallerFile] = caller.File;
+            properties[TelemetryProperty.CallerMember] = caller.Member;
+            properties[TelemetryProperty.CallerLine] = caller.Line;
+        }
+        Capture(TelemetryProtocol.ExceptionEvent, properties, exception: exception);
+    }
 
     /// <summary>
     /// Marks failed operation spans and captures exceptional errors, including nested causes, unless the result is cancelled.
@@ -119,7 +131,7 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
 
         if (!cancelled && result.HasError<ExceptionalError>(out var errors))
             foreach (var error in errors)
-                CaptureException(error.Exception, operation);
+                CaptureException(error.Exception, operation, error.TryCaller);
     }
 
     /// <summary>
