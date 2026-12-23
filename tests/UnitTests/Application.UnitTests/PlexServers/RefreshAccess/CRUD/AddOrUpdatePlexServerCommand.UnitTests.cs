@@ -3,6 +3,35 @@ namespace Reaparr.Application.UnitTests;
 public class AddOrUpdatePlexServerCommandUnitTests : BaseUnitTest<AddOrUpdatePlexServersCommandHandler>
 {
     [Test]
+    public async Task ShouldNotRediscoverOrModifyServer_WhenDeletionIsPending()
+    {
+        await SetupDatabase(23726, config => config.PlexServerConnectionPerServerCount = 2);
+        var db = IDbContext;
+        var server = await db.PlexServers.SingleAsync(CancellationToken);
+        var connections = await db
+            .PlexServerConnections.Select(x => x.Id)
+            .OrderBy(x => x)
+            .ToListAsync(CancellationToken);
+        connections.Count.ShouldBe(2);
+        await db.PlexServers.ExecuteUpdateAsync(
+            s => s.SetProperty(x => x.DeletionState, PlexServerDeletionState.Pending),
+            CancellationToken
+        );
+
+        var result = await Sut.ExecuteAsync(new AddOrUpdatePlexServersCommand([server]), CancellationToken);
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        result.Value.Created.ShouldBeEmpty();
+        result.Value.Updated.ShouldBeEmpty();
+        (await db.PlexServers.IgnoreIsEnabledFilter().AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await db.PlexServers.IgnoreQueryFilters().SingleAsync(CancellationToken)).Id.ShouldBe(server.Id);
+        (await db.PlexServerConnections.Select(x => x.Id).OrderBy(x => x).ToListAsync(CancellationToken)).ShouldBe(
+            connections
+        );
+    }
+
+    [Test]
     public async Task ShouldPreserveCustomOwnership_WhenPlexAdvertisesThenOmitsSameConnection()
     {
         // Arrange

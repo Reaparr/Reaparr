@@ -52,5 +52,8 @@ public enum JobTypes
 
     [JsonStringEnumMemberName(nameof(UpdateScheduledDownloadLimitsJob))]
     UpdateScheduledDownloadLimitsJob = 13,
+
+    [JsonStringEnumMemberName(nameof(DeletePlexServerJob))]
+    DeletePlexServerJob = 14,
     // Ensure to also add in EnumMapperExtensions.JobType.cs
 }

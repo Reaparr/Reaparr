@@ -4,9 +4,18 @@ public class PlexServerConfiguration : IEntityTypeConfiguration<PlexServer>
 {
     public void Configure(EntityTypeBuilder<PlexServer> builder)
     {
-        builder.HasIndex(x => x.MachineIdentifier).IsUnique();
+        builder
+            .HasQueryFilter("IsEnabled", x => x.IsEnabled)
+            .HasQueryFilter("DeletionState", x => x.DeletionState == PlexServerDeletionState.Active);
 
-        builder.HasQueryFilter("IsEnabled", x => x.IsEnabled);
+        builder
+            .Property(x => x.DeletionState)
+            .HasMaxLength(50)
+            .HasConversion(x => x.ToString(), x => Enum.Parse<PlexServerDeletionState>(x, true))
+            .IsUnicode(false)
+            .HasDefaultValue(PlexServerDeletionState.Active);
+
+        builder.HasIndex(x => x.MachineIdentifier).IsUnique();
 
         builder
             .HasMany(x => x.PlexLibraries)

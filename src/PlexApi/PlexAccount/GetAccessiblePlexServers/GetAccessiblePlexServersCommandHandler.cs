@@ -71,6 +71,7 @@ public class GetAccessiblePlexServersCommandHandler
                     PreferredConnectionId = 0,
                     IsEnabled = true,
                     IsDownloadsPausedByUser = false,
+                    DeletionState = PlexServerDeletionState.Active,
                     OwnedOverride = null, // This is set by the user to override
                     Synced = x.Synced,
                     Relay = x.Relay,

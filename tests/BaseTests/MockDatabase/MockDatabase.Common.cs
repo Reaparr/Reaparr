@@ -390,7 +390,24 @@ public static partial class MockDatabase
                 await reaparrContext.FolderPaths.ExecuteDeleteAsync();
                 ReaparrDBContextSeed.Seed(pathProvider)(reaparrContext, true);
             }
+            // Seed with the current entity model, then return the historical schema to the migration tests.
+            var seedLegacyServers =
+                targetMigration is not null
+                && config.ShouldHavePlexServer
+                && !await reaparrContext
+                    .Database.SqlQuery<int>(
+                        $"SELECT 1 AS Value FROM pragma_table_info('PlexServers') WHERE name = 'DeletionState'"
+                    )
+                    .AnyAsync();
+            if (seedLegacyServers)
+                await reaparrContext.Database.ExecuteSqlAsync(
+                    $"ALTER TABLE PlexServers ADD COLUMN DeletionState TEXT NOT NULL DEFAULT 'Active'"
+                );
+
             reaparrContext = await SeedDatabaseAsync(reaparrContext, seed, pathProvider, appRuntimeInfo, config);
+
+            if (seedLegacyServers)
+                await reaparrContext.Database.ExecuteSqlAsync($"ALTER TABLE PlexServers DROP COLUMN DeletionState");
         }
         finally
         {

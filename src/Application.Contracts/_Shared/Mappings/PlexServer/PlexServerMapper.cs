@@ -60,6 +60,7 @@ public static class PlexServerMapper
             PreferredConnectionId = source.PreferredConnectionId,
             IsEnabled = source.IsEnabled,
             IsDownloadsPausedByUser = source.IsDownloadsPausedByUser,
+            DeletionState = PlexServerDeletionState.Active,
             OwnedOverride = source.Owned,
             Synced = source.Synced,
             Relay = source.Relay,

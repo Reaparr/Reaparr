@@ -5,6 +5,10 @@ public class PlexLibraryConfiguration : IEntityTypeConfiguration<PlexLibrary>
     public void Configure(EntityTypeBuilder<PlexLibrary> builder)
     {
         builder
+            .HasQueryFilter("IsEnabled", x => x.IsEnabled)
+            .HasQueryFilter("DeletionState", x => x.PlexServer!.DeletionState == PlexServerDeletionState.Active);
+
+        builder
             .Property(e => e.Type)
             .HasMaxLength(50)
             .HasConversion(x => x.ToPlexMediaTypeString(), x => x.ToPlexMediaType())
@@ -41,8 +45,6 @@ public class PlexLibraryConfiguration : IEntityTypeConfiguration<PlexLibrary>
             .OnDelete(DeleteBehavior.SetNull);
 
         builder.Property(x => x.IsEnabled).HasDefaultValue(true);
-
-        builder.HasQueryFilter("IsEnabled", x => x.IsEnabled);
 
         builder.HasIndex(x => new { x.PlexServerId, x.Uuid }).IsUnique();
 

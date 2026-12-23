@@ -62,7 +62,7 @@ public class AddOrUpdatePlexServersCommandHandler
 
         var machineIds = incomingPlexServers.Select(x => x.MachineIdentifier).ToList();
         var plexServerDbList = await _dbContext
-            .PlexServers.IgnoreIsEnabledFilter()
+            .PlexServers.IgnoreIsEnabledAndDeletionStateFilters()
             .Include(x => x.PlexServerConnections)
             .Include(x => x.PlexAccountServers)
             .Where(x => machineIds.Contains(x.MachineIdentifier))
@@ -76,6 +76,9 @@ public class AddOrUpdatePlexServersCommandHandler
             );
             if (existingServer != null)
             {
+                if (existingServer.DeletionState != PlexServerDeletionState.Active)
+                    continue;
+
                 // PlexServer already exists
                 _log.Here()
                     .Verbose("Updating PlexServer with id: {PlexServerDbId} in the database", existingServer.Id);
@@ -103,6 +106,7 @@ public class AddOrUpdatePlexServersCommandHandler
                             PreferredConnectionId = existingServer.PreferredConnectionId,
                             IsEnabled = existingServer.IsEnabled,
                             IsDownloadsPausedByUser = existingServer.IsDownloadsPausedByUser,
+                            DeletionState = existingServer.DeletionState,
                             OwnedOverride = existingServer.OwnedOverride,
                             Synced = incomingPlexServer.Synced,
                             Relay = incomingPlexServer.Relay,

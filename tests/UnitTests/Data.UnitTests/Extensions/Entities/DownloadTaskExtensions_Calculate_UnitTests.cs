@@ -94,6 +94,36 @@ public class DownloadTaskExtensionsCalculateUnitTests : BaseUnitTest
     }
 
     [Test]
+    public async Task ShouldKeepDisabledServerPhotosInSnapshot_WhenServerAndLibraryAreDisabled()
+    {
+        // Arrange
+        await SetupDatabase(72876, config =>
+        {
+            config.PlexPhotoLibraryCount = 1;
+            config.PhotoFolderDownloadTasksCount = 1;
+        });
+
+        var dbContext = IDbContext;
+        var server = await dbContext.PlexServers.AsTracking().SingleAsync(CancellationToken);
+        var library = await dbContext.PlexLibraries.AsTracking().SingleAsync(CancellationToken);
+        server.IsEnabled = false;
+        library.IsEnabled = false;
+        await dbContext.SaveChangesAsync(CancellationToken);
+
+        // Act
+        var snapshot = await dbContext.GetDownloadSnapshotByServerAsync(server.Id, CancellationToken);
+
+        // Assert
+        var folder = snapshot.Single().Downloads.Single();
+        folder.MediaType.ShouldBe(PlexMediaType.PhotoAlbum);
+        folder.Children.Single().MediaType.ShouldBe(PlexMediaType.PhotoImage);
+
+        server.DeletionState = PlexServerDeletionState.Pending;
+        await dbContext.SaveChangesAsync(CancellationToken);
+        (await dbContext.GetDownloadSnapshotByServerAsync(server.Id, CancellationToken)).ShouldBeEmpty();
+    }
+
+    [Test]
     public async Task ShouldCalculateRootTimeRemaining_FromTotalReceivedAndTotalSize()
     {
         // Arrange

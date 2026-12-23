@@ -68,7 +68,7 @@ public class AddOrUpdatePlexAccountServersCommandHandler
         // Fetch all relevant PlexServers in one query
         var machineIdentifiers = serverAccessTokens.Select(x => x.MachineIdentifier).ToList();
         var plexServers = await _dbContext
-            .PlexServers.IgnoreIsEnabledFilter()
+            .PlexServers.IgnoreIsEnabledAndDeletionStateFilters()
             .Where(x => machineIdentifiers.Contains(x.MachineIdentifier))
             .ToDictionaryAsync(x => x.MachineIdentifier, cancellationToken);
 
@@ -88,6 +88,8 @@ public class AddOrUpdatePlexAccountServersCommandHandler
             }
 
             accessiblePlexServers.Add(plexServer.Id);
+            if (plexServer.DeletionState != PlexServerDeletionState.Active)
+                continue;
 
             // Check if this PlexAccount has been associated with the plexServer already
             var plexAccountServer = await _dbContext

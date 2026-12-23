@@ -85,6 +85,12 @@ public static partial class QuartzExtensions
                     context.MergedJobDataMap.GetPayload<MoveDownloadFileJobPayload>(),
                     DefaultJsonSerializerOptions.ConfigStandard
                 );
+            case JobTypes.DeletePlexServerJob:
+                return JsonSerializer.Serialize(
+                    context.GetCronJobPayload<DeletePlexServerJobUpdateDTO>()
+                        ?? context.MergedJobDataMap.GetPayload<DeletePlexServerJobUpdateDTO>(),
+                    DefaultJsonSerializerOptions.ConfigStandard
+                );
             case JobTypes.InspectPlexServerJob:
                 return JsonSerializer.Serialize(
                     context.MergedJobDataMap.GetPayload<InspectPlexServerJobPayload>(),
