@@ -20,11 +20,17 @@ public class GetAllBackgroundJobsEndpoint
 {
     private readonly IScheduler _schedulerService;
     private readonly IReaparrDbContext _dbContext;
+    private readonly ICommandExecutor _commandExecutor;
 
-    public GetAllBackgroundJobsEndpoint(IScheduler schedulerService, IReaparrDbContext dbContext)
+    public GetAllBackgroundJobsEndpoint(
+        IScheduler schedulerService,
+        IReaparrDbContext dbContext,
+        ICommandExecutor commandExecutor
+    )
     {
         _schedulerService = schedulerService;
         _dbContext = dbContext;
+        _commandExecutor = commandExecutor;
     }
 
     public override void Configure()
@@ -44,12 +50,18 @@ public class GetAllBackgroundJobsEndpoint
         }
         else
         {
-            var result = await _schedulerService.GetRunningJobUpdates(ct);
-            if (result.Count > 0)
+            var result = await _commandExecutor.Send(new GetRunningBackgroundJobsCommand(), ct);
+            if (result.IsCancelledOrFailed)
+            {
+                await Send.FluentResult(result.ToResult().LogIfFailed(), ct);
+                return;
+            }
+            var updates = result.Value;
+            if (updates.Count > 0)
             {
                 // Quartz can record the outcome before releasing the running fire. Match only this scheduler boot.
                 var instanceId = await _schedulerService.GetSchedulerInstanceId(ct);
-                var ids = result.Select(x => x.Id).ToArray();
+                var ids = updates.Select(x => x.Id).ToArray();
                 var finished = await _dbContext
                     .SqlQuery<string>(
                         $"""
@@ -60,10 +72,10 @@ public class GetAllBackgroundJobsEndpoint
                     )
                     .Where(id => ids.Contains(id))
                     .ToHashSetAsync(ct);
-                result.RemoveAll(job => finished.Contains(job.Id));
+                updates.RemoveAll(job => finished.Contains(job.Id));
             }
 
-            await Send.FluentResult(Result.Ok(result), x => x.ToDTO(), ct);
+            await Send.FluentResult(Result.Ok(updates), x => x.ToDTO(), ct);
         }
     }
 

@@ -39,8 +39,7 @@ public class GetPlexAccountByIdEndpoint : Endpoint<GetPlexAccountByIdEndpointReq
     {
         _log.Here().DebugApiCall(HttpContext, req);
         var plexAccount = await _dbContext
-            .PlexAccounts.Include(x => x.PlexAccountServers)
-            .Include(x => x.PlexAccountLibraries)
+            .PlexAccounts.IncludeServerAndLibraryAccessForActiveServers()
             .GetAsync(req.PlexAccountId, ct);
         if (plexAccount is null)
         {

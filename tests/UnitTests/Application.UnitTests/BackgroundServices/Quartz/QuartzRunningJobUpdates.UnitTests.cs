@@ -82,7 +82,12 @@ public class QuartzRunningJobUpdatesUnitTests : BaseUnitTest
         }
 
         // Act
-        var updates = await scheduler.Object.GetRunningJobUpdates(snapshots, CancellationToken);
+        var result = await new GetRunningBackgroundJobsCommandHandler(scheduler.Object, snapshots).ExecuteAsync(
+            new GetRunningBackgroundJobsCommand(),
+            CancellationToken
+        );
+        result.IsSuccess.ShouldBeTrue();
+        var updates = result.Value;
 
         // Assert
         updates.Count.ShouldBe(1);
@@ -190,10 +195,12 @@ public class QuartzRunningJobUpdatesUnitTests : BaseUnitTest
             .Verifiable(Times.Once());
 
         // Act
-        var updates = await scheduler.Object.GetRunningJobUpdates(
-            new PlexServerDeletionProgressStore(),
-            CancellationToken
-        );
+        var result = await new GetRunningBackgroundJobsCommandHandler(
+            scheduler.Object,
+            new PlexServerDeletionProgressStore()
+        ).ExecuteAsync(new GetRunningBackgroundJobsCommand(), CancellationToken);
+        result.IsSuccess.ShouldBeTrue();
+        var updates = result.Value;
 
         // Assert
         updates.ShouldBe([
@@ -255,10 +262,12 @@ public class QuartzRunningJobUpdatesUnitTests : BaseUnitTest
             .Verifiable(Times.Once());
 
         // Act
-        var updates = await scheduler.Object.GetRunningJobUpdates(
-            new PlexServerDeletionProgressStore(),
-            CancellationToken
-        );
+        var result = await new GetRunningBackgroundJobsCommandHandler(
+            scheduler.Object,
+            new PlexServerDeletionProgressStore()
+        ).ExecuteAsync(new GetRunningBackgroundJobsCommand(), CancellationToken);
+        result.IsSuccess.ShouldBeTrue();
+        var updates = result.Value;
 
         // Assert
         var expectedJson = "{\"serverId\":23,\"libraryId\":71}";
@@ -312,10 +321,12 @@ public class QuartzRunningJobUpdatesUnitTests : BaseUnitTest
             .Verifiable(Times.Once());
 
         // Act
-        var updates = await scheduler.Object.GetRunningJobUpdates(
-            new PlexServerDeletionProgressStore(),
-            CancellationToken
-        );
+        var result = await new GetRunningBackgroundJobsCommandHandler(
+            scheduler.Object,
+            new PlexServerDeletionProgressStore()
+        ).ExecuteAsync(new GetRunningBackgroundJobsCommand(), CancellationToken);
+        result.IsSuccess.ShouldBeTrue();
+        var updates = result.Value;
 
         // Assert
         updates.ShouldBeEmpty();
@@ -368,7 +379,10 @@ public class QuartzRunningJobUpdatesUnitTests : BaseUnitTest
 
         // Act
         var exception = await Should.ThrowAsync<Exception>(() =>
-            scheduler.Object.GetRunningJobUpdates(new PlexServerDeletionProgressStore(), CancellationToken)
+            new GetRunningBackgroundJobsCommandHandler(
+                scheduler.Object,
+                new PlexServerDeletionProgressStore()
+            ).ExecuteAsync(new GetRunningBackgroundJobsCommand(), CancellationToken)
         );
 
         // Assert

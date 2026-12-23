@@ -212,4 +212,127 @@ public class GetAllPlexAccountsEndpointUnitTests
         resultList[0].SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Inactive);
         Mock.Mock<ICommandExecutor>().Verify();
     }
+
+    [Test]
+    public async Task ShouldKeepEnabledAndDisabledActiveAccessButHideNonActiveDeletionStates()
+    {
+        // Arrange
+        await SetupDatabase(81205, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexServerCount = 5;
+            config.PlexMovieLibraryCount = 1;
+        });
+        var db = IDbContext;
+        var servers = await db.PlexServers.AsTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var enabledActive = servers[0];
+        var disabledActive = servers[1];
+        var pending = servers[2];
+        var deleting = servers[3];
+        var failed = servers[4];
+
+        var activeLibraryIds = await db
+            .PlexLibraries.Where(x => x.PlexServerId == enabledActive.Id || x.PlexServerId == disabledActive.Id)
+            .OrderBy(x => x.Id)
+            .Select(x => x.Id)
+            .ToListAsync(CancellationToken);
+        activeLibraryIds.Count.ShouldBe(2);
+
+        disabledActive.IsEnabled = false;
+        pending.DeletionState = PlexServerDeletionState.Pending;
+        deleting.DeletionState = PlexServerDeletionState.Deleting;
+        failed.DeletionState = PlexServerDeletionState.Failed;
+        await db.SaveChangesAsync(CancellationToken);
+
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<ValidatePlexTokenCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Fail<ValidatePlexTokenCommandResult>("Timeout").Add408RequestTimeoutError());
+
+        // Act
+        var result = await TestEndpointHandleAsync(new GetAllPlexAccountsEndpointRequest());
+
+        // Assert
+        var account = result.Response.ShouldNotBeNull().Value.ShouldNotBeNull().Single();
+        account.PlexServerAccess.OrderBy(x => x).ToList().ShouldBe([enabledActive.Id, disabledActive.Id]);
+        account.PlexLibraryAccess.OrderBy(x => x).ToList().ShouldBe(activeLibraryIds);
+    }
+
+    [Test]
+    public async Task ShouldSkipRemoteValidationButStillFilterDeletingServerAccess_WhenLocalOnlyIsTrue()
+    {
+        // Arrange
+        await SetupDatabase(81206, config =>
+        {
+            config.PlexAccountCount = 2;
+            config.PlexServerCount = 2;
+            config.PlexMovieLibraryCount = 1;
+        });
+        var db = IDbContext;
+        var accounts = await db.PlexAccounts.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var servers = await db.PlexServers.AsTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var activeServer = servers[0];
+        var deletingServer = servers[1];
+        deletingServer.DeletionState = PlexServerDeletionState.Deleting;
+        await db.SaveChangesAsync(CancellationToken);
+
+        var activeLibraryIds = await db
+            .PlexLibraries.Where(x => x.PlexServerId == activeServer.Id)
+            .OrderBy(x => x.Id)
+            .Select(x => x.Id)
+            .ToListAsync(CancellationToken);
+
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<ValidatePlexTokenCommand>(), It.IsAny<CancellationToken>()))
+            .Verifiable(Times.Never());
+
+        // Act
+        var endpointResult = await TestEndpointHandleAsync(new GetAllPlexAccountsEndpointRequest(localOnly: true));
+
+        // Assert
+        endpointResult.IsValid.ShouldBeTrue();
+        endpointResult.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        var response = endpointResult.Response.ShouldNotBeNull();
+        response.IsSuccess.ShouldBeTrue();
+        response.Errors.Count.ShouldBe(0);
+        var resultList = response.Value.ShouldNotBeNull().OrderBy(x => x.Id).ToList();
+        resultList.Select(x => x.Id).ShouldBe([accounts[0].Id, accounts[1].Id]);
+
+        foreach (var dto in resultList)
+        {
+            dto.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Unknown);
+            dto.HasPlexPass.ShouldBeFalse();
+            dto.HasRemoteWatchPass.ShouldBeFalse();
+            dto.SubscriptionPlan.ShouldBeNull();
+            dto.SubscribedAt.ShouldBeNull();
+            dto.PlexServerAccess.ShouldBe([activeServer.Id]);
+            dto.PlexLibraryAccess.ShouldBe(activeLibraryIds);
+        }
+
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldReportCancellationWithoutPartialAccounts_WhenValidationIsCancelled()
+    {
+        // Arrange
+        await SetupDatabase(81207, config => config.PlexAccountCount = 2);
+        var cancelled = ResultExtensions
+            .TaskIsCancelled(nameof(ValidatePlexTokenCommand))
+            .ToResult<ValidatePlexTokenCommandResult>();
+
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<ValidatePlexTokenCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(cancelled)
+            .Verifiable(Times.Exactly(2));
+
+        // Act
+        var endpointResult = await TestEndpointHandleAsync(new GetAllPlexAccountsEndpointRequest());
+
+        // Assert
+        endpointResult.IsValid.ShouldBeTrue();
+        endpointResult.Response.ShouldNotBeNull();
+        endpointResult.Response.IsSuccess.ShouldBeFalse();
+        endpointResult.Response.Value.ShouldBeNull();
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
 }

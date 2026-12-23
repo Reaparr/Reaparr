@@ -5,8 +5,10 @@ public class PlexLibraryConfiguration : IEntityTypeConfiguration<PlexLibrary>
     public void Configure(EntityTypeBuilder<PlexLibrary> builder)
     {
         builder
-            .HasQueryFilter("IsEnabled", x => x.IsEnabled)
-            .HasQueryFilter("DeletionState", x => x.PlexServer!.DeletionState == PlexServerDeletionState.Active);
+            .HasQueryFilter(nameof(PlexLibrary.IsEnabled), x => x.IsEnabled)
+            .HasQueryFilter(nameof(PlexServer.DeletionState), x =>
+                x.PlexServer!.DeletionState == PlexServerDeletionState.Active
+            );
 
         builder
             .Property(e => e.Type)

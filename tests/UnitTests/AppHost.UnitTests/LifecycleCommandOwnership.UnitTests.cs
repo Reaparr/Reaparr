@@ -96,6 +96,7 @@ public class LifecycleCommandOwnershipUnitTests : BaseUnitTest
             [
                 typeof(CreateDefaultAppUserCommandHandler),
                 typeof(RecoverInterruptedDownloadsCommandHandler),
+                typeof(RecoverInterruptedPlexServerDeletionsCommandHandler),
                 typeof(CleanupLibrarySyncJobQueueCommandHandler),
                 typeof(CheckQueuedPlexLibraryToSyncCommandHandler),
             ],

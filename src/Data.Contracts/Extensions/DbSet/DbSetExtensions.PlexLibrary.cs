@@ -5,7 +5,7 @@ public sealed record PlexLibraryOwnership(int Id, PlexMediaType Type, bool IsOwn
 public static class DbSetExtensionsPlexLibrary
 {
     public static IQueryable<PlexLibrary> IgnoreIsEnabledFilter(this IQueryable<PlexLibrary> query) =>
-        query.IgnoreQueryFilters(["IsEnabled"]);
+        query.IgnoreQueryFilters([nameof(PlexLibrary.IsEnabled)]);
 
     public static IQueryable<PlexAccountServer> WhereHasSyncToken(this IQueryable<PlexAccountServer> query) =>
         query.Where(link =>
