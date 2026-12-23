@@ -1390,7 +1390,7 @@ public class TelemetryUnitTests : BaseUnitTest
         var user = new Mock<IUserService>(MockBehavior.Strict);
         user.Setup(x => x.GetTelemetryId()).ReturnsAsync(IDENTITY).Verifiable(Times.Once());
         using var source = new ActivitySource(TelemetryProtocol.ActivitySourceName);
-        var captured = new List<Exception>();
+        var captured = new List<(Exception Exception, Dictionary<string, object> Properties)>();
         var client = new Mock<IPostHogClient>(MockBehavior.Strict);
         client
             .Setup(x =>
@@ -1404,10 +1404,10 @@ public class TelemetryUnitTests : BaseUnitTest
                 )
             )
             .Callback<Exception, string, Dictionary<string, object>?, GroupCollection?, object?, DateTimeOffset?>(
-                (exception, _, _, _, _, _) => captured.Add(exception)
+                (exception, _, properties, _, _, _) => captured.Add((exception, properties!))
             )
             .Returns(true)
-            .Verifiable(Times.Exactly(2));
+            .Verifiable(Times.Exactly(5));
         using var telemetry = new Telemetry(
             client.Object,
             Mock.Container.Resolve<IAppBuildInfo>(),
@@ -1419,6 +1419,18 @@ public class TelemetryUnitTests : BaseUnitTest
         await telemetry.InitializeAsync();
         var failure = new IOException("Password=original-native-exception");
         var transportTimeout = new OperationCanceledException("transport timeout, not caller cancellation");
+        var root = new IOException("Root");
+        var nested = new IOException("Nested");
+        var sibling = new IOException("Sibling");
+        var primary = new ExceptionalError("Worker failed", root).CausedBy(nested);
+        var secondary = new Error("Terminal worker failure").CausedBy(new ExceptionalError(failure));
+        var tertiary = new Error("Other worker").CausedBy("IO failure", sibling);
+        var merged = Result.Merge(
+            Result.Fail(primary),
+            Result.Fail(secondary),
+            Result.Fail(tertiary),
+            Result.Fail(secondary)
+        );
         using var operation = new Activity(
             nameof(ShouldCaptureOriginalUnexpectedErrors_WhenResultsContainUnexpectedExceptions)
         ).Start();
@@ -1431,15 +1443,22 @@ public class TelemetryUnitTests : BaseUnitTest
             ),
             TelemetryActivity.Download
         );
-        telemetry.CaptureErrors(
-            Result.Fail(new Error("Terminal worker failure").CausedBy(new ExceptionalError(failure))),
-            TelemetryActivity.Download
-        );
+        telemetry.CaptureErrors(merged.ToResult<int>().ToResult(), TelemetryActivity.Download);
         telemetry.CaptureException(transportTimeout, TelemetryActivity.Download);
 
         // Assert
-        captured.ShouldBe(new Exception[] { failure, transportTimeout });
-        captured[0].Message.ShouldBe("Password=original-native-exception");
+        captured
+            .Select(item => item.Exception)
+            .ShouldBe(new Exception[] { root, nested, failure, sibling, transportTimeout });
+        failure.Message.ShouldBe("Password=original-native-exception");
+        foreach (var (_, properties) in captured.Take(4))
+        {
+            properties[TelemetryProperty.CallerFile].ShouldBe("Telemetry.UnitTests.cs");
+            properties[TelemetryProperty.CallerMember]
+                .ShouldBe(nameof(ShouldCaptureOriginalUnexpectedErrors_WhenResultsContainUnexpectedExceptions));
+            ((int)properties[TelemetryProperty.CallerLine]).ShouldBeGreaterThan(0);
+        }
+        captured.Last().Properties.ShouldNotContainKey(TelemetryProperty.CallerFile);
         operation.Status.ShouldBe(ActivityStatusCode.Error);
         client.Verify(
             x =>
@@ -1453,7 +1472,7 @@ public class TelemetryUnitTests : BaseUnitTest
                     null,
                     null
                 ),
-            Times.Exactly(2)
+            Times.Exactly(5)
         );
         user.Verify();
         client.Verify();

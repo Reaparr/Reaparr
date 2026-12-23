@@ -1,4 +1,6 @@
-﻿namespace Reaparr.FluentResults
+﻿using System.Runtime.CompilerServices;
+
+namespace Reaparr.FluentResults
 {
     /// <summary>
     /// Objects from Error class cause a failed result
@@ -66,22 +68,30 @@
         /// <summary>
         /// Set the root cause of the error
         /// </summary>
-        public Error CausedBy(Exception exception)
-        {
-            ArgumentNullException.ThrowIfNull(exception);
-
-            Reasons.Add(Result.Settings.ExceptionalErrorFactory(null, exception));
-            return this;
-        }
+        public Error CausedBy(
+            Exception exception,
+            [CallerMemberName] string memberName = "",
+            [CallerFilePath] string sourceFilePath = "",
+            [CallerLineNumber] int sourceLineNumber = 0
+        ) => CausedBy(null, exception, memberName, sourceFilePath, sourceLineNumber);
 
         /// <summary>
         /// Set the root cause of the error
         /// </summary>
-        public Error CausedBy(string message, Exception exception)
+        public Error CausedBy(
+            string? message,
+            Exception exception,
+            [CallerMemberName] string memberName = "",
+            [CallerFilePath] string sourceFilePath = "",
+            [CallerLineNumber] int sourceLineNumber = 0
+        )
         {
             ArgumentNullException.ThrowIfNull(exception);
 
-            Reasons.Add(Result.Settings.ExceptionalErrorFactory(message, exception));
+            var cause = Result.Settings.ExceptionalErrorFactory(message, exception);
+            if (cause is ExceptionalError exceptional)
+                exceptional.SetCaller(memberName, sourceFilePath, sourceLineNumber);
+            Reasons.Add(cause);
             return this;
         }
 
