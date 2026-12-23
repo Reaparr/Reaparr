@@ -21,7 +21,8 @@ public class VideoGenreMigrationUnitTests : BaseUnitTest
         );
         await using var context = (ReaparrDbContext)IDbContext;
         var libraryId = await context
-            .PlexLibraries.Where(x => x.Type == PlexMediaType.Movie)
+            .PlexLibraries.IgnoreQueryFilters(["DeletionState"])
+            .Where(x => x.Type == PlexMediaType.Movie)
             .Select(x => x.Id)
             .SingleAsync();
         var migrator = context.GetService<IMigrator>();

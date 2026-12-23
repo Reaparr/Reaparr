@@ -474,7 +474,8 @@ public class ReaparrDbContextMigrationUnitTests : BaseUnitTest
             ]);
             (
                 await upgradedContext
-                    .PlexLibraries.Where(x => x.Id == musicLibraryId || x.Id == photosLibraryId)
+                    .PlexLibraries.IgnoreQueryFilters(["DeletionState"])
+                    .Where(x => x.Id == musicLibraryId || x.Id == photosLibraryId)
                     .OrderBy(x => x.Id)
                     .Select(x => new
                     {
@@ -681,7 +682,7 @@ public class ReaparrDbContextMigrationUnitTests : BaseUnitTest
             CancellationToken
         );
         // The shared database also contains Identity and pre-existing legacy tables.
-        // Scope the current model comparison to the target migration, before notification integration tables existed.
+        // This migration predates notification integrations and server deletion state.
         var modelTables = ensureCreatedSchema
             .Schema.Tables.Where(x => !x.StartsWith("QRTZ_", StringComparison.Ordinal))
             .Except(["IntegrationsApprise", "IntegrationsWebhook"])
@@ -707,6 +708,7 @@ public class ReaparrDbContextMigrationUnitTests : BaseUnitTest
             .ShouldBe(legacyDefault);
         var expectedColumns = ensureCreatedSchema
             .Schema.Columns.Where(x => modelTables.Contains(x.Table))
+            .Where(x => x.Table != "PlexServers" || x.Name != "DeletionState")
             .Select(x =>
             {
                 if (x.Table == legacyDefault.Table && x.Name == legacyDefault.Name)
@@ -856,6 +858,56 @@ public class ReaparrDbContextMigrationUnitTests : BaseUnitTest
         ]);
         (await ReadForeignKeyViolationCountAsync(connection, CancellationToken)).ShouldBe(0);
         (await ReadScalarIntAsync(connection, "PRAGMA foreign_keys;", CancellationToken)).ShouldBe(1);
+    }
+
+    [Test]
+    public async Task ShouldKeepExistingServersActive_WhenMigratingDeletionState()
+    {
+        await SetupDatabase(59308, config => config.PlexMovieLibraryCount = 1);
+        using var context = IDbContext;
+        var database = ((DbContext)context).Database;
+        var migrator = database.GetService<IMigrator>();
+        var serverId = await context.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
+        var libraryId = await context.PlexLibraries.Select(x => x.Id).SingleAsync(CancellationToken);
+
+        await migrator.MigrateAsync("20261211112919_UpgradeQuartzStableModel", CancellationToken);
+        await database.OpenConnectionAsync(CancellationToken);
+        var connection = database.GetDbConnection();
+        (await ReadScalarIntAsync(connection, "SELECT Id FROM PlexServers", CancellationToken)).ShouldBe(serverId);
+        (
+            await ReadScalarIntAsync(
+                connection,
+                "SELECT COUNT(*) FROM pragma_table_info('PlexServers') WHERE name IN ('DeletionState', 'IsDeletionPending')",
+                CancellationToken
+            )
+        ).ShouldBe(0);
+
+        await migrator.MigrateAsync("AddPlexServerDeletionState", CancellationToken);
+
+        (await ReadScalarStringAsync(connection, "SELECT DeletionState FROM PlexServers", CancellationToken)).ShouldBe(
+            "Active"
+        );
+
+        var server = await context.PlexServers.SingleAsync(CancellationToken);
+        server.Id.ShouldBe(serverId);
+        server.DeletionState.ShouldBe(PlexServerDeletionState.Active);
+        (
+            await context
+                .PlexLibraries.Where(x => x.PlexServerId == serverId)
+                .Select(x => x.Id)
+                .SingleAsync(CancellationToken)
+        ).ShouldBe(libraryId);
+
+        await context.PlexServers.ExecuteUpdateAsync(
+            setters => setters.SetProperty(x => x.DeletionState, PlexServerDeletionState.Pending),
+            CancellationToken
+        );
+        (await ReadScalarStringAsync(connection, "SELECT DeletionState FROM PlexServers", CancellationToken)).ShouldBe(
+            "Pending"
+        );
+        (await context.PlexServers.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await context.PlexLibraries.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await ReadForeignKeyViolationCountAsync(connection, CancellationToken)).ShouldBe(0);
     }
 
     [Test]

@@ -150,6 +150,7 @@ public abstract class BaseEndpointUnitTestBase<TEndpoint, TResponse> : BaseUnitT
                 s.AddTransient(_ => Mock.Mock<ICommandExecutor>().Object);
                 s.AddSingleton(_ => Mock.Mock<ITelemetry>().Object);
                 s.AddSingleton(_ => Mock.Mock<IScheduler>().Object);
+                s.AddSingleton<PlexServerDeletionProgressStore>();
                 s.AddSingleton(_ => Mock.Mock<IProgressHubService>().Object);
                 s.AddSingleton(_ => Mock.Mock<IDownloadHubService>().Object);
                 s.AddSingleton(_ => Mock.Mock<INotificationHubService>().Object);

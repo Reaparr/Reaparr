@@ -163,6 +163,15 @@ public class RebuildMediaOverviewCommandUnitTests : BaseCommandUnitTest<RebuildM
         await Publish(context, changed);
         await Publish(context);
         await Publish(context);
+
+        // A delete can commit between ranking and publishing the already materialized rows.
+        var stale = Row(0);
+        var survivor = Row(1);
+        await context.PlexMovies.Where(x => x.Id == stale.PlexMovieId).ExecuteDeleteAsync(CancellationToken);
+        var publication = await context.ReplaceOverviewSnapshotAsync(new[] { stale, survivor }, CancellationToken);
+        publication.IsSuccess.ShouldBeTrue();
+        var remaining = await context.MediaOverviewMovieSnapshots.SingleAsync(CancellationToken);
+        Values(remaining).ShouldBe(Values(survivor));
     }
 
     [Test]

@@ -10,6 +10,7 @@ public class QuartzRunningJobUpdatesUnitTests : BaseUnitTest
     [Arguments(JobTypes.DownloadJob)]
     [Arguments(JobTypes.MoveDownloadFileJob)]
     [Arguments(JobTypes.InspectPlexServerJob)]
+    [Arguments(JobTypes.DeletePlexServerJob)]
     [Arguments(JobTypes.LibrarySyncJob)]
     [Arguments(JobTypes.LibraryComparisonJob)]
     public async Task ShouldReturnTypedStoredPayloadAndUtcStartedStatus_WhenJobIsExecuting(JobTypes jobType)
@@ -27,6 +28,7 @@ public class QuartzRunningJobUpdatesUnitTests : BaseUnitTest
             JobTypes.DownloadJob => new DownloadJobPayload(downloadKey),
             JobTypes.MoveDownloadFileJob => new MoveDownloadFileJobPayload(downloadKey),
             JobTypes.InspectPlexServerJob => new InspectPlexServerJobPayload([17, 23]),
+            JobTypes.DeletePlexServerJob => new DeletePlexServerJobUpdateDTO(17),
             JobTypes.LibrarySyncJob => new LibrarySyncJobPayload(17, 41),
             JobTypes.LibraryComparisonJob => new PlexLibraryComparisonJobPayload(41, 73),
             _ => throw new ArgumentOutOfRangeException(nameof(jobType)),
@@ -71,8 +73,16 @@ public class QuartzRunningJobUpdatesUnitTests : BaseUnitTest
             .Returns(new ValueTask<List<IJobDetail>>([detail]))
             .Verifiable(Times.Once());
 
+        var snapshots = new PlexServerDeletionProgressStore();
+        if (jobType == JobTypes.DeletePlexServerJob)
+        {
+            var current = new DeletePlexServerJobUpdateDTO(17, 1250, 2048, "Example", "episodes");
+            snapshots.Set("distinct-fire-id", current);
+            payload = current;
+        }
+
         // Act
-        var updates = await scheduler.Object.GetRunningJobUpdates(CancellationToken);
+        var updates = await scheduler.Object.GetRunningJobUpdates(snapshots, CancellationToken);
 
         // Assert
         updates.Count.ShouldBe(1);
@@ -99,6 +109,9 @@ public class QuartzRunningJobUpdatesUnitTests : BaseUnitTest
                 taskKey.GetProperty("type").GetString().ShouldBe(nameof(DownloadTaskType.MovieData));
                 taskKey.GetProperty("plexServerId").GetInt32().ShouldBe(17);
                 taskKey.GetProperty("plexLibraryId").GetInt32().ShouldBe(41);
+                break;
+            case JobTypes.DeletePlexServerJob:
+                root.GetProperty("plexServerId").GetInt32().ShouldBe(17);
                 break;
             case JobTypes.InspectPlexServerJob:
                 root.EnumerateObject().Select(property => property.Name).ShouldBe(["plexServerIds"]);
@@ -177,7 +190,10 @@ public class QuartzRunningJobUpdatesUnitTests : BaseUnitTest
             .Verifiable(Times.Once());
 
         // Act
-        var updates = await scheduler.Object.GetRunningJobUpdates(CancellationToken);
+        var updates = await scheduler.Object.GetRunningJobUpdates(
+            new PlexServerDeletionProgressStore(),
+            CancellationToken
+        );
 
         // Assert
         updates.ShouldBe([
@@ -239,7 +255,10 @@ public class QuartzRunningJobUpdatesUnitTests : BaseUnitTest
             .Verifiable(Times.Once());
 
         // Act
-        var updates = await scheduler.Object.GetRunningJobUpdates(CancellationToken);
+        var updates = await scheduler.Object.GetRunningJobUpdates(
+            new PlexServerDeletionProgressStore(),
+            CancellationToken
+        );
 
         // Assert
         var expectedJson = "{\"serverId\":23,\"libraryId\":71}";
@@ -293,7 +312,10 @@ public class QuartzRunningJobUpdatesUnitTests : BaseUnitTest
             .Verifiable(Times.Once());
 
         // Act
-        var updates = await scheduler.Object.GetRunningJobUpdates(CancellationToken);
+        var updates = await scheduler.Object.GetRunningJobUpdates(
+            new PlexServerDeletionProgressStore(),
+            CancellationToken
+        );
 
         // Assert
         updates.ShouldBeEmpty();
@@ -346,7 +368,7 @@ public class QuartzRunningJobUpdatesUnitTests : BaseUnitTest
 
         // Act
         var exception = await Should.ThrowAsync<Exception>(() =>
-            scheduler.Object.GetRunningJobUpdates(CancellationToken)
+            scheduler.Object.GetRunningJobUpdates(new PlexServerDeletionProgressStore(), CancellationToken)
         );
 
         // Assert

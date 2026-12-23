@@ -22,6 +22,7 @@ public static partial class FakeData
         .RuleFor(x => x.PublicAddress, f => f.Internet.Ip())
         .RuleFor(x => x.IsEnabled, _ => true)
         .RuleFor(x => x.IsDownloadsPausedByUser, _ => false)
+        .RuleFor(x => x.DeletionState, _ => PlexServerDeletionState.Active)
         // Server flags
         .RuleFor(x => x.Synced, f => f.Random.Bool())
         .RuleFor(x => x.Relay, f => f.Random.Bool())

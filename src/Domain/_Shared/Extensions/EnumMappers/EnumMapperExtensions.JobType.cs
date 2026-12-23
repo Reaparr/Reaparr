@@ -19,6 +19,7 @@ public static partial class EnumMapperExtensions
         ["MediaOverviewSnapshotJob"] = JobTypes.MediaOverviewSnapshotJob,
         ["OptimizeDatabaseJob"] = JobTypes.OptimizeDatabaseJob,
         ["UpdateScheduledDownloadLimitsJob"] = JobTypes.UpdateScheduledDownloadLimitsJob,
+        ["DeletePlexServerJob"] = JobTypes.DeletePlexServerJob,
     };
 
     /// <summary>

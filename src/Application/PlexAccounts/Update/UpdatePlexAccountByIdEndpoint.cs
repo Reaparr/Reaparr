@@ -55,8 +55,7 @@ public class UpdatePlexAccountByIdEndpoint : Endpoint<UpdatePlexAccountByIdEndpo
         var plexAccountDTO = req.PlexAccountDTO!;
         var accountInDb = await _dbContext
             .PlexAccounts.AsTracking()
-            .Include(x => x.PlexAccountServers)
-            .Include(x => x.PlexAccountLibraries)
+            .IncludeAccountAccessIds()
             .GetAsync(plexAccountDTO.Id, ct);
 
         if (accountInDb == null)

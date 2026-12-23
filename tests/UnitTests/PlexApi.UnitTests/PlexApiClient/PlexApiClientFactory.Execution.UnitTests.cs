@@ -547,7 +547,10 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         if (expected is null)
         {
             result.IsFailed.ShouldBeTrue();
-            result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeOfType<System.Text.Json.JsonException>();
+            result
+                .Errors.OfType<ExceptionalError>()
+                .Single()
+                .Exception.ShouldBeOfType<System.Text.Json.JsonException>();
             return;
         }
 

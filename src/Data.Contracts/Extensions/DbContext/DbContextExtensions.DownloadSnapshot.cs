@@ -15,8 +15,10 @@ public static partial class DbContextExtensions
         CancellationToken cancellationToken = default
     )
     {
-        var queue = MediaRows(dbContext.DownloadTaskMovie, PlexMediaType.Movie, UniqueSources(dbContext.PlexMovies))
-            .Concat(MediaRows(dbContext.DownloadTaskTvShow, PlexMediaType.TvShow, UniqueSources(dbContext.PlexTvShows)))
+        var queue = MediaRows(dbContext.DownloadTaskMovie, PlexMediaType.Movie, CatalogSources(dbContext.PlexMovies))
+            .Concat(
+                MediaRows(dbContext.DownloadTaskTvShow, PlexMediaType.TvShow, CatalogSources(dbContext.PlexTvShows))
+            )
             .Concat(MediaRows(dbContext.DownloadTaskTvShowSeason, PlexMediaType.Season, catalog: null, hasParent: true))
             .Concat(
                 MediaRows(dbContext.DownloadTaskTvShowEpisode, PlexMediaType.Episode, catalog: null, hasParent: true)
@@ -25,7 +27,7 @@ public static partial class DbContextExtensions
                 MediaRows(
                     dbContext.DownloadTaskMusicArtists,
                     PlexMediaType.MusicArtist,
-                    UniqueSources(dbContext.PlexMusicArtists)
+                    CatalogSources(dbContext.PlexMusicArtists)
                 )
             )
             .Concat(
@@ -38,7 +40,7 @@ public static partial class DbContextExtensions
                 MediaRows(
                     dbContext.DownloadTaskOtherVideos,
                     PlexMediaType.OtherVideos,
-                    UniqueSources(dbContext.PlexOtherVideos)
+                    CatalogSources(dbContext.PlexOtherVideos)
                 )
             )
             .Concat(
@@ -53,14 +55,22 @@ public static partial class DbContextExtensions
         if (plexServerId > 0)
             queue = queue.Where(x => x.ServerId == plexServerId);
 
-        // Photos remain visible when disabled; their filesystem folders have no album identity.
+        // Photos remain visible when disabled, but no queue rows survive a pending server deletion.
         var rows = await queue
+            .IgnoreQueryFilters(["IsEnabled"])
             .Where(x =>
-                x.MediaType == PlexMediaType.PhotoAlbum
-                || x.MediaType == PlexMediaType.PhotoImage
-                || (
-                    dbContext.PlexLibraries.Any(library => library.Id == x.PlexLibraryId)
-                    && dbContext.PlexServers.Any(server => server.Id == x.ServerId)
+                dbContext.PlexServers.Any(server =>
+                    server.Id == x.ServerId
+                    && (
+                        x.MediaType == PlexMediaType.PhotoAlbum
+                        || x.MediaType == PlexMediaType.PhotoImage
+                        || (
+                            server.IsEnabled
+                            && dbContext.PlexLibraries.Any(library =>
+                                library.Id == x.PlexLibraryId && library.IsEnabled
+                            )
+                        )
+                    )
                 )
             )
             .OrderBy(x => x.CreatedAt)
@@ -83,24 +93,22 @@ public static partial class DbContextExtensions
         var media = tasks.Select(task => new { Task = task, MediaId = (int?)null });
         if (catalog is not null)
         {
-            // A left join keeps queue rows whose catalog identity is missing or ambiguous.
-            media =
-                from task in tasks
-                join item in catalog
-                    on new
-                    {
-                        task.PlexServerId,
-                        task.PlexLibraryId,
-                        task.PlexApiRatingKey,
-                    } equals new
-                    {
-                        item.PlexServerId,
-                        item.PlexLibraryId,
-                        item.PlexApiRatingKey,
-                    }
-                    into matches
-                from item in matches.DefaultIfEmpty()
-                select new { Task = task, MediaId = (int?)item!.Id };
+            // Probe the indexed key for each queued root, not every item in every Plex library.
+            // Missing and ambiguous identities must both leave the queue row without a link.
+            media = tasks.Select(task => new
+            {
+                Task = task,
+                MediaId = catalog
+                    .Where(item =>
+                        item.PlexApiRatingKey == task.PlexApiRatingKey
+                        && item.PlexServerId == task.PlexServerId
+                        && item.PlexLibraryId == task.PlexLibraryId
+                    )
+                    .GroupBy(item => item.PlexApiRatingKey)
+                    .Where(matches => matches.Count() == 1)
+                    .Select(matches => (int?)matches.Max(item => item.Id))
+                    .FirstOrDefault(),
+            });
         }
 
         return from match in media
@@ -230,24 +238,16 @@ public static partial class DbContextExtensions
         }
     }
 
-    private static IQueryable<CatalogItem> UniqueSources<T>(IQueryable<T> catalog)
+    private static IQueryable<CatalogItem> CatalogSources<T>(IQueryable<T> catalog)
         where T : BasePlexMedia
     {
-        return from item in catalog
-            group item by new
-            {
-                item.PlexServerId,
-                item.PlexLibraryId,
-                item.PlexApiRatingKey,
-            } into matches
-            where matches.Count() == 1
-            select new CatalogItem
-            {
-                PlexServerId = matches.Key.PlexServerId,
-                PlexLibraryId = matches.Key.PlexLibraryId,
-                PlexApiRatingKey = matches.Key.PlexApiRatingKey,
-                Id = matches.Max(x => x.Id),
-            };
+        return catalog.Select(item => new CatalogItem
+        {
+            PlexServerId = item.PlexServerId,
+            PlexLibraryId = item.PlexLibraryId,
+            PlexApiRatingKey = item.PlexApiRatingKey,
+            Id = item.Id,
+        });
     }
 
     private sealed record CatalogItem
