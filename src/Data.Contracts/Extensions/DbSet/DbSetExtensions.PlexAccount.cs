@@ -2,6 +2,19 @@ namespace Reaparr.Data.Contracts;
 
 public static class DbSetExtensionsPlexAccount
 {
+    // Account settings show disabled servers too, but never access to a server that is pending, deleting or failed deletion.
+    public static IQueryable<PlexAccount> IncludeServerAndLibraryAccessForActiveServers(
+        this IQueryable<PlexAccount> accounts
+    ) =>
+        accounts
+            .IgnoreQueryFilters([nameof(PlexServer.IsEnabled)])
+            .Include(x =>
+                x.PlexAccountServers.Where(link => link.PlexServer!.DeletionState == PlexServerDeletionState.Active)
+            )
+            .Include(x =>
+                x.PlexAccountLibraries.Where(link => link.PlexServer!.DeletionState == PlexServerDeletionState.Active)
+            );
+
     public static IQueryable<PlexAccount> IncludeServerAccess(this IQueryable<PlexAccount> plexAccount) =>
         plexAccount.Include(v => v.PlexAccountServers).ThenInclude(x => x.PlexServer);
 

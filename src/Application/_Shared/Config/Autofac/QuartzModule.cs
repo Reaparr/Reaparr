@@ -7,6 +7,7 @@ public class QuartzModule : Module
     protected override void Load(ContainerBuilder builder)
     {
         builder.RegisterType<AllJobListener>().SingleInstance();
+        builder.RegisterType<PlexServerDeletionProgressStore>().SingleInstance();
         builder.RegisterType<DownloadJobListener>().SingleInstance();
         builder.RegisterType<LibrarySyncJobListener>().SingleInstance();
         builder.RegisterType<SchedulerListener>().SingleInstance();

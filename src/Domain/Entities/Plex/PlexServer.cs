@@ -110,6 +110,12 @@ public class PlexServer : BaseEntity
     [Column(Order = 24)]
     public required bool NatLoopbackSupported { get; init; }
 
+    /// <summary>
+    /// Only active servers have a complete catalog available to normal workflows.
+    /// </summary>
+    [Column(Order = 25)]
+    public required PlexServerDeletionState DeletionState { get; set; }
+
     #endregion
 
     #region Relationships

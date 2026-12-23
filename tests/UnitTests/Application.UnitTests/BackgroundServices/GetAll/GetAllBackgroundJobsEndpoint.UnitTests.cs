@@ -9,141 +9,31 @@ public class GetAllBackgroundJobsEndpointUnitTests
         ResultDTO<List<JobStatusUpdateDTO>>
     >
 {
-    private string ToJsonString<T>(T value) =>
-        value is null ? string.Empty : JsonSerializer.Serialize(value, DefaultJsonSerializerOptions.ConfigStandard);
-
-    private void SetupScheduler(IEnumerable<IJobExecutionContext> executingJobs)
+    private void SetupCommandExecutor(IEnumerable<JobStatusUpdate<string>> updates)
     {
-        var executionContexts = executingJobs.ToList();
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(It.IsAny<GetRunningBackgroundJobsCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok(updates.ToList()))
+            .Verifiable(Times.Once());
+    }
+
+    private void SetupScheduler()
+    {
         var scheduler = Mock.Mock<IScheduler>();
         scheduler.SetupGet(x => x.SchedulerName).Returns("Reaparr Scheduler");
         scheduler.Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>())).ReturnsAsync("test-scheduler");
-        var firingItems = executionContexts
-            .Select(context =>
-            {
-                var key = context.JobDetail.Key;
-                return new FireInstance(
-                    context.FireInstanceId,
-                    new TriggerKey(key.Name, key.Group),
-                    key,
-                    "test-scheduler",
-                    FireInstanceState.Executing,
-                    context.FireTimeUtc,
-                    context.ScheduledFireTimeUtc,
-                    null
-                );
-            })
-            .ToArray();
-        scheduler
-            .Setup(x =>
-                x.QueryFireInstances(
-                    It.Is<FireInstanceQuery>(query =>
-                        query.SchedulerInstanceId == "test-scheduler"
-                        && query.State == FireInstanceState.Executing
-                        && query.Skip == 0
-                        && query.Take == PagedQuery.DefaultTake
-                    ),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(new ValueTask<PagedResult<FireInstance>>(new PagedResult<FireInstance>(firingItems, false)));
-        var details = executionContexts.Select(context => context.JobDetail).ToList();
-        scheduler
-            .Setup(x =>
-                x.GetJobDetails(
-                    It.Is<IReadOnlyCollection<JobKey>>(keys =>
-                        keys.SequenceEqual(details.Select(detail => detail.Key))
-                    ),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(new ValueTask<List<IJobDetail>>(details));
     }
-
-    private static IJobExecutionContext CreateExecutingJob(JobStatusUpdate<string> update)
-    {
-        var jobDetail = new Mock<IJobDetail>();
-        jobDetail.SetupGet(x => x.Key).Returns(new JobKey($"job-{update.Id}", update.JobType.ToString()));
-        jobDetail.SetupGet(x => x.JobDataMap).Returns(CreateJobDataMap(update));
-        var context = new Mock<IJobExecutionContext>();
-        context.SetupGet(x => x.JobDetail).Returns(jobDetail.Object);
-        context.SetupGet(x => x.FireInstanceId).Returns(update.Id);
-        context.SetupGet(x => x.MergedJobDataMap).Returns(CreateJobDataMap(update));
-        context
-            .SetupGet(x => x.FireTimeUtc)
-            .Returns(new DateTimeOffset(DateTime.SpecifyKind(update.JobStartTime, DateTimeKind.Utc)));
-        return context.Object;
-    }
-
-    private static DownloadTaskKey GetDownloadTaskKey(string data)
-    {
-        if (Guid.TryParse(data, out var id))
-        {
-            return new DownloadTaskKey
-            {
-                Type = DownloadTaskType.TvShow,
-                Id = id,
-                PlexServerId = 1,
-                PlexLibraryId = 1,
-            };
-        }
-
-        return JsonSerializer.Deserialize<DownloadJobUpdateDTO>(data, DefaultJsonSerializerOptions.ConfigStandard)?.Id
-            ?? throw new JsonException("Download job data did not contain a task key.");
-    }
-
-    private static JobDataMap CreateJobDataMap(JobStatusUpdate<string> update)
-    {
-        return update.JobType switch
-        {
-            JobTypes.DownloadJob => new DownloadJobPayload(GetDownloadTaskKey(update.Data)).ToJobDataMap(),
-            JobTypes.MoveDownloadFileJob => new MoveDownloadFileJobPayload(
-                JsonSerializer
-                    .Deserialize<MoveDownloadFileJobUpdateDTO>(
-                        update.Data,
-                        DefaultJsonSerializerOptions.ConfigStandard
-                    )!
-                    .DownloadTaskId
-            ).ToJobDataMap(),
-            JobTypes.InspectPlexServerJob => new InspectPlexServerJobPayload(
-                JsonSerializer
-                    .Deserialize<InspectPlexServerJobUpdateDTO>(
-                        update.Data,
-                        DefaultJsonSerializerOptions.ConfigStandard
-                    )!
-                    .PlexServerIds
-            ).ToJobDataMap(),
-            _ => new JobDataMap(),
-        };
-    }
-
-    private static string ExpectedPayloadJson(JobStatusUpdate<string> update) =>
-        update.JobType switch
-        {
-            JobTypes.DownloadJob => JsonSerializer.Serialize(
-                new DownloadJobPayload(Deserialize<DownloadJobUpdateDTO>(update.Data).Id),
-                DefaultJsonSerializerOptions.ConfigStandard
-            ),
-            JobTypes.MoveDownloadFileJob => JsonSerializer.Serialize(
-                new MoveDownloadFileJobPayload(Deserialize<MoveDownloadFileJobUpdateDTO>(update.Data).DownloadTaskId),
-                DefaultJsonSerializerOptions.ConfigStandard
-            ),
-            JobTypes.InspectPlexServerJob => JsonSerializer.Serialize(
-                new InspectPlexServerJobPayload(Deserialize<InspectPlexServerJobUpdateDTO>(update.Data).PlexServerIds),
-                DefaultJsonSerializerOptions.ConfigStandard
-            ),
-            _ => "{}",
-        };
-
-    private static T Deserialize<T>(string json) =>
-        JsonSerializer.Deserialize<T>(json, DefaultJsonSerializerOptions.ConfigStandard)!;
 
     [Test]
-    public async Task ShouldWaitForSchedulerIdentity_WhenBackgroundJobsAreRequestedDuringStartup()
+    public async Task ShouldWaitForSchedulerIdentity_WhenFinishedFiresAreFilteredDuringStartup()
     {
         // Arrange
-        SetupScheduler([]);
+        await SetupDatabase(69100);
+        var running = new JobStatusUpdate<string>(JobTypes.CheckForUpdateJob, JobStatus.Started, "{}", "running");
+        SetupCommandExecutor([running]);
         var scheduler = Mock.Mock<IScheduler>();
+        scheduler.SetupGet(x => x.SchedulerName).Returns("Reaparr Scheduler");
         var identity = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         scheduler
             .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
@@ -152,32 +42,22 @@ public class GetAllBackgroundJobsEndpointUnitTests
         // Act
         var request = TestEndpointHandleAsync(new GetAllBackgroundJobsEndpointRequest());
         request.IsCompleted.ShouldBeFalse();
-        scheduler.Verify(
-            x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), It.IsAny<CancellationToken>()),
-            Times.Never()
-        );
         identity.SetResult("test-scheduler");
         var response = (await request).Response;
 
         // Assert
         response.ShouldNotBeNull();
         response.IsSuccess.ShouldBeTrue();
-        response.Value.ShouldNotBeNull().ShouldBeEmpty();
-        scheduler.Verify(
-            x =>
-                x.QueryFireInstances(
-                    It.Is<FireInstanceQuery>(q => q.SchedulerInstanceId == "test-scheduler"),
-                    It.IsAny<CancellationToken>()
-                ),
-            Times.Once()
-        );
+        response.Value.ShouldNotBeNull();
+        response.Value.Select(x => x.Id).ShouldBe([running.Id]);
     }
 
     [Test]
     public async Task ShouldReturnEmptyList_WhenNoBackgroundJobIsRunning()
     {
         // Arrange
-        SetupScheduler([]);
+        SetupCommandExecutor([]);
+        SetupScheduler();
 
         // Act
         var endpointResult = await TestEndpointHandleAsync(new GetAllBackgroundJobsEndpointRequest());
@@ -197,7 +77,8 @@ public class GetAllBackgroundJobsEndpointUnitTests
         // Arrange
         await SetupDatabase(69101);
         var jobUpdate = new JobStatusUpdate<string>(JobTypes.DownloadJob, JobStatus.Started, Guid.NewGuid().ToString());
-        SetupScheduler([CreateExecutingJob(jobUpdate)]);
+        SetupCommandExecutor([jobUpdate]);
+        SetupScheduler();
 
         // Act
         var endpointResult = await TestEndpointHandleAsync(new GetAllBackgroundJobsEndpointRequest());
@@ -224,57 +105,32 @@ public class GetAllBackgroundJobsEndpointUnitTests
     {
         // Arrange
         await SetupDatabase(69102);
-        var downloadJobUpdatePayload = new DownloadJobUpdateDTO
-        {
-            Id = new DownloadTaskKey
-            {
-                Type = DownloadTaskType.TvShow,
-                Id = Guid.NewGuid(),
-                PlexServerId = 1,
-                PlexLibraryId = 1,
-            },
-        };
+
         var downloadJobUpdate = new JobStatusUpdate<string>(
             JobTypes.DownloadJob,
             JobStatus.Started,
-            ToJsonString(downloadJobUpdatePayload),
+            "{\"downloadTaskKey\":{\"id\":\"00000000-0000-0000-0000-000000000001\",\"type\":\"TvShow\",\"plexServerId\":1,\"plexLibraryId\":1}}",
             Guid.NewGuid().ToString()
         );
 
-        var inspectPlexServerJobUpdatePayload = new InspectPlexServerJobUpdateDTO { PlexServerIds = [1, 2, 3, 4, 5] };
         var inspectPlexServerJobUpdate = new JobStatusUpdate<string>(
             JobTypes.InspectPlexServerJob,
             JobStatus.Started,
-            ToJsonString(inspectPlexServerJobUpdatePayload),
+            "{\"plexServerIds\":[1,2,3,4,5]}",
             Guid.NewGuid().ToString()
         );
-
-        var moveDownloadJobUpdatePayload = new MoveDownloadFileJobUpdateDTO
-        {
-            DownloadTaskId = new DownloadTaskKey
-            {
-                Type = DownloadTaskType.TvShow,
-                Id = Guid.NewGuid(),
-                PlexServerId = 1,
-                PlexLibraryId = 1,
-            },
-        };
 
         var moveDownloadJobUpdate = new JobStatusUpdate<string>(
             JobTypes.MoveDownloadFileJob,
             JobStatus.Started,
-            ToJsonString(moveDownloadJobUpdatePayload),
+            "{\"downloadTaskKey\":{\"id\":\"00000000-0000-0000-0000-000000000002\",\"type\":\"TvShow\",\"plexServerId\":1,\"plexLibraryId\":1}}",
             Guid.NewGuid().ToString()
         );
 
-        var checkAllConnectionsStatusJobUpdatePayload = new CheckAllConnectionStatusUpdateDTO
-        {
-            PlexServersWithConnectionIds = new Dictionary<int, List<int>>(),
-        };
         var checkAllConnectionsStatusJobUpdate = new JobStatusUpdate<string>(
             JobTypes.CheckAllConnectionsStatusByPlexServerJob,
             JobStatus.Started,
-            ToJsonString(checkAllConnectionsStatusJobUpdatePayload),
+            "{\"plexServersWithConnectionIds\":{}}",
             Guid.NewGuid().ToString()
         );
 
@@ -286,7 +142,8 @@ public class GetAllBackgroundJobsEndpointUnitTests
             checkAllConnectionsStatusJobUpdate,
         };
 
-        SetupScheduler(list.Select(CreateExecutingJob));
+        SetupCommandExecutor(list);
+        SetupScheduler();
 
         // Act
         var endpointResult = await TestEndpointHandleAsync(new GetAllBackgroundJobsEndpointRequest());
@@ -312,7 +169,7 @@ public class GetAllBackgroundJobsEndpointUnitTests
             actual.JobType.ShouldBe(expected.JobType);
             actual.Status.ShouldBe(expected.Status);
             actual.JobStartTime.ShouldBe(expected.JobStartTime);
-            actual.JsonString.ShouldBe(ExpectedPayloadJson(expected));
+            actual.JsonString.ShouldBe(expected.Data);
         }
     }
 
@@ -322,7 +179,8 @@ public class GetAllBackgroundJobsEndpointUnitTests
         await SetupDatabase(69103);
         var finished = new JobStatusUpdate<string>(JobTypes.CheckForUpdateJob, JobStatus.Started, "{}", "finished");
         var active = new JobStatusUpdate<string>(JobTypes.CheckForUpdateJob, JobStatus.Started, "{}", "active");
-        SetupScheduler([CreateExecutingJob(finished), CreateExecutingJob(active)]);
+        SetupCommandExecutor([finished, active]);
+        SetupScheduler();
         await IDbContext.ExecuteSqlInterpolatedAsync(
             $"""
             INSERT INTO QRTZ_EXECUTION_HISTORY

@@ -17,21 +17,12 @@ public class DeletePlexServerEndpointRequestValidator : Validator<DeletePlexServ
 public class DeletePlexServerEndpoint : Endpoint<DeletePlexServerEndpointRequest, BaseResultDTO>
 {
     private readonly ILogger _log;
-    private readonly IReaparrDbContext _dbContext;
     private readonly ICommandExecutor _commandExecutor;
-    private readonly ITelemetry _telemetry;
 
-    public DeletePlexServerEndpoint(
-        ILogger log,
-        IReaparrDbContext dbContext,
-        ICommandExecutor commandExecutor,
-        ITelemetry telemetry
-    )
+    public DeletePlexServerEndpoint(ILogger log, ICommandExecutor commandExecutor)
     {
         _log = log.ForContext<DeletePlexServerEndpoint>();
-        _dbContext = dbContext;
         _commandExecutor = commandExecutor;
-        _telemetry = telemetry;
     }
 
     public override void Configure()
@@ -41,7 +32,7 @@ public class DeletePlexServerEndpoint : Endpoint<DeletePlexServerEndpointRequest
         Description(x =>
             x.Accepts<DeletePlexServerEndpointRequest>()
                 .Produces(StatusCodes.Status200OK, typeof(BaseResultDTO))
-                .Produces(StatusCodes.Status404NotFound, typeof(BaseResultDTO))
+                .Produces(StatusCodes.Status409Conflict, typeof(BaseResultDTO))
                 .Produces(StatusCodes.Status500InternalServerError, typeof(BaseResultDTO))
         );
     }
@@ -50,25 +41,8 @@ public class DeletePlexServerEndpoint : Endpoint<DeletePlexServerEndpointRequest
     {
         _log.Here().DebugApiCall(HttpContext, req);
 
-        var serverBefore = await _dbContext
-            .PlexServers.IgnoreIsEnabledFilter()
-            .Include(x => x.PlexAccountServers)
-            .FirstOrDefaultAsync(x => x.Id == req.PlexServerId, ct);
-        var deletedPlexServersCount = await _dbContext
-            .PlexServers.IgnoreIsEnabledFilter()
-            .Where(x => x.Id == req.PlexServerId)
-            .ExecuteDeleteAsync(ct);
-
-        if (deletedPlexServersCount == 0)
-        {
-            await Send.FluentResult(ResultExtensions.EntityNotFound(nameof(PlexServer), req.PlexServerId), ct);
-            return;
-        }
-
-        _telemetry.PlexServerChanged(TelemetryAction.Delete, req.PlexServerId, serverBefore);
-        var rebuildResult = await _commandExecutor.Send(new QueueMediaOverviewRebuildCommand(), ct);
-        rebuildResult.LogIfFailed();
-
-        await Send.FluentResult(Result.Ok(), ct);
+        var result = await _commandExecutor.Send(new QueueDeletePlexServerJobCommand(req.PlexServerId), ct);
+        if (!ct.IsCancellationRequested)
+            await Send.FluentResult(result, ct);
     }
 }

@@ -18,10 +18,10 @@ public static class DbSetExtensionsPlexServer
         plexServer.Include(x => x.PlexServerConnections).AsQueryable();
 
     public static IQueryable<PlexServer> IgnoreIsEnabledFilter(this IQueryable<PlexServer> query) =>
-        query.IgnoreQueryFilters(["IsEnabled"]);
+        query.IgnoreQueryFilters([nameof(PlexServer.IsEnabled)]);
 
     public static IQueryable<PlexServer> IgnoreIsEnabledAndDeletionStateFilters(this IQueryable<PlexServer> query) =>
-        query.IgnoreQueryFilters(["IsEnabled", "DeletionState"]);
+        query.IgnoreQueryFilters([nameof(PlexServer.IsEnabled), nameof(PlexServer.DeletionState)]);
 
     public static IQueryable<PlexServer> WhereIsOwned(this IQueryable<PlexServer> query) => query.IsOwnedHelper(true);
 

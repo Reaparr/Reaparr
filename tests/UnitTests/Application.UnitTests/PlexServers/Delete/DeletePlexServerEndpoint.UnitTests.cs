@@ -8,7 +8,17 @@ public class DeletePlexServerEndpointUnitTests
 {
     private readonly PlexServerDeletionProgressStore _snapshots = new();
 
-    public DeletePlexServerEndpointUnitTests() => SetupDependencies(builder => builder.RegisterInstance(_snapshots));
+    public DeletePlexServerEndpointUnitTests()
+    {
+        SetupDependencies(builder => builder.RegisterInstance(_snapshots));
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<QueueDeletePlexServerJobCommand>(), It.IsAny<CancellationToken>()))
+            .Returns(
+                (ICommand<Result> command, CancellationToken token) =>
+                    Mock.Create<QueueDeletePlexServerJobCommandHandler>()
+                        .ExecuteAsync((QueueDeletePlexServerJobCommand)command, token)
+            );
+    }
 
     [Test]
     public async Task ShouldDeleteServerAndDirectRelatedData_WhenServerExists()
@@ -211,6 +221,9 @@ public class DeletePlexServerEndpointUnitTests
         (await dbContext.GetDownloadSnapshotByServerAsync(cancellationToken: CancellationToken))
             .Select(x => x.Id)
             .ShouldBe([otherServerId]);
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.Exists(DeletePlexServerJob.GetJobKey(targetServerId), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
         var duplicate = await TestEndpointHandleAsync(
             new DeletePlexServerEndpointRequest { PlexServerId = targetServerId }
         );
@@ -290,6 +303,36 @@ public class DeletePlexServerEndpointUnitTests
     }
 
     [Test]
+    [Arguments(249)]
+    [Arguments(250)]
+    [Arguments(251)]
+    public async Task ShouldReportExactCommittedRowsAcrossBatchBoundary(int count)
+    {
+        await SetupDatabase(91310, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = count;
+        });
+        var server = await IDbContext.PlexServers.SingleAsync(CancellationToken);
+        var jobs = CaptureJobs(server.Id);
+        Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand()).ReturnsAsync(Result.Ok());
+        Mock.Mock<INotificationHubService>()
+            .Setup(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()))
+            .Returns(Task.CompletedTask);
+
+        var result = await TestEndpointHandleAsync(new DeletePlexServerEndpointRequest { PlexServerId = server.Id });
+        result.Response.ShouldNotBeNull().IsSuccess.ShouldBeTrue();
+        var outcome = await RunJobAsync(jobs.Single(), CancellationToken);
+
+        outcome.Status.ShouldBe(JobStatus.Completed);
+        var update = outcome.CronUpdate.ShouldBeOfType<JobStatusUpdate<DeletePlexServerJobUpdateDTO>>();
+        update.Data.ShouldBe(new DeletePlexServerJobUpdateDTO(server.Id, count, count, server.Name, "finalizing"));
+        (await IDbContext.PlexMovies.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await IDbContext.PlexServers.IgnoreQueryFilters().AnyAsync(CancellationToken)).ShouldBeFalse();
+    }
+
+    [Test]
     public async Task ShouldResumeRemainingMediaAfterRestart_WhenInterruptedBetweenBatches()
     {
         // Arrange
@@ -344,12 +387,9 @@ public class DeletePlexServerEndpointUnitTests
         (await IDbContext.PlexServers.IgnoreQueryFilters().SingleAsync(CancellationToken)).DeletionState.ShouldBe(
             PlexServerDeletionState.Deleting
         );
-        await DeletePlexServerJob.ResumePendingDeletionsAsync(
-            IDbContext,
-            Mock.Mock<IScheduler>().Object,
-            Log,
-            CancellationToken
-        );
+        var recovery = await Mock.Create<RecoverInterruptedPlexServerDeletionsCommandHandler>()
+            .ExecuteAsync(new RecoverInterruptedPlexServerDeletionsCommand(), CancellationToken);
+        recovery.IsSuccess.ShouldBeTrue();
         jobs.Count.ShouldBe(2);
         var progress = new List<DeletePlexServerJobUpdateDTO>();
         hub.Setup(x => x.SendJobStatusUpdateAsync(It.IsAny<JobStatusUpdate<DeletePlexServerJobUpdateDTO>>()))
@@ -531,12 +571,9 @@ public class DeletePlexServerEndpointUnitTests
         Mock.Mock<INotificationHubService>()
             .Verify(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()), Times.Once());
 
-        await DeletePlexServerJob.ResumePendingDeletionsAsync(
-            IDbContext,
-            Mock.Mock<IScheduler>().Object,
-            Log,
-            CancellationToken
-        );
+        var recovery = await Mock.Create<RecoverInterruptedPlexServerDeletionsCommandHandler>()
+            .ExecuteAsync(new RecoverInterruptedPlexServerDeletionsCommand(), CancellationToken);
+        recovery.IsSuccess.ShouldBeTrue();
         jobs.Count.ShouldBe(1);
         await db.Database.ExecuteSqlRawAsync("DROP TRIGGER RejectDelete", CancellationToken);
         var retry = await TestEndpointHandleAsync(new DeletePlexServerEndpointRequest { PlexServerId = serverId });
@@ -670,6 +707,27 @@ public class DeletePlexServerEndpointUnitTests
     }
 
     [Test]
+    public async Task ShouldNotConfirmAnotherRequestsTentativeClaimBeforeScheduling()
+    {
+        await SetupDatabase(91311, config => config.PlexServerCount = 1);
+        var server = await IDbContext.PlexServers.SingleAsync(CancellationToken);
+        var jobs = CaptureJobs(server.Id);
+        await IDbContext.PlexServers.ExecuteUpdateAsync(
+            s => s.SetProperty(x => x.DeletionState, PlexServerDeletionState.Pending),
+            CancellationToken
+        );
+
+        var result = await TestEndpointHandleAsync(new DeletePlexServerEndpointRequest { PlexServerId = server.Id });
+
+        result.Response.ShouldNotBeNull().IsSuccess.ShouldBeFalse();
+        result.Response.StatusCode.ShouldBe(409);
+        jobs.ShouldBeEmpty();
+        (await IDbContext.PlexServers.IgnoreQueryFilters().SingleAsync(CancellationToken)).DeletionState.ShouldBe(
+            PlexServerDeletionState.Pending
+        );
+    }
+
+    [Test]
     public async Task ShouldReleaseClaimAndReturnError_WhenSchedulerRejectsDeletion()
     {
         await SetupDatabase(91307, config => config.PlexServerCount = 1);
@@ -737,5 +795,8 @@ public class DeletePlexServerEndpointUnitTests
 
         // Assert
         result.IsValid.ShouldBeFalse();
+        new QueueDeletePlexServerJobCommandValidator()
+            .Validate(new QueueDeletePlexServerJobCommand(0))
+            .IsValid.ShouldBeFalse();
     }
 }

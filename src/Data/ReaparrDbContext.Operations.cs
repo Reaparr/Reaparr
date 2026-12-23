@@ -40,7 +40,19 @@ public sealed partial class ReaparrDbContext
             var sql = Database.GetService<Microsoft.EntityFrameworkCore.Storage.ISqlGenerationHelper>();
             var quoted = sql.DelimitIdentifier(entity.GetTableName()!);
             var create = $"CREATE TEMP TABLE OverviewStage AS SELECT * FROM {quoted} WHERE 0";
-            var publish = $"INSERT INTO {quoted} SELECT * FROM temp.OverviewStage";
+
+            // Each root projects one row per canonical media ID. Probe its unique index, not the
+            // generated snapshot ID. Compare in one read snapshot under the existing rebuild lease.
+            var foreignKey = entity.GetForeignKeys().Single(key => key.IsUnique);
+            var mediaKey = foreignKey.Properties.Single();
+            var keyColumn = sql.DelimitIdentifier(mediaKey.GetColumnName());
+            var sourceQuoted = sql.DelimitIdentifier(foreignKey.PrincipalEntityType.GetTableName()!);
+            var sourceKeyColumn = sql.DelimitIdentifier(foreignKey.PrincipalKey.Properties.Single().GetColumnName());
+            // Publish only rows whose parent media entity still exists, so a delete that commits
+            // between staging and publication cannot resurrect vanished parents or violate the FK.
+            var publish =
+                $"INSERT INTO {quoted} SELECT s.* FROM temp.OverviewStage AS s "
+                + $"INNER JOIN {sourceQuoted} AS m ON m.{sourceKeyColumn} = s.{keyColumn}";
             await Database.OpenConnectionAsync(cancellationToken);
             try
             {
@@ -58,10 +70,6 @@ public sealed partial class ReaparrDbContext
                     await stage.CommitAsync(cancellationToken);
                 }
 
-                // Each root projects one row per canonical media ID. Probe its unique index, not the
-                // generated snapshot ID. Compare in one read snapshot under the existing rebuild lease.
-                var mediaKey = entity.GetForeignKeys().Single(key => key.IsUnique).Properties.Single();
-                var keyColumn = sql.DelimitIdentifier(mediaKey.GetColumnName());
                 var differences = entity
                     .GetProperties()
                     .Where(property => !property.IsPrimaryKey() && property != mediaKey)

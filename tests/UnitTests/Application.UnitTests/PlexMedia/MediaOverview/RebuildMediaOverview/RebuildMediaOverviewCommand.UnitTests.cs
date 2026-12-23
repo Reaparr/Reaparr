@@ -175,6 +175,58 @@ public class RebuildMediaOverviewCommandUnitTests : BaseCommandUnitTest<RebuildM
     }
 
     [Test]
+    public async Task ShouldDropVanishedParentsWithoutOrphanOrForeignKeyFailure_WhenDeleteCommitsBetweenStagingAndPublication()
+    {
+        await SetupDatabase(76205, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 2;
+        });
+        await using var context = (ReaparrDbContext)IDbContext;
+        var movies = await context.PlexMovies.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        movies.Count.ShouldBe(2);
+
+        MediaOverviewMovieSnapshot Row(int index) =>
+            new()
+            {
+                PlexMovieId = movies[index].Id,
+                PlexLibraryId = movies[index].PlexLibraryId,
+                TitleRank = 0,
+                YearRank = 0,
+                AddedAtRank = 0,
+                UpdatedAtRank = 0,
+                DurationRank = 0,
+                MediaSizeRank = 0,
+                QualityRank = 0,
+            };
+
+        // Force the parent to vanish after temp staging, at the start of the replacement write.
+        var initial = await context.ReplaceOverviewSnapshotAsync(new[] { Row(1) }, CancellationToken);
+        initial.IsSuccess.ShouldBeTrue();
+        var snapshots = context.Model.FindEntityType(typeof(MediaOverviewMovieSnapshot))!.GetTableName()!;
+        var source = context.Model.FindEntityType(typeof(PlexMovie))!.GetTableName()!;
+        var trigger = $"""
+            CREATE TRIGGER RemoveStagedMovie BEFORE DELETE ON "{snapshots}"
+            BEGIN DELETE FROM "{source}" WHERE Id = {movies[0].Id}; END;
+            """;
+        await context.Database.ExecuteSqlRawAsync(trigger, CancellationToken);
+
+        var publication = await context.ReplaceOverviewSnapshotAsync(new[] { Row(0), Row(1) }, CancellationToken);
+
+        publication.IsSuccess.ShouldBeTrue();
+        publication.Errors.Count.ShouldBe(0);
+        (await context.PlexMovies.Select(x => x.Id).SingleAsync(CancellationToken)).ShouldBe(movies[1].Id);
+
+        var remaining = await context
+            .MediaOverviewMovieSnapshots.AsNoTracking()
+            .OrderBy(x => x.PlexMovieId)
+            .ToListAsync(CancellationToken);
+        remaining.Count.ShouldBe(1);
+        remaining[0].PlexMovieId.ShouldBe(movies[1].Id);
+    }
+
+    [Test]
     public async Task ShouldCompareTextExactlyAndHandleNulls_WhenOnlyArtistMetadataChanges()
     {
         await SetupDatabase(76204, config =>
