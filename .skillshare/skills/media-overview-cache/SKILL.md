@@ -1,33 +1,37 @@
 ---
 name: media-overview-cache
-description: ALWAYS load when working on the Reaparr media overview cache system — includes MediaQueryCache, cache invalidation, warmup, GetAllMediaByTypeEndpoint, library sync/refresh commands that invalidate the cache, the mediaOverviewStore frontend, or the MediaOverview component. Covers the stale-while-revalidate pattern, dirty-mark invalidation, background rebuilds, 503-on-miss behavior, auto-retry, and the key structure.
+description: ALWAYS load when working on the Reaparr media overview snapshot system — includes the persisted MediaOverview*Snapshot tables, MediaOverviewSnapshotJob, RebuildMediaOverviewCommand, QueueMediaOverviewRebuildCommand, MediaOverviewRebuildCoordinator, GetAllMediaByTypeEndpoint, the GetMediaOverview* commands, the library sync/refresh commands that queue rebuilds, the mediaOverviewStore frontend, or the MediaOverview component. Covers precomputed sort-rank columns, atomic snapshot replacement, the 15-minute rebuild cooldown, the sync/rebuild mutual-exclusion lease, canonical-query fallback, and the rank-key structure.
 ---
 
-# Media Overview Cache
+# Media Overview Snapshots
 
 ## When to load this skill
 
 Load this skill for **any** work touching:
 
-- `src/Data/Cache/MediaQueryCache.cs` — the cache singleton
-- `src/Data.Contracts/Cache/IMediaQueryCache.cs` — the cache interface
-- `src/Data/Cache/DTO/MediaQueryMetadataKey.cs` or `MediaQuerySortedListKey.cs` — cache keys
+- `src/Domain/Entities/Plex/MediaOverview*Snapshot.cs` — the five persisted snapshot entities
+- `src/Domain/Entities/Base/BaseMediaOverviewSnapshot.cs` — shared snapshot base
+- `src/Data/Configurations/MediaOverview*SnapshotConfiguration.cs` — EF mappings and indexes
+- `src/Application/PlexMedia/MediaOverview/` — read, rebuild, and rank machinery
+  - `GetMediaOverview/GetMediaOverviewCommand.cs` — dispatches by media type
+  - `GetMediaOverview/GetMediaOverview{Movie,TvShow,Music,Photo,OtherVideo}Command.cs` — snapshot-backed read path
+  - `RebuildMediaOverview/RebuildMediaOverviewCommand.cs` — loads, ranks, and replaces snapshots
+  - `RebuildMediaOverview/MediaOverviewRebuildCoordinator.cs` — cooldown, pending set, sync/rebuild lease
+  - `QueueMediaOverviewRebuildJob/QueueMediaOverviewRebuildCommand.cs` — request + trigger a rebuild
+  - `_Shared/Extensions/MediaOverviewRankBuilder*.cs` — rank assignment
+  - `_Shared/Extensions/MediaOverviewSnapshotQueryExtensions.cs` — rank ordering and page-offset guard
+- `src/Application/PlexMedia/_BackgroundJobs/MediaOverviewSnapshot/MediaOverviewSnapshotJob.cs` — the Quartz rebuild job
 - `src/Application/PlexMedia/GetAll/GetAllMediaByTypeEndpoint.cs` — the `/api/PlexMedia` endpoint
-- `src/Application/PlexMedia/WarmupMediaQueryCacheCommand.cs` — the warmup command
-- `src/BackgroundJobs/LibrarySync/Commands/RefreshLibraryMedia/*` — any refresh command that invalidates the cache
-- `src/BackgroundJobs/LibrarySync/Commands/SyncPlexMoviesCommand.cs` or `SyncPlexTvShowsCommand.cs` — bulk media sync
-- `src/PlexApi/PlexMedia/GetAllMediaByTypeFromPlexAPI/GetAllMediaByTypeFromPlexAPICommandHandler.cs` — Plex API fetching
-- `src/FluentResultExtensions/DTO/ResultDTOMapper.cs` — status code mapping (503)
+- `src/Application/PlexLibraries/RefreshLibraryMedia/ByType/RefreshPlex*LibraryCommand.cs` — sync commands that queue a rebuild
+- `src/Data/ReaparrDbContext.Operations.cs` — `ReplaceOverviewSnapshotAsync` (atomic swap)
+- `src/Data/Configurations/MediaOverviewSnapshotConfigurationBase.cs` — shared index mapping
 - `src/AppHost/ClientApp/src/store/mediaOverviewStore.ts` — frontend overview store
 - `src/AppHost/ClientApp/src/components/MediaOverview/MediaOverview.vue` — overview component
-- `src/AppHost/ClientApp/src/lang/*.json` — i18n keys for cache state messages
-- `src/AppHost/Boot.cs` — startup sequence that triggers warmup
-
----
+- `src/AppHost/ClientApp/src/lang/*.json` — i18n keys for the media-overview component
 
 ## Architecture overview
 
-The media overview cache sits between the `GET /api/PlexMedia` endpoint and the database. Its job is to avoid running the full media query for every sort-direction change, page navigation, or filter toggle.
+The media overview "cache" is **not an in-memory cache**. It is a set of **persisted snapshot tables** (one per root media type) that precompute sort **ranks**, so the `GET /api/PlexMedia` endpoint can return any sort/page order by reading precomputed rank columns and joining only the page's rows, instead of running a full sort over the canonical media tables.
 
 ```
 ┌──────────────────────────────────────────────┐
@@ -38,219 +42,189 @@ The media overview cache sits between the `GET /api/PlexMedia` endpoint and the 
                    │
 ┌──────────────────▼───────────────────────────┐
 │  Backend: GetAllMediaByTypeEndpoint           │
-│  → IMediaQueryCache.GetMediaAsync(filter)     │
+│  → GetMediaOverviewCommand (dispatch by type) │
 └──────────────────┬───────────────────────────┘
-                   │
-         ┌─────────▼──────────┐
-         │ MediaQueryCache    │
-         │ (SingleInstance)   │
-         │                    │
-         │  _metadataSnapshots│ ← keyed by MediaQueryMetadataKey
-         │  _sortedListSnaps  │ ← keyed by MediaQuerySortedListKey
-         │  _builds (in-flight│ ← ConcurrentDictionary<Lazy<>>
-         │  _dirtyKeys        │ ← stale-marker for background refresh
-         └─────────┬──────────┘
-                   │ (cache miss → background build)
-         ┌─────────▼──────────┐
-         │ ICommandExecutor   │
-         │ GetMediaByTypeCmd  │
-         └─────────┬──────────┘
-                   │
-         ┌─────────▼──────────┐
-         │ EF Core + SQLite    │
-         │ (real query)       │
-         └────────────────────┘
+                   │ GetMediaOverview*Command
+         ┌─────────▼──────────────┐
+         │  snapshot read path    │──(sort null / comparisonState /
+         │  rank-ordered join     │   empty snapshot / search)──► canonical
+         │  MediaOverview*Snapshot│                             Get*MediaByTypeCommand
+         └─────────┬──────────────┘                             (full DB query)
+                   │ (ranks → page IDs → fetch rows)
+┌──────────────────▼───────────────────────────┐
+│  SQLite persisted snapshot tables             │
+│  MediaOverviewMovieSnapshot etc.              │
+└──────────────────────────────────────────────┘
+                   ▲
+                   │ rebuilt by
+┌──────────────────┴───────────────────────────┐
+│  MediaOverviewSnapshotJob (Quartz, hourly)    │
+│  → RebuildMediaOverviewCommand                │
+│    → load → AssignRanks → ReplaceOverviewSnapshotAsync
+└──────────────────────────────────────────────┘
 ```
 
-## Cache key structure
+## Snapshot schema
 
-Two-level keying:
+Five persisted tables (migration `20260913153530_AddMediaOverviewSnapshots`), one root row per canonical media entity:
 
-### `MediaQueryMetadataKey`
-Identifies what data scope:
-- `MediaType` — Movie or TvShow
-- `LibraryIds` — normalized sorted list of resolved library IDs (0 → all libraries)
-- `FilterOfflineMedia` — exclude libraries on offline servers
-- `FilterOwnedMedia` — exclude owned-media libraries
+| Snapshot entity | Base class | Unique FK | Extra rank columns |
+|---|---|---|---|
+| `MediaOverviewMovieSnapshot` | `BaseEntity` | `PlexMovieId` | `YearRank`, `QualityRank` |
+| `MediaOverviewTvShowSnapshot` | `BaseEntity` | `PlexTvShowId` | `YearRank`, `QualityRank` |
+| `MediaOverviewMusicArtistSnapshot` | `BaseMediaOverviewSnapshot` | `PlexArtistId` | — |
+| `MediaOverviewPhotoAlbumSnapshot` | `BaseMediaOverviewSnapshot` | `PlexPhotoAlbumId` | — |
+| `MediaOverviewOtherVideoSnapshot` | `BaseMediaOverviewSnapshot` | `PlexOtherVideoId` | `YearRank`, `QualityRank` (plus persisted `Year`, `VideoQuality`) |
 
-### `MediaQuerySortedListKey`
-Adds sort ordering:
-- `MetadataKey` — the parent metadata key
-- `NormalizedAscendingSortField` — canonical ascending sort field name
+`BaseMediaOverviewSnapshot` carries, per row, the persisted fields the read path needs without joining the canonical entity: `PlexLibraryId`, `SearchTitle`, `NavigationTitleLabel`, `Duration`, `AddedAt`, `UpdatedAt`, `MediaSize`, and the rank columns `TitleRank`, `AddedAtRank`, `UpdatedAtRank`, `DurationRank`, `MediaSizeRank`.
 
-Sort normalization rules (see `MediaSortNormalizer`):
-| Library count | `sortIndex` field | `SearchTitle` field |
-|---------------|-------------------|---------------------|
-| 1             | `"sortIndex"`     | `"searchTitle"`     |
-| > 1           | `"SearchTitle"`   | `"SearchTitle"`     |
+**Movie and TvShow snapshots are different:** they derive from `BaseEntity`, not `BaseMediaOverviewSnapshot`. They persist *only* the rank columns and the `PlexMovieId` / `PlexTvShowId` foreign key; their `SearchTitle`, `Year`, `AddedAt`, `UpdatedAt`, `Duration`, `MediaSize`, and `VideoQuality`/`Quality` properties are `[NotMapped]`. The read path for movies/TV joins these values from the canonical entity at query time instead of reading them from the snapshot. Do not assume those fields are stored on the movie/TV snapshot tables.
 
-The ascending snapshot in `_sortedListSnapshots` is reversed in-memory when the request asks for descending.
+### Rank columns
 
-## Cache hit flow (normal, warm)
+Every rank column is a zero-based integer ordering over the full (all-library) root set, computed at rebuild time:
 
-1. `GetMediaAsync` resolves library IDs from the filter, normalizes the sort field.
-2. Builds `metadataKey` + `sortedListKey`.
-3. Looks up both in `_metadataSnapshots` and `_sortedListSnapshots`.
-4. **Hit:** if key is dirty, queues a background refresh. Returns the existing snapshot as `Result.Ok`.
-5. **Miss:** queues a background build. Returns `Result.Fail("...")` with `503 Service Unavailable`.
+- `TitleRank` — natural-sort title order (`StringComparison.OrdinalIgnoreCase.WithNaturalSort()`), ID tie-break
+- `YearRank` — year order (movie, TV, other-video only)
+- `AddedAtRank`, `UpdatedAtRank`, `DurationRank`, `MediaSizeRank` — corresponding order
+- `QualityRank` — video-quality order (movie, TV, other-video only)
 
-## Cache miss flow (cold or post-invalidation)
+`MediaOverviewSnapshotQueryExtensions.ResolveRankProperty` maps a `SortType` to the rank column name used in the EF `OrderBy`/`OrderByDescending`.
 
-1. `GetMediaAsync` returns 503 immediately — **no synchronous blocking**.
-2. `QueueSnapshotRefresh` creates a `Lazy<Task<...>>` for the key and launches a fire-and-forget `ObserveBuildAsync`.
-3. `ObserveBuildAsync` calls `BuildAndStoreSnapshotAsync`, then on success stores the metadata + sorted list snapshots and removes the dirty marker.
-4. On the next request that hits this key, the cache returns it in < 1ms.
+## Read path
 
-## Invalidation flow
+`GetAllMediaByTypeEndpoint` builds a `MediaQueryFilter` from the query string and sends `GetMediaOverviewCommand`, which dispatches to the per-type `GetMediaOverview*Command`. Each per-type handler:
 
-Previously: `InvalidateLibraries` removed metadata snapshots, sorted-list snapshots, AND cancelled in-flight builds (ConcurrentDictionary version-bumping). This was **destructive** — a single library refresh nuked the all-libraries snapshot for "All movies".
+1. Resolves the sort (via `QueryOptions.ResolveSort()`).
+2. **Falls back to the canonical query** (`GetMovieMediaByTypeCommand`, etc.) when:
+   - `filter.ComparisonState` is set, **or**
+   - the resolved sort is `null` (unsupported/absent sort).
+3. Resolves the allowed library IDs. If none, returns an empty result.
+4. If **no snapshot rows exist** for those library IDs, falls back to the canonical query (logs a `SnapshotMissing` phase).
+5. Otherwise builds a rank-ordered snapshot query, joins it against the filtered canonical candidates, builds the page of IDs via `MediaNavigationIndexBuilder`, fetches the page rows, restores page order, applies comparison state, and assembles the `PagedMediaQueryResult` (statistics + navigation indexes + metadata).
 
-Now: `InvalidateLibraries` **marks keys as dirty** (unless `SuppressInvalidation` is active):
-1. Finds all metadata + sorted-list keys that contain the affected library IDs.
-2. Sets `_dirtyKeys[key] = true`.
-3. Queues background refresh for affected sorted-list keys.
-4. Old snapshots stay in place — requests serve stale data while rebuilds run.
+The endpoint validator and the command validators both enforce `MediaOverviewSnapshotQueryExtensions.IsPageOffsetRepresentable` — a requested `(page - 1) * pageSize` that overflows `int` is rejected up front.
 
-On successful rebuild, `BuildAndStoreSnapshotAsync` atomically swaps the new snapshot and removes the dirty flag.
+## Rebuild path
 
-## Warmup flow (BuildCache)
+`MediaOverviewSnapshotJob` is a Quartz job (`DisallowConcurrentExecution`, `StoreDurably`, `RequestRecovery`):
 
-Called at startup (`Boot.cs`) and after sync quiesce (`WarmupMediaQueryCacheCommand`):
+- Scheduled with cron `0 5 * * * ?` (5 minutes past every hour, UTC, misfire `DoNothing`) — deliberately placed away from the hourly refreshes and ten-minute connection checks.
+- Also triggered at startup (`BackgroundJobsSetup.TriggerRecurringJobs`) and on demand via `QueueMediaOverviewRebuildCommand`.
 
-1. Resolves **all** Movie and TvShow library IDs.
-2. Builds 16 snapshots: 8 sort fields × 2 media types.
-   - Sort fields: `SortIndex`, `SearchTitle`, `Year`, `AddedAt`, `UpdatedAt`, `Duration`, `MediaSize`, `quality`
-3. Each snapshot runs `GetMediaByTypeCommand` via `ICommandExecutor` with `plexLibraryId=0`, no page/size limits.
-4. Results are stored in `_metadataSnapshots` and `_sortedListSnapshots`.
-5. `Has201CreatedRequestSuccess` on the command result is stripped so the status code doesn't leak.
+Its `Execute`:
+1. Calls `_coordinator.BeginRebuild(now)` to claim a rebuild scope; skips (completes) if no pending media types and within cooldown.
+2. Sends `RebuildMediaOverviewCommand` (all types, or the scope's subset).
+3. On failure, logs, captures telemetry, and sets the job result.
+4. In `finally`, `CompleteRebuild(...)` may return a follow-up scope; if so, re-triggers the job (`TriggerFollowUpRebuildAsync`), and on trigger failure calls `CancelPendingRebuild`.
 
-## Bypass conditions
+`RebuildMediaOverviewCommandHandler`:
+1. Acquires the rebuild lease (`AcquireRebuildLeaseAsync`).
+2. For each requested media type, `RebuildRootAsync` loads the source rows, calls the type-specific `AssignRanks`, and calls `ReplaceOverviewSnapshotAsync` to swap the table.
 
-The cache is **bypassed** (query sent directly to DB) when:
-- `filter.Parameters.Query` is non-empty (search text)
-- `filter.Parameters.Filter` is non-empty (FlexQuery filter DSL)
+## Atomic replacement
 
-These are full DB queries; the cache only stores unfiltered overviews.
+`ReaparrDbContext.ReplaceOverviewSnapshotAsync<T>` replaces a snapshot table without a read-uncommitted gap:
+
+1. If `rows` is empty and the table has rows, `ExecuteDeleteAsync` clears it.
+2. Otherwise it creates `CREATE TEMP TABLE OverviewStage AS SELECT * FROM <table> WHERE 0`, bulk-inserts the new rows into the stage table (outside the main DB's immediate transaction), then probes whether the stage differs from the current table by comparing the unique FK key and every non-key column with `COLLATE BINARY`.
+3. If unchanged, it is a no-op (returns `Result.Ok`).
+4. If changed, it deletes the current rows and `INSERT INTO <table> SELECT s.* FROM OverviewStage s INNER JOIN <source> m ON m.<id> = s.<key>` inside a single transaction — so rows whose parent entity disappeared during the rebuild are dropped rather than resurrected.
+
+The unique FK (`PlexMovieId`, etc.) is the row identity; each snapshot table holds exactly one row per canonical media ID.
+
+## Invalidation (rebuild request)
+
+There is no dirty-mark or invalidation of in-memory state. A change that affects overview data queues a rebuild:
+
+```
+RefreshPlex{Movie,TvShow,Music,Photo,OtherVideo}LibraryCommand
+  → QueueMediaOverviewRebuildCommand(<mediaType>)
+```
+
+Other callers that send `QueueMediaOverviewRebuildCommand` (with a specific type or `null` for all): account delete, server delete, account/server access refresh, server online-status change, and set-server/set-library-enabled endpoints.
+
+`QueueMediaOverviewRebuildCommandHandler`:
+1. `_coordinator.RequestRebuild(mediaType, now)` — returns `false` (already pending, or within the 15-minute cooldown) meaning no trigger is needed, and the command succeeds without firing the job.
+2. Otherwise it triggers `MediaOverviewSnapshotJob` via the scheduler; on trigger failure it calls `CancelPendingRebuild`.
+
+## Rebuild coordinator
+
+`MediaOverviewRebuildCoordinator` (single instance, registered in `QuartzModule`) owns all rebuild state:
+
+- **Cooldown** — `_rebuildCooldown = 15 minutes`; a media type that rebuilt successfully within the cooldown window is not rebuilt again.
+- **Pending set** — `RequestRebuild` records pending media types (or `pendingAll` for a null type); requests made while the job is already active accumulate and produce a follow-up rebuild instead of a second job.
+- **Mutual-exclusion leases** — `AcquireLibrarySyncLeaseAsync` and `AcquireRebuildLeaseAsync`:
+  - Library sync (`LibrarySyncJob`) takes a sync lease; a rebuild takes the rebuild lease.
+  - Only an **active** rebuild excludes library sync. A rebuild *waiting* to start does not stall unrelated server syncs.
+  - A rebuild waits until no sync is active (`_activeSyncCount == 0`).
+- **Follow-up / failed scope** — `CompleteRebuild` records last-success timestamps, retains a failed rebuild's scope as pending when a new request arrived mid-flight, and returns a follow-up scope to re-trigger the job.
+
+## Rank assignment
+
+`MediaOverviewRankBuilder` (a `partial static` class split across per-type files) computes ranks:
+
+- The generic `AssignRanks` sorts a permutation of indices with a comparer per column (`Compare` with ID tie-break) and writes each row's zero-based rank.
+- Title uses the natural-sort comparer; the other columns use `Comparer<T>.Default`.
+- Movie/TV call the parameterless `snapshots.AssignRanks()` overload; music/photo/other-video pass an explicit `MediaOverviewRankValue` dictionary built from the source projection (used because some values — e.g. photo duration/size — are computed from memberships rather than stored directly on the row).
 
 ## Frontend error handling
 
 `mediaOverviewStore.ts`:
-- `state.serverError` — set to `true` when `addMediaPage` receives null data (503, 504, network error).
-- `state.cacheRetrySeconds` — countdown timer displayed in the component.
-- On null data, starts a 5-second countdown that auto-triggers `refreshMediaData()`.
-- `refreshMediaData()` clears the timer and resets `serverError` before each request.
+
+- `state.mediaLoadError` — set `true` when `refreshMediaDataForGeneration` receives null data or an error; set `false` at the start of each request.
+- `retryMediaLoad()` — re-runs `refreshMediaData()`; wired to a manual "Retry" button (there is **no** automatic countdown retry).
 
 `MediaOverview.vue`:
-- Checks `mediaOverviewStore.serverError` **before** `allMediaMode`.
-- Shows translated `failed-to-load-media` message with retry countdown.
+
+- Renders the error `QAlert` when `mediaOverviewStore.mediaLoadError` is set, showing `media-load-failed` and a `retry-media-load` button.
+- The zero-items warning branch uses `no-media-items-available` (all-media mode), plus `no-search-results`, `no-filter-results`, `library-not-yet-synced`, `no-data`, and `could-not-display`.
 
 ## i18n keys
 
 | Key | Purpose |
 |-----|---------|
-| `components.media-overview.failed-to-load-media` | Shown when backend returns 503/504/error |
-| `components.media-overview.no-media-items-found` | Shown when cache hit but truly 0 items |
+| `components.media-overview.media-load-failed` | Shown when the media request fails/returns null |
+| `components.media-overview.retry-media-load` | Label for the manual retry button |
+| `components.media-overview.no-media-items-available` | Shown in all-media mode when a request succeeded but there are 0 items |
+| `components.media-overview.no-search-results` / `no-filter-results` | Empty states for search/filter |
+| `components.media-overview.library-not-yet-synced` / `no-data` / `could-not-display` | Other empty/error states |
 
 ## Service registration
 
-`MediaQueryCache` is registered as `SingleInstance` in `DataModule`:
-```csharp
-// src/Data/_Shared/Config/Autofac/DataModule.cs
-builder.RegisterType<MediaQueryCache>().As<IMediaQueryCache>().SingleInstance();
-```
+- `MediaOverviewRebuildCoordinator` → `IMediaOverviewRebuildCoordinator`, `SingleInstance`, in `QuartzModule`.
+- `MediaOverviewSnapshotJob` is scheduled in `BackgroundJobsSetup` (not warmup-driven; `Boot.cs` triggers the recurring jobs, which includes this job).
 
-## 503 status code mapping
+## Canonical-query fallback conditions
 
-`ResultDTOMapper.ToStatusCode` maps `Has503ServiceUnavailableError → 503`. The cache returns:
-```csharp
-Result.Fail(CacheWarmingUpMessage).Add503ServiceUnavailableError();
-```
+The snapshot read path is **bypassed** (full DB query runs) when any of:
 
-This hits `Send.FluentResult(result, ct)` → `SendFluentResultDTOAsync` → `StatusCode = 503`.
+- `filter.ComparisonState` is set,
+- the resolved sort is `null`,
+- no snapshot rows exist for the allowed library IDs (`SnapshotMissing`).
 
-## Library sync → cache interaction
-
-```
-RefreshLibraryMediaCommand
-  → GetLibraryMediaFromPlexApiCommand     (fetch from Plex API)
-  → InsertMediaMetaDataCommand            (insert genres/countries/actors)
-  → SyncPlexLibraryMediaMetaDataCommand   (sync metadata relations)
-  → RefreshPlexMovieLibraryCommand        (movie-specific)
-  │   → SyncPlexMoviesCommand             (delete + reinsert)
-  │   → mediaQueryCache.InvalidateLibrary(plexLibraryId)
-  │
-  → RefreshPlexTvShowLibraryCommand       (TV-specific)
-  │   → SyncPlexTvShowsCommand            (delete + reinsert)
-  │   → mediaQueryCache.InvalidateLibrary(plexLibraryId)
-```
-
-**Critical:** `GetAllMediaByTypeFromPlexAPICommandHandler` must return an **error** (not empty success) on Plex API timeout. A timeout returning 0 media causes the library sync to delete all existing DB media and treat the refresh as "successful empty library."
+The snapshot tables store *unfiltered* root rows; filters (search text, country/genre/role/quality/language) are applied by joining the rank-ordered snapshots against the filtered canonical query, so filtered results still benefit from the precomputed ordering.
 
 ## Common pitfalls
 
-### 1. Key mismatch between warmup and request
-`BuildCache` must pass the **actual** resolved library count to `MediaSortNormalizer.Normalize`, not 0. With `libraryCount=0`, single-library warmups normalize `SortIndex → SearchTitle` but single-library requests normalize `sortIndex → "sortIndex"`. The keys never match, and the warmup is useless.
+### 1. Movie/TV snapshots store only ranks
+`MediaOverviewMovieSnapshot` and `MediaOverviewTvShowSnapshot` derive from `BaseEntity`; their sortable value fields are `[NotMapped]`. Any code that reads `SearchTitle`/`Year`/`Duration`/etc. off those rows will get defaults — join the canonical entity for values. The other three snapshots persist those values via `BaseMediaOverviewSnapshot`.
 
-### 2. Competing Normalize extension method
-`FlexQuery.NET.dll` also defines a `Normalize` extension on `string`. Always use `MediaSortNormalizer.Normalize(filter.Parameters.Sort, count)` fully qualified. Without qualification, the compiler resolves to the wrong overload.
+### 2. A new sort field needs a new rank column
+`ResolveRankProperty` maps each `SortType` to one rank column name. Adding a supported sort field requires a new `*Rank` column on the relevant snapshot entity, a rebuild that assigns it in `MediaOverviewRankBuilder`, and (if the column must be queryable) an index in the snapshot configuration.
 
-### 3. Singleton state leaks
-`MediaQueryCache` is a singleton. All dictionaries (`_metadataSnapshots`, `_sortedListSnapshots`, `_builds`, `_dirtyKeys`) persist across requests. Integration tests must clear or reset these between test runs.
+### 3. Stale ranks until the rebuild runs
+Ranks are precomputed and only refreshed by `MediaOverviewSnapshotJob`, which is subject to the 15-minute cooldown and the sync/rebuild lease. Immediately after a library sync, an overview request may still read the previous ranks until the queued rebuild completes. The read path never returns stale data as an error; it serves whatever the current snapshot table holds.
 
-### 4. Sync delete-then-reinsert is a point of no return
-`SyncPlexMoviesCommand.RemoveMedia` uses `CancellationToken.None` and deletes all movies before reinserting. If the reinsert fails, the data is gone. Always verify Plex API success before reaching this point.
+### 4. Rebuild and sync are mutually exclusive
+`LibrarySyncJob` holds a sync lease and `RebuildMediaOverviewCommand` holds the rebuild lease. A rebuild blocks a sync and vice versa; a *waiting* rebuild does not block sync. Do not remove the lease acquisition — doing so lets a rebuild rank rows while a sync deletes/reinserts them, producing orphaned or half-ranked snapshots.
 
-### 5. Plex response missing TotalSize
-`GetAllMediaByTypeFromPlexAPICommandHandler.GetLibraryMediaTotalCount` defaults `TotalSize` to 0 when missing. A missing `TotalSize` with valid metadata is indistinguishable from an empty library.
+### 5. The atomic swap drops vanished parents
+`ReplaceOverviewSnapshotAsync` publishes via `INNER JOIN` against the source table inside the publication transaction, so rows whose parent entity was deleted mid-rebuild are not written back. Do not "simplify" this to a delete-then-insert that skips the join, or deleted media will reappear in overviews.
 
-### 6. SuppressInvalidation is reset in finally block
-Phase 2 of the startup warmup wraps the suppression flag in try/finally: the flag is always reset regardless of cancellation or exception. Do not remove the finally block — if `SuppressInvalidation` stays `true`, all library sync invalidation becomes permanently disabled for the lifetime of the container.
-
-### 7. SyncQuietPeriod is protected virtual with setter
-Tests override it via reflection. If the property signature changes (e.g. back to expression-bodied), tests break with "Property set method not found." Keep the `{ get; set; }` form.
+### 6. Snapshot state persists across tests
+The snapshot tables live in the database. Integration tests that touch overviews must account for pre-existing snapshot rows (or rebuild them), not an in-memory singleton that resets between runs.
 
 ## Related ADRs / issues
 
-- GitHub issue (SignalR cache-warmup events): tracks replacing the frontend polling retry with real-time SignalR notifications when cache warmup starts/completes.
-
----
-
-## Startup phased warmup (anti-doom-loop)
-
-`WarmupMediaQueryCacheCommand` is called from `Boot.cs` at startup. It runs in three phases to avoid cache-doom loops during the initial library sync storm:
-
-```
-Phase 1: BuildCache() immediately from existing DB data
-  → Users see media instantly on container restart
-  → If DB is empty (fresh install), builds empty cache quickly
-
-Phase 2: SuppressInvalidation = true
-  → Library sync storm runs freely
-  → InvalidateLibrary / InvalidateLibraries are no-ops
-  → Cache serves stale (phase-1) data — no 503, no doom loops
-  → Wait for all LibrarySyncJobQueues to settle + 5 min quiet period
-
-Phase 3: SuppressInvalidation = false, then BuildCache()
-  → One clean rebuild after sync storm ends
-  → Future invalidations work normally (dirty-mark + background refresh)
-```
-
-**`SuppressInvalidation`** is a boolean property on `IMediaQueryCache` / `MediaQueryCache`:
-- Default `false`
-- When `true`, `InvalidateLibraries` logs a debug message and returns without marking keys dirty
-- Only set during Phase 2 of the startup warmup
-- Normal operation (user-triggered ownership/access changes) always has it `false`
-
-### SyncQuietPeriod
-
-The quiet period defaults to 5 minutes and is overridable for tests via `protected virtual TimeSpan SyncQuietPeriod { get; set; }`.
-
-After the quiet period elapses, the handler re-checks for newly queued sync jobs. If any are found, it waits again. This handles sync chains where completing one library refresh queues the next.
-
-## i18n keys
-
-| Key | Purpose |
-|-----|---------|
-| `components.media-overview.failed-to-load-media` | Shown when backend returns 503/504/error |
-| `components.media-overview.retrying-in-seconds` | Shown with countdown during auto-retry (e.g. "Retrying in 5s...") |
-| `components.media-overview.no-media-items-available` | Shown when cache hit but truly 0 items in all-media mode |
+- The earlier in-memory `MediaQueryCache` (dirty-mark invalidation, 503-on-miss, `SuppressInvalidation`, `SyncQuietPeriod`, `BuildCache` warmup, `MediaSortNormalizer`) has been **removed**. Do not reference those symbols; the persisted-snapshot system above replaced it.

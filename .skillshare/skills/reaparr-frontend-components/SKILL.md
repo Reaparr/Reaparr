@@ -1,124 +1,17 @@
 ---
 name: reaparr-frontend-components
-description: "ALWAYS load for ANY frontend work in Reaparr — editing .vue files, composables, pages, stores, or any file under src/AppHost/ClientApp/. Defines mandatory standards: SFC block order, Nuxt auto-imports (what to omit), get/set for refs, useSubscription for RxJS, consola logging, Pinia-first logic, props/emits typing, styling, and cypress data-cy attributes."
+description: Use after reaparr-frontend for Reaparr Vue components, pages, composables, responsive layouts, list performance, Quasar and PrimeVue controls, props, emits, subscriptions and styling.
 ---
 
 # Reaparr Frontend Component Standards
 
-## Native Tool Requirement
+Load `reaparr-frontend` first for runtime, imports, logging and verification. Load `reaparr-pinia-store` when changing shared state or requests.
 
-Use native repository tools (`read`, `edit`, `write`, `glob`, `lsp`, and short `bash` commands) for all frontend file operations, searches, symbol inspection, refactors, and diagnostics.
+## Before adding a component
 
-Retry a failed native tool once with a narrower request before changing approach.
----
-
-## Overview
-
-Standards for Vue 3 SFC components in the Reaparr frontend (`src/AppHost/ClientApp/`). This is a **pure SPA** (SSR disabled), using Nuxt 4 auto-imports, Quasar + PrimeVue UI, Pinia stores, and RxJS for async data flow.
-
-**Key principle:** Prefer logic and state in the Pinia store layer. Components should be thin orchestration surfaces.
-
----
-
-## SFC Block Order
-
-**Template FIRST**, then script — this is the project convention (opposite of Vue best-practices default):
-
-```vue
-<template>
-  <!-- markup here -->
-</template>
-
-<script setup lang="ts">
-// script here
-</script>
-
-<style lang="scss">
-/* optional styles */
-</style>
-```
-
-- Always `<script setup lang="ts">` — never Options API.
-- `BaseButton.vue` is a legacy exception using Options API render function — do not copy this pattern.
-
----
-
-## Auto-Imports — What NOT to Write
-
-Nuxt auto-imports these. **Do not add explicit imports for them:**
-
-| Auto-imported | Source module |
-|---|---|
-| `ref`, `computed`, `reactive`, `watch`, `watchEffect`, `onMounted`, `onUnmounted`, etc. | Vue 3 (via Nuxt) |
-| All Quasar components (`QBtn`, `QRow`, `QCol`, `QForm`, etc.) | `nuxt-quasar-ui` |
-| All PrimeVue components (`DataTable`, `TreeSelect`, etc.) | `@primevue/nuxt-module` |
-| All VueUse composables (`useLocalStorage`, `useEventListener`, etc.) | `@vueuse/nuxt` |
-| All components in `src/components/` | Nuxt component auto-import (pathPrefix: false) |
-| `useI18n()`, `useRoute()`, `useRouter()`, `useFetch()`, etc. | Nuxt / `@nuxtjs/i18n` |
-| All composables in `src/composables/` | Nuxt composables auto-import |
-
----
-
-## Explicit Imports — What You MUST Write
-
-Always write explicit imports for:
-
-```ts
-// Stores — always via @store alias, never rely on auto-import
-import { useAccountStore } from '@store'
-import { useSettingsStore } from '@store'
-
-// RxJS operators/types
-import { forkJoin, of, switchMap, map, tap, finalize } from 'rxjs'
-import type { Observable } from 'rxjs'
-
-// RxJS + VueUse bridge
-import { useSubscription } from '@vueuse/rxjs'
-
-// Utility libraries
-import { cloneDeep, orderBy } from 'lodash-es'
-import dayjs from 'dayjs'
-
-// Logging — always consola, never console.*
-import Log from 'consola'
-```
-
----
-
-## Refs — Always Use `get` / `set` from VueUse
-
-In script blocks, **never access `.value` directly**. Use `get()` and `set()` from VueUse (auto-imported):
-
-```ts
-// ❌ Wrong
-const count = ref(0)
-count.value++
-console.log(count.value)
-
-// ✅ Correct
-const count = ref(0)
-set(count, get(count) + 1)
-Log.debug(get(count))
-```
-
-Template access is fine without `get`/`set` — Vue unwraps refs in templates automatically.
-
----
-
-## Logging
-
-Always use `consola`. Never use `console.log`, `console.warn`, or `console.error`.
-
-```ts
-import Log from 'consola'
-
-Log.debug('Loaded item', item)
-Log.info('Download started')
-Log.warn('Missing config key', key)
-Log.error('Failed to fetch', error)
-```
-
----
+- Check neighboring views and `src/components/Common` and `src/components/Buttons` for an existing control with the right interaction, loading and disabled behavior. Extend it only when the behavior is genuinely shared. Keep view-specific details local.
+- Follow the configured SFC order (template, TypeScript setup, optional SCSS). `BaseButton.vue` is a legacy render function, not a template for new code.
+- Use registered Nuxt imports such as `ref`, `computed`, `useRoute` and `useI18n`; check `nuxt.config.ts` and generated declarations rather than assuming every nested helper is registered. Import `get`/`set` explicitly from `@vueuse/core`, `useSubscription` from `@vueuse/rxjs`, and the RxJS operators, types and utilities you actually use. Do not confuse a DTO's `result.value` with a Vue ref.
 
 ## Props and Emits
 
@@ -150,79 +43,11 @@ const emit = defineEmits<{
 - **Inline** for single-use component props.
 - **Shared** types go in `src/types/props/` (`@props` alias) or `src/types/interfaces/` (`@interfaces` alias).
 
-```ts
-import type { IMediaItem } from '@interfaces'
-import type { IDownloadProps } from '@props'
-```
+## State and subscriptions
 
----
-
-## State & Logic Architecture
-
-**Push logic and state into the Pinia store layer.** Components are thin: they read store state, call store actions, and render.
-
-```ts
-// ✅ Correct — import store explicitly, read state directly
-import { useDownloadStore } from '@store'
-
-const { items, isLoading } = useDownloadStore()
-
-function onConfirm() {
-  useDownloadStore().startDownload(get(selectedId))
-}
-
-// ❌ Wrong — wrapping store state in local computed
-const isLoading = computed(() => useDownloadStore().isLoading)
-```
-
-Stores expose reactive refs via `toRefs(state)` — destructure them directly, no local wrapping needed.
-
----
-
-## Pinia Store Import Pattern
-
-Always import stores explicitly from `@store`. Do not rely on auto-import:
-
-```ts
-import { useAccountStore } from '@store'
-import { useMediaStore } from '@store'
-
-const { username, isAuthenticated } = useAccountStore()
-const { mediaItems } = useMediaStore()
-```
-
----
-
-## RxJS Subscriptions — Always `useSubscription`
-
-Use `useSubscription` from `@vueuse/rxjs` for all Observable subscriptions in components. It automatically disposes on component unmount — never manage subscription cleanup manually.
-
-```ts
-import { useSubscription } from '@vueuse/rxjs'
-import { useDownloadStore } from '@store'
-
-const { downloadProgress$ } = useDownloadStore()
-
-useSubscription(
-  downloadProgress$.pipe(
-    tap(progress => set(localProgress, progress)),
-  ).subscribe(),
-)
-```
-
-Never use `.subscribe()` and store the subscription manually in a component.
-
----
-
-## i18n
-
-`useI18n()` is auto-imported. No import needed:
-
-```ts
-const { t } = useI18n()
-```
-
----
+- Keep temporary input, open/closed state and view formatting in the component. Prefer props and typed emits within a component tree; use existing store actions across views. Don't copy legacy event buses or fetch again on mount when setup already owns the data.
+- Keep a store reference and read its properties directly. If destructuring reactive state or getters, use [Pinia's `storeToRefs`](https://pinia.vuejs.org/core-concepts/#Destructuring-from-a-Store); actions can be destructured directly. Verify a later replacement or reset reaches the view. A `computed` should derive something, not just rename a field.
+- Register component-owned subscriptions through `useSubscription`. Check unmount, duplicate submissions and stale responses; bind loading and error state to the right attempt. Do not dispose of store-owned listeners when one view closes.
 
 ## Styling
 
@@ -267,69 +92,13 @@ Use Quasar's built-in approach — `QForm` with `:rules` on inputs:
 
 ---
 
-## Cross-Component Communication
+## Cypress selectors
 
-**New code:** use Pinia store actions only.
+Expose an optional `cy` prop on reusable controls that need targeting and bind `:data-cy="cy"` to the intended root or interactive element. Use stable static `data-cy` for a single target. Keep selectors distinct across repeated rows and responsive layouts.
 
-Event bus composables (e.g., `useMediaOverviewBarDownloadCommandBus`) are **legacy** — do not copy or introduce new event buses.
+## Splitting components
 
----
-
-## Cypress Testing Attributes
-
-- Expose an optional `cy` prop on components that need targeting.
-- Bind it to `data-cy` on the root element:
-
-```vue
-<template>
-  <div :data-cy="cy">
-    <!-- content -->
-  </div>
-</template>
-
-<script setup lang="ts">
-withDefaults(defineProps<{
-  cy?: string
-}>(), {
-  cy: undefined,
-})
-</script>
-```
-
-- If a component has no `cy` prop, add a static `data-cy` on the root element.
-
----
-
-## Shared Composables
-
-Place reusable composable logic in `src/composables/useXxx.ts`. Nuxt auto-imports all composables from this directory.
-
-```ts
-// src/composables/useDownloadManager.ts
-export function useDownloadManager() {
-  // ...
-  return { start, cancel, progress }
-}
-```
-
-Use in components without importing:
-
-```ts
-const { start, cancel, progress } = useDownloadManager()
-```
-
----
-
-## Component Splitting
-
-Split a component when **any** condition is true:
-
-- 3+ distinct UI sections.
-- Repeated template blocks that could be a reusable component.
-- Mixes orchestration/state with substantial presentational markup.
-- More than one clear responsibility.
-
----
+Extract a cohesive section with independent interactions, repeated markup or a clear input/output contract. Several unrelated sections are a cue to inspect responsibilities, not a quota. Avoid splitting a short, readable interaction into forwarding layers. Share reusable reactive behavior in `src/composables/`, not a second store.
 
 ## File Naming
 
@@ -338,17 +107,18 @@ Split a component when **any** condition is true:
 
 ---
 
-## Common Mistakes
+## Responsive & Narrow Rows
 
-| Mistake | Correct approach |
-|---|---|
-| Writing `import { ref, computed } from 'vue'` | Omit — auto-imported |
-| Writing `import { useI18n } from 'vue-i18n'` | Omit — auto-imported by `@nuxtjs/i18n` |
-| `import { useAccountStore } from '@/store/accountStore'` | `import { useAccountStore } from '@store'` |
-| Accessing `ref.value` in script | Use `get(ref)` and `set(ref, value)` |
-| `console.log(...)` | `import Log from 'consola'` + `Log.debug(...)` |
-| Manual subscription: `const sub = obs$.subscribe(...)` | `useSubscription(obs$.subscribe(...))` |
-| Local computed wrapping store state | Destructure store refs directly |
-| New event bus composables | Pinia store actions only |
-| `@use '@/assets/scss/variables.scss'` omitted in `<style>` | Must explicitly add `@use '@/assets/scss/variables.scss' as *;` |
-| `<script setup>` before `<template>` | `<template>` block goes FIRST |
+Use Quasar breakpoints (`$q.screen`) when the interaction needs a different layout. Keep the same essential actions and status visible on small screens. Verify long translations, truncated names, keyboard access and scrolling; don't duplicate subscriptions or requests for hidden variants.
+
+See `src/components/Views/Downloads/DownloadsTable.vue` — the desktop `QTreeTable` renders only when `!$q.screen.lt.md`, while `$q.screen.lt.md` renders a `QVirtualScroll` of `download-card` rows (`:virtual-scroll-item-size` for stable row height). Keep the mobile rows compact (small icons, short metrics, one action row) rather than scaling the desktop columns.
+
+---
+
+## Stable Node Identity & Memoization
+
+For list/tree components driven by live-updating state:
+
+- **Key nodes by their stable DTO `id`**, never by a derived, positional, or tick-derived value. In `DownloadsTable.vue`, `mapToTreeNode` sets `key: node.id` from `DownloadProgressDTO`.
+- Preserve unchanged node references across progress ticks. `DownloadsTable.vue` uses `treeNodeCache` and `treeNodeListCache` for hot mappings. Check exactly what invalidates an entry, including children and replacement arrays, before extending these caches. Don't add memoization to an ordinary list without evidence.
+- Keep selection, expansion and context actions tied to the correct item after filter, refresh, reorder or deletion. A confirmed selection must not silently grow while a dialog is open.

@@ -5,10 +5,10 @@ description: Use when creating, debugging, or stabilizing Reaparr frontend Cypre
 
 # Reaparr Frontend Integration Tests
 
-Use this skill for Reaparr Cypress E2E/integration tests under:
+Load `reaparr-frontend` first. Use this skill for Reaparr Cypress E2E/integration tests under:
 
 - `src/AppHost/ClientApp/cypress/**`
-- frontend CI behavior related to `cypress:ci`
+- the `Front-End-Integration-Tests` job in `.github/workflows/dev-test.yml` and the local `cypress:ci` script
 
 ## Core test model
 
@@ -103,23 +103,19 @@ Avoid fixed sleeps, promise/`async` control flow mixed into Cypress commands, an
 
 ## Reaparr runtime model
 
-The CI flow generates a static app and runs Firefox headless:
+The app under test is a generated static build served over HTTP:
 
-- `bun run static-server` runs `nuxi generate` and serves the generated output.
-- Cypress runs against `http://localhost:$PORT`.
+- `bun run static-server` runs `nuxi generate` and serves `.output/public` on `http://localhost:$PORT` (via `serve`, single-page mode).
+- Specs navigate through `route(...)` / `Cypress.env('WEB_PORT')`, not a hardcoded URL.
 - The frontend package manager is Bun.
 
-Use the repository's native Cypress command from the project root:
+### Local run (`cypress:ci` script)
 
-```bash
-bun --cwd src/AppHost/ClientApp run cypress:ci --spec cypress/e2e/path/to/spec.cy.ts
-```
+From ClientApp, `bun run cypress:ci --spec <relative-spec-path>` loads `.env.cypress.ci`, starts the static server and runs headless Firefox. Keep `SPLIT` unset for a local single-spec run. Use the configured port, not a new server per scenario.
 
-For a broader check:
+### CI run (`Front-End-Integration-Tests` job)
 
-```bash
-bun --cwd src/AppHost/ClientApp run cypress:ci
-```
+Read `.github/workflows/dev-test.yml` for the pinned Chrome build, action versions, port, retries and matrix. CI runs `cypress-io/github-action` with `bun run static-server`, **not** the local Firefox script. `cypress.config.ts` enables `cypress-split` when `SPLIT` is set. Use `strategy.job-total` for `SPLIT` and the zero-based `strategy.job-index` for `SPLIT_INDEX`, not the one-based matrix label. For sharding changes compare the union of actual shard specs with the discovered files and check for duplicates; one green shard does not establish coverage.
 
 ## Failure diagnosis
 
@@ -150,14 +146,13 @@ Replace sleeps with a request alias or visible UI condition. If a hub message is
 
 ## Required verification
 
-After editing Cypress files:
+After editing Cypress files, keep verification targeted to the change:
 
-1. Re-read every changed spec.
-2. Run native diagnostics for every changed spec.
-3. Run native lint/inspection checks and fix errors.
-4. Run each changed spec independently through the same `cypress:ci` path used by CI.
-5. Run the wider Cypress scope when the change affects shared fixtures, support commands, or multiple neighboring workflows.
-6. Report unrelated pre-existing failures separately from failures caused by the change.
+1. Run each changed spec independently through `cypress:ci --spec <path>` or the matching CI job. Distinguish browser-specific results.
+2. Broaden to affected workflows for shared fixtures or support commands.
+3. Report unrelated pre-existing failures separately from failures caused by the change.
+
+General diagnostics and lint are owned by the `reaparr-frontend` umbrella skill; do not duplicate them here.
 
 ## Completion criteria
 

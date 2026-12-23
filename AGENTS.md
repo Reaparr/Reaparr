@@ -4,7 +4,7 @@ Reaparr is a cross-platform Plex media downloader hosted on GitHub: https://gith
 
 | Layer    | Stack                                                                                       |
 |----------|---------------------------------------------------------------------------------------------|
-| Backend  | .NET 10, FastEndpoints, EF Core, Autofac, Quartz.NET, SignalR (MessagePack), Serilog, Polly |
+|Backend|.NET (`global.json` selects the SDK, `Directory.Build.props` sets the framework and C# version), FastEndpoints, EF Core, Autofac, Quartz.NET, SignalR (MessagePack), Serilog, Polly|
 | Frontend | Nuxt 4 / Vue 3, Pinia, Quasar, PrimeVue                                                     |
 | Testing  | TUnit, Shouldly, Moq, Bogus; Vitest, Cypress                                                |
 
@@ -17,6 +17,15 @@ Reaparr is a cross-platform Plex media downloader hosted on GitHub: https://gith
 - If multiple skills apply, load all relevant ones and follow their guidance unless it conflicts with higher-priority
   instructions in this file.
 - Explicitly mention which skills were loaded and used in the response.
+- Load `reaparr-backend` or `reaparr-frontend` first for each affected layer, then follow its routing table. For ordinary change, regression or simplicity reviews use `reaparr-code-review`; reserve `reaparr-codebase-improvements` for a requested backlog/audit and `reaparr-coderabbit-autofix` for CodeRabbit threads. Loading a workflow does not authorize its write actions.
+
+## Keeping guidance current
+
+- Edit the source in `.skillshare/skills/`, not the generated `.agents/skills/` links. Global instructions own permissions and tool restrictions; this file owns project workflow, umbrella skills own shared layer conventions and verification, specialists own domain invariants and test harnesses. Link to the owner instead of copying its rules. Prefer a maintained source and its tests over long templates, version numbers or copied enum lists.
+- When an authorized change replaces an architecture, removes a documented pattern, changes a shared contract or invalidates a canonical example, update the affected guidance and routing in the same change. Check only affected owners and consumers, not every skill for a local fix. During read-only work report drift without editing.
+- Learn from corrections: apply one-off choices locally. An explicit lasting instruction needs no repetition. For a recurring correction use `recall` to find candidates, confirm the user's own words in independent sessions, and check current implementation and any later reversal. A suggestion from an agent or approval of one fix is not a standing preference. If ambiguous, keep it local. Never store transcripts, personal identifiers, credentials or private examples in guidance.
+- If the rule exists but was missed, fix its trigger, conflicting example or ownership rather than adding another copy. For genuinely new guidance capture the decision, reason and exception in the narrowest owner during authorized instruction maintenance; otherwise propose it. Keep mechanical policy in existing analyzer config, not a second prose checklist. No global changes, new tooling or policy expansion by implication.
+- For changed guidance, exercise relevant cases in `.skillshare/evaluations.md` (maintenance only), run `skillshare audit -p --no-tui` and check `skillshare diff -p --no-tui`. For new or renamed skills preview `skillshare sync -p --dry-run --no-tui`, then sync the project without force if only intended links change. Never overwrite local target work.
 
 ---
 
@@ -57,22 +66,15 @@ On Linux, `trash` resolves to `gio trash` or `trash-cli`.
 ---
 ### Backend (`src/`)
 
-If working on the backend, load the relevant available skills for project-specific conventions and .NET development best practices, prioritizing Reaparr-specific guidance. Use native repository tools (`read`, `edit`, `write`, `glob`, `lsp`, and short `bash` commands) for backend file reads, edits, searches, refactors, and diagnostics.
+Use the active worktree's project and overrides for effective configuration. `Directory.Build.props` and `.editorconfig` own compiler/analyzer gates (including nullability, CA2016 and naming); project `.csproj.DotSettings` owns Rider namespace-folder exclusions. Keep semantic decisions such as when cancellation is safe in `reaparr-backend`.
 
 **SQLite startup recovery is settled policy.** If the existing database is corrupt, cannot open, or cannot migrate, preserve the current `ReaparrDbContextManager` behavior: back up the database and available WAL/SHM files to the configured backup location, reset only after backup succeeds, and continue startup with a fresh database. Do not recommend or implement replacing this flow with a fail-stop/manual-restore requirement or in-place repair.
 
-Backend tests should use the repository's native test tooling, preferably `dotnet-test-mcp` when available. Do not use IDE run configurations for test execution:
-
-- `dotnet-test-mcp:list_test_projects`
-- `dotnet-test-mcp:list_tests_summary`
-- `dotnet-test-mcp:run_single_test`
-- `dotnet-test-mcp:run_all_tests_in_class`
-- `dotnet-test-mcp:run_all_tests_for_project`
-- `dotnet-test-mcp:run_all_tests`
+Follow **.NET test runner MCP** in `reaparr-backend` for test discovery, selection and execution. Never run backend tests through an IDE run configuration.
 
 ### Frontend (`src/AppHost/ClientApp/`)
 
-If working on the frontend, then load `reaparr-frontend` skill first for project-specific frontend conventions. Use native repository tools (`read`, `edit`, `write`, `glob`, `lsp`, and short `bash` commands) for frontend file reads, edits, searches, refactors, and diagnostics.
+Use the ClientApp `package.json` for scripts, `nuxt.config.ts` for runtime and import configuration, and `eslint.config.mjs`, local `.editorconfig` and TypeScript project references for static policy. Follow `reaparr-frontend` for browser and test verification.
 
 > **Package manager:** The frontend uses **Bun exclusively** — never use npm, yarn, or pnpm.
 

@@ -1,13 +1,13 @@
 ---
 name: reaparr-backend-integration-tests
-description: Use whenever creating, changing, debugging, or auditing Reaparr backend integration tests under tests/IntegrationTests. Enforces whole-class audits, red-first regression proof, exact converged state, and verification of every crossed runtime boundary.
+description: Use when creating, changing, debugging or auditing Reaparr hosted integration tests under tests/IntegrationTests. Covers regression evidence, converged state and runtime boundaries.
 ---
 
 # Reaparr Backend Integration Tests
 
 ## Required First Skill
 
-Load `reaparr-backend` before this skill. Load `tunit` for runner behavior and the narrowest backend feature skill for the production path under test.
+Load `reaparr-backend` before this skill. Runner behavior lives in `reaparr-backend`'s `.NET test runner MCP` section; for repairing failures load `reaparr-fix-back-end-tests`. Also load the narrowest backend feature skill for the production path under test.
 
 ## Proof Standard
 
@@ -43,11 +43,9 @@ Build a behavior matrix containing every:
 
 Test every distinct observable success, early-return, and mutation path. Risk-rank failures; test every failure capable of data loss, false success, incorrect HTTP contract, wrong target scope, stuck jobs, or inconsistent durable state. Record why any mapped failure is omitted.
 
-### 2. Audit the whole existing test class
+### 2. Check existing coverage
 
-When a production behavior or integration test class is touched, audit every test in that class against the matrix.
-
-Strengthen, split, rename, or delete weak, stale, misleading, and duplicate tests. Do not retain tests that only prove status codes, non-empty results, eventual completion, or mock configuration.
+Review the owning class for overlapping scenarios. Strengthen affected tests that only prove status codes, non-empty results, eventual completion or mock configuration. Leave unrelated cases intact unless the requested scope includes them.
 
 Keep `ShouldExpectedBehavior_WhenCondition` names and ensure each name accurately describes the assertions.
 
@@ -61,11 +59,9 @@ Keep `ShouldExpectedBehavior_WhenCondition` names and ensure each name accuratel
 - Add similar non-target rows when destructive filtering or scope is risky.
 - Keep scenario setup and assertions visible inline. Assertion helpers are prohibited.
 
-### 4. Prove reported regressions red first
+### 4. Establish regression evidence
 
-Run the focused regression against pre-fix production behavior before accepting a fix. Prefer an isolated worktree or equivalent isolated copy and record the exact failing assertion.
-
-If pre-fix execution cannot be performed safely, alert the user with every attempted method and exact blocker. Proceed with green proof only under an explicit unavailable-red exception.
+Identify the observable failure from the report, CI evidence or source. Reproduce once before editing only when the cause is unclear. Do not create a second worktree or revert user changes for red proof. Verify affected scenarios after all related edits.
 
 ### 5. Act once through the real boundary
 
@@ -77,7 +73,7 @@ External systems may be faked at the repository-supported boundary. Their reques
 
 For asynchronous work:
 
-- use `WaitForDatabaseConditionAsync(...)`, `WaitForDownloadStatusAsync(...)`, or `AwaitScheduler(...)`;
+- use `WaitForDatabaseConditionAsync(...)` or `WaitForDownloadStatusAsync(...)`;
 - create a fresh `IReaparrDbContext` per poll so tracking cannot hide transitions;
 - wait on a specific state predicate, not elapsed time;
 - treat the completion signal as permission to assert, not as proof of final behavior;
@@ -85,9 +81,7 @@ For asynchronous work:
 
 ### 7. Verify narrowly
 
-Run diagnostics for changed C# files, then run the changed test or class through `dotnet-test-mcp`. A targeted green run is sufficient unless shared integration infrastructure changed or the user requests broader execution.
-
-Never claim a test passed without completed runner output.
+Follow `reaparr-backend` **Verification Gates** and **.NET test runner MCP**. Select affected hosted scenarios, including consumers of any shared integration fixture change.
 
 ## Every-Crossed-Boundary Assertion Contract
 
@@ -149,7 +143,7 @@ Assert exact request method, route, query parameters, headers/authentication, se
 public async Task ShouldPersistOnlyReturnedLibraries_WhenRefreshCompletes()
 {
     // Arrange
-    await using var container = await CreateContainer(config =>
+    await using var container = await CreateContainer(new Seed(22454), config =>
     {
         config.DatabaseOptions = database =>
         {
@@ -157,14 +151,22 @@ public async Task ShouldPersistOnlyReturnedLibraries_WhenRefreshCompletes()
             database.PlexServerCount = 1;
             database.PlexMovieLibraryCount = 2;
         };
-        config.HttpClientOptions = http =>
+        config.HttpClientOptions = (handler, db) =>
         {
             // Configure the exact external response used by this scenario.
+            handler
+                .SetupRequest(HttpMethod.Get, "https://plex.tv/api/v2/user")
+                .ReturnsAsync(
+                    (HttpRequestMessage req, CancellationToken _) =>
+                        FakePlexApiData.GetPlexSignInResponse(new Seed(22454)).ToJsonHttpResponse(req, HttpStatusCode.OK)
+                );
         };
     });
-    await container.ApiClient.SignIn();
 
-    await using var beforeContext = await container.DbContextFactory.CreateAsync();
+    var client = container.GetApiClient();
+    await client.SignIn();
+
+    await using var beforeContext = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
     var before = await beforeContext.PlexAccountLibraries
         .OrderBy(x => x.PlexAccountId)
         .ThenBy(x => x.PlexLibraryId)
@@ -173,17 +175,22 @@ public async Task ShouldPersistOnlyReturnedLibraries_WhenRefreshCompletes()
     before.ShouldBe(expectedBefore);
 
     // Act
-    var response = await container.ApiClient.RefreshLibraryAccess(request);
+    var response = await client.GETAsync<
+        RefreshPlexAccountAccessEndpoint,
+        RefreshPlexAccountAccessEndpointRequest,
+        ResultDTO<List<RefreshPlexAccountAccessRapportDTO>>
+    >(request);
 
     // Assert
     response.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
     response.Result.IsSuccess.ShouldBeTrue();
     response.Result.Errors.Count.ShouldBe(0);
 
-    await container.WaitForDatabaseConditionAsync(async db =>
-        await db.PlexAccountLibraries.CountAsync(x => x.PlexAccountId == targetAccountId) == expectedAfter.Count);
+    await WaitForDatabaseConditionAsync(async () =>
+        await (await container.Resolve<IReaparrDbContextFactory>().CreateAsync())
+            .PlexAccountLibraries.CountAsync(x => x.PlexAccountId == targetAccountId) == expectedAfter.Count);
 
-    await using var afterContext = await container.DbContextFactory.CreateAsync();
+    await using var afterContext = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
     var after = await afterContext.PlexAccountLibraries
         .Where(x => x.PlexAccountId == targetAccountId)
         .OrderBy(x => x.PlexLibraryId)
@@ -203,8 +210,8 @@ The template is illustrative; use actual repository APIs and keep every assertio
 ```csharp
 var expectedLibraryIds = libraries.Select(x => x.Id).ToList();
 
-var response = await client.RefreshAccess(request);
-await container.SchedulerService.AwaitScheduler(jobKey);
+var response = await client.GETAsync<RefreshPlexAccountAccessEndpoint, RefreshPlexAccountAccessEndpointRequest, ResultDTO<List<RefreshPlexAccountAccessRapportDTO>>>(request);
+await WaitForDatabaseConditionAsync(() => container.MockProgressHubService.JobStatusUpdateList.Any());
 
 response.Response.IsSuccessStatusCode.ShouldBeTrue();
 result.IsSuccess.ShouldBeTrue();
@@ -247,11 +254,11 @@ Reject tests that:
 All conditions are mandatory:
 
 - complete hosted behavior and boundary matrix produced;
-- whole existing test class audited;
+- affected scenarios checked for gaps and duplication;
 - every retained test has a counterfactual defect it kills;
 - every distinct observable success/early-return/mutation path covered;
 - risky failures covered and omissions justified;
-- reported regression demonstrated red against pre-fix behavior, or explicit unavailable-red exception reported;
+- regression evidence distinguished from the post-fix hosted result;
 - exact response, error count, target-state identities/relationships, convergence, and every crossed-boundary effect asserted;
 - plausible wrong-branch non-effects asserted;
 - no weak legacy tests, unused expectations, assertion helpers, sleeps, stale names, or status-only tests remain;

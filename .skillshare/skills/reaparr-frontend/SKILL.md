@@ -5,32 +5,7 @@ description: Use when doing any Reaparr frontend work under src/AppHost/ClientAp
 
 # Reaparr Frontend
 
-## Purpose
-
-This skill is mandatory for every Reaparr frontend task. Always load `reaparr-frontend` before reading, searching, editing, reviewing, debugging, planning, or testing frontend code. Do not skip it because a narrower frontend skill appears to match; load this skill first, then load the narrower skill.
-
-It gives the shared frontend map, mandatory tool rules, verification gates, package-script routing, and routing to narrower skills.
-
-Frontend work includes code, tests, configuration, plans, reviews, debugging, and refactors under:
-- `src/AppHost/ClientApp/`
-- `src/AppHost/ClientApp/src/`
-- `src/AppHost/ClientApp/tests/`
-- `src/AppHost/ClientApp/cypress/`
-- frontend project files such as `package.json`, `nuxt.config.ts`, `vitest.config.ts`, `cypress.config.ts`, `eslint.config.mjs`, `tsconfig.json`, `.editorconfig`, and frontend CI/config files scoped to ClientApp
-
-Do not use this skill for backend-only work under `src/` outside `src/AppHost/ClientApp/`; use the Reaparr backend skills instead.
-
-## Required Tooling
-
-Native repository tooling is mandatory for frontend work. Use these tools directly:
-- `read`, `edit`, and `write` for file operations;
-- `glob` and repository search tools for discovery;
-- `lsp` for symbol inspection, references, refactors, and diagnostics;
-- short `bash` commands for Bun, Vitest, Cypress, and factual checks.
-
-Retry a failed native tool once with a narrower request before changing approach. Source editing and isolated unit checks do not require an IDE.
-
-For application start, restart, and stop instructions, see **Running Reaparr** in the project root `AGENTS.md`.
+Load this first for work in `src/AppHost/ClientApp/` (paths below are relative to it), including reviews and tests. Follow root `AGENTS.md` for Bun, API generation, service startup and instruction maintenance. For backend work also load `reaparr-backend` before inspecting that layer.
 
 ## Secondary Skill Routing
 
@@ -41,168 +16,44 @@ Load this skill first, then load narrower skills when the task matches.
 | Vue SFCs, components, pages, composables, styling, UI behavior | `reaparr-frontend-components` |
 | Pinia stores, store setup, state, actions, getters, generated API endpoints, SignalR subscriptions, RxJS observable flows | `reaparr-pinia-store` |
 | Frontend Vitest unit tests under `src/AppHost/ClientApp/tests/` | `reaparr-frontend-unit-tests` |
-| Vue Composition API mechanics | `vue-best-practices` or `vue` |
-| Nuxt app structure, routes, plugins, config, SSR/client behavior | `nuxt` |
-| Pinia patterns not covered by Reaparr-specific store guidance | `pinia` or `vue-pinia-best-practices` |
-| Vue Router behavior | `vue-router-best-practices` |
-| Vue/Vitest component tests | `vue-testing-best-practices` or `vitest` |
-| Cypress end-to-end tests | `cypress` or `e2e-testing-patterns` |
-| Responsive layout or adaptive UI work | `responsive-design` |
-| Design polish, visual refresh, frontend UX | `frontend-design` |
-| UI/UX/accessibility review | `web-design-guidelines` |
+| Cypress workflows, intercepts, local runs and CI shards | `reaparr-frontend-integration-tests` |
+| Regression, diff or simplicity review | `reaparr-code-review` |
+| Download snapshot, live patches, task actions and transfer | `reaparr-download-lifecycle` |
+| Comparison badges/details or overview snapshot behavior | `reaparr-media-comparison` or `media-overview-cache` |
+| Sonarr/Radarr configuration and progress | Matching `reaparr-sonarr-integration` or `reaparr-radarr-integration` |
 
-Prefer Reaparr-specific frontend skills over generic Vue/Nuxt/Pinia skills when both apply.
+Use available generic framework skills only for gaps, not to replace project conventions.
 
-## Frontend Architecture Map
+## Before writing or reviewing code
 
-| Area | Role |
-| --- | --- |
-| `src/AppHost/ClientApp/app.vue` | Nuxt app shell |
-| `src/AppHost/ClientApp/nuxt.config.ts` | Nuxt, Quasar, PrimeVue, i18n, auto-import, and build configuration |
-| `src/AppHost/ClientApp/src/components/` | Reusable Vue components, organized by domain |
-| `src/AppHost/ClientApp/src/pages/` | Nuxt pages/routes |
-| `src/AppHost/ClientApp/src/layouts/` | Shared page layout structure |
-| `src/AppHost/ClientApp/src/composables/` | Reusable composition functions, auto-imported by Nuxt |
-| `src/AppHost/ClientApp/src/store/` | Pinia stores; preferred location for frontend state and orchestration logic |
-| `src/AppHost/ClientApp/src/types/` | Shared frontend types, props, interfaces, and generated API-facing types |
-| `src/AppHost/ClientApp/src/assets/` | SCSS, images, and frontend assets |
-| `src/AppHost/ClientApp/src/plugins/` | Nuxt plugins and app integration points |
-| `src/AppHost/ClientApp/tests/` | Vitest unit tests and test utilities |
-| `src/AppHost/ClientApp/cypress/` | Cypress end-to-end tests and support code |
-| `src/AppHost/ClientApp/.github/` | Frontend-scoped GitHub Actions/workflows when present |
+1. Trace the actual user action from `src/pages` or `src/components` through `src/store` to the request, generated DTO (`@dto`) or live event and back to the rendered state. Check existing actions and `src/types/api` before adding a request. Confirm the wire payload before blaming reactivity. Regenerate changed contracts via root **API generation**, never patch generated files.
+2. Render existing facts directly. Prefer a stable field on the initial resource to a second lookup, parallel ID map or larger progress message. Keep one owner for aggregation, eligibility and telemetry. Browser intent and backend outcome are different facts. Do not reconstruct a backend outcome from a click.
+3. Keep local interaction state local. Shared domain state, requests, invalidation and event reconciliation belong in the owning Pinia store, not new event buses or a page-level duplicate. Extract a composable for reusable behavior, not a forwarding call. Avoid identity-only computed wrappers and broad watchers that refetch on unrelated changes.
+4. For asynchronous work distinguish submission, acceptance, terminal outcome and refresh. Check duplicate clicks, slow requests, errors and newer events overtaking old responses where reachable. Keep independent screens usable; a failed request must not leave controls permanently busy or report completion.
+
+## Runtime boundaries
+
+- `nuxt.config.ts` configures the client-only app, aliases, CSS, locales and imports. Check `src/app.vue`, `src/layouts` and `src/plugins/1.quasar-defaults.client.ts` before overriding shared UI behavior. `src/plugins/3.boot.client.ts` wires Axios, session handling and startup. Use its backend-only 401 handling; do not treat a cancelled request as a lost session.
+- `src/store/globalStore.ts` authenticates before dependency setup. SignalR connects before the download and background-job snapshots are subscribed; these loads reconcile live events without gating page readiness. Do not put independent slow reads back into the blocking startup join. Check reset, reconnect and a second sign-in for stale data or duplicate listeners.
+- Keep localized copy in all configured `src/lang` catalogs. Use static keys and preserve interpolation arguments. The pre-Vue loading template reads its own messages from the catalogs; test that boundary separately when it changes.
 
 ## Core Frontend Patterns
 
-### Vue and Nuxt
-
-- This is a Nuxt 4 SPA-style frontend; follow the existing Nuxt configuration and project conventions.
-- Use Vue 3 Composition API with `<script setup lang="ts">`.
-- Reaparr SFC convention is `<template>` first, then `<script setup lang="ts">`, then optional `<style lang="scss">`.
-- Prefer Nuxt auto-imports for Vue, Nuxt, VueUse, Quasar, PrimeVue, components, and composables as documented in `reaparr-frontend-components`.
-- Keep components thin; move orchestration, shared state, API flows, and RxJS streams into Pinia stores when they are not purely presentational.
-
-### State and Stores
-
-- Pinia is the default place for frontend state and business-facing UI orchestration.
-- Import Reaparr stores explicitly from `@store`; do not rely on store auto-imports.
-- Never import Reaparr stores from `#imports`. Nuxt auto-imports are acceptable for framework composables/components, but store imports must stay explicit so they do not trigger Nuxt imports-plugin warnings.
-
-```ts
-// ✅ Correct
-import { useMediaStore, useSettingsStore } from '@store'
-
-// ❌ Wrong
-import { useMediaStore, useSettingsStore } from '#imports'
-```
-
-- Destructure store refs/actions according to existing store conventions.
-- Do not wrap store state in redundant local `computed` values.
-- Keep async flows deterministic and testable.
-
-### RxJS
-
-- Use RxJS where the existing store/component pattern uses observables.
-- Components must use `useSubscription` from `@vueuse/rxjs` for subscriptions.
-- Do not manually hold and dispose subscriptions in components.
-- Keep observable chains readable; prefer small named helpers when chains become hard to scan.
-
-### Refs
-
-- In frontend script blocks, use VueUse `get()` and `set()` for refs instead of direct `.value` access unless an existing local exception clearly requires otherwise.
-- Template ref unwrapping is fine.
+- Use Vue Composition API and `<script setup lang="ts">`. Follow Nuxt's registered auto-imports in SFCs; import Reaparr stores explicitly from `@store`, never `#imports`, even when older code differs. Use VueUse `get`/`set` for refs in scripts; templates unwrap refs.
+- Keep existing RxJS flows observable. Component subscriptions use `useSubscription` from `@vueuse/rxjs`; store and plugin lifetimes are different. Follow `reaparr-pinia-store` for setup, reset and teardown rather than copying component cleanup.
+- Use `consola` for application logging; ESLint enforces the console restriction in client sources. Preserve actionable failure context without credentials.
 
 ### Utility Functions
 
-Before writing custom browser, DOM, event, timing, array, object, clone, sort, grouping, debounce, throttle, or state helper code, check whether VueUse or `lodash-es` already provides the needed utility. Prefer those existing functions over bespoke handlers because they are tested, typed, familiar in this codebase, and often handle cleanup/reactivity edge cases.
-
-Use VueUse first for Vue/browser/reactivity concerns such as event listeners, click-outside behavior, keyboard shortcuts, debouncing/throttling, timers, breakpoints, element size/visibility, storage, async state, and ref helpers. Use `lodash-es` for data transformations such as `cloneDeep`, `orderBy`, `groupBy`, `uniqBy`, `keyBy`, `debounce`, and `throttle` when a VueUse composable is not the better fit.
-
-Do not introduce hand-rolled handlers for common patterns unless the existing libraries do not cover the need or the custom code is clearly simpler than the abstraction. When custom helper code is necessary, keep it small, named by intent, and colocated in the component/store/composable that owns the behavior unless it is genuinely reusable.
-
-### Logging
-
-- Use `consola` for frontend logging.
-- Do not introduce `console.log`, `console.warn`, or `console.error`.
-
-### Styling
-
-- Prefer Quasar utilities for layout and spacing.
-- Use Quasar first for common UI controls; use PrimeVue for specific gaps already represented in the project.
-- Use `<style lang="scss">` for custom SFC styles.
-- Import project SCSS variables explicitly in each style block when using project variables:
-
-```scss
-@use '@/assets/scss/variables.scss' as *;
-```
-
-### Testability
-
-- Add stable `data-cy` attributes for UI paths that Cypress needs to target.
-- Components that need configurable targeting should expose an optional `cy` prop and bind it to `data-cy`.
-- Keep tests deterministic; avoid timer, network, filesystem, or store-state leakage between tests.
-
-## Frontend Workflow
-
-1. Load `reaparr-frontend`; this is not optional for frontend work.
-2. Confirm the task is frontend-scoped and load any narrower matching skills.
-3. Use native search and symbol tools to find existing precedent.
-4. Identify whether the change belongs in a component, composable, store, page, plugin, config file, unit test, or Cypress test.
-5. Make the smallest maintainable change that fixes the root cause.
-6. Preserve frontend architecture boundaries; prefer stores for orchestration and components for rendering.
-7. Keep behavior deterministic, especially in tests and RxJS flows.
-8. Re-read changed files after edits to confirm the intended changes landed.
-9. Use native diagnostics and language-server analysis to find errors that need fixing before claiming completion. Do not run a package build as the first error-discovery mechanism.
-10. For user-visible frontend implementation changes, verify the behavior in a browser with Chrome DevTools MCP or Playwright MCP before claiming completion.
-
-## Browser Verification
-
-For frontend implementation work that changes user-visible behavior, layout, routing, forms, dialogs, state-driven UI, network behavior, or browser-only runtime behavior, verify in a real browser with MCP after code-level checks.
-
-Prefer `chrome-devtools` for interactive inspection, console errors, network requests, DOM state, screenshots, and performance/debugging. Use `playwright` when the verification is best expressed as deterministic navigation, clicking, form input, assertions, screenshots, or an end-to-end flow.
-
-Browser verification should be targeted and proportional:
-- Use Chrome DevTools MCP for exploratory checks, visual inspection, console/network diagnostics, and debugging runtime issues.
-- Use Playwright MCP for repeatable flows and clear pass/fail UI behavior.
-- Capture the smallest useful evidence: page reached, visible element state, console/network errors, screenshot, or flow result.
-- If the app cannot be launched or authenticated in the current environment, state what browser verification was attempted and why it could not be completed.
-- Do not replace unit, typecheck, lint, or Cypress verification with browser inspection; use browser MCP as the final user-visible behavior check when applicable.
-
-Pure skill/documentation-only changes do not require browser verification.
+Prefer VueUse for browser/reactive concerns (listeners, timers, visibility, breakpoints, storage) and existing `lodash-es` utilities for transformations (cloning, grouping, ordering, deduplication). Prefer straightforward native code when simpler. Do not add a helper layer to wrap a standard operation.
 
 ## Verification Gates
 
-Required error-checking flow:
-1. Run native `lsp` diagnostics for each changed frontend file when a language server is available.
-2. If diagnostics are incomplete or fail, retry with narrower file ranges and repository-native checks.
-3. Fix all relevant reported errors.
-4. For user-visible frontend implementation changes, perform targeted browser verification with Chrome DevTools MCP or Playwright MCP and report the evidence.
+- After related edits, use language-server diagnostics where supported and the smallest relevant ClientApp check. For static changes use `bun run typecheck` or focused ESLint. The existing ESLint config owns SFC block/declaration order, casing, translation keys and reactivity checks. Do not reorder executable statements across initialization dependencies to please a sorter.
+- For behavior, select affected Vitest files and callers through `reaparr-frontend-unit-tests`; for a browser workflow use `reaparr-frontend-integration-tests`. Do not claim mocked API success verifies actual backend persistence. No package build for error discovery or runtime verification for skill-only edits.
 
-Test routing:
-- Component/page/composable changes: native diagnostics first, then targeted Vitest tests when available; otherwise lint/typecheck or explain the missing targeted verifier.
-- Store changes: load `reaparr-pinia-store`; diagnostics first, then relevant store unit tests from `reaparr-frontend-unit-tests`.
-- Unit test changes: load `reaparr-frontend-unit-tests`; run the relevant Vitest target.
-- Cypress test changes: run targeted Cypress spec when possible; otherwise explain why it could not be run.
-- Config/package changes: inspect `package.json` scripts, then run the smallest relevant config validation, lint, typecheck, or test command.
-- Pure skill/documentation-only changes: re-read the changed skill file; no frontend runtime or browser test is required unless the skill content changes executable project behavior.
+## Browser Verification
 
-Do not claim success unless native diagnostics and required tests passed. If a language server is unavailable, state that explicitly and use the strongest available native checks.
+For visible UI, network, routing or browser-only changes, exercise the actual surface after code checks. Use `agent-browser-chromium` with remote Chromium for unattended checks and the supervised browser route for authentication or an existing session. Follow root startup instructions. Browser inspection complements, not replaces, automated checks.
 
-## Common Mistakes
-
-- Skipping this umbrella skill and loading only a narrow frontend skill.
-- Using external editor integrations for frontend files.
-- Switching to broad filesystem commands after one native-tool hiccup instead of retrying with a narrower request.
-- Running package builds as the first way to discover errors instead of using native diagnostics.
-- Importing Vue, Nuxt, Quasar, PrimeVue, VueUse, components, or composables that Nuxt already auto-imports.
-- Importing Reaparr stores from `#imports` instead of `@store`.
-- Accessing refs with `.value` in script blocks instead of `get()`/`set()`.
-- Adding `console.*` logging instead of `consola`.
-- Placing orchestration-heavy logic in components instead of Pinia stores.
-- Creating new event bus composables instead of using Pinia actions.
-- Writing custom DOM, event, debounce, throttle, clone, sort, group, or array/object transformation handlers when VueUse or `lodash-es` already provides a suitable function.
-- Manually managing RxJS subscriptions in components.
-- Mixing Quasar and PrimeVue for the same UI pattern.
-- Omitting stable `data-cy` hooks for Cypress-relevant UI.
-- Weakening tests or assertions to force green.
-- Running backend package managers or dotnet commands for frontend-only work.
-- Claiming a user-visible frontend implementation is complete without targeted Chrome DevTools MCP or Playwright MCP verification, unless browser verification was not applicable or could not be run and that limitation is reported.
+Use the real control and check the visible result, relevant requests, console and persistence after refresh where applicable. For responsive changes check narrow and desktop widths, long labels, accessible actions and interaction cost, not just a wide screenshot. If visual styles disappear verify Quasar CSS loads before adding local overrides. Report the smallest useful evidence or the exact launch/authentication gap; never imply a browser pass from a unit test.

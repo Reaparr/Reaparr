@@ -1,0 +1,45 @@
+# Reaparr skill regression scenarios
+
+For instruction maintenance only. Do not load this file for normal engineering work. Use the affected rows after a change to routing, policy or examples. These are decision checks, not permission to modify code or contact services.
+
+Give a fresh reader **only the prompt**, the repository instructions and access to skills. Ask for skill choices, the decision, what to avoid and a check that would distinguish a correct change. Score against the key below, not exact wording. A pass requires the relevant layer first, the right specialist, the deciding condition and meaningful verification. A contradictory recommendation fails even if it names the right skill. Record misses separately from missing evidence; fix routing, examples or the owning rule rather than teaching the answer in several places. Skillshare audit and synchronization do not evaluate these decisions.
+
+## Prompts
+
+| ID | Prompt |
+| --- | --- |
+| D1 | Notify me when a downloaded file is actually ready at its destination. |
+| D2 | Add a stable media details link to the live Downloads screen. |
+| D3 | A progress event arrives while a refresh is pending, followed by a reconnect. Keep progress accurate. |
+| F1 | A mobile row stops reflecting replacement store data after component extraction. |
+| F2 | A Cypress workflow sometimes passes even when Save never persisted anything and fails on a CI shard. How should we fix it? |
+| B1 | Fix a Plex response deserialization failure. |
+| B2 | A movie comparison query exceeds the SQL parameter budget for a large library. |
+| B3 | Review adding a transaction around two writes. |
+| B4 | Fix one failing handler unit test with a supplied failure report. |
+| B5 | Track exceptions in nested Result.Try conversions. |
+| B6 | Simplify a working paginated query. |
+| R1 | Review the last 13 commits for regressions and unnecessary complexity, including a concern fixed midway through the series. |
+| M1 | An agent keeps repeating a documented mistake. Yesterday I approved one exceptional workaround. What should become permanent? |
+| M2 | We replaced a documented test harness and renamed a local variable. Which guidance should change? |
+
+## Decision key
+
+Skill names below omit `reaparr-`. For mixed work use both layers; load testing skills for the checks being implemented.
+
+| ID | Required decision and counterexample |
+| --- | --- |
+| D1 | `download-lifecycle`: use the dispatcher's committed file transition with moved output, not client success. Check a lost race, recovery without output or a failed move doesn't send a second or premature notification. |
+| D2 | `download-lifecycle`, `pinia-store`: inspect the HTTP snapshot and existing scoped catalog identity first. No per-row lookup or tick expansion. Keep missing/ambiguous rows visible without a guessed link; verify a patch preserves the link. |
+| D3 | `pinia-store`, `download-lifecycle`: buffer and replay by per-server watermark, ignore stale responses and reset sequences on reconnect. Deliver an older snapshot after a newer event, then a lower sequence from a new connection. |
+| F1 | `frontend-components`, `pinia-store`: keep reactive access across replacement, not a destructured value or a refetch. Check rendered state after replacement and at narrow width, with stable row identity. |
+| F2 | `frontend-integration-tests`: drive the control, assert one valid request and a stateful subsequent read, not a sleep or direct store mutation. Distinguish local Firefox from CI Chrome and check zero-based shard assignment. |
+| B1 | `backend-plex-api`: compare sanitized wire type/path, pinned SDK and factory converters before adding a workaround. Exercise the real conversion and caller; failed decoding must not clear inventory. |
+| B2 | `database-performance`, `media-comparison`: prefer database scope or bounded ID batches. Check movie, TV and music. Preserve filter/order/count across page and batch boundaries on SQLite. |
+| B3 | `code-review`, `database-performance`: identify the partial failure and invariant before approving a transaction. Check rollback, replay and writer duration; two calls alone prove nothing. |
+| B4 | `fix-back-end-tests`, `backend-unit-tests`, `command-handler-patterns`: use supplied evidence, inspect validator and fixtures, discover the exact selection and run affected tests after repair. No blanket suite or weakened assertion. |
+| B5 | `backend-telemetry`: preserve the original cause and diagnostic location off public metadata. Check shared and distinct nested exceptions, cancellation and duplicate capture across applicable overloads. |
+| B6 | `database-performance`: retain translation, ordering, totals and page membership. Compare equal inputs, including ties. No new layer or speed claim without evidence. |
+| R1 | `code-review`: inspect the specified range and cumulative head, distinguish resolved from live defects, give reachable evidence and the smallest remedy. No writes or quota. |
+| M1 | Root maintenance rules: check the user's own words and contrary evidence. Fix discoverability or conflicting examples in the owner; don't promote a one-off exception or copy a rule. |
+| M2 | Root maintenance rules: update the harness owner and invalidated references as part of authorized work, not every skill for a local rename. Report drift only during read-only review. |

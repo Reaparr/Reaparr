@@ -8,10 +8,13 @@
     "reaparr-backend-telemetry": "symlink",
     "reaparr-backend-unit-tests": "symlink",
     "reaparr-backend-warnings-autofix": "symlink",
+    "reaparr-code-review": "symlink",
     "reaparr-codebase-improvements": "symlink",
     "reaparr-coderabbit-autofix": "symlink",
     "reaparr-command-handler-patterns": "symlink",
+    "reaparr-database-performance": "symlink",
     "reaparr-desktop-build": "symlink",
+    "reaparr-download-lifecycle": "symlink",
     "reaparr-fix-back-end-tests": "symlink",
     "reaparr-frontend": "symlink",
     "reaparr-frontend-components": "symlink",
@@ -23,5 +26,5 @@
     "reaparr-radarr-integration": "symlink",
     "reaparr-sonarr-integration": "symlink"
   },
-  "updated_at": "2026-12-07T14:27:32.877638851Z"
+  "updated_at": "2026-12-23T13:58:32.804126076Z"
 }

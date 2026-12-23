@@ -21,22 +21,24 @@ Do not use this skill for frontend-only ClientApp work unless the task affects d
 
 ## Required Related Skills
 
-Load these as needed after this skill:
+For backend work load `reaparr-backend` first, then this skill and the applicable specialists:
 
 | Task | Load next |
 | --- | --- |
 | C# implementation or refactor in `tools/Build` | `dotnet`, `modern-csharp`, `dotnet-best-practices` |
-| Unit test implementation under `tests/UnitTests/Build.UnitTests` | `tunit`, `reaparr-backend-unit-tests` when using shared Reaparr test conventions |
-| CLI parsing or command behavior changes | `dotnet`, then inspect Spectre.Console usage in `Program.cs` |
+| Unit tests under `tests/UnitTests/Build.UnitTests` | `reaparr-backend-unit-tests` |
+| CLI parsing or command behavior changes | Inspect `Startup.Console.cs` and `DesktopCommandSettings.cs` |
 | External command execution behavior | `systematic-debugging` for failures, `test-driven-development` before fixes |
 
 ## Build Project Map
 
 | Path | Role |
 | --- | --- |
-| `tools/Build/Program.cs` | Spectre.Console CLI registration for `reaparr-build desktop ...`. Uses strict parsing, case-insensitive commands, examples, and exception handling. |
+| `tools/Build/Program.cs` | Logging, container startup, command execution and fatal exception handling. |
+| `tools/Build/Startup.Console.cs` | Spectre.Console registration, strict parsing, case-insensitive commands and examples. |
+| `tools/Build/_Shared/BuildCommandExecutor.cs` | Build-specific validation and handler resolution through Autofac; not the AppHost request pipeline. |
 | `tools/Build/Arguments/DesktopCommandSettings.cs` | Shared options for every desktop command. Keep argument names stable unless the README and tests are updated. |
-| `tools/Build/Commands/*Command.cs` | Thin command adapters. They should delegate to `DesktopBuildWorkflow` and avoid embedding workflow logic. |
+| `tools/Build/Commands/*Command.cs` | Thin CLI adapters dispatch build commands through `ICommandExecutor`. Keep workflow logic out of the adapters. |
 | `tools/Build/Workflows/DesktopBuildWorkflow.cs` | Top-level orchestration for publish, package, run, dry-run launch skipping, and Windows artifact export for `run --skip-package`. |
 | `tools/Build/Workflows/DesktopPublishWorkflow.cs` | Version validation, frontend generation, restore, AppHost publish, and frontend output copy into `wwwroot`. |
 | `tools/Build/Workflows/DesktopPackageWorkflow.cs` | Velopack packaging, artifact directory resolution/cleanup, default channel calculation. |
@@ -45,7 +47,7 @@ Load these as needed after this skill:
 | `tools/Build/_Shared/BuildPaths.cs` | Repository-root discovery and default AppHost, ClientApp, publish, and artifact paths. |
 | `tools/Build/_Shared/DesktopCommandRunner.cs` | External command execution, dry-run behavior, PATH command discovery, and command logging. |
 | `tools/Build/_Shared/FileSystemTasks.cs` | Recursive directory copy and artifact cleanup helpers. |
-| `tools/Build/README.md` | User-facing command and argument reference. Keep it in sync with behavior. |
+| `tools/Build/README.md` | User-facing command reference. Edit only with explicit permission. |
 
 ## Supported Commands
 
@@ -82,6 +84,7 @@ Preserve these unless the user explicitly asks to change behavior and the relate
 | `--version <VERSION>` | Required; passed to MSBuild `Version` and Velopack `--packVersion`. |
 | `--informational-version <VERSION>` | Required; passed to MSBuild `InformationalVersion`; influences default dev/stable channel. |
 | `--channel <CHANNEL>` | Overrides default Velopack channel. |
+| `--telemetry-host <HOST>` and `--telemetry-project-token <TOKEN>` | Optional pair: HTTPS origin and public `phc_` project token. Preserve both through CI settings; see `DesktopCommandSettings.GetTelemetryValidationError`. |
 | `--skip-frontend` | Skips Bun install/generate only; copied assets must still exist unless dry-run. |
 | `--skip-restore` | Skips explicit `dotnet restore ... --runtime <rid>`; publish still uses `--no-restore`. |
 | `--skip-package` | Only meaningful for `desktop run`; publishes and launches without Velopack packaging. |
@@ -96,10 +99,8 @@ Preserve these unless the user explicitly asks to change behavior and the relate
 1. Inspect `tools/Build/README.md` before behavior changes.
 2. Use native repository reads, searches, diagnostics, and project commands first.
 3. Keep command classes thin; put behavior in workflows or shared helpers.
-4. If adding an option, update `DesktopCommandSettings`, workflow behavior, README, and unit tests.
-5. If adding a RID, update runtime catalog, AppHost publish profiles, README, and packaging/launch tests.
-6. Re-read changed files after edits.
-7. Run the relevant Build unit tests through the Reaparr MCP test routing before claiming completion.
+4. For an option, update settings, CI forwarding and workflow behavior. For a RID, check catalog, AppHost publish profiles and packaging/launch behavior. Flag any README changes that need permission.
+5. Update affected tests and run the relevant Build selections through the Reaparr test runner MCP.
 
 ## Common Mistakes
 
@@ -108,6 +109,6 @@ Preserve these unless the user explicitly asks to change behavior and the relate
 - Making dry-run create/delete/copy files.
 - Allowing stale artifacts to remain by default before packaging.
 - Adding external command dependencies to unit tests.
-- Changing CLI options without updating `README.md` and affected tests.
+- Changing CLI options without checking the documented contract and affected tests.
 - Adding a runtime identifier without adding the matching publish profile and tests.
 - Running package or publish commands as a substitute for unit tests.

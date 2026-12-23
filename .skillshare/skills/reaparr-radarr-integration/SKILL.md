@@ -74,7 +74,7 @@ Existing resources are updated; missing resources are created with `forceSave=tr
 
 ### Update
 
-`PUT /api/Integration/Radarr/{integrationId}/Configure` updates name, URL, API key, category, and download folder. A configured integration becomes `ChangesPending` when URL, Radarr API key, or category changes. Setup must run again to reconcile Radarr resources.
+`PUT /api/Integration/Radarr/{integrationId}/Configure` updates name, URL, API key, category, and download folder. A configured integration becomes `ChangesPending` when URL, Radarr API key, or category changes. A URL or API-key change also resets the connection-test status to `Unknown` and clears the stored test result. Setup must run again to reconcile Radarr resources.
 
 ### Delete
 
@@ -136,8 +136,8 @@ The RSS path must remain bounded:
 3. Apply server/library/category eligibility only to each bounded media-data batch.
 4. Project and globally order at most `offset + limit + 1` candidates.
 
-The parent index must cover those columns in the same sequence; SQLite can reverse-scan the existing ascending composite index for this all-descending query. `PlexServerId` plus `PlexApiRatingKey` is the unique Plex media identity, so a database `Id` tie-breaker is unnecessary. Predicates that force table lookups can still turn a 100-item validation feed into a multi-second scan, especially on Unraid `/mnt/user` storage and during media-overview warmup.
-Use exactly `AddedAt DESC`, `PlexServerId DESC`, and `PlexApiRatingKey DESC` in the parent query, media-data query, and final in-memory merge. Do not add database IDs, machine identifiers, media IDs, or part IDs as additional RSS sort keys.
+The parent index must cover those columns in the same sequence; SQLite can reverse-scan the existing ascending composite index for this all-descending query. Predicates that force table lookups can still turn a 100-item validation feed into a multi-second scan, especially on Unraid `/mnt/user` storage and during media-overview warmup.
+Use exactly `AddedAt DESC`, `PlexServerId DESC`, then `PlexApiRatingKey DESC` in the parent query, media-data query, and final in-memory merge, appending the row `Id` (`DataId` in the merge) as the final deterministic tie-breaker. Do not add machine identifiers, media IDs, or part IDs as additional RSS sort keys beyond that single `Id` tie-breaker.
 
 ### qBittorrent compatibility
 
