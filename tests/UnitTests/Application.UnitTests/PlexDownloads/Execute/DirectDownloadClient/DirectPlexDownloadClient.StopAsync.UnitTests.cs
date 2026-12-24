@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using Downloader;
+using Microsoft.Extensions.Hosting;
 using DomainDownloadStatus = Reaparr.Domain.DownloadStatus;
 
 namespace Reaparr.Application.UnitTests;
@@ -10,13 +11,16 @@ public class DirectPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DirectPle
     // Shared helpers
     // -------------------------------------------------------------------------
 
-    private DirectPlexDownloadClient CreateSut(Mock<IDownloadService> downloadServiceMock) =>
-        Mock.Create<DirectPlexDownloadClient>(
+    private DirectPlexDownloadClient CreateSut(Mock<IDownloadService> downloadServiceMock)
+    {
+        Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStopping).Returns(CancellationToken.None);
+        return Mock.Create<DirectPlexDownloadClient>(
             new NamedParameter(
                 "downloadServiceFactory",
                 (Func<DownloadConfiguration, IDownloadService>)(_ => downloadServiceMock.Object)
             )
         );
+    }
 
     private void SetupCommandExecutor()
     {

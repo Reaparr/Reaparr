@@ -10,10 +10,15 @@ public class DashPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DashPlexDow
     {
         var directoryMock = new Mock<IDirectory>();
         directoryMock.Setup(x => x.CreateDirectory(It.IsAny<string>()));
-        var outputFileInfoMock = new Mock<IFileInfo>();
-        outputFileInfoMock.Setup(x => x.Exists).Returns(true);
-        outputFileInfoMock.Setup(x => x.Length).Returns(0);
-        Mock.Mock<IFileInfoFactory>().Setup(x => x.New(It.IsAny<string>())).Returns(outputFileInfoMock.Object);
+        var previous = new Mock<IFileInfo>();
+        previous.Setup(x => x.Exists).Returns(false);
+        var output = new Mock<IFileInfo>();
+        output.Setup(x => x.Exists).Returns(true);
+        output.Setup(x => x.Length).Returns(7_654L);
+        Mock.Mock<IFileInfoFactory>()
+            .SetupSequence(x => x.New(It.IsAny<string>()))
+            .Returns(previous.Object)
+            .Returns(output.Object);
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
                 x.PersistProgressAsync(
@@ -228,6 +233,19 @@ public class DashPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DashPlexDow
         await runnerStopEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
         stopTask.IsCompleted.ShouldBeFalse();
         statusOrder.ShouldBe([DownloadStatus.Downloading, DownloadStatus.DownloadFinished]);
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Verify(
+                x =>
+                    x.PersistProgressAsync(
+                        downloadTask.ToKey(),
+                        It.Is<DownloadTaskProgress>(p =>
+                            p.DataTotal == 7_654L && p.DataReceived == 7_654L && p.Percentage == 100m
+                        ),
+                        null,
+                        CancellationToken.None
+                    ),
+                Times.Once()
+            );
 
         terminalWorkRelease.TrySetResult();
         var stopResult = await stopTask.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
