@@ -146,10 +146,11 @@ public sealed class GetMusicArtistMediaByTypeCommandHandler
     )
     {
         var ids = pageIds.ToHashSet();
-        var rows = await _dbContext
-            .PlexMusicArtists.Where(x => ids.Contains(x.Id))
-            .ProjectMusicArtistMetadataRows()
-            .ToListAsync(ct);
+        var rows = await _dbContext.ToListInIdBatchesAsync(
+            ids,
+            (db, batch) => db.PlexMusicArtists.Where(x => batch.Contains(x.Id)).ProjectMusicArtistMetadataRows(),
+            ct
+        );
 
         return (
             rows.SelectMany(x => x.Roles).Distinct().Order().ToList(),
