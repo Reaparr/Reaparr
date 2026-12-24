@@ -91,9 +91,9 @@ public class EnsureDownloadDirectoryCommandUnitTests : BaseCommandUnitTest<Ensur
     [Arguments(@"\\server")]
     public async Task ShouldRejectInvalidDirectoryWithoutRetrying(string directory)
     {
-        Mock.Mock<IDirectory>().Setup(x => x.CreateDirectory(directory)).Throws(new ArgumentException("Invalid root", nameof(directory)));
         var result = await TestHandlerExecuteAsync(new EnsureDownloadDirectoryCommand(directory, 0));
         result.Errors.ShouldHaveSingleItem().ShouldBeOfType<DownloadDirectoryInvalidPathError>();
+        Mock.Mock<IDirectory>().Verify(x => x.CreateDirectory(It.IsAny<string>()), Times.Never());
     }
 
     [Test]

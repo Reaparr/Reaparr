@@ -56,7 +56,7 @@ public class CleanUpDownloadTaskFoldersCommonUnitTests : BaseCommandUnitTest<Cle
         dbContext.Entry(file).State = EntityState.Modified;
         await dbContext.SaveChangesAsync(CancellationToken);
         file.DownloadDirectory.ShouldBeEmpty();
-        file.DownloadFilePath.ShouldNotBeEmpty();
+        file.DownloadFilePath.ShouldBeEmpty();
 
         // Act
         var result = await TestHandlerExecuteAsync(new CleanUpDownloadTaskFoldersCommand(file.ToKey()));
@@ -64,7 +64,7 @@ public class CleanUpDownloadTaskFoldersCommonUnitTests : BaseCommandUnitTest<Cle
         // Assert
         result.IsFailed.ShouldBeTrue();
         result.Errors.Count.ShouldBe(1);
-        Mock.Mock<IPath>().Verify(x => x.GetDirectoryName(file.DownloadFilePath), Times.Once());
+        Mock.Mock<IPath>().Verify(x => x.GetDirectoryName(It.IsAny<string>()), Times.Never());
         Mock.Mock<IDirectory>().Verify(x => x.Exists(It.IsAny<string>()), Times.Never());
         Mock.Mock<IDirectory>().Verify(x => x.Delete(It.IsAny<string>()), Times.Never());
     }
