@@ -147,7 +147,11 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
                     );
                 }
 
-                if (!await _downloadTaskScheduler.IsDownloading(nextDownloadTaskKey, cancellationToken))
+                var alreadyDownloading = await _downloadTaskScheduler.IsDownloading(
+                    nextDownloadTaskKey,
+                    cancellationToken
+                );
+                if (!alreadyDownloading)
                 {
                     var startResult = await _downloadTaskScheduler.StartDownloadTaskJob(
                         nextDownloadTaskKey,
@@ -211,9 +215,24 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
                 {
                     foreach (var (partKey, revision) in pausedParts)
                     {
-                        var queueResult = await _downloadTaskUpdateDispatcher.QueuePausedPartAsync(partKey, revision);
-                        if (queueResult.IsCancelledOrFailed)
+                        var (committed, queueResult) = await _downloadTaskUpdateDispatcher.QueuePausedPartAsync(
+                            partKey,
+                            revision
+                        );
+                        // A stale resume is a successful no-op; a failed rollup can follow a committed write.
+                        if (committed && !alreadyDownloading)
+                            queuedWaitingTasks.Add((partKey, DownloadStatus.Paused));
+                        if (!queueResult.IsCancelledOrFailed)
+                            continue;
+                        if (alreadyDownloading)
                             return queueResult.LogIfFailed();
+
+                        var cleanupResult = await UndoFailedHandoff(
+                            nextDownloadTaskKey,
+                            downloadPreviousStatus,
+                            queuedWaitingTasks
+                        );
+                        return Result.Merge(queueResult, cleanupResult).LogIfFailed();
                     }
                 }
 

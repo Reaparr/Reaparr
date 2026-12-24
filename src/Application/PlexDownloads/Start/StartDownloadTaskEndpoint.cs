@@ -34,7 +34,9 @@ public class StartDownloadTaskEndpoint : Endpoint<StartDownloadTaskEndpointReque
 
         Description(x =>
             x.Accepts<StartDownloadTaskEndpointRequest>()
-                .Produces(StatusCodes.Status202Accepted, typeof(BaseResultDTO))
+                .Produces(StatusCodes.Status200OK, typeof(BaseResultDTO))
+                .Produces(StatusCodes.Status400BadRequest, typeof(BaseResultDTO))
+                .Produces(StatusCodes.Status404NotFound, typeof(BaseResultDTO))
                 .Produces(StatusCodes.Status500InternalServerError, typeof(BaseResultDTO))
         );
     }

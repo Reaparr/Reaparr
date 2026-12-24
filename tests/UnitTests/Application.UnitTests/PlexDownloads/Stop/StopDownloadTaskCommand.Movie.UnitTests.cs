@@ -708,8 +708,6 @@ public class StopDownloadTaskCommandMovieUnitTests : BaseUnitTest<StopDownloadTa
         fileTask.CurrentFileTransferBytesOffset = 200_000_000;
         await dbContext.SaveChangesAsync(CancellationToken);
 
-        SetupFileSystem(fs => fs.AddFile(fileTask.DownloadFilePath, new MockFileData([])));
-
         Mock.Mock<IDownloadTaskScheduler>()
             .Setup(x => x.IsDownloading(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
@@ -726,18 +724,19 @@ public class StopDownloadTaskCommandMovieUnitTests : BaseUnitTest<StopDownloadTa
             )
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<DeleteDownloadTaskFilesCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok())
-            .Verifiable(Times.Once());
 
         // Act
         var result = await Sut.ExecuteAsync(new StopDownloadTaskCommand(movieTask.Id), CancellationToken);
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
         Mock.Mock<ICommandExecutor>()
-            .Verify(x => x.Send(It.IsAny<DeleteDownloadTaskFilesCommand>(), It.IsAny<CancellationToken>()), Times.Once);
+            .Verify(
+                x => x.Send(It.IsAny<DeleteDownloadTaskFilesCommand>(), It.IsAny<CancellationToken>()),
+                Times.Never
+            );
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
 
         var after = await IDbContext.GetDownloadTaskFileAsync(fileTask.ToKey(), CancellationToken);
         after.ShouldNotBeNull();

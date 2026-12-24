@@ -78,10 +78,15 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
             }
 
             var isDownloading = await _downloadTaskScheduler.IsDownloading(downloadTaskKey, cancellationToken);
-            var isMoving = await _moveDownloadFileScheduler.IsDownloadFileMoving(downloadTaskKey, cancellationToken);
+            if (isDownloading)
+            {
+                var stopResult = await _downloadTaskScheduler.StopDownloadTaskJob(downloadTaskKey, cancellationToken);
+                if (stopResult.IsCancelledOrFailed && stopResult.Reasons is not [QuartzJobNotScheduledError])
+                    return await FinishAsync(stopResult.LogIfFailed());
+            }
 
-            // Multi-child parents stop only active children; queued siblings retain their files and state.
-            // Single-item and file selections stop their selected files regardless of activity.
+            // A download can hand off to a move while Stop is waiting for its job to finish.
+            var isMoving = await _moveDownloadFileScheduler.IsDownloadFileMoving(downloadTaskKey, cancellationToken);
             if (selection.DownloadTaskType.IsParent() && !isDownloading && !isMoving)
             {
                 await _dbContext.CreateDownloadClientLog(
@@ -94,31 +99,21 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
             }
 
             _log.Here().Information("Stopping {DownloadTaskFullTitle}", downloadTask.FullTitle);
-
-            if (isDownloading)
-            {
-                var stopResult = await _downloadTaskScheduler.StopDownloadTaskJob(downloadTaskKey, cancellationToken);
-                if (stopResult.IsFailed)
-                {
-                    // At most one download task runs per server; if stopping it fails there is
-                    // nothing left to stop safely, so abort.
-                    return await FinishAsync(stopResult.LogIfFailed());
-                }
-            }
-
             if (isMoving)
             {
                 var stopMoveResult = await _moveDownloadFileScheduler.StopMoveDownloadFileJob(
                     downloadTaskKey,
                     cancellationToken
                 );
-                if (stopMoveResult.IsCancelledOrFailed)
+                if (stopMoveResult.IsCancelledOrFailed && stopMoveResult.Reasons is not [QuartzJobNotScheduledError])
                     return await FinishAsync(stopMoveResult.LogIfFailed());
             }
 
-            // Only delete the download file when NOT in the completed phase (file is already
-            // at its destination directory in that case).
-            if (command.DeleteFiles && downloadTask.DownloadTaskPhase != DownloadTaskPhase.Completed)
+            // A rename can win cancellation, leaving the only completed copy in the download folder.
+            var status = await _dbContext.GetDownloadStatusAsync(downloadTaskKey);
+            if (status is null)
+                continue;
+            if (command.DeleteFiles && status is not (DownloadStatus.Completed or DownloadStatus.MoveFinished))
             {
                 _log.Here()
                     .Debug("Deleting partially downloaded files of {DownloadTaskFullTitle}", downloadTask.FullTitle);
@@ -150,7 +145,7 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
                 DownloadStatus.Stopped,
                 cancellationToken
             );
-            continueMoveQueue |= downloadTask.DownloadTaskPhase == DownloadTaskPhase.FileTransfer;
+            continueMoveQueue |= isMoving || status.Value.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer;
         }
 
         return await FinishAsync(Result.Ok());

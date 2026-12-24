@@ -3,6 +3,101 @@ namespace Reaparr.Application.UnitTests;
 public class RestartDownloadTaskCommandSourceScopeUnitTests : BaseCommandUnitTest<RestartDownloadTaskCommand>
 {
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldKeepEarlierRefreshAndLeaveRemainingEpisodesUntouched_WhenSecondStopFails(bool cancelled)
+    {
+        // Arrange
+        await SetupDatabase(88403, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexTvShowLibraryCount = 1;
+            config.TvShowCount = 1;
+            config.TvShowSeasonCount = 1;
+            config.TvShowEpisodeCount = 3;
+            config.TvShowDownloadTasksCount = 1;
+            config.TvShowSeasonDownloadTasksCount = 1;
+            config.TvShowEpisodeDownloadTasksCount = 3;
+        });
+        var db = IDbContext;
+        var show = await db.DownloadTaskTvShow.SingleAsync(CancellationToken);
+        var keys = await db.GetDownloadableChildTaskKeys(show.ToKey(), CancellationToken);
+        keys.Count.ShouldBe(3);
+        var sources = await db
+            .PlexTvShowEpisodeData.Include(x => x.PlexTvShowEpisode)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        var files = await db.DownloadTaskTvShowEpisodeFile.AsTracking().ToDictionaryAsync(x => x.Id, CancellationToken);
+        files.Keys.Order().ShouldBe(keys.Select(x => x.Id).Order());
+        for (var i = 0; i < keys.Count; i++)
+        {
+            var source = sources[i];
+            var file = files[keys[i].Id];
+            db.Entry(file)
+                .CurrentValues.SetValues(
+                    new
+                    {
+                        source.PlexApiMediaId,
+                        source.PlexApiPartId,
+                        source.PlexTvShowEpisode!.PlexApiRatingKey,
+                        FileLocationUrl = $"/old/{i}",
+                    }
+                );
+            file.DownloadStatus = DownloadStatus.Paused;
+            file.DataReceived = 100 + i;
+        }
+        await db.SaveChangesAsync(CancellationToken);
+        db.ClearChangeTracker();
+        var failure = cancelled
+            ? Result.Try((Action)(() => throw new OperationCanceledException(CancellationToken)))
+            : Result.Fail("second stop rejected");
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(new StopDownloadTaskCommand(keys[0]), CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x => x.Send(new StopDownloadTaskCommand(keys[1]), CancellationToken))
+            .ReturnsAsync(failure)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new RestartDownloadTaskCommand(show.Id));
+
+        // Assert
+        result.ShouldBeSameAs(failure);
+        result.IsCancelled.ShouldBe(cancelled);
+        result.Errors.Count.ShouldBe(1);
+        var after = await db
+            .DownloadTaskTvShowEpisodeFile.AsNoTracking()
+            .ToDictionaryAsync(x => x.Id, CancellationToken);
+        after.Keys.Order().ShouldBe(files.Keys.Order());
+        var first = after[keys[0].Id];
+        (first.DownloadStatus, first.FileLocationUrl, first.DataReceived, first.DataTotal).ShouldBe(
+            (DownloadStatus.Queued, sources[0].Key, 0L, sources[0].Size)
+        );
+        foreach (var key in keys.Skip(1))
+        {
+            var saved = after[key.Id];
+            var before = files[key.Id];
+            (saved.ParentId, saved.DownloadStatus, saved.FileLocationUrl, saved.DataReceived, saved.DataTotal).ShouldBe(
+                (before.ParentId, DownloadStatus.Paused, before.FileLocationUrl, before.DataReceived, before.DataTotal)
+            );
+        }
+        executor.Verify();
+        executor.Verify(
+            x => x.Send(It.IsAny<StopDownloadTaskCommand>(), It.IsAny<CancellationToken>()),
+            Times.Exactly(2)
+        );
+        Mock.Mock<IEventPublisher>()
+            .Verify(
+                x => x.PublishAsync(It.IsAny<CheckDownloadQueueEvent>(), It.IsAny<CancellationToken>()),
+                Times.Never()
+            );
+    }
+
+    [Test]
     public async Task ShouldKeepDistinctGeneratedPartName_WhenMultipartEpisodeRestarts()
     {
         // Arrange

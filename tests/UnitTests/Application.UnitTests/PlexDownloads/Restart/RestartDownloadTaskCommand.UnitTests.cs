@@ -567,20 +567,30 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
                 x.PlexApiMediaId,
                 x.PlexApiPartId,
                 x.PlexMovie!.PlexApiRatingKey,
+                x.Size,
+                x.Key,
+                x.GetFileName,
             })
             .FirstAsync(CancellationToken);
 
+        var snapshot = InterruptedDownload();
         await IDbContext
-            .DownloadTaskMovieFile.Where(x => x.ParentId == parent.Id)
+            .DownloadTaskMovieFile.Where(x => x.Id == childKey.Id)
             .ExecuteUpdateAsync(
                 p =>
                     p.SetProperty(x => x.PlexApiMediaId, sourceMedia.PlexApiMediaId)
                         .SetProperty(x => x.PlexApiPartId, sourceMedia.PlexApiPartId)
-                        .SetProperty(x => x.PlexApiRatingKey, sourceMedia.PlexApiRatingKey),
+                        .SetProperty(x => x.PlexApiRatingKey, sourceMedia.PlexApiRatingKey)
+                        .SetProperty(x => x.FileLocationUrl, "/old/part")
+                        .SetProperty(x => x.DataTotal, snapshot.TotalFileSize)
+                        .SetProperty(x => x.DataReceived, 16L)
+                        .SetProperty(x => x.DirectDownloadSnapshot, snapshot),
                 CancellationToken
             );
 
-        var before = await IDbContext.DownloadTaskMovieFile.FirstAsync(x => x.Id == childKey.Id, CancellationToken);
+        var before = await IDbContext.DownloadTaskMovieFile.SingleAsync(x => x.Id == childKey.Id, CancellationToken);
+        before.DataTotal.ShouldNotBe(sourceMedia.Size);
+        before.DirectDownloadSnapshot.ShouldNotBeNull().Chunks.Single().Position.ShouldBe(16L);
 
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
@@ -618,7 +628,9 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
         after.HashId.ShouldBe(before.HashId);
         after.DestinationFolderPathId.ShouldBe(before.DestinationFolderPathId);
         after.DataReceived.ShouldBe(0);
-        after.DataTotal.ShouldBe(before.DataTotal);
+        after.DataTotal.ShouldBe(sourceMedia.Size);
+        after.FileLocationUrl.ShouldBe(sourceMedia.Key);
+        after.DirectDownloadSnapshot.ShouldBeNull();
         after.DownloadSpeed.ShouldBe(0);
         after.FileTransferSpeed.ShouldBe(0);
         after.FileDataTransferred.ShouldBe(0);
@@ -629,7 +641,7 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
         after.DirectoryMeta.DestinationRootPath.ShouldBe(before.DirectoryMeta.DestinationRootPath);
         after.DirectoryMeta.KeepCompletedInDownloadFolder.ShouldBe(before.DirectoryMeta.KeepCompletedInDownloadFolder);
         after.DirectoryMeta.MovieFolder.ShouldNotBeNullOrWhiteSpace();
-        after.FileName.ShouldNotBeNullOrWhiteSpace();
+        after.FileName.ShouldBe(sourceMedia.GetFileName);
         after.FullTitle.ShouldContain(after.FileName);
     }
 
@@ -656,9 +668,12 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
                 x.PlexApiMediaId,
                 x.PlexApiPartId,
                 x.PlexTvShowEpisode!.PlexApiRatingKey,
+                x.Size,
+                x.Key,
+                x.GetFileName,
             })
-            .FirstOrDefaultAsync(CancellationToken);
-        sourceMedia.ShouldNotBeNull();
+            .FirstAsync(CancellationToken);
+        var snapshot = InterruptedDownload();
 
         await IDbContext
             .DownloadTaskTvShowEpisodeFile.Where(x => x.Id == childKey.Id)
@@ -666,14 +681,20 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
                 p =>
                     p.SetProperty(x => x.PlexApiMediaId, sourceMedia.PlexApiMediaId)
                         .SetProperty(x => x.PlexApiPartId, sourceMedia.PlexApiPartId)
-                        .SetProperty(x => x.PlexApiRatingKey, sourceMedia.PlexApiRatingKey),
+                        .SetProperty(x => x.PlexApiRatingKey, sourceMedia.PlexApiRatingKey)
+                        .SetProperty(x => x.FileLocationUrl, "/old/part")
+                        .SetProperty(x => x.DataTotal, snapshot.TotalFileSize)
+                        .SetProperty(x => x.DataReceived, 16L)
+                        .SetProperty(x => x.DirectDownloadSnapshot, snapshot),
                 CancellationToken
             );
 
-        var before = await IDbContext.DownloadTaskTvShowEpisodeFile.FirstAsync(
+        var before = await IDbContext.DownloadTaskTvShowEpisodeFile.SingleAsync(
             x => x.Id == childKey.Id,
             CancellationToken
         );
+        before.DataTotal.ShouldNotBe(sourceMedia.Size);
+        before.DirectDownloadSnapshot.ShouldNotBeNull().Chunks.Single().Position.ShouldBe(16L);
 
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
@@ -714,7 +735,9 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
         after.HashId.ShouldBe(before.HashId);
         after.DestinationFolderPathId.ShouldBe(before.DestinationFolderPathId);
         after.DataReceived.ShouldBe(0);
-        after.DataTotal.ShouldBe(before.DataTotal);
+        after.DataTotal.ShouldBe(sourceMedia.Size);
+        after.FileLocationUrl.ShouldBe(sourceMedia.Key);
+        after.DirectDownloadSnapshot.ShouldBeNull();
         after.DownloadSpeed.ShouldBe(0);
         after.FileTransferSpeed.ShouldBe(0);
         after.FileDataTransferred.ShouldBe(0);
@@ -726,7 +749,19 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
         after.DirectoryMeta.KeepCompletedInDownloadFolder.ShouldBe(before.DirectoryMeta.KeepCompletedInDownloadFolder);
         after.DirectoryMeta.TvShowFolder.ShouldNotBeNullOrWhiteSpace();
         after.DirectoryMeta.SeasonFolder.ShouldNotBeNullOrWhiteSpace();
-        after.FileName.ShouldNotBeNullOrWhiteSpace();
+        after.FileName.ShouldBe(sourceMedia.GetFileName);
         after.FullTitle.ShouldContain(after.FileName);
     }
+
+    private static DirectDownloadSnapshot InterruptedDownload() =>
+        new Downloader.DownloadPackage
+        {
+            FileName = "old.mkv",
+            DownloadingFileExtension = FilePathExtensions.TempDownloadFileSuffix,
+            Urls = ["http://plex/old/part"],
+            Status = Downloader.DownloadStatus.Stopped,
+            TotalFileSize = 32,
+            SaveProgress = 50,
+            Chunks = [new Downloader.Chunk(0, 31) { Position = 16 }],
+        }.ToSnapshot();
 }
