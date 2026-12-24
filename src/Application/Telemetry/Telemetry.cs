@@ -100,11 +100,7 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
     public void CaptureException(Exception exception, TelemetryActivity operation) =>
         CaptureException(exception, operation, null);
 
-    private void CaptureException(
-        Exception exception,
-        TelemetryActivity operation,
-        (string File, string Member, int Line)? callerLocation
-    )
+    private void CaptureException(Exception exception, TelemetryActivity operation, CallerLocation? callerLocation)
     {
         var properties = new Dictionary<string, object> { [TelemetryProperty.Stage] = operation.ToString() };
         if (callerLocation is { } caller)
