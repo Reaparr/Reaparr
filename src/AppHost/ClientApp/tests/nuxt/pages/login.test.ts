@@ -23,14 +23,14 @@ function holdApplicationInitialization() {
 	const result: ISetupResult = { name: StoreNames.PageSetup, isSuccess: true };
 	for (const store of [
 		useAccountStore(), useAlertStore(), useBackgroundJobsStore(), useDialogStore(),
-		useFolderPathStore(), useHelpStore(), useIntegrationStore(), useLibraryStore(),
+		useDownloadStore(), useFolderPathStore(), useHelpStore(), useIntegrationStore(), useLibraryStore(),
 		useLocalizationStore(), useLogsStore(), useMediaStore(), useNotificationsStore(),
-		useServerConnectionStore(), useServerStore(), useSettingsStore(), useSignalrStore(), useUpdateStore(),
+		useServerConnectionStore(), useServerStore(), useSettingsStore(), useUpdateStore(),
 	]) {
 		vi.spyOn(store, 'setup').mockReturnValue(of(result));
 	}
 	const dependency = new Subject<ISetupResult>();
-	const setup = vi.spyOn(useDownloadStore(), 'setup').mockReturnValue(dependency);
+	const setup = vi.spyOn(useSignalrStore(), 'setup').mockReturnValue(dependency);
 	return { dependency, setup, result };
 }
 
