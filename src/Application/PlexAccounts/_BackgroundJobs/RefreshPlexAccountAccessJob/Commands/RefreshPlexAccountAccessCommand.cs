@@ -171,6 +171,9 @@ public class RefreshPlexAccountAccessCommandHandler
                 var wasValidated = current.IsValidated;
                 current.IsValidated = !rejected;
                 current.ValidatedAt = rejected ? null : DateTime.UtcNow;
+                current.SubscriptionStatus = rejected
+                    ? PlexSubscriptionStatus.Unknown
+                    : validationResult.Value.SubscriptionStatus;
                 await ctx.SaveChangesAsync(ct);
                 return (true, rejected ? await RevokeAllAccess(current, wasValidated, ct) : null);
             }
