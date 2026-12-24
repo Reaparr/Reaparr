@@ -198,7 +198,9 @@ public class DownloadJob : IJob
                         ? DownloadStatus.SourceUnavailable
                     : startResult.IsServerUnreachable() ? DownloadStatus.ServerUnreachable
                     : DownloadDirectoryAccessDeniedError.IsAccessDenied(startResult) ? DownloadStatus.Paused
-                    : startResult.HasStorageError() ? DownloadStatus.StorageError
+                    : startResult.HasError<DownloadDirectoryInvalidPathError>() ? DownloadStatus.Paused
+                    : startResult.HasError<DownloadDirectoryStorageError>() || startResult.HasStorageError()
+                        ? DownloadStatus.StorageError
                     : DownloadStatus.DownloadClientError;
 
                 var persistedStatus = await _dbContext.GetDownloadTaskStatusAsync(

@@ -87,6 +87,16 @@ public class EnsureDownloadDirectoryCommandUnitTests : BaseCommandUnitTest<Ensur
     }
 
     [Test]
+    [Arguments("C:relative")]
+    [Arguments(@"\\server")]
+    public async Task ShouldRejectInvalidDirectoryWithoutRetrying(string directory)
+    {
+        Mock.Mock<IDirectory>().Setup(x => x.CreateDirectory(directory)).Throws(new ArgumentException("Invalid root", nameof(directory)));
+        var result = await TestHandlerExecuteAsync(new EnsureDownloadDirectoryCommand(directory, 0));
+        result.Errors.ShouldHaveSingleItem().ShouldBeOfType<DownloadDirectoryInvalidPathError>();
+    }
+
+    [Test]
     public async Task ShouldExplainHowToResume_WhenDirectoryAccessIsDenied()
     {
         // Arrange
@@ -161,6 +171,7 @@ public class EnsureDownloadDirectoryCommandUnitTests : BaseCommandUnitTest<Ensur
 
         // Assert
         result.IsFailed.ShouldBeTrue();
+        result.Errors.ShouldHaveSingleItem().ShouldBeOfType<DownloadDirectoryStorageError>();
         result.Errors.ShouldContain(e => e.Message.Contains("not enough space") && e.Message.Contains(directory));
     }
 

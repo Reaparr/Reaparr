@@ -812,6 +812,8 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
     [Arguments("disk", DownloadStatus.StorageError)]
     [Arguments("permission", DownloadStatus.Paused)]
     [Arguments("directory", DownloadStatus.Paused)]
+    [Arguments("invalidPath", DownloadStatus.Paused)]
+    [Arguments("space", DownloadStatus.StorageError)]
     [Arguments("probe401", DownloadStatus.AuthError)]
     [Arguments("pass", DownloadStatus.PlexPassRequired)]
     [Arguments("forbidden", DownloadStatus.DownloadClientError)]
@@ -860,6 +862,8 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
             "disk" => Result.Fail(new ExceptionalError(new IOException("Disk write failed."))),
             "permission" => Result.Fail(new ExceptionalError(new UnauthorizedAccessException())),
             "directory" => Result.Fail(new DownloadDirectoryAccessDeniedError("/downloads")),
+            "invalidPath" => Result.Fail(new DownloadDirectoryInvalidPathError("C:relative")),
+            "space" => Result.Fail(new DownloadDirectoryStorageError("/downloads", new Error("Disk full"))),
             _ => Result.Fail("Client failed to start"),
         };
         var downloadClientMock = new Mock<IPlexDownloadClient>();

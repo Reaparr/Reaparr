@@ -84,4 +84,36 @@ public class IFileSystemExtensionsUnitTests : BaseUnitTest
         result.ShouldNotBeNull();
         result.IsSuccess.ShouldBeFalse();
     }
+
+}
+
+// ReSharper disable once InconsistentNaming
+public class IPathExtensionsCapacityRootUnitTests
+{
+    [Test]
+    [Arguments(@"\\server\share\Movies", @"\\server\share\")]
+    [Arguments(@"\\server\share", @"\\server\share\")]
+    [Arguments(@"\\server\share\Movies\Sub", @"\\server\share\")]
+    [Arguments(@"C:\Movies", @"C:\")]
+    [Arguments(@"C:\Movies\Sub", @"C:\")]
+    [Arguments("//server/share/Movies", @"\\server\share\")]
+    [Arguments(@"Z:\Movies", @"Z:\")]
+    public void ShouldResolveCapacityRoot(string directory, string expectedRoot)
+    {
+        IPathExtensions.GetWindowsCapacityRoot(directory).ShouldBe(expectedRoot);
+    }
+
+    [Test]
+    [Arguments(@"\\")]
+    [Arguments(@"\\server")]
+    [Arguments(@"\\server\")]
+    [Arguments(@"1:\Movies")]
+    [Arguments("C:")]
+    [Arguments("C:relative")]
+    [Arguments("relative/path")]
+    [Arguments("/downloads/Movies")]
+    public void ShouldReturnNullCapacityRoot_WhenPathHasNoValidRoot(string directory)
+    {
+        IPathExtensions.GetWindowsCapacityRoot(directory).ShouldBeNull();
+    }
 }

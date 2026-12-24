@@ -52,11 +52,13 @@ public class EnrichFolderPathDirectoryStatsCommandHandler
             if (exists)
             // A missing drive should not prevent returning the folder configuration.
             {
-                var drivePath = _appBuildInfo.IsWindows
-                    ? _directory.GetDirectoryRoot(folderPath.DirectoryPath)
-                    : folderPath.DirectoryPath;
                 var capacityResult = Result.Try(() =>
                 {
+                    var drivePath = _appBuildInfo.IsWindows
+                        ? _directory.GetDirectoryRoot(folderPath.DirectoryPath)
+                        : folderPath.DirectoryPath;
+                    if (_appBuildInfo.IsWindows && drivePath.StartsWith(@"\\", StringComparison.Ordinal))
+                        return IPathExtensions.GetNetworkCapacity(folderPath.DirectoryPath);
                     var drive = _directory.FileSystem.DriveInfo.New(drivePath);
                     return (drive.AvailableFreeSpace, drive.TotalSize);
                 });
