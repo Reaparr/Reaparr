@@ -12,7 +12,8 @@ public static class PlexMediaSearchExtensions
     public static IQueryable<TEntity> WhereSearchTitleContains<TEntity>(
         this IQueryable<TEntity> source,
         IReadOnlyList<string> searchTerms
-    ) where TEntity : BasePlexMedia
+    )
+        where TEntity : BasePlexMedia
     {
         foreach (var term in searchTerms)
             source = source.Where(item => item.SearchTitle.Contains(term));

@@ -81,14 +81,24 @@ public class GetAllMediaByTypeEndpointUnitTests
     public async Task ShouldKeepTitleTextOutsideStructuredFilters(string search, string term)
     {
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.Is<GetMediaOverviewCommand>(c =>
-                c.Filter.SearchTerms.Single() == term && c.Filter.Parameters.Filter == "Genres:any:Id:eq:42"
-            ), CancellationToken))
+            .Setup(x =>
+                x.Send(
+                    It.Is<GetMediaOverviewCommand>(c =>
+                        c.Filter.SearchTerms.Single() == term && c.Filter.Parameters.Filter == "Genres:any:Id:eq:42"
+                    ),
+                    CancellationToken
+                )
+            )
             .ReturnsAsync(Result.Ok(new PagedMediaQueryResult()))
             .Verifiable(Times.Once());
 
         var response = await TestEndpointHandleAsync(
-            new GetAllMediaByTypeRequest { MediaType = PlexMediaType.TvShow, Search = search, GenreId = 42 }
+            new GetAllMediaByTypeRequest
+            {
+                MediaType = PlexMediaType.TvShow,
+                Search = search,
+                GenreId = 42,
+            }
         );
 
         response.StatusCode.ShouldBe(200);
