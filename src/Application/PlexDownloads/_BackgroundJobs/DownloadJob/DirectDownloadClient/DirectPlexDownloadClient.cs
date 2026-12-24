@@ -26,6 +26,8 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
     private string _filename = string.Empty;
 
     private readonly IDownloadService _downloader;
+    private readonly DownloadOutputPaths _outputs;
+    private IDisposable? _reservation;
 
     private readonly DownloadConfiguration _configuration = new();
     private readonly int _configuredDownloadSegments;
@@ -52,7 +54,8 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         IFileInfoFactory fileInfoFactory,
         Func<DownloadConfiguration, IDownloadService> downloadServiceFactory,
         ITelemetry telemetry,
-        IEventPublisher eventPublisher
+        IEventPublisher eventPublisher,
+        DownloadOutputPaths outputs
     )
     {
         _log = log.ForContext<DirectPlexDownloadClient>();
@@ -65,6 +68,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         _fileInfoFactory = fileInfoFactory;
         _telemetry = telemetry;
         _eventPublisher = eventPublisher;
+        _outputs = outputs;
 
         _configuredDownloadSegments = downloadManagerSettings.DownloadSegments;
         var downloadSegments = Math.Max(1, _configuredDownloadSegments);
@@ -150,6 +154,17 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                 : Domain.DownloadStatus.StorageError;
             await SetDownloadStatusAsync(status, ensureDirectoryResult);
             return ensureDirectoryResult;
+        }
+
+        _reservation = _outputs.TryReserve(
+            downloadTask.DownloadFilePath.RemoveReapTempSuffix(),
+            downloadTask.DirectDownloadSnapshot?.FileName
+        );
+        if (_reservation is null)
+        {
+            var conflict = Result.Fail(new ExceptionalError(new IOException("Another download owns this output file.")));
+            await SetDownloadStatusAsync(Domain.DownloadStatus.StorageError, conflict);
+            return conflict;
         }
 
         await SetupDownloadListeners(downloadTaskKey);
@@ -847,15 +862,17 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         _subscriptions.Dispose();
         _destroy.Dispose();
 
-        if (_downloader is IAsyncDisposable asyncDisposableDownloader)
+        try
         {
-            await asyncDisposableDownloader.DisposeAsync();
+            if (_downloader is IAsyncDisposable asyncDisposableDownloader)
+                await asyncDisposableDownloader.DisposeAsync();
+            else if (_downloader is IDisposable disposableDownloader)
+                disposableDownloader.Dispose();
         }
-        else if (_downloader is IDisposable disposableDownloader)
+        finally
         {
-            disposableDownloader.Dispose();
+            _reservation?.Dispose();
+            _dbContext.Dispose();
         }
-
-        _dbContext.Dispose();
     }
 }

@@ -21,6 +21,8 @@ public class DashPlexDownloadClient : IPlexDownloadClient
     private readonly INotificationHubService _notificationHubService;
     private readonly IFileInfoFactory _fileInfoFactory;
     private readonly ITelemetry _telemetry;
+    private readonly DownloadOutputPaths _outputs;
+    private IDisposable? _reservation;
     private DownloadTaskKey? _downloadTaskKey;
     private string? _dashOutputFilePath;
     private long _effectiveSpeedLimitBytes;
@@ -40,7 +42,8 @@ public class DashPlexDownloadClient : IPlexDownloadClient
         IDownloadSpeedLimitProvider speedLimits,
         INotificationHubService notificationHubService,
         IFileInfoFactory fileInfoFactory,
-        ITelemetry telemetry
+        ITelemetry telemetry,
+        DownloadOutputPaths outputs
     )
     {
         _dashWrapper = dashWrapper;
@@ -50,6 +53,7 @@ public class DashPlexDownloadClient : IPlexDownloadClient
         _notificationHubService = notificationHubService;
         _fileInfoFactory = fileInfoFactory;
         _telemetry = telemetry;
+        _outputs = outputs;
         _dbContext = dbContextFactory.Create();
     }
 
@@ -137,6 +141,14 @@ public class DashPlexDownloadClient : IPlexDownloadClient
 
             // Ensure the new filename is propagated to the front-end
             await _notificationHubService.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks);
+        }
+
+        _reservation = _outputs.TryReserve(downloadTask.DownloadFilePath.RemoveReapTempSuffix());
+        if (_reservation is null)
+        {
+            var conflict = Result.Fail(new ExceptionalError(new IOException("Another download owns this output file.")));
+            await SetDownloadStatusAsync(DownloadStatus.StorageError, conflict);
+            return conflict;
         }
 
         SetupDownloadListeners(downloadTaskKey);
@@ -519,6 +531,7 @@ public class DashPlexDownloadClient : IPlexDownloadClient
         }
         finally
         {
+            _reservation?.Dispose();
             _destroy.OnNext(Unit.Default);
             _destroy.OnCompleted();
             _subscriptions.Dispose();
