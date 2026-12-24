@@ -752,6 +752,56 @@ public class QueueDeletePlexServerJobCommandUnitTests : BaseCommandUnitTest<Queu
     }
 
     [Test]
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task ShouldResumeOnlyMissingDeletionJobs_WhenRetryingDeletingServer(bool live, bool unavailable)
+    {
+        await SetupDatabase(91312, config => config.PlexServerCount = 1);
+        using var db = IDbContext;
+        var server = await db.PlexServers.SingleAsync(CancellationToken);
+        var key = DeletePlexServerJob.GetJobKey(server.Id);
+        var jobs = CaptureJobs(server.Id);
+        var scheduler = Mock.Mock<IScheduler>();
+        if (unavailable)
+            scheduler
+                .Setup(x => x.Exists(key, CancellationToken.None))
+                .ThrowsAsync(new InvalidOperationException("scheduler unavailable"));
+        else
+            scheduler.Setup(x => x.Exists(key, CancellationToken.None)).ReturnsAsync(live);
+        (
+            await db.PlexServers.ExecuteUpdateAsync(
+                s => s.SetProperty(x => x.DeletionState, PlexServerDeletionState.Deleting),
+                CancellationToken
+            )
+        ).ShouldBe(1);
+        (await db.PlexServers.AnyAsync(CancellationToken)).ShouldBeFalse();
+
+        var result = await TestHandlerExecuteAsync(new QueueDeletePlexServerJobCommand(server.Id));
+
+        result.IsSuccess.ShouldBe(!unavailable);
+        scheduler.Verify(x => x.Exists(key, CancellationToken.None), Times.Once());
+        (await db.PlexServers.IgnoreQueryFilters().SingleAsync(CancellationToken)).DeletionState.ShouldBe(
+            PlexServerDeletionState.Deleting
+        );
+        if (unavailable)
+            result.Errors.Single().Message.ShouldContain("scheduler unavailable");
+        else
+            result.Errors.ShouldBeEmpty();
+        if (live || unavailable)
+        {
+            jobs.ShouldBeEmpty();
+            return;
+        }
+        Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand()).ReturnsAsync(Result.Ok());
+        Mock.Mock<INotificationHubService>()
+            .Setup(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()))
+            .Returns(Task.CompletedTask);
+        (await RunJobAsync(jobs.Single(), CancellationToken)).Status.ShouldBe(JobStatus.Completed);
+        (await db.PlexServers.IgnoreQueryFilters().AnyAsync(CancellationToken)).ShouldBeFalse();
+    }
+
+    [Test]
     public async Task ShouldReleaseClaimAndReturnError_WhenSchedulerRejectsDeletion()
     {
         // Arrange

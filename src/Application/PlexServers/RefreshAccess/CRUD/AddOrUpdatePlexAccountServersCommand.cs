@@ -4,7 +4,10 @@ public record AddOrUpdatePlexAccountServersCommand(
     int PlexAccountId,
     List<ServerAccessTokenDTO> ServerAccessTokens,
     IReadOnlySet<string>? ObservedServerIdentifiers
-) : ICommand<Result<RefreshPlexServerAccessRapport>>;
+) : ICommand<Result<RefreshPlexServerAccessRapport>>
+{
+    internal string? ExpectedAccountToken { get; init; }
+}
 
 public class AddOrUpdatePlexAccountServersCommandValidator : AbstractValidator<AddOrUpdatePlexAccountServersCommand>
 {
@@ -37,7 +40,6 @@ public class AddOrUpdatePlexAccountServersCommandHandler
         CancellationToken cancellationToken
     )
     {
-        var plexAccountId = command.PlexAccountId;
         var serverAccessTokens = command.ServerAccessTokens;
 
         // Ensure we don't have any empty access tokens
@@ -53,9 +55,36 @@ public class AddOrUpdatePlexAccountServersCommandHandler
 
         serverAccessTokens.RemoveAll(x => string.IsNullOrWhiteSpace(x.AccessToken));
 
-        var plexAccount = await _dbContext.PlexAccounts.GetAsync(plexAccountId, cancellationToken);
-        if (plexAccount is null)
-            return ResultExtensions.EntityNotFound(nameof(PlexAccount), plexAccountId);
+        var persisted = await _dbContext.ExecuteTransactionAsync(
+            (db, ct) => ReconcileAsync(db, command, ct),
+            cancellationToken
+        );
+        if (persisted.IsCancelledOrFailed)
+            return persisted.LogIfFailed().ToResult();
+        if (persisted.Value is not { } rapport)
+            return command.ExpectedAccountToken is null
+                ? ResultExtensions.EntityNotFound(nameof(PlexAccount), command.PlexAccountId)
+                : RefreshPlexServerAccessCommandHandler.StaleDiscovery();
+
+        var rebuildResult = await _commandExecutor.Send(new QueueMediaOverviewRebuildCommand(), cancellationToken);
+        return rebuildResult.IsCancelledOrFailed
+            ? Result.Ok(rapport).WithErrors(rebuildResult.LogIfFailed().Errors)
+            : Result.Ok(rapport);
+    }
+
+    private async Task<RefreshPlexServerAccessRapport?> ReconcileAsync(
+        IReaparrDbContext db,
+        AddOrUpdatePlexAccountServersCommand command,
+        CancellationToken cancellationToken
+    )
+    {
+        var plexAccountId = command.PlexAccountId;
+        var serverAccessTokens = command.ServerAccessTokens;
+        var plexAccount = await db
+            .PlexAccounts.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.Id == plexAccountId, cancellationToken);
+        if (plexAccount is null || command.ExpectedAccountToken is { } token && token != plexAccount.GetAuthToken)
+            return null;
 
         var rapport = new RefreshPlexServerAccessRapport(plexAccount.Id, plexAccount.DisplayName)
         {
@@ -67,7 +96,7 @@ public class AddOrUpdatePlexAccountServersCommandHandler
 
         // Fetch all relevant PlexServers in one query
         var machineIdentifiers = serverAccessTokens.Select(x => x.MachineIdentifier).ToList();
-        var plexServers = await _dbContext
+        var plexServers = await db
             .PlexServers.IgnoreIsEnabledAndDeletionStateFilters()
             .Where(x => machineIdentifiers.Contains(x.MachineIdentifier))
             .ToDictionaryAsync(x => x.MachineIdentifier, cancellationToken);
@@ -92,7 +121,7 @@ public class AddOrUpdatePlexAccountServersCommandHandler
                 continue;
 
             // Check if this PlexAccount has been associated with the plexServer already
-            var plexAccountServer = await _dbContext
+            var plexAccountServer = await db
                 .PlexAccountServers.AsTracking()
                 .FirstOrDefaultAsync(
                     x => x.PlexAccountId == plexAccountId && x.PlexServerId == plexServer.Id,
@@ -138,23 +167,26 @@ public class AddOrUpdatePlexAccountServersCommandHandler
 
         // Add new associations in bulk
         if (newAccountServers.Any())
-            await _dbContext.PlexAccountServers.AddRangeAsync(newAccountServers, cancellationToken);
+            await db.PlexAccountServers.AddRangeAsync(newAccountServers, cancellationToken);
 
-        await _dbContext.SaveChangesAsync(cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
 
         // Only remove an association when both Plex inventories confirm the server is absent.
         var observed = command.ObservedServerIdentifiers;
         var removalList = observed is null
             ? []
             : (
-                await _dbContext
-                    .PlexAccountServers.Where(x =>
-                        x.PlexAccountId == plexAccountId && !accessiblePlexServers.Contains(x.PlexServerId)
-                    )
-                    .Include(x => x.PlexAccount)
-                    .Include(x => x.PlexServer)
+                await db
+                    .PlexAccountServers.IgnoreQueryFilters([nameof(PlexServer.IsEnabled)])
+                    .Where(x => x.PlexAccountId == plexAccountId && !accessiblePlexServers.Contains(x.PlexServerId))
+                    .Select(x => new
+                    {
+                        x.PlexServerId,
+                        x.PlexServer!.Name,
+                        x.PlexServer.MachineIdentifier,
+                    })
                     .ToListAsync(cancellationToken)
-            ).FindAll(x => !observed.Contains(x.PlexServer!.MachineIdentifier));
+            ).FindAll(x => !observed.Contains(x.MachineIdentifier));
 
         if (removalList.Any())
         {
@@ -162,19 +194,16 @@ public class AddOrUpdatePlexAccountServersCommandHandler
                 _log.Here()
                     .Warning(
                         "PlexAccount {PlexAccountDisplayName} has lost access to {PlexServerName}!",
-                        plexAccountServer.PlexAccount!.DisplayName,
-                        plexAccountServer.PlexServer!.Name
+                        plexAccount.DisplayName,
+                        plexAccountServer.Name
                     );
             var removalIds = removalList.Select(x => x.PlexServerId).ToList();
-            await _dbContext
+            await db
                 .PlexAccountServers.Where(x => removalIds.Contains(x.PlexServerId) && x.PlexAccountId == plexAccountId)
                 .ExecuteDeleteAsync(cancellationToken);
 
-            foreach (var plexServerId in removalIds)
-            {
-                var plexServerName = await _dbContext.GetPlexServerNameById(plexServerId);
-                rapport.AddRevoked(plexServerId, plexServerName);
-            }
+            foreach (var removed in removalList)
+                rapport.AddRevoked(removed.PlexServerId, removed.Name);
         }
         else
         {
@@ -182,13 +211,6 @@ public class AddOrUpdatePlexAccountServersCommandHandler
                 .Verbose("No Plex server access for {PlexAccountDisplayName} has been lost", plexAccount.DisplayName);
         }
 
-        var rebuildResult = await _commandExecutor.Send(new QueueMediaOverviewRebuildCommand(), cancellationToken);
-        if (rebuildResult.IsFailed)
-        {
-            rebuildResult.LogIfFailed();
-            return rebuildResult;
-        }
-
-        return Result.Ok(rapport);
+        return rapport;
     }
 }

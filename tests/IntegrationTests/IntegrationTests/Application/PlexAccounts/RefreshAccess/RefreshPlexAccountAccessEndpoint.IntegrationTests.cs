@@ -121,10 +121,28 @@ public class RefreshPlexAccountAccessEndpointIntegrationTestsIntegrationTests : 
             };
         });
 
-        // Act
         var client = container.GetApiClient();
         await client.SignIn();
 
+        // Every account is granted access to every seeded server and library before the refresh;
+        // the unauthorized Plex response must revoke and remove all of them.
+        var servers = container
+            .DbContext.PlexAccountServers.Select(x => new { x.PlexAccountId, x.PlexServerId })
+            .ToList();
+        var libraries = container
+            .DbContext.PlexAccountLibraries.Select(x => new
+            {
+                x.PlexAccountId,
+                x.PlexServerId,
+                x.PlexLibraryId,
+            })
+            .ToList();
+        servers.Count.ShouldBe(plexAccountCount * plexServerCount);
+        libraries.Count.ShouldBe(plexAccountCount * plexServerCount * plexLibraryCount);
+        container.DbContext.PlexAccounts.Count(x => x.IsValidated).ShouldBe(plexAccountCount);
+        container.DbContext.PlexLibraryAccessHistoryEvents.Count().ShouldBe(0);
+
+        // Act
         var response = await client.GETAsync<
             RefreshPlexAccountAccessEndpoint,
             RefreshPlexAccountAccessEndpointRequest,
@@ -132,19 +150,35 @@ public class RefreshPlexAccountAccessEndpointIntegrationTestsIntegrationTests : 
         >(new RefreshPlexAccountAccessEndpointRequest());
 
         // Assert
+        response.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
         var result = response.Result;
-        result.StatusCode.ShouldBe(200);
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
         var rapports = result.Value.ShouldNotBeNull();
-        rapports.Count.ShouldBe(plexAccountCount);
-
+        rapports.Select(x => x.PlexAccountId).Order().ShouldBe(servers.Select(x => x.PlexAccountId).Distinct().Order());
         foreach (var rapport in rapports)
         {
-            rapport.Access.Count.ShouldBe(plexServerCount);
+            rapport
+                .Access.Select(x => x.PlexServerId)
+                .Order()
+                .ShouldBe(
+                    servers.Where(x => x.PlexAccountId == rapport.PlexAccountId).Select(x => x.PlexServerId).Order()
+                );
             foreach (var serverAccess in rapport.Access)
             {
                 serverAccess.State.ShouldBe(PlexAccessState.Revoked);
                 serverAccess.IsServerOffline.ShouldBeFalse();
-                serverAccess.LibraryAccess.Count.ShouldBe(plexLibraryCount);
+                serverAccess
+                    .LibraryAccess.Select(x => x.PlexLibraryId)
+                    .Order()
+                    .ShouldBe(
+                        libraries
+                            .Where(x =>
+                                x.PlexAccountId == rapport.PlexAccountId && x.PlexServerId == serverAccess.PlexServerId
+                            )
+                            .Select(x => x.PlexLibraryId)
+                            .Order()
+                    );
 
                 foreach (var libraryAccess in serverAccess.LibraryAccess)
                 {
@@ -154,7 +188,24 @@ public class RefreshPlexAccountAccessEndpointIntegrationTestsIntegrationTests : 
             }
         }
 
-        container.DbContext.PlexAccountServers.ToList().Count.ShouldBe(0);
-        container.DbContext.PlexAccountLibraries.ToList().Count.ShouldBe(0);
+        container.DbContext.PlexAccountServers.Count().ShouldBe(0);
+        container.DbContext.PlexAccountLibraries.Count().ShouldBe(0);
+        container.DbContext.PlexAccounts.Count().ShouldBe(plexAccountCount);
+        container
+            .DbContext.PlexAccounts.Count(x =>
+                !x.IsValidated && x.ValidatedAt == null && x.SubscriptionStatus == PlexSubscriptionStatus.Unknown
+            )
+            .ShouldBe(plexAccountCount);
+        container.DbContext.PlexLibraryAccessHistoryEvents.Count().ShouldBe(0);
+        container
+            .DbContext.PlexServers.Select(x => x.Id)
+            .Order()
+            .ToList()
+            .ShouldBe(servers.Select(x => x.PlexServerId).Distinct().Order());
+        container
+            .DbContext.PlexLibraries.Select(x => x.Id)
+            .Order()
+            .ToList()
+            .ShouldBe(libraries.Select(x => x.PlexLibraryId).Distinct().Order());
     }
 }

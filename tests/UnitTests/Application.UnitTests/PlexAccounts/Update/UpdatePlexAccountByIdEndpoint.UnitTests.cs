@@ -61,4 +61,58 @@ public class UpdatePlexAccountByIdEndpointUnitTests
         result.IsValid.ShouldBeFalse();
         result.Errors.ShouldContain(x => x.PropertyName == nameof(UpdatePlexAccountByIdEndpointRequest.PlexAccountDTO));
     }
+
+    [Test]
+    public async Task ShouldEmitAccountChangedTelemetry_WhenAccountIsUpdated()
+    {
+        // Arrange
+        await SetupDatabase(93219, config => config.PlexAccountCount = 1);
+        var original = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
+        var dto = original.ToDTO();
+        dto.DisplayName = "renamed";
+        Mock.Mock<ITelemetry>().Invocations.Clear();
+
+        // Act
+        var response = await TestEndpointHandleAsync(new UpdatePlexAccountByIdEndpointRequest { PlexAccountDTO = dto });
+
+        // Assert
+        response.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        var account = response.Response.ShouldNotBeNull().Value.ShouldNotBeNull();
+        account.DisplayName.ShouldBe("renamed");
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x =>
+                    x.PlexAccountChanged(
+                        TelemetryAction.Update,
+                        original.Id,
+                        It.Is<PlexAccount?>(a => a != null && a.Id == original.Id && a.DisplayName == "renamed")
+                    ),
+                Times.Once()
+            );
+    }
+
+    [Test]
+    public async Task ShouldReturnNotFound_WhenAccountDoesNotExist()
+    {
+        // Arrange
+        await SetupDatabase(93220, config => config.PlexAccountCount = 1);
+        var original = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
+        var dto = original.ToDTO();
+        dto.Id = 9999;
+        Mock.Mock<ITelemetry>().Invocations.Clear();
+
+        // Act
+        var response = await TestEndpointHandleAsync(new UpdatePlexAccountByIdEndpointRequest { PlexAccountDTO = dto });
+
+        // Assert
+        response.StatusCode.ShouldBe(StatusCodes.Status404NotFound);
+        response.Response.ShouldNotBeNull();
+        response.Response!.IsSuccess.ShouldBeFalse();
+        response.Response.Errors.Count.ShouldBe(1);
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.PlexAccountChanged(It.IsAny<TelemetryAction>(), It.IsAny<int>(), It.IsAny<PlexAccount?>()),
+                Times.Never()
+            );
+    }
 }

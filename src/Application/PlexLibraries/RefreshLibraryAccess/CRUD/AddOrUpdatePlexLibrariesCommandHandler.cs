@@ -205,11 +205,6 @@ public class AddOrUpdatePlexLibrariesCommandHandler
 
             if (lostLibraryIds.Any())
             {
-                var revokedNames = await _dbContext
-                    .PlexLibraries.IgnoreIsEnabledFilter()
-                    .Where(x => lostLibraryIds.Contains(x.Id))
-                    .Select(x => new { x.Id, x.Title })
-                    .ToDictionaryAsync(x => x.Id, x => x.Title, cancellationToken);
                 var deletedLibraryIds = new List<int>();
                 foreach (var lostLibraryId in lostLibraryIds)
                 {
@@ -225,28 +220,34 @@ public class AddOrUpdatePlexLibrariesCommandHandler
                         deletedLibraryIds.Add(lostLibraryId);
                 }
 
-                var remainingEnabledLibraryIds = await _dbContext
-                    .PlexAccountLibraries.Where(x =>
-                        lostLibraryIds.Contains(x.PlexLibraryId) && x.PlexAccount!.IsEnabled
-                    )
-                    .Select(x => x.PlexLibraryId)
-                    .Distinct()
-                    .ToListAsync(cancellationToken);
-                foreach (var lostLibraryId in deletedLibraryIds.Except(remainingEnabledLibraryIds))
+                if (deletedLibraryIds.Count == 0)
+                    continue;
+
+                // Read titles even for disabled libraries, but keep jobs only for grants that can still sync.
+                var syncable = _dbContext.PlexLibraries.WhereCanSync(_dbContext);
+                var revoked = await _dbContext
+                    .PlexLibraries.IgnoreIsEnabledFilter()
+                    .Where(x => deletedLibraryIds.Contains(x.Id))
+                    .Select(x => new
+                    {
+                        x.Id,
+                        x.Title,
+                        CanSync = syncable.Any(library => library.Id == x.Id),
+                    })
+                    .ToDictionaryAsync(x => x.Id, cancellationToken);
+                foreach (var lostLibraryId in deletedLibraryIds)
                 {
+                    var library = revoked.GetValueOrDefault(lostLibraryId);
+                    rapport.AddRevoked(lostLibraryId, library?.Title ?? "Library Name Not Found");
+                    if (library?.CanSync == true)
+                        continue;
+
                     var cancelResult = await _commandExecutor.Send(
                         new CancelLibrarySyncJobCommand(lostLibraryId),
                         cancellationToken
                     );
                     if (cancelResult.IsCancelledOrFailed)
                         revocationErrors.AddRange(cancelResult.Errors);
-                }
-                foreach (var lostLibraryId in deletedLibraryIds)
-                {
-                    rapport.AddRevoked(
-                        lostLibraryId,
-                        revokedNames.GetValueOrDefault(lostLibraryId) ?? "Library Name Not Found"
-                    );
                 }
             }
         }

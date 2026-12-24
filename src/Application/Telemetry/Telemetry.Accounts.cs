@@ -121,9 +121,7 @@ public sealed partial class Telemetry
             )
                 return TelemetryOutcome.Rejected;
 
-            return scope == TelemetryScope.Server && reports is { Count: > 0 }
-                ? TelemetryOutcome.Partial
-                : TelemetryOutcome.Failed;
+            return reports is { Count: > 0 } ? TelemetryOutcome.Partial : TelemetryOutcome.Failed;
         }
 
         return
@@ -175,7 +173,7 @@ public sealed partial class Telemetry
         var outcome =
             result.IsCancelled ? TelemetryOutcome.Cancelled
             : result.IsFailed ? TelemetryOutcome.Partial
-            : result.Value.OfflineServers.Count > 0 ? TelemetryOutcome.Partial
+            : result.Value.OfflineServers.Count > 0 || result.Value.FailedServers.Count > 0 ? TelemetryOutcome.Partial
             : TelemetryOutcome.Succeeded;
         CapturePlexAccessRefreshFinished(trigger, outcome, rapport);
     }

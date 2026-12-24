@@ -48,59 +48,48 @@ public class DeletePlexAccountByIdEndpoint : Endpoint<DeletePlexAccountByIdReque
     public override async Task HandleAsync(DeletePlexAccountByIdRequest req, CancellationToken ct)
     {
         _log.Here().DebugApiCall(HttpContext, req);
-        var accountBefore = await _dbContext.PlexAccounts.FirstOrDefaultAsync(x => x.Id == req.PlexAccountId, ct);
-        var deletedPlexAccountsCount = await _dbContext
-            .PlexAccounts.Where(x => x.Id == req.PlexAccountId)
-            .ExecuteDeleteAsync(ct);
+        var deletion = await _dbContext.ExecuteTransactionAsync(
+            async (db, token) =>
+            {
+                var accounts = db.PlexAccounts.Where(x => x.Id == req.PlexAccountId);
+                var account = await accounts.SingleOrDefaultAsync(token);
+                if (account is null)
+                    return (Account: account, Servers: 0, Libraries: 0);
 
-        if (deletedPlexAccountsCount == 0)
-        {
-            await Send.FluentResult(
-                Result
-                    .Fail(
-                        "Could not find {PlexAccountName} with id {ReqPlexAccountId} to delete",
-                        nameof(PlexAccount),
-                        req.PlexAccountId
+                // The account delete cascades its grants. Use them to scope cleanup before they disappear.
+                var servers = await db
+                    .PlexServers.IgnoreIsEnabledFilter()
+                    .Where(x =>
+                        x.PlexAccountServers.Any(a => a.PlexAccountId == req.PlexAccountId)
+                        && !x.PlexAccountServers.Any(a => a.PlexAccountId != req.PlexAccountId)
+                        && !db.PlexAccountLibraries.Any(a =>
+                            a.PlexServerId == x.Id && a.PlexAccountId != req.PlexAccountId
+                        )
                     )
-                    .LogError(),
-                ct
-            );
+                    .ExecuteDeleteAsync(token);
+                var libraries = await db
+                    .PlexLibraries.IgnoreIsEnabledFilter()
+                    .Where(x =>
+                        x.PlexAccountLibraries.Any(a => a.PlexAccountId == req.PlexAccountId)
+                        && !x.PlexAccountLibraries.Any(a => a.PlexAccountId != req.PlexAccountId)
+                    )
+                    .ExecuteDeleteAsync(token);
+                await accounts.ExecuteDeleteAsync(token);
+                return (Account: account, Servers: servers, Libraries: libraries);
+            },
+            ct
+        );
+        if (deletion.IsCancelledOrFailed)
+        {
+            await Send.FluentResult(deletion.LogIfFailed().ToResult(), ct);
             return;
         }
 
-        var affectedLibraryIds = await _dbContext
-            .PlexAccountLibraries.Where(x => x.PlexAccountId == req.PlexAccountId)
-            .Select(x => x.PlexLibraryId)
-            .ToListAsync(ct);
-        var affectedServerIds = await _dbContext
-            .PlexAccountServers.Where(x => x.PlexAccountId == req.PlexAccountId)
-            .Select(x => x.PlexServerId)
-            .ToListAsync(ct);
-
-        await _dbContext.PlexAccountServers.Where(x => x.PlexAccountId == req.PlexAccountId).ExecuteDeleteAsync(ct);
-        await _dbContext.PlexAccountLibraries.Where(x => x.PlexAccountId == req.PlexAccountId).ExecuteDeleteAsync(ct);
-
-        // Clean up orphaned PlexServers and PlexLibraries
-        var accessibleServerIds = await _dbContext.PlexAccountServers.Select(y => y.PlexServerId).ToListAsync(ct);
-        var accessibleLibraryIds = await _dbContext.PlexAccountLibraries.Select(y => y.PlexLibraryId).ToListAsync(ct);
-
-        var deletedServersCount = await _dbContext
-            .PlexServers.IgnoreIsEnabledFilter()
-            .Where(x => !accessibleServerIds.Contains(x.Id))
-            .ExecuteDeleteAsync(ct);
-
-        var deletedLibrariesCount = await _dbContext
-            .PlexLibraries.Where(x => !accessibleLibraryIds.Contains(x.Id))
-            .ExecuteDeleteAsync(ct);
-
-        if (affectedServerIds.Count > 0)
+        var (accountBefore, deletedServersCount, deletedLibrariesCount) = deletion.Value;
+        if (accountBefore is null)
         {
-            var serverLibraryIds = await _dbContext
-                .PlexLibraries.IgnoreQueryFilters()
-                .Where(x => affectedServerIds.Contains(x.PlexServerId))
-                .Select(x => x.Id)
-                .ToListAsync(ct);
-            affectedLibraryIds.AddRange(serverLibraryIds);
+            await Send.FluentResult(ResultExtensions.EntityNotFound(nameof(PlexAccount), req.PlexAccountId), ct);
+            return;
         }
 
         _log.Here()

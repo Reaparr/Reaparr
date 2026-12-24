@@ -278,6 +278,115 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
     }
 
     [Test]
+    [Arguments("disabled")]
+    [Arguments("unvalidated")]
+    [Arguments("missing-token")]
+    public async Task ShouldCancelSync_WhenOnlyRemainingAccountCannotSync(string reason)
+    {
+        // Arrange
+        await SetupDatabase(62618, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 2;
+            config.PlexAccountCount = 2;
+        });
+        var dbContext = IDbContext;
+        var accountIds = await dbContext
+            .PlexAccounts.OrderBy(x => x.Id)
+            .Select(x => x.Id)
+            .ToListAsync(CancellationToken);
+        var plexAccountId = accountIds[0];
+        var otherAccountId = accountIds[1];
+        var libraries = await dbContext.PlexLibraries.AsTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var sharedLibrary = libraries[0];
+        var exclusiveLibrary = libraries[1];
+
+        (
+            await dbContext
+                .PlexAccountLibraries.OrderBy(x => x.PlexAccountId)
+                .ThenBy(x => x.PlexLibraryId)
+                .Select(x => new { x.PlexAccountId, x.PlexLibraryId })
+                .ToListAsync(CancellationToken)
+        )
+            .Select(x => (x.PlexAccountId, x.PlexLibraryId))
+            .ShouldBe([
+                (plexAccountId, sharedLibrary.Id),
+                (plexAccountId, exclusiveLibrary.Id),
+                (otherAccountId, sharedLibrary.Id),
+                (otherAccountId, exclusiveLibrary.Id),
+            ]);
+        var otherGrant = dbContext.PlexAccountServers.Where(x =>
+            x.PlexAccountId == otherAccountId && x.PlexServerId == sharedLibrary.PlexServerId
+        );
+        (await otherGrant.WhereHasSyncToken().CountAsync(CancellationToken)).ShouldBe(1);
+        if (reason == "missing-token")
+            await otherGrant.ExecuteUpdateAsync(x => x.SetProperty(y => y.AuthToken, " "), CancellationToken);
+        else if (reason == "disabled")
+            await dbContext
+                .PlexAccounts.Where(x => x.Id == otherAccountId)
+                .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsEnabled, false), CancellationToken);
+        else
+            await dbContext
+                .PlexAccounts.Where(x => x.Id == otherAccountId)
+                .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsValidated, false), CancellationToken);
+        await dbContext
+            .PlexAccountLibraries.Where(x =>
+                x.PlexAccountId == otherAccountId && x.PlexLibraryId == exclusiveLibrary.Id
+            )
+            .ExecuteDeleteAsync(CancellationToken);
+
+        var request = new AddOrUpdatePlexLibrariesCommand
+        {
+            PlexAccountId = plexAccountId,
+            SuccessfulServerLibraries = new Dictionary<int, List<PlexLibrary>> { [sharedLibrary.PlexServerId] = [] },
+        };
+        var pipeline = new ValidationPipeline<AddOrUpdatePlexLibrariesCommand, Result<List<PlexLibraryAccessRapport>>>([
+            new AddOrUpdatePlexLibrariesValidator(),
+        ]);
+        foreach (var library in libraries)
+            Mock.Mock<ICommandExecutor>()
+                .Setup(x => x.Send(new CancelLibrarySyncJobCommand(library.Id), CancellationToken))
+                .ReturnsAsync(Result.Ok())
+                .Verifiable(Times.Once());
+
+        // Act
+        var result = await pipeline.ExecuteAsync(
+            request,
+            () => Sut.ExecuteAsync(request, CancellationToken),
+            CancellationToken
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result
+            .Value.Single()
+            .GetRevoked.Select(x => x.PlexLibraryId)
+            .OrderBy(id => id)
+            .ShouldBe(libraries.Select(x => x.Id).OrderBy(id => id));
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>()
+            .Verify(
+                x => x.Send(It.IsAny<CancelLibrarySyncJobCommand>(), It.IsAny<CancellationToken>()),
+                Times.Exactly(2)
+            );
+        (
+            await dbContext
+                .PlexLibraryAccessHistoryEvents.Where(x => x.State == PlexAccessState.Revoked)
+                .OrderBy(x => x.PlexLibraryId)
+                .Select(x => new { x.PlexAccountId, x.PlexLibraryId })
+                .ToListAsync(CancellationToken)
+        )
+            .Select(x => (x.PlexAccountId, x.PlexLibraryId))
+            .ShouldBe([(plexAccountId, sharedLibrary.Id), (plexAccountId, exclusiveLibrary.Id)]);
+        (
+            await dbContext
+                .PlexAccountLibraries.Select(x => new { x.PlexAccountId, x.PlexLibraryId })
+                .ToListAsync(CancellationToken)
+        ).ShouldBe([new { PlexAccountId = otherAccountId, PlexLibraryId = sharedLibrary.Id }]);
+    }
+
+    [Test]
     public async Task ShouldFinishRevocationBookkeeping_WhenSyncCancellationFails()
     {
         // Arrange
@@ -1040,7 +1149,7 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
     }
 
     [Test]
-    public async Task ShouldDeletePlexLibraryAccess_WhenThePlexServerHasNoPlexLibraries()
+    public async Task ShouldRevokeOnlyMissingGrants_WhenServersReturnDifferentLibrarySets()
     {
         // Arrange
         var serverCount = 5;
@@ -1052,56 +1161,91 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
             config.PlexAccountCount = 1;
         });
 
-        var dbContext = IDbContext;
-        var plexAccount = dbContext.PlexAccounts.FirstOrDefault();
-        plexAccount.ShouldNotBeNull();
-        var plexLibraries = dbContext.PlexLibraries.AsTracking().ToList();
-        var removedLibraryIds = plexLibraries.Where(x => x.Id % 2 != 0).Select(x => x.Id).ToArray();
-        plexLibraries.RemoveAll(x => x.Id % 2 != 0);
+        using var db = IDbContext;
+        var accountId = await db.PlexAccounts.Select(x => x.Id).SingleAsync(CancellationToken);
+        var libraries = await db.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var servers = libraries.GroupBy(x => x.PlexServerId).OrderBy(x => x.Key).ToList();
+        servers.Count.ShouldBe(serverCount);
+        servers.ShouldAllBe(group => group.Count() == libraryCount);
+        var grants = db
+            .PlexAccountLibraries.OrderBy(x => x.PlexLibraryId)
+            .Select(x => new
+            {
+                x.PlexAccountId,
+                x.PlexServerId,
+                x.PlexLibraryId,
+            });
+        var expectedGrants = libraries
+            .Select(x => new
+            {
+                PlexAccountId = accountId,
+                x.PlexServerId,
+                PlexLibraryId = x.Id,
+            })
+            .ToList();
+        (await grants.ToListAsync(CancellationToken)).ShouldBe(expectedGrants);
 
-        var updatedTime = DateTime.UtcNow - TimeSpan.FromHours(2);
-        var refreshedLibraries = plexLibraries.ToApiLibraries(updatedTime);
-        var successfulServerLibraries = dbContext
-            .PlexLibraries.Select(x => x.PlexServerId)
-            .Distinct()
-            .ToDictionary(
-                serverId => serverId,
-                serverId => refreshedLibraries.Where(library => library.PlexServerId == serverId).ToList()
-            );
+        // One server loses all access; each subsequent server retains a different subset.
+        var retained = servers.SelectMany((group, index) => group.Take(index)).Select(x => x.Id).ToHashSet();
+        var removed = libraries.Where(x => !retained.Contains(x.Id)).Select(x => x.Id).ToArray();
+        var updatedAt = new DateTime(2026, 10, 8, 12, 0, 0, DateTimeKind.Utc);
         var request = new AddOrUpdatePlexLibrariesCommand
         {
-            PlexAccountId = plexAccount.Id,
-            SuccessfulServerLibraries = successfulServerLibraries,
+            PlexAccountId = accountId,
+            SuccessfulServerLibraries = servers.ToDictionary(
+                group => group.Key,
+                group => group.Where(x => retained.Contains(x.Id)).ToList().ToApiLibraries(updatedAt)
+            ),
         };
-
-        Mock.SetupCommand(It.IsAny<ScheduleAffectedLibraryComparisonJobsCommand>).ReturnsAsync(Result.Ok());
-        foreach (var libraryId in removedLibraryIds)
-            Mock.SetupCommand(() => new CancelLibrarySyncJobCommand(libraryId))
+        var pipeline = new ValidationPipeline<AddOrUpdatePlexLibrariesCommand, Result<List<PlexLibraryAccessRapport>>>([
+            new AddOrUpdatePlexLibrariesValidator(),
+        ]);
+        var executor = Mock.Mock<ICommandExecutor>();
+        foreach (var libraryId in removed)
+            executor
+                .Setup(x => x.Send(new CancelLibrarySyncJobCommand(libraryId), CancellationToken))
                 .ReturnsAsync(Result.Ok())
                 .Verifiable(Times.Once());
 
         // Act
-        var result = await Sut.ExecuteAsync(request, CancellationToken);
+        var result = await pipeline.ExecuteAsync(
+            request,
+            () => Sut.ExecuteAsync(request, CancellationToken),
+            CancellationToken
+        );
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        Mock.Mock<ICommandExecutor>().Verify();
-        result.Value.Count.ShouldBe(serverCount);
-        foreach (var rapport in result.Value)
+        result.Errors.Count.ShouldBe(0);
+        result.Value.Select(x => x.PlexServerId).Order().ShouldBe(servers.Select(x => x.Key));
+        foreach (var group in servers)
         {
-            rapport.GetGranted.Count.ShouldBe(0);
-            rapport.GetUpdated.ShouldAllBe(x => x.PlexLibraryId % 2 == 0);
-            rapport.GetRevoked.ShouldAllBe(x => x.PlexLibraryId % 2 != 0);
+            var report = result.Value.Single(x => x.PlexServerId == group.Key);
+            report
+                .Data.OrderBy(x => x.PlexLibraryId)
+                .ShouldBe(
+                    group.Select(x => new PlexLibraryAccessRow(
+                        retained.Contains(x.Id) ? PlexAccessState.Updated : PlexAccessState.Revoked,
+                        group.Key,
+                        x.Id,
+                        x.Title
+                    ))
+                );
         }
-
-        var plexLibrariesDb = IDbContext.PlexLibraries.ToList();
-        plexLibrariesDb.Count.ShouldBe(serverCount * libraryCount);
-        var plexAccountLibrariesDb = IDbContext.PlexAccountLibraries.ToList();
-        plexAccountLibrariesDb.Count.ShouldBe(refreshedLibraries.Count);
-
-        plexAccountLibrariesDb.Select(x => x.PlexAccountId).ShouldAllBe(x => x == plexAccount.Id);
-        plexAccountLibrariesDb.Select(x => x.PlexServerId).ShouldAllBe(x => x > 0 && x <= serverCount);
-        plexAccountLibrariesDb.Select(x => x.PlexLibraryId).ShouldAllBe(x => x % 2 == 0);
+        (await grants.ToListAsync(CancellationToken)).ShouldBe(
+            expectedGrants.Where(x => retained.Contains(x.PlexLibraryId))
+        );
+        (
+            await db
+                .PlexLibraries.OrderBy(x => x.Id)
+                .Select(x => new { x.Id, x.PlexServerId })
+                .ToListAsync(CancellationToken)
+        ).ShouldBe(libraries.Select(x => new { x.Id, x.PlexServerId }));
+        executor.Verify();
+        executor.Verify(
+            x => x.Send(It.IsAny<CancelLibrarySyncJobCommand>(), It.IsAny<CancellationToken>()),
+            Times.Exactly(removed.Length)
+        );
     }
 
     [Test]

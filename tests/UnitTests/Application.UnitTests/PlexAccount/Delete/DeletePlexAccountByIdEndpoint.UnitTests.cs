@@ -23,8 +23,7 @@ public class DeletePlexAccountByIdEndpointUnitTests
         IDbContext.PlexMovies.ShouldNotBeEmpty();
         IDbContext.PlexTvShows.ShouldNotBeEmpty();
 
-        Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand()).ReturnsAsync(Result.Ok());
-        Mock.SendRefreshNotification();
+        Mock.SendRefreshNotification(isVerifiable: true);
         Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand())
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
@@ -33,35 +32,46 @@ public class DeletePlexAccountByIdEndpointUnitTests
         var result = await TestEndpointHandleAsync(new DeletePlexAccountByIdRequest(testAccount.Id));
 
         // Assert
-        result.ShouldNotBeNull();
+        result.StatusCode.ShouldBe(StatusCodes.Status200OK);
         result.Response.ShouldNotBeNull();
         result.Response.IsSuccess.ShouldBeTrue();
-        IDbContext.PlexAccounts.ToList().ShouldBeEmpty();
-        IDbContext.PlexServers.ToList().ShouldBeEmpty();
-        IDbContext.PlexLibraries.ToList().ShouldBeEmpty();
-        IDbContext.PlexMovies.ToList().ShouldBeEmpty();
-        IDbContext.PlexTvShows.ToList().ShouldBeEmpty();
+        result.Response.Errors.ShouldBeEmpty();
+        using var after = IDbContext;
+        (await after.PlexAccounts.ToListAsync(CancellationToken)).ShouldBeEmpty();
+        (await after.PlexAccountServers.ToListAsync(CancellationToken)).ShouldBeEmpty();
+        (await after.PlexAccountLibraries.ToListAsync(CancellationToken)).ShouldBeEmpty();
+        (await after.PlexServers.IgnoreQueryFilters().ToListAsync(CancellationToken)).ShouldBeEmpty();
+        (await after.PlexLibraries.IgnoreQueryFilters().ToListAsync(CancellationToken)).ShouldBeEmpty();
+        (await after.PlexMovies.ToListAsync(CancellationToken)).ShouldBeEmpty();
+        (await after.PlexTvShows.ToListAsync(CancellationToken)).ShouldBeEmpty();
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<INotificationHubService>().Verify();
         Mock.Mock<ITelemetry>()
             .Verify(
                 x =>
                     x.PlexAccountChanged(
                         TelemetryAction.Delete,
                         testAccount.Id,
-                        It.Is<PlexAccount?>(account => account == null || account.Id == testAccount.Id)
+                        It.Is<PlexAccount?>(account => account != null && account.Id == testAccount.Id)
                     ),
                 Times.Once()
             );
     }
 
     [Test]
-    public async Task ShouldDeleteOnlyUnreferencedServersAndLibraries_AfterRemovingDeletedAccountAccess()
+    [Arguments(DownloadStatus.Completed)]
+    [Arguments(DownloadStatus.Downloading)]
+    public async Task ShouldDeleteOnlyUnreferencedServersAndLibraries_AfterRemovingDeletedAccountAccess(
+        DownloadStatus status
+    )
     {
         // Arrange
         await SetupDatabase(91102, config =>
         {
             config.PlexAccountCount = 2;
-            config.PlexServerCount = 2;
-            config.PlexMovieLibraryCount = 2;
+            config.PlexServerCount = 3;
+            config.PlexMovieLibraryCount = 3;
+            config.MovieCount = 1;
         });
 
         var dbContext = IDbContext;
@@ -77,12 +87,28 @@ public class DeletePlexAccountByIdEndpointUnitTests
 
         var deleteOnlyServerId = servers[0].Id;
         var sharedServerId = servers[1].Id;
-
+        var unrelatedServerId = servers[2].Id;
         var deleteOnlyLibraryId = libraries.First(x => x.PlexServerId == deleteOnlyServerId).Id;
-        var sharedLibrary = libraries.First(x => x.PlexServerId == sharedServerId);
-        var sharedLibraryId = sharedLibrary.Id;
-        sharedLibrary.IsEnabled = false;
-        await dbContext.SaveChangesAsync(CancellationToken);
+        var sharedLibraries = libraries.Where(x => x.PlexServerId == sharedServerId).ToList();
+        sharedLibraries.Count.ShouldBe(3);
+        var sharedLibraryId = sharedLibraries[0].Id;
+        var exclusiveLibraryId = sharedLibraries[1].Id;
+        var unrelatedLibraryId = sharedLibraries[2].Id;
+        var preservedIds = libraries
+            .Where(x => x.PlexServerId == unrelatedServerId || x.Id == sharedLibraryId || x.Id == unrelatedLibraryId)
+            .Select(x => x.Id)
+            .ToList();
+        var retainedMovies = await dbContext
+            .PlexMovies.Where(x => preservedIds.Contains(x.PlexLibraryId))
+            .OrderBy(x => x.Id)
+            .Select(x => new { x.Id, x.PlexLibraryId })
+            .ToListAsync(CancellationToken);
+        retainedMovies.Select(x => x.PlexLibraryId).Order().ShouldBe(preservedIds);
+        (
+            await dbContext
+                .PlexLibraries.Where(x => x.Id == sharedLibraryId || x.Id == exclusiveLibraryId)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsEnabled, false), CancellationToken)
+        ).ShouldBe(2);
 
         await dbContext.PlexAccountServers.ExecuteDeleteAsync(CancellationToken);
         await dbContext.PlexAccountLibraries.ExecuteDeleteAsync(CancellationToken);
@@ -135,6 +161,13 @@ public class DeletePlexAccountByIdEndpointUnitTests
                 },
                 new PlexAccountLibrary
                 {
+                    PlexAccountId = deleteAccountId,
+                    PlexLibraryId = exclusiveLibraryId,
+                    PlexServerId = sharedServerId,
+                    IsLibraryOwned = false,
+                },
+                new PlexAccountLibrary
+                {
                     PlexAccountId = keepAccountId,
                     PlexLibraryId = sharedLibraryId,
                     PlexServerId = sharedServerId,
@@ -150,15 +183,21 @@ public class DeletePlexAccountByIdEndpointUnitTests
         retainedTasks.SetRelationshipIds(sharedServerId, sharedLibraryId);
         foreach (var task in removedTasks.Concat(retainedTasks))
         {
-            task.DownloadStatus = DownloadStatus.Completed;
+            task.DownloadStatus = status;
             foreach (var file in task.Children)
-                file.DownloadStatus = DownloadStatus.Completed;
+                file.DownloadStatus = status;
             dbContext.DownloadTaskMovie.Add(task);
         }
 
         await dbContext.SaveChangesAsync(CancellationToken);
 
-        Mock.SendRefreshNotification();
+        var retainedFile = retainedTasks.Single().Children.Single();
+        foreach (var file in new[] { removedTasks.Single().Children.Single(), retainedFile })
+            await dbContext.CreateDownloadClientLog(file.ToKey(), NotificationLevel.Information, status, file.FileName);
+        (await dbContext.DownloadTaskMovieFileLogs.CountAsync(CancellationToken)).ShouldBe(2);
+        (await dbContext.PlexAccountLibraries.CountAsync(CancellationToken)).ShouldBe(4);
+        (await dbContext.PlexAccountServers.CountAsync(CancellationToken)).ShouldBe(3);
+        Mock.SendRefreshNotification(isVerifiable: true);
         Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand())
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
@@ -167,46 +206,129 @@ public class DeletePlexAccountByIdEndpointUnitTests
         var endpoint = await TestEndpointHandleAsync(new DeletePlexAccountByIdRequest(deleteAccountId));
 
         // Assert
-        endpoint.ShouldNotBeNull();
+        endpoint.StatusCode.ShouldBe(StatusCodes.Status200OK);
         endpoint.Response.ShouldNotBeNull();
         endpoint.Response.IsSuccess.ShouldBeTrue();
-
-        var remainingServers = await dbContext
-            .PlexServers.IgnoreIsEnabledFilter()
-            .Select(x => x.Id)
+        endpoint.Response.Errors.ShouldBeEmpty();
+        using var after = IDbContext;
+        (await after.PlexAccounts.Select(x => x.Id).ToListAsync(CancellationToken)).ShouldBe([keepAccountId]);
+        (
+            await after
+                .PlexServers.IgnoreQueryFilters()
+                .OrderBy(x => x.Id)
+                .Select(x => x.Id)
+                .ToListAsync(CancellationToken)
+        ).ShouldBe([sharedServerId, unrelatedServerId]);
+        var remainingLibraries = await after
+            .PlexLibraries.IgnoreQueryFilters()
+            .OrderBy(x => x.Id)
+            .Select(x => new { x.Id, x.IsEnabled })
             .ToListAsync(CancellationToken);
-        remainingServers.ShouldContain(sharedServerId);
-        remainingServers.ShouldNotContain(deleteOnlyServerId);
-
-        var remainingLibraries = await dbContext.PlexLibraries.Select(x => x.Id).ToListAsync(CancellationToken);
-        remainingLibraries.ShouldContain(sharedLibraryId);
-        remainingLibraries.ShouldNotContain(deleteOnlyLibraryId);
-        var completedIds = await dbContext
-            .DownloadTaskMovie.Where(task => task.DownloadStatus == DownloadStatus.Completed)
-            .Select(task => task.Id)
-            .ToListAsync(CancellationToken);
-        completedIds.ShouldContain(retainedTasks.Single().Id);
-        completedIds.ShouldNotContain(removedTasks.Single().Id);
-
-        var remainingAccountServerLinks = await dbContext
-            .PlexAccountServers.Where(x => x.PlexAccountId == keepAccountId)
-            .ToListAsync(CancellationToken);
-        remainingAccountServerLinks.Count.ShouldBe(1);
-        remainingAccountServerLinks[0].PlexServerId.ShouldBe(sharedServerId);
-
-        var deletedAccountLinks = await dbContext
-            .PlexAccountServers.Where(x => x.PlexAccountId == deleteAccountId)
-            .ToListAsync(CancellationToken);
-        deletedAccountLinks.ShouldBeEmpty();
+        remainingLibraries.Select(x => x.Id).ShouldBe(preservedIds);
+        remainingLibraries.Single(x => x.Id == sharedLibraryId).IsEnabled.ShouldBeFalse();
+        (
+            await after
+                .PlexMovies.OrderBy(x => x.Id)
+                .Select(x => new { x.Id, x.PlexLibraryId })
+                .ToListAsync(CancellationToken)
+        ).ShouldBe(retainedMovies);
+        var remainingTask = await after.DownloadTaskMovie.IgnoreQueryFilters().SingleAsync(CancellationToken);
+        (remainingTask.Id, remainingTask.DownloadStatus).ShouldBe((retainedTasks.Single().Id, status));
+        var survivor = await after.DownloadTaskMovieFile.IgnoreQueryFilters().SingleAsync(CancellationToken);
+        (survivor.ToKey(), survivor.ParentId, survivor.DownloadStatus, survivor.DataReceived).ShouldBe(
+            (retainedFile.ToKey(), remainingTask.Id, status, retainedFile.DataReceived)
+        );
+        var log = await after.DownloadTaskMovieFileLogs.IgnoreQueryFilters().SingleAsync(CancellationToken);
+        (log.DownloadTaskMovieId, log.DownloadTaskFileId, log.Status, log.Message).ShouldBe(
+            (remainingTask.Id, retainedFile.Id, status, retainedFile.FileName)
+        );
+        var serverLink = await after.PlexAccountServers.SingleAsync(CancellationToken);
+        (serverLink.PlexAccountId, serverLink.PlexServerId, serverLink.AuthToken).ShouldBe(
+            (keepAccountId, sharedServerId, "token-keep-shared-server")
+        );
+        var libraryLink = await after.PlexAccountLibraries.SingleAsync(CancellationToken);
+        (libraryLink.PlexAccountId, libraryLink.PlexServerId, libraryLink.PlexLibraryId).ShouldBe(
+            (keepAccountId, sharedServerId, sharedLibraryId)
+        );
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<INotificationHubService>().Verify();
         Mock.Mock<ITelemetry>()
             .Verify(
                 x =>
                     x.PlexAccountChanged(
                         TelemetryAction.Delete,
                         deleteAccountId,
-                        It.Is<PlexAccount?>(account => account == null || account.Id == deleteAccountId)
+                        It.Is<PlexAccount?>(account => account != null && account.Id == deleteAccountId)
                     ),
                 Times.Once()
+            );
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldPreserveCatalogAndPublishNothing_WhenAccountIsMissingOrDeletionFails(bool missing)
+    {
+        // Arrange
+        await SetupDatabase(91103, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 1;
+        });
+        using var db = IDbContext;
+        var account = await db.PlexAccounts.SingleAsync(CancellationToken);
+        var server = await db.PlexServers.SingleAsync(CancellationToken);
+        var library = await db.PlexLibraries.SingleAsync(CancellationToken);
+        var movie = await db.PlexMovies.SingleAsync(CancellationToken);
+        library.PlexServerId.ShouldBe(server.Id);
+        movie.PlexLibraryId.ShouldBe(library.Id);
+        var grant = await db.PlexAccountServers.SingleAsync(CancellationToken);
+        (grant.PlexAccountId, grant.PlexServerId).ShouldBe((account.Id, server.Id));
+        var access = await db.PlexAccountLibraries.SingleAsync(CancellationToken);
+        (access.PlexAccountId, access.PlexLibraryId).ShouldBe((account.Id, library.Id));
+        if (!missing)
+            await ((DbContext)db).Database.ExecuteSqlRawAsync(
+                "CREATE TRIGGER RejectAccountDelete BEFORE DELETE ON PlexAccounts "
+                    + "WHEN NOT EXISTS (SELECT 1 FROM PlexServers) BEGIN SELECT RAISE(ABORT, 'Late delete failure'); END;",
+                CancellationToken
+            );
+
+        // Act
+        var result = await TestEndpointHandleAsync(
+            new DeletePlexAccountByIdRequest(missing ? account.Id + 1 : account.Id)
+        );
+
+        // Assert
+        result.StatusCode.ShouldBe(missing ? StatusCodes.Status404NotFound : StatusCodes.Status500InternalServerError);
+        result.Response.ShouldNotBeNull();
+        result.Response.IsSuccess.ShouldBeFalse();
+        result.Response.Errors.Count.ShouldBe(1);
+        using var after = IDbContext;
+        (await after.PlexAccounts.SingleAsync(CancellationToken)).Id.ShouldBe(account.Id);
+        (await after.PlexServers.SingleAsync(CancellationToken)).Id.ShouldBe(server.Id);
+        (await after.PlexLibraries.SingleAsync(CancellationToken)).Id.ShouldBe(library.Id);
+        (await after.PlexMovies.SingleAsync(CancellationToken)).Id.ShouldBe(movie.Id);
+        var retained = await after.PlexAccountServers.SingleAsync(CancellationToken);
+        (retained.PlexAccountId, retained.PlexServerId, retained.AuthToken).ShouldBe(
+            (account.Id, server.Id, grant.AuthToken)
+        );
+        var retainedAccess = await after.PlexAccountLibraries.SingleAsync(CancellationToken);
+        (retainedAccess.PlexAccountId, retainedAccess.PlexServerId, retainedAccess.PlexLibraryId).ShouldBe(
+            (account.Id, server.Id, library.Id)
+        );
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.PlexAccountChanged(It.IsAny<TelemetryAction>(), It.IsAny<int>(), It.IsAny<PlexAccount?>()),
+                Times.Never()
+            );
+        Mock.Mock<INotificationHubService>()
+            .Verify(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()), Times.Never());
+        Mock.Mock<ICommandExecutor>()
+            .Verify(
+                x => x.Send(It.IsAny<QueueMediaOverviewRebuildCommand>(), It.IsAny<CancellationToken>()),
+                Times.Never()
             );
     }
 }
