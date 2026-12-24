@@ -101,7 +101,11 @@ internal static class MediaOverviewExtensions
         var totals = await context
             .PlexLibraries.Where(x => allowedLibraryIds.Contains(x.Id))
             .GetMediaTotalsAsync(cancellationToken);
-        var hasUserFilters = options.Filter is not null || filter.ComparisonState.HasValue || filter.HasLanguageFilter;
+        var hasUserFilters =
+            options.Filter is not null
+            || filter.SearchTerms.Count > 0
+            || filter.ComparisonState.HasValue
+            || filter.HasLanguageFilter;
         var totalSeasonCount = checked((int)totals.Seasons);
         var totalEpisodeCount = checked((int)totals.Episodes);
         var result = new PagedMediaQueryResult

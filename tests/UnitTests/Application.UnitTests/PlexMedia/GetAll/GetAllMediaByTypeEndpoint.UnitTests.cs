@@ -71,6 +71,31 @@ public class GetAllMediaByTypeEndpointUnitTests
     }
 
     [Test]
+    [Arguments("aæ", "aæ")]
+    [Arguments("AÆE", "aæe")]
+    [Arguments("Été", "ete")]
+    [Arguments("東京", "東京")]
+    [Arguments("O'Neil", "oneil")]
+    [Arguments("\"ø\\\"rn\"", "ørn")]
+    [Arguments("aæ\"|Year:eq:1999", "aæyeareq1999")]
+    public async Task ShouldKeepTitleTextOutsideStructuredFilters(string search, string term)
+    {
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.Is<GetMediaOverviewCommand>(c =>
+                c.Filter.SearchTerms.Single() == term && c.Filter.Parameters.Filter == "Genres:any:Id:eq:42"
+            ), CancellationToken))
+            .ReturnsAsync(Result.Ok(new PagedMediaQueryResult()))
+            .Verifiable(Times.Once());
+
+        var response = await TestEndpointHandleAsync(
+            new GetAllMediaByTypeRequest { MediaType = PlexMediaType.TvShow, Search = search, GenreId = 42 }
+        );
+
+        response.StatusCode.ShouldBe(200);
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
     public async Task ShouldDispatchPhotoAlbumRootUnchanged_WhenRequestingRootOverview()
     {
         // Arrange
@@ -139,6 +164,8 @@ public class GetAllMediaByTypeEndpointUnitTests
                         && command.Filter.PlexLibraryId == 17
                         && command.Filter.Parameters.Page == 2
                         && command.Filter.Parameters.PageSize == 30
+                        && command.Filter.SearchTerms.SequenceEqual(new[] { "alpha", "beta" })
+                        && command.Filter.Parameters.Filter == string.Empty
                     ),
                     CancellationToken
                 )
@@ -212,7 +239,7 @@ public class GetAllMediaByTypeEndpointUnitTests
         telemetryRequest.PageSize.ShouldBe(30);
         telemetryRequest.Search.ShouldBe("  Alpha   Beta  ");
         telemetryRequest.Sort.ShouldBe("title:desc");
-        telemetryFilter.ShouldBe("SearchTitle:contains:\"alpha\"&SearchTitle:contains:\"beta\"");
+        telemetryFilter.ShouldBe(string.Empty);
         telemetryResult.ShouldNotBeNull().IsSuccess.ShouldBeTrue();
         telemetryResult.Errors.Count.ShouldBe(0);
         telemetryResult.Value.TotalCount.ShouldBe(2);

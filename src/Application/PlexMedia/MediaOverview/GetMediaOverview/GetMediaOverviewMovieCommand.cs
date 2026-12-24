@@ -89,7 +89,10 @@ public sealed class GetMediaOverviewMovieCommandHandler
 
         timing.RecordPhase("SnapshotExists");
 
-        var candidates = context.PlexMovies.ApplyFilter(options).WhereStreamLanguagesMatch(context, filter);
+        var candidates = context
+            .PlexMovies.ApplyFilter(options)
+            .WhereStreamLanguagesMatch(context, filter)
+            .WhereSearchTitleContains(filter.SearchTerms);
         var snapshots = context.MediaOverviewMovieSnapshots.Where(x => allowedLibraryIds.Contains(x.PlexLibraryId));
         var field = sort.Value.Field;
         var rows = ApplyOrder(snapshots, field, sort.Value.Direction)

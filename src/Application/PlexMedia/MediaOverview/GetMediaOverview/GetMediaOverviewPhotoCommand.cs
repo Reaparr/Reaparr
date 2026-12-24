@@ -96,7 +96,9 @@ public sealed class GetMediaOverviewPhotoCommandHandler
 
         timing.RecordPhase("SnapshotExists");
 
-        var candidates = context.PlexPhotoAlbums.ApplyFilter(options);
+        var candidates = context
+            .PlexPhotoAlbums.ApplyFilter(options)
+            .WhereSearchTitleContains(filter.SearchTerms);
         var snapshots = context.MediaOverviewPhotoAlbumSnapshots.Where(snapshot =>
             allowedLibraryIds.Contains(snapshot.PlexLibraryId)
             && candidates.Any(photoAlbum => photoAlbum.Id == snapshot.PlexPhotoAlbumId)

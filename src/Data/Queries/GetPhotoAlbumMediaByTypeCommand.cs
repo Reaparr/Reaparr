@@ -69,7 +69,9 @@ public sealed class GetPhotoAlbumMediaByTypeCommandHandler
 
         options.Sort.Add(new SortNode { Field = nameof(PlexPhotoAlbum.Id), Descending = false });
 
-        var albums = _dbContext.PlexPhotoAlbums.ApplyFilter(options);
+        var albums = _dbContext
+            .PlexPhotoAlbums.ApplyFilter(options)
+            .WhereSearchTitleContains(filter.SearchTerms);
         var albumQuery = albums
             .Select(x => new
             {

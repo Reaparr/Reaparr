@@ -190,6 +190,39 @@ public class GetTvShowMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetTvSho
     }
 
     [Test]
+    public async Task ShouldMatchAllUnicodeTermsBeforePaging()
+    {
+        await SetupDatabase(73304, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexTvShowLibraryCount = 1;
+            config.TvShowCount = 3;
+        });
+        var db = IDbContext;
+        var ids = await db.PlexTvShows.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken);
+        await db.PlexTvShows.ExecuteUpdateAsync(
+            s => s.SetProperty(x => x.SearchTitle, x => x.Id == ids[0] ? "aæ" : x.Id == ids[1] ? "東京" : "aæe 東京"),
+            CancellationToken
+        );
+        var filter = new MediaQueryFilter
+        {
+            MediaType = PlexMediaType.TvShow,
+            PlexLibraryId = 0,
+            FilterOfflineMedia = false,
+            FilterOwnedMedia = false,
+            SearchTerms = ["aæ", "東京"],
+            Parameters = new FlexQueryParameters { Page = 1, PageSize = 1 },
+        };
+
+        var result = await TestHandlerExecuteAsync<PagedMediaQueryResult>(new GetTvShowMediaByTypeCommand(filter));
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Value.Items.Single().Id.ShouldBe(ids[2]);
+        result.Value.TvShowCount.ShouldBe(1);
+        filter.QueryHash.ShouldNotBe((filter with { SearchTerms = ["aæ"] }).QueryHash);
+    }
+
+    [Test]
     public async Task ShouldAssignSortIndexesSequentiallyForTvShows_WhenResultsReturned()
     {
         // Arrange

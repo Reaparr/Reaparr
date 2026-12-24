@@ -62,7 +62,10 @@ public sealed class GetTvShowMediaByTypeCommandHandler
         if (libraryIds.Count == 0)
             return Result.Ok(response);
 
-        var tvShowQuery = _dbContext.PlexTvShows.ApplyFilter(options).WhereStreamLanguagesMatch(_dbContext, filter);
+        var tvShowQuery = _dbContext
+            .PlexTvShows.ApplyFilter(options)
+            .WhereStreamLanguagesMatch(_dbContext, filter)
+            .WhereSearchTitleContains(filter.SearchTerms);
         var sortType = options.Sort.Count == 0 ? SortType.Title : options.Sort[0].Field.ToSortType();
         if (options.Sort.Any(sort => sort.Field.ToSortType() == SortType.ComparisonState))
         {
