@@ -196,17 +196,34 @@ public class RefreshPlexTvShowLibraryCommandHandler
         ICollection<PlexTvShowEpisode> rawEpisodesData
     )
     {
-        var (validSeasons, validEpisodes) = Filter(rawSeasonData, rawEpisodesData, plexLibrary);
+        var invalidSeasonCount = rawSeasonData.Count(x => x.ParentKey <= 0 && x.ParentGuid is null);
+        var invalidEpisodeCount = rawEpisodesData.Count(x => x.ParentKey <= 0 && x.ParentGuid is null);
+        if (invalidSeasonCount > 0)
+            _log.Here()
+                .Warning(
+                    "Found {Count} invalid seasons which are missing a parent rating key and ParentGUID in library {PlexLibraryName} with id: {PlexLibraryId}",
+                    invalidSeasonCount,
+                    plexLibrary.Title,
+                    plexLibrary.Id
+                );
+        if (invalidEpisodeCount > 0)
+            _log.Here()
+                .Warning(
+                    "Found {Count} invalid episodes which are missing a parent rating key and ParentGUID in library {PlexLibraryName} with id: {PlexLibraryId}",
+                    invalidEpisodeCount,
+                    plexLibrary.Title,
+                    plexLibrary.Id
+                );
 
         // Plex GUIDs can be shared by distinct library entries; rating keys identify their actual parents.
-        var seasonsByTvShowKey = validSeasons.Where(x => x.ParentKey > 0).ToLookup(x => x.ParentKey);
-        var seasonsByTvShowGuid = validSeasons
-            .Where(x => x.ParentKey <= 0)
+        var seasonsByTvShowKey = rawSeasonData.Where(x => x.ParentKey > 0).ToLookup(x => x.ParentKey);
+        var seasonsByTvShowGuid = rawSeasonData
+            .Where(x => x.ParentKey <= 0 && x.ParentGuid != null)
             .GroupBy(x => x.ParentGuid!)
             .ToDictionary(x => x.Key, x => x.ToList());
-        var episodesBySeasonKey = validEpisodes.Where(x => x.ParentKey > 0).ToLookup(x => x.ParentKey);
-        var episodesBySeasonGuid = validEpisodes
-            .Where(x => x.ParentKey <= 0)
+        var episodesBySeasonKey = rawEpisodesData.Where(x => x.ParentKey > 0).ToLookup(x => x.ParentKey);
+        var episodesBySeasonGuid = rawEpisodesData
+            .Where(x => x.ParentKey <= 0 && x.ParentGuid != null)
             .GroupBy(x => x.ParentGuid!)
             .ToDictionary(x => x.Key, x => x.ToList());
 
@@ -291,63 +308,4 @@ public class RefreshPlexTvShowLibraryCommandHandler
                 );
     }
 
-    private (List<PlexTvShowSeason> validSeasons, List<PlexTvShowEpisode> validEpisodes) Filter(
-        ICollection<PlexTvShowSeason> rawSeasonData,
-        ICollection<PlexTvShowEpisode> rawEpisodesData,
-        PlexLibrary library
-    )
-    {
-        var validSeasons = new List<PlexTvShowSeason>();
-        var inValidSeasons = new List<PlexTvShowSeason>();
-
-        var validEpisodes = new List<PlexTvShowEpisode>();
-        var inValidEpisodes = new List<PlexTvShowEpisode>();
-
-        foreach (var plexTvShowSeason in rawSeasonData)
-        {
-            if (plexTvShowSeason.ParentKey > 0 || plexTvShowSeason.ParentGuid != null)
-            {
-                validSeasons.Add(plexTvShowSeason);
-                continue;
-            }
-
-            inValidSeasons.Add(plexTvShowSeason);
-        }
-
-        foreach (var episode in rawEpisodesData)
-        {
-            if (episode.ParentKey > 0 || episode.ParentGuid != null)
-            {
-                validEpisodes.Add(episode);
-                continue;
-            }
-
-            inValidEpisodes.Add(episode);
-        }
-
-        // Log invalid seasons and episodes
-        if (inValidSeasons.Any())
-        {
-            _log.Here()
-                .Warning(
-                    "Found {Count} invalid seasons which are missing a parent rating key and ParentGUID in library {PlexLibraryName} with id: {PlexLibraryId}",
-                    inValidSeasons.Count,
-                    library.Title,
-                    library.Id
-                );
-        }
-
-        if (inValidEpisodes.Any())
-        {
-            _log.Here()
-                .Warning(
-                    "Found {Count} invalid episodes which are missing a parent rating key and ParentGUID in library {PlexLibraryName} with id: {PlexLibraryId}",
-                    inValidEpisodes.Count,
-                    library.Title,
-                    library.Id
-                );
-        }
-
-        return (validSeasons, validEpisodes);
-    }
 }
