@@ -63,23 +63,28 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
                 or PlexMediaType.MusicTrack
                 or PlexMediaType.OtherVideos;
 
-        // Use the same Plex API version and projection for the count and every page.
+        // Refresh the preflight estimate without asking Plex to expand metadata for a zero-row response.
         var totalResponse = await client
             .Content.ListContentAsync(
                 libraryKey,
-                xPlexPmsApiVersion: includeStreams ? "1.0" : default(Option<string>),
                 xPlexContainerStart: 0,
                 xPlexContainerSize: 0,
                 type: (MediaType)mediaType.ToPlexMetadataTypeId(),
                 sort: "titleSort:asc",
-                includeMeta: BoolInt.True,
-                includeGuids: BoolInt.True,
-                includeOptionalElements: includeStreams ? "Stream" : default(Option<string>),
                 cancellationToken: ct
             )
             .ToResponse();
         if (totalResponse.IsCancelledOrFailed)
+        {
+            if (totalResponse.Has408RequestTimeout() || totalResponse.Has504GatewayTimeoutError())
+                _log.Here()
+                    .Warning(
+                        "Plex library {PlexLibraryId} timed out counting {MediaType} before paging",
+                        plexLibrary.Id,
+                        mediaType
+                    );
             return totalResponse.ToResult().LogIfFailed();
+        }
 
         if (totalResponse.Value.MediaContainer?.TotalSize is not (>= 0 and var totalSize))
             return Result.Fail<List<LibraryMediaItemDTO>>("Plex returned no valid library media total").LogIfFailed();
@@ -121,7 +126,18 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
                 return ResultExtensions.TaskIsCancelled(nameof(GetAllMediaByTypeFromPlexApiCommand)).LogIfFailed();
 
             if (pageResponse.IsFailed)
+            {
+                if (pageResponse.Has408RequestTimeout() || pageResponse.Has504GatewayTimeoutError())
+                    _log.Here()
+                        .Warning(
+                            "Plex library {PlexLibraryId} timed out fetching {MediaType} page at offset {Offset} with size {PageSize}",
+                            plexLibrary.Id,
+                            mediaType,
+                            paging.Offset,
+                            paging.Size
+                        );
                 return pageResponse.ToResult().LogIfFailed();
+            }
 
             var page = pageResponse.Value.MediaContainer;
             if (
