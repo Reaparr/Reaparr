@@ -8,221 +8,85 @@ public static partial class DbContextExtensions
         int? sinceId,
         int? take,
         CancellationToken ct
-    ) =>
-        downloadTaskKey.Type switch
-        {
-            DownloadTaskType.Movie => await Result.Try(async Task<List<DownloadTaskLogBase>> () =>
-                await dbContext
-                    .DownloadTaskMovieFileLogs.Where(x => x.DownloadTaskMovieId == downloadTaskKey.Id)
-                    .ApplyWhere(sinceId != null, x => x.Id > sinceId)
-                    .OrderBy(x => x.Id)
-                    .Select(x => (DownloadTaskLogBase)x)
-                    .ApplyTake(take ?? 0)
-                    .ToListAsync(ct)
-            ),
-            DownloadTaskType.MovieData => await Result.Try(async Task<List<DownloadTaskLogBase>> () =>
-                await dbContext
-                    .DownloadTaskMovieFileLogs.Where(x => x.DownloadTaskFileId == downloadTaskKey.Id)
-                    .Where(x => sinceId == null || x.Id > sinceId)
-                    .OrderBy(x => x.Id)
-                    .Select(x => (DownloadTaskLogBase)x)
-                    .ApplyTake(take ?? 0)
-                    .ToListAsync(ct)
-            ),
-            DownloadTaskType.TvShow => await Result.Try(async Task<List<DownloadTaskLogBase>> () =>
-                await dbContext
-                    .DownloadTaskTvShowEpisodeFileLogs.Where(x => x.DownloadTaskTvShowId == downloadTaskKey.Id)
-                    .ApplyWhere(sinceId != null, x => x.Id > sinceId)
-                    .OrderBy(x => x.Id)
-                    .Select(x => (DownloadTaskLogBase)x)
-                    .ApplyTake(take ?? 0)
-                    .ToListAsync(ct)
-            ),
-            DownloadTaskType.Season => await Result.Try(async Task<List<DownloadTaskLogBase>> () =>
-                await dbContext
-                    .DownloadTaskTvShowEpisodeFileLogs.Where(x => x.DownloadTaskTvShowSeasonId == downloadTaskKey.Id)
-                    .ApplyWhere(sinceId != null, x => x.Id > sinceId)
-                    .OrderBy(x => x.Id)
-                    .Select(x => (DownloadTaskLogBase)x)
-                    .ApplyTake(take ?? 0)
-                    .ToListAsync(ct)
-            ),
-            DownloadTaskType.Episode => await Result.Try(async Task<List<DownloadTaskLogBase>> () =>
-                await dbContext
-                    .DownloadTaskTvShowEpisodeFileLogs.Where(x => x.DownloadTaskTvShowEpisodeId == downloadTaskKey.Id)
-                    .ApplyWhere(sinceId != null, x => x.Id > sinceId)
-                    .OrderBy(x => x.Id)
-                    .Select(x => (DownloadTaskLogBase)x)
-                    .ApplyTake(take ?? 0)
-                    .ToListAsync(ct)
-            ),
-            DownloadTaskType.EpisodeData => await Result.Try(async Task<List<DownloadTaskLogBase>> () =>
-                await dbContext
-                    .DownloadTaskTvShowEpisodeFileLogs.Where(x => x.DownloadTaskFileId == downloadTaskKey.Id)
-                    .ApplyWhere(sinceId != null, x => x.Id > sinceId)
-                    .OrderBy(x => x.Id)
-                    .Select(x => (DownloadTaskLogBase)x)
-                    .ApplyTake(take ?? 0)
-                    .ToListAsync(ct)
-            ),
-            DownloadTaskType.MusicArtist => await Result.Try(async Task<List<DownloadTaskLogBase>> () =>
-                await dbContext
-                    .DownloadTaskTrackFileLogs.Where(x => x.DownloadTaskArtistId == downloadTaskKey.Id)
-                    .ApplyWhere(sinceId != null, x => x.Id > sinceId)
-                    .OrderBy(x => x.Id)
-                    .Select(x => (DownloadTaskLogBase)x)
-                    .ApplyTake(take ?? 0)
-                    .ToListAsync(ct)
-            ),
-            DownloadTaskType.MusicAlbum => await Result.Try(async Task<List<DownloadTaskLogBase>> () =>
-                await dbContext
-                    .DownloadTaskTrackFileLogs.Where(x => x.DownloadTaskAlbumId == downloadTaskKey.Id)
-                    .ApplyWhere(sinceId != null, x => x.Id > sinceId)
-                    .OrderBy(x => x.Id)
-                    .Select(x => (DownloadTaskLogBase)x)
-                    .ApplyTake(take ?? 0)
-                    .ToListAsync(ct)
-            ),
-            DownloadTaskType.MusicTrack => await Result.Try(async Task<List<DownloadTaskLogBase>> () =>
-                await dbContext
-                    .DownloadTaskTrackFileLogs.Where(x => x.DownloadTaskTrackId == downloadTaskKey.Id)
-                    .ApplyWhere(sinceId != null, x => x.Id > sinceId)
-                    .OrderBy(x => x.Id)
-                    .Select(x => (DownloadTaskLogBase)x)
-                    .ApplyTake(take ?? 0)
-                    .ToListAsync(ct)
-            ),
-            DownloadTaskType.MusicTrackData => await Result.Try(async Task<List<DownloadTaskLogBase>> () =>
-                await dbContext
-                    .DownloadTaskTrackFileLogs.Where(x => x.DownloadTaskFileId == downloadTaskKey.Id)
-                    .ApplyWhere(sinceId != null, x => x.Id > sinceId)
-                    .OrderBy(x => x.Id)
-                    .Select(x => (DownloadTaskLogBase)x)
-                    .ApplyTake(take ?? 0)
-                    .ToListAsync(ct)
-            ),
-            DownloadTaskType.PhotoFolder => await Result.Try(async Task<List<DownloadTaskLogBase>> () =>
-                await QueryPhotoFolderLogs(dbContext, downloadTaskKey.Id)
-                    .ApplyWhere(sinceId != null, x => x.Id > sinceId)
-                    .OrderBy(x => x.Id)
-                    .Select(x => (DownloadTaskLogBase)x)
-                    .ApplyTake(take ?? 0)
-                    .ToListAsync(ct)
-            ),
-            DownloadTaskType.PhotoAsset => await Result.Try(async Task<List<DownloadTaskLogBase>> () =>
-                await dbContext
-                    .DownloadTaskPhotoImageFileLogs.Where(x => x.DownloadTaskFileId == downloadTaskKey.Id)
-                    .ApplyWhere(sinceId != null, x => x.Id > sinceId)
-                    .OrderBy(x => x.Id)
-                    .Select(x => (DownloadTaskLogBase)x)
-                    .ApplyTake(take ?? 0)
-                    .ToListAsync(ct)
-            ),
-            DownloadTaskType.OtherVideo => await Result.Try(async Task<List<DownloadTaskLogBase>> () =>
-                await dbContext
-                    .DownloadTaskOtherVideoFileLogs.Where(x => x.DownloadTaskOtherVideoId == downloadTaskKey.Id)
-                    .ApplyWhere(sinceId != null, x => x.Id > sinceId)
-                    .OrderBy(x => x.Id)
-                    .Select(x => (DownloadTaskLogBase)x)
-                    .ApplyTake(take ?? 0)
-                    .ToListAsync(ct)
-            ),
-            DownloadTaskType.OtherVideoData => await Result.Try(async Task<List<DownloadTaskLogBase>> () =>
-                await dbContext
-                    .DownloadTaskOtherVideoFileLogs.Where(x => x.DownloadTaskFileId == downloadTaskKey.Id)
-                    .ApplyWhere(sinceId != null, x => x.Id > sinceId)
-                    .OrderBy(x => x.Id)
-                    .Select(x => (DownloadTaskLogBase)x)
-                    .ApplyTake(take ?? 0)
-                    .ToListAsync(ct)
-            ),
-            _ => Result
+    )
+    {
+        var logs = QueryDownloadTaskLogs(dbContext, downloadTaskKey);
+        if (logs is null)
+            return Result
                 .Fail("DownloadTaskLog of type {DownloadTaskType} not implemented", downloadTaskKey.Type)
-                .LogError(),
-        };
+                .LogError();
+
+        return await Result.Try(() =>
+            logs.ApplyWhere(sinceId != null, x => x.Id > sinceId)
+                .OrderBy(x => x.Id)
+                .ApplyTake(take ?? 0)
+                .ToListAsync(ct)
+        );
+    }
 
     public static async Task<Result<int>> DeleteDownloadTaskLogsAsync(
         this IReaparrDbContext dbContext,
         DownloadTaskKey downloadTaskKey,
         CancellationToken ct
-    ) =>
-        downloadTaskKey.Type switch
-        {
-            DownloadTaskType.Movie => await Result.Try(() =>
-                dbContext
-                    .DownloadTaskMovieFileLogs.Where(x => x.DownloadTaskMovieId == downloadTaskKey.Id)
-                    .ExecuteDeleteAsync(ct)
-            ),
-            DownloadTaskType.MovieData => await Result.Try(() =>
-                dbContext
-                    .DownloadTaskMovieFileLogs.Where(x => x.DownloadTaskFileId == downloadTaskKey.Id)
-                    .ExecuteDeleteAsync(ct)
-            ),
-            DownloadTaskType.TvShow => await Result.Try(() =>
-                dbContext
-                    .DownloadTaskTvShowEpisodeFileLogs.Where(x => x.DownloadTaskTvShowId == downloadTaskKey.Id)
-                    .ExecuteDeleteAsync(ct)
-            ),
-            DownloadTaskType.Season => await Result.Try(() =>
-                dbContext
-                    .DownloadTaskTvShowEpisodeFileLogs.Where(x => x.DownloadTaskTvShowSeasonId == downloadTaskKey.Id)
-                    .ExecuteDeleteAsync(ct)
-            ),
-            DownloadTaskType.Episode => await Result.Try(() =>
-                dbContext
-                    .DownloadTaskTvShowEpisodeFileLogs.Where(x => x.DownloadTaskTvShowEpisodeId == downloadTaskKey.Id)
-                    .ExecuteDeleteAsync(ct)
-            ),
-            DownloadTaskType.EpisodeData => await Result.Try(() =>
-                dbContext
-                    .DownloadTaskTvShowEpisodeFileLogs.Where(x => x.DownloadTaskFileId == downloadTaskKey.Id)
-                    .ExecuteDeleteAsync(ct)
-            ),
-            DownloadTaskType.MusicArtist => await Result.Try(() =>
-                dbContext
-                    .DownloadTaskTrackFileLogs.Where(x => x.DownloadTaskArtistId == downloadTaskKey.Id)
-                    .ExecuteDeleteAsync(ct)
-            ),
-            DownloadTaskType.MusicAlbum => await Result.Try(() =>
-                dbContext
-                    .DownloadTaskTrackFileLogs.Where(x => x.DownloadTaskAlbumId == downloadTaskKey.Id)
-                    .ExecuteDeleteAsync(ct)
-            ),
-            DownloadTaskType.MusicTrack => await Result.Try(() =>
-                dbContext
-                    .DownloadTaskTrackFileLogs.Where(x => x.DownloadTaskTrackId == downloadTaskKey.Id)
-                    .ExecuteDeleteAsync(ct)
-            ),
-            DownloadTaskType.MusicTrackData => await Result.Try(() =>
-                dbContext
-                    .DownloadTaskTrackFileLogs.Where(x => x.DownloadTaskFileId == downloadTaskKey.Id)
-                    .ExecuteDeleteAsync(ct)
-            ),
-            DownloadTaskType.PhotoFolder => await Result.Try(async Task<int> () =>
-            {
-                var fileIds = await GetPhotoFolderFileIdsAsync(dbContext, downloadTaskKey.Id, ct);
-                return await dbContext
-                    .DownloadTaskPhotoImageFileLogs.Where(x => fileIds.Contains(x.DownloadTaskFileId))
-                    .ExecuteDeleteAsync(ct);
-            }),
-            DownloadTaskType.PhotoAsset => await Result.Try(() =>
-                dbContext
-                    .DownloadTaskPhotoImageFileLogs.Where(x => x.DownloadTaskFileId == downloadTaskKey.Id)
-                    .ExecuteDeleteAsync(ct)
-            ),
-            DownloadTaskType.OtherVideo => await Result.Try(() =>
-                dbContext
-                    .DownloadTaskOtherVideoFileLogs.Where(x => x.DownloadTaskOtherVideoId == downloadTaskKey.Id)
-                    .ExecuteDeleteAsync(ct)
-            ),
-            DownloadTaskType.OtherVideoData => await Result.Try(() =>
-                dbContext
-                    .DownloadTaskOtherVideoFileLogs.Where(x => x.DownloadTaskFileId == downloadTaskKey.Id)
-                    .ExecuteDeleteAsync(ct)
-            ),
-            _ => Result
+    )
+    {
+        var logs = QueryDownloadTaskLogs(dbContext, downloadTaskKey);
+        if (logs is null)
+            return Result
                 .Fail("DownloadTaskLog of type {DownloadTaskType} not implemented", downloadTaskKey.Type)
-                .LogError(),
+                .LogError();
+
+        return await Result.Try(() => logs.ExecuteDeleteAsync(ct));
+    }
+
+    private static IQueryable<DownloadTaskLogBase>? QueryDownloadTaskLogs(IReaparrDbContext db, DownloadTaskKey key) =>
+        key.Type switch
+        {
+            DownloadTaskType.Movie or DownloadTaskType.MovieData => db.DownloadTaskMovieFileLogs.Where(x =>
+                (key.Type == DownloadTaskType.Movie ? x.DownloadTaskMovieId : x.DownloadTaskFileId) == key.Id
+                && x.DownloadTaskFile!.PlexServerId == key.PlexServerId
+                && x.DownloadTaskFile.PlexLibraryId == key.PlexLibraryId
+            ),
+            DownloadTaskType.TvShow
+            or DownloadTaskType.Season
+            or DownloadTaskType.Episode
+            or DownloadTaskType.EpisodeData => db.DownloadTaskTvShowEpisodeFileLogs.Where(x =>
+                (
+                    key.Type == DownloadTaskType.TvShow ? x.DownloadTaskTvShowId
+                    : key.Type == DownloadTaskType.Season ? x.DownloadTaskTvShowSeasonId
+                    : key.Type == DownloadTaskType.Episode ? x.DownloadTaskTvShowEpisodeId
+                    : x.DownloadTaskFileId
+                ) == key.Id
+                && x.DownloadTaskFile!.PlexServerId == key.PlexServerId
+                && x.DownloadTaskFile.PlexLibraryId == key.PlexLibraryId
+            ),
+            DownloadTaskType.MusicArtist
+            or DownloadTaskType.MusicAlbum
+            or DownloadTaskType.MusicTrack
+            or DownloadTaskType.MusicTrackData => db.DownloadTaskTrackFileLogs.Where(x =>
+                (
+                    key.Type == DownloadTaskType.MusicArtist ? x.DownloadTaskArtistId
+                    : key.Type == DownloadTaskType.MusicAlbum ? x.DownloadTaskAlbumId
+                    : key.Type == DownloadTaskType.MusicTrack ? x.DownloadTaskTrackId
+                    : x.DownloadTaskFileId
+                ) == key.Id
+                && x.DownloadTaskFile!.PlexServerId == key.PlexServerId
+                && x.DownloadTaskFile.PlexLibraryId == key.PlexLibraryId
+            ),
+            DownloadTaskType.PhotoFolder => QueryPhotoFolderLogs(db, key),
+            DownloadTaskType.PhotoAsset => db.DownloadTaskPhotoImageFileLogs.Where(x =>
+                x.DownloadTaskFileId == key.Id
+                && x.DownloadTaskFile!.PlexServerId == key.PlexServerId
+                && x.DownloadTaskFile.PlexLibraryId == key.PlexLibraryId
+            ),
+            DownloadTaskType.OtherVideo or DownloadTaskType.OtherVideoData => db.DownloadTaskOtherVideoFileLogs.Where(
+                x =>
+                    (key.Type == DownloadTaskType.OtherVideo ? x.DownloadTaskOtherVideoId : x.DownloadTaskFileId)
+                        == key.Id
+                    && x.DownloadTaskFile!.PlexServerId == key.PlexServerId
+                    && x.DownloadTaskFile.PlexLibraryId == key.PlexLibraryId
+            ),
+            _ => null,
         };
 
     public static async Task CreateDownloadClientLog(
@@ -424,7 +288,7 @@ public static partial class DbContextExtensions
 
     private static IQueryable<DownloadTaskPhotoImageFileLog> QueryPhotoFolderLogs(
         IReaparrDbContext dbContext,
-        Guid folderId
+        DownloadTaskKey key
     )
     {
         // EF cannot express recursive traversal. Keep the subtree as the outer loop so SQLite
@@ -437,6 +301,8 @@ public static partial class DbContextExtensions
             )}}", "{{nameof(DownloadTaskPhotoFolder.PlexLibraryId)}}"
                 FROM "{{nameof(IReaparrDbContext.DownloadTaskPhotoFolders)}}"
                 WHERE "{{nameof(DownloadTaskPhotoFolder.Id)}}" = {0}
+                  AND "{{nameof(DownloadTaskPhotoFolder.PlexServerId)}}" = {1}
+                  AND "{{nameof(DownloadTaskPhotoFolder.PlexLibraryId)}}" = {2}
                 UNION
                 SELECT child."{{nameof(DownloadTaskPhotoFolder.Id)}}", subtree."{{nameof(
                 DownloadTaskPhotoFolder.PlexServerId
@@ -461,55 +327,18 @@ public static partial class DbContextExtensions
               ON file."{{nameof(DownloadTaskPhotoImageFile.ParentId)}}" = subtree."{{nameof(
                 DownloadTaskPhotoFolder.Id
             )}}"
+             AND file."{{nameof(DownloadTaskPhotoImageFile.PlexServerId)}}" = {1}
+             AND file."{{nameof(DownloadTaskPhotoImageFile.PlexLibraryId)}}" = {2}
             )
             """;
         var fileIds = dbContext.SqlQuery<Guid>(
-            System.Runtime.CompilerServices.FormattableStringFactory.Create(format, folderId)
+            System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                format,
+                key.Id,
+                key.PlexServerId,
+                key.PlexLibraryId
+            )
         );
         return dbContext.DownloadTaskPhotoImageFileLogs.Where(log => fileIds.Contains(log.DownloadTaskFileId));
-    }
-
-    private static async Task<List<Guid>> GetPhotoFolderFileIdsAsync(
-        IReaparrDbContext dbContext,
-        Guid folderId,
-        CancellationToken cancellationToken
-    )
-    {
-        var scope = await dbContext
-            .DownloadTaskPhotoFolders.Where(x => x.Id == folderId)
-            .Select(x => new { x.PlexServerId, x.PlexLibraryId })
-            .FirstOrDefaultAsync(cancellationToken);
-        if (scope is null)
-            return [];
-
-        var folders = await dbContext
-            .DownloadTaskPhotoFolders.Where(x =>
-                x.PlexServerId == scope.PlexServerId && x.PlexLibraryId == scope.PlexLibraryId
-            )
-            .Select(x => new { x.Id, x.ParentId })
-            .ToListAsync(cancellationToken);
-
-        var childrenByParent = folders
-            .Where(x => x.ParentId.HasValue)
-            .GroupBy(x => x.ParentId!.Value)
-            .ToDictionary(x => x.Key, x => x.Select(y => y.Id).ToList());
-        var folderIds = new HashSet<Guid> { folderId };
-        var pending = new Stack<Guid>();
-        pending.Push(folderId);
-        while (pending.TryPop(out var currentId))
-        {
-            if (!childrenByParent.TryGetValue(currentId, out var children))
-                continue;
-
-            foreach (var childId in children.Where(childId => folderIds.Add(childId)))
-            {
-                pending.Push(childId);
-            }
-        }
-
-        return await dbContext
-            .DownloadTaskPhotoImageFiles.Where(x => folderIds.Contains(x.ParentId))
-            .Select(x => x.Id)
-            .ToListAsync(cancellationToken);
     }
 }

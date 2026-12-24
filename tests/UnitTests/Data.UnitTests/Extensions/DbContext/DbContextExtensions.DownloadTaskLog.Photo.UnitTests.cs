@@ -152,6 +152,42 @@ public class DbContextExtensionsDownloadTaskLogPhotoUnitTests : BaseUnitTest
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldPreserveNestedLogs_WhenPhotoScopeIsIncorrect(bool folder)
+    {
+        // Arrange
+        var seed = await SetupDatabase(62315, config => config.PlexPhotoLibraryCount = 1);
+        using var db = IDbContext;
+        var library = await db.PlexLibraries.SingleAsync(x => x.Type == PlexMediaType.PhotoAlbum, CancellationToken);
+        var folders = await AddPhotoFolders(db, library, seed, rootCount: 1, filesPerFolder: 1, includeNested: true);
+        var root = folders.Single(x => x.ParentId is null);
+        var file = folders.Single(x => x.ParentId == root.Id).Files.Single();
+        var log = PhotoLog(file, "nested");
+        db.DownloadTaskPhotoImageFileLogs.Add(log);
+        await db.SaveChangesAsync(CancellationToken);
+        var key = folder ? root.ToKey() : file.ToKey();
+
+        // Act
+        foreach (var wrong in new[] { key with { PlexServerId = key.PlexServerId + 1 }, key with { PlexLibraryId = key.PlexLibraryId + 1 } })
+        {
+            var read = await db.GetDownloadTaskLogsAsync(wrong, null, null, CancellationToken);
+            read.IsSuccess.ShouldBeTrue();
+            read.Errors.ShouldBeEmpty();
+            read.Value.ShouldBeEmpty();
+            var delete = await db.DeleteDownloadTaskLogsAsync(wrong, CancellationToken);
+            delete.IsSuccess.ShouldBeTrue();
+            delete.Errors.ShouldBeEmpty();
+            delete.Value.ShouldBe(0);
+        }
+
+        // Assert
+        using var after = IDbContext;
+        var survivor = await after.DownloadTaskPhotoImageFileLogs.SingleAsync(CancellationToken);
+        (survivor.Id, survivor.DownloadTaskFileId, survivor.Message).ShouldBe((log.Id, file.Id, "nested"));
+    }
+
+    [Test]
     public async Task ShouldDeleteOnlyRequestedPhotoLogs_WhenDirectFileAndFolderScopesOverlap()
     {
         // Arrange
