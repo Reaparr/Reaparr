@@ -9,7 +9,7 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
     [Test]
     [Arguments(-1)]
     [Arguments(19)]
-    public async Task ShouldReturnStorageErrorAndPreserveSnapshot_WhenPartialFileCannotContainSavedRanges(
+    public async Task ShouldPreserveUnusableSnapshot_WhenStorageIsUnavailable(
         int partialLength
     )
     {
@@ -18,6 +18,10 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
         var key = task.ToKey();
         Mock.Mock<IDownloadManagerSettings>().Setup(x => x.DownloadSegments).Returns(1);
         var partialPath = snapshot.FileName + snapshot.DownloadingFileExtension;
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.Is<EnsureDownloadDirectoryCommand>(c => c.FileSize == 32), CancellationToken))
+            .ReturnsAsync(Result.Fail(new ExceptionalError(new IOException("Drive unavailable"))))
+            .Verifiable(Times.Once());
         var downloader = new Mock<IDownloadService>(MockBehavior.Strict);
         downloader.As<IAsyncDisposable>().Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask);
         Mock.Mock<ICommandExecutor>()
@@ -93,11 +97,6 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
                 Times.Never()
             );
         Mock.Mock<ICommandExecutor>().Verify();
-        Mock.Mock<ICommandExecutor>()
-            .Verify(
-                x => x.Send(It.IsAny<EnsureDownloadDirectoryCommand>(), It.IsAny<CancellationToken>()),
-                Times.Never()
-            );
         Mock.Mock<IDownloadSpeedLimitProvider>().Verify();
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
     }
@@ -106,6 +105,8 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
     [Arguments(32, 20, 8, 4)]
     [Arguments(32, 0, 16, 16)]
     [Arguments(-1, 32, 8, 4, true)]
+    [Arguments(-1, 32, 8, 4)]
+    [Arguments(19, 32, 8, 4)]
     [Arguments(32, 20, 8, 4, false, true)]
     [Arguments(32, 20, 8, 4, false, false, true)]
     public async Task ShouldFinishDownload_WhenResumeArtifactIsPartialOrAlreadyRenamed(
@@ -128,7 +129,8 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
         );
         if (renamed)
             await fileSystem.File.WriteAllBytesAsync(snapshot.FileName, [.. Enumerable.Repeat((byte)7, 31)]);
-        var remainingBytes = renamed ? 32 : 32 - firstPosition - secondPosition;
+        var restart = partialLength < 16 + secondPosition;
+        var remainingBytes = restart ? 32 : 32 - firstPosition - secondPosition;
         var directoryHandler = new EnsureDownloadDirectoryCommandHandler(fileSystem.Path, fileSystem.Directory);
         Mock.Mock<IDownloadManagerSettings>().Setup(x => x.DownloadSegments).Returns(1);
         var key = task.ToKey();
@@ -233,12 +235,16 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
                     return Stream.Null;
                 }
             )
-            .Verifiable(renamed ? Times.Never() : Times.Once());
-        if (renamed)
+            .Verifiable(restart ? Times.Never() : Times.Once());
+        if (restart)
             downloader
                 .Setup(x => x.DownloadFileTaskAsync("http://plex/resume.mkv", snapshot.FileName, CancellationToken))
                 .Returns(async () =>
                 {
+                    var persisted = await IDbContext.GetDownloadTaskFileAsync(key, CancellationToken);
+                    persisted.ShouldNotBeNull();
+                    persisted.DirectDownloadSnapshot.ShouldBeNull();
+                    persisted.DataReceived.ShouldBe(0);
                     await fileSystem.File.WriteAllBytesAsync(snapshot.FileName, output, CancellationToken);
                     var package = new DownloadPackage { FileName = snapshot.FileName, TotalFileSize = output.Length };
                     downloader.Raise(
@@ -292,7 +298,7 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
             (
                 await fileSystem.File.ReadAllBytesAsync(
                     legacy ? task.DownloadFilePath.RemoveReapTempSuffix()
-                        : renamed ? snapshot.FileName
+                        : restart ? snapshot.FileName
                         : task.DownloadFilePath,
                     CancellationToken
                 )
@@ -315,7 +321,7 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
             );
         downloader.Verify(
             x => x.DownloadFileTaskAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
-            renamed ? Times.Once() : Times.Never()
+            restart ? Times.Once() : Times.Never()
         );
         downloader.Verify();
         Mock.Mock<ICommandExecutor>().Verify();

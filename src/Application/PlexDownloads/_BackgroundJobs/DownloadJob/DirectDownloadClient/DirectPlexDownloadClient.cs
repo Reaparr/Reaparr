@@ -135,7 +135,10 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
 
         // Ensure the download directory exists and has enough disk space
         var ensureDirectoryStopwatch = Stopwatch.StartNew();
-        var ensureDirectoryResult = await EnsureDownloadDirectoryAsync(downloadTask, cancellationToken);
+        var requiredBytes = GetRequiredDownloadBytes(downloadTask);
+        var ensureDirectoryResult = requiredBytes.IsFailed
+            ? requiredBytes.ToResult()
+            : await EnsureDownloadDirectoryAsync(downloadTask, requiredBytes.Value, cancellationToken);
         _log.Here()
             .Debug(
                 "Ensured download directory for {MediaFileName} in {ElapsedMilliseconds} ms",
@@ -313,9 +316,36 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                                 snapshot?.SaveProgress ?? 0,
                                 snapshot?.Chunks.Count ?? 0
                             );
-                        // A rejected completion has already been renamed and cannot reuse saved offsets.
-                        if (snapshot is not null && HasRenamedDownloadFile(snapshot))
-                            snapshot = null;
+                        if (snapshot is { Chunks.Count: > 0 })
+                        {
+                            var artifact = GetResumeArtifactLength(snapshot);
+                            if (artifact.IsFailed)
+                            {
+                                var failure = artifact.ToResult();
+                                await SetDownloadStatusAsync(GetFailureStatus(failure), failure);
+                                return failure;
+                            }
+
+                            if (artifact.Value < 0)
+                            {
+                                // A file may disappear between preflight and a transport retry. Never reuse the
+                                // smaller resume-space estimate or clear saved progress on an inaccessible drive.
+                                if (attempt > 0 || requiredBytes.Value < downloadTask.DataTotal)
+                                {
+                                    var space = await EnsureDownloadDirectoryAsync(downloadTask, downloadTask.DataTotal, token);
+                                    if (!space.IsSuccess)
+                                        return space;
+                                }
+
+                                await retryDbContext.UpdateDownloadProgress(
+                                    downloadTaskKey,
+                                    new DownloadTaskProgress { DataTotal = downloadTask.DataTotal },
+                                    cancellationToken: token
+                                );
+                                latestCallbackSnapshot = null;
+                                snapshot = null;
+                            }
+                        }
 
                         var downloadFilePath = downloadTask.DownloadFilePath;
                         var downloadResult = await DownloadAttemptAsync(
@@ -452,10 +482,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         publishResult.LogIfFailed();
     }
 
-    private async Task<Result> EnsureDownloadDirectoryAsync(
-        DownloadTaskFileBase downloadTask,
-        CancellationToken cancellationToken
-    )
+    private Result<long> GetRequiredDownloadBytes(DownloadTaskFileBase downloadTask)
     {
         var requiredBytes = downloadTask.DataTotal;
         if (
@@ -463,18 +490,23 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
             && snapshot.TotalFileSize == downloadTask.DataTotal
         )
         {
-            if (!HasRenamedDownloadFile(snapshot))
-            {
-                var artifactLength = GetValidatedResumeArtifactLength(snapshot);
-                if (artifactLength.IsFailed)
-                    return artifactLength.ToResult();
+            var artifactLength = GetResumeArtifactLength(snapshot);
+            if (artifactLength.IsFailed)
+                return artifactLength;
 
-                // Downloader 7.1 restarts instead of reusing saved offsets in a short file.
-                if (artifactLength.Value >= snapshot.TotalFileSize)
-                    requiredBytes = GetRemainingDownloadBytes(snapshot);
-            }
+            // Downloader 7.1 restarts instead of reusing saved offsets in a short file.
+            if (artifactLength.Value >= snapshot.TotalFileSize)
+                requiredBytes = GetRemainingDownloadBytes(snapshot);
         }
+        return Result.Ok(requiredBytes);
+    }
 
+    private async Task<Result> EnsureDownloadDirectoryAsync(
+        DownloadTaskFileBase downloadTask,
+        long requiredBytes,
+        CancellationToken cancellationToken
+    )
+    {
         // A fully persisted resume already has its directory and needs no more file data.
         if (requiredBytes == 0 && downloadTask.DataTotal > 0)
             return Result.Ok();
@@ -516,14 +548,6 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
     {
         if (snapshot is { Chunks.Count: > 0 })
         {
-            var artifactLength = GetValidatedResumeArtifactLength(snapshot);
-            if (artifactLength.IsCancelledOrFailed)
-            {
-                var failure = artifactLength.ToResult();
-                await SetDownloadStatusAsync(Domain.DownloadStatus.StorageError, failure);
-                return failure;
-            }
-
             await SendDownloadClientLog(
                 NotificationLevel.Information,
                 Domain.DownloadStatus.Downloading,
@@ -547,10 +571,8 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         return Result.Ok();
     }
 
-    private bool HasRenamedDownloadFile(DirectDownloadSnapshot snapshot) =>
-        _file.Exists(snapshot.FileName) && !_file.Exists(snapshot.FileName + snapshot.DownloadingFileExtension);
-
-    private Result<long> GetValidatedResumeArtifactLength(DirectDownloadSnapshot snapshot) =>
+    // A negative length means that saved offsets are unusable. Other I/O failures must preserve the snapshot.
+    private Result<long> GetResumeArtifactLength(DirectDownloadSnapshot snapshot) =>
         Result.Try(() =>
         {
             var requiredLength = 0L;
@@ -558,20 +580,19 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                 if (chunk.Position > 0)
                     requiredLength = Math.Max(requiredLength, chunk.Start + chunk.Position);
 
-            if (requiredLength == 0)
-                return Result.Ok(0L);
-
-            // The downloader can recreate a missing file without resetting valid saved offsets.
             var partialPath = snapshot.FileName + snapshot.DownloadingFileExtension;
-            var length = _file.Exists(partialPath) ? _fileInfoFactory.New(partialPath).Length : 0;
-            if (length < requiredLength)
-                return Result.Fail<long>(
-                    new ExceptionalError(
-                        new IOException("The partial download file is missing or shorter than its saved progress.")
-                    )
-                );
+            if (requiredLength == 0)
+                return Result.Ok(_file.Exists(snapshot.FileName) && !_file.Exists(partialPath) ? -1L : 0L);
 
-            return Result.Ok(length);
+            try
+            {
+                var length = _fileInfoFactory.New(partialPath).Length;
+                return Result.Ok(length < requiredLength ? -1L : length);
+            }
+            catch (FileNotFoundException)
+            {
+                return Result.Ok(-1L);
+            }
         });
 
     /// <inheritdoc/>
