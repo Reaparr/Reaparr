@@ -5,7 +5,10 @@ namespace Reaparr.Application;
 /// </summary>
 /// <param name="DownloadTaskGuid">The id of the <see cref="DownloadTaskGeneric"/> to Pause.</param>
 /// <returns>If successful a list of the DownloadTasks that were Paused.</returns>
-public record PauseDownloadTaskCommand(Guid DownloadTaskGuid, bool AutoPause = false) : ICommand<Result>;
+public record PauseDownloadTaskCommand(Guid DownloadTaskGuid, bool AutoPause = false) : ICommand<Result>
+{
+    internal IReadOnlySet<Guid>? SelectedDescendantIds { get; init; }
+}
 
 public class PauseDownloadTaskCommandValidator : AbstractValidator<PauseDownloadTaskCommand>
 {
@@ -48,6 +51,8 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
             return ResultExtensions.EntityNotFound(nameof(DownloadTaskGeneric), command.DownloadTaskGuid).LogError();
 
         var downloadTasks = await _dbContext.GetDownloadableChildTaskKeys(key, cancellationToken);
+        if (command.SelectedDescendantIds is { } selected)
+            downloadTasks.RemoveAll(x => !selected.Contains(x.Id));
         var filesById = (await _dbContext.GetDownloadTaskFilesAsync(downloadTasks, cancellationToken)).ToDictionary(x =>
             x.Id
         );
@@ -109,6 +114,10 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
             // A finished move must never be reset — the file is already at the destination.
             // MoveDownloadFileJob will transition it to Completed; pausing here would corrupt progress.
             if (downloadTask.DownloadStatus == DownloadStatus.MoveFinished)
+                continue;
+
+            // A manually paused file must not become eligible for automatic resume on startup.
+            if (command.AutoPause && downloadTask.DownloadStatus is DownloadStatus.Paused or DownloadStatus.MovePaused)
                 continue;
 
             _log.Here()
@@ -192,12 +201,12 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
             }
 
             // A rename can finish during cancellation. Never turn its final output back into a cleanup candidate.
-            if (
-                await _dbContext.GetDownloadStatusAsync(downloadTaskKey)
-                is null
-                    or DownloadStatus.Completed
-                    or DownloadStatus.MoveFinished
-            )
+            var fileTransferStatus = await _dbContext.GetDownloadStatusAsync(downloadTaskKey);
+            if (fileTransferStatus is null or DownloadStatus.Completed or DownloadStatus.MoveFinished)
+                continue;
+
+            // Auto-pause must not downgrade a manual move pause into an auto-resumable state.
+            if (command.AutoPause && fileTransferStatus is DownloadStatus.MovePaused)
                 continue;
 
             await _dbContext.ClearDownloadSpeed(downloadTaskKey, cancellationToken);

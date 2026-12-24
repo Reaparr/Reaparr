@@ -345,10 +345,6 @@ public class StopDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<StopDow
             .Setup(x => x.StopDownloadTaskJob(file.ToKey(), CancellationToken))
             .ReturnsAsync(cancelled)
             .Verifiable(Times.Once());
-        Mock.Mock<IMoveDownloadFileScheduler>()
-            .Setup(x => x.IsDownloadFileMoving(file.ToKey(), CancellationToken))
-            .ReturnsAsync(false)
-            .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
                 x.OnStatusChangedAsync(
@@ -373,7 +369,7 @@ public class StopDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<StopDow
         after.DataReceived.ShouldBe(444);
         Mock.Mock<IDownloadTaskScheduler>().Verify();
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
-        Mock.Mock<IMoveDownloadFileScheduler>().Verify();
+        Mock.Mock<IMoveDownloadFileScheduler>().VerifyNoOtherCalls();
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x => x.Send(It.IsAny<DeleteDownloadTaskFilesCommand>(), It.IsAny<CancellationToken>()),

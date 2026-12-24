@@ -17,7 +17,7 @@ public class RestartDownloadTaskEndpointRequestValidator : Validator<RestartDown
     }
 }
 
-public class RestartDownloadTaskEndpoint : Endpoint<RestartDownloadTaskEndpointRequest>
+public class RestartDownloadTaskEndpoint : Endpoint<RestartDownloadTaskEndpointRequest, BaseResultDTO>
 {
     private readonly ICommandExecutor _commandExecutor;
     private readonly ITelemetry _telemetry;
@@ -36,6 +36,7 @@ public class RestartDownloadTaskEndpoint : Endpoint<RestartDownloadTaskEndpointR
             x.Accepts<RestartDownloadTaskEndpointRequest>()
                 .Produces(StatusCodes.Status200OK, typeof(BaseResultDTO))
                 .Produces(StatusCodes.Status400BadRequest, typeof(BaseResultDTO))
+                .Produces(StatusCodes.Status404NotFound, typeof(BaseResultDTO))
                 .Produces(StatusCodes.Status500InternalServerError, typeof(BaseResultDTO))
         );
     }

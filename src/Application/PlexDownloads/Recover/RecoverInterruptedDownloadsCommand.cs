@@ -29,12 +29,18 @@ public class RecoverInterruptedDownloadsCommandHandler : ICommandHandler<Recover
     {
         using var dbContext = await _dbContextFactory.CreateAsync();
 
-        var fileTasks = await dbContext.GetDownloadTaskFilesByStatusAsync(
-            [DownloadStatus.Downloading, DownloadStatus.Moving, DownloadStatus.MoveFinished, DownloadStatus.Restarting],
-            cancellationToken
-        );
+        DownloadStatus[] interrupted =
+        [
+            DownloadStatus.Downloading,
+            DownloadStatus.Moving,
+            DownloadStatus.MoveFinished,
+            DownloadStatus.Restarting,
+        ];
+        var fileTasks = await dbContext.GetDownloadTaskFilesByStatusAsync(interrupted, cancellationToken);
+        if (fileTasks.Count == 0)
+            return Result.Ok();
 
-        var totalReset = 0;
+        var attempted = new List<DownloadTaskKey>(fileTasks.Count);
         foreach (var zombie in fileTasks)
         {
             var resetStatus = zombie.DownloadStatus switch
@@ -54,18 +60,25 @@ public class RecoverInterruptedDownloadsCommandHandler : ICommandHandler<Recover
                     zombie.DownloadStatus,
                     resetStatus
                 );
-            await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(zombie.ToKey(), resetStatus, cancellationToken);
-            totalReset++;
+            var key = zombie.ToKey();
+            await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(key, resetStatus, cancellationToken);
+            attempted.Add(key);
         }
 
-        if (totalReset > 0)
-        {
-            _log.Here()
-                .Information(
-                    "Recovered {Count} interrupted active download or move task(s) from a previous run",
-                    totalReset
-                );
-        }
+        // Status dispatch logs failures internally. Only count resets that actually left the interrupted state.
+        var stillInterrupted = await dbContext.GetDownloadTaskKeysByStatusAsync(
+            attempted,
+            interrupted,
+            cancellationToken
+        );
+        if (stillInterrupted.Count > 0)
+            return Result.Fail($"Failed to recover {stillInterrupted.Count} interrupted download task(s)").LogError();
+
+        _log.Here()
+            .Information(
+                "Recovered {Count} interrupted active download or move task(s) from a previous run",
+                attempted.Count
+            );
 
         return Result.Ok();
     }

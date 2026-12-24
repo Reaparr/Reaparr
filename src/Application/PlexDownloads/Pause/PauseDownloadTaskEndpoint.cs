@@ -20,7 +20,7 @@ public class PauseDownloadTaskEndpointRequestValidator : Validator<PauseDownload
     }
 }
 
-public class PauseDownloadTaskEndpoint : Endpoint<PauseDownloadTaskEndpointRequest>
+public class PauseDownloadTaskEndpoint : Endpoint<PauseDownloadTaskEndpointRequest, BaseResultDTO>
 {
     private readonly ICommandExecutor _commandExecutor;
     private readonly ITelemetry _telemetry;
@@ -39,6 +39,7 @@ public class PauseDownloadTaskEndpoint : Endpoint<PauseDownloadTaskEndpointReque
             x.Accepts<PauseDownloadTaskEndpointRequest>()
                 .Produces(StatusCodes.Status200OK, typeof(BaseResultDTO))
                 .Produces(StatusCodes.Status400BadRequest, typeof(BaseResultDTO))
+                .Produces(StatusCodes.Status404NotFound, typeof(BaseResultDTO))
                 .Produces(StatusCodes.Status500InternalServerError, typeof(BaseResultDTO))
         );
     }

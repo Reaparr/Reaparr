@@ -33,8 +33,10 @@ public class StopDownloadTaskEndpoint : Endpoint<StopDownloadTaskEndpointRequest
         Put(ApiRoutes.DownloadController + "/stop/{DownloadTaskGuid}");
 
         Description(x =>
-            x.Produces(StatusCodes.Status200OK, typeof(BaseResultDTO))
+            x.Accepts<StopDownloadTaskEndpointRequest>()
+                .Produces(StatusCodes.Status200OK, typeof(BaseResultDTO))
                 .Produces(StatusCodes.Status400BadRequest, typeof(BaseResultDTO))
+                .Produces(StatusCodes.Status404NotFound, typeof(BaseResultDTO))
                 .Produces(StatusCodes.Status500InternalServerError, typeof(BaseResultDTO))
         );
     }

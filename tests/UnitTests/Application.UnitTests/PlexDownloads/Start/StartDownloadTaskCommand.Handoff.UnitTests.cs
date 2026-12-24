@@ -147,6 +147,113 @@ public class StartDownloadTaskCommandHandoffUnitTests : BaseCommandUnitTest<Star
     [Test]
     [Arguments(false, false, false)]
     [Arguments(false, true, false)]
+    [Arguments(false, false, true)]
+    [Arguments(true, false, false)]
+    [Arguments(false, false, false, true)]
+    public async Task ShouldUndoOnlyNewStarts_WhenQueueingPausedSiblingFails(
+        bool alreadyDownloading,
+        bool failedAfterWrite,
+        bool cancelled,
+        bool concurrentResume = false
+    )
+    {
+        // Arrange
+        await SetupDatabase(31834, config =>
+        {
+            config.MovieDownloadTasksCount = 1;
+            config.IncludeMultiPartMovies = true;
+        });
+        var db = IDbContext;
+        var parent = (await db.DownloadTaskMovie.SingleAsync(CancellationToken)).ToKey();
+        var parts = await db.GetDownloadableChildTaskKeys(parent, CancellationToken);
+        parts.Count.ShouldBe(2);
+        var started = parts[0];
+        var sibling = parts[1];
+        await db.SetDownloadStatus(started, DownloadStatus.Paused);
+        await db.SetDownloadStatus(sibling, DownloadStatus.Paused);
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher.Setup(x => x.GetLifecycleRevision(sibling.Id)).Returns(7L).Verifiable(Times.Once());
+        dispatcher
+            .Setup(x =>
+                x.OnStatusChangedAsync(
+                    It.IsAny<DownloadTaskKey>(),
+                    It.IsAny<DownloadStatus>(),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .Returns<DownloadTaskKey, DownloadStatus, CancellationToken>(
+                (key, status, _) => db.SetDownloadStatus(key, status)
+            );
+        var failure = cancelled ? ResultExtensions.TaskIsCancelled("Queue part") : Result.Fail("Queue part failed");
+        dispatcher
+            .Setup(x => x.QueuePausedPartAsync(sibling, 7L))
+            .Returns(async () =>
+            {
+                (await db.GetDownloadStatusAsync(started)).ShouldBe(DownloadStatus.Queued);
+                (await db.GetDownloadStatusAsync(sibling)).ShouldBe(DownloadStatus.Paused);
+                if (failedAfterWrite || concurrentResume)
+                    await db.SetDownloadStatus(sibling, DownloadStatus.Queued);
+                return (failedAfterWrite, failure);
+            })
+            .Verifiable(Times.Once());
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler
+            .Setup(x => x.IsDownloading(started, CancellationToken))
+            .ReturnsAsync(alreadyDownloading)
+            .Verifiable(Times.Once());
+        if (!alreadyDownloading)
+        {
+            scheduler
+                .Setup(x => x.StartDownloadTaskJob(started, CancellationToken))
+                .ReturnsAsync(Result.Ok())
+                .Verifiable(Times.Once());
+            scheduler
+                .Setup(x => x.GetCurrentlyDownloadingKeysByServer(parent.PlexServerId))
+                .ReturnsAsync([started])
+                .Verifiable(Times.Once());
+            scheduler
+                .Setup(x =>
+                    x.IsDownloading(
+                        started,
+                        It.Is<CancellationToken>(ct => ct != CancellationToken && ct.CanBeCanceled)
+                    )
+                )
+                .ReturnsAsync(true)
+                .Verifiable(Times.Once());
+            scheduler
+                .Setup(x =>
+                    x.StopDownloadTaskJob(
+                        started,
+                        It.Is<CancellationToken>(ct => ct.CanBeCanceled && !ct.IsCancellationRequested),
+                        true
+                    )
+                )
+                .ReturnsAsync(Result.Ok())
+                .Verifiable(Times.Once());
+        }
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new StartDownloadTaskCommand(parent.Id));
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBe(cancelled);
+        result.Errors.Single().ShouldBeSameAs(failure.Errors.Single());
+        (await db.GetDownloadStatusAsync(started)).ShouldBe(
+            alreadyDownloading ? DownloadStatus.Queued : DownloadStatus.Paused
+        );
+        (await db.GetDownloadStatusAsync(sibling)).ShouldBe(
+            concurrentResume ? DownloadStatus.Queued : DownloadStatus.Paused
+        );
+        dispatcher.Verify();
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
+        Mock.VerifyEventPublished(It.IsAny<CheckDownloadQueueEvent>, Times.Never());
+    }
+
+    [Test]
+    [Arguments(false, false, false)]
+    [Arguments(false, true, false)]
     [Arguments(true, false, false)]
     [Arguments(false, false, true)]
     [Arguments(true, false, true)]

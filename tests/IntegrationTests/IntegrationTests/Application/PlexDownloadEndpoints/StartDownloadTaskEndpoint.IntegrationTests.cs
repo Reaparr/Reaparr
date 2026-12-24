@@ -1,4 +1,5 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
+using Microsoft.Extensions.Hosting;
 using Reaparr.Settings.Contracts;
 using DownloadConfiguration = Downloader.DownloadConfiguration;
 using DownloadPackage = Downloader.DownloadPackage;
@@ -10,6 +11,72 @@ namespace Reaparr.IntegrationTests;
 
 public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
 {
+    [Test]
+    [Arguments("start")]
+    [Arguments("pause")]
+    [Arguments("stop")]
+    [Arguments("restart")]
+    public async Task ShouldRejectInvalidAndMissingTaskIdsWithoutChangingTheQueue(string action)
+    {
+        using var container = await CreateContainer(8937, config =>
+        {
+            config.DatabaseOptions = options =>
+            {
+                options.PlexServerCount = 1;
+                options.PlexMovieLibraryCount = 1;
+                options.MovieDownloadTasksCount = 1;
+            };
+        });
+        using var before = container.DbContext;
+        var file = await before.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        (await before.SetDownloadStatus(file.ToKey(), DownloadStatus.Paused)).ShouldBe(1);
+        var missing = Guid.Parse("9bc58bd3-4d79-4212-9636-f89dd9992187");
+        (await before.GetDownloadTaskKeyAsync(missing, CancellationToken)).ShouldBeNull();
+        using var client = container.GetApiClient();
+        await client.SignIn();
+        var route = $"{ApiRoutes.DownloadController}/{action}/";
+
+        foreach (var id in new[] { "invalid", Guid.Empty.ToString(), missing.ToString() })
+        {
+            using var response = await client.PutAsync(route + id, null, CancellationToken);
+            var expected = id == missing.ToString() ? HttpStatusCode.NotFound : HttpStatusCode.BadRequest;
+            response.StatusCode.ShouldBe(expected);
+            if (expected == HttpStatusCode.BadRequest)
+            {
+                var validation = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(
+                    CancellationToken
+                );
+                validation.GetProperty("isSuccess").GetBoolean().ShouldBeFalse();
+                var error = validation.GetProperty("errors").EnumerateArray().Single();
+                error.GetProperty("message").GetString().ShouldNotBeNull().ShouldContain(route + id);
+                var metadata = error.GetProperty("metadata");
+                metadata.GetProperty(ResultExtensions.StatusCodeName).GetInt32().ShouldBe(400);
+                // Route binding reports the route token; NotEmpty reports the JSON property name.
+                var field = metadata.EnumerateObject().Single(x => x.Name != ResultExtensions.StatusCodeName);
+                field.Name.ShouldBe(id == "invalid" ? "DownloadTaskGuid" : "downloadTaskGuid");
+                field.Value.GetString().ShouldNotBeNullOrWhiteSpace();
+                continue;
+            }
+
+            var body = await response.Content.ReadFromJsonAsync<BaseResultDTO>(CancellationToken);
+            body.ShouldNotBeNull();
+            body.IsSuccess.ShouldBeFalse();
+            body.StatusCode.ShouldBe((int)expected);
+            body.Errors.Single().Message.ShouldContain(id);
+            body.Successes.ShouldBeEmpty();
+        }
+
+        using var after = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+        var survivor = await after.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        (survivor.ToKey(), survivor.ParentId, survivor.DownloadStatus, survivor.DataReceived).ShouldBe(
+            (file.ToKey(), file.ParentId, DownloadStatus.Paused, file.DataReceived)
+        );
+        (await after.DownloadTaskMovieFileLogs.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (
+            await container.Resolve<IDownloadTaskScheduler>().IsDownloading(file.ToKey(), CancellationToken)
+        ).ShouldBeFalse();
+    }
+
     [Test]
     [Arguments(false)]
     [Arguments(true)]
@@ -307,11 +374,13 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
     }
 
     [Test]
-    public async Task ShouldWriteExactFileAndRemovePartialArtifact_WhenResumeRangeIsIgnored()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldVerifyResumedFileOnlyAfterFullTransfer_WhenServerIgnoresOrTruncatesRange(bool truncate)
     {
         // Arrange
         var payload = Enumerable.Range(0, 1024 * 1024).Select(x => (byte)(x % 251)).ToArray();
-        await using var server = new IgnoreResumeRangeServer(payload);
+        await using var server = new ResumeRangeServer(payload, truncate);
         var serverUrl = server.Url;
         var seed = new Seed(8934);
         using var container = await CreateContainer(seed, config =>
@@ -328,6 +397,7 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
                 {
                     // Keep the two-chunk plan (which enables fallback) but run one request at a time.
                     downloadConfiguration.ParallelDownload = false;
+                    downloadConfiguration.BlockTimeout = 500;
                     return new DownloadService(downloadConfiguration);
                 };
             config.OverrideServices = builder =>
@@ -417,7 +487,8 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
             container.Resolve<Func<DownloadConfiguration, IDownloadService>>(),
             container.Resolve<ITelemetry>(),
             container.Resolve<IEventPublisher>(),
-            container.Resolve<DownloadOutputPaths>()
+            container.Resolve<DownloadOutputPaths>(),
+            container.Resolve<IHostApplicationLifetime>()
         );
 
         // Act
@@ -426,9 +497,25 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
+        var end = payload.Length - 1;
         server.ProbeRequestCount.ShouldBe(1);
-        server.IgnoredRanges.ToArray().ShouldBe([$"bytes=17-{payload.Length - 1}"]);
-        server.FullRequestCount.ShouldBe(1);
+        server
+            .RequestedRanges.ToArray()
+            .ShouldBe(truncate ? [$"bytes=17-{end}", $"bytes=49-{end}"] : [$"bytes=17-{end}"]);
+        server.FullRequestCount.ShouldBe(truncate ? 0 : 1);
+        dispatcher.Verify(
+            x =>
+                x.OnProgressUpdated(
+                    key,
+                    It.Is<DownloadTaskProgress>(p =>
+                        p.DataTotal == payload.Length && p.DataReceived == payload.Length && p.Percentage == 100
+                    ),
+                    It.Is<DirectDownloadSnapshot>(s =>
+                        s.TotalFileSize == payload.Length && s.Status == (int)Downloader.DownloadStatus.Completed
+                    )
+                ),
+            Times.Once()
+        );
         fileSystem.File.Exists(task.DownloadFilePath).ShouldBeFalse();
         (await fileSystem.File.ReadAllBytesAsync(completedPath, CancellationToken)).ShouldBe(payload);
         dispatcher.Verify();
@@ -517,19 +604,22 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         downloadTaskDb.DownloadStatus.ShouldBe(DownloadStatus.Completed);
     }
 
-    private sealed class IgnoreResumeRangeServer : IAsyncDisposable
+    private sealed class ResumeRangeServer : IAsyncDisposable
     {
         private readonly byte[] _payload;
         private readonly System.Net.Sockets.TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource _cancellationTokenSource = new();
         private readonly Task _worker;
         private int _probeRequestCount;
-        public System.Collections.Concurrent.ConcurrentQueue<string> IgnoredRanges { get; } = new();
+        public System.Collections.Concurrent.ConcurrentQueue<string> RequestedRanges { get; } = new();
         private int _fullRequestCount;
 
-        public IgnoreResumeRangeServer(byte[] payload)
+        private readonly bool _truncate;
+
+        public ResumeRangeServer(byte[] payload, bool truncate)
         {
             _payload = payload;
+            _truncate = truncate;
             _listener.Start();
             var port = ((IPEndPoint)_listener.LocalEndpoint).Port;
             Url = $"http://127.0.0.1:{port}/file.bin";
@@ -573,17 +663,31 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
                     if (isProbe)
                         Interlocked.Increment(ref _probeRequestCount);
                     else if (hasRange)
-                        IgnoredRanges.Enqueue(rangeHeader!["Range:".Length..].Trim());
+                        RequestedRanges.Enqueue(rangeHeader!["Range:".Length..].Trim());
                     else if (requestLine.StartsWith("GET ", StringComparison.Ordinal))
                         Interlocked.Increment(ref _fullRequestCount);
 
-                    var status = isProbe ? "206 Partial Content" : "200 OK";
-                    var bodyLength = isProbe ? 1 : _payload.Length;
-                    var contentRange = isProbe ? $"Content-Range: bytes 0-0/{_payload.Length}\r\n" : string.Empty;
+                    var sendRange = isProbe || (_truncate && hasRange);
+                    var offset = 0;
+                    if (sendRange)
+                    {
+                        var start = rangeHeader!.IndexOf('=') + 1;
+                        offset = int.Parse(
+                            rangeHeader.AsSpan(start, rangeHeader.IndexOf('-') - start),
+                            System.Globalization.CultureInfo.InvariantCulture
+                        );
+                    }
+                    var status = sendRange ? "206 Partial Content" : "200 OK";
+                    var bodyLength = isProbe ? 1 : _payload.Length - offset;
+                    var contentRange = sendRange
+                        ? $"Content-Range: bytes {offset}-{offset + bodyLength - 1}/{_payload.Length}\r\n"
+                        : string.Empty;
                     var headers =
                         $"HTTP/1.1 {status}\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nContent-Length: {bodyLength}\r\n{contentRange}ETag: {ETag}\r\nLast-Modified: {LastModified}\r\nConnection: close\r\n\r\n";
                     await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(headers), cancellationToken);
-                    await stream.WriteAsync(_payload.AsMemory(0, bodyLength), cancellationToken);
+                    // Close the first valid 206 after 32 bytes despite advertising the entire remaining range.
+                    var bytesToWrite = _truncate && offset == 17 ? 32 : bodyLength;
+                    await stream.WriteAsync(_payload.AsMemory(offset, bytesToWrite), cancellationToken);
                 }
             }
         }

@@ -56,6 +56,8 @@ public class StartDownloadTaskEndpointUnitTests
         // Assert
         result.ShouldNotBeNull();
         result.IsSuccess.ShouldBeFalse();
+        (endpointResult.StatusCode, result.StatusCode).ShouldBe((500, 500));
+        result.Errors.Single().Message.ShouldBe("Start failed");
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x =>
@@ -65,5 +67,28 @@ public class StartDownloadTaskEndpointUnitTests
                     ),
                 Times.Once
             );
+    }
+
+    [Test]
+    public async Task ShouldNotExecuteCommand_WhenDownloadTaskGuidIsEmpty()
+    {
+        // Arrange
+        await SetupDatabase(20103);
+
+        // Act
+        var endpointResult = await TestEndpointHandleAsync(
+            new StartDownloadTaskEndpointRequest { DownloadTaskGuid = Guid.Empty }
+        );
+
+        // Assert
+        endpointResult.ValidationResult.ShouldNotBeNull();
+        endpointResult.ValidationResult.IsValid.ShouldBeFalse();
+        endpointResult
+            .ValidationResult.Errors.Single()
+            .PropertyName.ShouldBe(nameof(StartDownloadTaskEndpointRequest.DownloadTaskGuid));
+        Mock.Mock<ITelemetry>().VerifyNoOtherCalls();
+        endpointResult.Response.ShouldBeNull();
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<StartDownloadTaskCommand>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 }
