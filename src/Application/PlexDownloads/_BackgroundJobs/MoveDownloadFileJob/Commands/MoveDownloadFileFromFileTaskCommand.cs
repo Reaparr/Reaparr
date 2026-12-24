@@ -323,7 +323,9 @@ public class MoveDownloadFileFromFileTaskCommandHandler
                 var length = GetFileLength(stagingPath!);
                 if (length.IsFailed)
                     return await ErrorDownloadTask(key, length.ToResult());
-                downloadTask.CurrentFileTransferBytesOffset = downloadTask.FileDataTransferred = length.Value;
+                // Older workers resume directly into the published destination. Never expose staged bytes as its offset.
+                downloadTask.CurrentFileTransferBytesOffset = 0;
+                downloadTask.FileDataTransferred = length.Value;
             }
             else if (isResumingMove)
             {
@@ -369,21 +371,23 @@ public class MoveDownloadFileFromFileTaskCommandHandler
             );
             await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(key, DownloadStatus.Moving, cancellationToken);
 
+            var startingOffset = staged
+                ? downloadTask.FileDataTransferred
+                : downloadTask.CurrentFileTransferBytesOffset;
             _log.Here()
                 .Debug(
                     "Starting move for {DownloadTaskId}: {SourcePath} -> {DestinationPath} (offset: {Offset} bytes)",
                     key.Id,
                     downloadFilePath,
                     destinationPath,
-                    downloadTask.CurrentFileTransferBytesOffset
+                    startingOffset
                 );
-
-            var startingOffset = downloadTask.CurrentFileTransferBytesOffset;
             var moveResult = await MoveWithResumeAsync(
                 downloadTask,
                 downloadFilePath,
                 destinationPath,
                 staged || (!isResumingMove && destinationAlreadyExists) ? stagingPath : null,
+                startingOffset,
                 key,
                 cancellationToken
             );
@@ -399,7 +403,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler
             if (moveResult.IsFailed)
             {
                 // A failed write or source deletion can precede the first periodic progress update.
-                if (downloadTask.CurrentFileTransferBytesOffset > startingOffset)
+                if (downloadTask.FileDataTransferred > startingOffset)
                     await _dbContext.UpdateDownloadFileTransferProgress(
                         key,
                         downloadTask.ToFileTransferProgress(),
@@ -469,6 +473,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler
         string sourcePath,
         string targetPath,
         string? stagingPath,
+        long startingOffset,
         DownloadTaskKey key,
         CancellationToken cancellationToken
     )
@@ -514,7 +519,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler
 
         void SendProgress(MoveFileTransferProgressDTO progress)
         {
-            downloadTask.CurrentFileTransferBytesOffset = progress.Transferred;
+            downloadTask.CurrentFileTransferBytesOffset = stagingPath is null ? progress.Transferred : 0;
             downloadTask.FileDataTransferred = progress.Transferred;
             downloadTask.FileTransferSpeed = progress.FileTransferSpeed;
             downloadTask.TimeRemaining = DataFormat.GetTimeRemaining(
@@ -544,7 +549,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler
                     TargetPath = targetPath,
                     StagingPath = stagingPath,
                     Progress = SendProgress,
-                    CurrentOffset = downloadTask.CurrentFileTransferBytesOffset,
+                    CurrentOffset = startingOffset,
                     DataTotal = downloadTask.DataTotal,
                 },
                 cancellationToken

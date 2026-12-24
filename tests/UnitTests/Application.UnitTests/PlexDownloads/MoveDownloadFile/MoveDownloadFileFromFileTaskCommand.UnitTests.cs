@@ -2240,7 +2240,8 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         var rootKey = (await dbContext.GetRootDownloadTaskKeyAsync(key, cancellationToken: CancellationToken.None))!;
         var content = new byte[total];
         new Random(52231).NextBytes(content);
-        byte[] previous = [70, 80, 90];
+        // A legacy worker trusts an equal-length destination as the saved prefix on downgrade.
+        var previous = new byte[overwrite ? prefixLength : 0];
         var partial = overwrite
             ? Path.Combine(target.DestinationDirectory, $".{key.Id:N}{FilePathExtensions.TempDownloadFileSuffix}")
             : target.DestinationFilePath;
@@ -2307,7 +2308,9 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         paused.TimeRemaining.ShouldBe(0);
         paused.DataReceived.ShouldBe(total);
         paused.FileDataTransferred.ShouldBe(prefixLength);
-        paused.CurrentFileTransferBytesOffset.ShouldBe(prefixLength);
+        paused.CurrentFileTransferBytesOffset.ShouldBe(overwrite ? 0 : prefixLength);
+        if (overwrite)
+            paused.CurrentFileTransferBytesOffset.ShouldNotBe(fs.FileInfo.New(target.DestinationFilePath).Length);
 
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Setup(x => x.IsDownloadFileMoving(key, CancellationToken.None))
@@ -2326,7 +2329,7 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         );
         pausedAfterCommand.DataReceived.ShouldBe(total);
         pausedAfterCommand.FileDataTransferred.ShouldBe(prefixLength);
-        pausedAfterCommand.CurrentFileTransferBytesOffset.ShouldBe(prefixLength);
+        pausedAfterCommand.CurrentFileTransferBytesOffset.ShouldBe(overwrite ? 0 : prefixLength);
         pausedAfterCommand.FileTransferSpeed.ShouldBe(0);
         pausedAfterCommand.TimeRemaining.ShouldBe(0);
         (await fs.File.ReadAllBytesAsync(partial, CancellationToken)).ShouldBe(content[..prefixLength]);
