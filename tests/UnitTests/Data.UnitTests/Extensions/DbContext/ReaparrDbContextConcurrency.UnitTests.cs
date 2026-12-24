@@ -17,7 +17,7 @@ public class ReaparrDbContextConcurrencyUnitTests : BaseUnitTest
             await using var dbContext = (ReaparrDbContext)IDbContext;
             await dbContext.Database.OpenConnectionAsync(CancellationToken);
             commandTimeouts.Add(
-                ((Microsoft.Data.Sqlite.SqliteConnection)dbContext.Database.GetDbConnection()).DefaultTimeout
+                ((SqliteConnection)dbContext.Database.GetDbConnection()).DefaultTimeout
             );
         }
 
