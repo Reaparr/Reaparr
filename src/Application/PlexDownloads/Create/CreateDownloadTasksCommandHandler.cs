@@ -36,6 +36,8 @@ public class CreateDownloadTasksCommandValidator : AbstractValidator<CreateDownl
 public class CreateDownloadTasksCommandHandler
     : ICommandHandler<CreateDownloadTasksCommand, Result<DownloadTaskCreationReport>>
 {
+    // Generators check for existing tasks before inserting. Concurrent requests must see the previous commit.
+    private static readonly SemaphoreSlim _admissionGate = new(1, 1);
     private readonly ICommandExecutor _commandExecutor;
     private readonly IEventPublisher _eventPublisher;
     private readonly INotificationHubService _notificationHubService;
@@ -56,115 +58,62 @@ public class CreateDownloadTasksCommandHandler
         CancellationToken cancellationToken
     )
     {
-        var request = command.Request;
-        var downloadMedias = command.Request.DownloadMedias;
         var report = new DownloadTaskCreationReport();
-
-        if (downloadMedias.Any(x => x.Type == PlexMediaType.Movie))
+        Result<DownloadTaskCreationReport>? failure = null;
+        await _admissionGate.WaitAsync(cancellationToken);
+        try
         {
-            var result = await _commandExecutor.Send(new GenerateDownloadTaskMoviesCommand(request), cancellationToken);
-            if (result.IsFailed)
-                return result.LogIfFailed();
-            report += result.Value;
+            foreach (var generator in GetGenerators(command.Request))
+            {
+                var result = await _commandExecutor.Send(generator, cancellationToken);
+                if (result.IsCancelledOrFailed)
+                {
+                    failure = result.LogIfFailed();
+                    break;
+                }
+                report += result.Value;
+            }
         }
-
-        if (downloadMedias.Any(x => x.Type == PlexMediaType.TvShow))
+        finally
         {
-            var result = await _commandExecutor.Send(
-                new GenerateDownloadTaskTvShowsCommand(request),
-                cancellationToken
-            );
-            if (result.IsFailed)
-                return result.LogIfFailed();
-            report += result.Value;
-        }
-
-        if (downloadMedias.Any(x => x.Type == PlexMediaType.Season))
-        {
-            var result = await _commandExecutor.Send(
-                new GenerateDownloadTaskTvShowSeasonsCommand(request),
-                cancellationToken
-            );
-            if (result.IsFailed)
-                return result.LogIfFailed();
-            report += result.Value;
-        }
-
-        if (downloadMedias.Any(x => x.Type == PlexMediaType.Episode))
-        {
-            var result = await _commandExecutor.Send(
-                new GenerateDownloadTaskTvShowEpisodesCommand(request),
-                cancellationToken
-            );
-            if (result.IsFailed)
-                return result.LogIfFailed();
-            report += result.Value;
-        }
-
-        if (downloadMedias.Any(x => x.Type == PlexMediaType.MusicArtist))
-        {
-            var result = await _commandExecutor.Send(
-                new GenerateDownloadTaskMusicArtistsCommand(request),
-                cancellationToken
-            );
-            if (result.IsFailed)
-                return result.LogIfFailed();
-            report += result.Value;
-        }
-
-        if (downloadMedias.Any(x => x.Type == PlexMediaType.MusicAlbum))
-        {
-            var result = await _commandExecutor.Send(
-                new GenerateDownloadTaskMusicAlbumsCommand(request),
-                cancellationToken
-            );
-            if (result.IsFailed)
-                return result.LogIfFailed();
-            report += result.Value;
-        }
-
-        if (downloadMedias.Any(x => x.Type == PlexMediaType.MusicTrack))
-        {
-            var result = await _commandExecutor.Send(
-                new GenerateDownloadTaskMusicTracksCommand(request),
-                cancellationToken
-            );
-            if (result.IsFailed)
-                return result.LogIfFailed();
-            report += result.Value;
-        }
-
-        if (downloadMedias.Any(x => x.Type is PlexMediaType.PhotoAlbum or PlexMediaType.PhotoImage))
-        {
-            var result = await _commandExecutor.Send(
-                new GenerateDownloadTaskPhotoImagesCommand(request),
-                cancellationToken
-            );
-            if (result.IsFailed)
-                return result.LogIfFailed();
-            report += result.Value;
-        }
-
-        if (downloadMedias.Any(x => x.Type == PlexMediaType.OtherVideos))
-        {
-            var result = await _commandExecutor.Send(
-                new GenerateDownloadTaskOtherVideosCommand(request),
-                cancellationToken
-            );
-            if (result.IsFailed)
-                return result.LogIfFailed();
-            report += result.Value;
+            _admissionGate.Release();
         }
 
         if (report.Total > 0)
         {
-            var uniquePlexServers = downloadMedias.Select(x => x.PlexServerId).Distinct().ToList();
-
-            await _eventPublisher.PublishAsync(new CheckDownloadQueueEvent(uniquePlexServers), cancellationToken);
-
+            var servers = command.Request.DownloadMedias.Select(x => x.PlexServerId).Distinct().ToList();
+            await _eventPublisher.PublishAsync(
+                new CheckDownloadQueueEvent(servers),
+                cancellationToken.IsCancellationRequested ? CancellationToken.None : cancellationToken
+            );
             await _notificationHubService.SendRefreshNotificationAsync([RefreshDataType.DownloadTasks]);
         }
 
-        return Result.Ok(report);
+        return failure ?? Result.Ok(report);
+    }
+
+    private static IEnumerable<ICommand<Result<DownloadTaskCreationReport>>> GetGenerators(
+        CreateDownloadTasksRequest request
+    )
+    {
+        var downloadMedias = request.DownloadMedias;
+        if (downloadMedias.Any(x => x.Type == PlexMediaType.Movie))
+            yield return new GenerateDownloadTaskMoviesCommand(request);
+        if (downloadMedias.Any(x => x.Type == PlexMediaType.TvShow))
+            yield return new GenerateDownloadTaskTvShowsCommand(request);
+        if (downloadMedias.Any(x => x.Type == PlexMediaType.Season))
+            yield return new GenerateDownloadTaskTvShowSeasonsCommand(request);
+        if (downloadMedias.Any(x => x.Type == PlexMediaType.Episode))
+            yield return new GenerateDownloadTaskTvShowEpisodesCommand(request);
+        if (downloadMedias.Any(x => x.Type == PlexMediaType.MusicArtist))
+            yield return new GenerateDownloadTaskMusicArtistsCommand(request);
+        if (downloadMedias.Any(x => x.Type == PlexMediaType.MusicAlbum))
+            yield return new GenerateDownloadTaskMusicAlbumsCommand(request);
+        if (downloadMedias.Any(x => x.Type == PlexMediaType.MusicTrack))
+            yield return new GenerateDownloadTaskMusicTracksCommand(request);
+        if (downloadMedias.Any(x => x.Type is PlexMediaType.PhotoAlbum or PlexMediaType.PhotoImage))
+            yield return new GenerateDownloadTaskPhotoImagesCommand(request);
+        if (downloadMedias.Any(x => x.Type == PlexMediaType.OtherVideos))
+            yield return new GenerateDownloadTaskOtherVideosCommand(request);
     }
 }
