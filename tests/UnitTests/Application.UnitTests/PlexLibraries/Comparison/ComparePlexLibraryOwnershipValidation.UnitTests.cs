@@ -1141,6 +1141,14 @@ public class CompareTvShowPlexLibraryCommandOwnershipUnitTests : BaseCommandUnit
         var firstRemoteEpisode = remoteEpisodes.Single(x => x.TvShowId == firstRemoteShow.Id);
         var remoteEpisode = remoteEpisodes.Single(x => x.TvShowId == remoteShow.Id);
         var ownedEpisode = (await GetLibraryEpisodesAsync(ownedLibrary.Id)).Single(x => x.TvShowId == ownedShow.Id);
+        await dbContext.PlexTvShowSeasonMediaQualities.ExecuteUpdateAsync(
+            x => x.SetProperty(y => y.VideoQuality, VideoQuality.HD),
+            CancellationToken
+        );
+        await dbContext.PlexTvShowEpisodeData.ExecuteUpdateAsync(
+            x => x.SetProperty(y => y.VideoQuality, VideoQuality.HD),
+            CancellationToken
+        );
 
         // Act
         var result = await TestHandlerExecuteAsync(
@@ -1187,6 +1195,8 @@ public class CompareTvShowPlexLibraryCommandOwnershipUnitTests : BaseCommandUnit
             x.OwnedPlexMediaId == ownedSeason.Id
             && x.MatchType == PlexMediaComparisonMatchType.ParentAndChildNumbers
             && x.HitState == PlexMediaComparisonHitState.Matched
+            && x.RemoteQuality == VideoQuality.HD
+            && x.OwnedQuality == VideoQuality.HD
         );
         seasonHits
             .Select(x => x.RemotePlexMediaId)
@@ -1207,6 +1217,8 @@ public class CompareTvShowPlexLibraryCommandOwnershipUnitTests : BaseCommandUnit
             x.OwnedPlexMediaId == ownedEpisode.Id
             && x.MatchType == PlexMediaComparisonMatchType.ParentAndChildNumbers
             && x.HitState == PlexMediaComparisonHitState.Matched
+            && x.RemoteQuality == VideoQuality.HD
+            && x.OwnedQuality == VideoQuality.HD
         );
         episodeHits
             .Select(x => x.RemotePlexMediaId)
