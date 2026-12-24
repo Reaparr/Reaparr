@@ -68,14 +68,17 @@ public abstract class LibraryComparisonPublicationUnitTestsBase<TCommand> : Base
                         .ExecuteUpdateAsync(x => x.SetProperty(y => y.SyncedAt, DateTime.UnixEpoch.AddDays(1)), ct);
             })
         );
-        await using var writer = new ReaparrDbContext(
-            options.Options,
-            Log,
-            Mock.Container.Resolve<IPathProvider>(),
-            Mock.Container.Resolve<IAppRuntimeInfo>(),
-            db.DatabaseName
+        SetupDependencies(builder =>
+            builder
+                .Register<IReaparrDbContext>(ctx => new ReaparrDbContext(
+                    options.Options,
+                    Log,
+                    ctx.Resolve<IPathProvider>(),
+                    ctx.Resolve<IAppRuntimeInfo>(),
+                    db.DatabaseName
+                ))
+                .SingleInstance()
         );
-        SetupDependencies(builder => builder.RegisterInstance<IReaparrDbContext>(writer));
 
         // Act
         var result = await TestHandlerExecuteAsync(createCommand(owned.Id, remote.Id));

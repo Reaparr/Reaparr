@@ -89,15 +89,16 @@ public class DeletePlexServerEndpointUnitTests
         // Arrange
         const int serverId = 42;
         using var request = new CancellationTokenSource();
+        var requestToken = request.Token;
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(new QueueDeletePlexServerJobCommand(serverId), request.Token))
-            .Callback(() => request.Cancel())
+            .Setup(x => x.Send(new QueueDeletePlexServerJobCommand(serverId), requestToken))
+            .Callback(request.Cancel)
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
         var endpoint = SetupEndpointUnitTest<DeletePlexServerEndpoint>();
 
         // Act
-        await endpoint.HandleAsync(new DeletePlexServerEndpointRequest { PlexServerId = serverId }, request.Token);
+        await endpoint.HandleAsync(new DeletePlexServerEndpointRequest { PlexServerId = serverId }, requestToken);
 
         // Assert
         request.IsCancellationRequested.ShouldBeTrue();

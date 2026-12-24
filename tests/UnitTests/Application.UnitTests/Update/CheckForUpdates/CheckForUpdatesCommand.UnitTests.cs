@@ -40,17 +40,15 @@ public class CheckForUpdatesCommandUnitTests : BaseCommandUnitTest<CheckForUpdat
         appBuildInfo.SetupGet(x => x.IsDevRelease).Returns(true);
 
         var sink = new Mock<ILogEventSink>();
-        await using var logger = new LoggerConfiguration()
-            .MinimumLevel.Warning()
-            .WriteTo.Sink(sink.Object)
-            .CreateLogger();
         var failure =
             rateLimited ? ResultExtensions.Create429TooManyRequestsResult("GitHub rate limited the update check")
             : cancelled ? ResultExtensions.TaskIsCancelled("GitHub update check")
             : Result.Fail("GitHub unavailable");
         SetupDependencies(builder =>
         {
-            builder.RegisterInstance<ILogger>(logger);
+            builder.RegisterInstance<ILogger>(
+                new LoggerConfiguration().MinimumLevel.Warning().WriteTo.Sink(sink.Object).CreateLogger()
+            );
             builder.RegisterInstance(appBuildInfo.Object).As<IAppBuildInfo>();
             builder.RegisterInstance(mockManager.Object).As<UpdateManager>();
         });
