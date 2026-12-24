@@ -590,15 +590,13 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
             if (requiredLength == 0)
                 return Result.Ok(_file.Exists(snapshot.FileName) && !_file.Exists(partialPath) ? -1L : 0L);
 
-            try
-            {
-                var length = _fileInfoFactory.New(partialPath).Length;
-                return Result.Ok(length < requiredLength ? -1L : length);
-            }
-            catch (FileNotFoundException)
-            {
+            var lengthResult = Result.Try(() => _fileInfoFactory.New(partialPath).Length);
+            if (lengthResult.HasException<FileNotFoundException>())
                 return Result.Ok(-1L);
-            }
+            if (lengthResult.IsFailed)
+                return lengthResult;
+
+            return Result.Ok(lengthResult.Value < requiredLength ? -1L : lengthResult.Value);
         });
 
     /// <inheritdoc/>
