@@ -220,7 +220,7 @@ describe('Reaparr Server Dialog', () => {
 		cy.getPageData().then(({ plexServers, plexAccounts }) => {
 			const [target, other] = plexServers.filter((server) => server.isEnabled);
 			if (!target || !other) throw new Error('Expected two enabled servers');
-			const held = Promise.withResolvers<void>();
+			const held = Promise.withResolvers<undefined>();
 			let requested = false;
 			cy.intercept('DELETE', PlexServerPaths.deletePlexServerEndpoint(target.id), async (request) => {
 				requested = true;
@@ -248,7 +248,7 @@ describe('Reaparr Server Dialog', () => {
 			cy.getCy('confirmation-dialog').should('not.exist');
 			cy.getCy('server-dialog-cy').should('not.exist');
 			cy.getCy(`server-drawer-item-${target.id}`).should('not.exist');
-			cy.then(() => held.resolve());
+			cy.then(() => held.resolve(undefined));
 			cy.getCy(`server-drawer-item-${other.id}`).should('exist');
 			cy.getCy('alert-dialog').should('not.exist');
 			cy.get('@lostDelete.all').should('have.length', 1);
