@@ -489,4 +489,145 @@ public class MoveDownloadFileJobSchedulerUnitTests : BaseUnitTest<MoveDownloadFi
         keys.Single().PlexLibraryId.ShouldBe(targetKey.PlexLibraryId);
         Mock.Mock<IScheduler>().Verify();
     }
+
+    [Test]
+    public async Task ShouldFail_WhenStaleJobDeletionFails()
+    {
+        // Arrange — the stale job exists with a completed trigger, but Quartz refuses to delete it.
+        var key = new DownloadTaskKey
+        {
+            Type = DownloadTaskType.MovieData,
+            Id = Guid.Parse("d2f0f4e2-6d0b-4a5a-9f3a-1c2b3a4b5c6d"),
+            PlexServerId = 1,
+            PlexLibraryId = 1,
+        };
+        var jobKey = MoveDownloadFileJob.GetJobKey(key.Id);
+
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync("test-scheduler");
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), CancellationToken))
+            .Returns(new ValueTask<PagedResult<FireInstance>>(new PagedResult<FireInstance>([], false)))
+            .Verifiable(Times.Once());
+        Mock.Mock<IScheduler>()
+            .SetupSequence(x => x.Exists(jobKey, CancellationToken))
+            .ReturnsAsync(true)
+            .ReturnsAsync(true)
+            .ReturnsAsync(true);
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.QueryTriggers(It.Is<TriggerQuery>(query => query.Job == jobKey), CancellationToken))
+            .Returns(new ValueTask<PagedResult<TriggerHeader>>(new PagedResult<TriggerHeader>([], false)))
+            .Verifiable(Times.Once());
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.DeleteJob(jobKey, CancellationToken))
+            .ReturnsAsync(false)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.StartMoveDownloadFileJob(key, CancellationToken);
+
+        // Assert — the failed deletion must surface instead of silently returning success with nothing scheduled
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.Single().Message.ShouldBe($"Failed to delete stale Quartz job {jobKey}");
+        Mock.Mock<IScheduler>().Verify();
+        Mock.Mock<IScheduler>()
+            .Verify(
+                x =>
+                    x.ScheduleJob(
+                        It.IsAny<IJobDetail>(),
+                        It.IsAny<ITrigger>(),
+                        It.IsAny<ScheduleJobOptions>(),
+                        It.IsAny<CancellationToken>()
+                    ),
+                Times.Never()
+            );
+    }
+
+    [Test]
+    [Arguments(true, true, false)]
+    [Arguments(true, false, false)]
+    [Arguments(false, true, false)]
+    [Arguments(true, true, true)]
+    [Arguments(true, false, true)]
+    public async Task ShouldOnlyAcceptDuplicateSchedule_WhenCompetingJobIsActive(
+        bool duplicate,
+        bool active,
+        bool skipped
+    )
+    {
+        // Arrange — a competing request schedules the job after the guard but before the schedule call.
+        var key = new DownloadTaskKey
+        {
+            Type = DownloadTaskType.MovieData,
+            Id = Guid.Parse("4a9b6c3d-1e2f-4b8a-9c7d-5e6f7a8b9c0d"),
+            PlexServerId = 1,
+            PlexLibraryId = 1,
+        };
+        var jobKey = MoveDownloadFileJob.GetJobKey(key.Id);
+        Exception failure = duplicate
+            ? new ObjectAlreadyExistsException("already exists")
+            : new IOException("scheduler unavailable");
+        var trigger = new TriggerHeader(
+            new TriggerKey(jobKey.Name, jobKey.Group),
+            jobKey,
+            null,
+            "SIMPLE",
+            active ? TriggerState.Normal : TriggerState.Complete,
+            DateTimeOffset.UtcNow,
+            null,
+            DateTimeOffset.UtcNow,
+            null,
+            null,
+            5,
+            null,
+            null,
+            0
+        );
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync("test-scheduler");
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), CancellationToken))
+            .ReturnsAsync(new PagedResult<FireInstance>([], false))
+            .Verifiable(Times.Exactly(duplicate && !active ? 2 : 1));
+        Mock.Mock<IScheduler>()
+            .SetupSequence(x => x.Exists(jobKey, CancellationToken))
+            .ReturnsAsync(false)
+            .ReturnsAsync(false)
+            .ReturnsAsync(skipped)
+            .ReturnsAsync(true);
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.QueryTriggers(It.Is<TriggerQuery>(query => query.Job == jobKey), CancellationToken))
+            .ReturnsAsync(new PagedResult<TriggerHeader>([trigger], false))
+            .Verifiable(duplicate ? Times.Once() : Times.Never());
+        Mock.Mock<IScheduler>()
+            .Setup(x =>
+                x.ScheduleJob(
+                    It.IsAny<IJobDetail>(),
+                    It.IsAny<ITrigger>(),
+                    It.IsAny<ScheduleJobOptions>(),
+                    CancellationToken
+                )
+            )
+            .Throws(failure)
+            .Verifiable(skipped ? Times.Never() : Times.Once());
+
+        // Act
+        var result = await Sut.StartMoveDownloadFileJob(key, CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBe(duplicate && active);
+        if (duplicate && active)
+            result.Errors.ShouldBeEmpty();
+        else if (skipped)
+            result
+                .Errors.ShouldHaveSingleItem()
+                .Message.ShouldBe($"Quartz job {jobKey} exists but is not queued or executing");
+        else
+            result.Errors.ShouldHaveSingleItem().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(failure);
+        Mock.Mock<IScheduler>().Verify();
+        Mock.Mock<IScheduler>().Verify(x => x.DeleteJob(jobKey, It.IsAny<CancellationToken>()), Times.Never());
+    }
 }

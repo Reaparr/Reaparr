@@ -57,7 +57,7 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
         var targetPath = "/test/target-large.bin";
         var content = CreateBytes(2_500_000); // ~2.5 MB -> 3 iterations with 1MB buffer
 
-        var progressCalls = 0;
+        var progress = new List<MoveFileTransferProgressDTO>();
 
         SetupFileSystem(fs =>
         {
@@ -72,13 +72,18 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
             TargetPath = targetPath,
             CurrentOffset = 0,
             DataTotal = content.LongLength,
-            Progress = _ => progressCalls++,
+            Progress = progress.Add,
         };
 
         var result = await Sut.ExecuteAsync(command, CancellationToken.None);
 
         result.IsSuccess.ShouldBeTrue();
-        progressCalls.ShouldBeGreaterThanOrEqualTo(3);
+        result.Errors.ShouldBeEmpty();
+        progress.Select(p => p.Transferred).ShouldBe([1_048_576L, 2_097_152L, 2_500_000L]);
+        progress.ShouldAllBe(p => p.DataTotal == content.Length && p.FileTransferSpeed >= 0);
+        var file = Mock.Container.Resolve<IFile>();
+        file.Exists(sourcePath).ShouldBeFalse();
+        (await file.ReadAllBytesAsync(targetPath, CancellationToken)).ShouldBe(content);
     }
 
     [Test]
@@ -123,20 +128,137 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
     }
 
     [Test]
-    public async Task ExecuteAsync_CancellationStopsFurtherWrites_WhenCancelledBeforeStart()
+    public async Task ExecuteAsync_ResumeTruncatesStaleTail_WhenTargetLongerThanSource()
     {
-        var sourcePath = "/test/source-cancel.bin";
-        var targetPath = "/test/target-cancel.bin";
-        var content = CreateBytes(2_500_000); // multiple iterations
+        // The stale destination must be longer than the ENTIRE source: otherwise writing the
+        // remainder would overwrite the stale tail anyway and truncation would be unobservable.
+        var sourcePath = "/test/source-resume-truncate.bin";
+        var targetPath = "/test/target-resume-truncate.bin";
+        var content = CreateBytes(1_500_000); // 1.5 MB source
+        var offset = 1_000_000; // 1 MB already transferred
+
+        var staleTail = CreateBytes(2_000_000); // 2 MB stale tail > source length
+        var preExisting = content.Take(offset).Concat(staleTail).ToArray();
 
         SetupFileSystem(fs =>
         {
             fs.AddDirectory("/test");
             fs.AddFile(sourcePath, new MockFileData(content));
-            fs.AddFile(targetPath, new MockFileData([]));
+            fs.AddFile(targetPath, new MockFileData(preExisting));
         });
 
-        var cts = new CancellationTokenSource();
+        var command = new MoveFileWithResumeCommand
+        {
+            SourcePath = sourcePath,
+            TargetPath = targetPath,
+            CurrentOffset = offset,
+            DataTotal = content.LongLength,
+            Progress = _ => { },
+        };
+
+        var result = await Sut.ExecuteAsync(command, CancellationToken.None);
+        result.IsSuccess.ShouldBeTrue();
+
+        var file = Mock.Container.Resolve<IFile>();
+        await using var targetStream = file.Open(targetPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var readBack = new byte[targetStream.Length];
+        _ = await targetStream.ReadAsync(readBack, 0, readBack.Length, CancellationToken.None);
+
+        // Destination must be exactly the source content — the stale tail is discarded.
+        readBack.Length.ShouldBe(content.Length);
+        readBack.ShouldBe(content);
+    }
+
+    [Test]
+    public async Task ExecuteAsync_ResumeFailsAndKeepsSource_WhenTargetShorterThanOffset()
+    {
+        var sourcePath = "/test/source-resume-short.bin";
+        var targetPath = "/test/target-resume-short.bin";
+        var content = CreateBytes(1_500_000);
+        var offset = 1_000_000;
+
+        SetupFileSystem(fs =>
+        {
+            fs.AddDirectory("/test");
+            fs.AddFile(sourcePath, new MockFileData(content));
+            // On-disk target is shorter than the resume offset, so resuming is unsafe.
+            fs.AddFile(targetPath, new MockFileData(CreateBytes(500_000)));
+        });
+
+        var command = new MoveFileWithResumeCommand
+        {
+            SourcePath = sourcePath,
+            TargetPath = targetPath,
+            CurrentOffset = offset,
+            DataTotal = content.LongLength,
+            Progress = _ => { },
+        };
+
+        var result = await Sut.ExecuteAsync(command, CancellationToken.None);
+
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.Count.ShouldBe(1);
+        var resultMessage = result.ToString();
+        resultMessage.ShouldContain("exceeds on-disk file length");
+        resultMessage.ShouldContain("cannot resume safely");
+        resultMessage.ShouldContain(targetPath);
+
+        var file = Mock.Container.Resolve<IFile>();
+        (await file.ReadAllBytesAsync(sourcePath, CancellationToken)).ShouldBe(content);
+        (await file.ReadAllBytesAsync(targetPath, CancellationToken)).ShouldBe(content[..500_000]);
+    }
+
+    [Test]
+    public async Task ExecuteAsync_ResumeReportsCumulativeProgressAboveOffset()
+    {
+        var sourcePath = "/test/source-resume-progress.bin";
+        var targetPath = "/test/target-resume-progress.bin";
+        var content = CreateBytes(2_500_000); // multiple iterations
+        var offset = 1_000_000;
+
+        SetupFileSystem(fs =>
+        {
+            fs.AddDirectory("/test");
+            fs.AddFile(sourcePath, new MockFileData(content));
+            fs.AddFile(targetPath, new MockFileData(content.Take(offset).ToArray()));
+        });
+
+        var transferred = new List<long>();
+        var command = new MoveFileWithResumeCommand
+        {
+            SourcePath = sourcePath,
+            TargetPath = targetPath,
+            CurrentOffset = offset,
+            DataTotal = content.LongLength,
+            Progress = p => transferred.Add(p.Transferred),
+        };
+
+        var result = await Sut.ExecuteAsync(command, CancellationToken.None);
+        result.IsSuccess.ShouldBeTrue();
+
+        result.Errors.ShouldBeEmpty();
+        transferred.ShouldBe([2_048_576L, 2_500_000L]);
+        var file = Mock.Container.Resolve<IFile>();
+        file.Exists(sourcePath).ShouldBeFalse();
+        (await file.ReadAllBytesAsync(targetPath, CancellationToken)).ShouldBe(content);
+    }
+
+    [Test]
+    public async Task ExecuteAsync_CancellationStopsFurtherWrites_WhenCancelledBeforeStart()
+    {
+        var sourcePath = "/test/source-cancel.bin";
+        var targetPath = "/test/target-cancel.bin";
+        var content = CreateBytes(2_500_000);
+        byte[] existing = [7, 8, 9];
+        SetupFileSystem(fs =>
+        {
+            fs.AddDirectory("/test");
+            fs.AddFile(sourcePath, new MockFileData(content));
+            fs.AddFile(targetPath, new MockFileData(existing));
+        });
+
+        using var cts = new CancellationTokenSource();
         await cts.CancelAsync();
 
         var command = new MoveFileWithResumeCommand
@@ -153,27 +275,31 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
         result.IsCancelled.ShouldBeTrue();
 
         var file = Mock.Container.Resolve<IFile>();
-        await using var targetStream = file.Open(targetPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-
-        // Cancellation was requested before the first read, so no bytes should be written.
-        targetStream.Length.ShouldBe(0);
+        result.Errors.Count.ShouldBe(1);
+        (await file.ReadAllBytesAsync(sourcePath, CancellationToken)).ShouldBe(content);
+        (await file.ReadAllBytesAsync(targetPath, CancellationToken)).ShouldBe(existing);
     }
 
     [Test]
-    public async Task ExecuteAsync_CancellationRequestedInsideProgress_StopsAfterNextCheck()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ExecuteAsync_CancellationRequestedInsideProgress_StopsAfterNextCheck(bool overwrite)
     {
         var sourcePath = "/test/source-cancel2.bin";
         var targetPath = "/test/target-cancel2.bin";
         var content = CreateBytes(2_500_000);
+        byte[] original = [91, 92, 93];
 
         SetupFileSystem(fs =>
         {
-            fs.AddDirectory("/test");
             fs.AddFile(sourcePath, new MockFileData(content));
-            fs.AddFile(targetPath, new MockFileData([]));
+            if (overwrite)
+                fs.AddFile(targetPath, new MockFileData(original));
         });
 
-        var cts = new CancellationTokenSource();
+        using var cts = new CancellationTokenSource();
+        Action cancel = cts.Cancel;
+        var transferred = new List<long>();
 
         var command = new MoveFileWithResumeCommand
         {
@@ -181,21 +307,169 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
             TargetPath = targetPath,
             CurrentOffset = 0,
             DataTotal = content.LongLength,
-            Progress = p =>
+            Progress = progress =>
             {
-                if (p.Transferred >= 1_048_576)
-                    cts.Cancel();
+                transferred.Add(progress.Transferred);
+                cancel();
             },
         };
 
         var result = await Sut.ExecuteAsync(command, cts.Token);
 
         result.IsCancelled.ShouldBeTrue();
-
+        result.Errors.Count.ShouldBe(1);
+        transferred.ShouldBe([1_048_576L]);
         var file = Mock.Container.Resolve<IFile>();
-        await using var targetStream = file.Open(targetPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        targetStream.Length.ShouldBeLessThan(content.LongLength);
-        targetStream.Length.ShouldBeGreaterThanOrEqualTo(1_048_576);
+        (await file.ReadAllBytesAsync(sourcePath, CancellationToken)).ShouldBe(content);
+        (await file.ReadAllBytesAsync(targetPath, CancellationToken)).ShouldBe(
+            overwrite ? original : content[..1_048_576]
+        );
+        file.FileSystem.Directory.GetFiles("/test").Order().ShouldBe(new[] { sourcePath, targetPath }.Order());
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldPreserveSourceAndExistingDestination_WhenDiskFillsDuringSecondWrite(bool overwrite)
+    {
+        const string source = "/test/source.bin";
+        const string target = "/test/target.bin";
+        var content = CreateBytes(1_048_579);
+        byte[] original = [12, 34, 56];
+        var fs = new MockFileSystem();
+        fs.AddFile(source, new MockFileData(content));
+        if (overwrite)
+            fs.AddFile(target, new MockFileData(original));
+        var failure = new IOException("No space left on device");
+        var file = Mock.Mock<IFile>();
+        file.SetupGet(x => x.FileSystem).Returns(fs);
+        file.Setup(x => x.Exists(target)).Returns(overwrite);
+        file.Setup(x => x.Open(source, FileMode.Open, FileAccess.Read, FileShare.Read))
+            .Returns(() => fs.File.OpenRead(source));
+        file.Setup(x => x.Open(It.IsAny<string>(), FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+            .Returns(
+                (string path, FileMode mode, FileAccess access, FileShare share) =>
+                {
+                    var stream = new Mock<MockFileStream>(fs, path, mode, access, share, FileOptions.None)
+                    {
+                        CallBase = true,
+                    };
+                    stream.Setup(x => x.WriteAsync(It.IsAny<byte[]>(), 0, 3, CancellationToken)).ThrowsAsync(failure);
+                    return stream.Object;
+                }
+            );
+        file.Setup(x => x.Delete(It.IsAny<string>())).Callback<string>(fs.File.Delete);
+        var progress = new List<long>();
+        var command = new MoveFileWithResumeCommand
+        {
+            SourcePath = source,
+            TargetPath = target,
+            CurrentOffset = 0,
+            DataTotal = content.Length,
+            Progress = dto => progress.Add(dto.Transferred),
+        };
+
+        var result = await Sut.ExecuteAsync(command, CancellationToken);
+
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.ShouldHaveSingleItem().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(failure);
+        progress.ShouldBe([1_048_576L]);
+        (await fs.File.ReadAllBytesAsync(source, CancellationToken)).ShouldBe(content);
+        (await fs.File.ReadAllBytesAsync(target, CancellationToken)).ShouldBe(
+            overwrite ? original : content[..1_048_576]
+        );
+        fs.Directory.GetFiles("/test").Order().ShouldBe(new[] { source, target }.Order());
+        file.Verify(x => x.Move(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>()), Times.Never());
+    }
+
+    [Test]
+    public async Task ShouldPreserveBothFiles_WhenResumeTargetIsLocked()
+    {
+        const string source = "/test/source.bin";
+        const string target = "/test/locked.bin";
+        byte[] content = [10, 20, 30, 40];
+        var prefix = content[..2];
+        SetupFileSystem(fs =>
+        {
+            fs.AddFile(source, new MockFileData(content));
+            fs.AddFile(target, new MockFileData(prefix));
+        });
+        var file = Mock.Container.Resolve<IFile>();
+        var progress = new List<long>();
+        var command = new MoveFileWithResumeCommand
+        {
+            SourcePath = source,
+            TargetPath = target,
+            CurrentOffset = prefix.Length,
+            DataTotal = content.Length,
+            Progress = dto => progress.Add(dto.Transferred),
+        };
+
+        Result result;
+        await using (file.Open(target, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            result = await Sut.ExecuteAsync(command, CancellationToken);
+
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result
+            .Errors.ShouldHaveSingleItem()
+            .ShouldBeOfType<ExceptionalError>()
+            .Exception.ShouldBeAssignableTo<IOException>();
+        progress.ShouldBeEmpty();
+        (await file.ReadAllBytesAsync(source, CancellationToken)).ShouldBe(content);
+        (await file.ReadAllBytesAsync(target, CancellationToken)).ShouldBe(prefix);
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldPreserveSourceAndUnrelatedDestination_WhenFinalAtomicReplaceFails(bool taskOwnedStaging)
+    {
+        // The copy is written to a staging file, then atomically moved over an unrelated destination.
+        // When that final move fails, neither the source nor the unrelated destination may be lost.
+        // Task-owned staging (a stable path handed in by the caller) must survive for a later retry;
+        // auto-generated staging is a throwaway and is cleaned up.
+        const string source = "/test/source.bin";
+        const string target = "/test/target.bin";
+        const string staging = "/test/.staging.reaptemp";
+        var content = CreateBytes(1024);
+        byte[] unrelated = [12, 34, 56];
+        var fs = new MockFileSystem();
+        fs.AddDirectory("/test");
+        fs.AddFile(source, new MockFileData(content));
+        fs.AddFile(target, new MockFileData(unrelated));
+        var failure = new IOException("Target file is locked");
+        var file = Mock.Mock<IFile>();
+        file.SetupGet(x => x.FileSystem).Returns(fs);
+        file.Setup(x => x.Exists(It.IsAny<string>())).Returns((string p) => fs.File.Exists(p));
+        file.Setup(x => x.Open(It.IsAny<string>(), It.IsAny<FileMode>(), It.IsAny<FileAccess>(), It.IsAny<FileShare>()))
+            .Returns(
+                (string p, FileMode mode, FileAccess access, FileShare share) => fs.File.Open(p, mode, access, share)
+            );
+        file.Setup(x => x.Move(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>())).Throws(failure);
+        file.Setup(x => x.Delete(It.IsAny<string>())).Callback((string p) => fs.File.Delete(p));
+        var command = new MoveFileWithResumeCommand
+        {
+            SourcePath = source,
+            TargetPath = target,
+            StagingPath = taskOwnedStaging ? staging : null,
+            CurrentOffset = 0,
+            DataTotal = content.Length,
+            Progress = _ => { },
+        };
+
+        var result = await Sut.ExecuteAsync(command, CancellationToken);
+
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.ShouldHaveSingleItem().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(failure);
+        (await fs.File.ReadAllBytesAsync(source, CancellationToken)).ShouldBe(content);
+        (await fs.File.ReadAllBytesAsync(target, CancellationToken)).ShouldBe(unrelated);
+        if (taskOwnedStaging)
+            (await fs.File.ReadAllBytesAsync(staging, CancellationToken)).ShouldBe(content);
+        else
+            fs.Directory.GetFiles("/test").Order().ShouldBe(new[] { source, target }.Order());
     }
 
     [Test]
@@ -224,7 +498,12 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
 
         var result = await Sut.ExecuteAsync(command, CancellationToken.None);
         result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.ShouldHaveSingleItem().ShouldBeOfType<ExceptionalError>();
         last.ShouldBeNull();
+        var fs = Mock.Container.Resolve<IFileSystem>();
+        fs.Directory.Exists(targetPath).ShouldBeTrue();
+        (await fs.File.ReadAllBytesAsync(sourcePath, CancellationToken)).ShouldBe(content);
     }
 
     [Test]
@@ -251,6 +530,14 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
 
         var result = await Sut.ExecuteAsync(command, CancellationToken.None);
         result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result
+            .Errors.ShouldHaveSingleItem()
+            .ShouldBeOfType<ExceptionalError>()
+            .Exception.ShouldBeOfType<FileNotFoundException>();
+        var fs = Mock.Container.Resolve<IFileSystem>();
+        fs.File.Exists(sourcePath).ShouldBeFalse();
+        (await fs.File.ReadAllBytesAsync(targetPath, CancellationToken)).ShouldBeEmpty();
     }
 
     [Test]
@@ -279,31 +566,63 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
 
         var result = await Sut.ExecuteAsync(command, CancellationToken.None);
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
         progressCalled.ShouldBeFalse();
 
         var file = Mock.Container.Resolve<IFile>();
-        await using var targetStream = file.Open(targetPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        targetStream.Length.ShouldBe(content.LongLength);
+        file.Exists(sourcePath).ShouldBeFalse();
+        (await file.ReadAllBytesAsync(targetPath, CancellationToken)).ShouldBe(content);
     }
 
     [Test]
-    public async Task ExecuteAsync_CurrentOffsetGreaterThanTotal_ReturnsFailedAndKeepsSourceFile()
+    [Arguments(0L, "/test/source.bin")]
+    [Arguments(2L, "/test/./source.bin")]
+    [Arguments(4L, "/test/source.bin")]
+    public async Task ShouldPreserveSource_WhenDestinationResolvesToSource(long offset, string targetPath)
+    {
+        const string sourcePath = "/test/source.bin";
+        byte[] content = [1, 2, 3, 4];
+        SetupFileSystem(fs => fs.AddFile(sourcePath, new MockFileData(content)));
+        var progress = new List<long>();
+        var command = new MoveFileWithResumeCommand
+        {
+            SourcePath = sourcePath,
+            TargetPath = targetPath,
+            CurrentOffset = offset,
+            DataTotal = content.Length,
+            Progress = p => progress.Add(p.Transferred),
+        };
+
+        var result = await Sut.ExecuteAsync(command, CancellationToken);
+
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.ShouldHaveSingleItem().Message.ShouldContain("Cannot move a file onto itself");
+        progress.ShouldBeEmpty();
+        var file = Mock.Container.Resolve<IFile>();
+        (await file.ReadAllBytesAsync(sourcePath, CancellationToken)).ShouldBe(content);
+    }
+
+    [Test]
+    [Arguments(-1L)]
+    [Arguments(65546L)]
+    public async Task ShouldPreserveBothFiles_WhenOffsetIsOutsideTransferRange(long transferredBytes)
     {
         // Arrange
         var sourcePath = "/test/source-offset-gt.bin";
         var targetPath = "/test/target-offset-gt.bin";
         var content = CreateBytes(64 * 1024);
+        byte[] destination = [7, 9];
 
         SetupFileSystem(fs =>
         {
             fs.AddDirectory("/test");
             fs.AddFile(sourcePath, new MockFileData(content));
-            fs.AddFile(targetPath, new MockFileData(content));
+            fs.AddFile(targetPath, new MockFileData(destination));
         });
 
         var progressCalled = false;
         var expectedBytes = content.LongLength;
-        var transferredBytes = content.LongLength + 10;
         var command = new MoveFileWithResumeCommand
         {
             SourcePath = sourcePath,
@@ -318,7 +637,8 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.ShouldNotBeEmpty();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.Count.ShouldBe(1);
         var resultMessage = result.ToString();
         resultMessage.ShouldContain("Move ended with a byte count mismatch");
         resultMessage.ShouldContain(expectedBytes.ToString());
@@ -328,7 +648,8 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
         progressCalled.ShouldBeFalse();
 
         var file = Mock.Container.Resolve<IFile>();
-        file.Exists(sourcePath).ShouldBeTrue();
+        (await file.ReadAllBytesAsync(sourcePath, CancellationToken)).ShouldBe(content);
+        (await file.ReadAllBytesAsync(targetPath, CancellationToken)).ShouldBe(destination);
     }
 
     [Test]
@@ -485,92 +806,127 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
         var result = await Sut.ExecuteAsync(command, CancellationToken.None);
 
         result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.Count.ShouldBe(2);
+        result.Errors.ShouldContain(x => x.Message == $"Failed to delete source file after move: {sourcePath}");
+        var file = Mock.Container.Resolve<IFile>();
+        (await file.ReadAllBytesAsync(sourcePath, CancellationToken)).ShouldBe(sourceContent);
+        (await file.ReadAllBytesAsync(targetPath, CancellationToken)).ShouldBe(sourceContent);
     }
 
     [Test]
-    public async Task ExecuteAsync_SourceShorterThanExpected_ReturnsFailedAndKeepsSourceFile()
+    [Arguments(3, 0)]
+    [Arguments(9, 0)]
+    [Arguments(3, 4)]
+    [Arguments(3, 8)]
+    [Arguments(9, 8)]
+    public async Task ShouldPreserveBothFiles_WhenSourceLengthDisagreesWithTotal(int length, int offset)
     {
-        // Arrange
-        var sourcePath = "/test/source-incomplete.bin";
-        var targetPath = "/test/target-incomplete.bin";
-        var content = CreateBytes(256 * 1024);
-
+        const string sourcePath = "/test/source-mismatch.bin";
+        const string targetPath = "/test/target-mismatch.bin";
+        var content = CreateBytes(length);
+        var destination = CreateBytes(10);
         SetupFileSystem(fs =>
         {
-            fs.AddDirectory("/test");
             fs.AddFile(sourcePath, new MockFileData(content));
-            fs.AddFile(targetPath, new MockFileData([]));
+            fs.AddFile(targetPath, new MockFileData(destination));
         });
+        var progress = new List<long>();
+        var command = new MoveFileWithResumeCommand
+        {
+            SourcePath = sourcePath,
+            TargetPath = targetPath,
+            CurrentOffset = offset,
+            DataTotal = 8,
+            Progress = p => progress.Add(p.Transferred),
+        };
 
-        var expectedBytes = content.LongLength + 1;
-        var transferredBytes = content.LongLength;
+        var result = await Sut.ExecuteAsync(command, CancellationToken);
+
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        var error = result.Errors.ShouldHaveSingleItem();
+        error.Message.ShouldContain("byte count mismatch");
+        error.Message.ShouldContain(sourcePath);
+        error.Message.ShouldContain(targetPath);
+        progress.ShouldBeEmpty();
+        var file = Mock.Container.Resolve<IFile>();
+        (await file.ReadAllBytesAsync(sourcePath, CancellationToken)).ShouldBe(content);
+        (await file.ReadAllBytesAsync(targetPath, CancellationToken)).ShouldBe(destination);
+    }
+
+    [Test]
+    [Arguments(3, 3, 0)]
+    [Arguments(3, 10, 2)]
+    [Arguments(524289, 524289, 524288)]
+    [Arguments(524291, 524291, 524290)]
+    public async Task ShouldRejectStaleResumePrefixBeforeTruncation(int offset, int targetLength, int mismatch)
+    {
+        const string sourcePath = "/test/source-prefix.bin";
+        const string targetPath = "/test/target-prefix.bin";
+        var content = CreateBytes(524291);
+        var destination = content[..targetLength];
+        destination[mismatch] ^= 0xff;
+        SetupFileSystem(fs =>
+        {
+            fs.AddFile(sourcePath, new MockFileData(content));
+            fs.AddFile(targetPath, new MockFileData(destination));
+        });
+        var progress = new List<long>();
+        var command = new MoveFileWithResumeCommand
+        {
+            SourcePath = sourcePath,
+            TargetPath = targetPath,
+            CurrentOffset = offset,
+            DataTotal = content.Length,
+            Progress = p => progress.Add(p.Transferred),
+        };
+
+        var result = await Sut.ExecuteAsync(command, CancellationToken);
+
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.ShouldHaveSingleItem().Message.ShouldContain(targetPath);
+        progress.ShouldBeEmpty();
+        var file = Mock.Container.Resolve<IFile>();
+        (await file.ReadAllBytesAsync(sourcePath, CancellationToken)).ShouldBe(content);
+        (await file.ReadAllBytesAsync(targetPath, CancellationToken)).ShouldBe(destination);
+    }
+
+    [Test]
+    [Arguments(3)]
+    [Arguments(9)]
+    public async Task ShouldNotDeleteChangedSource_WhenLengthChangesAfterLastWrite(int changedLength)
+    {
+        const string sourcePath = "/test/source-changing.bin";
+        const string targetPath = "/test/target-changing.bin";
+        var content = CreateBytes(8);
+        var changed = CreateBytes(changedLength);
+        var source = new MockFileData(content);
+        SetupFileSystem(fs => fs.AddFile(sourcePath, source));
+        var progress = new List<long>();
         var command = new MoveFileWithResumeCommand
         {
             SourcePath = sourcePath,
             TargetPath = targetPath,
             CurrentOffset = 0,
-            DataTotal = expectedBytes,
-            Progress = _ => { },
+            DataTotal = content.Length,
+            Progress = p =>
+            {
+                progress.Add(p.Transferred);
+                source.Contents = changed;
+            },
         };
 
-        // Act
-        var result = await Sut.ExecuteAsync(command, CancellationToken.None);
+        var result = await Sut.ExecuteAsync(command, CancellationToken);
 
-        // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.ShouldNotBeEmpty();
-        var resultMessage = result.ToString();
-        resultMessage.ShouldContain("Move ended with a byte count mismatch");
-        resultMessage.ShouldContain(expectedBytes.ToString());
-        resultMessage.ShouldContain(transferredBytes.ToString());
-        resultMessage.ShouldContain(sourcePath);
-        resultMessage.ShouldContain(targetPath);
-
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.ShouldHaveSingleItem().Message.ShouldContain(sourcePath);
+        progress.ShouldBe([8L]);
         var file = Mock.Container.Resolve<IFile>();
-        file.Exists(sourcePath).ShouldBeTrue();
-    }
-
-    [Test]
-    public async Task ExecuteAsync_SourceLongerThanExpected_ReturnsFailedAndKeepsSourceFile()
-    {
-        // Arrange
-        var sourcePath = "/test/source-over-transfer.bin";
-        var targetPath = "/test/target-over-transfer.bin";
-        var content = CreateBytes(256 * 1024);
-
-        SetupFileSystem(fs =>
-        {
-            fs.AddDirectory("/test");
-            fs.AddFile(sourcePath, new MockFileData(content));
-            fs.AddFile(targetPath, new MockFileData([]));
-        });
-
-        var expectedBytes = content.LongLength - 1;
-        var transferredBytes = content.LongLength;
-        var command = new MoveFileWithResumeCommand
-        {
-            SourcePath = sourcePath,
-            TargetPath = targetPath,
-            CurrentOffset = 0,
-            DataTotal = expectedBytes,
-            Progress = _ => { },
-        };
-
-        // Act
-        var result = await Sut.ExecuteAsync(command, CancellationToken.None);
-
-        // Assert
-        result.IsFailed.ShouldBeTrue();
-        result.Errors.ShouldNotBeEmpty();
-        var resultMessage = result.ToString();
-        resultMessage.ShouldContain("Move ended with a byte count mismatch");
-        resultMessage.ShouldContain(expectedBytes.ToString());
-        resultMessage.ShouldContain(transferredBytes.ToString());
-        resultMessage.ShouldContain(sourcePath);
-        resultMessage.ShouldContain(targetPath);
-
-        var file = Mock.Container.Resolve<IFile>();
-        file.Exists(sourcePath).ShouldBeTrue();
+        (await file.ReadAllBytesAsync(sourcePath, CancellationToken)).ShouldBe(changed);
+        (await file.ReadAllBytesAsync(targetPath, CancellationToken)).ShouldBe(content);
     }
 
     [Test]
@@ -656,5 +1012,72 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
             (await file.ReadAllBytesAsync(command.TargetPath, CancellationToken.None)).ShouldBe(contents);
             file.Exists(command.SourcePath).ShouldBeFalse();
         }
+    }
+}
+
+public class MoveFileWithResumeValidatorUnitTests
+{
+    private static MoveFileWithResumeCommand CreateCommand(
+        string sourcePath = "/src",
+        string targetPath = "/dst",
+        long dataTotal = 100
+    ) =>
+        new()
+        {
+            SourcePath = sourcePath,
+            TargetPath = targetPath,
+            CurrentOffset = 0,
+            DataTotal = dataTotal,
+            Progress = _ => { },
+        };
+
+    [Test]
+    public void ShouldRejectNegativeResumeOffset()
+    {
+        var result = new MoveFileWithResumeValidator().Validate(CreateCommand() with { CurrentOffset = -1 });
+
+        result.IsValid.ShouldBeFalse();
+        result.Errors.ShouldHaveSingleItem().PropertyName.ShouldBe(nameof(MoveFileWithResumeCommand.CurrentOffset));
+    }
+
+    [Test]
+    public void ShouldBeValid_WhenAllFieldsArePresent()
+    {
+        var result = new MoveFileWithResumeValidator().Validate(CreateCommand());
+
+        result.IsValid.ShouldBeTrue();
+    }
+
+    [Test]
+    [Arguments("")]
+    [Arguments("   ")]
+    public void ShouldReject_WhenSourcePathIsEmpty(string sourcePath)
+    {
+        var result = new MoveFileWithResumeValidator().Validate(CreateCommand(sourcePath: sourcePath));
+
+        result.IsValid.ShouldBeFalse();
+        result.Errors.Select(error => error.PropertyName).ShouldContain("SourcePath");
+    }
+
+    [Test]
+    [Arguments("")]
+    [Arguments("   ")]
+    public void ShouldReject_WhenTargetPathIsEmpty(string targetPath)
+    {
+        var result = new MoveFileWithResumeValidator().Validate(CreateCommand(targetPath: targetPath));
+
+        result.IsValid.ShouldBeFalse();
+        result.Errors.Select(error => error.PropertyName).ShouldContain("TargetPath");
+    }
+
+    [Test]
+    [Arguments(0L)]
+    [Arguments(-1L)]
+    public void ShouldReject_WhenDataTotalIsNotPositive(long dataTotal)
+    {
+        var result = new MoveFileWithResumeValidator().Validate(CreateCommand(dataTotal: dataTotal));
+
+        result.IsValid.ShouldBeFalse();
+        result.Errors.Select(error => error.PropertyName).ShouldContain("DataTotal");
     }
 }

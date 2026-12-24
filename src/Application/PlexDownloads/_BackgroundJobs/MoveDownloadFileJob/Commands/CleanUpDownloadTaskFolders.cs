@@ -135,12 +135,7 @@ public class CleanUpDownloadTaskFoldersCommandHandler : ICommandHandler<CleanUpD
         var directory = directoryNameResult.Value;
         while (!string.IsNullOrEmpty(directory))
         {
-            var deleteResult = DeleteDirectoryIfEmpty(
-                directory,
-                protectedDirectory,
-                activeDirectories,
-                enforceProtectedBoundary: true
-            );
+            var deleteResult = DeleteDirectoryIfEmpty(directory, protectedDirectory, activeDirectories);
             if (deleteResult.IsFailed)
                 return Result.Fail(deleteResult.Errors).LogError();
 
@@ -161,7 +156,7 @@ public class CleanUpDownloadTaskFoldersCommandHandler : ICommandHandler<CleanUpD
         return Result.Ok();
     }
 
-    private Result DeleteDirectoryFromFilePath(string filePath, string? protectedDirectory = null)
+    private Result DeleteDirectoryFromFilePath(string filePath, string protectedDirectory)
     {
         var directoryNameResult = Result.Try(() => _path.GetDirectoryName(filePath));
 
@@ -180,18 +175,20 @@ public class CleanUpDownloadTaskFoldersCommandHandler : ICommandHandler<CleanUpD
 
     private Result<bool> DeleteDirectoryIfEmpty(
         string directory,
-        string? protectedDirectory,
-        IReadOnlySet<string>? activeDirectories = null,
-        bool enforceProtectedBoundary = false
+        string protectedDirectory,
+        IReadOnlySet<string>? activeDirectories = null
     )
     {
+        if (string.IsNullOrEmpty(protectedDirectory))
+            return Result.Ok(false);
+
+        var normalizedDirectory = NormalizeDirectory(directory);
         if (
-            (
-                enforceProtectedBoundary
-                    ? IsAtOrAbovePhotoProtectedDirectory(directory, protectedDirectory)
-                        || !IsWithinProtectedDirectory(directory, protectedDirectory)
-                    : IsAtOrAboveProtectedDirectory(directory, protectedDirectory)
-            ) || (activeDirectories is not null && activeDirectories.Contains(NormalizeDirectory(directory)))
+            !normalizedDirectory.StartsWith(
+                NormalizeDirectory(protectedDirectory) + Path.DirectorySeparatorChar,
+                _pathComparison
+            )
+            || activeDirectories?.Contains(normalizedDirectory) == true
         )
             return Result.Ok(false);
 
@@ -224,51 +221,4 @@ public class CleanUpDownloadTaskFoldersCommandHandler : ICommandHandler<CleanUpD
 
     private static string NormalizeDirectory(string directory) =>
         Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-
-    private static bool IsAtOrAboveProtectedDirectory(string directory, string? protectedDirectory)
-    {
-        if (string.IsNullOrEmpty(protectedDirectory))
-            return false;
-
-        var normalizedDirectory = Path.GetFullPath(directory)
-            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var normalizedProtectedDirectory = Path.GetFullPath(protectedDirectory)
-            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-
-        return string.Equals(normalizedDirectory, normalizedProtectedDirectory, StringComparison.OrdinalIgnoreCase)
-            || normalizedProtectedDirectory.StartsWith(
-                normalizedDirectory + Path.DirectorySeparatorChar,
-                StringComparison.OrdinalIgnoreCase
-            );
-    }
-
-    private static bool IsAtOrAbovePhotoProtectedDirectory(string directory, string? protectedDirectory)
-    {
-        if (string.IsNullOrEmpty(protectedDirectory))
-            return false;
-
-        var normalizedDirectory = NormalizeDirectory(directory);
-        var normalizedProtectedDirectory = NormalizeDirectory(protectedDirectory);
-
-        return string.Equals(normalizedDirectory, normalizedProtectedDirectory, _pathComparison)
-            || normalizedProtectedDirectory.StartsWith(
-                normalizedDirectory + Path.DirectorySeparatorChar,
-                _pathComparison
-            );
-    }
-
-    private static bool IsWithinProtectedDirectory(string directory, string? protectedDirectory)
-    {
-        if (string.IsNullOrEmpty(protectedDirectory))
-            return true;
-
-        var normalizedDirectory = NormalizeDirectory(directory);
-        var normalizedProtectedDirectory = NormalizeDirectory(protectedDirectory);
-
-        return !string.Equals(normalizedDirectory, normalizedProtectedDirectory, _pathComparison)
-            && normalizedDirectory.StartsWith(
-                normalizedProtectedDirectory + Path.DirectorySeparatorChar,
-                _pathComparison
-            );
-    }
 }

@@ -385,4 +385,39 @@ public class CleanUpDownloadTaskFoldersMovieUnitTests : BaseCommandUnitTest<Clea
         Mock.Mock<IDirectory>().Verify(x => x.Exists(parent), Times.Never());
         Mock.Mock<IDirectory>().Verify(x => x.Delete(parent), Times.Never());
     }
+
+    [Test]
+    public async Task ShouldNotDeleteMovieDirectoryOutsideProtectedCategoryRoot()
+    {
+        // Arrange
+        await SetupDatabase(63009, config => config.MovieDownloadTasksCount = 1);
+        var dbContext = IDbContext;
+        var target = await dbContext.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+        var paths = Mock.Container.Resolve<IPathProvider>();
+        target.DirectoryMeta.DownloadRootPath = paths.DefaultDownloadsDestinationFolder;
+        target.DirectoryMeta.MovieFolder = "../MoviesSibling/child";
+        target.DownloadStatus = DownloadStatus.Completed;
+        dbContext.Entry(target).State = EntityState.Modified;
+        await dbContext.SaveChangesAsync(CancellationToken);
+
+        var outsideDirectory = Path.Combine(paths.DefaultDownloadsDestinationFolder, "MoviesSibling", "child");
+        var outsideParentDirectory = Path.GetDirectoryName(outsideDirectory)!;
+        var categoryDirectory = target.DirectoryMeta.GetDownloadCategoryDirectory(target.DownloadTaskType);
+        SetupFileSystem(fs =>
+        {
+            fs.AddDirectory(categoryDirectory);
+            fs.AddDirectory(outsideDirectory);
+        });
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new CleanUpDownloadTaskFoldersCommand(target.ToKey()));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var fs = Mock.Container.Resolve<IFileSystem>();
+        fs.Directory.Exists(outsideDirectory).ShouldBeTrue();
+        fs.Directory.Exists(outsideParentDirectory).ShouldBeTrue();
+        fs.Directory.Exists(categoryDirectory).ShouldBeTrue();
+    }
 }

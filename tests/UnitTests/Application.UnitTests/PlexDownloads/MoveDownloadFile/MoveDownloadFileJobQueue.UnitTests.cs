@@ -15,7 +15,13 @@ public class MoveDownloadFileJobQueueUnitTests : BaseUnitTest<MoveDownloadFileJo
     [Arguments(PlexMediaType.MusicTrack, DownloadStatus.MoveError)]
     [Arguments(PlexMediaType.OtherVideos, DownloadStatus.DownloadFinished)]
     [Arguments(PlexMediaType.OtherVideos, DownloadStatus.MoveError)]
-    public async Task ShouldScheduleOnlyDownloadFinishedAcrossAllFamilies_WhenCheckingMoveQueue(
+    [Arguments(PlexMediaType.Movie, DownloadStatus.AutoMovePaused)]
+    [Arguments(PlexMediaType.Episode, DownloadStatus.AutoMovePaused)]
+    [Arguments(PlexMediaType.PhotoImage, DownloadStatus.AutoMovePaused)]
+    [Arguments(PlexMediaType.MusicTrack, DownloadStatus.AutoMovePaused)]
+    [Arguments(PlexMediaType.OtherVideos, DownloadStatus.AutoMovePaused)]
+    [Arguments(PlexMediaType.Movie, DownloadStatus.MovePaused)]
+    public async Task ShouldScheduleOnlyReadyFilesAcrossAllFamilies_WhenCheckingMoveQueue(
         PlexMediaType type,
         DownloadStatus status
     )
@@ -140,13 +146,14 @@ public class MoveDownloadFileJobQueueUnitTests : BaseUnitTest<MoveDownloadFileJo
             .OrderBy(x => x.Id)
             .ToArray();
         var expectedKey = target.ToKey();
+        var eligible = status is DownloadStatus.DownloadFinished or DownloadStatus.AutoMovePaused;
         Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStopping).Returns(CancellationToken.None);
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Setup(x =>
                 x.StartMoveDownloadFileJob(It.Is<DownloadTaskKey>(key => key == expectedKey), CancellationToken)
             )
             .ReturnsAsync(Result.Ok())
-            .Verifiable(status == DownloadStatus.DownloadFinished ? Times.Once() : Times.Never());
+            .Verifiable(eligible ? Times.Once() : Times.Never());
 
         // Act
         var result = await Sut.CheckMoveDownloadFileJobQueue(CancellationToken);
@@ -158,7 +165,7 @@ public class MoveDownloadFileJobQueueUnitTests : BaseUnitTest<MoveDownloadFileJo
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Verify(
                 x => x.StartMoveDownloadFileJob(It.IsAny<DownloadTaskKey>(), CancellationToken),
-                status == DownloadStatus.DownloadFinished ? Times.Once() : Times.Never()
+                eligible ? Times.Once() : Times.Never()
             );
         var after = await dbContext
             .DownloadTaskMovieFile.Select(x => new

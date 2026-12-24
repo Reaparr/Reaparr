@@ -8,6 +8,8 @@ public record MoveFileWithResumeCommand : ICommand<Result>
 
     public required string TargetPath { get; init; }
 
+    internal string? StagingPath { get; init; }
+
     public required long CurrentOffset { get; init; }
 
     public required long DataTotal { get; init; }
@@ -40,6 +42,7 @@ public class MoveFileWithResumeValidator : AbstractValidator<MoveFileWithResumeC
         RuleFor(x => x.SourcePath).NotEmpty();
         RuleFor(x => x.TargetPath).NotEmpty();
         RuleFor(x => x.DataTotal).GreaterThan(0);
+        RuleFor(x => x.CurrentOffset).GreaterThanOrEqualTo(0);
     }
 }
 
@@ -66,55 +69,137 @@ public class MoveFileWithResumeCommandHandler : ICommandHandler<MoveFileWithResu
         var targetPath = command.TargetPath;
         var currentOffset = command.CurrentOffset;
         var dataTotal = command.DataTotal;
-        var moveDownloadFileProgres = command.Progress;
 
         if (cancellationToken.IsCancellationRequested)
             return ResultExtensions.TaskIsCancelled(nameof(MoveFileWithResumeCommand)).LogWarning();
 
-        if (currentOffset > dataTotal)
+        if (currentOffset < 0 || currentOffset > dataTotal)
             return CreateByteCountMismatchFailure(dataTotal, currentOffset, sourcePath, targetPath);
 
+        var samePath = Result.Try(() => PathsMatch(_file.FileSystem.Path, sourcePath, targetPath));
+        if (samePath.IsFailed)
+            return samePath.ToResult().LogIfFailed();
+        if (samePath.Value)
+            return Result.Fail("Cannot move a file onto itself: {SourcePath}", sourcePath).LogError();
+
+        // A fresh overwrite must never truncate the previous file. Task-owned staging survives pause/restart.
+        var stagingPath = command.StagingPath;
+        if (stagingPath is null && currentOffset == 0 && _file.Exists(targetPath))
+            stagingPath = GetStagingPath(targetPath, Guid.NewGuid());
+
+        var copyPath = stagingPath ?? targetPath;
+        var copy = await Result.Try(() => CopyAsync(command, copyPath, cancellationToken));
+        if (copy.IsSuccess && stagingPath is not null)
+            copy = Result.Try(() => _file.Move(stagingPath, targetPath, overwrite: true));
+        if (copy.IsCancelledOrFailed)
+        {
+            if (stagingPath is not null && command.StagingPath is null)
+                Result.Try(() => _file.Delete(stagingPath)).LogIfFailed();
+            return copy.LogIfFailed();
+        }
+
+        var deleteSourceResult = Result.Try(() => _file.Delete(sourcePath));
+        if (deleteSourceResult.IsFailed)
+            return deleteSourceResult.WithError($"Failed to delete source file after move: {sourcePath}").LogError();
+
+        return Result.Ok();
+    }
+
+    internal static string GetStagingPath(string targetPath, Guid id) =>
+        Path.Combine(
+            Path.GetDirectoryName(targetPath) ?? string.Empty,
+            $".{id:N}{FilePathExtensions.TempDownloadFileSuffix}"
+        );
+
+    private async Task<Result> CopyAsync(
+        MoveFileWithResumeCommand command,
+        string targetPath,
+        CancellationToken cancellationToken
+    )
+    {
+        var sourcePath = command.SourcePath;
+        var currentOffset = command.CurrentOffset;
+        var dataTotal = command.DataTotal;
+        var moveDownloadFileProgres = command.Progress;
+
         var inputStreamResult = Result.Try(() =>
-            _file.Open(sourcePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)
+            _file.Open(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read)
         );
         if (inputStreamResult.IsFailed)
             return inputStreamResult.ToResult().LogIfFailed();
 
         await using (Stream readStream = inputStreamResult.Value)
         {
-            // Fresh start: truncate any stale destination content. Resume: open existing file.
-            var writeMode = currentOffset > 0 ? FileMode.Open : FileMode.Create;
+            var sourceLength = Result.Try(() => inputStreamResult.Value.Length);
+            if (sourceLength.IsFailed)
+                return sourceLength.ToResult().LogIfFailed();
+            if (sourceLength.Value != dataTotal)
+                return CreateByteCountMismatchFailure(dataTotal, sourceLength.Value, sourcePath, command.TargetPath);
+
             var writeStreamResult = Result.Try(() =>
-                _file.Open(targetPath, writeMode, FileAccess.Write, FileShare.ReadWrite)
-            );
+            {
+                if (command.CurrentOffset > 0 || (command.StagingPath is not null && _file.Exists(targetPath)))
+                    return _file.Open(targetPath, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+
+                return _file.Open(targetPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+            });
             if (writeStreamResult.IsFailed)
                 return writeStreamResult.ToResult().LogIfFailed();
 
             await using Stream writeStream = writeStreamResult.Value;
-
-            // Resume if needed
-            if (currentOffset > 0)
-            {
-                if (writeStream.Length > currentOffset)
-                    writeStream.SetLength(currentOffset);
-                else if (writeStream.Length < currentOffset)
-                    return Result.Fail(
-                        "Resume offset {CurrentOffset} exceeds on-disk file length {WriteStreamLength} for '{TargetPath}'; cannot resume safely",
-                        currentOffset,
-                        writeStream.Length,
-                        targetPath
-                    );
-
-                readStream.Seek(currentOffset, SeekOrigin.Begin);
-                writeStream.Seek(currentOffset, SeekOrigin.Begin);
-            }
-
-            var stopwatch = Stopwatch.StartNew();
-            var previousDataTransferred = 0L;
+            if (currentOffset == 0 && writeStream.Length != 0)
+                return CreateByteCountMismatchFailure(0, writeStream.Length, sourcePath, targetPath);
 
             var buffer = ArrayPool<byte>.Shared.Rent(BUFFER_SIZE);
             try
             {
+                if (currentOffset > 0)
+                {
+                    if (writeStream.Length < currentOffset)
+                        return Result
+                            .Fail(
+                                "Resume offset {CurrentOffset} exceeds on-disk file length {WriteStreamLength} for '{TargetPath}'; cannot resume safely",
+                                currentOffset,
+                                writeStream.Length,
+                                targetPath
+                            )
+                            .LogError();
+
+                    // Compare before truncation, even when the entire file is reported as transferred.
+                    var prefix = await Result.Try(async Task<bool> () =>
+                    {
+                        for (var remaining = command.CurrentOffset; remaining > 0; )
+                        {
+                            var count = (int)Math.Min(remaining, BUFFER_SIZE / 2);
+                            var source = buffer.AsMemory(0, count);
+                            var target = buffer.AsMemory(BUFFER_SIZE / 2, count);
+                            await readStream.ReadExactlyAsync(source, cancellationToken);
+                            await writeStream.ReadExactlyAsync(target, cancellationToken);
+                            if (!source.Span.SequenceEqual(target.Span))
+                                return false;
+                            remaining -= count;
+                        }
+                        return true;
+                    });
+                    if (prefix.IsCancelled || cancellationToken.IsCancellationRequested)
+                        return ResultExtensions.TaskIsCancelled(nameof(MoveFileWithResumeCommandHandler)).LogWarning();
+                    if (prefix.IsFailed)
+                        return prefix.ToResult().LogIfFailed();
+                    if (!prefix.Value)
+                        return Result
+                            .Fail("Resume prefix does not match the source for '{TargetPath}'", targetPath)
+                            .LogError();
+
+                    if (writeStream.Length > currentOffset)
+                    {
+                        var truncate = Result.Try(() => writeStreamResult.Value.SetLength(command.CurrentOffset));
+                        if (truncate.IsFailed)
+                            return truncate.LogIfFailed();
+                    }
+                }
+
+                var stopwatch = Stopwatch.StartNew();
+                var previousDataTransferred = 0L;
                 while (true)
                 {
                     var readResult = await Result.Try(async Task<int> () =>
@@ -138,6 +223,13 @@ public class MoveFileWithResumeCommandHandler : ICommandHandler<MoveFileWithResu
                     var bytesRead = readResult.Value;
                     if (bytesRead == 0)
                         break;
+                    if (bytesRead > dataTotal - currentOffset)
+                        return CreateByteCountMismatchFailure(
+                            dataTotal,
+                            currentOffset + bytesRead,
+                            sourcePath,
+                            targetPath
+                        );
 
                     var writeResult = await Result.Try(async Task () =>
                         await writeStream.WriteAsync(buffer, 0, bytesRead, cancellationToken)
@@ -185,19 +277,31 @@ public class MoveFileWithResumeCommandHandler : ICommandHandler<MoveFileWithResu
         if (currentOffset != dataTotal)
             return CreateByteCountMismatchFailure(dataTotal, currentOffset, sourcePath, targetPath);
 
-        if (!cancellationToken.IsCancellationRequested && _file.Exists(sourcePath))
-        {
-            var deleteSourceResult = Result.Try(() => _file.Delete(sourcePath));
-            if (deleteSourceResult.IsFailed)
-            {
-                return deleteSourceResult
-                    .WithError($"Failed to delete source file after move: {sourcePath}")
-                    .LogError();
-            }
-        }
+        // Check the actual paths after flushing and closing, not just the number of bytes written.
+        var lengths = Result.Try(() =>
+            (
+                Source: _file.FileSystem.FileInfo.New(sourcePath).Length,
+                Target: _file.FileSystem.FileInfo.New(targetPath).Length
+            )
+        );
+        if (lengths.IsFailed)
+            return lengths.ToResult().LogIfFailed();
+        if (lengths.Value.Source != dataTotal)
+            return CreateByteCountMismatchFailure(dataTotal, lengths.Value.Source, sourcePath, targetPath);
+        if (lengths.Value.Target != dataTotal)
+            return CreateByteCountMismatchFailure(dataTotal, lengths.Value.Target, sourcePath, targetPath);
+        if (cancellationToken.IsCancellationRequested)
+            return ResultExtensions.TaskIsCancelled(nameof(MoveFileWithResumeCommandHandler));
 
         return Result.Ok();
     }
+
+    internal static bool PathsMatch(IPath path, string sourcePath, string targetPath) =>
+        string.Equals(
+            path.GetFullPath(sourcePath),
+            path.GetFullPath(targetPath),
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal
+        );
 
     private static Result CreateByteCountMismatchFailure(
         long expectedBytes,

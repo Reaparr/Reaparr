@@ -4,6 +4,11 @@ namespace Reaparr.Application;
 
 public class MoveDownloadFileJobQueue : IMoveDownloadFileQueue
 {
+    private static readonly DownloadStatus[] _readyStatuses =
+    [
+        DownloadStatus.DownloadFinished,
+        DownloadStatus.AutoMovePaused,
+    ];
     private readonly ILogger _log;
     private readonly IReaparrDbContextFactory _dbContextFactory;
     private readonly IMoveDownloadFileScheduler _moveDownloadFileScheduler;
@@ -36,7 +41,7 @@ public class MoveDownloadFileJobQueue : IMoveDownloadFileQueue
 
         // Find the oldest ready-to-move task.
         var movieCandidates = dbContext
-            .DownloadTaskMovieFile.Where(x => x.DownloadStatus == DownloadStatus.DownloadFinished)
+            .DownloadTaskMovieFile.Where(x => _readyStatuses.Contains(x.DownloadStatus))
             .Select(x => new
             {
                 x.Id,
@@ -47,7 +52,7 @@ public class MoveDownloadFileJobQueue : IMoveDownloadFileQueue
             });
 
         var episodeCandidates = dbContext
-            .DownloadTaskTvShowEpisodeFile.Where(x => x.DownloadStatus == DownloadStatus.DownloadFinished)
+            .DownloadTaskTvShowEpisodeFile.Where(x => _readyStatuses.Contains(x.DownloadStatus))
             .Select(x => new
             {
                 x.Id,
@@ -58,7 +63,7 @@ public class MoveDownloadFileJobQueue : IMoveDownloadFileQueue
             });
 
         var photoCandidates = dbContext
-            .DownloadTaskPhotoImageFiles.Where(x => x.DownloadStatus == DownloadStatus.DownloadFinished)
+            .DownloadTaskPhotoImageFiles.Where(x => _readyStatuses.Contains(x.DownloadStatus))
             .Select(x => new
             {
                 x.Id,
@@ -69,7 +74,7 @@ public class MoveDownloadFileJobQueue : IMoveDownloadFileQueue
             });
 
         var musicCandidates = dbContext
-            .DownloadTaskMusicTrackFiles.Where(x => x.DownloadStatus == DownloadStatus.DownloadFinished)
+            .DownloadTaskMusicTrackFiles.Where(x => _readyStatuses.Contains(x.DownloadStatus))
             .Select(x => new
             {
                 x.Id,
@@ -80,7 +85,7 @@ public class MoveDownloadFileJobQueue : IMoveDownloadFileQueue
             });
 
         var otherVideoCandidates = dbContext
-            .DownloadTaskOtherVideoFiles.Where(x => x.DownloadStatus == DownloadStatus.DownloadFinished)
+            .DownloadTaskOtherVideoFiles.Where(x => _readyStatuses.Contains(x.DownloadStatus))
             .Select(x => new
             {
                 x.Id,
@@ -106,7 +111,7 @@ public class MoveDownloadFileJobQueue : IMoveDownloadFileQueue
 
         if (key is null)
         {
-            _log.Here().Debug("No DownloadTask with status DownloadFinished found, nothing to move");
+            _log.Here().Debug("No completed download or automatically paused transfer found, nothing to move");
             return Result.Ok();
         }
 

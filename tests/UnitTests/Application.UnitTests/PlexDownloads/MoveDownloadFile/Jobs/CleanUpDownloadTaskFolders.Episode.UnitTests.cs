@@ -535,4 +535,45 @@ public class CleanUpDownloadTaskFoldersEpisodeUnitTests : BaseCommandUnitTest<Cl
         Mock.Mock<IDirectory>().Verify(x => x.Delete(target.DownloadDirectory), Times.Once());
         Mock.Mock<IDirectory>().Verify(x => x.Delete(parent), Times.Once());
     }
+
+    [Test]
+    public async Task ShouldNotDeleteEpisodeAncestorsOutsideProtectedCategoryRoot()
+    {
+        // Arrange
+        await SetupDatabase(62011, config =>
+        {
+            config.TvShowDownloadTasksCount = 1;
+            config.TvShowSeasonDownloadTasksCount = 1;
+            config.TvShowEpisodeDownloadTasksCount = 1;
+        });
+        var dbContext = IDbContext;
+        var target = await dbContext.DownloadTaskTvShowEpisodeFile.AsTracking().SingleAsync(CancellationToken);
+        var paths = Mock.Container.Resolve<IPathProvider>();
+        target.DirectoryMeta.DownloadRootPath = paths.DefaultDownloadsDestinationFolder;
+        target.DirectoryMeta.TvShowFolder = "../ShowsSibling";
+        target.DirectoryMeta.SeasonFolder = "Season1";
+        target.DownloadStatus = DownloadStatus.Completed;
+        dbContext.Entry(target).State = EntityState.Modified;
+        await dbContext.SaveChangesAsync(CancellationToken);
+
+        var outsideDirectory = Path.Combine(paths.DefaultDownloadsDestinationFolder, "ShowsSibling", "Season1");
+        var outsideParentDirectory = Path.GetDirectoryName(outsideDirectory)!;
+        var categoryDirectory = target.DirectoryMeta.GetDownloadCategoryDirectory(target.DownloadTaskType);
+        SetupFileSystem(fs =>
+        {
+            fs.AddDirectory(categoryDirectory);
+            fs.AddDirectory(outsideDirectory);
+        });
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new CleanUpDownloadTaskFoldersCommand(target.ToKey()));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var fs = Mock.Container.Resolve<IFileSystem>();
+        fs.Directory.Exists(outsideDirectory).ShouldBeTrue();
+        fs.Directory.Exists(outsideParentDirectory).ShouldBeTrue();
+        fs.Directory.Exists(categoryDirectory).ShouldBeTrue();
+    }
 }
