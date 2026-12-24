@@ -2354,7 +2354,7 @@ public class TelemetryUnitTests : BaseUnitTest
                 (_, name, properties, _, _, _) => events.Add((name, properties!))
             )
             .Returns(true)
-            .Verifiable(Times.Exactly(9));
+            .Verifiable(Times.Exactly(10));
         using var telemetry = new Telemetry(
             client.Object,
             Mock.Container.Resolve<IAppBuildInfo>(),
@@ -2396,6 +2396,18 @@ public class TelemetryUnitTests : BaseUnitTest
         telemetry.PlexAccessRefreshFinished(
             42,
             TelemetryTrigger.Manual,
+            Result.Ok(
+                new PlexLibraryAccessRefreshResponse
+                {
+                    OfflineServers = [],
+                    FailedServers = [13],
+                    Reports = [],
+                }
+            )
+        );
+        telemetry.PlexAccessRefreshFinished(
+            42,
+            TelemetryTrigger.Manual,
             Result.Ok(new PlexLibraryAccessRefreshResponse { OfflineServers = [], Reports = [] })
         );
         telemetry.PlexAccessRefreshFinished(
@@ -2416,13 +2428,14 @@ public class TelemetryUnitTests : BaseUnitTest
                 nameof(TelemetryOutcome.Partial),
                 nameof(TelemetryOutcome.Cancelled),
                 nameof(TelemetryOutcome.Partial),
+                nameof(TelemetryOutcome.Partial),
                 nameof(TelemetryOutcome.Succeeded),
                 nameof(TelemetryOutcome.Succeeded),
             ]);
         events.ShouldAllBe(x => !x.Properties.ContainsKey(TelemetryProperty.AccountId));
         events[0].Properties[TelemetryProperty.Trigger].ShouldBe(nameof(TelemetryTrigger.Manual));
-        events[7].Properties[TelemetryProperty.Trigger].ShouldBe(nameof(TelemetryTrigger.Scheduled));
-        var reportProperties = events[7].Properties;
+        events[8].Properties[TelemetryProperty.Trigger].ShouldBe(nameof(TelemetryTrigger.Scheduled));
+        var reportProperties = events[8].Properties;
         reportProperties[TelemetryProperty.Accounts.GrantedCount].ShouldBe(1);
         reportProperties[TelemetryProperty.Accounts.UpdatedCount].ShouldBe(1);
         reportProperties[TelemetryProperty.Accounts.RevokedCount].ShouldBe(1);

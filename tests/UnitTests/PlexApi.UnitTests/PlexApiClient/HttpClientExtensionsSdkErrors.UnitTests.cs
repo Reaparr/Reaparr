@@ -125,6 +125,27 @@ public class HttpClientExtensionsSdkErrorsUnitTests : BaseUnitTest
     }
 
     [Test]
+    [Arguments("")]
+    [Arguments("   ")]
+    [Arguments("null")]
+    public async Task ShouldReturn502_WhenTypedSuccessResponseHasEmptyOrNullPayload(string body)
+    {
+        // Arrange
+        using var fixture = new PlexApiHttpClientFixture(Log);
+        var factory = fixture.CreateFactory(HttpStatusCode.OK, body);
+        using var client = factory.CreateClient(new PlexApiClientOptions { ConnectionUrl = "http://plex.test" });
+
+        // Act
+        var result = await client.General.GetIdentityAsync(CancellationToken).ToResponse();
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(2);
+        result.Has502BadGatewayError().ShouldBeTrue();
+        result.HasError<ExceptionalError>().ShouldBeFalse();
+    }
+
+    [Test]
     [Arguments("Bad Gateway")]
     [Arguments("  502 Bad Gateway  ")]
     public async Task ShouldReturn502_WhenSuccessfulResponseContainsPlainProxyError(string body)

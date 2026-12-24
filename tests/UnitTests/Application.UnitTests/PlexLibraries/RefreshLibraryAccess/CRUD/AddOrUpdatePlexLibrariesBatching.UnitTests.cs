@@ -168,12 +168,20 @@ public class AddOrUpdatePlexLibrariesBatchingUnitTests : BaseUnitTest<AddOrUpdat
         );
         Mock.SetupCommand(It.IsAny<InvalidateLibraryComparisonJobsCommand>).ReturnsAsync(Result.Ok());
         Mock.SetupCommand(It.IsAny<ScheduleAffectedLibraryComparisonJobsCommand>).ReturnsAsync(Result.Ok());
+        Mock.SetupCommand(() => new CancelLibrarySyncJobCommand(disabledId))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
 
         // Act
         var result = await Sut.ExecuteAsync(request, CancellationToken);
 
         // Assert
-        reads.LibraryReads.ShouldBe(2); // Existing-library lookup and one revoked-title lookup.
+        reads.LibraryReads.ShouldBe(2); // Existing libraries, then revoked titles and remaining sync eligibility.
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<CancelLibrarySyncJobCommand>(), It.IsAny<CancellationToken>()), Times.Once());
         var expected = revoked.Select(x => (x.Id, x.Title)).ToList();
         result
             .Value.Single()

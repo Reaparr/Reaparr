@@ -9,6 +9,7 @@ public class ValidatePlexTokenIntegrationTests : BaseIntegrationTests
     {
         // Arrange
         const string replacement = "replacement-token";
+        var validatedTokens = new List<string>();
         var checkedAt = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
         using var container = await CreateContainer(93207, config =>
         {
@@ -21,7 +22,9 @@ public class ValidatePlexTokenIntegrationTests : BaseIntegrationTests
                             Result<ValidatePlexTokenCommandResult>
                         >(
                             (command, _) =>
-                                Task.FromResult(
+                            {
+                                validatedTokens.Add(command.AuthenticationToken);
+                                return Task.FromResult(
                                     Result.Ok(
                                         new ValidatePlexTokenCommandResult
                                         {
@@ -38,7 +41,8 @@ public class ValidatePlexTokenIntegrationTests : BaseIntegrationTests
                                             SubscriptionStatus = PlexSubscriptionStatus.RemoteWatchPass,
                                         }
                                     )
-                                )
+                                );
+                            }
                         )
                     )
                     .As<ICommandExecutor>();
@@ -54,23 +58,25 @@ public class ValidatePlexTokenIntegrationTests : BaseIntegrationTests
             CancellationToken
         );
         var account = await db.PlexAccounts.AsNoTracking().SingleAsync(CancellationToken);
+        account.GetAuthToken.ShouldBe("original-token");
+        account.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.PlexPass);
         using var client = container.GetApiClient();
         await client.SignIn();
+        var request = new ValidatePlexTokenEndpointRequest
+        {
+            PlexAccountId = account.Id,
+            DisplayName = account.DisplayName,
+            ManualAuthenticationToken = replacement,
+        };
 
         // Act
         var validation = await client.POSTAsync<
             ValidatePlexTokenEndpoint,
             ValidatePlexTokenEndpointRequest,
             ResultDTO<ValidatePlexTokenEndpointResponse>
-        >(
-            new ValidatePlexTokenEndpointRequest
-            {
-                PlexAccountId = account.Id,
-                DisplayName = account.DisplayName,
-                ManualAuthenticationToken = replacement,
-            }
-        );
+        >(request);
         validation.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        validation.Result.IsSuccess.ShouldBeTrue();
         validation.Result.Errors.ShouldBeEmpty();
         var draft = validation.Result.Value.ShouldNotBeNull();
         draft.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.RemoteWatchPass);
@@ -87,9 +93,9 @@ public class ValidatePlexTokenIntegrationTests : BaseIntegrationTests
             account.ToDTO() with
             {
                 CustomAuthenticationToken = draft.CustomAuthenticationToken,
-                SubscriptionStatus = draft.SubscriptionStatus,
                 IsValidated = draft.IsValidated,
                 ValidatedAt = draft.ValidatedAt,
+                SubscriptionStatus = draft.SubscriptionStatus,
             },
             DefaultJsonSerializerOptions.ConfigStandard,
             CancellationToken
@@ -105,13 +111,29 @@ public class ValidatePlexTokenIntegrationTests : BaseIntegrationTests
         result.IsSuccess.ShouldBeTrue();
         result.Errors.ShouldBeEmpty();
         result.Value.ShouldNotBeNull().Id.ShouldBe(account.Id);
-        // Updating to a different token resets the subscription status: the update
-        // endpoint never trusts the client's value nor re-validates inline.
+        // Replacing a token invalidates the old subscription; the client cannot set its replacement.
         result.Value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Unknown);
+        validatedTokens.ShouldBe([replacement]);
         var saved = await db.PlexAccounts.AsNoTracking().SingleAsync(CancellationToken);
         saved.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Unknown);
         (saved.Id, saved.GetAuthToken, saved.IsValidated, saved.ValidatedAt).ShouldBe(
             (account.Id, replacement, true, checkedAt)
+        );
+
+        // Only validation against the now-current token can persist the subscription returned by Plex.
+        var current = await client.POSTAsync<
+            ValidatePlexTokenEndpoint,
+            ValidatePlexTokenEndpointRequest,
+            ResultDTO<ValidatePlexTokenEndpointResponse>
+        >(request);
+        current.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        current.Result.IsSuccess.ShouldBeTrue();
+        current.Result.Errors.ShouldBeEmpty();
+        current.Result.Value.ShouldNotBeNull().SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.RemoteWatchPass);
+        validatedTokens.ShouldBe([replacement, replacement]);
+        var confirmed = await db.PlexAccounts.AsNoTracking().SingleAsync(CancellationToken);
+        (confirmed.Id, confirmed.GetAuthToken, confirmed.SubscriptionStatus).ShouldBe(
+            (account.Id, replacement, PlexSubscriptionStatus.RemoteWatchPass)
         );
     }
 }

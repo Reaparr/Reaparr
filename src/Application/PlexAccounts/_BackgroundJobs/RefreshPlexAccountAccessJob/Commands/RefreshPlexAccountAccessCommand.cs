@@ -175,7 +175,10 @@ public class RefreshPlexAccountAccessCommandHandler
                     ? PlexSubscriptionStatus.Unknown
                     : validationResult.Value.SubscriptionStatus;
                 await ctx.SaveChangesAsync(ct);
-                return (true, rejected ? await RevokeAllAccess(current, wasValidated, ct) : null);
+                if (!rejected)
+                    return (true, null);
+                var report = await RevokeServerLibraryLinks.RemoveAllAsync(ctx, current, null, ct);
+                return (true, new RevokedAccess(report, wasValidated));
             }
 
             var applied = budget is null
@@ -205,8 +208,14 @@ public class RefreshPlexAccountAccessCommandHandler
                         "Revoked access for Plex account {PlexAccountName} after token rejection",
                         revoked.Server.PlexAccountName
                     );
+                var libraryReport = new PlexLibraryAccessRefreshResponse
+                {
+                    Reports = revoked.Server.RevokedLibraryAccess,
+                    OfflineServers = [],
+                };
+                _notifications.TrackPlexServerAccessChanged(revoked.Server, libraryReport);
                 var revocationCancelResult = await CancelSyncJobsWithoutEnabledAccess(
-                    revoked.LibraryIds,
+                    libraryReport.Reports.SelectMany(x => x.Data).Select(x => x.PlexLibraryId).ToList(),
                     cancellationToken
                 );
                 if (revocationCancelResult.IsCancelledOrFailed)
@@ -217,16 +226,17 @@ public class RefreshPlexAccountAccessCommandHandler
                     errors.AddRange(revocationCancelResult.LogIfFailed().Errors);
                     continue;
                 }
-                var response = ToDTO(revoked.Server, revoked.Library);
+                var response = ToDTO(revoked.Server, libraryReport);
                 _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, Result.Ok(response), response);
-                _notifications.TrackPlexServerAccessChanged(revoked.Server, revoked.Library);
                 rapports.Add(response);
                 continue;
             }
 
             if (budget is not null && budget.Remaining <= TimeSpan.Zero)
             {
-                errors.AddRange(budget.Expired().LogIfFailed().Errors);
+                var expired = budget.Expired().LogIfFailed();
+                _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, expired);
+                errors.AddRange(expired.Errors);
                 continue;
             }
             var serverAccessResult = await _commandExecutor.Send(
@@ -244,11 +254,15 @@ public class RefreshPlexAccountAccessCommandHandler
             {
                 serverAccessResult.LogIfFailed();
                 errors.AddRange(serverAccessResult.Errors);
-                _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, serverAccessResult);
-                continue;
+                if (serverAccessResult.ValueOrDefault is null)
+                {
+                    _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, serverAccessResult);
+                    continue;
+                }
             }
 
-            var serverAccessRapport = serverAccessResult.Value;
+            // A rebuild can fail after the server grants were committed. Finish their revocations first.
+            var serverAccessRapport = serverAccessResult.ValueOrDefault!;
             var lostServers = serverAccessRapport
                 .Access.Where(x => x.State == PlexAccessState.Revoked)
                 .Select(x => x.PlexServerId)
@@ -265,7 +279,11 @@ public class RefreshPlexAccountAccessCommandHandler
                 if (removal.IsCancelledOrFailed)
                 {
                     await TrackCommittedServerAccessAsync(serverAccessRapport);
-                    return removal.ToResult();
+                    _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, removal);
+                    if (removal.IsCancelled)
+                        return removal.LogIfFailed().ToResult();
+                    errors.AddRange(removal.LogIfFailed().Errors);
+                    continue;
                 }
                 removedHere = removal.Value;
                 serverAccessRapport.RevokedLibraryAccess.AddRange(removedHere);
@@ -279,7 +297,17 @@ public class RefreshPlexAccountAccessCommandHandler
             {
                 await TrackCommittedServerAccessAsync(serverAccessRapport);
                 _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, cancelResult);
-                return cancelResult.LogIfFailed().ToResult<List<RefreshPlexAccountAccessRapportDTO>>();
+                if (cancelResult.IsCancelled)
+                    return cancelResult.LogIfFailed().ToResult<List<RefreshPlexAccountAccessRapportDTO>>();
+                errors.AddRange(cancelResult.LogIfFailed().Errors);
+                continue;
+            }
+
+            if (serverAccessResult.IsFailed)
+            {
+                await TrackCommittedServerAccessAsync(serverAccessRapport);
+                _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, serverAccessResult);
+                continue;
             }
 
             var granted = serverAccessRapport
@@ -304,7 +332,9 @@ public class RefreshPlexAccountAccessCommandHandler
             if (remaining <= TimeSpan.Zero)
             {
                 await TrackCommittedServerAccessAsync(serverAccessRapport);
-                errors.AddRange(budget!.Expired().LogIfFailed().Errors);
+                var expired = budget!.Expired().LogIfFailed();
+                _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, expired);
+                errors.AddRange(expired.Errors);
                 continue;
             }
             using var timeout = remaining.HasValue ? new CancellationTokenSource(remaining.Value, _clock) : null;
@@ -385,58 +415,7 @@ public class RefreshPlexAccountAccessCommandHandler
             await _notifications.TrackPlexLibraryAccessChangedAsync(serverReport.PlexAccountId, libraryReport);
     }
 
-    private sealed record RevokedAccess(
-        RefreshPlexServerAccessRapport Server,
-        PlexLibraryAccessRefreshResponse Library,
-        List<int> LibraryIds,
-        bool WasValidated
-    );
-
-    private async Task<RevokedAccess> RevokeAllAccess(
-        PlexAccount plexAccount,
-        bool wasValidated,
-        CancellationToken cancellationToken
-    )
-    {
-        var plexServers = await _dbContext
-            .PlexAccountServers.Include(x => x.PlexServer)
-            .Where(x => x.PlexAccountId == plexAccount.Id)
-            .Select(x => new { x.PlexServerId, x.PlexServer!.Name })
-            .ToListAsync(cancellationToken);
-
-        var serverAccessRapport = new RefreshPlexServerAccessRapport(plexAccount.Id, plexAccount.DisplayName);
-        serverAccessRapport.Access.AddRange(
-            plexServers.Select(x => new RefreshPlexServerAccessRapportRow(
-                PlexAccessState.Revoked,
-                x.PlexServerId,
-                x.Name
-            ))
-        );
-
-        var libraryAccess = await BuildRevokedLibraryAccessResponse(
-            plexAccount,
-            serverAccessRapport,
-            cancellationToken
-        );
-
-        await _dbContext.BulkDeleteByIdsAsync(
-            libraryAccess.LostServerAccess,
-            (db, lostServerIds) =>
-                db.PlexAccountLibraries.Where(x =>
-                    x.PlexAccountId == plexAccount.Id && lostServerIds.Contains(x.PlexServerId)
-                ),
-            cancellationToken
-        );
-        await _dbContext
-            .PlexAccountServers.Where(x => x.PlexAccountId == plexAccount.Id)
-            .ExecuteDeleteAsync(cancellationToken);
-        return new RevokedAccess(
-            serverAccessRapport,
-            libraryAccess.Response,
-            libraryAccess.AffectedLibraryIds,
-            wasValidated
-        );
-    }
+    private sealed record RevokedAccess(RefreshPlexServerAccessRapport Server, bool WasValidated);
 
     private async Task<Result> CancelSyncJobsWithoutEnabledAccess(
         IReadOnlyCollection<int> affectedLibraryIds,
@@ -447,9 +426,9 @@ public class RefreshPlexAccountAccessCommandHandler
             return Result.Ok();
 
         var remainingEnabledLibraryIds = await _dbContext
-            .PlexAccountLibraries.Where(x => affectedLibraryIds.Contains(x.PlexLibraryId) && x.PlexAccount!.IsEnabled)
-            .Select(x => x.PlexLibraryId)
-            .Distinct()
+            .PlexLibraries.WhereCanSync(_dbContext)
+            .Where(x => affectedLibraryIds.Contains(x.Id))
+            .Select(x => x.Id)
             .ToListAsync(cancellationToken);
 
         foreach (var libraryId in affectedLibraryIds.Except(remainingEnabledLibraryIds))
@@ -462,46 +441,6 @@ public class RefreshPlexAccountAccessCommandHandler
                 return cancelResult.LogIfFailed();
         }
         return Result.Ok();
-    }
-
-    private async Task<(
-        PlexLibraryAccessRefreshResponse Response,
-        List<int> AffectedLibraryIds,
-        List<int> LostServerAccess
-    )> BuildRevokedLibraryAccessResponse(
-        PlexAccount plexAccount,
-        RefreshPlexServerAccessRapport serverAccessRapport,
-        CancellationToken cancellationToken
-    )
-    {
-        var lostServerAccess = serverAccessRapport
-            .Access.Where(x => x.State == PlexAccessState.Revoked)
-            .Select(x => x.PlexServerId)
-            .ToList();
-
-        var lostLibraryAccess = await _dbContext
-            .PlexAccountLibraries.IgnoreQueryFilters()
-            .Include(x => x.PlexLibrary)
-            .Include(x => x.PlexServer)
-            .Where(x => x.PlexAccountId == plexAccount.Id && lostServerAccess.Contains(x.PlexServerId))
-            .ToListAsync(cancellationToken);
-
-        var response = new PlexLibraryAccessRefreshResponse
-        {
-            Reports = lostLibraryAccess
-                .Select(x =>
-                    new PlexLibraryAccessRapport(
-                        plexAccount.DisplayName,
-                        x.PlexServerId,
-                        x.PlexServer!.Name
-                    ).AddRevoked(x.PlexLibraryId, x.PlexLibrary!.Name)
-                )
-                .ToList(),
-            OfflineServers = [],
-        };
-
-        var affectedLibraryIds = lostLibraryAccess.Select(x => x.PlexLibraryId).Distinct().ToList();
-        return (response, affectedLibraryIds, lostServerAccess);
     }
 
     private static RefreshPlexAccountAccessRapportDTO ToDTO(

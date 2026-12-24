@@ -28,8 +28,10 @@ public class QueueDeletePlexServerJobCommandHandler : ICommandHandler<QueueDelet
         var serverId = command.PlexServerId;
         var target = _dbContext.PlexServers.IgnoreIsEnabledAndDeletionStateFilters().Where(x => x.Id == serverId);
         var server = await target.Select(x => new { x.Name, x.DeletionState }).SingleOrDefaultAsync(cancellationToken);
-        if (server is null || server.DeletionState == PlexServerDeletionState.Deleting)
+        if (server is null)
             return Result.Ok();
+        if (server.DeletionState == PlexServerDeletionState.Deleting)
+            return await CheckDeletingAsync();
         if (server.DeletionState == PlexServerDeletionState.Pending)
             return await CheckPendingAsync();
 
@@ -53,19 +55,14 @@ public class QueueDeletePlexServerJobCommandHandler : ICommandHandler<QueueDelet
                 .SingleOrDefaultAsync(cancellationToken);
             return current switch
             {
-                null or PlexServerDeletionState.Deleting => Result.Ok(),
+                null => Result.Ok(),
+                PlexServerDeletionState.Deleting => await CheckDeletingAsync(),
                 PlexServerDeletionState.Pending => await CheckPendingAsync(),
                 _ => Conflict(),
             };
         }
 
-        var scheduled = await Result.Try(() =>
-            _scheduler.ExecuteJob<DeletePlexServerJob, DeletePlexServerJobUpdateDTO>(
-                DeletePlexServerJob.GetJobKey(serverId),
-                new DeletePlexServerJobUpdateDTO(serverId, ServerName: server.Name),
-                CancellationToken.None
-            )
-        );
+        var scheduled = await ScheduleAsync();
         // A retry can arrive while the previous failed firing is still returning to Quartz.
         if (scheduled.IsCancelledOrFailed || scheduled.Value == DateTimeOffset.MinValue)
         {
@@ -86,6 +83,22 @@ public class QueueDeletePlexServerJobCommandHandler : ICommandHandler<QueueDelet
             await _scheduler.Exists(DeletePlexServerJob.GetJobKey(serverId), cancellationToken)
                 ? Result.Ok()
                 : Conflict();
+
+        // ExecuteJob leaves a live job alone and recreates an interrupted one-shot deletion.
+        async Task<Result> CheckDeletingAsync()
+        {
+            var resumed = await ScheduleAsync();
+            return resumed.IsCancelledOrFailed ? resumed.ToResult().LogIfFailed() : Result.Ok();
+        }
+
+        Task<Result<DateTimeOffset>> ScheduleAsync() =>
+            Result.Try(() =>
+                _scheduler.ExecuteJob<DeletePlexServerJob, DeletePlexServerJobUpdateDTO>(
+                    DeletePlexServerJob.GetJobKey(serverId),
+                    new DeletePlexServerJobUpdateDTO(serverId, ServerName: server.Name),
+                    CancellationToken.None
+                )
+            );
 
         static Result Conflict() =>
             Result

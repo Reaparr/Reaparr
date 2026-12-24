@@ -265,6 +265,11 @@ public class AddOrUpdatePlexAccountServersCommandHandlerUnitTests
             })
             .ToListAsync();
         controlBefore.Count.ShouldBe(plexServers.Count);
+        (
+            await dbContext
+                .PlexServers.Where(x => x.Id == plexServers[1].Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsEnabled, false), CancellationToken)
+        ).ShouldBe(1);
         var retainedServers = new[] { plexServers[0], plexServers[2] };
         var serverAccessTokens = retainedServers
             .Select(
@@ -455,6 +460,84 @@ public class AddOrUpdatePlexAccountServersCommandHandlerUnitTests
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldPreserveAllGrants_WhenCredentialChangesOrLateRemovalFails(bool replaced)
+    {
+        // Arrange
+        await SetupDatabase(71006, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexServerCount = 2;
+        });
+        using var db = IDbContext;
+        var account = await db.PlexAccounts.SingleAsync(CancellationToken);
+        var retained = await db.PlexServers.OrderBy(x => x.Id).FirstAsync(CancellationToken);
+        var grants = db
+            .PlexAccountServers.OrderBy(x => x.PlexServerId)
+            .Select(x => new
+            {
+                x.PlexAccountId,
+                x.PlexServerId,
+                x.AuthToken,
+                x.AuthTokenCreationDate,
+                x.IsServerOwned,
+            });
+        var before = await grants.ToListAsync(CancellationToken);
+        before.Count.ShouldBe(2);
+        before[0].PlexServerId.ShouldBe(retained.Id);
+        var command = new AddOrUpdatePlexAccountServersCommand(
+            account.Id,
+            [
+                new ServerAccessTokenDTO
+                {
+                    PlexAccountId = account.Id,
+                    MachineIdentifier = retained.MachineIdentifier,
+                    AccessToken = "new-server-token",
+                    IsServerOwned = !before[0].IsServerOwned,
+                },
+            ],
+            new HashSet<string> { retained.MachineIdentifier }
+        )
+        {
+            ExpectedAccountToken = account.GetAuthToken,
+        };
+        if (replaced)
+            (
+                await db.PlexAccounts.ExecuteUpdateAsync(
+                    s =>
+                        s.SetProperty(x => x.Password, string.Empty)
+                            .SetProperty(x => x.CustomAuthenticationToken, "replacement-token"),
+                    CancellationToken
+                )
+            ).ShouldBe(1);
+        else
+            await ((DbContext)db).Database.ExecuteSqlRawAsync(
+                "CREATE TRIGGER RejectLateRemoval BEFORE DELETE ON PlexAccountServers "
+                    + "WHEN EXISTS (SELECT 1 FROM PlexAccountServers WHERE AuthToken = 'new-server-token') "
+                    + "BEGIN SELECT RAISE(ABORT, 'Late grant removal failed'); END;",
+                CancellationToken
+            );
+
+        // Act
+        var result = await TestHandlerExecuteAsync<RefreshPlexServerAccessRapport>(command);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        result.ValueOrDefault.ShouldBeNull();
+        if (replaced)
+            result.ToResultDTO().StatusCode.ShouldBe(StatusCodes.Status409Conflict);
+        else
+            result
+                .Errors.Single()
+                .ShouldBeOfType<ExceptionalError>()
+                .Exception.Message.ShouldContain("Late grant removal failed");
+        (await grants.ToListAsync(CancellationToken)).ShouldBe(before);
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldPersistAccessAndReturnFailure_WhenMediaOverviewRebuildFails()
     {
         // Arrange
@@ -493,7 +576,12 @@ public class AddOrUpdatePlexAccountServersCommandHandlerUnitTests
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(1);
+        result.Errors.Single().Message.ShouldBe("Rebuild failed");
+        var report = result.ValueOrDefault.ShouldNotBeNull();
+        report.PlexAccountId.ShouldBe(plexAccount.Id);
+        report.Access.ShouldBe([
+            new RefreshPlexServerAccessRapportRow(PlexAccessState.Granted, plexServer.Id, plexServer.Name),
+        ]);
         var associations = await IDbContext
             .PlexAccountServers.Where(x => x.PlexAccountId == plexAccount.Id)
             .Select(x => new

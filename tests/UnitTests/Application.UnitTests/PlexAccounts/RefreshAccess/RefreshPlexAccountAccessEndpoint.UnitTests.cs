@@ -16,6 +16,7 @@ public class RefreshPlexAccountAccessEndpointUnitTests
     [Arguments(0, TelemetryOutcome.Succeeded)]
     [Arguments(7, TelemetryOutcome.Succeeded)]
     [Arguments(0, TelemetryOutcome.Failed)]
+    [Arguments(0, TelemetryOutcome.Partial)]
     [Arguments(7, TelemetryOutcome.Failed)]
     [Arguments(7, TelemetryOutcome.Rejected)]
     [Arguments(7, TelemetryOutcome.Cancelled)]
@@ -35,6 +36,7 @@ public class RefreshPlexAccountAccessEndpointUnitTests
         var reports = new List<RefreshPlexAccountAccessRapportDTO> { new(7, "Target account") { Access = [] } };
         var commandResult = outcome switch
         {
+            TelemetryOutcome.Partial => Result.Ok(reports).WithError(new ExceptionalError(failure)),
             TelemetryOutcome.Failed => Result.Fail<List<RefreshPlexAccountAccessRapportDTO>>(
                 new ExceptionalError(failure)
             ),
@@ -56,9 +58,10 @@ public class RefreshPlexAccountAccessEndpointUnitTests
         {
             TelemetryOutcome.Succeeded => TelemetryOutcome.Accepted,
             TelemetryOutcome.Cancelled => TelemetryOutcome.Cancelled,
+            TelemetryOutcome.Partial => TelemetryOutcome.Partial,
             _ => TelemetryOutcome.Failed,
         };
-        var expectedIssues = outcome == TelemetryOutcome.Failed ? 1 : 0;
+        var expectedIssues = outcome is TelemetryOutcome.Failed or TelemetryOutcome.Partial ? 1 : 0;
         var user = new Mock<IUserService>(MockBehavior.Strict);
         using var source = new ActivitySource(TelemetryProtocol.ActivitySourceName);
         var client = new Mock<IPostHogClient>(MockBehavior.Strict);
@@ -146,13 +149,12 @@ public class RefreshPlexAccountAccessEndpointUnitTests
         response.Response.ShouldNotBeNull();
         response.Response.IsSuccess.ShouldBe(outcome == TelemetryOutcome.Succeeded);
         response.Response.Errors.Count.ShouldBe(outcome == TelemetryOutcome.Succeeded ? 0 : 1);
-        if (outcome == TelemetryOutcome.Succeeded)
+        if (outcome is TelemetryOutcome.Succeeded or TelemetryOutcome.Partial)
             response.Response.Value.ShouldBeEquivalentTo(reports);
         else
-        {
             response.Response.Value.ShouldBeNull();
+        if (outcome != TelemetryOutcome.Succeeded)
             response.Response.Errors.Single().Message.ShouldBe(commandResult.Errors.Single().Message);
-        }
         client.Verify(
             x =>
                 x.CaptureException(

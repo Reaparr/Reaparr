@@ -140,6 +140,7 @@ public class ValidatePlexTokenEndpointUnitTests
     [Arguments(false, true, false)]
     [Arguments(true, true, false)]
     [Arguments(true, false, true)]
+    [Arguments(false, false, true)]
     public async Task ShouldApplyOnlyCurrentTokenValidation_WhenEditingAccount(
         bool accepted,
         bool replaced,
@@ -229,13 +230,24 @@ public class ValidatePlexTokenEndpointUnitTests
         );
         var persisted = await db.PlexAccounts.AsNoTracking().SingleAsync(CancellationToken);
         persisted.GetAuthToken.ShouldBe(replaced ? "replacement" : "Saved-Token");
-        persisted.IsValidated.ShouldBe(sameToken || !accepted);
-        persisted.ValidatedAt.ShouldBe(sameToken ? checkedAt : previous);
+        var validated = sameToken ? accepted : !accepted;
+        persisted.IsValidated.ShouldBe(validated);
+        persisted.ValidatedAt.ShouldBe(
+            sameToken
+                ? accepted
+                    ? checkedAt
+                    : null
+                : previous
+        );
         persisted.SubscriptionStatus.ShouldBe(
-            sameToken ? PlexSubscriptionStatus.PlexPass : PlexSubscriptionStatus.RemoteWatchPass
+            sameToken
+                ? accepted
+                    ? PlexSubscriptionStatus.PlexPass
+                    : PlexSubscriptionStatus.Unknown
+                : PlexSubscriptionStatus.RemoteWatchPass
         );
         var access = await db.GetPlexServerTokenAsync(link.PlexServerId, CancellationToken);
-        access.IsSuccess.ShouldBe(sameToken || !accepted);
+        access.IsSuccess.ShouldBe(validated);
         if (access.IsSuccess)
             (access.Value.PlexAccountId, access.Value.AuthToken).ShouldBe((account.Id, link.AuthToken));
         else
@@ -418,33 +430,41 @@ public class ValidatePlexTokenEndpointUnitTests
     public async Task ShouldReturnFailedResult_WhenCommandExecutionFails()
     {
         // Arrange
-        var seed = new Seed(203961);
-        var testAccountDTO = FakeData.GetPlexAccount(seed).Generate().ToDTO();
-        testAccountDTO.Username = "testuser";
-        testAccountDTO.Password = string.Empty;
-        testAccountDTO.CustomAuthenticationToken = "failing-token";
-
+        await SetupDatabase(203961, config => config.PlexAccountCount = 1);
+        using var db = IDbContext;
+        var account = await db.PlexAccounts.SingleAsync(CancellationToken);
+        account.IsValidated.ShouldBeTrue();
+        var failure = ResultExtensions
+            .Create503ServiceUnavailableResult("Plex unavailable")
+            .ToResult<ValidatePlexTokenCommandResult>();
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<ValidatePlexTokenCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Fail("Command execution failed"));
+            .Setup(x => x.Send(new ValidatePlexTokenCommand(account.GetAuthToken), CancellationToken))
+            .ReturnsAsync(failure)
+            .Verifiable(Times.Once());
 
         // Act
         var endpointResult = await TestEndpointHandleAsync(
             new ValidatePlexTokenEndpointRequest
             {
-                DisplayName = testAccountDTO.DisplayName,
-                ManualAuthenticationToken = testAccountDTO.AuthenticationToken,
+                PlexAccountId = account.Id,
+                DisplayName = account.DisplayName,
+                ManualAuthenticationToken = account.GetAuthToken,
             }
         );
-        var result = endpointResult.Response;
 
         // Assert
-        result.ShouldNotBeNull();
+        endpointResult.StatusCode.ShouldBe(StatusCodes.Status503ServiceUnavailable);
+        var result = endpointResult.Response.ShouldNotBeNull();
         result.IsSuccess.ShouldBeFalse();
-        result.Errors.ShouldNotBeEmpty();
-
-        Mock.Mock<ICommandExecutor>()
-            .Verify(x => x.Send(It.IsAny<ValidatePlexTokenCommand>(), It.IsAny<CancellationToken>()), Times.Once());
+        result.Value.ShouldBeNull();
+        result.Errors.Single().Message.ShouldBe("Plex unavailable");
+        var after = await db.PlexAccounts.AsNoTracking().SingleAsync(CancellationToken);
+        (after.GetAuthToken, after.IsValidated, after.ValidatedAt, after.SubscriptionStatus).ShouldBe(
+            (account.GetAuthToken, true, account.ValidatedAt, account.SubscriptionStatus)
+        );
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
+        Mock.Mock<ITelemetry>().Verify(x => x.PlexAuthenticationProcessed(account.Id, failure, null), Times.Once());
     }
 
     [Test]
