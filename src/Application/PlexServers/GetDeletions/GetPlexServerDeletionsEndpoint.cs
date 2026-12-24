@@ -2,10 +2,16 @@ namespace Reaparr.Application;
 
 public sealed record PlexServerDeletionDTO(int PlexServerId, string ServerName);
 
-public sealed class GetPlexServerDeletionsEndpoint(IReaparrDbContext db, ILogger log)
-    : EndpointWithoutRequest<ResultDTO<List<PlexServerDeletionDTO>>>
+public sealed class GetPlexServerDeletionsEndpoint : EndpointWithoutRequest<ResultDTO<List<PlexServerDeletionDTO>>>
 {
-    private readonly ILogger _log = log.ForContext<GetPlexServerDeletionsEndpoint>();
+    private readonly IReaparrDbContext _db;
+    private readonly ILogger _log;
+
+    public GetPlexServerDeletionsEndpoint(IReaparrDbContext db, ILogger log)
+    {
+        _db = db;
+        _log = log.ForContext<GetPlexServerDeletionsEndpoint>();
+    }
 
     public override void Configure()
     {
@@ -16,7 +22,7 @@ public sealed class GetPlexServerDeletionsEndpoint(IReaparrDbContext db, ILogger
     public override async Task HandleAsync(CancellationToken ct)
     {
         _log.Here().DebugApiCall(HttpContext);
-        var items = await db
+        var items = await _db
             .PlexServers.IgnoreIsEnabledAndDeletionStateFilters()
             .Where(x => x.DeletionState == PlexServerDeletionState.Failed)
             .OrderBy(x => x.Id)

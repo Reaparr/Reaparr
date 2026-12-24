@@ -42,6 +42,7 @@ internal sealed class OpenApiAddExtraTypes(Func<JsonTypeInfo, string?> createSch
         typeof(MediaQueryFilterDTO),
         typeof(CheckAllConnectionStatusUpdateDTO),
         typeof(DownloadJobUpdateDTO),
+        typeof(PlexServerDeletionCategory),
         typeof(DeletePlexServerJobUpdateDTO),
         typeof(InspectPlexServerJobUpdateDTO),
         typeof(MoveDownloadFileJobUpdateDTO),
