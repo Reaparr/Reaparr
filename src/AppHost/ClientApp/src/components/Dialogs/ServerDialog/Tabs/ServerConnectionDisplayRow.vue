@@ -83,6 +83,7 @@ const preferredConnectionId = computed<number>({
 });
 
 function checkPlexConnection(plexServerConnectionId: number) {
+	dialogStore.openCheckServerConnectionsDialog({ plexServersWithConnectionIds: { [get(plexServerId)]: [plexServerConnectionId] } });
 	useSubscription(
 		serverConnectionStore.checkServerConnection(plexServerConnectionId).subscribe(),
 	);

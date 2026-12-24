@@ -97,6 +97,8 @@ describe('Add Plex account to Reaparr', () => {
 		cy.wait('@getLibrariesAfterRetry');
 
 		cy.getCy('account-dialog-form').should('not.exist');
+		cy.getCy('check-server-connection-dialog-hide-btn').click();
+		cy.getCy('check-server-connection-dialog').should('not.exist');
 		cy.getCy('account-card-id-99').should('be.visible');
 	});
 

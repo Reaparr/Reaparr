@@ -89,6 +89,9 @@ export const useServerConnectionStore = defineStore(StoreNames.ServerConnectionS
      */
 		checkServerStatus(plexServerId: number) {
 			telemetry.serverConnectionsTestRequested(plexServerId, state.serverConnections);
+			for (const connection of state.serverConnections) {
+				if (connection.plexServerId === plexServerId) signalRStore.clearServerConnectionCheckStatusProgress(connection.id);
+			}
 			actions.setConnectionsLoadingForServer(plexServerId, true);
 			return plexServerConnectionApi.checkAllConnectionsStatusByPlexServerEndpoint(plexServerId).pipe(
 				switchMap((response) => response.isSuccess ? actions.refreshPlexServerConnections() : of(response)),

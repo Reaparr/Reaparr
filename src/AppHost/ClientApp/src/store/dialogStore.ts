@@ -1,9 +1,7 @@
 import { acceptHMRUpdate, defineStore } from 'pinia';
 import { reactive, toRefs } from 'vue';
-import { concat, defer, from, merge, type Observable, of, Subject } from 'rxjs';
-import { filter, map, switchMap, tap } from 'rxjs/operators';
-import { JobStatus, JobTypes } from '@dto';
-import { type AccessRefreshTarget, useBackgroundJobsStore } from '@store';
+import { type Observable, of, Subject } from 'rxjs';
+import type { AccessRefreshTarget } from '@store';
 import { DialogType } from '@enums';
 import { StoreNames, type IAccountDialog, type IAlert, type IConnectionDialog, type IDialogState, type IHelp, type ISetupResult } from '@interfaces';
 import type {
@@ -36,29 +34,7 @@ export const useDialogStore = defineStore(StoreNames.DialogStore, () => {
 		openDialog(name: DialogType, id?: number): void {
 			state.dialogUpdate.next({ name, state: true, data: {} as unknown, id });
 		},
-		openOnServerInspection(): Observable<number[]> {
-			const jobs = useBackgroundJobsStore();
-			const recovered = jobs.getReconciled().pipe(
-				switchMap((previous) => from(jobs.running.values()).pipe(
-					filter((job) => {
-						const prior = previous.get(job.id);
-						return !prior || prior.jobStartTime !== job.jobStartTime || !Array.isArray(prior.data?.plexServerIds);
-					}),
-				)),
-			);
-			return concat(
-				defer(() => from(jobs.running.values())),
-				merge(jobs.getInspectPlexServerJobUpdate(JobStatus.Started), recovered),
-			).pipe(
-				filter((job) => job.jobType === JobTypes.InspectPlexServerJob),
-				filter(({ data }) => Array.isArray(data?.plexServerIds)),
-				map(({ data }): number[] => data.plexServerIds),
-				tap((ids) => actions.openCheckServerConnectionsDialog({
-					plexServersWithConnectionIds: Object.fromEntries(ids.map((id) => [id, []])),
-				})),
-			);
-		},
-		openCheckServerConnectionsDialog(data: CheckAllConnectionStatusUpdateDTO): void {
+		openCheckServerConnectionsDialog(data: CheckAllConnectionStatusUpdateDTO | { accountId: number }): void {
 			state.dialogUpdate.next({ name: DialogType.CheckServerConnectionDialogName, state: true, data });
 		},
 		openAccountDialog(data: IAccountDialog): void {

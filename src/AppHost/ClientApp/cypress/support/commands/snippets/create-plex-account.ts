@@ -50,6 +50,8 @@ Cypress.Commands.add('createPlexAccount', (account: PlexAccountDTO | null) => {
 
 	cy.getCy('account-dialog-save-button').click();
 	cy.getCy('account-dialog-form').should('not.exist');
+	cy.getCy('check-server-connection-dialog-hide-btn').click();
+	cy.getCy('check-server-connection-dialog').should('not.exist');
 	cy.getCy('account-card-id-99').should('exist');
 });
 

@@ -82,6 +82,14 @@ describe('Same-tab dialog sessions', () => {
 						progress.publish(MessageTypes.JobStatusUpdate, generateJobStatusUpdate({
 							jobType: JobTypes.InspectPlexServerJob, jobStatus: JobStatus.Started, data: { plexServerIds: [serverId] },
 						}));
+						progress.publish(MessageTypes.JobStatusUpdate, generateJobStatusUpdate({
+							jobType: JobTypes.CheckAllConnectionsStatusByPlexServerJob, jobStatus: JobStatus.Started,
+							data: { plexServersWithConnectionIds: { [serverId]: [plexServerConnections[0]!.id] } },
+							partial: { id: `connections-${round}` },
+						}));
+						cy.getCy('check-server-connection-dialog').should('not.exist');
+						cy.getCy('background-activity-button').click();
+						cy.getCy(JobTypes.CheckAllConnectionsStatusByPlexServerJob + 'activity-button').click();
 						cy.getCy('check-server-connection-dialog-progress').should('have.attr', 'data-completed', 'false').then(() => {
 							progress.publish(MessageTypes.ServerConnectionCheckStatusProgress, {
 								plexServerId: serverId, plexServerConnectionId: plexServerConnections[0]!.id, completed: true, connectionSuccessful: true,

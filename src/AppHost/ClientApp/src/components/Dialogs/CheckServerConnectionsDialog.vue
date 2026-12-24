@@ -2,7 +2,9 @@
 	<QCardDialog
 		full-height
 		:name="DialogType.CheckServerConnectionDialogName"
+		:type="scope"
 		cy="check-server-connection-dialog"
+		@opened="onOpened"
 		@closed="onClosed">
 		<template #top-row>
 			<!-- The total progress -->
@@ -136,12 +138,11 @@
 </template>
 
 <script setup lang="ts">
-import { useSubscription } from '@vueuse/rxjs';
 import { get, set } from '@vueuse/core';
-import type { ServerConnectionCheckStatusProgressDTO, PlexConnectionTypes } from '@dto';
+import type { CheckAllConnectionStatusUpdateDTO, ServerConnectionCheckStatusProgressDTO, PlexConnectionTypes } from '@dto';
 import { DialogType } from '@enums';
 import { clamp } from 'lodash-es';
-import { useDialogStore, useServerConnectionStore, useServerStore, useSignalrStore } from '@store';
+import { useAccountStore, useServerConnectionStore, useServerStore, useSignalrStore } from '@store';
 import Log from 'consola';
 
 interface IPlexServerNode {
@@ -159,17 +160,13 @@ interface IPlexServerNode {
 	children: IPlexServerNode[];
 }
 
-const connectionProgress = ref<ServerConnectionCheckStatusProgressDTO[]>([]);
 const expanded = ref<number[]>([]);
-/**
- * The plex server ids that are being checked
- */
-const plexServerIds = ref<number[]>([]);
+const scope = ref<CheckAllConnectionStatusUpdateDTO | { accountId: number } | null>(null);
 
 const { t } = useI18n();
 const serverStore = useServerStore();
 const connectionStore = useServerConnectionStore();
-const dialogStore = useDialogStore();
+const accountStore = useAccountStore();
 const signalrStore = useSignalrStore();
 
 const completedCount = computed(() => {
@@ -182,14 +179,28 @@ const totalPercentage = computed(() => {
 	}
 	return clamp(Math.round((get(completedCount) / get(plexServerNodes).length) * 100), 0, 100);
 });
-const plexServers = computed(() => serverStore.getServers(get(activeServerIds)));
-const activeServerIds = computed(() => (get(plexServerIds).length > 0
-	? get(plexServerIds)
-	: [...new Set(get(connectionProgress).map((x) => x.plexServerId))]));
+const plexServers = computed(() => get(activeServerIds).length ? serverStore.getServers(get(activeServerIds)) : []);
+const accountId = computed(() => {
+	const data = get(scope);
+	return data && 'accountId' in data ? data.accountId : undefined;
+});
+const selectedConnections = computed(() => {
+	const data = get(scope);
+	return data && 'plexServersWithConnectionIds' in data ? data.plexServersWithConnectionIds : undefined;
+});
+const activeServerIds = computed(() => {
+	const id = get(accountId);
+	if (id !== undefined) return accountStore.getAccount(id)?.plexServerAccess ?? [];
+	return Object.keys(get(selectedConnections) ?? {}).map(Number);
+});
+const connectionProgress = computed(() => signalrStore.serverConnectionCheckStatusProgress.filter((progress) => {
+	const ids = get(selectedConnections)?.[progress.plexServerId];
+	return get(activeServerIds).includes(progress.plexServerId) && (!ids?.length || ids.includes(progress.plexServerConnectionId));
+}));
 const getProgressText = computed(() => {
 	if (get(plexServers).length === 0) {
 		return t('components.check-server-connections-dialog.fetching-servers', {
-			displayName: t('general.error.unknown'),
+			displayName: get(accountId) === undefined ? t('general.error.unknown') : accountStore.getAccountDisplayName(get(accountId)!),
 		});
 	}
 	if (get(totalPercentage) === 100) {
@@ -209,7 +220,8 @@ const plexServerNodes = computed((): IPlexServerNode[] => {
 
 	return get(plexServers).map((server) => {
 		const serverHasProgress = get(connectionProgress).some((x) => x.plexServerId === server.id);
-		const connections = connectionStore.getServerConnectionsByServerId(server.id);
+		const ids = get(selectedConnections)?.[server.id];
+		const connections = connectionStore.getServerConnectionsByServerId(server.id).filter((connection) => !ids?.length || ids.includes(connection.id));
 		const mappedConnections = connections.map((connection): IPlexServerNode => {
 			const progress = getConnectionProgress(connection.id, server.id);
 
@@ -269,28 +281,14 @@ function getConnectionProgress(connectionId: number, serverId: number): ServerCo
 function isServer(node: IPlexServerNode): boolean {
 	return node.type === 'server';
 }
+function onOpened(data: CheckAllConnectionStatusUpdateDTO | { accountId: number } | null): void {
+	set(scope, data);
+}
 function onClosed(): void {
 	Log.debug('Resetting CheckServerConnectionsDialog');
-	set(plexServerIds, []);
-	set(connectionProgress, []);
+	set(scope, null);
 	set(expanded, []);
 }
-
-onMounted(() => {
-	useSubscription(
-		signalrStore
-			.getAllServerConnectionProgress()
-			.subscribe((connections) => {
-				set(connectionProgress, get(plexServerIds).length > 0
-					? connections.filter((progress) => get(plexServerIds).includes(progress.plexServerId))
-					: connections);
-			}),
-	);
-
-	useSubscription(dialogStore.openOnServerInspection().subscribe((ids) => {
-		set(plexServerIds, [...new Set([...get(plexServerIds), ...ids])]);
-	}));
-});
 </script>
 
 <style lang="scss">
