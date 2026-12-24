@@ -7,7 +7,7 @@ using Velopack.Sources;
 
 namespace Reaparr.Application.UnitTests;
 
-public class CheckForUpdatesCommandUnitTests : BaseUnitTest<CheckForUpdatesCommandHandler>
+public class CheckForUpdatesCommandUnitTests : BaseCommandUnitTest<CheckForUpdatesCommand>
 {
     [Test]
     [Arguments(true, false, false)]
@@ -48,6 +48,12 @@ public class CheckForUpdatesCommandUnitTests : BaseUnitTest<CheckForUpdatesComma
             rateLimited ? ResultExtensions.Create429TooManyRequestsResult("GitHub rate limited the update check")
             : cancelled ? ResultExtensions.TaskIsCancelled("GitHub update check")
             : Result.Fail("GitHub unavailable");
+        SetupDependencies(builder =>
+        {
+            builder.RegisterInstance<ILogger>(logger);
+            builder.RegisterInstance(appBuildInfo.Object).As<IAppBuildInfo>();
+            builder.RegisterInstance(mockManager.Object).As<UpdateManager>();
+        });
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<GetGitHubReleasesCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(failure.ToResult<IReadOnlyList<ReleaseNote>>())
@@ -59,14 +65,9 @@ public class CheckForUpdatesCommandUnitTests : BaseUnitTest<CheckForUpdatesComma
             .Returns(new SemanticVersion(0, 36, 0, "dev.1"))
             .Verifiable(desktop ? Times.Once() : Times.Never());
         mockManager.Setup(m => m.CheckForUpdatesAsync()).ReturnsAsync(updateInfo).Verifiable(Times.Once());
+
         // Act
-        var sut = new CheckForUpdatesCommandHandler(
-            logger,
-            Mock.Mock<ICommandExecutor>().Object,
-            appBuildInfo.Object,
-            mockManager.Object
-        );
-        var result = await sut.ExecuteAsync(new CheckForUpdatesCommand(), CancellationToken);
+        var result = await TestHandlerExecuteAsync<AppUpdateCheckResult>(new CheckForUpdatesCommand());
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
@@ -131,14 +132,18 @@ public class CheckForUpdatesCommandUnitTests : BaseUnitTest<CheckForUpdatesComma
         manager.Setup(x => x.AppId).Returns("Reaparr");
         manager.Setup(x => x.CurrentVersion).Returns(new SemanticVersion(0, 38, 0));
         manager.Setup(x => x.CheckForUpdatesAsync()).ReturnsAsync(updateInfo);
+        SetupDependencies(builder =>
+        {
+            builder.RegisterInstance(appBuildInfo.Object).As<IAppBuildInfo>();
+            builder.RegisterInstance(manager.Object).As<UpdateManager>();
+        });
         var executor = Mock.Mock<ICommandExecutor>();
         executor
             .Setup(x => x.Send(It.IsAny<GetGitHubReleasesCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Ok<IReadOnlyList<ReleaseNote>>(releaseNotes));
 
         // Act
-        var sut = new CheckForUpdatesCommandHandler(Log, executor.Object, appBuildInfo.Object, manager.Object);
-        var result = await sut.ExecuteAsync(new CheckForUpdatesCommand(), CancellationToken);
+        var result = await TestHandlerExecuteAsync<AppUpdateCheckResult>(new CheckForUpdatesCommand());
 
         // Assert
         result.Value.ReleaseNotes.Select(x => x.Version).ShouldBe(["v0.39.0"]);
@@ -165,12 +170,11 @@ public class CheckForUpdatesCommandUnitTests : BaseUnitTest<CheckForUpdatesComma
             null!,
             new Mock<IVelopackLocator>(MockBehavior.Loose).Object
         );
-        var sut = new CheckForUpdatesCommandHandler(
-            Log,
-            Mock.Mock<ICommandExecutor>().Object,
-            appBuildInfo,
-            manager.Object
-        );
+        SetupDependencies(builder =>
+        {
+            builder.RegisterInstance<IAppBuildInfo>(appBuildInfo);
+            builder.RegisterInstance(manager.Object).As<UpdateManager>();
+        });
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<GetGitHubReleasesCommand>(), CancellationToken))
             .ReturnsAsync(releasesResult)
@@ -178,7 +182,7 @@ public class CheckForUpdatesCommandUnitTests : BaseUnitTest<CheckForUpdatesComma
         manager.Setup(x => x.CheckForUpdatesAsync()).ReturnsAsync((UpdateInfo?)null).Verifiable(Times.Once());
 
         // Act
-        var result = await sut.ExecuteAsync(new CheckForUpdatesCommand(), CancellationToken);
+        var result = await TestHandlerExecuteAsync<AppUpdateCheckResult>(new CheckForUpdatesCommand());
 
         // Assert
         if (outcome == FallbackOutcome.Empty)
@@ -231,11 +235,15 @@ public class CheckForUpdatesCommandUnitTests : BaseUnitTest<CheckForUpdatesComma
                 .Setup(x => x.CheckForUpdatesAsync())
                 .ReturnsAsync((UpdateInfo?)null)
                 .Verifiable(installed ? Times.Once() : Times.Never());
+        SetupDependencies(builder =>
+        {
+            builder.RegisterInstance<IAppBuildInfo>(appBuildInfo);
+            builder.RegisterInstance(manager.Object).As<UpdateManager>();
+        });
         var executor = Mock.Mock<ICommandExecutor>();
-        var sut = new CheckForUpdatesCommandHandler(Log, executor.Object, appBuildInfo, manager.Object);
 
         // Act
-        var result = await sut.ExecuteAsync(new CheckForUpdatesCommand(), CancellationToken);
+        var result = await TestHandlerExecuteAsync<AppUpdateCheckResult>(new CheckForUpdatesCommand());
 
         // Assert
         if (failCheck)
@@ -282,22 +290,23 @@ public class CheckForUpdatesCommandUnitTests : BaseUnitTest<CheckForUpdatesComma
         manager.Setup(x => x.AppId).Returns("Reaparr");
         manager.Setup(x => x.CurrentVersion).Returns(new SemanticVersion(1, 0, 0));
         var failure = new HttpRequestException(message, null, status);
-        manager.Setup(x => x.CheckForUpdatesAsync()).ThrowsAsync(failure);
+        manager.Setup(x => x.CheckForUpdatesAsync()).ThrowsAsync(failure).Verifiable(Times.Once());
+        SetupDependencies(builder =>
+        {
+            builder.RegisterInstance<IAppBuildInfo>(new MockAppBuildInfo { RuntimeMode = "desktop" });
+            builder.RegisterInstance(manager.Object).As<UpdateManager>();
+        });
         var executor = Mock.Mock<ICommandExecutor>();
-        var sut = new CheckForUpdatesCommandHandler(
-            Log,
-            executor.Object,
-            new MockAppBuildInfo { RuntimeMode = "desktop" },
-            manager.Object
-        );
 
         // Act
-        var result = await sut.ExecuteAsync(new CheckForUpdatesCommand(), CancellationToken);
+        var result = await TestHandlerExecuteAsync<AppUpdateCheckResult>(new CheckForUpdatesCommand());
 
         // Assert
         result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
         result.HasStatusCode(429).ShouldBe(throttled);
         result.HasError<ExceptionalError>().ShouldBe(!throttled);
+        manager.Verify();
         executor.VerifyNoOtherCalls();
     }
 

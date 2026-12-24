@@ -8,6 +8,14 @@ namespace Reaparr.Application;
 /// </summary>
 public record CheckForUpdatesCommand : ICommand<Result<AppUpdateCheckResult>>;
 
+public class CheckForUpdatesCommandValidator : AbstractValidator<CheckForUpdatesCommand>
+{
+    public CheckForUpdatesCommandValidator()
+    {
+        RuleFor(x => x).NotNull();
+    }
+}
+
 public class CheckForUpdatesCommandHandler : ICommandHandler<CheckForUpdatesCommand, Result<AppUpdateCheckResult>>
 {
     private readonly ILogger _log;
