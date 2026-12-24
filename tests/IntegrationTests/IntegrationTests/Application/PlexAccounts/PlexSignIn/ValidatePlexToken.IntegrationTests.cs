@@ -48,6 +48,7 @@ public class ValidatePlexTokenIntegrationTests : BaseIntegrationTests
             p =>
                 p.SetProperty(x => x.Password, string.Empty)
                     .SetProperty(x => x.CustomAuthenticationToken, "original-token")
+                    .SetProperty(x => x.SubscriptionStatus, PlexSubscriptionStatus.PlexPass)
                     .SetProperty(x => x.IsValidated, false)
                     .SetProperty(x => x.ValidatedAt, (DateTime?)null),
             CancellationToken
@@ -80,12 +81,13 @@ public class ValidatePlexTokenIntegrationTests : BaseIntegrationTests
         beforeUpdate.GetAuthToken.ShouldBe("original-token");
         beforeUpdate.IsValidated.ShouldBeFalse();
         beforeUpdate.ValidatedAt.ShouldBeNull();
-        beforeUpdate.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Unknown);
+        beforeUpdate.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.PlexPass);
         using var response = await client.PutAsJsonAsync(
             ApiRoutes.PlexAccountController,
             account.ToDTO() with
             {
                 CustomAuthenticationToken = draft.CustomAuthenticationToken,
+                SubscriptionStatus = draft.SubscriptionStatus,
                 IsValidated = draft.IsValidated,
                 ValidatedAt = draft.ValidatedAt,
             },
@@ -103,9 +105,11 @@ public class ValidatePlexTokenIntegrationTests : BaseIntegrationTests
         result.IsSuccess.ShouldBeTrue();
         result.Errors.ShouldBeEmpty();
         result.Value.ShouldNotBeNull().Id.ShouldBe(account.Id);
-        result.Value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.RemoteWatchPass);
+        // Updating to a different token resets the subscription status: the update
+        // endpoint never trusts the client's value nor re-validates inline.
+        result.Value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Unknown);
         var saved = await db.PlexAccounts.AsNoTracking().SingleAsync(CancellationToken);
-        saved.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.RemoteWatchPass);
+        saved.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Unknown);
         (saved.Id, saved.GetAuthToken, saved.IsValidated, saved.ValidatedAt).ShouldBe(
             (account.Id, replacement, true, checkedAt)
         );
