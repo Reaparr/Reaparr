@@ -593,6 +593,74 @@ public class GetMusicArtistMediaByTypeCommandUnitTests : BaseCommandUnitTest<Get
     }
 
     [Test]
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task ShouldPropagateMusicProjectionErrorsWithoutReturningAPage(
+        bool compareBeforePaging,
+        bool cancelled
+    )
+    {
+        // Arrange
+        await SetupDatabase(87502, config =>
+        {
+            config.PlexMusicLibraryCount = 1;
+            config.MusicArtistCount = 2;
+        });
+        var db = IDbContext;
+        var libraryId = await db.PlexLibraries.Select(x => x.Id).SingleAsync(CancellationToken);
+        var artists = await db.PlexMusicArtists.AsTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        artists.Count.ShouldBe(2);
+        artists[0].Duration = 200;
+        artists[1].Duration = 100;
+        await db.SaveChangesAsync(CancellationToken);
+        var command = new GetMusicArtistMediaByTypeCommand(
+            new MediaQueryFilter
+            {
+                MediaType = PlexMediaType.MusicArtist,
+                PlexLibraryId = libraryId,
+                FilterOfflineMedia = false,
+                FilterOwnedMedia = false,
+                ComparisonState = compareBeforePaging ? PlexMediaComparisonState.Owned : null,
+                Parameters = new FlexQueryParameters
+                {
+                    Page = 2,
+                    PageSize = 1,
+                    Sort = "Duration:asc",
+                },
+            }
+        );
+        int[] expectedIds = compareBeforePaging ? [artists[1].Id, artists[0].Id] : [artists[0].Id];
+        var failure = cancelled
+            ? ResultExtensions.TaskIsCancelled("Music projection")
+            : Result.Fail(new Error("Music projection failed").WithMetadata("LibraryId", libraryId));
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<ApplyComparisonStateCommand>(c =>
+                        c.MediaType == PlexMediaType.MusicArtist
+                        && c.PlexLibraryId == libraryId
+                        && c.Items.Select(item => item.Id).SequenceEqual(expectedIds)
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(failure)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync<PagedMediaQueryResult>(command);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBe(cancelled);
+        result.Errors.ShouldHaveSingleItem().ShouldBeSameAs(failure.Errors.Single());
+        result.ValueOrDefault.ShouldBeNull();
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
     public async Task ShouldFilterBeforePagingAndCountOnlyMatches_WhenMusicComparisonStateIsRequested()
     {
         // Arrange

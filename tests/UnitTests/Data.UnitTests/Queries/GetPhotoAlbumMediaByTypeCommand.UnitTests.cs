@@ -6,6 +6,31 @@ namespace Reaparr.Data.UnitTests;
 public class GetPhotoAlbumMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetPhotoAlbumMediaByTypeCommand>
 {
     [Test]
+    [Arguments(PlexMediaComparisonState.Owned)]
+    [Arguments(PlexMediaComparisonState.HigherQuality)]
+    public void ShouldRejectComparisonFilterOnce_WhenBrowsingPhotoAlbums(PlexMediaComparisonState state)
+    {
+        // Arrange
+        var command = new GetPhotoAlbumMediaByTypeCommand(
+            new MediaQueryFilter
+            {
+                MediaType = PlexMediaType.PhotoAlbum,
+                PlexLibraryId = 1,
+                ComparisonState = state,
+                FilterOfflineMedia = false,
+                FilterOwnedMedia = false,
+                Parameters = new FlexQueryParameters(),
+            }
+        );
+
+        // Act
+        var result = new GetPhotoAlbumMediaByTypeCommandValidator().Validate(command);
+
+        // Assert
+        result.Errors.ShouldHaveSingleItem().PropertyName.ShouldBe("Filter.ComparisonState");
+    }
+
+    [Test]
     [Arguments("comparisonState:asc")]
     [Arguments("videoQuality:desc,Title:desc")]
     public void ShouldRejectUnsupportedSorting_WhenPhotoAlbumsAreRequested(string sort)
@@ -162,6 +187,9 @@ public class GetPhotoAlbumMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetP
                 },
             ]);
         response.Items.Select(x => x.SortIndex).ShouldBe([3, 4]);
+        response
+            .NavigationIndexes.Select(x => (x.Label, x.Index))
+            .ShouldBe(new[] { (sort == "mediaSize:desc,Title:desc" ? "0–1 GB" : "T", 0) });
         response.Items.SelectMany(x => x.Qualities).ShouldBeEmpty();
         response.Qualities.ShouldBeEmpty();
         (response.MovieCount, response.TvShowCount, response.SeasonCount, response.EpisodeCount).ShouldBe((0, 0, 0, 0));

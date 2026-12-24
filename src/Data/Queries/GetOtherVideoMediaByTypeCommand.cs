@@ -13,19 +13,7 @@ public sealed class GetOtherVideoMediaByTypeCommandValidator : AbstractValidator
             .ChildRules(filter =>
             {
                 filter.RuleFor(x => x.MediaType).Equal(PlexMediaType.OtherVideos);
-                filter.RuleFor(x => x.ComparisonState).Null().When(x => !x.MediaType.SupportsComparison());
-                filter
-                    .RuleFor(x => x.ComparisonState)
-                    .Must(x =>
-                        x
-                            is null
-                                or PlexMediaComparisonState.NotCompared
-                                or PlexMediaComparisonState.Pending
-                                or PlexMediaComparisonState.Owned
-                                or PlexMediaComparisonState.Missing
-                                or PlexMediaComparisonState.Partial
-                    )
-                    .When(x => x.MediaType == PlexMediaType.MusicArtist);
+                filter.RuleFor(x => x.ComparisonState).Null();
                 filter
                     .RuleFor(x => x.Parameters.Sort)
                     .Must((value, sort) => sort.IsSupportedSort(value.MediaType))

@@ -46,6 +46,12 @@ public class GetTvShowMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetTvSho
             }
         );
 
+        var expectedIds = await dbContext
+            .PlexTvShows.Where(x => x.PlexLibraryId == targetLibraryId)
+            .OrderBy(x => x.Id)
+            .Select(x => x.Id)
+            .ToListAsync(CancellationToken);
+        expectedIds.Count.ShouldBe(6);
         var projectedLibraryIds = new List<int?>();
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<ApplyComparisonStateCommand>(), It.IsAny<CancellationToken>()))
@@ -61,7 +67,9 @@ public class GetTvShowMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetTvSho
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
-        result.Value.Items.ShouldNotBeEmpty();
+        result.Value.TotalCount.ShouldBe(expectedIds.Count);
+        result.Value.TvShowCount.ShouldBe(expectedIds.Count);
+        result.Value.Items.Select(x => x.Id).Order().ShouldBe(expectedIds);
         result.Value.Items.ShouldAllBe(x => x.PlexLibraryId == targetLibraryId);
         projectedLibraryIds.ShouldBe([targetLibraryId]);
         Mock.Mock<ICommandExecutor>().Verify();
