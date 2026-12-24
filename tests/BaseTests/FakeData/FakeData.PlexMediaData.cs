@@ -30,48 +30,19 @@ public static partial class FakeData
             .Ignore(x => x.PlexLibraryId)
             .Ignore(x => x.PlexLibrary);
 
-    private static readonly Faker<PlexMovieMediaData> _plexMovieMediaDataFaker = CreatePlexMovieMediaDataFaker();
-
-    private static Faker<PlexMovieMediaData> CreatePlexMovieMediaDataFaker()
-    {
-        return new Faker<PlexMovieMediaData>()
-            .ApplyBasePlexMediaData(new FakeDataConfig())
-            .RuleFor(x => x.NeedsGeneratedName, _ => false)
-            .RuleFor(x => x.GeneratedNameSyncedAt, _ => DateTime.UtcNow)
-            .RuleFor(x => x.GeneratedFilename, _ => string.Empty)
-            .Ignore(x => x.PlexMovieId)
-            .Ignore(x => x.PlexMovie)
-            .Ignore(x => x.Streams);
-    }
-
-    private static readonly Faker<PlexTvShowEpisodeMediaData> _plexTvShowEpisodeMediaDataFaker =
-        CreatePlexTvShowEpisodeMediaDataFaker();
-
-    private static Faker<PlexTvShowEpisodeMediaData> CreatePlexTvShowEpisodeMediaDataFaker()
-    {
-        return new Faker<PlexTvShowEpisodeMediaData>()
-            .ApplyBasePlexMediaData(new FakeDataConfig())
-            .RuleFor(x => x.NeedsGeneratedName, _ => false)
-            .RuleFor(x => x.GeneratedNameSyncedAt, _ => DateTime.UtcNow)
-            .RuleFor(x => x.GeneratedFilename, _ => string.Empty)
-            .Ignore(x => x.PlexTvShowEpisodeId)
-            .Ignore(x => x.PlexTvShowEpisode)
-            .Ignore(x => x.Streams);
-    }
-
     public static Faker<PlexMovieMediaData> GetPlexMovieMediaData(Seed seed, Action<FakeDataConfig>? options = null) =>
         GetPlexMovieMediaData(seed, FakeDataConfig.FromOptions(options));
 
     private static Faker<PlexMovieMediaData> GetPlexMovieMediaData(Seed seed, FakeDataConfig config)
     {
-        return _plexMovieMediaDataFaker
-            .RuleFor(
-                x => x.Size,
-                _ =>
-                    config.DownloadFileSizeInMb > 0
-                        ? (long)ByteSize.FromMebiBytes(config.DownloadFileSizeInMb).Bytes
-                        : 50 * 1024L
-            )
+        return new Faker<PlexMovieMediaData>()
+            .ApplyBasePlexMediaData(config)
+            .RuleFor(x => x.NeedsGeneratedName, _ => false)
+            .RuleFor(x => x.GeneratedNameSyncedAt, _ => DateTime.UtcNow)
+            .RuleFor(x => x.GeneratedFilename, _ => string.Empty)
+            .Ignore(x => x.PlexMovieId)
+            .Ignore(x => x.PlexMovie)
+            .Ignore(x => x.Streams)
             .UseSeed(seed.Next());
     }
 
@@ -82,14 +53,14 @@ public static partial class FakeData
 
     private static Faker<PlexTvShowEpisodeMediaData> GetPlexTvShowEpisodeMediaData(Seed seed, FakeDataConfig config)
     {
-        return _plexTvShowEpisodeMediaDataFaker
-            .RuleFor(
-                x => x.Size,
-                _ =>
-                    config.DownloadFileSizeInMb > 0
-                        ? (long)ByteSize.FromMebiBytes(config.DownloadFileSizeInMb).Bytes
-                        : 50 * 1024L
-            )
+        return new Faker<PlexTvShowEpisodeMediaData>()
+            .ApplyBasePlexMediaData(config)
+            .RuleFor(x => x.NeedsGeneratedName, _ => false)
+            .RuleFor(x => x.GeneratedNameSyncedAt, _ => DateTime.UtcNow)
+            .RuleFor(x => x.GeneratedFilename, _ => string.Empty)
+            .Ignore(x => x.PlexTvShowEpisodeId)
+            .Ignore(x => x.PlexTvShowEpisode)
+            .Ignore(x => x.Streams)
             .UseSeed(seed.Next());
     }
 }
