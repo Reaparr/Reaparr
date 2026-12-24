@@ -71,7 +71,7 @@ internal sealed class MediaOverviewTiming : IDisposable
             _log.Here()
                 .Write(
                     level,
-                    "Media overview rebuild for {MediaTypes}: {RowCount} rows replaced; slowest phase {SlowestPhase} for {SlowestMediaType} in {SlowestPhaseMs} ms; total {DurationMs} ms",
+                    "Media overview rebuild for {MediaTypes}: {RowCount} input rows; slowest phase {SlowestPhase} for {SlowestMediaType} in {SlowestPhaseMs} ms; total {DurationMs} ms",
                     _mediaTypes,
                     _rowCount,
                     _slowest.Phase,

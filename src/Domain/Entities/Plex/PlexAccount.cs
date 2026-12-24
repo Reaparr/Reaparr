@@ -132,9 +132,6 @@ public class PlexAccount : BaseEntity
 
     public string GetAuthToken => IsAuthTokenMode ? CustomAuthenticationToken : AuthenticationToken;
 
-    public bool HasSameCredentials(PlexAccount other) =>
-        GetAuthToken == other.GetAuthToken && Username == other.Username && Password == other.Password;
-
     /// <summary>
     /// Gets or sets whether this <see cref="PlexAccount"/> is 2FA protected.
     /// </summary>

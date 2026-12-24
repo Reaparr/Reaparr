@@ -29,7 +29,7 @@ public class UpdatePlexAccountByIdEndpointRequestValidator : Validator<UpdatePle
     }
 }
 
-public class UpdatePlexAccountByIdEndpoint : Endpoint<UpdatePlexAccountByIdEndpointRequest, PlexAccountDTO>
+public class UpdatePlexAccountByIdEndpoint : Endpoint<UpdatePlexAccountByIdEndpointRequest, ResultDTO<PlexAccountDTO>>
 {
     private readonly IReaparrDbContext _dbContext;
     private readonly ITelemetry _telemetry;
@@ -46,6 +46,7 @@ public class UpdatePlexAccountByIdEndpoint : Endpoint<UpdatePlexAccountByIdEndpo
 
         Description(x =>
             x.Produces(StatusCodes.Status200OK, typeof(ResultDTO<PlexAccountDTO>))
+                .Produces(StatusCodes.Status404NotFound, typeof(BaseResultDTO))
                 .Produces(StatusCodes.Status500InternalServerError, typeof(BaseResultDTO))
         );
     }
@@ -63,13 +64,17 @@ public class UpdatePlexAccountByIdEndpoint : Endpoint<UpdatePlexAccountByIdEndpo
             await Send.FluentResult(ResultExtensions.EntityNotFound(nameof(PlexAccount), plexAccountDTO.Id), ct);
             return;
         }
-        var updatedPlexAccount = plexAccountDTO.ToModel();
 
-        _dbContext.Entry(accountInDb).CurrentValues.SetValues(updatedPlexAccount);
+        var updated = plexAccountDTO.ToModel();
+        updated.SubscriptionStatus =
+            accountInDb.GetAuthToken == updated.GetAuthToken
+                ? accountInDb.SubscriptionStatus
+                : PlexSubscriptionStatus.Unknown;
+
+        _dbContext.Entry(accountInDb).CurrentValues.SetValues(updated);
         await _dbContext.SaveChangesAsync(ct);
 
         _telemetry.PlexAccountChanged(TelemetryAction.Update, accountInDb.Id, accountInDb);
-
-        await Send.FluentResult(Result.Ok(accountInDb), x => x.ToDTO(), ct);
+        await Send.FluentResult(Result.Ok(accountInDb.ToDTO()), ct);
     }
 }

@@ -1098,14 +1098,28 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
     }
 
     [Test]
-    [Arguments(TelemetryTrigger.Manual)]
-    [Arguments(TelemetryTrigger.Scheduled)]
-    public async Task ShouldValidateAndRefreshServerAndLibraryAccess_WhenTokenIsValid(TelemetryTrigger trigger)
+    [Arguments(TelemetryTrigger.Manual, false)]
+    [Arguments(TelemetryTrigger.Scheduled, false)]
+    [Arguments(TelemetryTrigger.Scheduled, true)]
+    public async Task ShouldValidateAndRefreshServerAndLibraryAccess_WhenTokenIsValid(
+        TelemetryTrigger trigger,
+        bool tokenOnly
+    )
     {
         // Arrange
         SetupDependencies(builder => builder.RegisterInstance(TimeProvider.System).As<TimeProvider>());
         await SetupDatabase(77601, config => config.PlexAccountCount = 1);
-        var plexAccount = await IDbContext.PlexAccounts.FirstAsync(CancellationToken);
+        if (tokenOnly)
+            await IDbContext.PlexAccounts.ExecuteUpdateAsync(
+                s =>
+                    s.SetProperty(x => x.Username, string.Empty)
+                        .SetProperty(x => x.Password, string.Empty)
+                        .SetProperty(x => x.AuthenticationToken, string.Empty)
+                        .SetProperty(x => x.CustomAuthenticationToken, "custom-token"),
+                CancellationToken
+            );
+        var plexAccount = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
+        var expectedToken = tokenOnly ? "custom-token" : plexAccount.AuthenticationToken;
         var serverRapport = new RefreshPlexServerAccessRapport(plexAccount.Id, plexAccount.DisplayName);
         serverRapport.Access.Add(new RefreshPlexServerAccessRapportRow(PlexAccessState.Updated, 1, "Server"));
         Mock.SetupCommand(It.IsAny<ValidatePlexTokenCommand>)
@@ -1195,7 +1209,14 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
                 Times.Once()
             );
         Mock.Mock<ICommandExecutor>()
-            .Verify(x => x.Send(It.IsAny<ValidatePlexTokenCommand>(), It.IsAny<CancellationToken>()), Times.Once());
+            .Verify(
+                x =>
+                    x.Send(
+                        It.Is<ValidatePlexTokenCommand>(c => c.AuthenticationToken == expectedToken),
+                        It.IsAny<CancellationToken>()
+                    ),
+                Times.Once()
+            );
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x => x.Send(It.IsAny<RefreshPlexServerAccessCommand>(), It.IsAny<CancellationToken>()),

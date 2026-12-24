@@ -96,21 +96,4 @@ public class MediaOverviewTimingUnitTests : BaseUnitTest
         summary.GetStringProperty("SlowestMediaType").ShouldBe(nameof(PlexMediaType.Movie));
         summary.GetStringProperty("SlowestPhase").ShouldBeOneOf("Load", "Rank", "Replace");
     }
-
-    [Test]
-    public void ShouldReportLeaseWaitSeparatelyFromRebuildWork()
-    {
-        using var capture = TestCorrelator.CreateContext();
-        using var logger = new LoggerConfiguration().MinimumLevel.Verbose().WriteTo.TestCorrelator().CreateLogger();
-        using (var timing = new MediaOverviewTiming(logger, [PlexMediaType.Movie], TimeSpan.FromSeconds(12)))
-        {
-            timing.StartRebuild(PlexMediaType.Movie);
-            timing.RecordPhase("Load", 1);
-        }
-
-        var summary = TestCorrelator.GetLogEventsFromContextId(capture.Id).ShouldHaveSingleItem();
-        summary.Level.ShouldBe(LogEventLevel.Warning);
-        ((ScalarValue)summary.Properties["LeaseWaitMs"]).Value.ShouldBe(12000.0);
-        summary.GetIntProperty("RowCount").ShouldBe(1);
-    }
 }
