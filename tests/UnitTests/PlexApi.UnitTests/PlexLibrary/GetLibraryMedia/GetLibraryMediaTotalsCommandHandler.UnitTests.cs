@@ -30,23 +30,32 @@ public class GetLibraryMediaTotalsCommandUnitTests : BaseUnitTest<GetLibraryMedi
     }
 
     [Test]
-    public async Task ShouldPreflightEveryProgressLayerBeforeRetrieval()
+    [Arguments(PlexMediaType.Movie)]
+    [Arguments(PlexMediaType.TvShow)]
+    [Arguments(PlexMediaType.MusicArtist)]
+    [Arguments(PlexMediaType.PhotoAlbum)]
+    [Arguments(PlexMediaType.OtherVideos)]
+    public async Task ShouldPreflightEveryProgressLayerBeforeRetrieval(PlexMediaType libraryType)
     {
         // Arrange
-        await SetupDatabase(9205, config =>
-        {
-            config.PlexServerCount = 1;
-            config.PlexAccountCount = 1;
-            config.PlexMovieLibraryCount = 0;
-            config.PlexTvShowLibraryCount = 1;
-        });
-        var library = await IDbContext.PlexLibraries.SingleAsync(CancellationToken);
+        var library = FakeData.GetPlexLibrary(new Seed(9205), libraryType).Generate();
         var sectionId = long.Parse(library.Key);
-        var expectedTotals = new Dictionary<PlexMediaType, int>
+        Dictionary<PlexMediaType, int> expectedTotals = libraryType switch
         {
-            [PlexMediaType.TvShow] = 208,
-            [PlexMediaType.Season] = 1088,
-            [PlexMediaType.Episode] = 17185,
+            PlexMediaType.TvShow => new()
+            {
+                [PlexMediaType.TvShow] = 24958,
+                [PlexMediaType.Season] = 60363,
+                [PlexMediaType.Episode] = 817796,
+            },
+            PlexMediaType.MusicArtist => new()
+            {
+                [PlexMediaType.MusicArtist] = 208,
+                [PlexMediaType.MusicAlbum] = 1088,
+                [PlexMediaType.MusicTrack] = 17185,
+            },
+            PlexMediaType.PhotoAlbum => new() { [PlexMediaType.PhotoAlbum] = 42, [PlexMediaType.PhotoImage] = 2864 },
+            _ => new() { [libraryType] = 123 },
         };
         var transport = new Mock<HttpMessageHandler>(MockBehavior.Strict);
         var requestedTypes = new List<int>();
@@ -65,6 +74,8 @@ public class GetLibraryMediaTotalsCommandUnitTests : BaseUnitTest<GetLibraryMedi
                     query["X-Plex-Container-Start"].ShouldBe("0");
                     query["X-Plex-Container-Size"].ShouldBe("0");
                     query["sort"].ShouldBe("titleSort:asc");
+                    query.ContainsKey("includeMeta").ShouldBeFalse();
+                    query.ContainsKey("includeGuids").ShouldBeFalse();
                     query.ContainsKey("includeOptionalElements").ShouldBeFalse();
                     request.Headers.Contains("X-Plex-Pms-Api-Version").ShouldBeFalse();
                     var type = int.Parse(query["type"]);
