@@ -21,9 +21,9 @@ public class HeaderAuthenticationPipelineIntegrationTests : BaseIntegrationTests
         client.DefaultRequestHeaders.Add("X-Auth-User", DefaultUserAppCredentials.DefaultUsername);
 
         // Act
-        var response = await client.GetAsync(ApiRoutes.SettingsController + "/");
+        using var response = await client.GetAsync(ApiRoutes.SettingsController + "/", CancellationToken);
 
-        response.IsSuccessStatusCode.ShouldBeTrue();
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
         GetSetCookieHeaders(response).Count.ShouldBe(1);
         var setCookie = GetAuthenticationCookies(response).Single();
         var ticket = UnprotectCookie(container, setCookie);
@@ -31,6 +31,7 @@ public class HeaderAuthenticationPipelineIntegrationTests : BaseIntegrationTests
         ticket.Principal.Identity.IsAuthenticated.ShouldBeTrue();
         ticket.Principal.Identity.Name.ShouldBe(DefaultUserAppCredentials.DefaultUsername);
         ticket.Principal.IsInRole(DefaultUserAppCredentials.DefaultAdminRole).ShouldBeTrue();
+        ticket.Principal.FindAll("HeaderAuth").ShouldHaveSingleItem().Value.ShouldBe("true");
     }
 
     [Test]
@@ -223,11 +224,13 @@ public class HeaderAuthenticationPipelineIntegrationTests : BaseIntegrationTests
         client.DefaultRequestHeaders.Add("X-Auth-User", "unknown-header-user");
 
         // Act
-        var response = await client.GetAsync(ApiRoutes.SettingsController + "/");
+        using var response = await client.GetAsync(ApiRoutes.SettingsController + "/", CancellationToken);
 
         // Assert
         response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
-        GetAuthenticationCookies(response).Count.ShouldBe(0);
+        GetAuthenticationCookies(response).ShouldBeEmpty();
+        var body = await response.Content.ReadAsStringAsync(CancellationToken);
+        body.ShouldNotContain(client.DefaultRequestHeaders.GetValues("X-Auth-User").Single());
     }
 
     [Test]
@@ -239,11 +242,13 @@ public class HeaderAuthenticationPipelineIntegrationTests : BaseIntegrationTests
         client.DefaultRequestHeaders.Add("X-Auth-User", DefaultUserAppCredentials.DefaultUsername);
 
         // Act
-        var response = await client.GetAsync(ApiRoutes.SettingsController + "/");
+        using var response = await client.GetAsync(ApiRoutes.SettingsController + "/", CancellationToken);
 
         // Assert
         response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
-        GetAuthenticationCookies(response).Count.ShouldBe(0);
+        GetAuthenticationCookies(response).ShouldBeEmpty();
+        var body = await response.Content.ReadAsStringAsync(CancellationToken);
+        body.ShouldNotContain(client.DefaultRequestHeaders.GetValues("X-Auth-User").Single());
     }
 
     private static async Task<BaseContainer> CreateRealAuthenticationContainer(
