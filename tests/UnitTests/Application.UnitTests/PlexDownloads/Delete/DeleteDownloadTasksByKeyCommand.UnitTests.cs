@@ -1,3 +1,5 @@
+using Reaparr.Data;
+
 namespace Reaparr.Application.UnitTests;
 
 public class DeleteDownloadTasksByKeyCommandUnitTests : BaseUnitTest<DeleteDownloadTasksByKeyCommandHandler>
@@ -124,11 +126,31 @@ public class DeleteDownloadTasksByKeyCommandUnitTests : BaseUnitTest<DeleteDownl
             .DownloadTaskTvShowEpisodeFile.ProjectToKey()
             .ToListAsync(CancellationToken);
         episodeFileKeys.Count.ShouldBe(2);
+        var retainedFileKey = episodeFileKeys[1];
+        var deletedEpisodeId = await dbContext
+            .DownloadTaskTvShowEpisodeFile.Where(x => x.Id == episodeFileKeys[0].Id)
+            .Select(x => x.ParentId)
+            .SingleAsync(CancellationToken);
+        var deletedEpisodeKey = await dbContext
+            .DownloadTaskTvShowEpisode.Where(x => x.Id == deletedEpisodeId)
+            .ProjectToKey()
+            .SingleAsync(CancellationToken);
+        var retainedEpisodeId = await dbContext
+            .DownloadTaskTvShowEpisodeFile.Where(x => x.Id == retainedFileKey.Id)
+            .Select(x => x.ParentId)
+            .SingleAsync(CancellationToken);
+        var retainedSeasonId = await dbContext
+            .DownloadTaskTvShowSeason.Select(x => x.Id)
+            .SingleAsync(CancellationToken);
+        var retainedShowId = await dbContext.DownloadTaskTvShow.Select(x => x.Id).SingleAsync(CancellationToken);
 
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
                 x.OnTasksDeletedAsync(
-                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.Count == 2),
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys =>
+                        keys.OrderBy(k => k.Id)
+                            .SequenceEqual(new[] { episodeFileKeys[0], deletedEpisodeKey }.OrderBy(k => k.Id))
+                    ),
                     It.IsAny<CancellationToken>()
                 )
             )
@@ -143,11 +165,20 @@ public class DeleteDownloadTasksByKeyCommandUnitTests : BaseUnitTest<DeleteDownl
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        (await dbContext.DownloadTaskTvShowEpisodeFile.CountAsync(CancellationToken)).ShouldBe(1);
+        (await dbContext.DownloadTaskTvShowEpisodeFile.Select(x => x.Id).ToListAsync(CancellationToken)).ShouldBe([
+            retainedFileKey.Id,
+        ]);
+        (await dbContext.DownloadTaskTvShowEpisode.Select(x => x.Id).ToListAsync(CancellationToken)).ShouldBe([
+            retainedEpisodeId,
+        ]);
 
         // Season and TvShow parent must still exist because one episode remains.
-        (await dbContext.DownloadTaskTvShowSeason.CountAsync(CancellationToken)).ShouldBe(1);
-        (await dbContext.DownloadTaskTvShow.CountAsync(CancellationToken)).ShouldBe(1);
+        (await dbContext.DownloadTaskTvShowSeason.Select(x => x.Id).ToListAsync(CancellationToken)).ShouldBe([
+            retainedSeasonId,
+        ]);
+        (await dbContext.DownloadTaskTvShow.Select(x => x.Id).ToListAsync(CancellationToken)).ShouldBe([
+            retainedShowId,
+        ]);
     }
 
     [Test]
@@ -165,11 +196,18 @@ public class DeleteDownloadTasksByKeyCommandUnitTests : BaseUnitTest<DeleteDownl
         allMovieKeys.Count.ShouldBe(3);
 
         var toDeleteKeys = allMovieKeys.Take(2).ToList();
+        var retainedMovieKey = allMovieKeys.Single(x => !toDeleteKeys.Contains(x));
+        var retainedFileId = await dbContext
+            .DownloadTaskMovieFile.Where(x => x.ParentId == retainedMovieKey.Id)
+            .Select(x => x.Id)
+            .SingleAsync(CancellationToken);
 
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
                 x.OnTasksDeletedAsync(
-                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.Count == 2),
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys =>
+                        keys.OrderBy(k => k.Id).SequenceEqual(toDeleteKeys.OrderBy(k => k.Id))
+                    ),
                     It.IsAny<CancellationToken>()
                 )
             )
@@ -181,8 +219,78 @@ public class DeleteDownloadTasksByKeyCommandUnitTests : BaseUnitTest<DeleteDownl
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        (await dbContext.DownloadTaskMovie.CountAsync(CancellationToken)).ShouldBe(1);
-        (await dbContext.DownloadTaskMovieFile.CountAsync(CancellationToken)).ShouldBe(1);
+        (await dbContext.DownloadTaskMovie.Select(x => x.Id).ToListAsync(CancellationToken)).ShouldBe([
+            retainedMovieKey.Id,
+        ]);
+        (await dbContext.DownloadTaskMovieFile.Select(x => x.Id).ToListAsync(CancellationToken)).ShouldBe([
+            retainedFileId,
+        ]);
+    }
+
+    [Test]
+    [Arguments("delete")]
+    [Arguments("clear-selection")]
+    [Arguments("clear-server")]
+    public async Task ShouldRollBackEarlierDeletesWithoutPublishing_WhenLaterTableRejectsDelete(string operation)
+    {
+        await SetupDatabase(86007, config =>
+        {
+            config.MovieDownloadTasksCount = 1;
+            config.PlexTvShowLibraryCount = 1;
+            config.TvShowDownloadTasksCount = 1;
+            config.TvShowSeasonDownloadTasksCount = 1;
+            config.TvShowEpisodeDownloadTasksCount = 1;
+        });
+        await using var db = (ReaparrDbContext)IDbContext;
+        var roots = await db.GetAllDownloadTasksByServerAsync(cancellationToken: CancellationToken);
+        var keys = roots.Select(x => x.ToKey()).ToList();
+        keys.Count.ShouldBe(2);
+        var serverId = keys.Select(x => x.PlexServerId).Distinct().Single();
+        var before = roots.Flatten(x => x.Children).Select(x => x.ToKey()).OrderBy(x => x.Id).ToArray();
+        before.Length.ShouldBe(6);
+        foreach (var key in before)
+            (await db.SetDownloadStatus(key, DownloadStatus.Completed)).ShouldBe(1);
+        var movieFile = before.Single(x => x.Type == DownloadTaskType.MovieData);
+        await db.CreateDownloadClientLog(
+            movieFile,
+            NotificationLevel.Information,
+            DownloadStatus.Completed,
+            "Keep log"
+        );
+        var table = db.Model.FindEntityType(typeof(DownloadTaskTvShowEpisodeFile))!.GetTableName()!;
+        var sql =
+            $"CREATE TRIGGER RejectDelete BEFORE DELETE ON \"{table}\" BEGIN SELECT RAISE(ABORT, 'episode delete rejected'); END;";
+        await db.Database.ExecuteSqlRawAsync(sql, CancellationToken);
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+
+        var result = operation switch
+        {
+            "delete" => await Sut.ExecuteAsync(new DeleteDownloadTasksByKeyCommand(keys), CancellationToken),
+            "clear-selection" => (
+                await new ClearCompletedDownloadTasksByDownloadTaskKeyCommandHandler(
+                    db,
+                    dispatcher.Object
+                ).ExecuteAsync(new ClearCompletedDownloadTasksByDownloadTaskKeyCommand(keys), CancellationToken)
+            ).ToResult(),
+            "clear-server" => (
+                await new ClearCompletedDownloadTasksByServerIdCommandHandler(db).ExecuteAsync(
+                    new ClearCompletedDownloadTasksByServerIdCommand(serverId),
+                    CancellationToken
+                )
+            ).ToResult(),
+            _ => throw new ArgumentOutOfRangeException(nameof(operation)),
+        };
+
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Single().Message.ShouldContain("episode delete rejected");
+        using var after = IDbContext;
+        (await after.GetDownloadTaskKeysByStatusAsync(before, [DownloadStatus.Completed], CancellationToken))
+            .OrderBy(x => x.Id)
+            .ShouldBe(before);
+        (
+            await after.DownloadTaskMovieFileLogs.SingleAsync(x => x.Message == "Keep log", CancellationToken)
+        ).DownloadTaskFileId.ShouldBe(movieFile.Id);
+        dispatcher.VerifyNoOtherCalls();
     }
 
     [Test]
@@ -204,24 +312,30 @@ public class DeleteDownloadTasksByKeyCommandUnitTests : BaseUnitTest<DeleteDownl
             PlexLibraryId = 1,
         };
 
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnTasksDeletedAsync(
-                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys =>
-                        keys.Count == 1 && keys.Single().Id == nonExistentKey.Id
-                    ),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Once());
+        var actual = (await dbContext.DownloadTaskMovie.SingleAsync(CancellationToken)).ToKey();
+        var file = (await dbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken)).ToKey();
 
         // Act
-        var result = await Sut.ExecuteAsync(new DeleteDownloadTasksByKeyCommand([nonExistentKey]), CancellationToken);
+        var result = await Sut.ExecuteAsync(
+            new DeleteDownloadTasksByKeyCommand([
+                nonExistentKey,
+                actual with
+                {
+                    PlexLibraryId = actual.PlexLibraryId + 1,
+                },
+                file with
+                {
+                    PlexServerId = file.PlexServerId + 1,
+                },
+            ]),
+            CancellationToken
+        );
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        (await dbContext.DownloadTaskMovie.CountAsync(CancellationToken)).ShouldBe(1);
-        (await dbContext.DownloadTaskMovieFile.CountAsync(CancellationToken)).ShouldBe(1);
+        result.Errors.ShouldBeEmpty();
+        (await dbContext.DownloadTaskMovie.SingleAsync(CancellationToken)).ToKey().ShouldBe(actual);
+        (await dbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken)).ToKey().ShouldBe(file);
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
     }
 }

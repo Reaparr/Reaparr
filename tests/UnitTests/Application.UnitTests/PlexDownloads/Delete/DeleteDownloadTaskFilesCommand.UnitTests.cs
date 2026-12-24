@@ -74,11 +74,21 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
 
         var reapTempPath = movieFileTask.DownloadFilePath;
         var plainPath = reapTempPath.RemoveReapTempSuffix();
+        var destination = movieFileTask.DestinationFilePath;
+        var directory = movieFileTask.DestinationDirectory;
+        directory.ShouldNotBeNullOrEmpty();
+        var stage = Path.Combine(directory, $".{movieFileKey.Id:N}{FilePathExtensions.TempDownloadFileSuffix}");
+        var sibling = Path.Combine(directory, $".{Guid.Empty:N}{FilePathExtensions.TempDownloadFileSuffix}");
+        byte[] previous = [17, 18];
+        byte[] unrelated = [21, 22];
 
         SetupFileSystem(fs =>
         {
             fs.AddFile(reapTempPath, new MockFileData([]));
             fs.AddFile(plainPath, new MockFileData([]));
+            fs.AddFile(stage, new MockFileData(new byte[] { 1, 2 }));
+            fs.AddFile(destination, new MockFileData(previous));
+            fs.AddFile(sibling, new MockFileData(unrelated));
         });
 
         // Act
@@ -90,6 +100,9 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
         var file = Mock.Container.Resolve<IFile>();
         file.Exists(reapTempPath).ShouldBeFalse();
         file.Exists(plainPath).ShouldBeFalse();
+        file.Exists(stage).ShouldBeFalse();
+        (await file.ReadAllBytesAsync(destination, CancellationToken)).ShouldBe(previous);
+        (await file.ReadAllBytesAsync(sibling, CancellationToken)).ShouldBe(unrelated);
     }
 
     [Test]
@@ -193,11 +206,12 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
 
         // Sibling file that is not owned by this task — directory must survive.
         var siblingPath = Path.Combine(movieFileTask.DownloadDirectory, "sibling.mkv");
+        byte[] siblingBytes = [7, 8, 9];
 
         SetupFileSystem(fs =>
         {
             fs.AddFile(pathToDelete, new MockFileData([]));
-            fs.AddFile(siblingPath, new MockFileData([]));
+            fs.AddFile(siblingPath, new MockFileData(siblingBytes));
         });
 
         // Act — only delete the task's file; sibling remains
@@ -209,6 +223,7 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
         var file = Mock.Container.Resolve<IFile>();
         file.Exists(pathToDelete).ShouldBeFalse();
         file.Exists(siblingPath).ShouldBeTrue();
+        (await file.ReadAllBytesAsync(siblingPath, CancellationToken)).ShouldBe(siblingBytes);
 
         // Directory still exists because siblingPath is still there.
         var directory = Mock.Container.Resolve<IDirectory>();

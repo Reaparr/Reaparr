@@ -229,8 +229,17 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         var deletedAny = false;
 
         var legacyPartial = task.GetLegacyPartialPath();
+        var stagingPath = string.IsNullOrEmpty(task.DestinationDirectory)
+            ? null
+            : MoveFileWithResumeCommandHandler.GetStagingPath(task.DestinationFilePath, task.Id);
         foreach (
-            var candidate in new[] { reapTempPath, plainPath, legacyPartial == reapTempPath ? null : legacyPartial }
+            var candidate in new[]
+            {
+                stagingPath,
+                reapTempPath,
+                plainPath,
+                legacyPartial == reapTempPath ? null : legacyPartial,
+            }
         )
         {
             if (string.IsNullOrEmpty(candidate) || !_file.Exists(candidate))
