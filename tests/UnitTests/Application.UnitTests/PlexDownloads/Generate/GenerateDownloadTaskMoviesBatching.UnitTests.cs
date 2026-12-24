@@ -11,6 +11,38 @@ public class GenerateDownloadTaskMoviesBatchingUnitTests : BaseCommandUnitTest<G
     private const string CUSTOM_DESTINATION_FOLDER_PATH = "/custom-movie-destination";
 
     [Test]
+    public async Task ShouldPreserveExistingMovieAndRollBackNewParts_WhenQueueLogInsertFails()
+    {
+        // Arrange
+        var scenario = await CreateScenario(1, 2);
+        await using var db = (ReaparrDbContext)IDbContext;
+        var before = await ReadState(db);
+        before.Parents.Length.ShouldBe(1);
+        before.Files.Length.ShouldBe(2);
+        before.Logs.ShouldBeEmpty();
+        var table = db.Model.FindEntityType(typeof(DownloadTaskMovieFileLog))!.GetTableName()!;
+        var sql =
+            $"CREATE TRIGGER RejectMovieLog BEFORE INSERT ON \"{table}\" BEGIN SELECT RAISE(ABORT, 'movie log rejected'); END;";
+        await db.Database.ExecuteSqlRawAsync(sql, CancellationToken);
+
+        // Act
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(scenario.Command);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result
+            .Errors.Single()
+            .ShouldBeOfType<ExceptionalError>()
+            .Exception.GetBaseException()
+            .Message.ShouldContain("movie log rejected");
+        using var fresh = IDbContext;
+        var after = await ReadState(fresh);
+        after.Parents.ShouldBe(before.Parents);
+        after.Files.ShouldBe(before.Files);
+        after.Logs.ShouldBeEmpty();
+    }
+
+    [Test]
     [Arguments(1, 1)]
     [Arguments(1, 20)]
     [Arguments(3, 20)]

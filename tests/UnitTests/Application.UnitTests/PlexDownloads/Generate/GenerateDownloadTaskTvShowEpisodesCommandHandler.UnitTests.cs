@@ -10,6 +10,70 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
     private readonly DownloadTaskTvShowValidator _validator = new();
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldLeaveNoEpisodeHierarchy_WhenQueueLogFailsOrSourceHasNoParts(bool rejectLog)
+    {
+        // Arrange
+        await SetupDatabase(91336, config =>
+        {
+            config.TvShowCount = 1;
+            config.TvShowSeasonCount = 1;
+            config.TvShowEpisodeCount = 1;
+        });
+        await using var db = (ReaparrDbContext)IDbContext;
+        var episode = await db.PlexTvShowEpisodes.Include(x => x.MediaDataList).SingleAsync(CancellationToken);
+        var part = episode.MediaDataList.Single();
+        (await db.DownloadTaskTvShow.AnyAsync(CancellationToken)).ShouldBeFalse();
+        if (rejectLog)
+        {
+            var table = db.Model.FindEntityType(typeof(DownloadTaskTvShowEpisodeFileLog))!.GetTableName()!;
+            var sql =
+                $"CREATE TRIGGER RejectLog BEFORE INSERT ON \"{table}\" BEGIN SELECT RAISE(ABORT, 'queue log rejected'); END;";
+            await db.Database.ExecuteSqlRawAsync(sql, CancellationToken);
+        }
+        else
+            (await db.PlexTvShowEpisodeData.Where(x => x.Id == part.Id).ExecuteDeleteAsync(CancellationToken)).ShouldBe(
+                1
+            );
+        var selection = new DownloadMediaDTO
+        {
+            Type = PlexMediaType.Episode,
+            SelectionKind = null,
+            MediaIds = [episode.Id],
+            PlexServerId = episode.PlexServerId,
+            PlexLibraryId = episode.PlexLibraryId,
+            Qualities = [],
+        };
+
+        // Act
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
+            new GenerateDownloadTaskTvShowEpisodesCommand([selection])
+        );
+
+        // Assert
+        if (rejectLog)
+        {
+            result.IsFailed.ShouldBeTrue();
+            result.Errors.Single().Message.ShouldContain("queue log rejected");
+        }
+        else
+        {
+            result.IsSuccess.ShouldBeTrue();
+            result.Errors.ShouldBeEmpty();
+            result.Value.Total.ShouldBe(0);
+            result.Value.RootTaskIds.ShouldBeEmpty();
+        }
+        using var after = IDbContext;
+        (await after.PlexTvShowEpisodes.SingleAsync(CancellationToken)).Id.ShouldBe(episode.Id);
+        (await after.DownloadTaskTvShow.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await after.DownloadTaskTvShowSeason.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await after.DownloadTaskTvShowEpisode.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await after.DownloadTaskTvShowEpisodeFile.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await after.DownloadTaskTvShowEpisodeFileLogs.AnyAsync(CancellationToken)).ShouldBeFalse();
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task ShouldQueueEverySelectedPartWithDistinctPaths_WhenEpisodeHasMultipleParts(bool generatedNames)

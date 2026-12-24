@@ -169,7 +169,6 @@ public class GenerateDownloadTaskMoviesCommandHandler
             );
 
         _dbContext.DownloadTaskMovie.AddRange(allDownloadTasks);
-        await _dbContext.SaveChangesAsync(cancellationToken);
 
         var logs = new List<DownloadTaskMovieFileLog>();
         foreach (var downloadTaskMovie in allDownloadTasks)
@@ -188,7 +187,9 @@ public class GenerateDownloadTaskMoviesCommandHandler
         }
 
         _dbContext.DownloadTaskMovieFileLogs.AddRange(logs);
-        await _dbContext.SaveChangesAsync(cancellationToken);
+        var saved = await Result.Try(() => _dbContext.SaveChangesAsync(cancellationToken));
+        if (saved.IsCancelledOrFailed)
+            return saved.LogIfFailed().ToResult();
 
         return Result.Ok(
             new DownloadTaskCreationReport
