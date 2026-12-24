@@ -381,6 +381,138 @@ public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<Cr
     }
 
     [Test]
+    public async Task ShouldAdmitOneMovieAndWakeOnce_WhenTwoRequestsOverlap()
+    {
+        // Arrange
+        await SetupDatabase(62517, config => config.MovieCount = 1);
+        using var db = IDbContext;
+        var movie = await db.PlexMovies.SingleAsync(CancellationToken);
+        (await db.DownloadTaskMovie.AnyAsync(CancellationToken)).ShouldBeFalse();
+        var selection = new DownloadMediaDTO
+        {
+            Type = PlexMediaType.Movie,
+            SelectionKind = null,
+            PlexServerId = movie.PlexServerId,
+            PlexLibraryId = movie.PlexLibraryId,
+            MediaIds = [movie.Id],
+            Qualities = [],
+        };
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(It.IsAny<GenerateDownloadTaskMoviesCommand>(), CancellationToken))
+            .Returns(
+                async (ICommand<Result<DownloadTaskCreationReport>> command, CancellationToken token) =>
+                {
+                    if (entered.TrySetResult())
+                        await release.Task.WaitAsync(token);
+                    using var context = IDbContext;
+                    return await new GenerateDownloadTaskMoviesCommandHandler(Serilog.Log.Logger, context).ExecuteAsync(
+                        (GenerateDownloadTaskMoviesCommand)command,
+                        token
+                    );
+                }
+            );
+        var publisher = Mock.Mock<IEventPublisher>();
+        publisher
+            .Setup(x =>
+                x.PublishAsync(
+                    It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { movie.PlexServerId })),
+                    CancellationToken
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        Mock.SendRefreshNotification(isVerifiable: true);
+
+        // Act
+        var first = TestHandlerExecuteAsync<DownloadTaskCreationReport>(new CreateDownloadTasksCommand([selection]));
+        await entered.Task.WaitAsync(CancellationToken);
+        var second = TestHandlerExecuteAsync<DownloadTaskCreationReport>(new CreateDownloadTasksCommand([selection]));
+        var dispatchedBeforeCommit = executor.Invocations.Count;
+        release.SetResult();
+        var results = await Task.WhenAll(first, second);
+
+        // Assert
+        dispatchedBeforeCommit.ShouldBe(1);
+        results.ShouldAllBe(x => x.IsSuccess && x.Errors.Count == 0);
+        results.Select(x => x.Value.Total).ShouldBe([1, 0]);
+        using var after = IDbContext;
+        var root = await after.DownloadTaskMovie.Include(x => x.Children).SingleAsync(CancellationToken);
+        root.PlexApiRatingKey.ShouldBe(movie.PlexApiRatingKey);
+        foreach (var result in results)
+            result.Value.RootTaskIds.ShouldBe([root.Id]);
+        var file = root.Children.Single();
+        var log = await after.DownloadTaskMovieFileLogs.SingleAsync(CancellationToken);
+        (log.DownloadTaskMovieId, log.DownloadTaskFileId, log.Status).ShouldBe(
+            (root.Id, file.Id, DownloadStatus.Queued)
+        );
+        publisher.Verify();
+        publisher.VerifyNoOtherCalls();
+        Mock.Mock<INotificationHubService>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldStillWakeAdmittedServers_WhenLaterFamilyFails()
+    {
+        // Arrange
+        var movie = new DownloadMediaDTO
+        {
+            Type = PlexMediaType.Movie,
+            SelectionKind = null,
+            PlexServerId = 7,
+            PlexLibraryId = 11,
+            MediaIds = [10],
+            Qualities = [],
+        };
+        var tvShow = movie with { Type = PlexMediaType.TvShow };
+        var command = new CreateDownloadTasksCommand([movie, tvShow]);
+        var movieRootId = Guid.Parse("00000000-0000-0000-0000-000000000007");
+        var failure = new Error("Generation failure");
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(It.IsAny<GenerateDownloadTaskMoviesCommand>(), CancellationToken))
+            .ReturnsAsync(Result.Ok(new DownloadTaskCreationReport { Movies = 1, RootTaskIds = [movieRootId] }))
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x => x.Send(It.IsAny<GenerateDownloadTaskTvShowsCommand>(), CancellationToken))
+            .ReturnsAsync(Result.Fail<DownloadTaskCreationReport>(failure))
+            .Verifiable(Times.Once());
+        var publisher = Mock.Mock<IEventPublisher>();
+        publisher
+            .Setup(x =>
+                x.PublishAsync(
+                    It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { 7 })),
+                    CancellationToken
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        Mock.Mock<INotificationHubService>()
+            .Setup(x =>
+                x.SendRefreshNotificationAsync(
+                    It.Is<List<RefreshDataType>>(types => types.SequenceEqual(new[] { RefreshDataType.DownloadTasks }))
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(command);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Single().ShouldBeSameAs(failure);
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+        publisher.Verify();
+        publisher.VerifyNoOtherCalls();
+        Mock.Mock<INotificationHubService>().Verify();
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldPersistAllFiveFamiliesAndReportEveryCreatedTask_WhenSelectionsAreMixed()
     {
         // Arrange
