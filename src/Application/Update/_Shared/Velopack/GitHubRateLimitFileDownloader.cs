@@ -54,8 +54,11 @@ public class GitHubRateLimitFileDownloader : HttpClientFileDownloader
         }
     }
 
-    private sealed class RateLimitDetectionHandler(HttpMessageHandler innerHandler) : DelegatingHandler(innerHandler)
+    private sealed class RateLimitDetectionHandler : DelegatingHandler
     {
+        public RateLimitDetectionHandler(HttpMessageHandler innerHandler)
+            : base(innerHandler) { }
+
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken

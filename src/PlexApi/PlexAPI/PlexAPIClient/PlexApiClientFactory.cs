@@ -289,15 +289,27 @@ public class PlexApiClientFactory : IPlexApiClientFactory
     }
 
     // Plex transcode decision payloads frequently serialize numeric attributes (e.g. aspectRatio, id, addedAt) as quoted strings.
-    private sealed class PlexDecisionModelConverter<T, TInner>(
-        string[] int32Properties,
-        string[] int64Properties,
-        string[] floatProperties,
-        bool normalizeCreditsMarkerPreference = false
-    ) : JsonConverter<T>
+    private sealed class PlexDecisionModelConverter<T, TInner> : JsonConverter<T>
         where TInner : JsonConverter<T>, new()
     {
         private readonly TInner _inner = new();
+        private readonly string[] _int32Properties;
+        private readonly string[] _int64Properties;
+        private readonly string[] _floatProperties;
+        private readonly bool _normalizeCreditsMarkerPreference;
+
+        public PlexDecisionModelConverter(
+            string[] int32Properties,
+            string[] int64Properties,
+            string[] floatProperties,
+            bool normalizeCreditsMarkerPreference = false
+        )
+        {
+            _int32Properties = int32Properties;
+            _int64Properties = int64Properties;
+            _floatProperties = floatProperties;
+            _normalizeCreditsMarkerPreference = normalizeCreditsMarkerPreference;
+        }
 
         public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         {
@@ -311,9 +323,9 @@ public class PlexApiClientFactory : IPlexApiClientFactory
                 if (JsonNode.Parse(ref item) is not JsonObject obj)
                     throw;
 
-                var changed = normalizeCreditsMarkerPreference && TryNormalizeCreditsMarkerPreference(obj);
+                var changed = _normalizeCreditsMarkerPreference && TryNormalizeCreditsMarkerPreference(obj);
 
-                foreach (var property in int32Properties)
+                foreach (var property in _int32Properties)
                 {
                     if (
                         obj[property] is JsonValue value
@@ -326,7 +338,7 @@ public class PlexApiClientFactory : IPlexApiClientFactory
                     }
                 }
 
-                foreach (var property in int64Properties)
+                foreach (var property in _int64Properties)
                 {
                     if (
                         obj[property] is JsonValue value
@@ -339,7 +351,7 @@ public class PlexApiClientFactory : IPlexApiClientFactory
                     }
                 }
 
-                foreach (var property in floatProperties)
+                foreach (var property in _floatProperties)
                 {
                     if (
                         obj[property] is JsonValue value
