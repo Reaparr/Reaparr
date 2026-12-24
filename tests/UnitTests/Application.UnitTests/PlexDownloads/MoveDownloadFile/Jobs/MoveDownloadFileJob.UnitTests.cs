@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Microsoft.Extensions.Hosting;
 using Quartz;
 
 namespace Reaparr.Application.UnitTests;
@@ -42,6 +43,8 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
     [Arguments(PlexMediaType.MusicTrack, "late-cancellation")]
     [Arguments(PlexMediaType.PhotoImage, "late-cancellation")]
     [Arguments(PlexMediaType.OtherVideos, "late-cancellation")]
+    [Arguments(PlexMediaType.Movie, "cleanup-cancelled")]
+    [Arguments(PlexMediaType.Movie, "replayed")]
     [Arguments(PlexMediaType.Movie, "cleanup-failure")]
     [Arguments(PlexMediaType.Episode, "cleanup-failure")]
     [Arguments(PlexMediaType.MusicTrack, "cleanup-failure")]
@@ -151,8 +154,8 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
         );
         control.DirectoryMeta.DownloadRootPath = paths.DefaultDownloadsDestinationFolder;
         target.DataReceived = 0;
-        // A retained file is renamed, not copied. Its notification must report the file length, not the estimate.
-        target.DataTotal = scenario == "keep" ? 6 : 4;
+        byte[] bytes = [1, 2, 3, 4];
+        target.DataTotal = bytes.LongLength;
         target.DownloadStatus = scenario switch
         {
             "paused" => DownloadStatus.MovePaused,
@@ -214,7 +217,6 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
                 target.FileName.AddReaparrTempSuffixToFileName()
             )
         );
-        byte[] bytes = [1, 2, 3, 4];
         byte[] controlBytes = [99, 100];
         SetupFileSystem(fs =>
         {
@@ -295,9 +297,14 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
             )
             .Returns<CleanUpDownloadTaskFoldersCommand, CancellationToken>(
                 (c, ct) =>
-                    scenario == "cleanup-failure"
-                        ? Task.FromResult(Result.Fail("cleanup unavailable"))
-                        : Mock.Create<CleanUpDownloadTaskFoldersCommandHandler>().ExecuteAsync(c, ct)
+                    scenario switch
+                    {
+                        "cleanup-failure" => Task.FromResult(Result.Fail("cleanup unavailable")),
+                        "cleanup-cancelled" => Task.FromResult(
+                            ResultExtensions.TaskIsCancelled(nameof(CleanUpDownloadTaskFoldersCommand))
+                        ),
+                        _ => Mock.Create<CleanUpDownloadTaskFoldersCommandHandler>().ExecuteAsync(c, ct),
+                    }
             )
             .Verifiable(Times.Once());
         Mock.Mock<IMoveDownloadFileQueue>()
@@ -305,7 +312,7 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
                 x.CheckMoveDownloadFileJobQueue(scenario == "late-cancellation" ? CancellationToken.None : token)
             )
             .ReturnsAsync(Result.Ok())
-            .Verifiable(Times.Once());
+            .Verifiable(scenario == "replayed" ? Times.Exactly(2) : Times.Once());
         Mock.Mock<IEventPublisher>()
             .Setup(x => x.PublishAsync(It.IsAny<SendNotificationResult>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask)
@@ -340,8 +347,17 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
         await Sut.Execute(context, context.CancellationToken);
 
         // Assert
+        if (scenario == "replayed")
+        {
+            (await dbContext.GetDownloadTaskStatusAsync(key, CancellationToken)).ShouldBe(DownloadStatus.Completed);
+            var replay = SetupJobContext(key, token);
+            await Sut.Execute(replay, token);
+            replay.Result.ShouldBeNull();
+        }
         if (scenario is "cleanup-failure" or "post-commit-failure")
             context.Result.ShouldBeOfType<BackgroundJobResult>().Status.ShouldBe(JobStatus.Failed);
+        else if (scenario == "cleanup-cancelled")
+            context.Result.ShouldBeOfType<BackgroundJobResult>().Status.ShouldBe(JobStatus.Cancelled);
         else
             context.Result.ShouldBeNull();
         var persisted = (await dbContext.GetDownloadTaskFileAsync(key, CancellationToken))!;
@@ -359,7 +375,8 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
         fs.File.Exists(target.DownloadFilePath).ShouldBeFalse();
         fs.Directory.Exists(target.DownloadDirectory)
             .ShouldBe(
-                scenario is "keep" or "cleanup-failure" || family is PlexMediaType.Episode or PlexMediaType.PhotoImage
+                scenario is "keep" or "cleanup-failure" or "cleanup-cancelled"
+                    || family is PlexMediaType.Episode or PlexMediaType.PhotoImage
             );
         fs.Directory.Exists(Path.Combine(paths.DefaultDownloadsDestinationFolder, category)).ShouldBeTrue();
         if (scenario == "keep")
@@ -385,6 +402,7 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
         logs.IsSuccess.ShouldBeTrue();
         logs.Errors.Count.ShouldBe(0);
         logs.Value.Last().Status.ShouldBe(DownloadStatus.Completed);
+        logs.Value.Count(x => x.Status == DownloadStatus.Completed).ShouldBe(1);
         logs.Value.Last()
             .Message.ShouldBe($"Download {target.FileName} transitioned to status: {DownloadStatus.Completed}");
         var controlLogs = await dbContext.GetDownloadTaskLogsAsync(control.ToKey(), null, null, CancellationToken);
@@ -413,6 +431,11 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
     [Arguments(PlexMediaType.MusicTrack, "incomplete")]
     [Arguments(PlexMediaType.PhotoImage, "incomplete")]
     [Arguments(PlexMediaType.OtherVideos, "incomplete")]
+    [Arguments(PlexMediaType.Movie, "incomplete-keep")]
+    [Arguments(PlexMediaType.Episode, "incomplete-keep")]
+    [Arguments(PlexMediaType.MusicTrack, "incomplete-keep")]
+    [Arguments(PlexMediaType.PhotoImage, "incomplete-keep")]
+    [Arguments(PlexMediaType.OtherVideos, "incomplete-keep")]
     [Arguments(PlexMediaType.Movie, "cancelled")]
     [Arguments(PlexMediaType.Episode, "cancelled")]
     [Arguments(PlexMediaType.MusicTrack, "cancelled")]
@@ -501,6 +524,7 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
         );
         var bytes = scenario == "cancelled" ? new byte[3 * 1024 * 1024] : new byte[] { 1, 2, 3, 4 };
         new Random(17).NextBytes(bytes);
+        var keep = scenario == "incomplete-keep";
         target.DataTotal = scenario == "cancelled" ? bytes.Length : 8;
         target.DownloadStatus = DownloadStatus.DownloadFinished;
         dbContext.Entry(target).State = EntityState.Modified;
@@ -521,7 +545,8 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
         SetupDependencies(b =>
             b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>().SingleInstance()
         );
-        Mock.Mock<IDownloadManagerSettings>().SetupGet(x => x.KeepCompletedInDownloadFolder).Returns(false);
+        Mock.Mock<IDownloadManagerSettings>().SetupGet(x => x.KeepCompletedInDownloadFolder).Returns(keep);
+        Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStopping).Returns(CancellationToken.None);
         Result<MovedDownloadFile>? moveOutcome = null;
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.Is<MoveDownloadFileFromFileTaskCommand>(c => c.Key == key), token))
@@ -562,7 +587,7 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
                             ct
                         )
             )
-            .Verifiable(scenario == "missing" ? Times.Never() : Times.Once());
+            .Verifiable(scenario == "missing" || keep ? Times.Never() : Times.Once());
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<CleanUpDownloadTaskFoldersCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Ok())
@@ -606,9 +631,17 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
         else
         {
             (await fs.File.ReadAllBytesAsync(target.DownloadFilePath, CancellationToken)).ShouldBe(bytes);
-            (await fs.File.ReadAllBytesAsync(target.DestinationFilePath, CancellationToken)).ShouldBe(
-                scenario == "cancelled" ? bytes.Take(1024 * 1024).ToArray() : bytes
-            );
+            if (scenario == "cancelled")
+            {
+                (await fs.File.ReadAllBytesAsync(target.DestinationFilePath, CancellationToken)).ShouldBe(
+                    bytes.Take(1024 * 1024).ToArray()
+                );
+            }
+            else
+            {
+                fs.File.Exists(target.DestinationFilePath).ShouldBeFalse();
+                fs.File.Exists(target.DownloadFilePath.RemoveReapTempSuffix()).ShouldBeFalse();
+            }
         }
         if (scenario != "cancelled")
             notified.ShouldNotBeNull().Errors.ShouldBe(moveOutcome.Errors);
@@ -625,7 +658,7 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
                 scenario switch
                 {
                     "cancelled" => [DownloadStatus.Moving, DownloadStatus.Moving, DownloadStatus.MovePaused],
-                    "missing" => [DownloadStatus.MoveError, DownloadStatus.MoveError],
+                    "missing" or "incomplete-keep" => [DownloadStatus.MoveError, DownloadStatus.MoveError],
                     _ =>
                     [
                         DownloadStatus.Moving,

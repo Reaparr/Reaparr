@@ -21,8 +21,8 @@ public class IFileSystemExtensionsUnitTests : BaseUnitTest
         var result = sut.GetAvailableSpaceByDirectory(path);
 
         // Assert
-        result.ShouldNotBeNull();
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
         result.Value.ShouldBe(DefaultAvailableSpace);
     }
 
@@ -42,8 +42,8 @@ public class IFileSystemExtensionsUnitTests : BaseUnitTest
         var result = sut.GetAvailableSpaceByDirectory(path);
 
         // Assert
-        result.ShouldNotBeNull();
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
         result.Value.ShouldBe(DefaultAvailableSpace);
     }
 
@@ -63,9 +63,27 @@ public class IFileSystemExtensionsUnitTests : BaseUnitTest
         var result = sut.GetAvailableSpaceByDirectory(path);
 
         // Assert
-        result.ShouldNotBeNull();
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
         result.Value.ShouldBe(DefaultAvailableSpace);
+    }
+
+    [Test]
+    public void ShouldReportZeroAvailableBytes_WhenDriveIsFull()
+    {
+        // Arrange
+        DefaultAvailableSpace = 0;
+        SetupFileSystem();
+        var sut = Mock.Container.Resolve<IPath>();
+        var path = Mock.Container.Resolve<IPathProvider>().DefaultDownloadsDestinationFolder;
+
+        // Act
+        var result = sut.GetAvailableSpaceByDirectory(path);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.Value.ShouldBe(0L);
     }
 
     [Test]
@@ -81,8 +99,9 @@ public class IFileSystemExtensionsUnitTests : BaseUnitTest
         var result = sut.GetAvailableSpaceByDirectory(path);
 
         // Assert
-        result.ShouldNotBeNull();
-        result.IsSuccess.ShouldBeFalse();
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        result.Errors.Single().ShouldBeOfType<ExceptionalError>();
     }
 
 }

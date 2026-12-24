@@ -23,6 +23,7 @@ public class MoveDownloadFileJobScheduler : IMoveDownloadFileScheduler
             return ResultExtensions.IsInvalidId(nameof(DownloadTaskKey), downloadTaskKey.Id).LogWarning();
 
         var jobKey = MoveDownloadFileJob.GetJobKey(downloadTaskKey.Id);
+        var existed = await _scheduler.Exists(jobKey, cancellationToken);
         if (await _scheduler.IsJobScheduledOrExecuting(jobKey, cancellationToken))
         {
             _log.Here()
@@ -34,14 +35,35 @@ public class MoveDownloadFileJobScheduler : IMoveDownloadFileScheduler
             return Result.Ok();
         }
 
-        if (await _scheduler.Exists(jobKey, cancellationToken))
-            await _scheduler.DeleteJob(jobKey, cancellationToken);
+        if (existed)
+        {
+            var deleted = await _scheduler.DeleteJob(jobKey, cancellationToken);
+            if (!deleted && await _scheduler.Exists(jobKey, cancellationToken))
+                return Result.Fail("Failed to delete stale Quartz job {JobKey}", jobKey).LogWarning();
+        }
 
         var schedulingResult = await _scheduler.ExecuteJob<MoveDownloadFileJob, MoveDownloadFileJobPayload>(
             jobKey,
             new MoveDownloadFileJobPayload(downloadTaskKey),
             cancellationToken: cancellationToken
         );
+        var skipped = schedulingResult.IsSuccess && schedulingResult.Value == DateTimeOffset.MinValue;
+        if (skipped || schedulingResult.HasException<ObjectAlreadyExistsException>())
+        {
+            // A competing request scheduled the same job after our existence check but before the schedule call.
+            if (!await _scheduler.IsJobScheduledOrExecuting(jobKey, cancellationToken))
+                return skipped
+                    ? Result.Fail("Quartz job {JobKey} exists but is not queued or executing", jobKey).LogWarning()
+                    : schedulingResult.LogIfFailed().ToResult();
+            _log.Here()
+                .Debug(
+                    "{MoveDownloadFileJobName} with {JobKey} was scheduled by a competing request",
+                    nameof(MoveDownloadFileJob),
+                    jobKey
+                );
+            return Result.Ok();
+        }
+
         schedulingResult.LogIfFailed();
         return schedulingResult.ToResult();
     }
