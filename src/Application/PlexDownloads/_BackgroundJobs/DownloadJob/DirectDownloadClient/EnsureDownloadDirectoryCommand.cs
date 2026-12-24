@@ -85,7 +85,7 @@ public class EnsureDownloadDirectoryCommandHandler : ICommandHandler<EnsureDownl
         var fileSize = command.FileSize;
 
         if (!directory.IsValidDownloadRoot())
-            return Task.FromResult(Result.Fail(new DownloadDirectoryInvalidPathError(directory)));
+            return Task.FromResult(Result.Fail(new DownloadDirectoryInvalidPathError(directory)).LogError());
 
         var createDirectoryResult = Result.Try(() => _directory.CreateDirectory(directory));
         if (createDirectoryResult.IsFailed)
@@ -97,7 +97,7 @@ public class EnsureDownloadDirectoryCommandHandler : ICommandHandler<EnsureDownl
                 createDirectoryResult.HasException<ArgumentException>()
                 || createDirectoryResult.HasException<NotSupportedException>()
             )
-                return Task.FromResult(Result.Fail(new DownloadDirectoryInvalidPathError(directory)));
+                return Task.FromResult(Result.Fail(new DownloadDirectoryInvalidPathError(directory)).LogError());
 
             return Task.FromResult(
                 Result.Fail(new DownloadDirectoryStorageError(directory, createDirectoryResult.Errors[0])).LogError()
@@ -115,7 +115,7 @@ public class EnsureDownloadDirectoryCommandHandler : ICommandHandler<EnsureDownl
                 return Task.FromResult(Result.Fail(new DownloadDirectoryInvalidPathError(directory)).LogError());
 
             if (availableSpace.HasException<UnauthorizedAccessException>())
-                return Task.FromResult(Result.Fail(new DownloadDirectoryAccessDeniedError(directory)));
+                return Task.FromResult(Result.Fail(new DownloadDirectoryAccessDeniedError(directory)).LogError());
 
             return Task.FromResult(
                 Result.Fail(new DownloadDirectoryStorageError(directory, availableSpace.Errors[0])).LogError()
