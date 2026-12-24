@@ -7,11 +7,117 @@ namespace Reaparr.Application.UnitTests;
 public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<DirectPlexDownloadClient>
 {
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldFinishOriginalDownload_WhenRejectedWriterCleansUpSharedFiles(bool renamed)
+    {
+        await SetupDatabase(51002, config => config.MovieDownloadTasksCount = 2);
+        var db = IDbContext;
+        var files = await db.DownloadTaskMovieFile.OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+        var owner = files[0];
+        var rejected = files[1];
+        rejected.DirectoryMeta.DownloadRootPath = owner.DirectoryMeta.DownloadRootPath;
+        rejected.DirectoryMeta.MovieFolder = owner.DirectoryMeta.MovieFolder;
+        rejected.FileName = owner.FileName;
+        rejected.DirectDownloadSnapshot = owner.DirectDownloadSnapshot = null;
+        owner.DataTotal = rejected.DataTotal = 4;
+        db.Entry(owner).State = EntityState.Modified;
+        db.Entry(rejected).State = EntityState.Modified;
+        await db.SaveChangesAsync(CancellationToken);
+        owner.DownloadFilePath.ShouldBe(rejected.DownloadFilePath);
+        SetupFileSystem(fs => fs.AddDirectory(owner.DownloadDirectory));
+        SetupDependencies(builder =>
+        {
+            builder.Register(ctx => ctx.Resolve<IFileSystem>().FileInfo).As<IFileInfoFactory>();
+            builder.RegisterType<DirectPlexDownloadClient>().InstancePerDependency();
+        });
+        var file = Mock.Container.Resolve<IFile>();
+        var path = renamed ? owner.DownloadFilePath.RemoveReapTempSuffix() : owner.DownloadFilePath;
+        byte[] bytes = [11, 22, 33, 44];
+        Mock.Mock<IDownloadManagerSettings>().Setup(x => x.DownloadSegments).Returns(1);
+        Mock.Mock<IDownloadSpeedLimitProvider>()
+            .Setup(x => x.GetEffectiveDownloadSpeedLimitObservable(It.IsAny<string>()))
+            .Returns(Observable.Return(0L));
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<GetDirectDownloadUrlCommand>(), CancellationToken))
+            .ReturnsAsync(
+                Result.Ok(new GetDirectDownloadUrlResult("http://plex/movie", new PlexServerToken("token", 1, "Test")))
+            );
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<EnsureDownloadDirectoryCommand>(), CancellationToken))
+            .ReturnsAsync(Result.Ok());
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher
+            .Setup(x => x.OnStatusChangedAsync(owner.ToKey(), DownloadStatus.Downloading, CancellationToken.None))
+            .Returns(Task.CompletedTask);
+        dispatcher
+            .Setup(x => x.OnStatusChangedAsync(owner.ToKey(), DownloadStatus.DownloadFinished, CancellationToken.None))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        dispatcher
+            .Setup(x =>
+                x.OnStatusChangedAsync(
+                    rejected.ToKey(),
+                    DownloadStatus.StorageError,
+                    It.IsAny<Result>(),
+                    CancellationToken.None
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        dispatcher.Setup(x =>
+            x.OnProgressUpdated(owner.ToKey(), It.IsAny<DownloadTaskProgress>(), It.IsAny<DirectDownloadSnapshot?>())
+        );
+        var writer = new Mock<IDownloadService>(MockBehavior.Strict);
+        var blocked = new Mock<IDownloadService>(MockBehavior.Strict);
+        DirectPlexDownloadClient Client(Mock<IDownloadService> service) =>
+            Mock.Container.Resolve<DirectPlexDownloadClient>(
+                new NamedParameter(
+                    "downloadServiceFactory",
+                    (Func<DownloadConfiguration, IDownloadService>)(_ => service.Object)
+                )
+            );
+        await using var first = Client(writer);
+        writer
+            .Setup(x =>
+                x.DownloadFileTaskAsync(
+                    "http://plex/movie",
+                    owner.DownloadFilePath.RemoveReapTempSuffix(),
+                    CancellationToken
+                )
+            )
+            .Returns(async () =>
+            {
+                await file.WriteAllBytesAsync(path, bytes, CancellationToken);
+                await using var second = Client(blocked);
+                var conflict = await second.Start(rejected.ToKey(), CancellationToken);
+                conflict.HasStorageError().ShouldBeTrue();
+                var cleanup = await Mock.Create<DeleteDownloadTaskFilesCommandHandler>()
+                    .ExecuteAsync(new DeleteDownloadTaskFilesCommand([rejected.ToKey()]), CancellationToken);
+                cleanup.IsSuccess.ShouldBeTrue();
+                (await file.ReadAllBytesAsync(path, CancellationToken)).ShouldBe(bytes);
+                var package = new DownloadPackage
+                {
+                    FileName = path.RemoveReapTempSuffix(),
+                    TotalFileSize = bytes.Length,
+                };
+                writer.Raise(
+                    x => x.DownloadFileCompleted += null,
+                    writer.Object,
+                    new AsyncCompletedEventArgs(null, false, package)
+                );
+            });
+
+        var result = await first.Start(owner.ToKey(), CancellationToken);
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        (await file.ReadAllBytesAsync(path, CancellationToken)).ShouldBe(bytes);
+        dispatcher.Verify();
+    }
+
+    [Test]
     [Arguments(-1)]
     [Arguments(19)]
-    public async Task ShouldPreserveUnusableSnapshot_WhenStorageIsUnavailable(
-        int partialLength
-    )
+    public async Task ShouldPreserveUnusableSnapshot_WhenStorageIsUnavailable(int partialLength)
     {
         // Arrange
         var (task, snapshot, fileSystem) = await CreateScenario(partialLength);
