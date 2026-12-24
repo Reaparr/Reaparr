@@ -1,6 +1,7 @@
-import { describe, beforeAll, beforeEach, test, expect } from 'vitest';
+import { describe, beforeAll, beforeEach, test, expect, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { generatePlexServers, generateResultDTO, generateSettingsModel } from '@mock';
+import { Subject } from 'rxjs';
+import { generateFailedResultDTO, generatePlexServers, generateResultDTO, generateSettingsModel } from '@mock';
 import {
 	DownloadPaths,
 	FolderPathPaths,
@@ -11,14 +12,23 @@ import {
 	PlexServerPaths,
 	SettingsPaths,
 } from '@api/api-paths';
-import { useBackgroundJobsStore, useGlobalStore } from '@store';
+import { useBackgroundJobsStore, useDownloadStore, useGlobalStore, useServerStore, useSignalrStore } from '@store';
 import { BackgroundJobsPaths } from '@api/generated/BackgroundJobs';
 import { generateJobStatusUpdate } from '@factories';
 import { JobStatus, JobTypes } from '@dto';
+import { StoreNames, type ISetupResult } from '@interfaces';
+import { flushPromises } from '@vue/test-utils';
 import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '~~/tests/_base/base';
 
 describe('GlobalService.setup()', () => {
 	let { appConfig, mock, config } = baseVars();
+
+	const backgroundJobsPath = BackgroundJobsPaths.getAllBackgroundJobsEndpoint();
+	const runningJob = () => generateJobStatusUpdate({
+		jobType: JobTypes.CheckAllConnectionsStatusByPlexServerJob,
+		jobStatus: JobStatus.Started,
+		data: {},
+	});
 
 	beforeAll(() => {
 		const result = baseSetup();
@@ -30,15 +40,7 @@ describe('GlobalService.setup()', () => {
 		setActivePinia(createPinia());
 	});
 
-	test('Should return success and complete when all setup services are run', async () => {
-		// Arrange
-		config = {
-			plexServerCount: 3,
-		};
-		const globalStore = useGlobalStore();
-		const running = generateJobStatusUpdate({ jobType: JobTypes.CheckAllConnectionsStatusByPlexServerJob, jobStatus: JobStatus.Started, data: {} });
-		mock.onGet(BackgroundJobsPaths.getAllBackgroundJobsEndpoint()).reply(200, generateResultDTO([running]));
-
+	function mockDependencyEndpoints() {
 		mock.onGet(DownloadPaths.getAllDownloadTasksEndpoint()).reply(200, generateResultDTO({ downloads: [], patchSequenceByServer: {} }));
 		mock.onGet(PlexAccountPaths.getAllPlexAccountsEndpoint()).reply(200, generateResultDTO([]));
 		mock.onGet(FolderPathPaths.getAllFolderPathsEndpoint()).reply(200, generateResultDTO([]));
@@ -48,6 +50,16 @@ describe('GlobalService.setup()', () => {
 		mock.onGet(PlexServerPaths.getAllPlexServersEndpoint()).reply(200, generateResultDTO(generatePlexServers({ config })));
 		mock.onGet(SettingsPaths.getUserSettingsEndpoint()).reply(200, generateResultDTO(generateSettingsModel({ config })));
 		mock.onGet(PlexServerConnectionPaths.getAllPlexServerConnectionsEndpoint()).reply(200, generateResultDTO([]));
+	}
+
+	test('Should complete bootstrap while the running jobs request is pending and reconcile the late result', async () => {
+		// Arrange
+		config = { plexServerCount: 3 };
+		const globalStore = useGlobalStore();
+		const running = runningJob();
+		const held = Promise.withResolvers<[number, unknown]>();
+		mock.onGet(backgroundJobsPath).reply(() => held.promise);
+		mockDependencyEndpoints();
 
 		// Act
 		const setupResult = subscribeSpyTo(globalStore.setupServices({ config: appConfig }));
@@ -55,6 +67,113 @@ describe('GlobalService.setup()', () => {
 
 		// Assert
 		expect(setupResult.receivedComplete()).toEqual(true);
-		expect([...useBackgroundJobsStore().running.keys()]).toEqual([running.id]);
+		const jobs = useBackgroundJobsStore();
+		expect(mock.history.get.filter(({ url }) => url === backgroundJobsPath)).toHaveLength(1);
+		expect(jobs.synchronized).toBeNull();
+		expect(jobs.running.size).toBe(0);
+
+		held.resolve([200, generateResultDTO([running])]);
+		await flushPromises();
+		expect(jobs.synchronized).toBe(true);
+		expect([...jobs.running.keys()]).toEqual([running.id]);
+	});
+
+	test('Should make the page usable before the download queue arrives and apply the late snapshot', async () => {
+		// Arrange
+		config = { plexServerCount: 3 };
+		const globalStore = useGlobalStore();
+		const held = Promise.withResolvers<[number, unknown]>();
+		mockDependencyEndpoints();
+		mock.onGet(backgroundJobsPath).reply(200, generateResultDTO([]));
+		mock.onGet(DownloadPaths.getAllDownloadTasksEndpoint()).reply(() => held.promise);
+		const ready = subscribeSpyTo(globalStore.getPageSetupReady);
+
+		// Act
+		await subscribeSpyTo(globalStore.setupServices({ config: appConfig })).onComplete();
+
+		// Assert
+		expect(ready.getLastValue()).toBe(true);
+		expect(useDownloadStore().initialSnapshot).toBe('loading');
+		expect(useDownloadStore().latestPatchSequenceByServer).toEqual({});
+		held.resolve([200, generateResultDTO({ downloads: [], patchSequenceByServer: { 7: 12 } })]);
+		await flushPromises();
+		expect(useDownloadStore().latestPatchSequenceByServer[7]).toBe(12);
+		expect(useDownloadStore().initialSnapshot).toBe('ready');
+		ready.unsubscribe();
+	});
+
+	test('Should complete bootstrap when the running jobs request fails and leave the store retryable', async () => {
+		// Arrange
+		config = { plexServerCount: 3 };
+		const globalStore = useGlobalStore();
+		const running = runningJob();
+		mock.onGet(backgroundJobsPath).reply(500, generateFailedResultDTO());
+		mockDependencyEndpoints();
+
+		// Act
+		const setupResult = subscribeSpyTo(globalStore.setupServices({ config: appConfig }));
+		await setupResult.onComplete();
+
+		// Assert
+		expect(setupResult.receivedComplete()).toEqual(true);
+		const jobs = useBackgroundJobsStore();
+		await vi.waitFor(() => expect(jobs.synchronized).toBe(false));
+		expect(jobs.running.size).toBe(0);
+
+		mock.onGet(backgroundJobsPath).reply(200, generateResultDTO([running]));
+		await subscribeSpyTo(jobs.setup()).onComplete();
+		expect(jobs.synchronized).toBe(true);
+		expect([...jobs.running.keys()]).toEqual([running.id]);
+	});
+
+	test('Should discard a late running jobs snapshot after a session reset', async () => {
+		// Arrange
+		config = { plexServerCount: 3 };
+		const globalStore = useGlobalStore();
+		const stale = runningJob();
+		const held = Promise.withResolvers<[number, unknown]>();
+		mock.onGet(backgroundJobsPath).reply(() => held.promise);
+		mockDependencyEndpoints();
+
+		// Act
+		await subscribeSpyTo(globalStore.setupServices({ config: appConfig })).onComplete();
+		await globalStore.resetSession();
+		held.resolve([200, generateResultDTO([stale])]);
+		await flushPromises();
+
+		// Assert
+		const jobs = useBackgroundJobsStore();
+		expect(jobs.synchronized).toBeNull();
+		expect(jobs.running.size).toBe(0);
+	});
+
+	test('Should start running jobs and failed deletion snapshots only after SignalR subscriptions are established', async () => {
+		// Arrange
+		config = { plexServerCount: 3 };
+		const globalStore = useGlobalStore();
+		const signalrSetup = new Subject<ISetupResult>();
+		vi.spyOn(useSignalrStore(), 'setup').mockReturnValue(signalrSetup);
+		mockDependencyEndpoints();
+		const deletions = PlexServerPaths.getPlexServerDeletionsEndpoint();
+		const held = Promise.withResolvers<[number, unknown]>();
+		mock.onGet(deletions).reply(() => held.promise);
+
+		// Act
+		const setupResult = subscribeSpyTo(globalStore.setupServices({ config: appConfig }));
+		await flushPromises();
+		expect(mock.history.get.filter(({ url }) => url === backgroundJobsPath)).toHaveLength(0);
+		expect(mock.history.get.some(({ url }) => url === deletions)).toBe(false);
+		signalrSetup.next({ name: StoreNames.SignalrStore, isSuccess: true });
+		signalrSetup.complete();
+		await setupResult.onComplete();
+
+		// Assert
+		expect(setupResult.receivedComplete()).toEqual(true);
+		expect(mock.history.get.filter(({ url }) => url === backgroundJobsPath)).toHaveLength(1);
+		expect(mock.history.get.filter(({ url }) => url === deletions)).toHaveLength(1);
+		const failed = { plexServerId: 99, serverName: 'Failed during connection' };
+		held.resolve([200, generateResultDTO([failed])]);
+		await flushPromises();
+		expect(useServerStore().deletions).toEqual([failed]);
 	});
 });

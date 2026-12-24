@@ -195,11 +195,6 @@ describe('Add Plex account to Reaparr', () => {
 			body: generateResultDTO({ ...plexAccount, isValidated: true }),
 		}).as('createAccount');
 
-		cy.intercept('GET', PlexAccountPaths.getPlexAccountByIdEndpoint(plexAccount.id), {
-			statusCode: 200,
-			body: generateResultDTO({ ...plexAccount, isValidated: true }),
-		});
-
 		cy.getCy('account-dialog-save-button').click();
 		cy.getCy('account-dialog-form').should('not.exist');
 
@@ -263,12 +258,6 @@ describe('Add Plex account to Reaparr', () => {
 				statusCode: 200,
 				body: generateResultDTO(account),
 			}).as('createAccount');
-
-			// Hide Account dialog
-			cy.intercept('GET', PlexAccountPaths.getPlexAccountByIdEndpoint(account.id), {
-				statusCode: 200,
-				body: generateResultDTO(account),
-			});
 
 			cy.getCy('account-dialog-save-button').click();
 			cy.getCy('account-dialog-form').should('not.exist');
@@ -372,12 +361,6 @@ describe('Add Plex account to Reaparr', () => {
 				body: generateResultDTO(account),
 			}).as('createAccount');
 
-			// Hide Account dialog
-			cy.intercept('GET', PlexAccountPaths.getPlexAccountByIdEndpoint(account.id), {
-				statusCode: 200,
-				body: generateResultDTO(account),
-			});
-
 			cy.getCy('account-dialog-save-button').click();
 			cy.getCy('account-dialog-form').should('not.exist');
 
@@ -462,11 +445,6 @@ describe('Add Plex account to Reaparr', () => {
 				statusCode: 200,
 				body: generateResultDTO(account),
 			}).as('createAccount');
-
-			cy.intercept('GET', PlexAccountPaths.getPlexAccountByIdEndpoint(account.id), {
-				statusCode: 200,
-				body: generateResultDTO(account),
-			});
 
 			cy.getCy('account-dialog-save-button').click();
 			cy.getCy('account-dialog-form').should('not.exist');
@@ -626,11 +604,6 @@ describe('Add Plex account to Reaparr', () => {
 				statusCode: 200,
 				body: generateResultDTO({ ...account, displayName }),
 			}).as('createAccount');
-
-			cy.intercept('GET', PlexAccountPaths.getPlexAccountByIdEndpoint(account.id), {
-				statusCode: 200,
-				body: generateResultDTO({ ...account, displayName }),
-			});
 
 			cy.getCy('account-dialog-save-button').click();
 			cy.getCy('account-dialog-form').should('not.exist');

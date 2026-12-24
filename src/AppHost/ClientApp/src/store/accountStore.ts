@@ -31,6 +31,8 @@ export const useAccountStore = defineStore(StoreNames.AccountStore, () => {
 	const libraryStore = useLibraryStore();
 	const signalRStore = useSignalrStore();
 	let refreshSubscription: Subscription | undefined;
+	let accountRevision = 0;
+	let appliedRevision = 0;
 
 	const telemetry = useTelemetry();
 	const actions = {
@@ -46,20 +48,21 @@ export const useAccountStore = defineStore(StoreNames.AccountStore, () => {
 			);
 		},
 		refreshAccounts() {
-			return plexAccountApi.getAllPlexAccountsEndpoint().pipe(
-				tap((result) => {
-					if (result.isSuccess && result.value) {
-						state.accounts = result.value;
+			return defer(() => {
+				const revision = ++accountRevision;
+				return plexAccountApi.getAllPlexAccountsEndpoint().pipe(
+					tap(({ isSuccess, value }) => {
+						if (!isSuccess || !value || revision <= appliedRevision) return;
+						appliedRevision = revision;
+						state.accounts = value;
+						actions.removeDeletedAccess();
 						state.accountsLoaded = true;
-					}
-				}),
-			);
+					}),
+				);
+			});
 		},
-		updateAccountInStore(account: PlexAccountDTO) {
-			const index = state.accounts.findIndex((x) => x.id === account.id);
-			if (index !== -1) {
-				state.accounts.splice(index, 1, account);
-			}
+		removeDeletedAccess() {
+			for (const account of state.accounts) removeDeletedAccess(account);
 		},
 		refreshAccess(target: AccessRefreshTarget) {
 			return defer(() => {
@@ -120,6 +123,7 @@ export const useAccountStore = defineStore(StoreNames.AccountStore, () => {
 				.deletePlexAccountByIdEndpoint(accountId)
 				.pipe(switchMap((result) => {
 					if (!result.isSuccess) return of(result);
+					appliedRevision = ++accountRevision;
 					state.accounts = state.accounts.filter((account) => account.id !== accountId);
 					return actions.refreshAccounts().pipe(
 						map(() => result),
@@ -170,9 +174,17 @@ export const useAccountStore = defineStore(StoreNames.AccountStore, () => {
 		},
 		$reset() {
 			refreshSubscription?.unsubscribe();
+			appliedRevision = ++accountRevision;
 			Object.assign(state, cloneDeep(defaultState));
 		},
 	};
+
+	function removeDeletedAccess(account: PlexAccountDTO) {
+		if (account.plexServerAccess.some(serverStore.isDeleted))
+			account.plexServerAccess = account.plexServerAccess.filter((id) => !serverStore.isDeleted(id));
+		if (account.plexLibraryAccess.some(libraryStore.isDeleted))
+			account.plexLibraryAccess = account.plexLibraryAccess.filter((id) => !libraryStore.isDeleted(id));
+	}
 
 	function requestAccessRefresh({ scope, id }: AccessRefreshTarget) {
 		if (scope === 'server') {

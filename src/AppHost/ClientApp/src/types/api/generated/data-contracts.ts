@@ -315,6 +315,25 @@ export interface DebugSettingsDTO {
   maskServerNames: boolean;
 }
 
+export interface DeletePlexServerJobUpdateDTO {
+  /** @default "" */
+  category: string;
+  /**
+   * @format int32
+   * @default 0
+   */
+  deletedCount: number;
+  /** @format int32 */
+  plexServerId: number;
+  /** @default "" */
+  serverName: string;
+  /**
+   * @format int32
+   * @default 0
+   */
+  totalCount: number;
+}
+
 /** Message sent from the front-end to the back-end in Desktop mode. This is for opening external links etc */
 export interface DesktopMessageDTO {
   /** The various types of Desktop messages that can be sent */
@@ -874,6 +893,7 @@ export enum JobTypes {
   MediaOverviewSnapshotJob = "MediaOverviewSnapshotJob",
   OptimizeDatabaseJob = "OptimizeDatabaseJob",
   UpdateScheduledDownloadLimitsJob = "UpdateScheduledDownloadLimitsJob",
+  DeletePlexServerJob = "DeletePlexServerJob",
   Unknown = "Unknown",
 }
 
@@ -1379,8 +1399,9 @@ export enum PlexAccessState {
 
 export enum PlexSubscriptionStatus {
   Unknown = "Unknown",
-  Inactive = "Inactive",
-  Active = "Active",
+  None = "None",
+  PlexPass = "PlexPass",
+  RemoteWatchPass = "RemoteWatchPass",
 }
 
 export interface PlexAccountDTO {
@@ -1391,8 +1412,6 @@ export interface PlexAccountDTO {
   displayName: string;
   email: string;
   hasPassword: boolean;
-  hasPlexPass: boolean;
-  hasRemoteWatchPass: boolean;
   /** @format int32 */
   id: number;
   isEnabled: boolean;
@@ -1403,10 +1422,6 @@ export interface PlexAccountDTO {
   plexId: number;
   plexLibraryAccess: ListOfInt32;
   plexServerAccess: ListOfInt32;
-  /** @format date-time */
-  subscribedAt?: null | string;
-  subscriptionDescription?: null | string;
-  subscriptionPlan?: null | string;
   subscriptionStatus: PlexSubscriptionStatus;
   title: string;
   username: string;
@@ -1860,6 +1875,12 @@ export interface PlexServerDTO {
   synced: boolean;
 }
 
+export interface PlexServerDeletionDTO {
+  /** @format int32 */
+  plexServerId: number;
+  serverName: string;
+}
+
 export interface PlexServerSettingItemModule {
   allowStreamDownloader: boolean;
   /** @format int32 */
@@ -2159,6 +2180,15 @@ export interface ResultDTOOfListOfPlexServerConnectionDTO {
 }
 
 export interface ResultDTOOfListOfPlexServerDTO {
+  errors: IReadOnlyListOfErrorDTO;
+  isSuccess: boolean;
+  /** @format int32 */
+  statusCode: number;
+  successes: IReadOnlyListOfSuccessDTO;
+  value?: null | any[];
+}
+
+export interface ResultDTOOfListOfPlexServerDeletionDTO {
   errors: IReadOnlyListOfErrorDTO;
   isSuccess: boolean;
   /** @format int32 */
@@ -2721,17 +2751,11 @@ export interface ValidatePlexCredentialsDTO {
   authenticationToken: string;
   clientId: string;
   email: string;
-  hasPlexPass: boolean;
-  hasRemoteWatchPass: boolean;
   isUnAuthorized: boolean;
   isValidated: boolean;
   password: string;
   /** @format int64 */
   plexId: number;
-  /** @format date-time */
-  subscribedAt?: null | string;
-  subscriptionDescription?: null | string;
-  subscriptionPlan?: null | string;
   subscriptionStatus: PlexSubscriptionStatus;
   title: string;
   username: string;
@@ -2771,16 +2795,10 @@ export interface ValidatePlexTokenEndpointResponse {
   clientId: string;
   customAuthenticationToken: string;
   email: string;
-  hasPlexPass: boolean;
-  hasRemoteWatchPass: boolean;
   isUnAuthorized: boolean;
   isValidated: boolean;
   /** @format int64 */
   plexId: number;
-  /** @format date-time */
-  subscribedAt?: null | string;
-  subscriptionDescription?: null | string;
-  subscriptionPlan?: null | string;
   subscriptionStatus: PlexSubscriptionStatus;
   title: string;
   username: string;

@@ -48,60 +48,11 @@
 					<QText :value="$t('components.account-subscription.column.pass')" />
 				</td>
 				<td data-cy="account-subscription-pass">
-					<div
-						v-if="loading"
-						class="row items-center q-gutter-xs"
-						data-cy="account-subscription-loading">
-						<QSpinnerDots
-							color="primary"
-							size="20px"
-							aria-hidden="true" />
-						<QText :value="$t('components.account-subscription.loading')" />
-					</div>
 					<QGlowChip
-						v-else
 						size="sm"
 						:color="passChip.color"
-						:tooltip="passChip.tooltip"
 						:value="passChip.value"
 						:cy="`account-subscription-pass-chip-${passChip.cy}`" />
-				</td>
-			</tr>
-			<tr>
-				<td class="account-details-table__label">
-					<QText :value="$t('components.account-subscription.column.status')" />
-				</td>
-				<td data-cy="account-subscription-status">
-					<div
-						v-if="loading"
-						class="row items-center q-gutter-xs">
-						<QSpinnerDots
-							color="primary"
-							size="20px"
-							aria-hidden="true" />
-						<QText :value="$t('components.account-subscription.loading')" />
-					</div>
-					<QText
-						v-else
-						:value="statusText" />
-				</td>
-			</tr>
-			<tr v-if="!loading && planText">
-				<td class="account-details-table__label">
-					<QText :value="$t('components.account-subscription.column.plan')" />
-				</td>
-				<td data-cy="account-subscription-plan">
-					<QText :value="planText" />
-				</td>
-			</tr>
-			<tr v-if="!loading && accountDialogStore.subscribedAt">
-				<td class="account-details-table__label">
-					<QText :value="$t('components.account-subscription.column.subscribed-at')" />
-				</td>
-				<td data-cy="account-subscription-subscribed-at">
-					<QDateTime
-						short-date
-						:text="accountDialogStore.subscribedAt" />
 				</td>
 			</tr>
 		</tbody>
@@ -112,21 +63,17 @@
 import { useAccountDialogStore } from '@store';
 
 withDefaults(defineProps<{
-	loading?: boolean;
 	showValidatedAt?: boolean;
 	cy?: string;
 }>(), {
-	loading: false,
 	showValidatedAt: false,
 	cy: 'account-details-table',
 });
 
 const accountDialogStore = useAccountDialogStore();
-const { getSubscriptionPassChip, getSubscriptionStatusText, getSubscriptionPlanText } = usePlexSubscriptionDisplay();
+const { getSubscriptionPassChip } = usePlexSubscriptionDisplay();
 
-const passChip = computed(() => getSubscriptionPassChip(accountDialogStore));
-const statusText = computed(() => getSubscriptionStatusText(accountDialogStore.subscriptionStatus));
-const planText = computed(() => getSubscriptionPlanText(accountDialogStore));
+const passChip = computed(() => getSubscriptionPassChip(accountDialogStore.subscriptionStatus));
 </script>
 
 <style lang="scss">

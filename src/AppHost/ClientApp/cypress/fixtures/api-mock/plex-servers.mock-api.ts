@@ -9,6 +9,9 @@ export function setupMockPlexServersEndpoints(this: BasePageSetupResult, config:
 		this.plexServers = config.override.plexServer(generatePlexServers({ config }));
 	}
 
+	cy.intercept('GET', PlexServerPaths.getPlexServerDeletionsEndpoint(), {
+		statusCode: 200, body: generateResultDTO([]), ...headers,
+	});
 	cy.intercept('GET', PlexServerPaths.getAllPlexServersEndpoint(), {
 		statusCode: 200,
 		body: generateResultDTO(this.plexServers),

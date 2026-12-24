@@ -3,8 +3,8 @@ import { createPinia, setActivePinia } from 'pinia';
 import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-test-base';
 import { DownloadStatus, PlexMediaType, type DownloadPatchMessagePackDTO, type ServerDownloadProgressDTO } from '@dto';
 import { generateFailedResultDTO, generateResultDTO } from '@mock';
-import { DownloadPaths } from '@api-urls';
-import { useDownloadStore } from '@store';
+import { DownloadPaths, PlexServerPaths } from '@api-urls';
+import { useDownloadStore, useServerStore } from '@store';
 
 const url = DownloadPaths.getAllDownloadTasksEndpoint();
 function queue(status = DownloadStatus.Queued, ids = ['current', 'removed']): ServerDownloadProgressDTO[] {
@@ -25,6 +25,24 @@ describe('DownloadStore reconnect snapshots', () => {
 	beforeEach(() => {
 		mock = getAxiosMock();
 		setActivePinia(createPinia());
+	});
+
+	test('Should discard a deleted server from late snapshots, buffered and subsequent patches', async () => {
+		const store = useDownloadStore();
+		store.serverDownloads = queue();
+		const held = Promise.withResolvers<[number, unknown]>();
+		mock.onGet(url).reply(() => held.promise);
+		mock.onDelete(PlexServerPaths.deletePlexServerEndpoint(7)).reply(200, generateResultDTO({}));
+		const fetch = subscribeSpyTo(store.fetchDownloadList());
+		store.updateDownloadPatch(patch(1, DownloadStatus.Downloading));
+		await subscribeSpyTo(useServerStore().deleteServer(7)).onComplete();
+		expect(store.serverDownloads).toEqual([]);
+		held.resolve([200, generateResultDTO({ downloads: queue(), patchSequenceByServer: { 7: 1 } })]);
+		await fetch.onComplete();
+		store.updateDownloadPatch(patch(2, DownloadStatus.Completed));
+		expect(store.serverDownloads).toEqual([]);
+		expect(store.latestPatchSequenceByServer).toEqual({});
+		expect(mock.history.get).toHaveLength(1);
 	});
 
 	test('Should restore missed deletions and keep new-process patches received during reconnect', async () => {

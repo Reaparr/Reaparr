@@ -40,11 +40,6 @@ Cypress.Commands.add('validatePlexCredentialsEndpoint', ({ isUnAuthorized = fals
 			uuid: plexAccount.uuid,
 			validatedAt: plexAccount.validatedAt,
 			subscriptionStatus: plexAccount.subscriptionStatus,
-			hasPlexPass: plexAccount.hasPlexPass,
-			hasRemoteWatchPass: plexAccount.hasRemoteWatchPass,
-			subscriptionDescription: plexAccount.subscriptionDescription,
-			subscriptionPlan: plexAccount.subscriptionPlan,
-			subscribedAt: plexAccount.subscribedAt,
 			...partialData,
 		}),
 	});
@@ -69,11 +64,6 @@ Cypress.Commands.add('validatePlexTokenEndpoint', ({ isUnAuthorized = false, par
 			uuid: plexAccount.uuid,
 			validatedAt: plexAccount.validatedAt,
 			subscriptionStatus: plexAccount.subscriptionStatus,
-			hasPlexPass: plexAccount.hasPlexPass,
-			hasRemoteWatchPass: plexAccount.hasRemoteWatchPass,
-			subscriptionDescription: plexAccount.subscriptionDescription,
-			subscriptionPlan: plexAccount.subscriptionPlan,
-			subscribedAt: plexAccount.subscribedAt,
 			...partialData,
 		}),
 	});

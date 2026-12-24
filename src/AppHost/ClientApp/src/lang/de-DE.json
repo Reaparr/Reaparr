@@ -186,31 +186,17 @@
             "generate-token-button": "Token generieren"
         },
         "account-subscription": {
-            "loading": "Abo wird geprüft...",
-            "column": {
-                "validated-at": "Validiert am",
-                "pass": "Pass",
-                "status": "Abo-Status",
-                "plan": "Tarif",
-                "subscribed-at": "Abonniert am"
-            },
-            "pass": {
-                "plex-pass": "Plex Pass",
-                "remote-watch-pass": "Remote Watch Pass",
-                "none": "Kein Pass",
-                "unknown": "Unbekannt"
-            },
-            "status": {
-                "active": "Aktiv",
-                "inactive": "Inaktiv",
-                "unknown": "Unbekannt — Konto zum Prüfen validieren"
-            },
-            "plan": {
-                "monthly": "Monatlich",
-                "yearly": "Jährlich",
-                "lifetime": "Lebenslang"
-            }
-        },
+			"column": {
+				"validated-at": "Validiert am",
+				"pass": "Pass"
+			},
+			"pass": {
+				"plex-pass": "Plex Pass",
+				"remote-watch-pass": "Remote Watch Pass",
+				"none": "Kein Pass",
+				"unknown": "Unbekannt"
+			}
+		},
         "connection-progress-text": {
             "retry-connection": "Versuche Verbindung wieder aufzubauen, { attemptIndex } von { attemptCount } Versuch.",
             "connection-connectable": "Verbindung ist gut!",
@@ -629,6 +615,18 @@
             "sync-failed": "Die Hintergrundaktivitäten sind möglicherweise nicht aktuell.",
             "retry": "Erneut versuchen",
             "checking-plex-server-connections": "Überprüfen der Plex-Serververbindungen",
+            "deleting-server": "Plex-Server {server} wird gelöscht",
+            "failed": "Plex-Server {server} konnte nicht vollständig gelöscht werden",
+            "retry-delete": "Löschen erneut versuchen",
+            "request-failed": "Löschen konnte nicht erneut gestartet werden. Prüfe die Hintergrundaktivitäten und versuche es erneut.",
+            "deleted": "Plex-Server {server} gelöscht",
+            "elapsed": "Verstrichen: {seconds} s",
+            "progress": "{deleted} / {total} ({percent} %)",
+            "stage": {
+                "episodes": "Folgen", "seasons": "Staffeln", "shows": "Serien", "movies": "Filme",
+                "tracks": "Titel", "albums": "Alben", "artists": "Künstler", "videos": "Andere Videos",
+                "photos": "Fotos", "photo-albums": "Fotoalben", "folders": "Fotoordner", "finalizing": "Bereinigung wird abgeschlossen"
+            },
             "no-active-background-activity": "Keine aktiven Hintergrundaktivitäten.",
             "syncing-media": "Mediendaten vom Plex-Server synchronisieren"
         },
@@ -1006,7 +1004,9 @@
         "delete-server": {
             "text": "Sie sind dabei, diesen Server zu löschen. Löschen Sie diesen Server nur, wenn Sie keinen Zugriff mehr darauf haben. Wenn Sie noch Zugriff auf diesen Plex-Server haben, wird er beim nächsten Aktualisieren Ihres Plex-Kontos wieder erscheinen. Deaktivieren Sie den Server stattdessen, damit er ausgeblendet bleibt.",
             "title": "Server löschen?",
-            "warning": "Sind Sie sicher, dass Sie diesen Server löschen möchten?"
+            "error-title": "Fehler beim Löschen des Servers",
+            "error-text": "Der Server konnte nicht gelöscht werden.",
+            "warning": "Diesen Server aus Reaparr löschen? Dies kann nicht rückgängig gemacht werden."
         },
         "reset-db": {
             "text": "Das erstellt ein Backup der Datenbank nach \"config/Database Backup/\" und erstellt eine neue. Danach werden Sie auf die Setup-Seite weitergeleitet. Einstellungen werden nicht zurückgesetzt. Diese befinden sich hier:  \"config/ReaparrSettings.json\"",
@@ -1448,6 +1448,9 @@
             "delete-title": "{count} Download-Aufgabe löschen? | {count} Download-Aufgaben löschen?",
             "delete-text": "Reaparr stoppt aktive Downloads und entfernt die ausgewählten Aufgaben und ihre unvollständigen Dateien. Vollständig heruntergeladene Dateien bleiben erhalten.",
             "delete-failed": "Das Löschen konnte nicht bestätigt werden. Versuche es erneut oder brich ab und aktualisiere die Warteschlange.",
+            "loading": "Downloads werden geladen…",
+            "load-failed": "Die Download-Warteschlange konnte nicht geladen werden.",
+            "retry": "Erneut versuchen",
             "no-downloads": "Akutell keine Downloads aktiv"
         },
         "error": {

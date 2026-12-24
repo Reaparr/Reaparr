@@ -3,10 +3,11 @@ import { createPinia, setActivePinia } from 'pinia';
 import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-test-base';
 import { PlexAccountPaths, PlexLibraryPaths, PlexServerPaths } from '@api-urls';
 import { generateFailedResultDTO, generatePlexAccount, generateResultDTO } from '@mock';
-import type {
-	PlexAccountDTO,
-	ValidatePlexCredentialsDTO,
-	ValidatePlexTokenEndpointResponse,
+import {
+	PlexSubscriptionStatus,
+	type PlexAccountDTO,
+	type ValidatePlexCredentialsDTO,
+	type ValidatePlexTokenEndpointResponse,
 } from '@dto';
 import { useAccountDialogStore, useAccountStore, useDialogStore } from '@store';
 import { DialogType } from '@enums';
@@ -51,8 +52,9 @@ describe('AccountDialogStore credential freshness', () => {
 	}
 
 	function makeCredentialsResult(overrides: Partial<ValidatePlexCredentialsDTO> = {}) {
-		return generateResultDTO({
+		return generateResultDTO<ValidatePlexCredentialsDTO>({
 			is2Fa: false,
+			subscriptionStatus: PlexSubscriptionStatus.Unknown,
 			authenticationToken: 'validated-authentication-token',
 			clientId: 'validated-client-id',
 			email: 'validated@test.dev',
@@ -69,8 +71,9 @@ describe('AccountDialogStore credential freshness', () => {
 	}
 
 	function makeTokenResult(overrides: Partial<ValidatePlexTokenEndpointResponse> = {}) {
-		return generateResultDTO({
+		return generateResultDTO<ValidatePlexTokenEndpointResponse>({
 			is2Fa: false,
+			subscriptionStatus: PlexSubscriptionStatus.Unknown,
 			clientId: 'validated-token-client-id',
 			customAuthenticationToken: 'validated-custom-token',
 			email: 'token-user@test.dev',
@@ -180,6 +183,7 @@ describe('AccountDialogStore credential freshness', () => {
 			email: 'revalidated@test.dev',
 			password: 'changed-loaded-password',
 			plexId: 4510,
+			subscriptionStatus: PlexSubscriptionStatus.RemoteWatchPass,
 			title: 'Revalidated title',
 			username: 'canonical-loaded-user',
 			uuid: 'revalidated-uuid',
@@ -193,6 +197,7 @@ describe('AccountDialogStore credential freshness', () => {
 			isValidated: true,
 			password: 'changed-loaded-password',
 			plexId: 4510,
+			subscriptionStatus: PlexSubscriptionStatus.RemoteWatchPass,
 			title: 'Revalidated title',
 			username: 'canonical-loaded-user',
 			uuid: 'revalidated-uuid',

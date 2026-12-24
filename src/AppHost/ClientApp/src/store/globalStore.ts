@@ -120,12 +120,11 @@ export const useGlobalStore = defineStore(StoreNames.GlobalStore, () => {
 			);
 		},
 		setupDependencies(): Observable<ISetupResult[]> {
+			const downloads = useDownloadStore().setup();
 			const stores = [
 				useAccountStore().setup(),
 				useAlertStore().setup(),
-				useBackgroundJobsStore().setup(),
 				useDialogStore().setup(),
-				useDownloadStore().setup(),
 				useFolderPathStore().setup(),
 				useHelpStore().setup(),
 				useLibraryStore().setup(),
@@ -141,6 +140,12 @@ export const useGlobalStore = defineStore(StoreNames.GlobalStore, () => {
 				useUpdateStore().setup(),
 			];
 			return useSignalrStore().setup().pipe(
+				tap(() => {
+					// Both stores reconcile live events while their snapshots load. Neither
+					// scheduler contention nor a large queue should hold the whole page open.
+					useBackgroundJobsStore().setup().subscribe();
+					downloads.subscribe();
+				}),
 				switchMap((signalr) => forkJoin([of(signalr), ...stores])),
 				switchMap((results) => {
 					return useIntegrationStore().setup().pipe(

@@ -190,29 +190,15 @@
 			"generate-token-button": "Generate Token"
 		},
 		"account-subscription": {
-			"loading": "Checking subscription...",
 			"column": {
 				"validated-at": "Validated At",
-				"pass": "Pass",
-				"status": "Subscription Status",
-				"plan": "Plan",
-				"subscribed-at": "Subscribed At"
+				"pass": "Pass"
 			},
 			"pass": {
 				"plex-pass": "Plex Pass",
 				"remote-watch-pass": "Remote Watch Pass",
 				"none": "No Pass",
 				"unknown": "Unknown"
-			},
-			"status": {
-				"active": "Active",
-				"inactive": "Inactive",
-				"unknown": "Unknown — validate account to check"
-			},
-			"plan": {
-				"monthly": "Monthly",
-				"yearly": "Yearly",
-				"lifetime": "Lifetime"
 			}
 		},
 		"connection-progress-text": {
@@ -635,6 +621,18 @@
 			"sync-failed": "Background activity may be out of date.",
 			"retry": "Retry",
 			"checking-plex-server-connections": "Checking Plex server connections",
+			"deleting-server": "Deleting Plex server {server}",
+			"failed": "Could not finish deleting Plex server {server}",
+			"retry-delete": "Retry deletion",
+			"request-failed": "Could not restart deletion. Check background activity and try again.",
+			"deleted": "Deleted Plex server {server}",
+			"elapsed": "Elapsed: {seconds} s",
+			"progress": "{deleted} / {total} ({percent}%)",
+			"stage": {
+				"episodes": "TV episodes", "seasons": "TV seasons", "shows": "TV shows", "movies": "Movies",
+				"tracks": "Tracks", "albums": "Albums", "artists": "Artists", "videos": "Other videos",
+				"photos": "Photos", "photo-albums": "Photo albums", "folders": "Photo folders", "finalizing": "Finishing cleanup"
+			},
 			"no-active-background-activity": "No active background activities.",
 			"syncing-media": "Syncing media data from Plex server"
 		},
@@ -1011,7 +1009,9 @@
 		"delete-server": {
 			"text": "You are about to delete this server. Only delete this server if you no longer have access to it. If you still have access to this Plex server, it will appear again the next time your Plex account refreshes. In that case, disable the server instead so it stays hidden.",
 			"title": "Delete server?",
-			"warning": "Are you sure you want to delete this server?"
+			"error-title": "Unable to delete server",
+			"error-text": "The server could not be deleted.",
+			"warning": "Delete this server from Reaparr? This cannot be undone."
 		},
 		"reset-db": {
 			"text": "This will back-up the current database to \"config/Database Backup/\" and create a new one, after which you will be redirected to the setup page. This will not reset settings since those are stored in \"config/ReaparrSettings.json\"",
@@ -1453,6 +1453,9 @@
 			"delete-title": "Delete {count} download task? | Delete {count} download tasks?",
 			"delete-text": "Reaparr will stop active downloads and remove the selected tasks and their partial files. Completed files will stay on disk.",
 			"delete-failed": "Could not confirm deletion. Try again or cancel and refresh the queue.",
+			"loading": "Loading downloads…",
+			"load-failed": "Could not load the download queue.",
+			"retry": "Retry",
 			"no-downloads": "There are currently no downloads in progress"
 		},
 		"error": {

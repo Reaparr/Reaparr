@@ -186,31 +186,17 @@
             "generate-token-button": "Générer un jeton"
         },
         "account-subscription": {
-            "loading": "Vérification de l'abonnement...",
-            "column": {
-                "validated-at": "Validé le",
-                "pass": "Pass",
-                "status": "Statut de l'abonnement",
-                "plan": "Forfait",
-                "subscribed-at": "Abonné depuis"
-            },
-            "pass": {
-                "plex-pass": "Plex Pass",
-                "remote-watch-pass": "Remote Watch Pass",
-                "none": "Aucun pass",
-                "unknown": "Inconnu"
-            },
-            "status": {
-                "active": "Actif",
-                "inactive": "Inactif",
-                "unknown": "Inconnu — validez le compte pour vérifier"
-            },
-            "plan": {
-                "monthly": "Mensuel",
-                "yearly": "Annuel",
-                "lifetime": "À vie"
-            }
-        },
+			"column": {
+				"validated-at": "Validé le",
+				"pass": "Pass"
+			},
+			"pass": {
+				"plex-pass": "Plex Pass",
+				"remote-watch-pass": "Remote Watch Pass",
+				"none": "Aucun pass",
+				"unknown": "Inconnu"
+			}
+		},
         "connection-progress-text": {
             "retry-connection": "Tentative de nouvelle tentative de connexion, { attemptIndex } dans { attemptCount } tentative.",
             "connection-connectable": "La connexion est bonne !",
@@ -630,6 +616,18 @@
             "sync-failed": "L’activité en arrière-plan n’est peut-être pas à jour.",
             "retry": "Réessayer",
             "checking-plex-server-connections": "Vérification des connexions au serveur Plex",
+            "deleting-server": "Suppression du serveur Plex {server}",
+            "failed": "Échec de la suppression du serveur Plex {server}",
+            "retry-delete": "Réessayer la suppression",
+            "request-failed": "Impossible de relancer la suppression. Vérifiez l’activité en arrière-plan et réessayez.",
+            "deleted": "Serveur Plex {server} supprimé",
+            "elapsed": "Temps écoulé : {seconds} s",
+            "progress": "{deleted} / {total} ({percent} %)",
+            "stage": {
+                "episodes": "Épisodes", "seasons": "Saisons", "shows": "Séries", "movies": "Films",
+                "tracks": "Pistes", "albums": "Albums", "artists": "Artistes", "videos": "Autres vidéos",
+                "photos": "Photos", "photo-albums": "Albums photo", "folders": "Dossiers photo", "finalizing": "Fin du nettoyage"
+            },
             "no-active-background-activity": "Aucune activité d'arrière-plan active.",
             "syncing-media": "Synchronisation des données multimédias à partir du serveur Plex"
         },
@@ -1007,7 +1005,9 @@
         "delete-server": {
             "text": "Vous êtes sur le point de supprimer ce serveur. Supprimez ce serveur uniquement si vous n'y avez plus accès. Si vous avez toujours accès à ce serveur Plex, il réapparaîtra lors de la prochaine actualisation de votre compte Plex. Dans ce cas, désactivez plutôt le serveur afin qu'il reste masqué.",
             "title": "Supprimer le serveur ?",
-            "warning": "Êtes-vous sûr de vouloir supprimer ce serveur ?"
+            "error-title": "Échec de la suppression du serveur",
+            "error-text": "Impossible de supprimer le serveur.",
+            "warning": "Supprimer ce serveur de Reaparr ? Cette action est irréversible."
         },
         "reset-db": {
             "text": "Ca va backuper votre base de donnée vers \"config/Database Backup/\" et en créer une nouvelle, après vous serrez redirigé vers la page de configuration. Ca ne réinitialisera pas les paramètres qui sont stocké dans \"config/ReaparrSettings.json\"",
@@ -1449,6 +1449,9 @@
             "delete-title": "Supprimer {count} tâche de téléchargement ? | Supprimer {count} tâches de téléchargement ?",
             "delete-text": "Reaparr arrêtera les téléchargements en cours et supprimera les tâches sélectionnées et leurs fichiers partiels. Les fichiers entièrement téléchargés seront conservés.",
             "delete-failed": "Impossible de confirmer la suppression. Réessayez ou annulez et actualisez la file d’attente.",
+            "loading": "Chargement des téléchargements…",
+            "load-failed": "Impossible de charger la file d’attente des téléchargements.",
+            "retry": "Réessayer",
             "no-downloads": "Il n'y a actuellement aucun téléchargement en progréssion"
         },
         "error": {

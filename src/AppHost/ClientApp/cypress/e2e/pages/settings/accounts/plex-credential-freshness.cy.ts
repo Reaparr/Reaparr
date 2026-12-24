@@ -48,11 +48,6 @@ function credentialValidationProfile(
 		plexId: account.plexId,
 		uuid: account.uuid,
 		subscriptionStatus: account.subscriptionStatus,
-		hasPlexPass: account.hasPlexPass,
-		hasRemoteWatchPass: account.hasRemoteWatchPass,
-		subscriptionDescription: account.subscriptionDescription,
-		subscriptionPlan: account.subscriptionPlan,
-		subscribedAt: account.subscribedAt,
 	};
 }
 

@@ -26,8 +26,29 @@
 			v-else
 			justify="center"
 			class="q-pa-lg">
-			<QAlert>
-				{{ $t('pages.downloads.no-downloads') }}
+			<div
+				v-if="downloadStore.initialSnapshot === 'loading'"
+				role="status"
+				data-cy="downloads-loading">
+				<QSpinnerDots
+					color="primary"
+					size="24px" />
+				{{ t('pages.downloads.loading') }}
+			</div>
+			<QAlert
+				v-else-if="downloadStore.initialSnapshot === 'failed'"
+				cy="downloads-load-failed"
+				type="error">
+				{{ t('pages.downloads.load-failed') }}
+				<BaseButton
+					cy="downloads-retry"
+					:label="t('pages.downloads.retry')"
+					@click="retryDownloads" />
+			</QAlert>
+			<QAlert
+				v-else
+				cy="downloads-empty">
+				{{ t('pages.downloads.no-downloads') }}
 			</QAlert>
 		</QRow>
 		<ConfirmationDialog
@@ -55,6 +76,10 @@ const downloadStore = useDownloadStore();
 const pendingDelete = shallowRef<{ serverId: number; ids: string[] }>();
 const deleting = ref(false);
 const deleteFailed = ref(false);
+
+function retryDownloads(): void {
+	useSubscription(downloadStore.fetchDownloadList().subscribe());
+}
 
 function openDeleteDialog(serverId: number, ids: string[]): void {
 	set(pendingDelete, { serverId, ids });

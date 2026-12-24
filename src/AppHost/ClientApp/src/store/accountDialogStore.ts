@@ -20,7 +20,6 @@ interface IAccountDialogStore extends PlexAccountDTO {
 	deleteLoading: boolean;
 	validateLoading: boolean;
 	savingLoading: boolean;
-	subscriptionLoading: boolean;
 	hasValidationErrors: boolean;
 	validationErrors: ErrorDTO[];
 }
@@ -51,11 +50,6 @@ export const useAccountDialogStore = defineStore(StoreNames.AccountDialogStore, 
 		plexServerAccess: [],
 		plexLibraryAccess: [],
 		subscriptionStatus: PlexSubscriptionStatus.Unknown,
-		hasPlexPass: false,
-		hasRemoteWatchPass: false,
-		subscriptionDescription: null,
-		subscriptionPlan: null,
-		subscribedAt: null,
 		// Dialog properties
 		isAuthTokenMode: false,
 		isNewAccount: false,
@@ -66,7 +60,6 @@ export const useAccountDialogStore = defineStore(StoreNames.AccountDialogStore, 
 		deleteLoading: false,
 		validateLoading: false,
 		savingLoading: false,
-		subscriptionLoading: false,
 		isInputValid: true,
 		validationErrors: [],
 	};
@@ -102,56 +95,6 @@ export const useAccountDialogStore = defineStore(StoreNames.AccountDialogStore, 
 			dialogStore.closeDialog(DialogType.AccountConfirmationDialog);
 			dialogStore.closeDialog(DialogType.AccountDialog);
 			actions.$reset();
-		},
-		refreshAccountDetails(): Observable<ResultDTO<PlexAccountDTO> | null> {
-			if (state.isNewAccount || state.id <= 0) {
-				return of(null);
-			}
-			const session = dialogSession;
-			const sequence = validationSequence;
-			const accountId = state.id;
-			state.subscriptionLoading = true;
-			return plexAccountApi.getPlexAccountByIdEndpoint(accountId, { handleErrorsLocally: true }).pipe(
-				tap((result) => {
-					if (!ownsDialog(session, accountId) || sequence !== validationSequence) {
-						return;
-					}
-					if (!result.isSuccess || !result.value) {
-						return;
-					}
-					const fresh = result.value;
-					const patch: Partial<IAccountDialogStore> = {
-						subscriptionStatus: fresh.subscriptionStatus ?? PlexSubscriptionStatus.Unknown,
-						hasPlexPass: fresh.hasPlexPass ?? false,
-						hasRemoteWatchPass: fresh.hasRemoteWatchPass ?? false,
-						subscriptionDescription: fresh.subscriptionDescription ?? null,
-						subscriptionPlan: fresh.subscriptionPlan ?? null,
-						subscribedAt: fresh.subscribedAt ?? null,
-					};
-					if (!fresh.isValidated && state.isValidated) {
-						patch.isValidated = false;
-						patch.validatedAt = null;
-					}
-					applyAccountState(patch);
-					if (!fresh.isValidated) {
-						const original = get(originalAuthentication);
-						if (original) {
-							set(originalAuthentication, { ...original, isValidated: false });
-						}
-						rememberCurrentValidation();
-					}
-					accountStore.updateAccountInStore(fresh);
-				}),
-				catchError((error) => {
-					Log.warn('Failed to fetch live Plex account details', error);
-					return of(null);
-				}),
-				finalize(() => {
-					if (ownsDialog(session, accountId) && sequence === validationSequence) {
-						state.subscriptionLoading = false;
-					}
-				}),
-			);
 		},
 		validatePlexToken() {
 			telemetry.accountTokenValidationRequested(state);
@@ -336,7 +279,7 @@ export const useAccountDialogStore = defineStore(StoreNames.AccountDialogStore, 
 			state.password = '';
 			state.authenticationToken = '';
 			state.isValidated = false;
-			resetSubscriptionState();
+			state.subscriptionStatus = PlexSubscriptionStatus.Unknown;
 		},
 		deleteAccount() {
 			const session = dialogSession;
@@ -381,12 +324,7 @@ export const useAccountDialogStore = defineStore(StoreNames.AccountDialogStore, 
 		isValidated: boolean;
 		validatedAt?: string | null;
 		is2Fa: boolean;
-		subscriptionStatus?: PlexSubscriptionStatus;
-		hasPlexPass?: boolean;
-		hasRemoteWatchPass?: boolean;
-		subscriptionDescription?: string | null;
-		subscriptionPlan?: string | null;
-		subscribedAt?: string | null;
+		subscriptionStatus: PlexSubscriptionStatus;
 	}) {
 		applyAccountState({
 			clientId: accountData.clientId,
@@ -400,24 +338,9 @@ export const useAccountDialogStore = defineStore(StoreNames.AccountDialogStore, 
 			isValidated: accountData.isValidated,
 			validatedAt: accountData.validatedAt,
 			is2Fa: accountData.is2Fa,
-			subscriptionStatus: accountData.subscriptionStatus ?? PlexSubscriptionStatus.Unknown,
-			hasPlexPass: accountData.hasPlexPass ?? false,
-			hasRemoteWatchPass: accountData.hasRemoteWatchPass ?? false,
-			subscriptionDescription: accountData.subscriptionDescription ?? null,
-			subscriptionPlan: accountData.subscriptionPlan ?? null,
-			subscribedAt: accountData.subscribedAt ?? null,
+			subscriptionStatus: accountData.subscriptionStatus,
 		});
 		rememberCurrentValidation();
-	}
-
-	function resetSubscriptionState() {
-		state.subscriptionLoading = false;
-		state.subscriptionStatus = PlexSubscriptionStatus.Unknown;
-		state.hasPlexPass = false;
-		state.hasRemoteWatchPass = false;
-		state.subscriptionDescription = null;
-		state.subscriptionPlan = null;
-		state.subscribedAt = null;
 	}
 
 	function getAuthenticationInput(): AuthenticationInput {
@@ -474,7 +397,7 @@ export const useAccountDialogStore = defineStore(StoreNames.AccountDialogStore, 
 		state.validatedAt = null;
 		state.authenticationToken = '';
 		state.verificationCode = '';
-		resetSubscriptionState();
+		state.subscriptionStatus = PlexSubscriptionStatus.Unknown;
 	}, { flush: 'sync' });
 
 	const getters = {
@@ -516,11 +439,6 @@ export const useAccountDialogStore = defineStore(StoreNames.AccountDialogStore, 
 				plexLibraryAccess: state.plexLibraryAccess,
 				plexServerAccess: state.plexServerAccess,
 				subscriptionStatus: state.subscriptionStatus,
-				hasPlexPass: state.hasPlexPass,
-				hasRemoteWatchPass: state.hasRemoteWatchPass,
-				subscriptionDescription: state.subscriptionDescription,
-				subscriptionPlan: state.subscriptionPlan,
-				subscribedAt: state.subscribedAt,
 				title: state.title,
 			};
 		}),

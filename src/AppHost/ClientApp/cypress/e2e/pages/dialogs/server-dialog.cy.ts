@@ -1,6 +1,8 @@
-import { PlexLibraryPaths, PlexServerPaths, SettingsPaths } from '@api-urls';
+import { PlexAccountPaths, PlexLibraryPaths, PlexServerPaths, SettingsPaths } from '@api-urls';
+import { BackgroundJobsPaths } from '@api/generated/BackgroundJobs';
 import { headers, type IBasePageSetupResult } from '@fixtures';
-import { generateFailedResultDTO, generateResultDTO } from '@mock';
+import { JobStatus, JobTypes, MessageTypes } from '@dto';
+import { generateFailedResultDTO, generateJobStatusUpdate, generateResultDTO } from '@mock';
 
 describe('Reaparr Server Dialog', () => {
 	beforeEach(() => {
@@ -211,6 +213,134 @@ describe('Reaparr Server Dialog', () => {
 			cy.reload();
 			cy.getCy('page-load-completed', { timeout: 20000 }).should('be.visible');
 			cy.getCy(`server-drawer-item-${serverId}`).should('not.exist');
+		});
+	});
+
+	it('closes both dialogs on live acceptance before a lost DELETE response', () => {
+		cy.getPageData().then(({ plexServers, plexAccounts }) => {
+			const [target, other] = plexServers.filter((server) => server.isEnabled);
+			if (!target || !other) throw new Error('Expected two enabled servers');
+			const held = Promise.withResolvers<void>();
+			let requested = false;
+			cy.intercept('DELETE', PlexServerPaths.deletePlexServerEndpoint(target.id), async (request) => {
+				requested = true;
+				await held.promise;
+				request.destroy();
+			}).as('lostDelete');
+			cy.intercept({ method: 'GET', pathname: PlexAccountPaths.getAllPlexAccountsEndpoint() }, {
+				body: generateResultDTO(plexAccounts), ...headers,
+			}).as('localAccounts');
+			cy.getCy(`server-drawer-item-${target.id}`).filter(':visible').first()
+				.closest('.q-expansion-item').find('[data-cy^="server-dialog-"]').click();
+			cy.getCy('server-dialog-tab-5').click();
+			cy.getCy('delete-server-button').click();
+			cy.getCy('confirmation-dialog-confirmation-button').click();
+			cy.wrap(null).should(() => expect(requested).to.equal(true));
+			cy.getCy('confirmation-dialog').should('be.visible');
+			cy.window().then((win) => {
+				const hubs = win['cypress-signalr-mock'].mocks.filter((hub) => hub.name === 'progress');
+				expect(hubs).to.have.length(1);
+				hubs[0]!.publish(MessageTypes.JobStatusUpdate, generateJobStatusUpdate({
+					jobType: JobTypes.DeletePlexServerJob, jobStatus: JobStatus.Started,
+					data: { plexServerId: target.id, serverName: target.name, deletedCount: 0, totalCount: 251 },
+				}));
+			});
+			cy.getCy('confirmation-dialog').should('not.exist');
+			cy.getCy('server-dialog-cy').should('not.exist');
+			cy.getCy(`server-drawer-item-${target.id}`).should('not.exist');
+			cy.then(() => held.resolve());
+			cy.getCy(`server-drawer-item-${other.id}`).should('exist');
+			cy.getCy('alert-dialog').should('not.exist');
+			cy.get('@lostDelete.all').should('have.length', 1);
+			cy.get('@localAccounts.all').should('have.length', 0);
+		});
+	});
+
+	it('keeps deletion retryable on failure and closes both dialogs as soon as the job is accepted', () => {
+		cy.getPageData().then((data) => {
+			let servers = data.plexServers;
+			const id = servers.find((server) => server.isEnabled)!.id;
+			cy.intercept('GET', PlexServerPaths.getAllPlexServersEndpoint(), (request) => {
+				request.reply({ body: generateResultDTO(servers), ...headers });
+			}).as('reloadServers');
+			cy.intercept('GET', PlexLibraryPaths.getAllPlexLibrariesEndpoint(), {
+				body: generateResultDTO(data.plexLibraries.filter((library) => library.plexServerId !== id)), ...headers,
+			});
+			let attempts = 0;
+			cy.intercept('DELETE', PlexServerPaths.deletePlexServerEndpoint(id), (request) => {
+				if (++attempts === 1) {
+					request.reply({
+						statusCode: 500,
+						body: generateFailedResultDTO({
+							statusCode: 500, errors: [{ message: 'Delete failed', metadata: {}, reasons: [] }],
+						}),
+						...headers,
+					});
+					return;
+				}
+				servers = servers.filter((server) => server.id !== id);
+				request.reply({ statusCode: 200, body: generateResultDTO({}), ...headers });
+			}).as('deleteServer');
+
+			cy.reload();
+			cy.wait('@reloadServers');
+			cy.getCy('page-load-completed').should('be.visible');
+			cy.getCy(`server-drawer-item-${id}`).filter(':visible').first()
+				.closest('.q-expansion-item').find('[data-cy^="server-dialog-"]').click();
+			cy.getCy('server-dialog-tab-5').click();
+			cy.getCy('delete-server-button').click();
+			cy.getCy('confirmation-dialog').should('contain.text', 'This cannot be undone.');
+			cy.getCy('confirmation-dialog-confirmation-button').click();
+			cy.wait('@deleteServer').its('response.statusCode').should('equal', 500);
+			cy.getCy('alert-dialog').should('contain.text', 'Delete failed');
+			cy.getCy('close-alert-dialog').click();
+			cy.getCy('confirmation-dialog-confirmation-button').should('not.be.disabled').click();
+			cy.wait('@deleteServer').its('response.statusCode').should('equal', 200);
+			cy.getCy('confirmation-dialog').should('not.exist');
+			cy.getCy('server-dialog-cy').should('not.exist');
+			cy.getCy(`server-drawer-item-${id}`).should('not.exist');
+			cy.get('@deleteServer.all').should('have.length', 2);
+			cy.reload();
+			cy.wait('@reloadServers');
+			cy.getCy('page-load-completed').should('be.visible');
+			cy.getCy(`server-drawer-item-${id}`).should('not.exist');
+			const job = generateJobStatusUpdate({
+				jobType: JobTypes.DeletePlexServerJob, jobStatus: JobStatus.Started,
+				data: { plexServerId: id, deletedCount: 250, totalCount: 610 },
+			});
+			cy.intercept('GET', BackgroundJobsPaths.getAllBackgroundJobsEndpoint(), { body: generateResultDTO([job]), ...headers });
+			cy.visitEmptyPage();
+			cy.getCy('page-load-completed').should('be.visible');
+			cy.getCy('background-activity-button').click();
+			cy.getCy(`${JobTypes.DeletePlexServerJob}activity-button`).should('contain.text', '250 / 610 (40%)');
+			cy.window().then((win) => {
+				const progress = win['cypress-signalr-mock'].mocks.findLast((hub) => hub.name === 'progress');
+				if (!progress) throw new Error('Missing progress hub for deletion failure');
+				progress.publish(MessageTypes.JobStatusUpdate, { ...job, status: JobStatus.Failed });
+			});
+			cy.getCy('retry-server-deletion').should('be.visible');
+			cy.getCy(`server-drawer-item-${id}`).should('not.exist');
+			cy.intercept('GET', BackgroundJobsPaths.getAllBackgroundJobsEndpoint(), { body: generateResultDTO([]), ...headers });
+			cy.intercept('GET', PlexServerPaths.getPlexServerDeletionsEndpoint(), {
+				body: generateResultDTO([{ plexServerId: id, serverName: 'Failed deletion' }]), ...headers,
+			});
+			cy.visitEmptyPage();
+			cy.getCy('page-load-completed').should('be.visible');
+			cy.getCy('background-activity-button').click();
+			cy.getCy('server-deletion-failed').find('button').should('have.length', 1).and('contain.text', 'Retry deletion').click();
+			cy.wait('@deleteServer').its('response.statusCode').should('equal', 200);
+			cy.getCy('server-deletion-failed').should('not.exist');
+			cy.getCy(`server-drawer-item-${id}`).should('not.exist');
+			cy.window().then((win) => {
+				const progress = win['cypress-signalr-mock'].mocks.findLast((hub) => hub.name === 'progress');
+				if (!progress) throw new Error('Missing progress hub for deletion completion');
+				progress.publish(MessageTypes.JobStatusUpdate, generateJobStatusUpdate({
+					jobType: JobTypes.DeletePlexServerJob, jobStatus: JobStatus.Completed, data: { plexServerId: id },
+				}));
+			});
+			cy.getCy('background-activity-button-badge').should('not.exist');
+			cy.get('.q-notification').should('contain.text', 'Deleted Plex server');
+			cy.getCy(`server-drawer-item-${id}`).should('not.exist');
 		});
 	});
 

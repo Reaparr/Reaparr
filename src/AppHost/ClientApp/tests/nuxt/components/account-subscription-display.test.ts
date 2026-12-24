@@ -36,7 +36,7 @@ describe('Account subscription UI components', () => {
 		return createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } });
 	}
 
-	test('Should prioritize Plex Pass over Remote Watch Pass and show the plan and subscribed date', async () => {
+	test('Should render the Plex Pass chip and omit redundant subscription rows', async () => {
 		// Arrange
 		const store = useAccountDialogStore();
 		store.title = 'Main Plex';
@@ -44,16 +44,11 @@ describe('Account subscription UI components', () => {
 		store.email = 'plex@example.test';
 		store.isValidated = true;
 		store.validatedAt = '2026-04-03T10:00:00Z';
-		store.subscriptionStatus = PlexSubscriptionStatus.Active;
-		store.hasPlexPass = true;
-		store.hasRemoteWatchPass = true;
-		store.subscriptionDescription = 'Plex Pass';
-		store.subscriptionPlan = 'lifetime';
-		store.subscribedAt = '2020-05-15T00:00:00Z';
+		store.subscriptionStatus = PlexSubscriptionStatus.PlexPass;
 
 		// Act
 		wrapper = await mountSuspended(AccountDetailsTable, {
-			props: { showValidatedAt: true, loading: false },
+			props: { showValidatedAt: true },
 			global: {
 				plugins: [pinia, createTestI18n()],
 			},
@@ -65,28 +60,25 @@ describe('Account subscription UI components', () => {
 		expect(wrapper.get('[data-cy="account-details-email"]').text()).toContain('plex@example.test');
 		expect(wrapper.find('[data-cy="account-subscription-pass-chip-plex-pass"]').exists()).toBe(true);
 		expect(wrapper.find('[data-cy="account-subscription-pass-chip-remote-watch-pass"]').exists()).toBe(false);
-		expect(wrapper.get('[data-cy="account-subscription-status"]').text()).toContain('Active');
-		expect(wrapper.get('[data-cy="account-subscription-plan"]').text()).toContain('Plex Pass (Lifetime)');
-		expect(wrapper.find('[data-cy="account-subscription-subscribed-at"]').exists()).toBe(true);
+		expect(wrapper.find('[data-cy="account-subscription-status"]').exists()).toBe(false);
+		expect(wrapper.find('[data-cy="account-subscription-plan"]').exists()).toBe(false);
+		expect(wrapper.find('[data-cy="account-subscription-subscribed-at"]').exists()).toBe(false);
 	});
 
-	test('Should show loading state and hide plan/date while live subscription is loading', async () => {
+	test('Should show the unknown chip before the first subscription refresh', async () => {
 		// Arrange
-		const store = useAccountDialogStore();
-		store.subscriptionStatus = PlexSubscriptionStatus.Active;
-		store.subscriptionPlan = 'monthly';
-		store.subscribedAt = '2025-05-01T00:00:00Z';
+		useAccountDialogStore().subscriptionStatus = PlexSubscriptionStatus.Unknown;
 
 		// Act
 		wrapper = await mountSuspended(AccountDetailsTable, {
-			props: { loading: true },
 			global: {
 				plugins: [pinia, createTestI18n()],
 			},
 		});
 
 		// Assert
-		expect(wrapper.find('[data-cy="account-subscription-loading"]').exists()).toBe(true);
+		expect(wrapper.find('[data-cy="account-subscription-pass-chip-unknown"]').exists()).toBe(true);
+		expect(wrapper.find('[data-cy="account-subscription-status"]').exists()).toBe(false);
 		expect(wrapper.find('[data-cy="account-subscription-plan"]').exists()).toBe(false);
 		expect(wrapper.find('[data-cy="account-subscription-subscribed-at"]').exists()).toBe(false);
 	});
@@ -94,17 +86,17 @@ describe('Account subscription UI components', () => {
 	test.each([
 		{
 			label: 'Plex Pass',
-			partial: { subscriptionStatus: PlexSubscriptionStatus.Active, hasPlexPass: true },
+			partial: { subscriptionStatus: PlexSubscriptionStatus.PlexPass },
 			expectedChip: 'Plex Pass',
 		},
 		{
 			label: 'Remote Watch Pass',
-			partial: { subscriptionStatus: PlexSubscriptionStatus.Active, hasRemoteWatchPass: true },
+			partial: { subscriptionStatus: PlexSubscriptionStatus.RemoteWatchPass },
 			expectedChip: 'Remote Watch Pass',
 		},
 		{
 			label: 'No Pass',
-			partial: { subscriptionStatus: PlexSubscriptionStatus.Inactive },
+			partial: { subscriptionStatus: PlexSubscriptionStatus.None },
 			expectedChip: 'No Pass',
 		},
 		{
