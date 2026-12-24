@@ -278,10 +278,11 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
             .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Downloading, CancellationToken.None))
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
-        var dispatcher = Mock.Create<DownloadTaskUpdateDispatcher>();
+        var resetCompleted = false;
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x => x.ResetProgressAsync(key, 32, CancellationToken))
-            .Returns(() => dispatcher.ResetProgressAsync(key, 32, CancellationToken))
+            .Callback(() => resetCompleted = true)
+            .ReturnsAsync(Result.Ok())
             .Verifiable(restart ? Times.Once() : Times.Never());
         var interruption = new HttpIOException(HttpRequestError.ResponseEnded, "The response ended prematurely.");
         if (interrupted)
@@ -352,10 +353,7 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
                 .Setup(x => x.DownloadFileTaskAsync("http://plex/resume.mkv", snapshot.FileName, CancellationToken))
                 .Returns(async () =>
                 {
-                    var persisted = await IDbContext.GetDownloadTaskFileAsync(key, CancellationToken);
-                    persisted.ShouldNotBeNull();
-                    persisted.DirectDownloadSnapshot.ShouldBeNull();
-                    persisted.DataReceived.ShouldBe(0);
+                    resetCompleted.ShouldBeTrue();
                     await fileSystem.File.WriteAllBytesAsync(snapshot.FileName, output, CancellationToken);
                     var package = new DownloadPackage { FileName = snapshot.FileName, TotalFileSize = output.Length };
                     downloader.Raise(

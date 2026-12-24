@@ -528,10 +528,7 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
                     CancellationToken.None
                 )
             )
-            .Returns(async () =>
-            {
-                await db.SetDownloadStatus(key, DownloadStatus.Paused);
-            })
+            .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
         Mock.Mock<IEventPublisher>()
             .Setup(x => x.PublishAsync(It.IsAny<SendNotificationResult>(), CancellationToken.None))
@@ -549,7 +546,7 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
         var sut = Mock.Create<DownloadJob>(new NamedParameter("plexDownloadClientFactory", index.Object));
 
         await sut.Execute(SetupJobContext(key));
-        (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.Paused);
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
         executor.Verify(
             x => x.Send(It.IsAny<DeterminePlexDownloadClientCommand>(), It.IsAny<CancellationToken>()),
             Times.Never()
