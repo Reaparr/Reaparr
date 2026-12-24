@@ -3,6 +3,11 @@ using System.Runtime.CompilerServices;
 namespace Reaparr.FluentResults
 {
     /// <summary>
+    /// Identifies the source file, member, and line where an exception crossed into a result.
+    /// </summary>
+    public sealed record CallerLocation(string File, string Member, int Line);
+
+    /// <summary>
     /// Error class which stores additionally the exception
     /// </summary>
     public class ExceptionalError : Error, IExceptionalError
@@ -16,8 +21,7 @@ namespace Reaparr.FluentResults
         private bool _fromTry;
 
         /// <summary>The exception-to-result boundary, separate from metadata exposed by the API.</summary>
-        public (string File, string Member, int Line) Caller =>
-            (Path.GetFileName(_origin.Path), _origin.Member, _origin.Line);
+        public CallerLocation Caller => new(Path.GetFileName(_origin.Path), _origin.Member, _origin.Line);
 
         internal void SetCaller(string memberName, string sourceFilePath, int sourceLineNumber, bool fromTry = false)
         {
