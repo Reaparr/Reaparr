@@ -2,9 +2,6 @@ namespace Reaparr.PlexApi;
 
 public static partial class PlexMediaDataMapper
 {
-    public static List<PlexTvShow> ToPlexTvShows(this List<LibraryMediaItemDTO> source) =>
-        source.Select(value => value.ToPlexTvShow()).ToList();
-
     public static PlexTvShow ToPlexTvShow(this LibraryMediaItemDTO source) =>
         new()
         {

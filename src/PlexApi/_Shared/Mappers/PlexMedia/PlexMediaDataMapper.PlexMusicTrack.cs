@@ -2,9 +2,6 @@ namespace Reaparr.PlexApi;
 
 public static partial class PlexMediaDataMapper
 {
-    public static List<PlexMusicTrack> ToPlexMusicTracks(this List<LibraryMediaItemDTO> source) =>
-        source.Select(value => value.ToPlexMusicTrack()).ToList();
-
     public static PlexMusicTrack ToPlexMusicTrack(this LibraryMediaItemDTO source)
     {
         var mediaDataList = source

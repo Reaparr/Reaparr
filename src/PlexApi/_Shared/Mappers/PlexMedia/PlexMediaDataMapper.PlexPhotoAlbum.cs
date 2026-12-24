@@ -2,9 +2,6 @@ namespace Reaparr.PlexApi;
 
 public static partial class PlexMediaDataMapper
 {
-    public static List<PlexPhotoAlbum> ToPlexPhotoAlbums(this List<LibraryMediaItemDTO> source) =>
-        source.Select(value => value.ToPlexPhotoAlbum()).ToList();
-
     internal static PlexPhotoAlbum ToPlexPhotoAlbum(
         this PlexLibraryMediaApi.PhotoMetadataItem source,
         PlexMediaType mediaType
