@@ -1056,12 +1056,8 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         var plexAccount = dbContext.PlexAccounts.FirstOrDefault();
         plexAccount.ShouldNotBeNull();
         var plexLibraries = dbContext.PlexLibraries.AsTracking().ToList();
-        var removedLibraryIds = plexLibraries.Where((_, index) => index % 2 == 0).Select(x => x.Id).ToArray();
-
-        // Remove even numbered plexLibraries
-        for (var i = plexLibraries.Count - 1; i >= 0; i--)
-            if (i % 2 == 0)
-                plexLibraries.RemoveAt(i);
+        var removedLibraryIds = plexLibraries.Where(x => x.Id % 2 != 0).Select(x => x.Id).ToArray();
+        plexLibraries.RemoveAll(x => x.Id % 2 != 0);
 
         var updatedTime = DateTime.UtcNow - TimeSpan.FromHours(2);
         var refreshedLibraries = plexLibraries.ToApiLibraries(updatedTime);
