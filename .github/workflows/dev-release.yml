@@ -62,7 +62,6 @@ jobs:
         outputs:
             new-release-published: ${{ steps.semantic-release-plan.outputs.new-release-published }}
             new-release-version: ${{ steps.semantic-release-plan.outputs.new-release-version }}
-            new-release-notes: ${{ steps.semantic-release-plan.outputs.new-release-notes }}
 
     # Build both product families without creating releases or pushing images.
     validate-desktop:
@@ -263,6 +262,4 @@ jobs:
                 uses: ./.github/actions/discord-changelog-notification/
                 with:
                     webhook: ${{ secrets.DISCORD_CHANGELOG_CHANNEL_WEBHOOK }}
-                    version: ${{ needs.release-plan.outputs.new-release-version }}
-                    changelog: ${{ needs.release-plan.outputs.new-release-notes }}
-                    is-dev: true
+                    tag: v${{ needs.release-plan.outputs.new-release-version }}

@@ -1,0 +1,27 @@
+name: Post Release Changelog to Discord
+run-name: Post changelog for ${{ inputs.tag }} to Discord
+
+on:
+    workflow_dispatch:
+        inputs:
+            tag:
+                description: 'Exact published release tag (e.g. v1.0.0). Sends one live changelog, not a release announcement.'
+                required: true
+                type: string
+
+permissions:
+    contents: read
+
+jobs:
+    post-changelog:
+        if: github.ref == 'refs/heads/dev'
+        runs-on: ubuntu-latest
+        steps:
+            -   uses: actions/checkout@v7
+                with:
+                    persist-credentials: false
+
+            -   uses: ./.github/actions/discord-changelog-notification/
+                with:
+                    webhook: ${{ secrets.DISCORD_CHANGELOG_CHANNEL_WEBHOOK }}
+                    tag: ${{ inputs.tag }}
