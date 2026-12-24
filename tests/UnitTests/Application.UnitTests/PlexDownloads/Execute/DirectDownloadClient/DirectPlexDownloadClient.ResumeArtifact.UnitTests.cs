@@ -278,6 +278,11 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
             .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Downloading, CancellationToken.None))
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
+        var dispatcher = Mock.Create<DownloadTaskUpdateDispatcher>();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Setup(x => x.ResetProgressAsync(key, 32, CancellationToken))
+            .Returns(() => dispatcher.ResetProgressAsync(key, 32, CancellationToken))
+            .Verifiable(restart ? Times.Once() : Times.Never());
         var interruption = new HttpIOException(HttpRequestError.ResponseEnded, "The response ended prematurely.");
         if (interrupted)
         {

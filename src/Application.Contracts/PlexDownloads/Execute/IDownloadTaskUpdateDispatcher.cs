@@ -61,6 +61,11 @@ public interface IDownloadTaskUpdateDispatcher
     void OnProgressUpdated(DownloadTaskKey key, DownloadTaskProgress progress, DirectDownloadSnapshot? snapshot = null);
 
     /// <summary>
+    /// Discards the previous attempt's offsets and snapshot before accepting fresh progress.
+    /// </summary>
+    Task<Result> ResetProgressAsync(DownloadTaskKey key, long dataTotal, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Queues a scope entry so the next periodic flush sends a patch with the already-persisted file transfer progress.
     /// </summary>
     void NotifyFileTransferProgress(DownloadTaskKey key);

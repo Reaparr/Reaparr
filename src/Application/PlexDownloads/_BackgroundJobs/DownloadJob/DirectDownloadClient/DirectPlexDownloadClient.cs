@@ -332,16 +332,22 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                                 // smaller resume-space estimate or clear saved progress on an inaccessible drive.
                                 if (attempt > 0 || requiredBytes.Value < downloadTask.DataTotal)
                                 {
-                                    var space = await EnsureDownloadDirectoryAsync(downloadTask, downloadTask.DataTotal, token);
+                                    var space = await EnsureDownloadDirectoryAsync(
+                                        downloadTask,
+                                        downloadTask.DataTotal,
+                                        token
+                                    );
                                     if (!space.IsSuccess)
                                         return space;
                                 }
 
-                                await retryDbContext.UpdateDownloadProgress(
+                                var reset = await _downloadTaskUpdateDispatcher.ResetProgressAsync(
                                     downloadTaskKey,
-                                    new DownloadTaskProgress { DataTotal = downloadTask.DataTotal },
-                                    cancellationToken: token
+                                    downloadTask.DataTotal,
+                                    token
                                 );
+                                if (reset.IsCancelledOrFailed)
+                                    return reset.LogIfFailed();
                                 latestCallbackSnapshot = null;
                                 snapshot = null;
                             }
