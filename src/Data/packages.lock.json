@@ -82,9 +82,9 @@
       },
       "Quartz.EntityFrameworkCore": {
         "type": "Direct",
-        "requested": "[4.10.0, )",
-        "resolved": "4.10.0",
-        "contentHash": "U4oC0JThYpgOzPJzgdnPwVfOuCGY3eRDtkIvohyZPO6KBbpQEqsxZJHwv4Ir8ZPGVVLAfodpGlhl668NLbBOqw==",
+        "requested": "[4.10.1, )",
+        "resolved": "4.10.1",
+        "contentHash": "Ur0pduxSVFFYJmzO4vi6U3JBq8dXky3rQ7XVA9vVrdZNc4+ZezXzWpcr5TxUWdbiT7qGmBnG+CfvliXQyXXT+g==",
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Relational": "10.0.0"
         }
