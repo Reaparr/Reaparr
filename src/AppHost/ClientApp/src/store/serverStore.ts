@@ -30,6 +30,7 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 	const signalRStore = useSignalrStore();
 	let refreshSubscription: Subscription | undefined;
 	let deletionJobSubscription: Subscription | undefined;
+	let restoreRefreshSubscription: Subscription | undefined;
 	const deletedServers = new Set<number>();
 	const missingServers = new Set<number>();
 	const pendingDeletes = new Map<number, number>();
@@ -187,6 +188,8 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 		$reset() {
 			refreshSubscription?.unsubscribe();
 			deletionJobSubscription?.unsubscribe();
+			restoreRefreshSubscription?.unsubscribe();
+			restoreRefreshSubscription = undefined;
 			deletedServers.clear();
 			missingServers.clear();
 			pendingDeletes.clear();
@@ -229,13 +232,16 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 					}
 					if (restored) {
 						const libraries = useLibraryStore();
-						merge(
+						restoreRefreshSubscription?.unsubscribe();
+						restoreRefreshSubscription = merge(
 							libraries.refreshLibraries(),
 							libraries.refreshLibrarySyncStatus(),
 							useAccountStore().refreshAccounts(),
 							serverConnectionStore.refreshPlexServerConnections(),
 							useDownloadStore().fetchDownloadList(),
-						).subscribe();
+						).pipe(finalize(() => {
+							restoreRefreshSubscription = undefined;
+						})).subscribe();
 					}
 				}),
 			);
