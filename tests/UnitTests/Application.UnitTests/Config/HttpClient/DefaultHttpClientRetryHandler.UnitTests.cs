@@ -590,11 +590,17 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
         }
     }
 
-    private sealed class RetryBudgetClock(RetryClock timers) : TimeProvider
+    private sealed class RetryBudgetClock : TimeProvider
     {
         private static readonly DateTimeOffset _epoch = new(2026, 12, 19, 12, 0, 0, TimeSpan.Zero);
+        private readonly RetryClock _timers;
         private long _ticks;
         private int _utcNowCalls;
+
+        public RetryBudgetClock(RetryClock timers)
+        {
+            _timers = timers;
+        }
 
         public int UtcNowCallCount => Volatile.Read(ref _utcNowCalls);
 
@@ -609,18 +615,26 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
         }
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
-            timers.CreateTimer(callback, state, dueTime, period);
+            _timers.CreateTimer(callback, state, dueTime, period);
 
         public Task<RetryClock.RetryTimer> NextTimerAsync(CancellationToken cancellationToken) =>
-            timers.NextTimerAsync(cancellationToken);
+            _timers.NextTimerAsync(cancellationToken);
 
         public void Advance(TimeSpan amount) => Interlocked.Add(ref _ticks, amount.Ticks);
     }
 
-    private sealed class MultiGatedTerminalHandler(Task[] gates, params Func<HttpResponseMessage>[] responses)
-        : HttpMessageHandler
+    private sealed class MultiGatedTerminalHandler : HttpMessageHandler
     {
+        private readonly Task[] _gates;
+        private readonly Func<HttpResponseMessage>[] _responses;
         private int _requestCount;
+
+        public MultiGatedTerminalHandler(Task[] gates, params Func<HttpResponseMessage>[] responses)
+        {
+            _gates = gates;
+            _responses = responses;
+        }
+
         public int RequestCount => Volatile.Read(ref _requestCount);
 
         protected override async Task<HttpResponseMessage> SendAsync(
@@ -629,18 +643,26 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
         )
         {
             var index = Interlocked.Increment(ref _requestCount) - 1;
-            if (index < gates.Length)
-                await gates[index].WaitAsync(cancellationToken);
-            var response = responses[Math.Min(index, responses.Length - 1)]();
+            if (index < _gates.Length)
+                await _gates[index].WaitAsync(cancellationToken);
+            var response = _responses[Math.Min(index, _responses.Length - 1)]();
             response.RequestMessage = request;
             return response;
         }
     }
 
-    private sealed class GatedTerminalHandler(Task gate, params Func<HttpResponseMessage>[] responses)
-        : HttpMessageHandler
+    private sealed class GatedTerminalHandler : HttpMessageHandler
     {
+        private readonly Task _gate;
+        private readonly Func<HttpResponseMessage>[] _responses;
         private int _requestCount;
+
+        public GatedTerminalHandler(Task gate, params Func<HttpResponseMessage>[] responses)
+        {
+            _gate = gate;
+            _responses = responses;
+        }
+
         public int RequestCount => Volatile.Read(ref _requestCount);
 
         protected override async Task<HttpResponseMessage> SendAsync(
@@ -650,8 +672,8 @@ public class DefaultHttpClientRetryHandlerUnitTests : BaseUnitTest
         {
             var index = Interlocked.Increment(ref _requestCount) - 1;
             if (index == 0)
-                await gate.WaitAsync(cancellationToken);
-            var response = responses[Math.Min(index, responses.Length - 1)]();
+                await _gate.WaitAsync(cancellationToken);
+            var response = _responses[Math.Min(index, _responses.Length - 1)]();
             response.RequestMessage = request;
             return response;
         }
