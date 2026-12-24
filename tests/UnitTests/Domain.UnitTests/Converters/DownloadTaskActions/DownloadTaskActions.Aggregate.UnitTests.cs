@@ -243,4 +243,22 @@ public class DownloadTaskActionsAggregateUnitTests : BaseUnitTest
             aggregateStatus.ShouldBe(status);
         }
     }
+
+    [Test]
+    public void ShouldIgnoreUnknownStatus_WhenMixedWithRealStatuses()
+    {
+        // Arrange
+        var downloadStatusList = new List<DownloadStatus>
+        {
+            DownloadStatus.Unknown,
+            DownloadStatus.Queued,
+            DownloadStatus.Unknown,
+        };
+
+        // Act
+        var status = DownloadTaskActions.Aggregate(downloadStatusList);
+
+        // Assert
+        status.ShouldBe(DownloadStatus.Queued);
+    }
 }

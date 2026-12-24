@@ -1293,7 +1293,7 @@ public static partial class DbContextExtensions
             };
     }
 
-    public static async Task UpdateDownloadProgress(
+    public static Task<int> UpdateDownloadProgress(
         this IReaparrDbContext dbContext,
         DownloadTaskKey key,
         IDownloadTaskProgress progress,
@@ -1304,75 +1304,15 @@ public static partial class DbContextExtensions
         switch (key.Type)
         {
             case DownloadTaskType.MovieData:
-                await dbContext
-                    .DownloadTaskMovieFile.Where(x => x.Id == key.Id)
-                    .ExecuteUpdateAsync(
-                        p =>
-                            p.SetProperty(x => x.DownloadSpeed, progress.DownloadSpeed)
-                                .SetProperty(x => x.DataReceived, progress.DataReceived)
-                                .SetProperty(x => x.DataTotal, progress.DataTotal)
-                                .SetProperty(x => x.Percentage, progress.Percentage)
-                                .SetProperty(x => x.TimeRemaining, progress.TimeRemaining)
-                                .SetProperty(x => x.DirectDownloadSnapshot, snapshot),
-                        cancellationToken
-                    );
-                break;
+                return UpdateAsync(dbContext.DownloadTaskMovieFile);
             case DownloadTaskType.EpisodeData:
-                await dbContext
-                    .DownloadTaskTvShowEpisodeFile.Where(x => x.Id == key.Id)
-                    .ExecuteUpdateAsync(
-                        p =>
-                            p.SetProperty(x => x.DownloadSpeed, progress.DownloadSpeed)
-                                .SetProperty(x => x.DataReceived, progress.DataReceived)
-                                .SetProperty(x => x.DataTotal, progress.DataTotal)
-                                .SetProperty(x => x.Percentage, progress.Percentage)
-                                .SetProperty(x => x.TimeRemaining, progress.TimeRemaining)
-                                .SetProperty(x => x.DirectDownloadSnapshot, snapshot),
-                        cancellationToken
-                    );
-                break;
+                return UpdateAsync(dbContext.DownloadTaskTvShowEpisodeFile);
             case DownloadTaskType.PhotoAsset:
-                await dbContext
-                    .DownloadTaskPhotoImageFiles.Where(x => x.Id == key.Id)
-                    .ExecuteUpdateAsync(
-                        p =>
-                            p.SetProperty(x => x.DownloadSpeed, progress.DownloadSpeed)
-                                .SetProperty(x => x.DataReceived, progress.DataReceived)
-                                .SetProperty(x => x.DataTotal, progress.DataTotal)
-                                .SetProperty(x => x.Percentage, progress.Percentage)
-                                .SetProperty(x => x.TimeRemaining, progress.TimeRemaining)
-                                .SetProperty(x => x.DirectDownloadSnapshot, snapshot),
-                        cancellationToken
-                    );
-                break;
+                return UpdateAsync(dbContext.DownloadTaskPhotoImageFiles);
             case DownloadTaskType.MusicTrackData:
-                await dbContext
-                    .DownloadTaskMusicTrackFiles.Where(x => x.Id == key.Id)
-                    .ExecuteUpdateAsync(
-                        p =>
-                            p.SetProperty(x => x.DownloadSpeed, progress.DownloadSpeed)
-                                .SetProperty(x => x.DataReceived, progress.DataReceived)
-                                .SetProperty(x => x.DataTotal, progress.DataTotal)
-                                .SetProperty(x => x.Percentage, progress.Percentage)
-                                .SetProperty(x => x.TimeRemaining, progress.TimeRemaining)
-                                .SetProperty(x => x.DirectDownloadSnapshot, snapshot),
-                        cancellationToken
-                    );
-                break;
+                return UpdateAsync(dbContext.DownloadTaskMusicTrackFiles);
             case DownloadTaskType.OtherVideoData:
-                await dbContext
-                    .DownloadTaskOtherVideoFiles.Where(x => x.Id == key.Id)
-                    .ExecuteUpdateAsync(
-                        p =>
-                            p.SetProperty(x => x.DownloadSpeed, progress.DownloadSpeed)
-                                .SetProperty(x => x.DataReceived, progress.DataReceived)
-                                .SetProperty(x => x.DataTotal, progress.DataTotal)
-                                .SetProperty(x => x.Percentage, progress.Percentage)
-                                .SetProperty(x => x.TimeRemaining, progress.TimeRemaining)
-                                .SetProperty(x => x.DirectDownloadSnapshot, snapshot),
-                        cancellationToken
-                    );
-                break;
+                return UpdateAsync(dbContext.DownloadTaskOtherVideoFiles);
             case DownloadTaskType.Movie:
             case DownloadTaskType.TvShow:
             case DownloadTaskType.Season:
@@ -1385,10 +1325,29 @@ public static partial class DbContextExtensions
                         key.Type,
                         nameof(UpdateDownloadProgress)
                     );
-                return;
+                return Task.FromResult(0);
             default:
                 throw new ArgumentOutOfRangeException(nameof(key), key, "Unsupported download task type.");
         }
+
+        // Stop resets progress outside the dispatcher gate. Check ownership in the write itself.
+        Task<int> UpdateAsync<T>(DbSet<T> files)
+            where T : DownloadTaskFileBase =>
+            files
+                .Where(x =>
+                    x.Id == key.Id
+                    && (x.DownloadStatus == DownloadStatus.Downloading || x.DownloadStatus == DownloadStatus.Queued)
+                )
+                .ExecuteUpdateAsync(
+                    p =>
+                        p.SetProperty(x => x.DownloadSpeed, progress.DownloadSpeed)
+                            .SetProperty(x => x.DataReceived, progress.DataReceived)
+                            .SetProperty(x => x.DataTotal, progress.DataTotal)
+                            .SetProperty(x => x.Percentage, progress.Percentage)
+                            .SetProperty(x => x.TimeRemaining, progress.TimeRemaining)
+                            .SetProperty(x => x.DirectDownloadSnapshot, snapshot),
+                    cancellationToken
+                );
     }
 
     public static async Task<Result> ResetDownloadTaskProgress(
@@ -2351,8 +2310,8 @@ public static partial class DbContextExtensions
         };
     }
 
-    private static async Task<HashSet<Guid>> GetPhotoFolderDescendantIdsAsync(
-        IReaparrDbContext dbContext,
+    public static async Task<HashSet<Guid>> GetPhotoFolderDescendantIdsAsync(
+        this IReaparrDbContext dbContext,
         IReadOnlyCollection<Guid> rootIds,
         CancellationToken cancellationToken
     )
