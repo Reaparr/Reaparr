@@ -69,6 +69,7 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
                 if (photo.DownloadStatus is not (DownloadStatus.Paused or DownloadStatus.MovePaused))
                     continue;
                 var partial = _path.GetFullPath(photo.DownloadFilePath);
+                var staging = GetStagingPath(photo);
                 var lostMoveSource =
                     photo.DownloadStatus == DownloadStatus.MovePaused
                     && removed.Contains(partial.RemoveReapTempSuffix())
@@ -76,6 +77,7 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
                 if (
                     !removed.Contains(partial)
                     && !removed.Contains(_path.GetFullPath(photo.GetLegacyPartialPath()))
+                    && (staging is null || !removed.Contains(_path.GetFullPath(staging)))
                     && !lostMoveSource
                 )
                     continue;
@@ -212,6 +214,11 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         return paths;
     }
 
+    private static string? GetStagingPath(DownloadTaskFileBase task) =>
+        string.IsNullOrEmpty(task.DestinationDirectory)
+            ? null
+            : MoveFileWithResumeCommandHandler.GetStagingPath(task.DestinationFilePath, task.Id);
+
     /// <summary>
     /// Deletes the source file for the given task from the download directory.
     /// Checks both the <c>.reaptemp</c>-suffixed path (active download) and the plain path
@@ -229,9 +236,7 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         var deletedAny = false;
 
         var legacyPartial = task.GetLegacyPartialPath();
-        var stagingPath = string.IsNullOrEmpty(task.DestinationDirectory)
-            ? null
-            : MoveFileWithResumeCommandHandler.GetStagingPath(task.DestinationFilePath, task.Id);
+        var stagingPath = GetStagingPath(task);
         foreach (
             var candidate in new[]
             {
