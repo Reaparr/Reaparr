@@ -80,6 +80,7 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
     [Arguments(PlexMediaType.MusicTrack, "renamed-kept")]
     [Arguments(PlexMediaType.PhotoImage, "renamed-kept")]
     [Arguments(PlexMediaType.OtherVideos, "renamed-kept")]
+    [Arguments(PlexMediaType.Movie, "retry-overwrite")]
     [Arguments(PlexMediaType.Movie, "existing-destination")]
     [Arguments(PlexMediaType.Episode, "existing-destination")]
     [Arguments(PlexMediaType.MusicTrack, "existing-destination")]
@@ -188,7 +189,8 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         target.DirectoryMeta.KeepCompletedInDownloadFolder = strategy == "keep-task";
         target.DataTotal = 8;
         target.DataReceived = 0;
-        target.DownloadStatus = DownloadStatus.DownloadFinished;
+        var retry = strategy == "retry-overwrite";
+        target.DownloadStatus = retry ? DownloadStatus.MoveError : DownloadStatus.DownloadFinished;
         target.Percentage = 75;
         target.CurrentFileTransferBytesOffset = strategy == "existing-offset" ? 4 : 0;
         target.FileDataTransferred = strategy == "existing-offset" ? 4 : 0;
@@ -221,7 +223,7 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         {
             fs.AddFile(strategy == "existing-destination" ? destinationPath : sourceToMove, new MockFileData(content));
             fs.AddFile(control.DownloadFilePath, new MockFileData(controlBytes));
-            if (strategy is "overwrite" or "in-place" or "keep-task")
+            if (strategy is "overwrite" or "retry-overwrite" or "in-place" or "keep-task")
                 fs.AddFile(finalPath, new MockFileData(new byte[] { 1, 2, 3 }));
             if (strategy == "existing-offset")
                 fs.AddFile(destinationPath, new MockFileData(content.Take(4).ToArray()));
@@ -234,7 +236,7 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
             )
         ).ShouldBe(content);
         (await dbContext.GetDownloadTaskFileAsync(key, CancellationToken))!.DownloadStatus.ShouldBe(
-            DownloadStatus.DownloadFinished
+            target.DownloadStatus
         );
         if (family == PlexMediaType.Movie && strategy is "normal" or "renamed")
         {
@@ -270,6 +272,7 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
                     It.Is<MoveFileWithResumeCommand>(c =>
                         c.SourcePath == sourceToMove
                         && c.TargetPath == destinationPath
+                        && (!retry || c.StagingPath != null)
                         && c.CurrentOffset == 0
                         && c.DataTotal == content.Length
                     ),
