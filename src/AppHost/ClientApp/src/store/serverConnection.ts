@@ -103,7 +103,7 @@ export const useServerConnectionStore = defineStore(StoreNames.ServerConnectionS
 			telemetry.connectionCreateRequested(data);
 			return plexServerConnectionApi.createPlexServerConnectionEndpoint(data).pipe(
 				tap(({ isSuccess, value }) => {
-					if (isSuccess && value) {
+					if (isSuccess && value && !serverStore.isDeleted(value.plexServerId)) {
 						state.serverConnections.push(value);
 					}
 				}),
@@ -142,6 +142,18 @@ export const useServerConnectionStore = defineStore(StoreNames.ServerConnectionS
 				.setPreferredPlexServerConnectionEndpoint(plexServerId, connectionId)
 				.pipe(switchMap((response) => response.isSuccess ? serverStore.refreshPlexServer(plexServerId) : of(response)));
 		},
+		/**
+     * Evicts a deleted server's connections and their loading state so stale connection
+     * IDs are removed immediately instead of waiting for the next authoritative refresh.
+     */
+		removeServerConnections(plexServerId: number): void {
+			const removedIds = state.serverConnections
+				.filter((connection) => connection.plexServerId === plexServerId)
+				.map((connection) => connection.id);
+			if (removedIds.length === 0) return;
+			state.serverConnections = state.serverConnections.filter((connection) => connection.plexServerId !== plexServerId);
+			for (const id of removedIds) delete state.connectionLoadingById[id];
+		},
 		$reset() {
 			refreshSubscription?.unsubscribe();
 			Object.assign(state, cloneDeep(defaultState));
@@ -152,7 +164,7 @@ export const useServerConnectionStore = defineStore(StoreNames.ServerConnectionS
 		return plexServerConnectionApi.getAllPlexServerConnectionsEndpoint().pipe(
 			tap((serverConnections) => {
 				if (serverConnections.isSuccess) {
-					state.serverConnections = serverConnections.value ?? [];
+					state.serverConnections = (serverConnections.value ?? []).filter((row) => !serverStore.isDeleted(row.plexServerId));
 				}
 			}),
 		);

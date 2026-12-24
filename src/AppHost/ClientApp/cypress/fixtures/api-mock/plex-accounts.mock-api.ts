@@ -18,7 +18,7 @@ export function setupMockPlexAccountsEndpoints(
 		this.plexAccounts = config.override.plexAccounts(this.plexAccounts);
 	}
 
-	cy.intercept('GET', PlexAccountPaths.getAllPlexAccountsEndpoint(), {
+	cy.intercept({ method: 'GET', pathname: PlexAccountPaths.getAllPlexAccountsEndpoint() }, {
 		statusCode: 200,
 		body: generateResultDTO(this.plexAccounts),
 		...headers,
@@ -27,14 +27,6 @@ export function setupMockPlexAccountsEndpoints(
 			cy.log('BasePageSetup -> plexAccounts', this.plexAccounts);
 		}
 	});
-
-	for (const account of this.plexAccounts) {
-		cy.intercept('GET', PlexAccountPaths.getPlexAccountByIdEndpoint(account.id), {
-			statusCode: 200,
-			body: generateResultDTO(account),
-			...headers,
-		});
-	}
 
 	return this;
 }

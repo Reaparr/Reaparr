@@ -1,4 +1,5 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { Notify } from 'quasar';
 import { createPinia, setActivePinia, type Pinia } from 'pinia';
 import { defineComponent } from 'vue';
 import { mountSuspended } from '@nuxt/test-utils/runtime';
@@ -8,9 +9,12 @@ import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-tes
 import { BackgroundJobsPaths } from '@api/generated/BackgroundJobs';
 import { generateFailedResultDTO, generateJobStatusUpdate, generateResultDTO } from '@mock';
 import { JobStatus, JobTypes } from '@dto';
-import { useBackgroundJobsStore, useDialogStore } from '@store';
+import { useBackgroundJobsStore, useDialogStore, useServerStore, useSettingsStore } from '@store';
+import { PlexServerPaths } from '@api/api-paths';
 import BackgroundActivityToggleButton from '@/components/Buttons/BackgroundActivityToggleButton.vue';
 import messages from '@/lang/en-US.json';
+
+const notify = vi.fn();
 
 const passthrough = defineComponent({
 	inheritAttrs: false,
@@ -37,7 +41,16 @@ describe('BackgroundActivityToggleButton', () => {
 	let pinia: Pinia;
 	let wrapper: VueWrapper | undefined;
 
-	beforeAll(() => baseSetup());
+	const create = Object.getOwnPropertyDescriptor(Notify, 'create');
+	beforeAll(() => {
+		baseSetup();
+		// The Nuxt test environment doesn't install Quasar's client-side Notify plugin.
+		Object.defineProperty(Notify, 'create', { configurable: true, value: notify });
+	});
+	afterAll(() => {
+		if (create) Object.defineProperty(Notify, 'create', create);
+		else Reflect.deleteProperty(Notify, 'create');
+	});
 	beforeEach(() => {
 		mock = getAxiosMock();
 		pinia = createPinia();
@@ -47,6 +60,7 @@ describe('BackgroundActivityToggleButton', () => {
 		wrapper?.unmount();
 		wrapper = undefined;
 		mock.restore();
+		notify.mockClear();
 	});
 
 	async function render() {
@@ -190,6 +204,68 @@ describe('BackgroundActivityToggleButton', () => {
 		expect(wrapper.find('[data-cy="background-activity-button-badge"]').exists()).toBe(false);
 		expect(wrapper.find('[data-cy="background-activity-button-loading"]').exists()).toBe(false);
 		expect(wrapper.find(`[data-cy="${JobTypes.CheckAllConnectionsStatusByPlexServerJob}activity-button"]`).exists()).toBe(false);
+	});
+
+	test('shows masked deletion progress across reconnect and removes it on failure', async () => {
+		const jobs = useBackgroundJobsStore();
+		const initial = generateJobStatusUpdate({
+			jobType: JobTypes.DeletePlexServerJob, jobStatus: JobStatus.Started,
+			data: { plexServerId: 17, deletedCount: 0, totalCount: 0 },
+		});
+		useSettingsStore().debugSettings.maskServerNames = true;
+		jobs.setStatusJobUpdate(initial);
+		wrapper = await render();
+		const item = '[data-cy="DeletePlexServerJobactivity-button"]';
+		expect(wrapper.get(item).text()).toContain('Deleting Plex server **MASKED**');
+		jobs.setStatusJobUpdate({ ...initial, jsonString: JSON.stringify({ plexServerId: 17, deletedCount: 250, totalCount: 610 }) });
+		mock.onGet(BackgroundJobsPaths.getAllBackgroundJobsEndpoint()).reply(200, generateResultDTO([initial]));
+		await subscribeSpyTo(jobs.reconcileAfterReconnect()).onComplete();
+		await wrapper.vm.$nextTick();
+		expect(wrapper.get(item).text()).toContain('250 / 610 (40%)');
+		const newer = { ...initial, jsonString: JSON.stringify({ plexServerId: 17, deletedCount: 500, totalCount: 610, category: 'episodes' }) };
+		mock.onGet(BackgroundJobsPaths.getAllBackgroundJobsEndpoint()).reply(200, generateResultDTO([newer]));
+		await subscribeSpyTo(jobs.reconcileAfterReconnect()).onComplete();
+		expect(wrapper.get(item).text()).toContain('500 / 610 (81%)');
+		expect(wrapper.get(item).text()).toContain('TV episodes');
+		expect(wrapper.get(item).text()).toContain('Elapsed:');
+		expect(wrapper.get('[data-cy="background-activity-button-badge"]').text()).toBe('1');
+		jobs.setStatusJobUpdate({ ...initial, status: JobStatus.Failed });
+		await wrapper.vm.$nextTick();
+		expect(wrapper.find(item).exists()).toBe(false);
+		expect(wrapper.find('[data-cy="background-activity-button-badge"]').exists()).toBe(false);
+	});
+
+	test('offers only deletion retry after reload and reports completion once', async () => {
+		const server = { plexServerId: 17, serverName: 'Private' };
+		const store = useServerStore();
+		useSettingsStore().debugSettings.maskServerNames = true;
+		mock.onGet(PlexServerPaths.getAllPlexServersEndpoint()).reply(200, generateResultDTO([]));
+		mock.onGet(PlexServerPaths.getPlexServerDeletionsEndpoint()).reply(200, generateResultDTO([server]));
+		await subscribeSpyTo(store.setup()).onComplete();
+		wrapper = await render();
+		const failure = '[data-cy="server-deletion-failed"]';
+		expect(wrapper.get(failure).text()).toContain('Could not finish deleting Plex server **MASKED**');
+		expect(wrapper.get(failure).text()).not.toContain('Private');
+		expect(wrapper.get(failure).findAll('[data-cy]')).toHaveLength(1);
+		const response = Promise.withResolvers<[number, unknown]>();
+		mock.onDelete(PlexServerPaths.deletePlexServerEndpoint(17)).reply(() => response.promise);
+		const action = wrapper.get('[data-cy="retry-server-deletion"]');
+		await action.trigger('click');
+		await action.trigger('click');
+		response.resolve([200, generateResultDTO({})]);
+		await flushPromises();
+		expect(mock.history.delete).toHaveLength(1);
+		expect(wrapper.find(failure).exists()).toBe(false);
+		const completed = generateJobStatusUpdate({
+			jobType: JobTypes.DeletePlexServerJob, jobStatus: JobStatus.Completed, data: server,
+		});
+		useBackgroundJobsStore().setStatusJobUpdate(completed);
+		useBackgroundJobsStore().setStatusJobUpdate(completed);
+		await wrapper.vm.$nextTick();
+		expect(wrapper.find(failure).exists()).toBe(false);
+		expect(notify).toHaveBeenCalledExactlyOnceWith({
+			type: 'positive', message: 'Deleted Plex server **MASKED**',
+		});
 	});
 
 	test('ignores unrelated job updates', async () => {

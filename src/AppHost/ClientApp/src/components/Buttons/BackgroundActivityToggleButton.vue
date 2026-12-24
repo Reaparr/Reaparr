@@ -15,14 +15,14 @@
 				data-cy="background-activity-button-badge" />
 			<div class="activity-icon-container">
 				<QSpinnerOval
-					v-if="loading && !syncFailed"
+					v-if="loading && !warning"
 					class="spinner"
 					color="primary"
 					data-cy="background-activity-button-loading"
 					:size="`${size + 2}px`" />
 
 				<q-icon
-					v-if="syncFailed"
+					v-if="warning"
 					class="activity-icon"
 					name="mdi-alert-circle-outline"
 					color="warning"
@@ -55,6 +55,42 @@
 					</q-item-section>
 				</q-item>
 				<q-item
+					v-for="entry in failedDeletions"
+					:key="entry.plexServerId"
+					data-cy="server-deletion-failed">
+					<q-item-section>
+						<strong>{{ t('components.background-activity-toggle-button.failed', { server: displayName(entry) }) }}</strong>
+						<BaseButton
+							class="q-mt-xs"
+							cy="retry-server-deletion"
+							:disabled="requests.has(entry.plexServerId)"
+							:label="t('components.background-activity-toggle-button.retry-delete')"
+							@click="retryDeletion(entry.plexServerId)" />
+					</q-item-section>
+				</q-item>
+				<q-item
+					v-for="job in deletions"
+					:key="job.id"
+					data-cy="DeletePlexServerJobactivity-button">
+					<q-item-section>
+						<strong>{{ t('components.background-activity-toggle-button.deleting-server', { server: displayName(job.data) }) }}</strong>
+						<q-linear-progress
+							class="q-my-sm"
+							size="8px"
+							:indeterminate="!job.data.totalCount || job.data.category === 'finalizing'"
+							:value="job.data.totalCount ? job.data.deletedCount / job.data.totalCount : 0" />
+						<span v-if="job.data.totalCount">
+							{{ t('components.background-activity-toggle-button.progress', {
+								deleted: job.data.deletedCount,
+								total: job.data.totalCount,
+								percent: Math.floor(100 * job.data.deletedCount / job.data.totalCount),
+							}) }}
+						</span>
+						<span v-if="job.data.category">{{ deletionStage(job.data.category) }}</span>
+						<span>{{ t('components.background-activity-toggle-button.elapsed', { seconds: elapsed(job.jobStartTime) }) }}</span>
+					</q-item-section>
+				</q-item>
+				<q-item
 					v-for="(item, index) in menuItems"
 					:key="index"
 					v-close-popup
@@ -70,10 +106,13 @@
 </template>
 
 <script setup lang="ts">
-import { get } from '@vueuse/core';
+import { get, useNow } from '@vueuse/core';
 import { useSubscription } from '@vueuse/rxjs';
-import { JobTypes, LibrarySyncJobStatus, type CheckAllConnectionStatusUpdateDTO } from '@dto';
-import { useBackgroundJobsStore, useDialogStore, useLibraryStore } from '@store';
+import { Notify } from 'quasar';
+import { finalize } from 'rxjs/operators';
+import type { JobStatusUpdateDTO } from '@api';
+import { JobStatus, JobTypes, LibrarySyncJobStatus, type CheckAllConnectionStatusUpdateDTO, type DeletePlexServerJobUpdateDTO, type PlexServerDeletionDTO } from '@dto';
+import { useBackgroundJobsStore, useDialogStore, useLibraryStore, useServerStore, useSettingsStore } from '@store';
 import { useI18n } from '#imports';
 
 const size = 32;
@@ -82,11 +121,53 @@ const { t } = useI18n();
 const backgroundJobStore = useBackgroundJobsStore();
 const dialogStore = useDialogStore();
 const libraryStore = useLibraryStore();
-const syncFailed = computed(() => backgroundJobStore.synchronized === false);
+const settingsStore = useSettingsStore();
+const serverStore = useServerStore();
+const syncFailed = computed(() => backgroundJobStore.synchronized === false || serverStore.deletionSyncFailed);
+const requests = reactive(new Set<number>());
 
 function retrySync() {
-	useSubscription(backgroundJobStore.setup().subscribe());
+	if (backgroundJobStore.synchronized === false) useSubscription(backgroundJobStore.setup().subscribe());
+	if (serverStore.deletionSyncFailed) useSubscription(serverStore.refreshDeletions().subscribe());
 }
+
+function displayName(data: PlexServerDeletionDTO) {
+	return settingsStore.displayName('server', data.plexServerId, data.serverName || `#${data.plexServerId}`);
+}
+
+function deletionStage(category: string): string {
+	switch (category) {
+		case 'episodes': return t('components.background-activity-toggle-button.stage.episodes');
+		case 'seasons': return t('components.background-activity-toggle-button.stage.seasons');
+		case 'shows': return t('components.background-activity-toggle-button.stage.shows');
+		case 'movies': return t('components.background-activity-toggle-button.stage.movies');
+		case 'tracks': return t('components.background-activity-toggle-button.stage.tracks');
+		case 'albums': return t('components.background-activity-toggle-button.stage.albums');
+		case 'artists': return t('components.background-activity-toggle-button.stage.artists');
+		case 'videos': return t('components.background-activity-toggle-button.stage.videos');
+		case 'photos': return t('components.background-activity-toggle-button.stage.photos');
+		case 'photoAlbums': return t('components.background-activity-toggle-button.stage.photo-albums');
+		case 'folders': return t('components.background-activity-toggle-button.stage.folders');
+		case 'finalizing': return t('components.background-activity-toggle-button.stage.finalizing');
+		default: return '';
+	}
+}
+
+function retryDeletion(id: number) {
+	if (requests.has(id)) return;
+	requests.add(id);
+	useSubscription(serverStore.deleteServer(id).pipe(finalize(() => requests.delete(id))).subscribe((result) => {
+		if (!result.isSuccess) {
+			Notify.create({ type: 'negative', message: result.errors?.[0]?.message || t('components.background-activity-toggle-button.request-failed') });
+			useSubscription(serverStore.refreshDeletions().subscribe());
+		}
+	}));
+}
+
+useSubscription(backgroundJobStore.getJobStatusUpdate(JobTypes.DeletePlexServerJob, JobStatus.Completed).subscribe(({ data }) => {
+	if (!data?.plexServerId) return;
+	Notify.create({ type: 'positive', message: t('components.background-activity-toggle-button.deleted', { server: displayName(data) }) });
+}));
 
 const connectionChecks = computed(() => [...backgroundJobStore.running.values()]
 	.filter((job) => job.jobType === JobTypes.CheckAllConnectionsStatusByPlexServerJob));
@@ -102,8 +183,18 @@ const checkPlexServerConnections = computed(() => {
 
 const hasActiveLibrarySync = computed(() => libraryStore.syncQueues.some((queue) =>
 	queue.status === LibrarySyncJobStatus.Queued || queue.status === LibrarySyncJobStatus.Processing));
+const deletions = computed(() => [...backgroundJobStore.running.values()]
+	.filter((job): job is JobStatusUpdateDTO<DeletePlexServerJobUpdateDTO> => job.jobType === JobTypes.DeletePlexServerJob && !!job.data?.plexServerId));
+const failedDeletions = computed(() => serverStore.deletions.filter((entry) =>
+	!get(deletions).some((job) => job.data.plexServerId === entry.plexServerId)));
+const warning = computed(() => get(syncFailed) || get(failedDeletions).length > 0);
+const activeCount = computed(() => Number(get(isCheckingPlexServerConnections)) + Number(get(hasActiveLibrarySync)) + get(deletions).length + get(failedDeletions).length);
 const loading = computed(() => get(activeCount) > 0);
-const activeCount = computed(() => Number(get(isCheckingPlexServerConnections)) + Number(get(hasActiveLibrarySync)));
+const { now, pause, resume } = useNow({ interval: 1000, controls: true });
+watch(() => get(deletions).length > 0, (active) => active ? resume() : pause(), { immediate: true });
+function elapsed(start: string) {
+	return Math.max(0, Math.floor((get(now).getTime() - Date.parse(start)) / 1000));
+}
 const menuItems = computed(() => {
 	const items: {
 		label: string;
@@ -130,7 +221,7 @@ const menuItems = computed(() => {
 		});
 	}
 
-	if (items.length === 0 && !get(syncFailed)) {
+	if (!get(loading) && !get(syncFailed)) {
 		items.push({
 			label: t('components.background-activity-toggle-button.no-active-background-activity'),
 			icon: 'mdi-server-network',

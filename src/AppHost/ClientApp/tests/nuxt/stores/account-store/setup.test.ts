@@ -5,7 +5,7 @@ import { subscribeSpyTo, baseSetup, getAxiosMock, baseVars } from '@services-tes
 import { PlexAccountPaths } from '@api/api-paths';
 import { StoreNames, type ISetupResult } from '@interfaces';
 import { generateFailedResultDTO, generatePlexAccount, generateResultDTO } from '@mock';
-import { RefreshDataType } from '@dto';
+import { PlexSubscriptionStatus, RefreshDataType } from '@dto';
 import { useAccountStore, useSignalrStore } from '@store';
 
 describe('AccountStore.setup()', () => {
@@ -42,6 +42,7 @@ describe('AccountStore.setup()', () => {
 		// Assert
 		expect(result.getFirstValue()).toEqual(setupResult);
 		expect(result.receivedComplete()).toEqual(true);
+		expect(mock.history.get.map((request) => request.params)).toEqual([undefined]);
 	});
 
 	test('Should report failure when refreshing accounts fails', async () => {
@@ -68,8 +69,9 @@ describe('AccountStore.setup()', () => {
 		const signalrStore = useSignalrStore();
 		vi.spyOn(signalrStore, 'getRefreshNotification').mockReturnValue(notificationSubject);
 		const accountStore = useAccountStore();
-		const firstAccounts = [generatePlexAccount({ id: 1, config: { seed: 601 } })];
-		const secondAccounts = [generatePlexAccount({ id: 2, config: { seed: 602 } })];
+		const account = generatePlexAccount({ id: 1, config: { seed: 601 } });
+		const firstAccounts = [{ ...account, subscriptionStatus: PlexSubscriptionStatus.PlexPass }];
+		const secondAccounts = [{ ...account, subscriptionStatus: PlexSubscriptionStatus.Unknown }];
 		mock.onGet(PlexAccountPaths.getAllPlexAccountsEndpoint()).replyOnce(200, generateResultDTO([]));
 		await subscribeSpyTo(accountStore.setup()).onComplete();
 		mock.resetHistory();

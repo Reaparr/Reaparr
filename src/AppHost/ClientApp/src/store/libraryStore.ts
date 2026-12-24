@@ -17,6 +17,7 @@ import { plexLibraryApi } from '@api';
 import { RefreshDataType, SortDirection } from '@dto';
 import { LibrarySyncWaitingReason } from '@enums';
 import {
+	useAccountStore,
 	useAlertStore,
 	useBackgroundJobsStore,
 	useMediaOverviewStore,
@@ -53,6 +54,7 @@ export const useLibraryStore = defineStore(StoreNames.LibraryStore, () => {
 	let syncQueueRevision = 0;
 	let appliedSyncQueueRevision = 0;
 	const localSyncQueueRevisions = new Map<number, number>();
+	const deletedLibraries = new Map<number, number>();
 	const actions = {
 		setup(): Observable<ISetupResult> {
 			refreshSubscription?.unsubscribe();
@@ -72,6 +74,7 @@ export const useLibraryStore = defineStore(StoreNames.LibraryStore, () => {
 			})));
 		},
 		updateSyncQueue(queue: LibrarySyncJobQueueDTO): void {
+			if (serverStore.isDeleted(queue.plexServerId)) return;
 			const revision = ++syncQueueRevision;
 			localSyncQueueRevisions.set(queue.plexLibraryId, revision);
 			// A local update protects only its library; other snapshot rows may still advance.
@@ -83,6 +86,7 @@ export const useLibraryStore = defineStore(StoreNames.LibraryStore, () => {
 			}
 		},
 		updateLibraryProgress(progress: LibrarySyncProgressDTO): void {
+			if (deletedLibraries.has(progress.plexLibraryId)) return;
 			const index = state.progress.findIndex((x) => x.plexLibraryId === progress.plexLibraryId);
 			if (index > -1) {
 				state.progress.splice(index, 1, progress);
@@ -93,7 +97,13 @@ export const useLibraryStore = defineStore(StoreNames.LibraryStore, () => {
 		refreshLibraries(): Observable<PlexLibraryDTO[]> {
 			return plexLibraryApi.getAllPlexLibrariesEndpoint().pipe(tap(({ isSuccess, value }) => {
 				if (isSuccess) {
-					state.libraries = value ?? [];
+					const previousCount = deletedLibraries.size;
+					state.libraries = (value ?? []).filter((library) => {
+						if (!serverStore.isDeleted(library.plexServerId)) return true;
+						deletedLibraries.set(library.id, library.plexServerId);
+						return false;
+					});
+					if (deletedLibraries.size !== previousCount) useAccountStore().removeDeletedAccess();
 				}
 			}), map(() => get(getters.getLibraries())));
 		},
@@ -119,7 +129,7 @@ export const useLibraryStore = defineStore(StoreNames.LibraryStore, () => {
 									newerLocalLibraryIds.add(libraryId);
 							}
 							state.syncQueues = [
-								...snapshot.filter((queue) => !newerLocalLibraryIds.has(queue.plexLibraryId)),
+								...snapshot.filter((queue) => !serverStore.isDeleted(queue.plexServerId) && !newerLocalLibraryIds.has(queue.plexLibraryId)),
 								...state.syncQueues.filter((queue) => newerLocalLibraryIds.has(queue.plexLibraryId)),
 							];
 							for (const [libraryId, localRevision] of localSyncQueueRevisions) {
@@ -224,6 +234,7 @@ export const useLibraryStore = defineStore(StoreNames.LibraryStore, () => {
 				Log.error('Library was invalid, cannot update store.', library);
 				return;
 			}
+			if (serverStore.isDeleted(library.plexServerId)) return;
 			const i = state.libraries.findIndex((x) => x.id === library.id);
 			if (i > -1) {
 				// We freeze library here as it doesn't have to be Vue reactive.
@@ -231,10 +242,33 @@ export const useLibraryStore = defineStore(StoreNames.LibraryStore, () => {
 				return;
 			}
 			state.libraries.push(Object.freeze(library));
-		}, $reset() {
+		},
+		/**
+     * Evicts a deleted server's libraries and their sync state so stale library IDs are
+     * removed immediately instead of waiting for the next authoritative refresh.
+     */
+		removeServerLibraries(serverId: number): void {
+			for (const library of state.libraries) {
+				if (library.plexServerId === serverId) deletedLibraries.set(library.id, serverId);
+			}
+			for (const queue of state.syncQueues) {
+				if (queue.plexServerId === serverId) deletedLibraries.set(queue.plexLibraryId, serverId);
+			}
+			state.libraries = state.libraries.filter((library) => library.plexServerId !== serverId);
+			state.syncQueues = state.syncQueues.filter((queue) => queue.plexServerId !== serverId);
+			state.progress = state.progress.filter((progress) => !deletedLibraries.has(progress.plexLibraryId));
+			for (const libraryId of deletedLibraries.keys()) localSyncQueueRevisions.delete(libraryId);
+		},
+		restoreServerLibraries(serverId: number): void {
+			for (const [libraryId, owner] of deletedLibraries) {
+				if (owner === serverId) deletedLibraries.delete(libraryId);
+			}
+		},
+		$reset() {
 			refreshSubscription?.unsubscribe();
 			appliedSyncQueueRevision = ++syncQueueRevision;
 			localSyncQueueRevisions.clear();
+			deletedLibraries.clear();
 			Object.assign(state, cloneDeep(defaultState));
 		},
 	};
@@ -362,6 +396,7 @@ export const useLibraryStore = defineStore(StoreNames.LibraryStore, () => {
 						: 'complete',
 			};
 		},
+		isDeleted: (libraryId: number): boolean => deletedLibraries.has(libraryId),
 		getLibrary: (libraryId: number): PlexLibraryDTO | null => state.libraries.find((x) => x.id === libraryId) ?? null,
 		getLibraries: (libraryIds: number[] = []): PlexLibraryDTO[] => {
 			if (libraryIds.length === 0) {

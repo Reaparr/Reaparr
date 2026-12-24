@@ -186,31 +186,17 @@
             "generate-token-button": "Generuj token"
         },
         "account-subscription": {
-            "loading": "Sprawdzanie subskrypcji...",
-            "column": {
-                "validated-at": "Zwalidowano",
-                "pass": "Karnet",
-                "status": "Status subskrypcji",
-                "plan": "Plan",
-                "subscribed-at": "Data subskrypcji"
-            },
-            "pass": {
-                "plex-pass": "Plex Pass",
-                "remote-watch-pass": "Remote Watch Pass",
-                "none": "Brak karnetu",
-                "unknown": "Nieznany"
-            },
-            "status": {
-                "active": "Aktywna",
-                "inactive": "Nieaktywna",
-                "unknown": "Nieznany — zwaliduj konto, aby sprawdzić"
-            },
-            "plan": {
-                "monthly": "Miesięczny",
-                "yearly": "Roczny",
-                "lifetime": "Dożywotni"
-            }
-        },
+			"column": {
+				"validated-at": "Zwalidowano",
+				"pass": "Karnet"
+			},
+			"pass": {
+				"plex-pass": "Plex Pass",
+				"remote-watch-pass": "Remote Watch Pass",
+				"none": "Brak karnetu",
+				"unknown": "Nieznany"
+			}
+		},
         "connection-progress-text": {
             "retry-connection": "Próba ponownego połączenia, { attemptIndex } z { attemptCount } prób.",
             "connection-connectable": "Połączenie jest dobre!",
@@ -629,6 +615,18 @@
             "sync-failed": "Informacje o aktywności w tle mogą być nieaktualne.",
             "retry": "Spróbuj ponownie",
             "checking-plex-server-connections": "Sprawdzanie połączeń z serwerem Plex",
+            "deleting-server": "Usuwanie serwera Plex {server}",
+            "failed": "Nie udało się dokończyć usuwania serwera Plex {server}",
+            "retry-delete": "Ponów usuwanie",
+            "request-failed": "Nie można ponowić usuwania. Sprawdź aktywność w tle i spróbuj ponownie.",
+            "deleted": "Usunięto serwer Plex {server}",
+            "elapsed": "Upłynęło: {seconds} s",
+            "progress": "{deleted} / {total} ({percent}%)",
+            "stage": {
+                "episodes": "Odcinki", "seasons": "Sezony", "shows": "Seriale", "movies": "Filmy",
+                "tracks": "Utwory", "albums": "Albumy", "artists": "Wykonawcy", "videos": "Inne filmy",
+                "photos": "Zdjęcia", "photo-albums": "Albumy zdjęć", "folders": "Foldery zdjęć", "finalizing": "Kończenie czyszczenia"
+            },
             "no-active-background-activity": "Brak aktywnych działań w tle.",
             "syncing-media": "Synchronizacja danych multimedialnych z serwera Plex"
         },
@@ -1006,7 +1004,9 @@
         "delete-server": {
             "text": "Zamierzasz usunąć ten serwer. Usuń ten serwer tylko wtedy, gdy nie masz już do niego dostępu. Jeśli nadal masz dostęp do tego serwera Plex, pojawi się ponownie przy następnym odświeżeniu konta Plex. W takim przypadku wyłącz serwer, aby pozostał ukryty.",
             "title": "Usunąć serwer?",
-            "warning": "Czy na pewno chcesz usunąć ten serwer?"
+            "error-title": "Błąd usuwania serwera",
+            "error-text": "Nie udało się usunąć serwera.",
+            "warning": "Usunąć ten serwer z Reaparr? Tej operacji nie można cofnąć."
         },
         "reset-db": {
             "text": "Spowoduje to utworzenie kopii zapasowej bieżącej bazy danych w \"config/Database Backup/\" i utworzenie nowej, po czym nastąpi przekierowanie do strony konfiguracji. Nie spowoduje to zresetowania ustawień, ponieważ są one przechowywane w pliku \"config/ReaparrSettings.json\".",
@@ -1448,6 +1448,9 @@
             "delete-title": "Usunąć zaznaczone zadania pobierania ({count})?",
             "delete-text": "Reaparr zatrzyma aktywne pobieranie i usunie zaznaczone zadania wraz z częściowo pobranymi plikami. Ukończone pliki pozostaną na dysku.",
             "delete-failed": "Nie udało się potwierdzić usunięcia. Spróbuj ponownie lub anuluj i odśwież kolejkę.",
+            "loading": "Ładowanie pobrań…",
+            "load-failed": "Nie udało się załadować kolejki pobierania.",
+            "retry": "Spróbuj ponownie",
             "no-downloads": "Obecnie nie ma żadnych trwających procesów pobierania"
         },
         "error": {

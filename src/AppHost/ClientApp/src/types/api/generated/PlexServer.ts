@@ -16,6 +16,7 @@ import { ContentType } from "./http-client";
 import type {
   BaseResultDTO,
   PlexServerDTO,
+  PlexServerDeletionDTO,
   RefreshPlexAccountAccessRapportDTO,
   SetServerAliasRequest,
   SetServerEnabledRequest,
@@ -43,6 +44,22 @@ export class PlexServer {
       responseType: "json",
       ...params,
     }).pipe(apiCheckPipe<PlexServerDTO[]>);
+
+  /**
+   * No description
+   * * @tags Plexserver
+   * @name GetPlexServerDeletionsEndpoint
+   * @request GET:/api/PlexServer/deletions
+   * @secure
+   */
+  getPlexServerDeletionsEndpoint = (params: RequestParams = {}) =>
+    axiosObservable<PlexServerDeletionDTO[]>({
+      url: `/api/PlexServer/deletions`,
+      method: "GET",
+      secure: true,
+      responseType: "json",
+      ...params,
+    }).pipe(apiCheckPipe<PlexServerDeletionDTO[]>);
 
   /**
    * No description
@@ -287,6 +304,9 @@ export class PlexServer {
 export class PlexServerPaths {
   static getAllPlexServersEndpoint = () =>
     queryString.stringifyUrl({ url: `/api/PlexServer` });
+
+  static getPlexServerDeletionsEndpoint = () =>
+    queryString.stringifyUrl({ url: `/api/PlexServer/deletions` });
 
   static pausePlexServerDownloadsEndpoint = (plexServerId: number) =>
     queryString.stringifyUrl({

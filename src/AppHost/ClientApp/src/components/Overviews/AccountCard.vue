@@ -50,7 +50,7 @@ const accountChips = computed<Array<{ value: string; color: NamedColor }>>(() =>
 			value: props.account.isEnabled ? t('general.commands.enabled') : t('general.commands.disabled'),
 			color: props.account.isEnabled ? 'positive' : 'negative',
 		},
-		getSubscriptionPassChip(props.account),
+		getSubscriptionPassChip(props.account.subscriptionStatus),
 	];
 });
 

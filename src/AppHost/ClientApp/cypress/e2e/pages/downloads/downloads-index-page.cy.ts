@@ -35,6 +35,27 @@ describe('Downloads page', () => {
 		);
 	});
 
+	it('Should only show an empty queue after a successful snapshot', () => {
+		cy.basePageSetup({ seed: 47020, plexAccountCount: 1, plexServerCount: 1, isLoggedIn: true });
+		const url = DownloadPaths.getAllDownloadTasksEndpoint();
+		const held = Promise.withResolvers<undefined>();
+		cy.intercept({ method: 'GET', url, times: 1 }, (request) => held.promise.then(() => {
+			request.reply({ statusCode: 503, body: generateFailedResultDTO({ statusCode: 503 }) });
+		})).as('failedSnapshot');
+		cy.visit(route('/downloads'));
+		cy.getCy('downloads-loading').should('be.visible');
+		cy.getCy('downloads-empty').should('not.exist');
+		cy.then(() => held.resolve(undefined));
+		cy.wait('@failedSnapshot');
+		cy.getCy('downloads-load-failed').should('contain.text', 'Could not load the download queue.');
+		cy.getCy('downloads-empty').should('not.exist');
+		cy.intercept('GET', url, { body: generateResultDTO({ downloads: [], patchSequenceByServer: {} }) }).as('retrySnapshot');
+		cy.getCy('downloads-retry').click();
+		cy.wait('@retrySnapshot');
+		cy.getCy('downloads-empty').should('be.visible').and('contain.text', 'There are currently no downloads in progress');
+		cy.getCy('downloads-load-failed').should('not.exist');
+	});
+
 	it('Should link a sourced download title to its exact library detail route', () => {
 		cy.basePageSetup({
 			seed: 47021,

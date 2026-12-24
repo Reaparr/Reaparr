@@ -5,6 +5,7 @@ import { defer, merge, type Observable, of, Subject } from 'rxjs';
 import { catchError, filter, finalize, map, shareReplay, takeUntil } from 'rxjs/operators';
 import { StoreNames, type ISetupResult } from '@interfaces';
 import type {
+	DeletePlexServerJobUpdateDTO,
 	InspectPlexServerJobUpdateDTO,
 	JobStatusUpdateDTO as ApiJobStatusUpdateDTO, LibraryComparisonCompletedDTO,
 } from '@dto';
@@ -52,8 +53,10 @@ export const useBackgroundJobsStore = defineStore(StoreNames.BackgroundJobsStore
 				const current = state.running.get(update.id);
 				// The connection check supplies its server IDs after the initial start.
 				if (current && (update.jsonString === '{}' || current.jsonString === update.jsonString)) return;
+				if (current && update.jobType === JobTypes.DeletePlexServerJob
+					&& current.data?.deletedCount > ((event.data as DeletePlexServerJobUpdateDTO | null)?.deletedCount ?? 0)) return;
 				state.running.set(update.id, event);
-				if (current) return;
+				if (current && (update.jobType !== JobTypes.DeletePlexServerJob || current.data?.plexServerId)) return;
 			} else if (update.status === JobStatus.Completed || update.status === JobStatus.Cancelled || update.status === JobStatus.Failed) {
 				state.running.delete(update.id);
 				finished.add(update.id);
@@ -94,8 +97,11 @@ export const useBackgroundJobsStore = defineStore(StoreNames.BackgroundJobsStore
 				for (const row of value) {
 					if (!row.id || row.status !== JobStatus.Started || finished.has(row.id)) continue;
 					const current = state.running.get(row.id);
-					const keepDetails = current && current.jobType === row.jobType && current.jobStartTime === row.jobStartTime && row.jsonString === '{}';
-					running.set(row.id, keepDetails ? current : { ...row, data: parseJobUpdateData(row) });
+					const data = parseJobUpdateData(row);
+					const keepDetails = current && current.jobType === row.jobType && current.jobStartTime === row.jobStartTime
+						&& (row.jsonString === '{}' || (row.jobType === JobTypes.DeletePlexServerJob
+							&& current.data?.deletedCount > ((data as DeletePlexServerJobUpdateDTO | null)?.deletedCount ?? 0)));
+					running.set(row.id, keepDetails ? current : { ...row, data });
 				}
 				// Keep starts and richer payloads received while the HTTP request was in flight.
 				for (const [id, job] of state.running) {

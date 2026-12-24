@@ -46,6 +46,7 @@ export default withNuxt([{
 			},
 		},
 		rules: {
+			'no-console': 'error',
 			'@typescript-eslint/no-floating-promises': 'warn',
 			'@typescript-eslint/no-misused-promises': ['error', {
 				checksVoidReturn: { arguments: false, attributes: false },

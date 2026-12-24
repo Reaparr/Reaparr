@@ -65,11 +65,6 @@ export function generatePlexAccount({
 		plexLibraryAccess: plexLibraryIds,
 		plexServerAccess: plexServerIds,
 		subscriptionStatus: PlexSubscriptionStatus.Unknown,
-		hasPlexPass: false,
-		hasRemoteWatchPass: false,
-		subscriptionDescription: null,
-		subscriptionPlan: null,
-		subscribedAt: null,
 	};
 
 	return Object.assign(value, partialData);

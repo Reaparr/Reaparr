@@ -29,6 +29,7 @@
 		:title="$t('help.server-dialog.server-commands.delete-server.title')"
 		:text="$t('help.server-dialog.server-commands.delete-server.text')">
 		<DeleteButton
+			cy="delete-server-button"
 			:disabled="inspectLoading || syncLoading"
 			:loading="deleteLoading"
 			class="server-command-button"
@@ -52,12 +53,13 @@
 </template>
 
 <script setup lang="ts">
-import { set } from '@vueuse/core';
+import { get, set } from '@vueuse/core';
 import { useSubscription } from '@vueuse/rxjs';
+import { finalize } from 'rxjs/operators';
 import { DialogType } from '@enums';
 import { plexServerApi } from '@api';
-import { useDialogStore, useServerStore } from '@store';
-import { ref, onUnmounted } from '#imports';
+import { useAlertStore, useDialogStore, useServerStore } from '@store';
+import { ref, onUnmounted, watch } from '#imports';
 
 const props = defineProps<{
 	plexServerId: number;
@@ -70,6 +72,8 @@ const deleteLoading = ref(false);
 
 const dialogStore = useDialogStore();
 const serverStore = useServerStore();
+const alertStore = useAlertStore();
+const { t } = useI18n();
 const telemetry = useTelemetry();
 
 function syncServerLibraries(forceMediaRefresh: boolean): void {
@@ -112,23 +116,38 @@ function inspectServer(): void {
 	);
 }
 function deleteServer(): void {
+	if (get(deleteLoading)) {
+		return;
+	}
 	set(deleteLoading, true);
 	useSubscription(
-		serverStore.deleteServer(props.plexServerId).subscribe({
-			next: (result) => {
-				set(deleteLoading, false);
-				if (!result.isSuccess) {
-					return;
-				}
-				dialogStore.closeDialog(DialogType.ServerDeleteConfirmationDialog);
-				dialogStore.closeDialog(DialogType.ServerSettingsDialog);
-			},
-			error: () => {
-				set(deleteLoading, false);
-			},
+		serverStore.deleteServer(props.plexServerId).pipe(
+			finalize(() => set(deleteLoading, false)),
+		).subscribe((result) => {
+			if (!result.isSuccess && !serverStore.isDeleted(props.plexServerId)) {
+				alertStore.showAlert({
+					id: 0,
+					title: t('confirmation.delete-server.error-title'),
+					text: result.errors?.map((error) => error.message).join('\n') || t('confirmation.delete-server.error-text'),
+				});
+			}
 		}),
 	);
 }
+
+function closeServerDialogs(): void {
+	dialogStore.closeDialog(DialogType.ServerDeleteConfirmationDialog);
+	dialogStore.closeDialog(DialogType.ServerSettingsDialog);
+}
+
+watch(
+	() => serverStore.getServer(props.plexServerId),
+	(server) => {
+		if (props.plexServerId > 0 && server === null) {
+			closeServerDialogs();
+		}
+	},
+);
 
 onUnmounted(() => {
 	set(syncLoading, false);

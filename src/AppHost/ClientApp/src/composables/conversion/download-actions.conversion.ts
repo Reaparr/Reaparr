@@ -8,6 +8,7 @@ import {
 	type PlexMediaSlimDTO,
 } from '@dto';
 import { useSettingsStore } from '@store';
+import Log from 'consola';
 
 export function toDownloadSelectionKind(type: PlexMediaType): PhotoItemKind | null {
 	switch (type) {
@@ -88,7 +89,7 @@ export function toDownloadActions(downloadStatus: DownloadStatus): DownloadActio
 			actions.push(DownloadActions.Start, DownloadActions.Stop, DownloadActions.Delete);
 			break;
 		default:
-			console.error(`Unknown download status: ${downloadStatus}`);
+			Log.error(`Unknown download status: ${downloadStatus}`);
 			break;
 	}
 

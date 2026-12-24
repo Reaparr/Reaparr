@@ -2,7 +2,7 @@ import Log from 'consola';
 import { acceptHMRUpdate, defineStore } from 'pinia';
 import { reactive, computed, toRefs } from 'vue';
 import { concatMap, finalize, map, switchMap, tap } from 'rxjs/operators';
-import type { Observable } from 'rxjs';
+import type { Observable, Subscription } from 'rxjs';
 import { defer, of } from 'rxjs';
 import { clone, cloneDeep, keyBy, merge, sum, values } from 'lodash-es';
 import { StoreNames, type IDownloadsSelection, type IPTreeTableSelectionKeys, type ISetupResult } from '@interfaces';
@@ -23,6 +23,7 @@ import { translateDownloadNotification } from '@composables';
 import { useServerStore, useSignalrStore } from '@store';
 
 interface IDownloadsStoreState {
+	initialSnapshot: 'loading' | 'failed' | 'ready';
 	serverDownloads: ServerDownloadProgressDTO[];
 	selected: IDownloadsSelection[];
 	latestPatchSequenceByServer: Record<number, number>;
@@ -36,11 +37,13 @@ const EMPTY_SELECTION_KEYS: IPTreeTableSelectionKeys = Object.freeze({});
 
 export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 	const defaultState: IDownloadsStoreState = {
+		initialSnapshot: 'loading',
 		serverDownloads: [], selected: [], latestPatchSequenceByServer: {},
 	};
 
 	const state = reactive<IDownloadsStoreState>(cloneDeep(defaultState));
 	let pendingSnapshot: PendingDownloadSnapshot | null = null;
+	let refreshSubscription: Subscription | undefined;
 
 	const signalRStore = useSignalrStore();
 	const serverStore = useServerStore();
@@ -49,15 +52,15 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 	// Actions
 	const actions = {
 		setup(): Observable<ISetupResult> {
-			// Listen for refresh notifications
-			signalRStore
+			refreshSubscription?.unsubscribe();
+			refreshSubscription = signalRStore
 				.getRefreshNotification(RefreshDataType.DownloadTasks)
 				.pipe(concatMap(() => actions.fetchDownloadList()))
 				.subscribe();
 
-			return actions.fetchDownloadList().pipe(switchMap(() => of({
+			return actions.fetchDownloadList().pipe(map((result) => ({
 				name: StoreNames.DownloadStore,
-				isSuccess: true,
+				isSuccess: result.isSuccess && !!result.value,
 			})));
 		},
 		/**
@@ -67,7 +70,8 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 			return defer(() => {
 				const snapshot: PendingDownloadSnapshot = { patches: pendingSnapshot?.patches ?? [] };
 				pendingSnapshot = snapshot;
-				return downloadApi.getAllDownloadTasksEndpoint().pipe(
+				if (state.initialSnapshot === 'failed') state.initialSnapshot = 'loading';
+				return downloadApi.getAllDownloadTasksEndpoint({ handleErrorsLocally: state.initialSnapshot === 'loading' }).pipe(
 					tap((result) => finishSnapshot(snapshot, result.isSuccess ? result.value ?? null : null)),
 					finalize(() => finishSnapshot(snapshot, null)),
 				);
@@ -134,6 +138,7 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 				return;
 			}
 
+			if (serverStore.isDeleted(serverDownloadProgress.id)) return;
 			const i = state.serverDownloads.findIndex((x) => x.id === serverDownloadProgress.id);
 			if (i === -1) {
 				state.serverDownloads.push(serverDownloadProgress);
@@ -150,7 +155,7 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 			downloadNodeIndexCache.delete(downloads);
 		},
 		updateDownloadPatch(patch: DownloadPatchMessagePackDTO): void {
-			if (!patch) return;
+			if (!patch || serverStore.isDeleted(patch.serverId)) return;
 			const latest = state.latestPatchSequenceByServer[patch.serverId] ?? 0;
 			if (patch.sequence <= latest) return;
 			state.latestPatchSequenceByServer[patch.serverId] = patch.sequence;
@@ -245,7 +250,13 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 				}),
 			);
 		},
+		removeServerDownloads(serverId: number) {
+			state.serverDownloads = state.serverDownloads.filter((row) => row.id !== serverId);
+			state.selected = state.selected.filter((row) => row.plexServerId !== serverId);
+			Reflect.deleteProperty(state.latestPatchSequenceByServer, serverId);
+		},
 		$reset() {
+			refreshSubscription?.unsubscribe();
 			pendingSnapshot = null;
 			Object.assign(state, cloneDeep(defaultState));
 		},
@@ -261,7 +272,7 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 		let missingNodes = false;
 		// Ingress sequencing already includes these packets; replay compares with the response watermark.
 		for (const patch of patches) {
-			if (patch.sequence <= (watermarks?.[patch.serverId] ?? 0)) continue;
+			if (serverStore.isDeleted(patch.serverId) || patch.sequence <= (watermarks?.[patch.serverId] ?? 0)) continue;
 			if (!applyDownloadPatch(patch)) missingNodes = true;
 		}
 		return missingNodes;
@@ -270,10 +281,12 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 	function finishSnapshot(snapshot: PendingDownloadSnapshot, downloads: DownloadSnapshotDTO | null): void {
 		if (pendingSnapshot !== snapshot) return;
 		pendingSnapshot = null;
+		if (state.initialSnapshot !== 'ready') state.initialSnapshot = downloads ? 'ready' : 'failed';
 		if (downloads !== null) {
-			state.serverDownloads = downloads.downloads;
+			state.serverDownloads = downloads.downloads.filter((row) => !serverStore.isDeleted(row.id));
 			for (const [serverId, sequence] of Object.entries(downloads.patchSequenceByServer)) {
 				const id = Number(serverId);
+				if (serverStore.isDeleted(id)) continue;
 				state.latestPatchSequenceByServer[id] = Math.max(state.latestPatchSequenceByServer[id] ?? 0, sequence);
 			}
 		}

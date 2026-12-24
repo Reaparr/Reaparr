@@ -118,7 +118,7 @@ describe('AccountDialogStore.saveAccount()', () => {
 		expect(JSON.stringify(capture.mock.calls)).not.toContain('create-password');
 	});
 
-	test('Should preserve a failed update draft and close only after a successful retry', async () => {
+	test.each([409, 422])('Should preserve an update draft after HTTP %i and close only after a successful retry', async (statusCode) => {
 		// Arrange
 		const account = generatePlexAccount({
 			id: 99,
@@ -134,11 +134,11 @@ describe('AccountDialogStore.saveAccount()', () => {
 		const dialogStore = useDialogStore();
 		const closeDialogSpy = vi.spyOn(dialogStore, 'closeDialog');
 
-		const failedResult = generateFailedResultDTO({ statusCode: 422 });
+		const failedResult = generateFailedResultDTO({ statusCode });
 		const successfulResult = generateResultDTO(account);
 		mock
 			.onPut(PlexAccountPaths.updatePlexAccountByIdEndpoint())
-			.replyOnce(200, failedResult)
+			.replyOnce(statusCode, failedResult)
 			.onPut(PlexAccountPaths.updatePlexAccountByIdEndpoint())
 			.reply(200, successfulResult);
 
