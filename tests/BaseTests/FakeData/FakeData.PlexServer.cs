@@ -127,13 +127,6 @@ public static partial class FakeData
             .Generate(plexServers.Count);
     }
 
-    private static readonly Faker<ServerAccessTokenDTO> _serverAccessTokenDtoFaker = new Faker<ServerAccessTokenDTO>()
-        .StrictMode(true)
-        .RuleFor(x => x.PlexAccountId, _ => 0)
-        .RuleFor(x => x.MachineIdentifier, _ => string.Empty)
-        .RuleFor(x => x.AccessToken, f => f.Random.Uuid().ToString())
-        .RuleFor(x => x.IsServerOwned, f => f.Random.Bool());
-
     public static List<ServerAccessTokenDTO> GetServerAccessTokenDTO(
         Seed seed,
         PlexAccount plexAccount,
@@ -141,9 +134,12 @@ public static partial class FakeData
     )
     {
         var index = 0;
-        return _serverAccessTokenDtoFaker
+        return new Faker<ServerAccessTokenDTO>()
+            .StrictMode(true)
             .RuleFor(x => x.PlexAccountId, _ => plexAccount.Id)
             .RuleFor(x => x.MachineIdentifier, _ => plexServers[index++].MachineIdentifier)
+            .RuleFor(x => x.AccessToken, f => f.Random.Uuid().ToString())
+            .RuleFor(x => x.IsServerOwned, f => f.Random.Bool())
             .UseSeed(seed.Next())
             .Generate(plexServers.Count);
     }
