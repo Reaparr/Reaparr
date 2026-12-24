@@ -8,7 +8,7 @@ public static class DownloadTaskDirectoryExtensions
     {
         ArgumentNullException.ThrowIfNull(directory);
 
-        if (string.IsNullOrEmpty(directory.DownloadRootPath))
+        if (!directory.DownloadRootPath.IsValidDownloadRoot())
             return string.Empty;
 
         return Path.Combine(directory.DownloadRootPath, GetCategoryFolderName(type));
@@ -75,7 +75,9 @@ public static class DownloadTaskDirectoryExtensions
     public static string GetDownloadFilePath(this DownloadTaskFileBase task)
     {
         var downloadDirectory = task.GetDownloadDirectory();
-        return Path.Combine(downloadDirectory, task.FileName.AddReaparrTempSuffixToFileName(downloadDirectory));
+        return string.IsNullOrEmpty(downloadDirectory)
+            ? string.Empty
+            : Path.Combine(downloadDirectory, task.FileName.AddReaparrTempSuffixToFileName(downloadDirectory));
     }
 
     public static string GetLegacyPartialPath(this DownloadTaskFileBase task) =>

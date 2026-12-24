@@ -9,12 +9,8 @@ public static class IPathExtensions
 {
     public static string? GetWindowsCapacityRoot(string directory)
     {
-        if (directory.StartsWith(@"\\", StringComparison.Ordinal) || directory.StartsWith("//", StringComparison.Ordinal))
-            return GetUncRoot(directory);
-
-        return directory.Length >= 3 && char.IsAsciiLetter(directory[0]) && directory[1] == ':' && directory[2] is '\\' or '/'
-            ? directory[..2] + @"\"
-            : null;
+        var length = FilePathExtensions.GetWindowsRootLength(directory);
+        return length == 0 ? null : directory[..length].Replace('/', '\\') + @"\";
     }
 
     public static Result<long> GetAvailableSpaceByDirectory(this IPath path, string directory)
@@ -23,27 +19,11 @@ public static class IPathExtensions
         if (root is null)
             return Result.Fail<long>(new InvalidCapacityPathError(directory));
 
-        return Result.Try(() => OperatingSystem.IsWindows() && root.StartsWith(@"\\", StringComparison.Ordinal)
-            ? GetNetworkCapacity(directory).AvailableFreeSpace
-            : path.FileSystem.DriveInfo.New(root).AvailableFreeSpace);
-    }
-
-    private static string? GetUncRoot(string directory)
-    {
-        // directory starts with "\\" — strip it and split server\share.
-        var body = directory.AsSpan(2);
-        var serverEnd = body.IndexOfAny('\\', '/');
-        if (serverEnd <= 0)
-            return null; // no server name
-
-        var server = body[..serverEnd];
-        var rest = body[(serverEnd + 1)..];
-        var shareEnd = rest.IndexOfAny('\\', '/');
-        var share = shareEnd < 0 ? rest : rest[..shareEnd];
-        if (share.IsEmpty)
-            return null; // no share name
-
-        return $@"\\{server}\{share}\";
+        return Result.Try(() =>
+            OperatingSystem.IsWindows() && root.StartsWith(@"\\", StringComparison.Ordinal)
+                ? GetNetworkCapacity(directory).AvailableFreeSpace
+                : path.FileSystem.DriveInfo.New(root).AvailableFreeSpace
+        );
     }
 
     public static (long AvailableFreeSpace, long TotalSize) GetNetworkCapacity(string directory)

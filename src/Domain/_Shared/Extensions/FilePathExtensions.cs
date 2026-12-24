@@ -51,6 +51,40 @@ public static class FilePathExtensions
         (path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] is '\\' or '/')
         || path.StartsWith(@"\\", StringComparison.Ordinal);
 
+    public static bool IsValidDownloadRoot(this string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || path.Contains('\0'))
+            return false;
+
+        if (
+            OperatingSystem.IsWindows()
+            || path.StartsWith('\\')
+            || path.StartsWith("//", StringComparison.Ordinal)
+            || path is [_, ':', ..]
+        )
+            return GetWindowsRootLength(path) > 0;
+
+        return Path.IsPathFullyQualified(path);
+    }
+
+    // Check the configured path itself: appending a category can turn a bare server into a share.
+    public static int GetWindowsRootLength(string path)
+    {
+        if (path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] is '\\' or '/')
+            return 2;
+        if (!path.StartsWith(@"\\", StringComparison.Ordinal) && !path.StartsWith("//", StringComparison.Ordinal))
+            return 0;
+
+        var serverEnd = path.AsSpan(2).IndexOfAny('\\', '/');
+        if (serverEnd <= 0)
+            return 0;
+        var shareStart = serverEnd + 3;
+        var rest = path.AsSpan(shareStart);
+        var shareEnd = rest.IndexOfAny('\\', '/');
+        var share = shareEnd < 0 ? rest : rest[..shareEnd];
+        return share.IsWhiteSpace() || share is "." or ".." ? 0 : shareStart + share.Length;
+    }
+
     public static string ClampFileNameComponent(this string fileName, int maxLength = MaxFileNameComponentLength)
     {
         if (string.IsNullOrEmpty(fileName) || FitsWithinComponentLimit(fileName, maxLength))

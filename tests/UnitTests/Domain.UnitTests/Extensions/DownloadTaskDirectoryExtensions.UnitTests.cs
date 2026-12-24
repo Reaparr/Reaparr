@@ -37,6 +37,26 @@ public class DownloadTaskDirectoryExtensionsUnitTests : BaseUnitTest
     }
 
     [Test]
+    [Arguments(@"\\server")]
+    [Arguments(@"\\server\")]
+    [Arguments("//server")]
+    [Arguments("C:relative")]
+    [Arguments("C:")]
+    public void ShouldNotTurnInvalidRootIntoShare_WhenAppendingCategory(string root)
+    {
+        var directory = CreateDirectory() with { DownloadRootPath = root };
+        directory.GetDownloadCategoryDirectory(DownloadTaskType.MovieData).ShouldBeEmpty();
+        directory.GetDownloadDirectory(DownloadTaskType.MovieData).ShouldBeEmpty();
+    }
+
+    [Test]
+    public void ShouldKeepShare_WhenRootIsComplete()
+    {
+        var directory = CreateDirectory() with { DownloadRootPath = @"\\server\share" };
+        directory.GetDownloadDirectory(DownloadTaskType.MovieData).ShouldBe(Path.Combine(@"\\server\share", "Movies", "Movie"));
+    }
+
+    [Test]
     public void ShouldReturnEmptyWhenDownloadRootIsMissing()
     {
         var directory = CreateDirectory();

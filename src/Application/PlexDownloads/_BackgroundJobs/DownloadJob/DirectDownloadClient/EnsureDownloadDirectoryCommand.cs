@@ -1,5 +1,3 @@
-using Reaparr.FileSystem.Contracts;
-
 namespace Reaparr.Application;
 
 public record EnsureDownloadDirectoryCommand(string Directory, long FileSize) : ICommand<Result>;
@@ -57,7 +55,6 @@ internal sealed class DownloadDirectoryInvalidPathError : Error
         : base(
             $"The download directory '{directory}' is not a valid path. Correct the download directory and resume the download."
         ) { }
-
 }
 
 /// <summary>
@@ -87,7 +84,7 @@ public class EnsureDownloadDirectoryCommandHandler : ICommandHandler<EnsureDownl
         var directory = command.Directory;
         var fileSize = command.FileSize;
 
-        if (OperatingSystem.IsWindows() && IPathExtensions.GetWindowsCapacityRoot(directory) is null)
+        if (!directory.IsValidDownloadRoot())
             return Task.FromResult(Result.Fail(new DownloadDirectoryInvalidPathError(directory)));
 
         var createDirectoryResult = Result.Try(() => _directory.CreateDirectory(directory));
@@ -96,7 +93,10 @@ public class EnsureDownloadDirectoryCommandHandler : ICommandHandler<EnsureDownl
             if (createDirectoryResult.HasException<UnauthorizedAccessException>())
                 return Task.FromResult(Result.Fail(new DownloadDirectoryAccessDeniedError(directory)).LogError());
 
-            if (createDirectoryResult.HasException<ArgumentException>() || createDirectoryResult.HasException<NotSupportedException>())
+            if (
+                createDirectoryResult.HasException<ArgumentException>()
+                || createDirectoryResult.HasException<NotSupportedException>()
+            )
                 return Task.FromResult(Result.Fail(new DownloadDirectoryInvalidPathError(directory)));
 
             return Task.FromResult(
@@ -136,5 +136,4 @@ public class EnsureDownloadDirectoryCommandHandler : ICommandHandler<EnsureDownl
 
         return Task.FromResult(Result.Ok());
     }
-
 }
