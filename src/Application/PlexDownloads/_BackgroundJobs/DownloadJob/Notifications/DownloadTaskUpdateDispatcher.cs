@@ -451,6 +451,47 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
     }
 
     /// <inheritdoc />
+    public async Task<Result> ResetProgressAsync(
+        DownloadTaskKey key,
+        long dataTotal,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var progressGate = GetProgressGate(key.Id);
+        await progressGate.WaitAsync(cancellationToken);
+        try
+        {
+            // A flush that captured the old entry must claim it again under this same gate.
+            _progressByNodeId.TryRemove(key.Id, out _);
+            return await Result.Try(async Task<Result> () =>
+            {
+                using var dbContext = await _dbContextFactory.CreateAsync();
+                if (await dbContext.GetDownloadStatusAsync(key) is null)
+                {
+                    RetireNode(key.Id);
+                    return ResultExtensions.EntityNotFound(nameof(DownloadTaskFileBase), key.Id);
+                }
+
+                await dbContext.UpdateDownloadProgress(
+                    key,
+                    new DownloadTaskProgress { DataTotal = dataTotal },
+                    snapshot: null,
+                    cancellationToken
+                );
+                AdvanceLifecycleRevision(key.Id);
+                _finalizedProgressNodes.TryRemove(key.Id, out _);
+                _lastProgressLogByNodeId.TryRemove(key.Id, out _);
+                _progressByNodeId.TryAdd(key.Id, BufferedProgressUpdate.FromStatus(key));
+                return Result.Ok();
+            });
+        }
+        finally
+        {
+            progressGate.Release();
+        }
+    }
+
+    /// <inheritdoc />
     public void OnProgressUpdated(
         DownloadTaskKey key,
         DownloadTaskProgress progress,

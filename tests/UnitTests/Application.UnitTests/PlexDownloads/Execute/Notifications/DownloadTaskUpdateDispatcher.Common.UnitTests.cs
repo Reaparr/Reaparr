@@ -301,6 +301,99 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldDiscardOldOffsetsAndAcceptFreshTicks_WhenResetRacesAFlush(bool resetFirst)
+    {
+        await SetupDatabase(84351, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        var old = new DirectDownloadSnapshot
+        {
+            SaveProgress = 75,
+            Status = 1,
+            Urls = [],
+            TotalFileSize = 100,
+            FileName = file.DownloadFilePath.RemoveReapTempSuffix(),
+            DownloadingFileExtension = FilePathExtensions.TempDownloadFileSuffix,
+            Chunks = [],
+            IsSupportDownloadInRange = true,
+        };
+        var estimate = new DownloadTaskProgress
+        {
+            DataTotal = 100,
+            DataReceived = 75,
+            Percentage = 75,
+        };
+        await db.UpdateDownloadProgress(key, estimate, old, CancellationToken);
+        Mock.Mock<IDownloadHubService>()
+            .Setup(x =>
+                x.SendDownloadPatchAsync(
+                    key.PlexServerId,
+                    It.IsAny<long>(),
+                    It.IsAny<IReadOnlyCollection<DownloadPatchDTO>>(),
+                    It.IsAny<IReadOnlyCollection<Guid>?>(),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .Returns(Task.CompletedTask);
+        var sut = Sut;
+        sut.OnProgressUpdated(key, estimate, old);
+        const System.Reflection.BindingFlags flags =
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var gates = (SemaphoreSlim[])
+            typeof(DownloadTaskUpdateDispatcher).GetField("_progressGates", flags)!.GetValue(sut)!;
+        var gate = gates[(int)((uint)key.Id.GetHashCode() % (uint)gates.Length)];
+        Task Flush() =>
+            (Task)
+                typeof(DownloadTaskUpdateDispatcher)
+                    .GetMethod("FlushProgressAsync", flags)!
+                    .Invoke(sut, [CancellationToken])!;
+
+        await gate.WaitAsync(CancellationToken);
+        Task<Result> reset;
+        Task flush;
+        try
+        {
+            var first = resetFirst ? sut.ResetProgressAsync(key, 100, CancellationToken) : null;
+            flush = Flush();
+            reset = first ?? sut.ResetProgressAsync(key, 100, CancellationToken);
+            flush.IsCompleted.ShouldBeFalse();
+            reset.IsCompleted.ShouldBeFalse();
+        }
+        finally
+        {
+            gate.Release();
+        }
+        await Task.WhenAll(reset, flush).WaitAsync(TimeSpan.FromSeconds(10));
+        (await reset).IsSuccess.ShouldBeTrue();
+        (await reset).Errors.Count.ShouldBe(0);
+        await Flush();
+        var cleared = (await db.GetDownloadTaskFileAsync(key, CancellationToken)).ShouldNotBeNull();
+        (cleared.DataTotal, cleared.DataReceived, cleared.Percentage).ShouldBe((100L, 0L, 0m));
+        cleared.DirectDownloadSnapshot.ShouldBeNull();
+
+        sut.OnProgressUpdated(
+            key,
+            new DownloadTaskProgress
+            {
+                DataTotal = 100,
+                DataReceived = 3,
+                Percentage = 3,
+            },
+            old with
+            {
+                SaveProgress = 3,
+            }
+        );
+        await Flush();
+        var fresh = (await db.GetDownloadTaskFileAsync(key, CancellationToken)).ShouldNotBeNull();
+        fresh.DataReceived.ShouldBe(3);
+        fresh.DirectDownloadSnapshot.ShouldNotBeNull().SaveProgress.ShouldBe(3);
+    }
+
+    [Test]
     public async Task ShouldPersistTerminalProgressAfterBufferedEstimate_WhenFinalProgressArrives()
     {
         // Arrange
