@@ -71,7 +71,34 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
         lateResult.IsSuccess.ShouldBeTrue();
         lateResult.Errors.Count.ShouldBe(0);
         (await dbContext.DownloadTaskMovieFile.AnyAsync(x => x.Id == target.Id, CancellationToken)).ShouldBeFalse();
-        (await dbContext.DownloadTaskMovieFile.AnyAsync(x => x.Id == control.Id, CancellationToken)).ShouldBeTrue();
+        var remaining = await dbContext.DownloadTaskMovieFile.AsNoTracking().SingleAsync(CancellationToken);
+        (remaining.Id, remaining.ParentId, remaining.DataReceived, remaining.DataTotal).ShouldBe(
+            (control.Id, roots[1].Id, 25L, 100L)
+        );
+        Mock.Mock<IDownloadHubService>()
+            .Verify(
+                x =>
+                    x.SendDownloadPatchAsync(
+                        target.PlexServerId,
+                        3,
+                        It.Is<IReadOnlyCollection<DownloadPatchDTO>>(p => p.Count == 0),
+                        It.Is<IReadOnlyCollection<Guid>>(ids => ids.SequenceEqual(new[] { roots[0].Id })),
+                        CancellationToken
+                    ),
+                Times.Once()
+            );
+        Mock.Mock<IDownloadHubService>()
+            .Verify(
+                x =>
+                    x.SendDownloadPatchAsync(
+                        It.IsAny<int>(),
+                        It.IsAny<long>(),
+                        It.IsAny<IReadOnlyCollection<DownloadPatchDTO>>(),
+                        It.IsAny<IReadOnlyCollection<Guid>?>(),
+                        It.IsAny<CancellationToken>()
+                    ),
+                Times.Exactly(3)
+            );
         foreach (
             var name in new[]
             {
@@ -391,6 +418,170 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
         var fresh = (await db.GetDownloadTaskFileAsync(key, CancellationToken)).ShouldNotBeNull();
         fresh.DataReceived.ShouldBe(3);
         fresh.DirectDownloadSnapshot.ShouldNotBeNull().SaveProgress.ShouldBe(3);
+    }
+
+    [Test]
+    [Arguments(DownloadStatus.Stopped)]
+    [Arguments(DownloadStatus.Restarting)]
+    [Arguments(DownloadStatus.AutoPaused)]
+    [Arguments(DownloadStatus.DownloadFinished)]
+    [Arguments(DownloadStatus.Moving)]
+    [Arguments(DownloadStatus.MoveFinished)]
+    [Arguments(DownloadStatus.Completed)]
+    public async Task ShouldRejectBufferedAndFinalProgress_WhenPersistedStateHasAdvanced(DownloadStatus status)
+    {
+        // Arrange
+        await SetupDatabase(84354, config => config.MovieDownloadTasksCount = 2);
+        var db = IDbContext;
+        var files = await db.DownloadTaskMovieFile.AsTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var target = files[0];
+        var control = files[1];
+        target.DownloadStatus = control.DownloadStatus = DownloadStatus.Downloading;
+        target.DataTotal = control.DataTotal = 1000;
+        target.DataReceived = status == DownloadStatus.AutoPaused ? 250 : 1000;
+        target.Percentage = target.DataReceived / 10m;
+        await db.SaveChangesAsync(CancellationToken);
+        var key = target.ToKey();
+        var estimate = new DownloadTaskProgress
+        {
+            DataTotal = 2000,
+            DataReceived = 500,
+            Percentage = 25,
+            DownloadSpeed = 40,
+            TimeRemaining = 38,
+        };
+        var staleSnapshot = new DirectDownloadSnapshot
+        {
+            SaveProgress = 25,
+            Status = 2,
+            Urls = ["/old"],
+            TotalFileSize = 2000,
+            FileName = target.FileName,
+            DownloadingFileExtension = ".reaptemp",
+            Chunks = [],
+            IsSupportDownloadInRange = true,
+        };
+        var published = new TaskCompletionSource<IReadOnlyCollection<DownloadPatchDTO>>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var hub = Mock.Mock<IDownloadHubService>();
+        hub.Setup(x =>
+                x.SendDownloadPatchAsync(
+                    control.PlexServerId,
+                    1,
+                    It.IsAny<IReadOnlyCollection<DownloadPatchDTO>>(),
+                    null,
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .Callback<int, long, IReadOnlyCollection<DownloadPatchDTO>, IReadOnlyCollection<Guid>?, CancellationToken>(
+                (_, _, patches, _, _) => published.TrySetResult(patches)
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        using var sut = Sut;
+        sut.OnProgressUpdated(key, estimate, staleSnapshot);
+        var reset = status is DownloadStatus.Stopped or DownloadStatus.Restarting;
+        if (reset)
+            (await db.ResetDownloadTaskProgress(key, status, CancellationToken)).IsSuccess.ShouldBeTrue();
+        else
+            (await db.SetDownloadStatus(key, status)).ShouldBe(1);
+        sut.OnProgressUpdated(control.ToKey(), estimate);
+
+        // Act — a sibling in the same batch makes the flush observable even if the stale write is ignored.
+        await sut.StartAsync(CancellationToken);
+        IReadOnlyCollection<DownloadPatchDTO> batch;
+        try
+        {
+            batch = await published.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+        }
+        finally
+        {
+            await sut.StopAsync(CancellationToken.None);
+        }
+        var late = await sut.PersistProgressAsync(
+            key,
+            estimate with
+            {
+                DataReceived = 2000,
+                Percentage = 100,
+            },
+            staleSnapshot,
+            CancellationToken
+        );
+
+        // Assert
+        late.IsSuccess.ShouldBeTrue();
+        late.Errors.Count.ShouldBe(0);
+        batch.Select(x => x.Id).Order().ShouldBe(new[] { control.ParentId, control.Id }.Order());
+        batch.Single(x => x.Id == control.Id).DataReceived.ShouldBe(500);
+        var after = await db.DownloadTaskMovieFile.AsNoTracking().SingleAsync(x => x.Id == key.Id, CancellationToken);
+        (
+            after.DownloadStatus,
+            after.DataReceived,
+            after.DataTotal,
+            after.Percentage,
+            after.DownloadSpeed,
+            after.TimeRemaining
+        ).ShouldBe((status, reset ? 0L : target.DataReceived, 1000L, reset ? 0m : target.Percentage, 0L, 0));
+        after.DirectDownloadSnapshot.ShouldBeNull();
+        (
+            await db.DownloadTaskMovieFileLogs.AnyAsync(x => x.DownloadTaskFileId == target.Id, CancellationToken)
+        ).ShouldBeFalse();
+        hub.Verify();
+        hub.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments(DownloadStatus.Stopped)]
+    [Arguments(DownloadStatus.Restarting)]
+    [Arguments(DownloadStatus.Downloading)]
+    public async Task ShouldAcceptFreshProgress_WhenTerminalWriteIsRejectedOrCancelled(DownloadStatus status)
+    {
+        // Arrange
+        await SetupDatabase(84410, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        var reset = await db.ResetDownloadTaskProgress(key, status, CancellationToken);
+        reset.IsSuccess.ShouldBeTrue();
+        reset.Errors.ShouldBeEmpty();
+        var terminal = new DownloadTaskProgress
+        {
+            DataTotal = 1000,
+            DataReceived = 1000,
+            Percentage = 100,
+        };
+        using var dispatcher = Sut;
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), CancellationToken.None))
+            .ReturnsAsync(Result.Ok());
+
+        // Act
+        if (status == DownloadStatus.Downloading)
+        {
+            await Should.ThrowAsync<OperationCanceledException>(() =>
+                dispatcher.PersistProgressAsync(key, terminal, cancellationToken: new CancellationToken(true))
+            );
+        }
+        else
+        {
+            var rejected = await dispatcher.PersistProgressAsync(key, terminal, cancellationToken: CancellationToken);
+            rejected.IsSuccess.ShouldBeTrue();
+            rejected.Errors.ShouldBeEmpty();
+            var stopped = (await db.GetDownloadTaskFileAsync(key, CancellationToken))!;
+            (stopped.DownloadStatus, stopped.DataReceived, stopped.Percentage).ShouldBe((status, 0L, 0m));
+            (await db.SetDownloadStatus(key, DownloadStatus.Downloading)).ShouldBe(1);
+        }
+        dispatcher.OnProgressUpdated(key, terminal with { DataReceived = 370, Percentage = 37 });
+        await dispatcher.OnStatusChangedAsync(key, DownloadStatus.Paused, CancellationToken);
+
+        // Assert — pausing flushes only the new attempt's bytes.
+        var saved = (await db.GetDownloadTaskFileAsync(key, CancellationToken))!;
+        (saved.Id, saved.DownloadStatus, saved.DataTotal, saved.DataReceived, saved.Percentage).ShouldBe(
+            (file.Id, DownloadStatus.Paused, 1000L, 370L, 37m)
+        );
+        Mock.Mock<IDownloadHubService>().VerifyNoOtherCalls();
     }
 
     [Test]

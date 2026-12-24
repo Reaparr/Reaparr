@@ -87,13 +87,7 @@ public class DownloadQueue : IDownloadQueue
                         var queueResult = await Result.Try(async Task<Result> () =>
                             (await CheckDownloadQueueServer(check.ServerId, cancellationToken)).ToResult()
                         );
-                        if (queueResult.IsCancelled)
-                        {
-                            queueResult.LogWarning();
-                            return;
-                        }
-
-                        if (queueResult.IsFailed)
+                        if (queueResult.IsCancelledOrFailed)
                             queueResult.LogWarning();
                     }
                 });
@@ -270,6 +264,10 @@ public class DownloadQueue : IDownloadQueue
             _log.Here().Verbose("No available download tasks for {PlexServerName}", plexServerName);
             return Result.Ok<DownloadTaskGeneric?>(null);
         }
+
+        // The scheduler snapshot and candidate query can outlive the server connection.
+        if (!await dbContext.IsServerOnline(plexServerId))
+            return Result.Fail("PlexServer {PlexServerName} is offline; cannot start the download", plexServerName);
 
         return await ScheduleDownloadWithCooldownAsync(nextTask, cancellationToken);
     }

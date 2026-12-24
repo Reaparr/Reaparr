@@ -1,4 +1,5 @@
 using Autofac.Features.Indexed;
+using Microsoft.Extensions.Hosting;
 using Quartz;
 using Serilog.Events;
 using Serilog.Sinks.TestCorrelator;
@@ -373,7 +374,9 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
     }
 
     [Test]
-    public async Task ShouldRequestPausedAfterStoppingDashClient_WhenClientStartIsCancelled()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldRequestPausedAfterStoppingDashClient_WhenClientStartIsCancelled(bool shutdown)
     {
         // Arrange
         await SetupDatabase(39394, config => config.MovieDownloadTasksCount = 1);
@@ -397,9 +400,13 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
             .ReturnsAsync(ResultExtensions.TaskIsCancelled(nameof(DownloadJob)))
             .Verifiable(Times.Once());
         client.InSequence(sequence).Setup(x => x.StopAsync()).ReturnsAsync(Result.Ok()).Verifiable(Times.Once());
+        Mock.Mock<IHostApplicationLifetime>()
+            .SetupGet(x => x.ApplicationStopping)
+            .Returns(new CancellationToken(shutdown));
+        var expected = shutdown ? DownloadStatus.AutoPaused : DownloadStatus.Paused;
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .InSequence(sequence)
-            .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Paused, CancellationToken.None))
+            .Setup(x => x.OnStatusChangedAsync(key, expected, CancellationToken.None))
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
         client.Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask).Verifiable(Times.Once());
@@ -416,11 +423,7 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
         client.Verify();
         clients.Verify();
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x => x.OnStatusChangedAsync(key, DownloadStatus.Stopped, It.IsAny<CancellationToken>()),
-                Times.Never()
-            );
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
         Mock.Mock<IEventPublisher>()
             .Verify(
                 x => x.PublishAsync(It.IsAny<SendNotificationResult>(), It.IsAny<CancellationToken>()),

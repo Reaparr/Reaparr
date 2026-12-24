@@ -38,7 +38,7 @@ public interface IDownloadTaskUpdateDispatcher
     /// <summary>
     /// Queues a still-paused part unless a newer pause or stop superseded the handoff.
     /// </summary>
-    Task<Result> QueuePausedPartAsync(DownloadTaskKey key, long revision);
+    Task<(bool Committed, Result Outcome)> QueuePausedPartAsync(DownloadTaskKey key, long revision);
 
     /// <summary>
     /// Records a verified move and reports the committed transition separately from follow-up failures.

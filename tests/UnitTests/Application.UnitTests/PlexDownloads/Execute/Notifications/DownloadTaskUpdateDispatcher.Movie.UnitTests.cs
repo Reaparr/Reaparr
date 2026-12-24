@@ -34,6 +34,8 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
     [Arguments(DownloadStatus.MoveFinished, DownloadStatus.AutoMovePaused)]
     [Arguments(DownloadStatus.MoveFinished, DownloadStatus.Paused)]
     [Arguments(DownloadStatus.DownloadFinished, DownloadStatus.Paused)]
+    [Arguments(DownloadStatus.Paused, DownloadStatus.AutoPaused)]
+    [Arguments(DownloadStatus.MovePaused, DownloadStatus.AutoMovePaused)]
     public async Task ShouldIgnoreLatePause_WhenFileAdvancedBeforeDispatch(DownloadStatus current, DownloadStatus pause)
     {
         // Arrange
@@ -60,6 +62,138 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
         (
             await db.DownloadTaskMovieFileLogs.Where(x => x.Status == pause).ToListAsync(CancellationToken)
         ).ShouldBeEmpty();
+    }
+
+    [Test]
+    public async Task ShouldIgnoreStalePausedPartResume_WhenSecondPauseSupersedesPendingResume()
+    {
+        // Arrange
+        await SetupDatabase(84351, config =>
+        {
+            config.MovieDownloadTasksCount = 1;
+            config.IncludeMultiPartMovies = true;
+        });
+        var db = IDbContext;
+        var parent = (await db.DownloadTaskMovie.SingleAsync(CancellationToken)).ToKey();
+        var parts = await db.GetDownloadableChildTaskKeys(parent, CancellationToken);
+        parts.Count.ShouldBe(2);
+        var part = parts[0];
+        part.Type.ShouldBe(DownloadTaskType.MovieData);
+        var sibling = parts[1];
+        var siblingStatus = await db.GetDownloadStatusAsync(sibling);
+        siblingStatus.ShouldNotBeNull();
+        await db.SetDownloadStatus(part, DownloadStatus.Paused);
+        var dispatcher = Sut;
+        dispatcher.GetLifecycleRevision(part.Id).ShouldBe(0L);
+
+        // Act — a second manual pause on the already-paused part supersedes the pending resume.
+        await dispatcher.OnStatusChangedAsync(part, DownloadStatus.Paused, CancellationToken);
+        dispatcher.GetLifecycleRevision(part.Id).ShouldBe(1L);
+
+        // The resume captured revision 0 before the second pause; it must not re-queue the part.
+        var (staleCommitted, staleResume) = await dispatcher.QueuePausedPartAsync(part, 0L);
+
+        // Assert the stale resume was ignored, then prove a fresh revision still commits.
+        staleCommitted.ShouldBeFalse();
+        staleResume.IsSuccess.ShouldBeTrue();
+        staleResume.Errors.Count.ShouldBe(0);
+        (await db.GetDownloadStatusAsync(part)).ShouldBe(DownloadStatus.Paused);
+        dispatcher.GetLifecycleRevision(part.Id).ShouldBe(1L);
+
+        var (freshCommitted, freshResume) = await dispatcher.QueuePausedPartAsync(part, 1L);
+        freshCommitted.ShouldBeTrue();
+        freshResume.IsSuccess.ShouldBeTrue();
+        freshResume.Errors.Count.ShouldBe(0);
+        (await db.GetDownloadStatusAsync(part)).ShouldBe(DownloadStatus.Queued);
+        (await db.GetDownloadStatusAsync(sibling)).ShouldBe(siblingStatus);
+        dispatcher.GetLifecycleRevision(sibling.Id).ShouldBe(0L);
+        (
+            await db.DownloadTaskMovieFileLogs.CountAsync(
+                x => x.DownloadTaskFileId == part.Id && x.Status == DownloadStatus.Queued,
+                CancellationToken
+            )
+        ).ShouldBe(1);
+    }
+
+    [Test]
+    public async Task ShouldCommitCompletionAndNotifyOnce_WhenMoveFinishedFileCompletes()
+    {
+        // Arrange
+        await SetupDatabase(84352, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.AsNoTracking().SingleAsync(CancellationToken);
+        await db.SetDownloadStatus(file.ToKey(), DownloadStatus.MoveFinished);
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x =>
+                x.TrackDownloadCompletedAsync(
+                    file.Id,
+                    DownloadTaskType.MovieData,
+                    null,
+                    "movie.mkv",
+                    "/dest/movie.mkv",
+                    1234
+                )
+            )
+            .ReturnsAsync(true)
+            .Verifiable(Times.Once());
+
+        // Act
+        var (committed, outcome) = await Sut.OnFileMovedAsync(file.ToKey(), "/dest/movie.mkv", 1234);
+
+        // Assert
+        committed.ShouldBeTrue();
+        outcome.IsSuccess.ShouldBeTrue();
+        outcome.Errors.Count.ShouldBe(0);
+        (await db.GetDownloadStatusAsync(file.ToKey())).ShouldBe(DownloadStatus.Completed);
+        (
+            await db.DownloadTaskMovieFileLogs.CountAsync(
+                x => x.DownloadTaskFileId == file.Id && x.Status == DownloadStatus.Completed,
+                CancellationToken
+            )
+        ).ShouldBe(1);
+        Mock.Mock<INotificationIntegration>().Verify();
+    }
+
+    [Test]
+    [Arguments(DownloadStatus.Stopped)]
+    [Arguments(DownloadStatus.MovePaused)]
+    public async Task ShouldNotCommitCompletion_WhenMoveWasSupersededByStopOrPause(DownloadStatus superseding)
+    {
+        // Arrange
+        await SetupDatabase(84353, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.AsNoTracking().SingleAsync(CancellationToken);
+        await db.SetDownloadStatus(file.ToKey(), DownloadStatus.MoveFinished);
+        // A concurrent stop/pause wins before the move completion lands.
+        await db.SetDownloadStatus(file.ToKey(), superseding);
+
+        // Act
+        var (committed, outcome) = await Sut.OnFileMovedAsync(file.ToKey(), "/dest/movie.mkv", 1234);
+
+        // Assert — the stale completion must not resurrect a stopped/paused file.
+        committed.ShouldBeFalse();
+        outcome.IsSuccess.ShouldBeTrue();
+        outcome.Errors.Count.ShouldBe(0);
+        (await db.GetDownloadStatusAsync(file.ToKey())).ShouldBe(superseding);
+        (
+            await db.DownloadTaskMovieFileLogs.CountAsync(
+                x => x.DownloadTaskFileId == file.Id && x.Status == DownloadStatus.Completed,
+                CancellationToken
+            )
+        ).ShouldBe(0);
+        Mock.Mock<INotificationIntegration>()
+            .Verify(
+                x =>
+                    x.TrackDownloadCompletedAsync(
+                        It.IsAny<Guid>(),
+                        It.IsAny<DownloadTaskType>(),
+                        It.IsAny<long?>(),
+                        It.IsAny<string?>(),
+                        It.IsAny<string?>(),
+                        It.IsAny<long?>()
+                    ),
+                Times.Never()
+            );
     }
 
     [Test]
