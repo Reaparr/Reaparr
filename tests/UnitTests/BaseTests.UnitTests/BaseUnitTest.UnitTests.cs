@@ -66,6 +66,11 @@ public class BaseUnitTestUnitTests
         await second.SeedDatabase();
         var secondContext = second.OpenContext();
         await secondContext.Database.OpenConnectionAsync();
+        var secondAuth = second.OpenAuthContext();
+        await secondAuth.Database.OpenConnectionAsync();
+        var secondConnection = secondContext.Database.GetDbConnection();
+        var secondAuthConnection = secondAuth.Database.GetDbConnection();
+        var serverId = await secondContext.PlexServers.Select(x => x.Id).SingleAsync();
 
         System.Data.Common.DbConnection firstConnection;
         System.Data.Common.DbConnection firstAuthConnection;
@@ -78,12 +83,20 @@ public class BaseUnitTestUnitTests
             await firstAuth.Database.OpenConnectionAsync();
             firstConnection = firstContext.Database.GetDbConnection();
             firstAuthConnection = firstAuth.Database.GetDbConnection();
+            firstConnection.State.ShouldBe(System.Data.ConnectionState.Open);
+            firstAuthConnection.State.ShouldBe(System.Data.ConnectionState.Open);
+            secondConnection.State.ShouldBe(System.Data.ConnectionState.Open);
+            secondAuthConnection.State.ShouldBe(System.Data.ConnectionState.Open);
+
+            // Act: leaving this scope disposes only the first fixture.
         }
 
         // Assert
         firstConnection.State.ShouldBe(System.Data.ConnectionState.Closed);
         firstAuthConnection.State.ShouldBe(System.Data.ConnectionState.Closed);
-        await secondContext.PlexServers.SingleAsync();
+        secondConnection.State.ShouldBe(System.Data.ConnectionState.Open);
+        secondAuthConnection.State.ShouldBe(System.Data.ConnectionState.Open);
+        (await secondContext.PlexServers.Select(x => x.Id).SingleAsync()).ShouldBe(serverId);
     }
 
     private sealed class Fixture : BaseUnitTest
