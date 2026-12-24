@@ -33,17 +33,15 @@ Trace the request or job through the materializing query and its consumers. Iden
 
 ## Global query filters
 
-`ReaparrDbContext.OnModelCreating` registers named global query filters — do not add or remove them without tracing every caller and the recovery path:
+`src/Data/Configurations/PlexServerConfiguration.cs` and `src/Data/Configurations/PlexLibraryConfiguration.cs` register named global query filters — do not add or remove them without tracing every caller and startup recovery:
 
-- `PlexServer`: `"IsEnabled"` (`IsEnabled || Id == RecoveryServerId`) and `"DeletionState"` (`DeletionState == Active || (Recovering && Id == RecoveryServerId)`).
-- `PlexLibrary`: `"IsEnabled"` and `"DeletionState"` (the latter navigates `PlexServer.DeletionState`, with the same recovery escape hatch).
-
-`RecoveryServerId` reads `PlexServerRecoveryScope.CurrentServerId` (`src/Domain/Entities/Plex/PlexServerRecoveryScope.cs`), an `AsyncLocal` scope entered only by the awaited resync (`RestorePlexServerMediaCommand`). It exists so the recovering server — and its disabled libraries — stay visible to its own resync, including nested commands with their own contexts. Preserve it.
+- `PlexServer`: `nameof(PlexServer.IsEnabled)` (`x.IsEnabled`) and `nameof(PlexServer.DeletionState)` (`x.DeletionState == PlexServerDeletionState.Active`).
+- `PlexLibrary`: `nameof(PlexLibrary.IsEnabled)` (`x.IsEnabled`) and `nameof(PlexServer.DeletionState)` (`x.PlexServer != null && x.PlexServer.DeletionState == PlexServerDeletionState.Active`).
 
 Bypass is **named and partial** where possible:
 
-- For disabled-but-active rows bypass **only** `IsEnabled` with `IgnoreQueryFilters(["IsEnabled"])`. Disabling `DeletionState` instead would expose a different population. Reserve a full bypass for an operation such as administrative restore that explicitly needs both; constrain its target.
-- Trace the actual query roots and navigations. A dependent row queried without its server is not proof that the server filter was applied. See `DbContextExtensions.DownloadSnapshot.cs`: disabled photos have an exception, pending deletions do not. Verify affected read and write paths, recovery isolation and settings after recovery.
+- For disabled-but-active rows bypass **only** `IsEnabled` via `IgnoreIsEnabledFilter()` (`IgnoreQueryFilters([nameof(PlexServer.IsEnabled)])` / `IgnoreQueryFilters([nameof(PlexLibrary.IsEnabled)])`). Disabling `DeletionState` instead would expose pending, deleting, or failed server deletions. Reserve `IgnoreIsEnabledAndDeletionStateFilters()` for operations such as deletion execution, failed-deletion queries, or startup deletion recovery that explicitly need non-active rows; constrain their target.
+- Trace the actual query roots and navigations. A dependent row queried without its server is not proof that the server filter was applied. See `DbContextExtensions.DownloadSnapshot.cs`: disabled photos have an exception, pending deletions do not. Verify affected read and write paths and deletion recovery isolation.
 
 ## Publication, indexes and evidence
 
