@@ -416,7 +416,8 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
             container.Resolve<IFileInfoFactory>(),
             container.Resolve<Func<DownloadConfiguration, IDownloadService>>(),
             container.Resolve<ITelemetry>(),
-            container.Resolve<IEventPublisher>()
+            container.Resolve<IEventPublisher>(),
+            container.Resolve<DownloadOutputPaths>()
         );
 
         // Act
