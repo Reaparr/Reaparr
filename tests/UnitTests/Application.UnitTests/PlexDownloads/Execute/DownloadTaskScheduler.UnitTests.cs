@@ -360,6 +360,194 @@ public class DownloadTaskSchedulerUnitTests : BaseUnitTest<DownloadTaskScheduler
     }
 
     [Test]
+    public async Task ShouldScheduleFreshJob_WhenNoDownloadJobExists()
+    {
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_INSTANCE_ID);
+        // Arrange — startup recovery against an in-memory scheduler that dropped every job.
+        var key = new DownloadTaskKey
+        {
+            Type = DownloadTaskType.MovieData,
+            Id = Guid.Parse("2e3a0c6a-5e0c-4e0a-9c4e-4e3b8f1e2d0a"),
+            PlexServerId = 1,
+            PlexLibraryId = 1,
+        };
+        var jobKey = DownloadJob.GetJobKey(key.Id);
+
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.Exists(jobKey, CancellationToken))
+            .ReturnsAsync(false)
+            .Verifiable(Times.Exactly(3));
+        Mock.Mock<IScheduler>()
+            .Setup(x =>
+                x.QueryFireInstances(
+                    It.Is<FireInstanceQuery>(query => IsRunningQuery(query, 0)),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .Returns(new ValueTask<PagedResult<FireInstance>>(new PagedResult<FireInstance>([], false)))
+            .Verifiable(Times.Once());
+        Mock.Mock<IScheduler>()
+            .Setup(x =>
+                x.ScheduleJob(
+                    It.Is<IJobDetail>(job =>
+                        job.Key.Equals(jobKey)
+                        && job.JobDataMap.GetPayload<DownloadJobPayload>()!.DownloadTaskKey == key
+                    ),
+                    It.Is<ITrigger>(trigger => trigger.JobKey.Equals(jobKey)),
+                    It.IsAny<ScheduleJobOptions>(),
+                    CancellationToken
+                )
+            )
+            .Returns(new ValueTask<DateTimeOffset>(DateTimeOffset.UnixEpoch))
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.StartDownloadTaskJob(key, CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        Mock.Mock<IScheduler>().Verify();
+        Mock.Mock<IScheduler>()
+            .Verify(x => x.DeleteJob(It.IsAny<JobKey>(), It.IsAny<CancellationToken>()), Times.Never());
+        Mock.Mock<IScheduler>()
+            .Verify(x => x.QueryTriggers(It.IsAny<TriggerQuery>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Test]
+    public async Task ShouldSkipScheduling_WhenDownloadJobIsAlreadyLive()
+    {
+        // Arrange — persistent scheduler retained a queued job across restart.
+        var key = new DownloadTaskKey
+        {
+            Type = DownloadTaskType.MovieData,
+            Id = Guid.Parse("9f3b2c1d-6a7e-4b5c-8d9e-0f1a2b3c4d5e"),
+            PlexServerId = 1,
+            PlexLibraryId = 1,
+        };
+        var jobKey = DownloadJob.GetJobKey(key.Id);
+        var triggerKey = new TriggerKey(jobKey.Name, jobKey.Group);
+
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.Exists(jobKey, CancellationToken))
+            .ReturnsAsync(true)
+            .Verifiable(Times.Exactly(2));
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.QueryTriggers(It.Is<TriggerQuery>(query => IsTriggerQuery(query, jobKey)), CancellationToken))
+            .Returns(
+                new ValueTask<PagedResult<TriggerHeader>>(
+                    new PagedResult<TriggerHeader>(
+                        [CreateTriggerHeader(triggerKey, jobKey, "SIMPLE", TriggerState.Normal)],
+                        false
+                    )
+                )
+            )
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.StartDownloadTaskJob(key, CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        Mock.Mock<IScheduler>().Verify();
+        Mock.Mock<IScheduler>()
+            .Verify(x => x.DeleteJob(It.IsAny<JobKey>(), It.IsAny<CancellationToken>()), Times.Never());
+        Mock.Mock<IScheduler>()
+            .Verify(
+                x =>
+                    x.ScheduleJob(
+                        It.IsAny<IJobDetail>(),
+                        It.IsAny<ITrigger>(),
+                        It.IsAny<ScheduleJobOptions>(),
+                        It.IsAny<CancellationToken>()
+                    ),
+                Times.Never()
+            );
+        Mock.Mock<IScheduler>().Verify(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Test]
+    [Arguments(2, true)]
+    [Arguments(3, true)]
+    [Arguments(3, false)]
+    [Arguments(4, true)]
+    [Arguments(4, false)]
+    public async Task ShouldOnlyAcceptLiveJob_WhenConcurrentStartAdmitsSameKey(int admittedAtCheck, bool active)
+    {
+        // Arrange — admission during the guard, during ExecuteJob's check, or at ScheduleJob itself.
+        var key = new DownloadTaskKey
+        {
+            Type = DownloadTaskType.MovieData,
+            Id = Guid.Parse("c23cbfbe-bad6-4d9f-92b3-7ba1e438d6a4"),
+            PlexServerId = 1,
+            PlexLibraryId = 1,
+        };
+        var jobKey = DownloadJob.GetJobKey(key.Id);
+        var triggerKey = new TriggerKey(jobKey.Name, jobKey.Group);
+        var checks = 0;
+        var conflict = new ObjectAlreadyExistsException("already exists");
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_INSTANCE_ID);
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.Exists(jobKey, CancellationToken))
+            .ReturnsAsync(() => ++checks >= admittedAtCheck);
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.QueryTriggers(It.Is<TriggerQuery>(query => IsTriggerQuery(query, jobKey)), CancellationToken))
+            .Returns(() =>
+                new ValueTask<PagedResult<TriggerHeader>>(
+                    new PagedResult<TriggerHeader>(
+                        [
+                            CreateTriggerHeader(
+                                triggerKey,
+                                jobKey,
+                                "SIMPLE",
+                                active ? TriggerState.Normal : TriggerState.Complete
+                            ),
+                        ],
+                        false
+                    )
+                )
+            );
+        Mock.Mock<IScheduler>()
+            .Setup(x =>
+                x.QueryFireInstances(
+                    It.Is<FireInstanceQuery>(query => IsRunningQuery(query, 0)),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .Returns(new ValueTask<PagedResult<FireInstance>>(new PagedResult<FireInstance>([], false)));
+        Mock.Mock<IScheduler>()
+            .Setup(x =>
+                x.ScheduleJob(
+                    It.IsAny<IJobDetail>(),
+                    It.IsAny<ITrigger>(),
+                    It.IsAny<ScheduleJobOptions>(),
+                    CancellationToken
+                )
+            )
+            .Throws(conflict)
+            .Verifiable(admittedAtCheck == 4 ? Times.Once() : Times.Never());
+
+        // Act
+        var result = await Sut.StartDownloadTaskJob(key, CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBe(active);
+        if (active)
+            result.Errors.ShouldBeEmpty();
+        else if (admittedAtCheck == 4)
+            result.Errors.ShouldHaveSingleItem().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(conflict);
+        else
+            result.Errors.ShouldHaveSingleItem().Message.ShouldContain(jobKey.ToString());
+        Mock.Mock<IScheduler>().Verify();
+        Mock.Mock<IScheduler>().Verify(x => x.DeleteJob(jobKey, It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Test]
     public async Task ShouldReturnQueuedKeyForRequestedServer()
     {
         Mock.Mock<IScheduler>()

@@ -1,4 +1,5 @@
 ﻿using Autofac.Features.Indexed;
+using Microsoft.Extensions.Hosting;
 
 namespace Reaparr.Application;
 
@@ -20,6 +21,7 @@ public class DownloadJob : IJob
     private readonly IEventPublisher _eventPublisher;
     private readonly IIndex<PlexDownloadClientType, IPlexDownloadClient> _plexDownloadClientFactory;
     private readonly ITelemetry _telemetry;
+    private readonly IHostApplicationLifetime _appLifetime;
 
     public DownloadJob(
         ILogger log,
@@ -28,6 +30,7 @@ public class DownloadJob : IJob
         IDownloadTaskUpdateDispatcher downloadTaskUpdateDispatcher,
         IEventPublisher eventPublisher,
         IIndex<PlexDownloadClientType, IPlexDownloadClient> plexDownloadClientFactory,
+        IHostApplicationLifetime appLifetime,
         ITelemetry telemetry
     )
     {
@@ -37,6 +40,7 @@ public class DownloadJob : IJob
         _downloadTaskUpdateDispatcher = downloadTaskUpdateDispatcher;
         _eventPublisher = eventPublisher;
         _plexDownloadClientFactory = plexDownloadClientFactory;
+        _appLifetime = appLifetime;
         _telemetry = telemetry;
     }
 
@@ -178,7 +182,9 @@ public class DownloadJob : IJob
 
                 await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
                     downloadTaskKey,
-                    DownloadStatus.Paused,
+                    _appLifetime.ApplicationStopping.IsCancellationRequested
+                        ? DownloadStatus.AutoPaused
+                        : DownloadStatus.Paused,
                     CancellationToken.None
                 );
             }

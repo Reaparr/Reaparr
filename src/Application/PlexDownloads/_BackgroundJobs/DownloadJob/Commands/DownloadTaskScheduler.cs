@@ -19,20 +19,37 @@ public class DownloadTaskScheduler : IDownloadTaskScheduler
         return await Result.Try(async Task<Result> () =>
         {
             var jobKey = DownloadJob.GetJobKey(downloadTaskKey.Id);
+            var existed = await _scheduler.Exists(jobKey, cancellationToken);
             if (await _scheduler.IsJobScheduledOrExecuting(jobKey, cancellationToken))
             {
                 _log.Here().Debug("{DownloadJobName} with {JobKey} is already scheduled", nameof(DownloadJob), jobKey);
                 return Result.Ok();
             }
 
-            if (await _scheduler.Exists(jobKey, cancellationToken))
-                await _scheduler.DeleteJob(jobKey, cancellationToken);
+            if (existed)
+            {
+                var deleted = await _scheduler.DeleteJob(jobKey, cancellationToken);
+                if (!deleted && await _scheduler.Exists(jobKey, cancellationToken))
+                    return Result.Fail("Failed to delete stale Quartz job {JobKey}", jobKey).LogWarning();
+            }
 
             var schedulingResult = await _scheduler.ExecuteJob<DownloadJob, DownloadJobPayload>(
                 jobKey,
                 new DownloadJobPayload(downloadTaskKey),
                 cancellationToken
             );
+
+            var skipped = schedulingResult.IsSuccess && schedulingResult.Value == DateTimeOffset.MinValue;
+            if (skipped || schedulingResult.HasException<ObjectAlreadyExistsException>())
+            {
+                // A competing admission only satisfies this request if it left a live job.
+                if (await _scheduler.IsJobScheduledOrExecuting(jobKey, cancellationToken))
+                    return Result.Ok();
+
+                return skipped
+                    ? Result.Fail("Quartz job {JobKey} exists but is not queued or executing", jobKey).LogWarning()
+                    : schedulingResult.LogIfFailed().ToResult();
+            }
 
             schedulingResult.LogIfFailed();
             return schedulingResult.ToResult();

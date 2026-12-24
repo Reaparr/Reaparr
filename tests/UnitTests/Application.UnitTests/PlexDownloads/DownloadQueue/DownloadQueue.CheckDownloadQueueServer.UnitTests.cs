@@ -212,6 +212,49 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
     }
 
     [Test]
+    public async Task ShouldLeaveFileEligibleForReconnect_WhenServerDisconnectsDuringSchedulerLookup()
+    {
+        // Arrange
+        await SetupDatabase(70115, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        file.DownloadStatus.ShouldBe(DownloadStatus.Queued);
+        var statuses = db.PlexServerStatuses.Where(x => x.PlexServerId == key.PlexServerId);
+        (await db.IsServerOnline(key.PlexServerId)).ShouldBeTrue();
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(key.PlexServerId))
+            .Returns(async () =>
+            {
+                await statuses.ExecuteUpdateAsync(p => p.SetProperty(x => x.IsSuccessful, false), CancellationToken);
+                return [];
+            })
+            .Verifiable(Times.Once());
+        var queue = Sut;
+
+        // Act
+        var disconnected = await queue.CheckDownloadQueueServer(key.PlexServerId, CancellationToken);
+
+        // Assert
+        disconnected.IsFailed.ShouldBeTrue();
+        disconnected.Errors.ShouldHaveSingleItem().Message.ShouldContain("offline");
+        disconnected.ValueOrDefault.ShouldBeNull();
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.Queued);
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
+
+        await statuses.ExecuteUpdateAsync(p => p.SetProperty(x => x.IsSuccessful, true), CancellationToken);
+        scheduler.Setup(x => x.GetCurrentlyDownloadingKeysByServer(key.PlexServerId)).ReturnsAsync([]);
+        scheduler.Setup(x => x.StartDownloadTaskJob(key, CancellationToken)).ReturnOk().Verifiable(Times.Once());
+        var reconnected = await queue.CheckDownloadQueueServer(key.PlexServerId, CancellationToken);
+        reconnected.IsSuccess.ShouldBeTrue();
+        reconnected.Errors.ShouldBeEmpty();
+        reconnected.Value.ShouldNotBeNull().ToKey().ShouldBe(key);
+        scheduler.Verify(x => x.StartDownloadTaskJob(key, CancellationToken), Times.Once());
+    }
+
+    [Test]
     public async Task ShouldNotStartDownloads_WhenServerIsPausedByUser()
     {
         // Arrange
