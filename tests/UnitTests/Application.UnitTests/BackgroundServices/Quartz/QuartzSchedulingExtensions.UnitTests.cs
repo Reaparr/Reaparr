@@ -336,19 +336,17 @@ public class QuartzSchedulingExtensionsUnitTests : BaseUnitTest
             .Verifiable(Times.Once());
 
         // Act
-        var thrown = await Should.ThrowAsync<SchedulerException>(async () =>
-        {
-            if (typed)
-                await scheduler.Object.ExecuteJobs<LibrarySyncJob, LibrarySyncJobPayload>(
-                    [(key, payload)],
-                    CancellationToken
-                );
-            else
-                await scheduler.Object.ExecuteJobs<LibrarySyncJob>([(key, payload.ToJobDataMap())], CancellationToken);
-        });
+        var result = typed
+            ? await scheduler.Object.ExecuteJobs<LibrarySyncJob, LibrarySyncJobPayload>(
+                [(key, payload)],
+                CancellationToken
+            )
+            : await scheduler.Object.ExecuteJobs<LibrarySyncJob>([(key, payload.ToJobDataMap())], CancellationToken);
 
         // Assert
-        thrown.ShouldBeSameAs(exception);
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        result.Errors[0].ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(exception);
         scheduler.Verify();
     }
 
@@ -396,15 +394,15 @@ public class QuartzSchedulingExtensionsUnitTests : BaseUnitTest
             .Verifiable(Times.Once());
 
         // Act
-        var thrown = await Should.ThrowAsync<SchedulerException>(() =>
-            scheduler.Object.ExecuteJobs<LibrarySyncJob, LibrarySyncJobPayload>(
-                [(duplicateKey, new LibrarySyncJobPayload(17, 42)), (remainingKey, new LibrarySyncJobPayload(17, 43))],
-                CancellationToken
-            )
+        var result = await scheduler.Object.ExecuteJobs<LibrarySyncJob, LibrarySyncJobPayload>(
+            [(duplicateKey, new LibrarySyncJobPayload(17, 42)), (remainingKey, new LibrarySyncJobPayload(17, 43))],
+            CancellationToken
         );
 
         // Assert
-        thrown.ShouldBeSameAs(unexpectedException);
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        result.Errors[0].ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(unexpectedException);
         scheduler.Verify();
     }
 
