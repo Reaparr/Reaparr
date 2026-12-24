@@ -145,6 +145,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         if (ensureDirectoryResult.IsFailed)
         {
             var status = DownloadDirectoryAccessDeniedError.IsAccessDenied(ensureDirectoryResult)
+                || ensureDirectoryResult.HasError<DownloadDirectoryInvalidPathError>()
                 ? Domain.DownloadStatus.Paused
                 : Domain.DownloadStatus.StorageError;
             await SetDownloadStatusAsync(status, ensureDirectoryResult);

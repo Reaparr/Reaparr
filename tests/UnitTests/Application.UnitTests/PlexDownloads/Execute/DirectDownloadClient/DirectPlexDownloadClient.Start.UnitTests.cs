@@ -631,10 +631,11 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
     }
 
     [Test]
-    [Arguments(false, DomainDownloadStatus.StorageError)]
-    [Arguments(true, DomainDownloadStatus.Paused)]
+    [Arguments("full", DomainDownloadStatus.StorageError)]
+    [Arguments("denied", DomainDownloadStatus.Paused)]
+    [Arguments("invalid", DomainDownloadStatus.Paused)]
     public async Task ShouldPersistStorageFailureStatus_WhenDirectoryPreparationFails(
-        bool denied,
+        string reason,
         DomainDownloadStatus expected
     )
     {
@@ -702,7 +703,12 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         Mock.Mock<ICommandExecutor>()
             .Setup(m => m.Send(It.IsAny<EnsureDownloadDirectoryCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(
-                denied ? Result.Fail(new DownloadDirectoryAccessDeniedError("/downloads")) : Result.Fail("Disk full")
+                reason switch
+                {
+                    "denied" => Result.Fail(new DownloadDirectoryAccessDeniedError("/downloads")),
+                    "invalid" => Result.Fail(new DownloadDirectoryInvalidPathError("C:relative")),
+                    _ => Result.Fail("Disk full"),
+                }
             );
 
         // Act

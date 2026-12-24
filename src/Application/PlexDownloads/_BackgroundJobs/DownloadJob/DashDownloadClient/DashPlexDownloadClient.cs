@@ -107,6 +107,7 @@ public class DashPlexDownloadClient : IPlexDownloadClient
         if (ensureDirectoryResult.IsFailed)
         {
             var status = DownloadDirectoryAccessDeniedError.IsAccessDenied(ensureDirectoryResult)
+                || ensureDirectoryResult.HasError<DownloadDirectoryInvalidPathError>()
                 ? DownloadStatus.Paused
                 : DownloadStatus.StorageError;
             var storageErrorResult = await SetDownloadStatusAsync(status, ensureDirectoryResult);

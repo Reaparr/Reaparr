@@ -1,3 +1,5 @@
+using Reaparr.FileSystem.Contracts;
+
 namespace Reaparr.Application;
 
 public record EnsureDownloadDirectoryCommand(string Directory, long FileSize) : ICommand<Result>;
@@ -44,6 +46,31 @@ internal sealed class DownloadDirectoryAccessDeniedError : Error
         );
 }
 
+/// <summary>
+/// The download directory is not a valid path (for example an empty or malformed drive/UNC root),
+/// so its capacity can never be determined and it can never be used. This is a permanent
+/// configuration error that automatic retries cannot fix.
+/// </summary>
+internal sealed class DownloadDirectoryInvalidPathError : Error
+{
+    public DownloadDirectoryInvalidPathError(string directory)
+        : base(
+            $"The download directory '{directory}' is not a valid path. Correct the download directory and resume the download."
+        ) { }
+
+}
+
+/// <summary>
+/// The download directory could not be prepared for the download due to a transient storage
+/// condition (creation failure, capacity query failure, or insufficient free space). The
+/// underlying cause is preserved in <see cref="Error.Reasons"/> for diagnosis.
+/// </summary>
+internal sealed class DownloadDirectoryStorageError : Error
+{
+    public DownloadDirectoryStorageError(string directory, IError cause)
+        : base($"The download directory '{directory}' could not be prepared. {cause.Message}", cause) { }
+}
+
 public class EnsureDownloadDirectoryCommandHandler : ICommandHandler<EnsureDownloadDirectoryCommand, Result>
 {
     private readonly IPath _path;
@@ -60,13 +87,21 @@ public class EnsureDownloadDirectoryCommandHandler : ICommandHandler<EnsureDownl
         var directory = command.Directory;
         var fileSize = command.FileSize;
 
+        if (OperatingSystem.IsWindows() && IPathExtensions.GetWindowsCapacityRoot(directory) is null)
+            return Task.FromResult(Result.Fail(new DownloadDirectoryInvalidPathError(directory)));
+
         var createDirectoryResult = Result.Try(() => _directory.CreateDirectory(directory));
         if (createDirectoryResult.IsFailed)
         {
             if (createDirectoryResult.HasException<UnauthorizedAccessException>())
                 return Task.FromResult(Result.Fail(new DownloadDirectoryAccessDeniedError(directory)).LogError());
 
-            return Task.FromResult(createDirectoryResult.LogIfFailed().ToResult());
+            if (createDirectoryResult.HasException<ArgumentException>() || createDirectoryResult.HasException<NotSupportedException>())
+                return Task.FromResult(Result.Fail(new DownloadDirectoryInvalidPathError(directory)));
+
+            return Task.FromResult(
+                Result.Fail(new DownloadDirectoryStorageError(directory, createDirectoryResult.Errors[0])).LogError()
+            );
         }
 
         // Zero indicates an unknown or empty file size; directory creation still runs, but no space threshold applies.
@@ -75,13 +110,31 @@ public class EnsureDownloadDirectoryCommandHandler : ICommandHandler<EnsureDownl
 
         var availableSpace = _path.GetAvailableSpaceByDirectory(directory);
         if (availableSpace.IsFailed)
-            return Task.FromResult(availableSpace.LogIfFailed().ToResult());
+        {
+            if (availableSpace.Errors.Any(error => error is InvalidCapacityPathError))
+                return Task.FromResult(Result.Fail(new DownloadDirectoryInvalidPathError(directory)).LogError());
+
+            if (availableSpace.HasException<UnauthorizedAccessException>())
+                return Task.FromResult(Result.Fail(new DownloadDirectoryAccessDeniedError(directory)));
+
+            return Task.FromResult(
+                Result.Fail(new DownloadDirectoryStorageError(directory, availableSpace.Errors[0])).LogError()
+            );
+        }
 
         if (availableSpace.Value < fileSize)
             return Task.FromResult(
-                Result.Fail("There is not enough space available in root directory {Directory}", directory).LogError()
+                Result
+                    .Fail(
+                        new DownloadDirectoryStorageError(
+                            directory,
+                            new Error($"There is not enough space available in root directory {directory}")
+                        )
+                    )
+                    .LogError()
             );
 
         return Task.FromResult(Result.Ok());
     }
+
 }
