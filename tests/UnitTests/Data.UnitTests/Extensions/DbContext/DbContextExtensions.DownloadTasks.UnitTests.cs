@@ -1355,4 +1355,110 @@ public class DbContextExtensionsDownloadTasksUnitTests : BaseUnitTest
         movieFile.RadarrIntegrationId.ShouldBe(radarrId);
         rootKey.ShouldBeNull();
     }
+
+    [Test]
+    [Arguments(IntegrationType.Apprise)]
+    [Arguments(IntegrationType.Webhook)]
+    public async Task ShouldReturnOnlyUnownedTasks_WhenIntegrationTypeIsNotDownloadOwning(IntegrationType type)
+    {
+        // Arrange
+        await SetupDatabase(226687, config =>
+        {
+            config.MovieDownloadTasksCount = 3;
+            config.RadarrIntegrationCount = 1;
+            config.SonarrIntegrationCount = 1;
+        });
+        var dbContext = IDbContext;
+        var radarrId = await dbContext.RadarrIntegrations.Select(x => x.Id).SingleAsync(CancellationToken);
+        var sonarrId = await dbContext.SonarrIntegrations.Select(x => x.Id).SingleAsync(CancellationToken);
+        var movieFiles = await dbContext
+            .DownloadTaskMovieFile.AsTracking()
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        movieFiles[0].RadarrIntegrationId = radarrId;
+        movieFiles[1].SonarrIntegrationId = sonarrId;
+        await dbContext.SaveChangesAsync(CancellationToken);
+        var identity = new IntegrationIdentity(type, Guid.NewGuid());
+
+        // Act
+        var result = await dbContext
+            .DownloadTaskMovieFile.WhereIntegrationIs(identity)
+            .Select(x => x.Id)
+            .ToListAsync(CancellationToken);
+
+        // Assert
+        result.ShouldBe([movieFiles[2].Id]);
+        movieFiles[2].SonarrIntegrationId.ShouldBeNull();
+        movieFiles[2].RadarrIntegrationId.ShouldBeNull();
+    }
+
+    [Test]
+    public async Task ShouldReturnOnlyExactMatches_WhenOwnershipMatchesNonNullIdentity()
+    {
+        // Arrange
+        await SetupDatabase(226688, config =>
+        {
+            config.MovieDownloadTasksCount = 3;
+            config.RadarrIntegrationCount = 2;
+            config.SonarrIntegrationCount = 1;
+        });
+        var dbContext = IDbContext;
+        var radarrIds = await dbContext
+            .RadarrIntegrations.OrderBy(x => x.Id)
+            .Select(x => x.Id)
+            .ToListAsync(CancellationToken);
+        var sonarrId = await dbContext.SonarrIntegrations.Select(x => x.Id).SingleAsync(CancellationToken);
+        var movieFiles = await dbContext
+            .DownloadTaskMovieFile.AsTracking()
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        movieFiles[0].RadarrIntegrationId = radarrIds[0];
+        movieFiles[1].RadarrIntegrationId = radarrIds[1];
+        movieFiles[2].SonarrIntegrationId = sonarrId;
+        await dbContext.SaveChangesAsync(CancellationToken);
+        var identity = new IntegrationIdentity(IntegrationType.Radarr, radarrIds[0]);
+
+        // Act
+        var result = await dbContext
+            .DownloadTaskMovieFile.WhereIntegrationOwnershipMatches(identity)
+            .Select(x => x.Id)
+            .ToListAsync(CancellationToken);
+
+        // Assert
+        result.ShouldBe([movieFiles[0].Id]);
+    }
+
+    [Test]
+    [Arguments(IntegrationType.Apprise)]
+    [Arguments(IntegrationType.Webhook)]
+    public async Task ShouldReturnOnlyUnownedTasks_WhenOrUnownedUsesNonOwningType(IntegrationType type)
+    {
+        // Arrange
+        await SetupDatabase(226689, config =>
+        {
+            config.MovieDownloadTasksCount = 3;
+            config.RadarrIntegrationCount = 1;
+            config.SonarrIntegrationCount = 1;
+        });
+        var dbContext = IDbContext;
+        var radarrId = await dbContext.RadarrIntegrations.Select(x => x.Id).SingleAsync(CancellationToken);
+        var sonarrId = await dbContext.SonarrIntegrations.Select(x => x.Id).SingleAsync(CancellationToken);
+        var movieFiles = await dbContext
+            .DownloadTaskMovieFile.AsTracking()
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        movieFiles[0].RadarrIntegrationId = radarrId;
+        movieFiles[1].SonarrIntegrationId = sonarrId;
+        await dbContext.SaveChangesAsync(CancellationToken);
+        var identity = new IntegrationIdentity(type, Guid.NewGuid());
+
+        // Act
+        var result = await dbContext
+            .DownloadTaskMovieFile.WhereIntegrationIsOrUnowned(identity)
+            .Select(x => x.Id)
+            .ToListAsync(CancellationToken);
+
+        // Assert
+        result.ShouldBe([movieFiles[2].Id]);
+    }
 }

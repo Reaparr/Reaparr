@@ -1,3 +1,5 @@
+using Microsoft.Data.Sqlite;
+
 namespace Reaparr.Data.UnitTests;
 
 public class ReaparrDbContextConcurrencyUnitTests : BaseUnitTest
@@ -116,14 +118,27 @@ public class ReaparrDbContextConcurrencyUnitTests : BaseUnitTest
     }
 
     [Test]
-    public async Task ShouldRollbackBulkInsert_WhenTransactionFails()
+    public async Task ShouldRollbackBulkInsertAndEarlierWrites_WhenLaterInsertViolatesUniqueConstraint()
     {
         // Arrange
         await SetupDatabase(91235);
+        using (var arrangeContext = IDbContext)
+        {
+            arrangeContext.PlexActors.Add(new PlexActor { Name = "Pre-existing actor", Key = "pre-existing-actor" });
+            await arrangeContext.SaveChangesAsync(CancellationToken);
+        }
+
         var actors = Enumerable
             .Range(1, 10)
             .Select(x => new PlexActor { Name = $"Rollback actor {x}", Key = $"rollback-actor-{x}" })
             .ToList();
+
+        using var beforeContext = IDbContext;
+        var beforeKeys = await beforeContext
+            .PlexActors.OrderBy(x => x.Key)
+            .Select(x => x.Key)
+            .ToListAsync(CancellationToken);
+        beforeKeys.ShouldBe(["pre-existing-actor"]);
 
         // Act
         using var dbContext = IDbContext;
@@ -131,21 +146,28 @@ public class ReaparrDbContextConcurrencyUnitTests : BaseUnitTest
             async (context, ct) =>
             {
                 await context.BulkInsertAsync(actors, cancellationToken: ct);
-                throw new InvalidOperationException("rollback test");
+                context.PlexActors.Add(new PlexActor { Name = "Duplicate actor", Key = "rollback-actor-1" });
+                await context.SaveChangesAsync(ct);
             },
             CancellationToken
         );
 
         // Assert
-        using var assertContext = IDbContext;
-        var actorCount = await assertContext.PlexActors.CountAsync(
-            x => x.Key.StartsWith("rollback-actor-"),
-            CancellationToken
-        );
-
         result.IsFailed.ShouldBeTrue();
-        result.HasException<InvalidOperationException>().ShouldBeTrue();
-        actorCount.ShouldBe(0);
+        result.IsCancelled.ShouldBeFalse();
+        var exception = result.Errors.ShouldHaveSingleItem().ShouldBeOfType<ExceptionalError>().Exception;
+        const int sqliteConstraintUnique = 2067;
+        exception
+            .GetBaseException()
+            .ShouldBeOfType<SqliteException>()
+            .SqliteExtendedErrorCode.ShouldBe(sqliteConstraintUnique);
+
+        using var assertContext = IDbContext;
+        var afterKeys = await assertContext
+            .PlexActors.OrderBy(x => x.Key)
+            .Select(x => x.Key)
+            .ToListAsync(CancellationToken);
+        afterKeys.ShouldBe(beforeKeys);
     }
 
     [Test]
@@ -159,12 +181,51 @@ public class ReaparrDbContextConcurrencyUnitTests : BaseUnitTest
         // Act
         using var dbContext = IDbContext;
         var result = await dbContext.ExecuteTransactionAsync(
-            (_, ct) => Task.Delay(Timeout.InfiniteTimeSpan, ct),
+            (_, _) => throw new InvalidOperationException("Pre-cancelled transactions must not start writes."),
             cancellationTokenSource.Token
         );
 
         // Assert
         result.IsFailed.ShouldBeTrue();
         result.IsCancelled.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+    }
+
+    [Test]
+    public async Task ShouldRollbackWrites_WhenTransactionIsCancelledMidWrite()
+    {
+        // Arrange
+        await SetupDatabase(91237);
+        using var cancellationTokenSource = new CancellationTokenSource();
+        var actors = Enumerable
+            .Range(1, 10)
+            .Select(x => new PlexActor { Name = $"Cancelled actor {x}", Key = $"cancelled-actor-{x}" })
+            .ToList();
+
+        using var beforeContext = IDbContext;
+        (await beforeContext.PlexActors.AnyAsync(CancellationToken)).ShouldBeFalse();
+        string[] insertedKeys = [];
+
+        // Act
+        using var dbContext = IDbContext;
+        var result = await dbContext.ExecuteTransactionAsync(
+            async (context, ct) =>
+            {
+                await context.BulkInsertAsync(actors, cancellationToken: ct);
+                insertedKeys = await context.PlexActors.OrderBy(x => x.Key).Select(x => x.Key).ToArrayAsync(ct);
+                await cancellationTokenSource.CancelAsync();
+                ct.ThrowIfCancellationRequested();
+            },
+            cancellationTokenSource.Token
+        );
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+
+        using var assertContext = IDbContext;
+        insertedKeys.ShouldBe(actors.Select(x => x.Key).Order(StringComparer.Ordinal));
+        (await assertContext.PlexActors.AnyAsync(CancellationToken)).ShouldBeFalse();
     }
 }

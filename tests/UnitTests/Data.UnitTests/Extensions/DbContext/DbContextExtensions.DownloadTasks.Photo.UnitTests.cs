@@ -742,6 +742,48 @@ public class DbContextExtensionsDownloadTasksPhotoUnitTests : BaseUnitTest
             );
     }
 
+    [Test]
+    public async Task ShouldExcludeRootFoldersFromParentKeyProjection_WhenFolderHasNoParent()
+    {
+        // Arrange
+        var seed = await SetupDatabase(62402, config => config.PlexPhotoLibraryCount = 1);
+        var dbContext = IDbContext;
+        var library = await dbContext.PlexLibraries.SingleAsync(
+            x => x.Type == PlexMediaType.PhotoAlbum,
+            CancellationToken
+        );
+        var folders = await AddPhotoFolders(
+            dbContext,
+            library,
+            seed,
+            rootCount: 1,
+            filesPerFolder: 1,
+            includeNested: true
+        );
+        var root = folders.Single(x => x.ParentId is null);
+        var child = folders.Single(x => x.ParentId == root.Id);
+
+        // Act
+        var parentKeys = await dbContext.DownloadTaskPhotoFolders.ProjectToParentKey().ToListAsync(CancellationToken);
+        var ownKeys = await dbContext
+            .DownloadTaskPhotoFolders.ProjectToKey()
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+
+        // Assert
+        parentKeys.ShouldBe([
+            new DownloadTaskKey
+            {
+                Id = root.Id,
+                PlexServerId = library.PlexServerId,
+                PlexLibraryId = library.Id,
+                Type = DownloadTaskType.PhotoFolder,
+            },
+        ]);
+        ownKeys.Select(x => x.Id).ShouldBe(new[] { root.Id, child.Id }.OrderBy(x => x).ToArray());
+        ownKeys.ShouldAllBe(x => x.Type == DownloadTaskType.PhotoFolder);
+    }
+
     private static async Task<List<DownloadTaskPhotoFolder>> AddPhotoFolders(
         IReaparrDbContext dbContext,
         PlexLibrary library,

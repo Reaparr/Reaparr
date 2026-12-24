@@ -94,6 +94,94 @@ public class DownloadTaskExtensionsCalculateUnitTests : BaseUnitTest
     }
 
     [Test]
+    public async Task ShouldAggregateMultipartMovieProgress_WhenAllPartsAreMoving()
+    {
+        // Arrange
+        await SetupDatabase(72880, config =>
+        {
+            config.MovieDownloadTasksCount = 1;
+            config.IncludeMultiPartMovies = true;
+        });
+
+        var dbContext = IDbContext;
+        var movie = await dbContext.DownloadTaskMovie.AsTracking().IncludeAll().SingleAsync(CancellationToken);
+        var parts = movie.Children.OrderBy(x => x.Id).ToArray();
+        parts.Length.ShouldBe(2);
+
+        parts[0].DownloadStatus = DownloadStatus.Moving;
+        parts[0].DataTotal = 100;
+        parts[0].DataReceived = 100;
+        parts[0].FileDataTransferred = 25;
+        parts[0].FileTransferSpeed = 10;
+
+        parts[1].DownloadStatus = DownloadStatus.Moving;
+        parts[1].DataTotal = 300;
+        parts[1].DataReceived = 300;
+        parts[1].FileDataTransferred = 75;
+        parts[1].FileTransferSpeed = 25;
+        await dbContext.SaveChangesAsync(CancellationToken);
+
+        // Act
+        var snapshot = await dbContext.GetDownloadSnapshotByServerAsync(movie.PlexServerId, CancellationToken);
+
+        // Assert
+        var root = snapshot.Single().Downloads.Single();
+        root.Status.ShouldBe(DownloadStatus.Moving);
+        root.DataTotal.ShouldBe(400);
+        root.Percentage.ShouldBe(25m);
+        (root.Id, root.DataReceived, root.DownloadSpeed, root.TimeRemaining).ShouldBe((movie.Id, 400L, 25L, 12));
+        root.Children.OrderBy(x => x.Id)
+            .Select(x => (x.Id, x.DownloadSpeed, x.TimeRemaining))
+            .ShouldBe(new[] { (parts[0].Id, 10L, 7), (parts[1].Id, 25L, 9) });
+        snapshot.Single().DownloadableTasksCount.ShouldBe(2);
+    }
+
+    [Test]
+    public async Task ShouldAggregateMixedStatusAndTotals_WhenMultipartPartsDiffer()
+    {
+        // Arrange
+        await SetupDatabase(72881, config =>
+        {
+            config.MovieDownloadTasksCount = 1;
+            config.IncludeMultiPartMovies = true;
+        });
+
+        var dbContext = IDbContext;
+        var movie = await dbContext.DownloadTaskMovie.AsTracking().IncludeAll().SingleAsync(CancellationToken);
+        var parts = movie.Children.OrderBy(x => x.Id).ToArray();
+        parts.Length.ShouldBe(2);
+
+        parts[0].DownloadStatus = DownloadStatus.DownloadFinished;
+        parts[0].FileTransferSpeed = 99;
+        parts[0].DownloadSpeed = 0;
+        parts[0].DataTotal = 100;
+        parts[0].DataReceived = 100;
+
+        parts[1].DownloadStatus = DownloadStatus.Downloading;
+        parts[1].DataTotal = 300;
+        parts[1].DataReceived = 60;
+        parts[1].DownloadSpeed = 30;
+        await dbContext.SaveChangesAsync(CancellationToken);
+
+        // Act
+        var snapshot = await dbContext.GetDownloadSnapshotByServerAsync(movie.PlexServerId, CancellationToken);
+
+        // Assert
+        var root = snapshot.Single().Downloads.Single();
+        root.Status.ShouldBe(DownloadStatus.Downloading);
+        root.DataReceived.ShouldBe(160);
+        root.DataTotal.ShouldBe(400);
+        root.Percentage.ShouldBe(40m);
+        root.DownloadSpeed.ShouldBe(30);
+        (root.Id, root.TimeRemaining, snapshot.Single().DownloadableTasksCount).ShouldBe((movie.Id, 8, 2));
+        root.Children.OrderBy(x => x.Id)
+            .Select(x => (x.Id, x.Status))
+            .ShouldBe(
+                new[] { (parts[0].Id, DownloadStatus.DownloadFinished), (parts[1].Id, DownloadStatus.Downloading) }
+            );
+    }
+
+    [Test]
     public async Task ShouldKeepDisabledServerPhotosInSnapshot_WhenServerAndLibraryAreDisabled()
     {
         // Arrange
