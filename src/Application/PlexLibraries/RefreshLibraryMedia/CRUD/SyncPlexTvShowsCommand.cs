@@ -59,7 +59,6 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
 {
     private readonly ILogger _log;
     private readonly IReaparrDbContext _dbContext;
-    private readonly IReaparrDbContextFactory _dbContextFactory;
 
     private static BulkConfig CreateBulkConfig() =>
         new()
@@ -71,15 +70,10 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
             EnableStreaming = true,
         };
 
-    public SyncPlexTvShowsCommandHandler(
-        ILogger log,
-        IReaparrDbContext dbContext,
-        IReaparrDbContextFactory dbContextFactory
-    )
+    public SyncPlexTvShowsCommandHandler(ILogger log, IReaparrDbContext dbContext)
     {
         _log = log.ForContext<SyncPlexTvShowsCommandHandler>();
         _dbContext = dbContext;
-        _dbContextFactory = dbContextFactory;
     }
 
     public async Task<Result<BulkInsertTvShowsRapport>> ExecuteAsync(
@@ -104,47 +98,19 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
 
         var stopWatch = Stopwatch.StartNew();
         var plexTvShows = command.LibraryMetadata.PlexLibrary.TvShows.ToList();
-        var changedShows = new List<PlexTvShow>();
         var bulkInsertRapport = new BulkInsertTvShowsRapport();
         var reconcileResult = await ReconcileTvShows(
             plexTvShows,
             plexServerId,
             plexLibraryId,
             bulkInsertRapport,
-            changedShows,
+            command.LibraryMetadata,
             command.ForceMediaRefresh,
             cancellationToken
         );
 
-        if (reconcileResult.IsCancelled)
-        {
-            stopWatch.Stop();
-            return reconcileResult.LogWarning();
-        }
-
-        if (reconcileResult.IsFailed)
-        {
-            stopWatch.Stop();
-            return reconcileResult.LogError();
-        }
-
-        // Sync metadata such as Countries, Roles and Genre using separate DbContext instances
-        // to avoid EF Core DbContext thread-safety issues when running in parallel.
-        var genreDict = command.LibraryMetadata.PlexGenresVideo;
-        var countryDict = command.LibraryMetadata.PlexCountries;
-        var actorDict = command.LibraryMetadata.PlexActors;
-
-        if (changedShows.Count > 0)
-        {
-            var results = await Task.WhenAll(
-                SyncTvShowGenres(changedShows, genreDict, plexLibraryId, plexLibraryName, CancellationToken.None),
-                SyncTvShowCountries(changedShows, countryDict, plexLibraryId, plexLibraryName, CancellationToken.None),
-                SyncTvShowActors(changedShows, actorDict, plexLibraryId, plexLibraryName, CancellationToken.None)
-            );
-            var mergeResult = results.Merge();
-            if (mergeResult.IsFailed)
-                return mergeResult.LogError();
-        }
+        if (reconcileResult.IsCancelledOrFailed)
+            return reconcileResult.LogIfFailed();
 
         stopWatch.StopAndLog($"Finished media syncing plexLibrary: {plexLibraryName} with id: {plexLibraryId}");
 
@@ -158,7 +124,7 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
         int plexServerId,
         int plexLibraryId,
         BulkInsertTvShowsRapport report,
-        List<PlexTvShow> changedShows,
+        InsertMediaMetaDataCommandResponse metadata,
         bool forceMediaRefresh,
         CancellationToken cancellationToken
     )
@@ -201,7 +167,7 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
         var incomingSeasons = incomingShows.SelectMany(show => show.Seasons).ToList();
         var incomingEpisodes = incomingSeasons.SelectMany(season => season.Episodes).ToList();
 
-        return await Result.Try(async Task () =>
+        return await Result.Try(async Task<Result> () =>
         {
             var currentShows = await _dbContext
                 .PlexTvShows.Where(x => x.PlexLibraryId == plexLibraryId)
@@ -254,9 +220,6 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
 
             if (forceMediaRefresh)
             {
-                await _dbContext
-                    .PlexTvShows.Where(x => x.PlexLibraryId == plexLibraryId)
-                    .ExecuteDeleteAsync(cancellationToken);
                 createdShows = incomingShows;
                 createdSeasons = incomingSeasons;
                 createdEpisodes = incomingEpisodes;
@@ -310,8 +273,8 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
                 }
             }
 
-            changedShows.AddRange(createdShows.Concat(updatedShows));
-            foreach (var show in createdShows.Concat(updatedShows))
+            var changedShows = createdShows.Concat(updatedShows).ToList();
+            foreach (var show in changedShows)
                 show.VideoQuality = show.Seasons.SelectMany(x => x.Episodes)
                     .SelectMany(x => x.MediaDataList)
                     .Select(x => (VideoQuality?)x.VideoQuality)
@@ -352,131 +315,150 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
             }
             incomingShows.SetRelationshipIds(plexServerId, plexLibraryId);
 
-            var changedSeasonIds = createdSeasons.Concat(updatedSeasons).Select(x => x.Id).ToList();
-            await _dbContext.BulkDeleteByIdsAsync(
-                changedSeasonIds,
-                (db, ids) => db.PlexTvShowSeasonMediaQualities.Where(x => ids.Contains(x.PlexTvShowSeasonId)),
-                cancellationToken
-            );
+            return await _dbContext.ExecuteTransactionOnceAsync(PersistShowsAsync, cancellationToken);
 
-            var changedShowIds = createdShows.Concat(updatedShows).Select(x => x.Id).ToList();
-            await _dbContext.BulkDeleteByIdsAsync(
-                changedShowIds,
-                (db, ids) => db.PlexTvShowMediaQualities.Where(x => ids.Contains(x.PlexTvShowId)),
-                cancellationToken
-            );
-
-            var updatedEpisodeIds = updatedEpisodes.Select(x => x.Id).ToList();
-            await _dbContext.BulkDeleteByIdsAsync(
-                updatedEpisodeIds,
-                (db, ids) => db.PlexTvShowEpisodeData.Where(x => ids.Contains(x.PlexTvShowEpisodeId)),
-                cancellationToken
-            );
-
-            var deletedEpisodeIds = deletedEpisodes.Select(x => x.Id).ToList();
-            await _dbContext.BulkDeleteByIdsAsync(
-                deletedEpisodeIds,
-                (db, ids) => db.PlexTvShowEpisodes.Where(x => ids.Contains(x.Id)),
-                cancellationToken
-            );
-
-            var deletedSeasonIds = deletedSeasons.Select(x => x.Id).ToList();
-            var deletedShowIds = deletedShows.Select(x => x.Id).ToList();
-
-            if (updatedShows.Count > 0)
-                await _dbContext.BulkUpdateAsync(updatedShows, BulkConfigPreset.Default, cancellationToken);
-            if (createdShows.Count > 0)
-                await _dbContext.BulkInsertAsync(createdShows, BulkConfigPreset.Default, cancellationToken);
-
-            foreach (var show in incomingShows)
-            foreach (var season in show.Seasons)
-                season.TvShowId = show.Id;
-
-            if (updatedSeasons.Count > 0)
-                await _dbContext.BulkUpdateAsync(updatedSeasons, BulkConfigPreset.Default, cancellationToken);
-            if (createdSeasons.Count > 0)
-                await _dbContext.BulkInsertAsync(createdSeasons, BulkConfigPreset.Default, cancellationToken);
-
-            foreach (var show in incomingShows)
-            foreach (var season in show.Seasons)
-            foreach (var episode in season.Episodes)
+            async Task PersistShowsAsync(IReaparrDbContext dbContext, CancellationToken ct)
             {
-                episode.TvShowId = show.Id;
-                episode.TvShowSeasonId = season.Id;
-            }
+                if (forceMediaRefresh)
+                    await dbContext.PlexTvShows.Where(x => x.PlexLibraryId == plexLibraryId).ExecuteDeleteAsync(ct);
 
-            if (updatedEpisodes.Count > 0)
-                await _dbContext.BulkUpdateAsync(updatedEpisodes, BulkConfigPreset.Default, cancellationToken);
-            if (createdEpisodes.Count > 0)
-                await _dbContext.BulkInsertAsync(createdEpisodes, BulkConfigPreset.Default, cancellationToken);
+                var changedSeasonIds = updatedSeasons.Select(x => x.Id).ToList();
+                await dbContext.BulkDeleteByIdsAsync(
+                    changedSeasonIds,
+                    (db, ids) => db.PlexTvShowSeasonMediaQualities.Where(x => ids.Contains(x.PlexTvShowSeasonId)),
+                    ct
+                );
 
-            var changedMediaData = createdEpisodes
-                .Concat(updatedEpisodes)
-                .SelectMany(episode =>
+                var changedShowIds = updatedShows.Select(x => x.Id).ToList();
+                await dbContext.BulkDeleteByIdsAsync(
+                    changedShowIds,
+                    (db, ids) => db.PlexTvShowMediaQualities.Where(x => ids.Contains(x.PlexTvShowId)),
+                    ct
+                );
+
+                var updatedEpisodeIds = updatedEpisodes.Select(x => x.Id).ToList();
+                await dbContext.BulkDeleteByIdsAsync(
+                    updatedEpisodeIds,
+                    (db, ids) => db.PlexTvShowEpisodeData.Where(x => ids.Contains(x.PlexTvShowEpisodeId)),
+                    ct
+                );
+
+                var deletedEpisodeIds = deletedEpisodes.Select(x => x.Id).ToList();
+                await dbContext.BulkDeleteByIdsAsync(
+                    deletedEpisodeIds,
+                    (db, ids) => db.PlexTvShowEpisodes.Where(x => ids.Contains(x.Id)),
+                    ct
+                );
+
+                var deletedSeasonIds = deletedSeasons.Select(x => x.Id).ToList();
+                var deletedShowIds = deletedShows.Select(x => x.Id).ToList();
+
+                if (updatedShows.Count > 0)
+                    await dbContext.BulkUpdateAsync(updatedShows, BulkConfigPreset.Default, ct);
+                if (createdShows.Count > 0)
+                    await dbContext.BulkInsertAsync(createdShows, BulkConfigPreset.Default, ct);
+
+                foreach (var show in incomingShows)
+                foreach (var season in show.Seasons)
+                    season.TvShowId = show.Id;
+
+                if (updatedSeasons.Count > 0)
+                    await dbContext.BulkUpdateAsync(updatedSeasons, BulkConfigPreset.Default, ct);
+                if (createdSeasons.Count > 0)
+                    await dbContext.BulkInsertAsync(createdSeasons, BulkConfigPreset.Default, ct);
+
+                foreach (var show in incomingShows)
+                foreach (var season in show.Seasons)
+                foreach (var episode in season.Episodes)
                 {
-                    episode.MediaDataList.SetRelationshipIds(episode.PlexServerId, episode.PlexLibraryId, episode.Id);
-                    return episode.MediaDataList;
-                })
-                .ToList();
-            if (changedMediaData.Count > 0)
-                await _dbContext.BulkInsertAsync(changedMediaData, BulkConfigPreset.Default, cancellationToken);
+                    episode.TvShowId = show.Id;
+                    episode.TvShowSeasonId = season.Id;
+                }
 
-            // Re-parent surviving children before deleting obsolete parents with cascading foreign keys.
-            await _dbContext.BulkDeleteByIdsAsync(
-                deletedSeasonIds,
-                (db, ids) => db.PlexTvShowSeason.Where(x => ids.Contains(x.Id)),
-                cancellationToken
-            );
-            await _dbContext.BulkDeleteByIdsAsync(
-                deletedShowIds,
-                (db, ids) => db.PlexTvShows.Where(x => ids.Contains(x.Id)),
-                cancellationToken
-            );
-            await ReconcileTvShowEpisodeStreamsAsync(_dbContext, changedMediaData, cancellationToken);
+                if (updatedEpisodes.Count > 0)
+                    await dbContext.BulkUpdateAsync(updatedEpisodes, BulkConfigPreset.Default, ct);
+                if (createdEpisodes.Count > 0)
+                    await dbContext.BulkInsertAsync(createdEpisodes, BulkConfigPreset.Default, ct);
 
-            var seasonQualities = createdSeasons
-                .Concat(updatedSeasons)
-                .SelectMany(season =>
-                    season
-                        .Episodes.SelectMany(episode => episode.MediaDataList)
-                        .Select(mediaData => new PlexTvShowSeasonMediaQuality
-                        {
-                            VideoQuality = mediaData.VideoQuality,
-                            PlexLibraryId = plexLibraryId,
-                            PlexTvShowSeasonId = season.Id,
-                            PlexTvShowSeason = season,
-                        })
-                )
-                .DistinctBy(x => (Quality: x.VideoQuality, x.PlexTvShowSeasonId))
-                .ToList();
-            if (seasonQualities.Count > 0)
-                await _dbContext.BulkInsertAsync(seasonQualities, BulkConfigPreset.Default, cancellationToken);
+                var changedMediaData = createdEpisodes
+                    .Concat(updatedEpisodes)
+                    .SelectMany(episode =>
+                    {
+                        episode.MediaDataList.SetRelationshipIds(
+                            episode.PlexServerId,
+                            episode.PlexLibraryId,
+                            episode.Id
+                        );
+                        return episode.MediaDataList;
+                    })
+                    .ToList();
+                if (changedMediaData.Count > 0)
+                    await dbContext.BulkInsertAsync(changedMediaData, BulkConfigPreset.Default, ct);
 
-            var tvShowQualities = createdShows
-                .Concat(updatedShows)
-                .SelectMany(show =>
-                    show.Seasons.SelectMany(season => season.Episodes)
-                        .SelectMany(episode => episode.MediaDataList)
-                        .Select(mediaData => new PlexTvShowMediaQuality
-                        {
-                            VideoQuality = mediaData.VideoQuality,
-                            PlexLibraryId = plexLibraryId,
-                            PlexTvShowId = show.Id,
-                        })
-                )
-                .DistinctBy(x => (Quality: x.VideoQuality, x.PlexTvShowId))
-                .ToList();
-            if (tvShowQualities.Count > 0)
-                await _dbContext.BulkInsertAsync(tvShowQualities, BulkConfigPreset.Default, cancellationToken);
+                // Re-parent surviving children before deleting obsolete parents with cascading foreign keys.
+                await dbContext.BulkDeleteByIdsAsync(
+                    deletedSeasonIds,
+                    (db, ids) => db.PlexTvShowSeason.Where(x => ids.Contains(x.Id)),
+                    ct
+                );
+                await dbContext.BulkDeleteByIdsAsync(
+                    deletedShowIds,
+                    (db, ids) => db.PlexTvShows.Where(x => ids.Contains(x.Id)),
+                    ct
+                );
+                await ReconcileTvShowEpisodeStreamsAsync(dbContext, changedMediaData, ct);
 
-            await _dbContext.SetTvShowMediaMetrics(
-                plexLibraryId,
-                incomingShows.Count,
-                incomingSeasons.Count,
-                incomingEpisodes.Count,
-                episodeMediaDataCount,
-                mediaSize
-            );
+                var seasonQualities = createdSeasons
+                    .Concat(updatedSeasons)
+                    .SelectMany(season =>
+                        season
+                            .Episodes.SelectMany(episode => episode.MediaDataList)
+                            .Select(mediaData => new PlexTvShowSeasonMediaQuality
+                            {
+                                VideoQuality = mediaData.VideoQuality,
+                                PlexLibraryId = plexLibraryId,
+                                PlexTvShowSeasonId = season.Id,
+                                PlexTvShowSeason = season,
+                            })
+                    )
+                    .DistinctBy(x => (Quality: x.VideoQuality, x.PlexTvShowSeasonId))
+                    .ToList();
+                if (seasonQualities.Count > 0)
+                    await dbContext.BulkInsertAsync(seasonQualities, BulkConfigPreset.Default, ct);
+
+                var tvShowQualities = createdShows
+                    .Concat(updatedShows)
+                    .SelectMany(show =>
+                        show.Seasons.SelectMany(season => season.Episodes)
+                            .SelectMany(episode => episode.MediaDataList)
+                            .Select(mediaData => new PlexTvShowMediaQuality
+                            {
+                                VideoQuality = mediaData.VideoQuality,
+                                PlexLibraryId = plexLibraryId,
+                                PlexTvShowId = show.Id,
+                            })
+                    )
+                    .DistinctBy(x => (Quality: x.VideoQuality, x.PlexTvShowId))
+                    .ToList();
+                if (tvShowQualities.Count > 0)
+                    await dbContext.BulkInsertAsync(tvShowQualities, BulkConfigPreset.Default, ct);
+
+                await dbContext.SetTvShowMediaMetrics(
+                    plexLibraryId,
+                    incomingShows.Count,
+                    incomingSeasons.Count,
+                    incomingEpisodes.Count,
+                    episodeMediaDataCount,
+                    mediaSize
+                );
+                if (changedShows.Count > 0)
+                {
+                    var name = metadata.PlexLibrary.Title;
+                    await SyncTvShowGenres(dbContext, changedShows, metadata.PlexGenresVideo, plexLibraryId, name, ct);
+                    await SyncTvShowCountries(dbContext, changedShows, metadata.PlexCountries, plexLibraryId, name, ct);
+                    await SyncTvShowActors(dbContext, changedShows, metadata.PlexActors, plexLibraryId, name, ct);
+                }
+            }
         });
     }
 
@@ -515,7 +497,8 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
         int MediaDataCount
     );
 
-    private async Task<Result> SyncTvShowGenres(
+    private async Task SyncTvShowGenres(
+        IReaparrDbContext dbContext,
         List<PlexTvShow> plexTvShows,
         Dictionary<string, PlexGenreVideo> genreDict,
         int plexLibraryId,
@@ -523,8 +506,6 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
         CancellationToken cancellationToken
     )
     {
-        using var dbContext = await _dbContextFactory.CreateAsync();
-
         _log.Here()
             .Verbose(
                 "Starting syncing of TV show genres for library: {LibraryName} with id: {LibraryId}",
@@ -547,22 +528,19 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
 
         var distinctGenres = plexTvShowGenres.DistinctBy(x => new { x.PlexTvShowId, x.GenresId }).ToList();
         var showIds = plexTvShows.Select(show => show.Id).ToList();
-        var insertResult = await Result.Try(async Task () =>
-        {
-            await dbContext
-                .PlexTvShowGenres.Where(x => x.PlexLibraryId == plexLibraryId && showIds.Contains(x.PlexTvShowId))
-                .ExecuteDeleteAsync(cancellationToken);
+        await dbContext
+            .PlexTvShowGenres.Where(x => x.PlexLibraryId == plexLibraryId && showIds.Contains(x.PlexTvShowId))
+            .ExecuteDeleteAsync(cancellationToken);
+        if (distinctGenres.Count > 0)
             await dbContext.BulkInsertAsync(distinctGenres, CreateBulkConfig(), cancellationToken);
-        });
 
         stopWatch.StopAndLog(
             $"Synced {plexTvShowGenres.Count} {nameof(PlexTvShowGenres)} for library: {libraryName} with id: {plexLibraryId}"
         );
-
-        return insertResult;
     }
 
-    private async Task<Result> SyncTvShowCountries(
+    private async Task SyncTvShowCountries(
+        IReaparrDbContext dbContext,
         List<PlexTvShow> plexTvShows,
         Dictionary<string, PlexCountry> countryDict,
         int plexLibraryId,
@@ -570,8 +548,6 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
         CancellationToken cancellationToken
     )
     {
-        using var dbContext = await _dbContextFactory.CreateAsync();
-
         _log.Here()
             .Verbose(
                 "Starting syncing of TV show countries for library: {LibraryName} with id: {LibraryId}",
@@ -595,22 +571,19 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
         var distinctCountries = plexTvShowCountries.DistinctBy(x => new { x.PlexTvShowId, x.CountryId }).ToList();
         var showIds = plexTvShows.Select(show => show.Id).ToList();
 
-        var insertResult = await Result.Try(async Task () =>
-        {
-            await dbContext
-                .PlexTvShowCountries.Where(x => x.PlexLibraryId == plexLibraryId && showIds.Contains(x.PlexTvShowId))
-                .ExecuteDeleteAsync(cancellationToken);
+        await dbContext
+            .PlexTvShowCountries.Where(x => x.PlexLibraryId == plexLibraryId && showIds.Contains(x.PlexTvShowId))
+            .ExecuteDeleteAsync(cancellationToken);
+        if (distinctCountries.Count > 0)
             await dbContext.BulkInsertAsync(distinctCountries, CreateBulkConfig(), cancellationToken);
-        });
 
         stopWatch.StopAndLog(
             $"Synced {plexTvShowCountries.Count} {nameof(PlexTvShowCountries)} for library: {libraryName} with id: {plexLibraryId}"
         );
-
-        return insertResult;
     }
 
-    private async Task<Result> SyncTvShowActors(
+    private async Task SyncTvShowActors(
+        IReaparrDbContext dbContext,
         List<PlexTvShow> plexTvShows,
         Dictionary<string, PlexActor> actorDict,
         int plexLibraryId,
@@ -618,8 +591,6 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
         CancellationToken cancellationToken
     )
     {
-        using var dbContext = await _dbContextFactory.CreateAsync();
-
         _log.Here()
             .Verbose(
                 "Starting syncing of TV show actors for library: {LibraryName} with id: {LibraryId}",
@@ -642,18 +613,14 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
 
         var distinctActors = plexTvShowRoles.DistinctBy(x => new { x.PlexTvShowId, RolesId = x.PlexActorId }).ToList();
         var showIds = plexTvShows.Select(show => show.Id).ToList();
-        var insertResult = await Result.Try(async Task () =>
-        {
-            await dbContext
-                .PlexTvShowActors.Where(x => x.PlexLibraryId == plexLibraryId && showIds.Contains(x.PlexTvShowId))
-                .ExecuteDeleteAsync(cancellationToken);
+        await dbContext
+            .PlexTvShowActors.Where(x => x.PlexLibraryId == plexLibraryId && showIds.Contains(x.PlexTvShowId))
+            .ExecuteDeleteAsync(cancellationToken);
+        if (distinctActors.Count > 0)
             await dbContext.BulkInsertAsync(distinctActors, CreateBulkConfig(), cancellationToken);
-        });
 
         stopWatch.StopAndLog(
             $"Synced {plexTvShowRoles.Count} {nameof(PlexTvShowActors)} for library: {libraryName} with id: {plexLibraryId}"
         );
-
-        return insertResult;
     }
 }

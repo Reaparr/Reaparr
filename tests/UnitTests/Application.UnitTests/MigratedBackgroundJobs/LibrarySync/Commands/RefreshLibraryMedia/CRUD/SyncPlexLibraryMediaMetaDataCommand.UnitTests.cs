@@ -194,6 +194,101 @@ public class SyncPlexLibraryMediaMetaDataCommandUnitTests : BaseCommandUnitTest<
     }
 
     [Test]
+    public async Task ShouldRemoveOnlyTargetsStaleActorRelation_AndPreserveOrphanedActor_WhenTargetDropsExclusiveActor()
+    {
+        // Arrange
+        await SetupDatabase(713483, config => config.PlexMovieLibraryCount = 2);
+        var dbContext = IDbContext;
+        var libraries = await dbContext.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var target = libraries[0];
+        var control = libraries[1];
+        var sharedActor = new PlexActor { Key = "shared-actor", Name = "Shared actor" };
+        var targetOnlyActor = new PlexActor { Key = "target-only-actor", Name = "Target-only actor" };
+        var actors = new[] { sharedActor, targetOnlyActor };
+        dbContext.PlexActors.AddRange(actors);
+        await dbContext.SaveChangesAsync(CancellationToken);
+        dbContext.PlexLibraryActors.AddRange(
+            new PlexLibraryActors(target.Id, sharedActor.Id),
+            new PlexLibraryActors(target.Id, targetOnlyActor.Id),
+            new PlexLibraryActors(control.Id, sharedActor.Id)
+        );
+        await dbContext.SaveChangesAsync(CancellationToken);
+        await dbContext.PlexLibraries.ExecuteUpdateAsync(
+            x =>
+                x.SetProperty(p => p.ActorsCount, 2)
+                    .SetProperty(p => p.GenresCount, 0)
+                    .SetProperty(p => p.CountriesCount, 0),
+            CancellationToken
+        );
+        await dbContext
+            .PlexLibraries.Where(x => x.Id == control.Id)
+            .ExecuteUpdateAsync(x => x.SetProperty(p => p.ActorsCount, 1), CancellationToken);
+        (
+            await dbContext
+                .PlexLibraryActors.OrderBy(x => x.PlexLibraryId)
+                .ThenBy(x => x.PlexActorId)
+                .Select(x => new { x.PlexLibraryId, MetadataId = x.PlexActorId })
+                .ToListAsync(CancellationToken)
+        ).ShouldBe([
+            new { PlexLibraryId = target.Id, MetadataId = sharedActor.Id },
+            new { PlexLibraryId = target.Id, MetadataId = targetOnlyActor.Id },
+            new { PlexLibraryId = control.Id, MetadataId = sharedActor.Id },
+        ]);
+        var metadata = new InsertMediaMetaDataCommandResponse(target)
+        {
+            PlexActors = new() { [sharedActor.Key] = sharedActor },
+        };
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new SyncPlexLibraryMediaMetaDataCommand(metadata));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.Count.ShouldBe(0);
+        (
+            await dbContext
+                .PlexLibraryActors.OrderBy(x => x.PlexLibraryId)
+                .ThenBy(x => x.PlexActorId)
+                .Select(x => new { x.PlexLibraryId, MetadataId = x.PlexActorId })
+                .ToListAsync(CancellationToken)
+        ).ShouldBe([
+            new { PlexLibraryId = target.Id, MetadataId = sharedActor.Id },
+            new { PlexLibraryId = control.Id, MetadataId = sharedActor.Id },
+        ]);
+        (await dbContext.PlexActors.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken)).ShouldBe([
+            sharedActor.Id,
+            targetOnlyActor.Id,
+        ]);
+        (
+            await dbContext
+                .PlexLibraries.OrderBy(x => x.Id)
+                .Select(x => new
+                {
+                    x.Id,
+                    x.ActorsCount,
+                    x.GenresCount,
+                    x.CountriesCount,
+                })
+                .ToListAsync(CancellationToken)
+        ).ShouldBe([
+            new
+            {
+                Id = target.Id,
+                ActorsCount = 1,
+                GenresCount = 0,
+                CountriesCount = 0,
+            },
+            new
+            {
+                Id = control.Id,
+                ActorsCount = 1,
+                GenresCount = 0,
+                CountriesCount = 0,
+            },
+        ]);
+    }
+
+    [Test]
     public async Task ShouldNotWriteMetadataOrCounters_WhenIncomingSetsAreIdentical()
     {
         // Arrange

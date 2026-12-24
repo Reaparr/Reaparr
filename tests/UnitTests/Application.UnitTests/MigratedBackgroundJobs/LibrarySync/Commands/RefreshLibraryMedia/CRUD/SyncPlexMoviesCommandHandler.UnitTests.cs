@@ -447,6 +447,233 @@ public class SyncPlexMoviesCommandHandlerUnitTests : BaseCommandUnitTest<SyncPle
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldRestoreMoviesPartsAndCast_WhenLastRelationshipWriteFails(bool force)
+    {
+        // Arrange
+        var seed = await SetupDatabase(713490, config =>
+        {
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 2;
+        });
+        var db = IDbContext;
+        var library = await db.PlexLibraries.SingleAsync(CancellationToken);
+        var movies = await db
+            .PlexMovies.OrderBy(x => x.Id)
+            .Select(x => new
+            {
+                x.Id,
+                x.PlexApiRatingKey,
+                x.Title,
+                x.UpdatedAt,
+            })
+            .ToListAsync(CancellationToken);
+        var parts = await db
+            .PlexMovieData.OrderBy(x => x.Id)
+            .Select(x => new
+            {
+                x.Id,
+                x.PlexMovieId,
+                x.PlexApiPartId,
+                x.Size,
+            })
+            .ToListAsync(CancellationToken);
+        movies.Count.ShouldBe(2);
+        parts.Select(x => x.PlexMovieId).Order().ShouldBe(movies.Select(x => x.Id));
+        var actor = new PlexActor { Key = "movie-actor", Name = "Movie actor" };
+        db.PlexActors.Add(actor);
+        await db.SaveChangesAsync(CancellationToken);
+        db.PlexMovieActors.Add(new PlexMovieActors(actor.Id, library.Id, movies[1].Id));
+        await db.SaveChangesAsync(CancellationToken);
+        var cast = await db
+            .PlexMovieActors.OrderBy(x => x.PlexMovieId)
+            .ThenBy(x => x.PlexActorId)
+            .Select(x => new { x.PlexMovieId, x.PlexActorId })
+            .ToListAsync(CancellationToken);
+        cast.ShouldContain(new { PlexMovieId = movies[1].Id, PlexActorId = actor.Id });
+        var replacement = FakeData.GetPlexMovies(seed).Generate();
+        replacement.PlexApiRatingKey = movies[0].PlexApiRatingKey;
+        replacement.UpdatedAt = movies[0].UpdatedAt?.AddDays(1) ?? DateTime.UnixEpoch;
+        replacement.Title = "Replacement movie";
+        replacement.Actors.Add(actor);
+        SetIds(library, [replacement]);
+        library.Movies.Add(replacement);
+        var metadata = new InsertMediaMetaDataCommandResponse(library) { PlexActors = new() { [actor.Key] = actor } };
+        await ((DbContext)db).Database.ExecuteSqlRawAsync(
+            "CREATE TRIGGER FailMovieCast BEFORE INSERT ON PlexMovieActors BEGIN SELECT RAISE(ABORT, 'movie cast failed'); END;",
+            CancellationToken
+        );
+
+        // Act
+        var result = await TestHandlerExecuteAsync<CrudMoviesReport>(new SyncPlexMoviesCommand(metadata, force));
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.Count.ShouldBe(1);
+        result.Errors[0].ShouldBeOfType<ExceptionalError>().Exception.Message.ShouldContain("movie cast failed");
+        var persisted = IDbContext;
+        (
+            await persisted
+                .PlexMovies.OrderBy(x => x.Id)
+                .Select(x => new
+                {
+                    x.Id,
+                    x.PlexApiRatingKey,
+                    x.Title,
+                    x.UpdatedAt,
+                })
+                .ToListAsync(CancellationToken)
+        ).ShouldBe(movies);
+        (
+            await persisted
+                .PlexMovieData.OrderBy(x => x.Id)
+                .Select(x => new
+                {
+                    x.Id,
+                    x.PlexMovieId,
+                    x.PlexApiPartId,
+                    x.Size,
+                })
+                .ToListAsync(CancellationToken)
+        ).ShouldBe(parts);
+        (
+            await persisted
+                .PlexMovieActors.OrderBy(x => x.PlexMovieId)
+                .ThenBy(x => x.PlexActorId)
+                .Select(x => new { x.PlexMovieId, x.PlexActorId })
+                .ToListAsync(CancellationToken)
+        ).ShouldBe(cast);
+        var metrics = await persisted.PlexLibraries.SingleAsync(CancellationToken);
+        (metrics.MovieCount, metrics.MovieMediaDataCount, metrics.MediaSize).ShouldBe(
+            (library.MovieCount, library.MovieMediaDataCount, library.MediaSize)
+        );
+    }
+
+    [Test]
+    public async Task ShouldScopeMixedChangesToTarget_WhenLibrariesAndServersReusePlexIdentifiers()
+    {
+        // Arrange
+        var seed = await SetupDatabase(713491, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexMovieLibraryCount = 2;
+            config.MovieCount = 2;
+        });
+        var db = IDbContext;
+        var libraries = await db.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var target = libraries[0];
+        libraries.GroupBy(x => x.PlexServerId).Select(x => x.Count()).ShouldBe([2, 2]);
+        foreach (var library in libraries)
+        {
+            var ids = await db
+                .PlexMovies.Where(x => x.PlexLibraryId == library.Id)
+                .OrderBy(x => x.Id)
+                .Select(x => x.Id)
+                .ToArrayAsync(CancellationToken);
+            ids.Length.ShouldBe(2);
+            for (var i = 0; i < ids.Length; i++)
+            {
+                var id = ids[i];
+                var key = 101 + i;
+                await db
+                    .PlexMovies.Where(x => x.Id == id)
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.PlexApiRatingKey, key), CancellationToken);
+                (
+                    await db
+                        .PlexMovieData.Where(x => x.PlexMovieId == id)
+                        .ExecuteUpdateAsync(
+                            s =>
+                                s.SetProperty(x => x.PlexApiRatingKey, key)
+                                    .SetProperty(x => x.PlexApiMediaId, key + 100)
+                                    .SetProperty(x => x.PlexApiPartId, key + 200),
+                            CancellationToken
+                        )
+                ).ShouldBe(1);
+            }
+        }
+        var controls = db
+            .PlexMovieData.Where(x => x.PlexLibraryId != target.Id)
+            .OrderBy(x => x.Id)
+            .Select(x => new
+            {
+                x.Id,
+                x.PlexMovieId,
+                x.PlexServerId,
+                x.PlexLibraryId,
+                x.PlexApiRatingKey,
+                x.PlexApiMediaId,
+                x.PlexApiPartId,
+                x.Size,
+            });
+        var controlMovies = db
+            .PlexMovies.Where(x => x.PlexLibraryId != target.Id)
+            .OrderBy(x => x.Id)
+            .Select(x => new
+            {
+                x.Id,
+                x.PlexLibraryId,
+                x.PlexServerId,
+                x.PlexApiRatingKey,
+                x.Title,
+                x.UpdatedAt,
+            });
+        var beforeParts = await controls.ToListAsync(CancellationToken);
+        var beforeMovies = await controlMovies.ToListAsync(CancellationToken);
+        beforeParts.Select(x => x.PlexApiPartId).Order().ShouldBe([301, 301, 301, 302, 302, 302]);
+        beforeMovies.Select(x => x.PlexApiRatingKey).Order().ShouldBe([101, 101, 101, 102, 102, 102]);
+        var original = await db.PlexMovies.SingleAsync(
+            x => x.PlexLibraryId == target.Id && x.PlexApiRatingKey == 101,
+            CancellationToken
+        );
+        var incoming = FakeData.GetPlexMovies(seed).Generate(2);
+        incoming[0].PlexApiRatingKey = 101;
+        incoming[0].UpdatedAt = original.UpdatedAt?.AddDays(1) ?? DateTime.UnixEpoch;
+        incoming[0].Title = "Updated movie";
+        incoming[1].PlexApiRatingKey = 103;
+        incoming[1].Title = "New movie";
+        SetIds(target, incoming);
+        target.Movies.AddRange(incoming);
+
+        // Act
+        var result = await TestHandlerExecuteAsync<CrudMoviesReport>(
+            new SyncPlexMoviesCommand(new InsertMediaMetaDataCommandResponse(target))
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.Count.ShouldBe(0);
+        result.Value.ShouldBe(
+            new CrudMoviesReport
+            {
+                CreatedMovies = 1,
+                UpdatedMovies = 1,
+                DeletedMovies = 1,
+            }
+        );
+        var stored = await db
+            .PlexMovies.Where(x => x.PlexLibraryId == target.Id)
+            .OrderBy(x => x.PlexApiRatingKey)
+            .ToListAsync(CancellationToken);
+        stored
+            .Select(x => (x.PlexApiRatingKey, x.Title, x.PlexServerId))
+            .ShouldBe([(101, "Updated movie", target.PlexServerId), (103, "New movie", target.PlexServerId)]);
+        stored[0].Id.ShouldBe(original.Id);
+        var parts = await db
+            .PlexMovieData.Where(x => x.PlexLibraryId == target.Id)
+            .OrderBy(x => x.PlexApiRatingKey)
+            .ToListAsync(CancellationToken);
+        parts
+            .Select(x => (x.PlexMovieId, x.PlexServerId, x.PlexApiPartId))
+            .ShouldBe(
+                stored.Select((x, i) => (x.Id, target.PlexServerId, incoming[i].MediaDataList.Single().PlexApiPartId))
+            );
+        (await controls.ToListAsync(CancellationToken)).ShouldBe(beforeParts);
+        (await controlMovies.ToListAsync(CancellationToken)).ShouldBe(beforeMovies);
+    }
+
+    [Test]
     public async Task ShouldDeleteTwentyMovies_WhenSomeExist()
     {
         // Arrange

@@ -62,62 +62,18 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
 
         var stopWatch = Stopwatch.StartNew();
         var plexMovies = command.LibraryMetadata.PlexLibrary.Movies.ToList();
-        var changedMovies = new List<PlexMovie>();
         var report = new CrudMoviesReport();
         var reconcileResult = await ReconcileMovies(
             plexMovies,
             plexServerId,
             plexLibraryId,
             report,
-            changedMovies,
+            command.LibraryMetadata,
             command.ForceMediaRefresh,
             cancellationToken
         );
-        if (reconcileResult.IsCancelled)
-            return reconcileResult;
-
-        if (reconcileResult.IsFailed)
-        {
-            _log.Here()
-                .Error(
-                    "Failed to reconcile movies for library: {PlexLibraryName} with id: {PlexLibraryId}. Error: {Error}",
-                    libraryName,
-                    plexLibraryId,
-                    reconcileResult.Errors
-                );
-            return reconcileResult;
-        }
-
-        if (changedMovies.Count > 0)
-        {
-            var syncCountriesResult = await SyncMovieCountries(
-                changedMovies,
-                command.LibraryMetadata.PlexCountries,
-                plexLibraryId,
-                libraryName,
-                cancellationToken
-            );
-
-            var syncGenreResult = await SyncMovieGenres(
-                changedMovies,
-                command.LibraryMetadata.PlexGenresVideo,
-                plexLibraryId,
-                libraryName,
-                cancellationToken
-            );
-
-            var syncActorResult = await SyncMovieActors(
-                changedMovies,
-                command.LibraryMetadata.PlexActors,
-                plexLibraryId,
-                libraryName,
-                cancellationToken
-            );
-
-            var mergeResult = Result.Merge(syncActorResult, syncGenreResult, syncCountriesResult);
-            if (mergeResult.IsFailed)
-                return mergeResult.LogError();
-        }
+        if (reconcileResult.IsCancelledOrFailed)
+            return reconcileResult.LogIfFailed();
 
         stopWatch.StopAndLog($"Finished media syncing plexLibrary: {libraryName} with id: {plexLibraryId}");
 
@@ -129,7 +85,7 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
         int plexServerId,
         int plexLibraryId,
         CrudMoviesReport report,
-        List<PlexMovie> changedMovies,
+        InsertMediaMetaDataCommandResponse metadata,
         bool forceMediaRefresh,
         CancellationToken cancellationToken
     )
@@ -196,14 +152,17 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
                 report.DeletedMovies = deleted.Count;
                 report.UnchangedMovies = incomingMovies.Count - created.Count - updated.Count;
             }
-            changedMovies.AddRange(created.Concat(updated));
-            foreach (var movie in created.Concat(updated))
+            if (created.Count == 0 && updated.Count == 0 && deleted.Count == 0)
+                return Result.Ok();
+
+            var changedMovies = created.Concat(updated).ToList();
+            foreach (var movie in changedMovies)
                 movie.VideoQuality =
                     movie.MediaDataList.Count == 0
                         ? VideoQuality.Unknown
                         : movie.MediaDataList.Max(x => x.VideoQuality);
 
-            var changedMovieKeys = created.Concat(updated).Select(x => x.PlexApiRatingKey).ToHashSet();
+            var changedMovieKeys = changedMovies.Select(x => x.PlexApiRatingKey).ToHashSet();
             var mediaSize = 0L;
             var mediaDataCount = 0;
             foreach (var movie in incomingMovies)
@@ -223,11 +182,7 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
 
             var updatedIds = updated.Select(x => x.Id).ToList();
             var deletedIds = deleted.Select(x => x.Id).ToList();
-            if (currentByKey is null)
-                return await _dbContext.ExecuteTransactionOnceAsync(PersistMoviesAsync, cancellationToken);
-
-            await PersistMoviesAsync(_dbContext, cancellationToken);
-            return Result.Ok();
+            return await _dbContext.ExecuteTransactionOnceAsync(PersistMoviesAsync, cancellationToken);
 
             async Task PersistMoviesAsync(IReaparrDbContext dbContext, CancellationToken ct)
             {
@@ -252,8 +207,7 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
                 if (created.Count > 0)
                     await dbContext.BulkInsertAsync(created, BulkConfigPreset.Default, ct);
 
-                var mediaData = created
-                    .Concat(updated)
+                var mediaData = changedMovies
                     .SelectMany(movie =>
                     {
                         movie.MediaDataList.SetRelationshipIds(movie.PlexServerId, movie.PlexLibraryId, movie.Id);
@@ -264,13 +218,14 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
                     await dbContext.BulkInsertAsync(mediaData, BulkConfigPreset.Default, ct);
                 await ReconcileMovieStreamsAsync(dbContext, mediaData, ct);
 
-                if (report.CreatedMovies > 0 || report.UpdatedMovies > 0 || report.DeletedMovies > 0)
-                    await dbContext.SetMovieMediaMetrics(
-                        plexLibraryId,
-                        incomingMovies.Count,
-                        mediaDataCount,
-                        mediaSize
-                    );
+                await dbContext.SetMovieMediaMetrics(plexLibraryId, incomingMovies.Count, mediaDataCount, mediaSize);
+                if (changedMovies.Count > 0)
+                {
+                    var name = metadata.PlexLibrary.Title;
+                    await SyncMovieCountries(changedMovies, metadata.PlexCountries, plexLibraryId, name, ct);
+                    await SyncMovieGenres(changedMovies, metadata.PlexGenresVideo, plexLibraryId, name, ct);
+                    await SyncMovieActors(changedMovies, metadata.PlexActors, plexLibraryId, name, ct);
+                }
             }
         });
     }
@@ -298,7 +253,7 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
             cancellationToken
         );
 
-    private async Task<Result<int>> SyncMovieActors(
+    private async Task SyncMovieActors(
         List<PlexMovie> movies,
         Dictionary<string, PlexActor> plexActorsDict,
         int libraryId,
@@ -332,29 +287,18 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
         list = list.DistinctBy(x => new { x.PlexActorId, x.PlexMovieId }).ToList();
         var movieIds = movies.Select(movie => movie.Id).ToList();
 
-        var insertResult = await Result.Try(async Task () =>
-        {
-            await _dbContext
-                .PlexMovieActors.Where(x =>
-                    x.PlexLibraryId == libraryId && EF.Parameter(movieIds).Contains(x.PlexMovieId)
-                )
-                .ExecuteDeleteAsync(ct);
+        await _dbContext
+            .PlexMovieActors.Where(x => x.PlexLibraryId == libraryId && EF.Parameter(movieIds).Contains(x.PlexMovieId))
+            .ExecuteDeleteAsync(ct);
+        if (list.Count > 0)
             await _dbContext.BulkInsertAsync(list, _config, ct);
-        });
-        if (insertResult.IsFailed)
-        {
-            _log.Here().Error("Failed to sync movie actors: {Error}", insertResult.Errors);
-            return insertResult;
-        }
 
         stopWatch.StopAndLog(
             $"Synced {list.Count} {nameof(PlexMovieActors)} for library: {libraryName} with id: {libraryId}"
         );
-
-        return Result.Ok(list.Count);
     }
 
-    private async Task<Result<int>> SyncMovieGenres(
+    private async Task SyncMovieGenres(
         List<PlexMovie> movies,
         Dictionary<string, PlexGenreVideo> plexGenreDict,
         int libraryId,
@@ -388,29 +332,18 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
         list = list.DistinctBy(x => new { x.GenresId, x.PlexMovieId }).ToList();
         var movieIds = movies.Select(movie => movie.Id).ToList();
 
-        var insertResult = await Result.Try(async Task () =>
-        {
-            await _dbContext
-                .PlexMovieGenres.Where(x =>
-                    x.PlexLibraryId == libraryId && EF.Parameter(movieIds).Contains(x.PlexMovieId)
-                )
-                .ExecuteDeleteAsync(ct);
+        await _dbContext
+            .PlexMovieGenres.Where(x => x.PlexLibraryId == libraryId && EF.Parameter(movieIds).Contains(x.PlexMovieId))
+            .ExecuteDeleteAsync(ct);
+        if (list.Count > 0)
             await _dbContext.BulkInsertAsync(list, _config, ct);
-        });
-        if (insertResult.IsFailed)
-        {
-            _log.Here().Error("Failed to sync movie genres: {Error}", insertResult.Errors);
-            return insertResult;
-        }
 
         stopWatch.StopAndLog(
             $"Synced {list.Count} {nameof(PlexMovieGenres)} for library: {libraryName} with id: {libraryId}"
         );
-
-        return Result.Ok(list.Count);
     }
 
-    private async Task<Result<int>> SyncMovieCountries(
+    private async Task SyncMovieCountries(
         List<PlexMovie> movies,
         Dictionary<string, PlexCountry> plexCountryDict,
         int libraryId,
@@ -444,26 +377,17 @@ public class SyncPlexMoviesCommandHandler : ICommandHandler<SyncPlexMoviesComman
         list = list.DistinctBy(x => new { x.CountryId, x.PlexMovieId }).ToList();
         var movieIds = movies.Select(movie => movie.Id).ToList();
 
-        var insertResult = await Result.Try(async Task () =>
-        {
-            await _dbContext
-                .PlexMovieCountries.Where(x =>
-                    x.PlexLibraryId == libraryId && EF.Parameter(movieIds).Contains(x.PlexMovieId)
-                )
-                .ExecuteDeleteAsync(ct);
+        await _dbContext
+            .PlexMovieCountries.Where(x =>
+                x.PlexLibraryId == libraryId && EF.Parameter(movieIds).Contains(x.PlexMovieId)
+            )
+            .ExecuteDeleteAsync(ct);
+        if (list.Count > 0)
             await _dbContext.BulkInsertAsync(list, _config, ct);
-        });
-        if (insertResult.IsFailed)
-        {
-            _log.Here().Error("Failed to sync movie countries: {Error}", insertResult.Errors);
-            return insertResult;
-        }
 
         stopWatch.StopAndLog(
             $"Synced {list.Count} {nameof(PlexMovieCountries)} for library: {libraryName} with id: {libraryId}"
         );
-
-        return Result.Ok(list.Count);
     }
 
     private sealed record CurrentMovie(

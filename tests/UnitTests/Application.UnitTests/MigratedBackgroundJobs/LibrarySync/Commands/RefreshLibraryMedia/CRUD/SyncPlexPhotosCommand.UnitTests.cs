@@ -583,7 +583,9 @@ public class SyncPlexPhotosCommandUnitTests : BaseCommandUnitTest<SyncPlexPhotos
     }
 
     [Test]
-    public async Task ShouldPreserveCatalogAndSyncCompletion_WhenPhotoReconciliationIsCancelled()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldPreserveCatalogAndSyncCompletion_WhenPhotoReconciliationIsCancelled(bool afterSave)
     {
         // Arrange
         await SetupDatabase(73008, x => x.PlexPhotoLibraryCount = 1);
@@ -677,13 +679,29 @@ public class SyncPlexPhotosCommandUnitTests : BaseCommandUnitTest<SyncPlexPhotos
         );
         var command = new SyncPlexPhotosCommand(cancelled);
         (await new SyncPlexPhotosCommandValidator().ValidateAsync(command, CancellationToken)).IsValid.ShouldBeTrue();
-        using var cancellation = new CancellationTokenSource();
-        await cancellation.CancelAsync();
+        beforeAlbums.Single().PlexApiRatingKey.ShouldBe(170);
+        beforeFiles.Single().PlexApiPartId.ShouldBe(370);
+        beforeMemberships.Single().PlexPhotoAlbumId.ShouldBe(beforeAlbums.Single().Id);
+        beforeMemberships.Single().PlexPhotoMediaDataId.ShouldBe(beforeFiles.Single().Id);
+        var cancellation = new CancellationTokenSource();
+        Mock.Container.Disposer.AddInstanceForDisposal(cancellation);
+        var writer = IDbContext;
+        var savedReplacement = false;
+        ((DbContext)writer).SavedChanges += (_, _) =>
+        {
+            savedReplacement = writer.PlexPhotoMediaData.Any(x => x.PlexApiPartId == 371);
+            cancellation.Cancel();
+        };
+        if (!afterSave)
+            await cancellation.CancelAsync();
+        SetupDependencies(builder => builder.RegisterInstance(writer).As<IReaparrDbContext>().ExternallyOwned());
 
         // Act
         var result = await Mock.Create<SyncPlexPhotosCommandHandler>().ExecuteAsync(command, cancellation.Token);
 
         // Assert
+        savedReplacement.ShouldBe(afterSave);
+        result.IsFailed.ShouldBeTrue();
         result.IsCancelled.ShouldBeTrue();
         result.Errors.Count.ShouldBe(1);
         (

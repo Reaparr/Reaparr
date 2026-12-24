@@ -1419,6 +1419,86 @@ public class SyncPlexMusicCommandUnitTests : BaseCommandUnitTest<SyncPlexMusicCo
             .ShouldBe(beforeData);
     }
 
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldRestoreTracksAndMetrics_WhenMarkingMusicOutdatedFails(bool force)
+    {
+        // Arrange
+        await SetupDatabase(625299, config =>
+        {
+            config.PlexMusicLibraryCount = 1;
+            config.MusicArtistCount = 1;
+            config.MusicAlbumCount = 1;
+            config.MusicTrackCount = 2;
+        });
+        var db = IDbContext;
+        await db.PlexLibraries.ExecuteUpdateAsync(x => x.SetProperty(y => y.Outdated, false), CancellationToken);
+        var library = await db.PlexLibraries.SingleAsync(CancellationToken);
+        var artist = await db
+            .PlexMusicArtists.Include(x => x.Albums)
+                .ThenInclude(x => x.Tracks)
+                    .ThenInclude(x => x.MediaDataList)
+            .SingleAsync(CancellationToken);
+        var album = artist.Albums.Single();
+        var originals = album.Tracks.OrderBy(x => x.Id).ToList();
+        originals.Count.ShouldBe(2);
+        var incoming = ToIncomingArtist(db, artist);
+        incoming.UpdatedAt = artist.UpdatedAt?.AddDays(1) ?? DateTime.UnixEpoch;
+        var incomingAlbum = incoming.Albums.Single();
+        incomingAlbum.UpdatedAt = album.UpdatedAt?.AddDays(1) ?? DateTime.UnixEpoch;
+        var retained = incomingAlbum.Tracks.Single(x => x.PlexApiRatingKey == originals[0].PlexApiRatingKey);
+        incomingAlbum.Tracks = [retained];
+        retained.Title = "Replacement track";
+        retained.UpdatedAt = retained.UpdatedAt?.AddDays(1) ?? DateTime.UnixEpoch;
+        retained.MediaDataList.Single().UpdateInitProperty(nameof(BasePlexMediaData.Size), 123L);
+        library.Music.Add(incoming);
+        await ((DbContext)db).Database.ExecuteSqlRawAsync(
+            "CREATE TRIGGER FailMusicInvalidation BEFORE UPDATE OF Outdated ON PlexLibraries WHEN NEW.MusicTrackCount = 1 BEGIN SELECT RAISE(ABORT, 'music invalidation failed'); END;",
+            CancellationToken
+        );
+
+        // Act
+        var result = await TestHandlerExecuteAsync<CrudMusicReport>(
+            new SyncPlexMusicCommand(new InsertMediaMetaDataCommandResponse(library), force)
+        );
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.Count.ShouldBe(1);
+        result
+            .Errors[0]
+            .ShouldBeOfType<ExceptionalError>()
+            .Exception.Message.ShouldContain("music invalidation failed");
+        var persisted = IDbContext;
+        var storedArtist = await persisted.PlexMusicArtists.SingleAsync(CancellationToken);
+        (storedArtist.Id, storedArtist.UpdatedAt, storedArtist.MediaSize).ShouldBe(
+            (artist.Id, artist.UpdatedAt, artist.MediaSize)
+        );
+        var storedAlbum = await persisted.PlexMusicAlbums.SingleAsync(CancellationToken);
+        (storedAlbum.Id, storedAlbum.PlexArtistId, storedAlbum.UpdatedAt).ShouldBe(
+            (album.Id, artist.Id, album.UpdatedAt)
+        );
+        var tracks = await persisted.PlexMusicTracks.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        tracks
+            .Select(x => (x.Id, x.PlexAlbumId, x.Title, x.UpdatedAt, x.MediaSize))
+            .ShouldBe(originals.Select(x => (x.Id, x.PlexAlbumId, x.Title, x.UpdatedAt, x.MediaSize)));
+        var parts = await persisted.PlexMusicTrackData.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        parts
+            .Select(x => (x.Id, x.PlexTrackId, x.PlexApiPartId, x.Size))
+            .ShouldBe(
+                originals
+                    .SelectMany(x => x.MediaDataList)
+                    .OrderBy(x => x.Id)
+                    .Select(x => (x.Id, x.PlexTrackId, x.PlexApiPartId, x.Size))
+            );
+        var metrics = await persisted.PlexLibraries.SingleAsync(CancellationToken);
+        (metrics.MusicTrackCount, metrics.MediaSize, metrics.Outdated).ShouldBe(
+            (library.MusicTrackCount, library.MediaSize, false)
+        );
+    }
+
     private static PlexMusicArtist ToIncomingArtist(IReaparrDbContext db, PlexMusicArtist source)
     {
         var artist = (PlexMusicArtist)db.Entry(source).CurrentValues.ToObject();
