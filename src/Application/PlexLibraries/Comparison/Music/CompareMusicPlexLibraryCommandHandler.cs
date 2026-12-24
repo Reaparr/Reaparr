@@ -27,40 +27,38 @@ public class CompareMusicPlexLibraryCommandHandler : ICommandHandler<CompareMusi
     public async Task<Result> ExecuteAsync(CompareMusicPlexLibraryCommand command, CancellationToken cancellationToken)
     {
         using var activity = _telemetry.StartMusicComparison(command.OwnedPlexLibraryId, command.RemotePlexLibraryId);
-        return await Result.Try(async Task<Result> () =>
+        var snapshot = await LoadSnapshotAsync(_dbContext, command, cancellationToken);
+        if (snapshot.Remote is null || snapshot.Owned is null)
+            return Result
+                .Fail("Music comparison requires current enabled remote and owned Music libraries.")
+                .LogError();
+        if (snapshot.Remote.Syncing || snapshot.Owned.Syncing)
+            return ResultExtensions.TaskIsCancelled("Music comparison superseded by a library change").LogIfFailed();
+
+        var comparedAt = DateTime.UtcNow;
+        var batches = new List<ComparisonBatch>();
+        var lastArtistId = 0;
+        while (true)
         {
-            var snapshot = await LoadSnapshotAsync(_dbContext, command, cancellationToken);
-            if (snapshot.Remote is null || snapshot.Owned is null)
-                return Result.Fail("Music comparison requires current enabled remote and owned Music libraries.");
-            if (snapshot.Remote.Syncing || snapshot.Owned.Syncing)
-                return ResultExtensions.TaskIsCancelled("Music comparison superseded by a library change");
+            if (cancellationToken.IsCancellationRequested)
+                return ResultExtensions.TaskIsCancelled(nameof(CompareMusicPlexLibraryCommandHandler)).LogIfFailed();
+            var cursorArtistId = lastArtistId;
+            var remoteArtists = await _dbContext
+                .PlexMusicArtists.Where(x => x.PlexLibraryId == command.RemotePlexLibraryId && x.Id > cursorArtistId)
+                .OrderBy(x => x.Id)
+                .Take(BATCH_SIZE)
+                .ToListAsync(cancellationToken);
+            if (remoteArtists.Count == 0)
+                break;
 
-            var comparedAt = DateTime.UtcNow;
-            var batches = new List<ComparisonBatch>();
-            var lastArtistId = 0;
-            while (true)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var cursorArtistId = lastArtistId;
-                var remoteArtists = await _dbContext
-                    .PlexMusicArtists.Where(x =>
-                        x.PlexLibraryId == command.RemotePlexLibraryId && x.Id > cursorArtistId
-                    )
-                    .OrderBy(x => x.Id)
-                    .Take(BATCH_SIZE)
-                    .ToListAsync(cancellationToken);
-                if (remoteArtists.Count == 0)
-                    break;
+            var batch = new ComparisonBatch();
+            await BuildBatchAsync(_dbContext, command, remoteArtists, comparedAt, batch, cancellationToken);
+            if (batch.Artists.Count > 0)
+                batches.Add(batch);
+            lastArtistId = remoteArtists[^1].Id;
+        }
 
-                var batch = new ComparisonBatch();
-                await BuildBatchAsync(_dbContext, command, remoteArtists, comparedAt, batch, cancellationToken);
-                if (batch.Artists.Count > 0)
-                    batches.Add(batch);
-                lastArtistId = remoteArtists[^1].Id;
-            }
-
-            return await PublishAsync(command, snapshot, comparedAt, batches, cancellationToken);
-        });
+        return await PublishAsync(command, snapshot, comparedAt, batches, cancellationToken);
     }
 
     private static Task<(LibraryComparisonSnapshot? Remote, LibraryComparisonSnapshot? Owned)> LoadSnapshotAsync(
@@ -150,7 +148,7 @@ public class CompareMusicPlexLibraryCommandHandler : ICommandHandler<CompareMusi
             return result.ToResult().LogIfFailed();
 
         if (!result.Value)
-            return ResultExtensions.TaskIsCancelled("Music comparison superseded by a library change");
+            return ResultExtensions.TaskIsCancelled("Music comparison superseded by a library change").LogIfFailed();
 
         _log.Here()
             .Information(

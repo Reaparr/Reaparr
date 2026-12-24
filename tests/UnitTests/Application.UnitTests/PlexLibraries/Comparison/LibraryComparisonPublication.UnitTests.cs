@@ -5,22 +5,13 @@ using Reaparr.Data;
 
 namespace Reaparr.Application.UnitTests;
 
-public class LibraryComparisonPublicationUnitTests : BaseUnitTest
+public abstract class LibraryComparisonPublicationUnitTestsBase<TCommand> : BaseCommandUnitTest<TCommand>
+    where TCommand : class
 {
-    [Test]
-    [Arguments(PlexMediaType.Movie, "content")]
-    [Arguments(PlexMediaType.Movie, "refresh")]
-    [Arguments(PlexMediaType.Movie, "processing")]
-    [Arguments(PlexMediaType.Movie, "ownership")]
-    [Arguments(PlexMediaType.TvShow, "content")]
-    [Arguments(PlexMediaType.TvShow, "refresh")]
-    [Arguments(PlexMediaType.TvShow, "processing")]
-    [Arguments(PlexMediaType.TvShow, "ownership")]
-    [Arguments(PlexMediaType.MusicArtist, "refresh")]
-    [Arguments(PlexMediaType.MusicArtist, "processing")]
-    public async Task ShouldCancelWithoutReplacingPreviousScope_WhenPairChangesDuringMatching(
+    protected async Task VerifyCancelsWithoutReplacingPreviousScopeAsync(
         PlexMediaType type,
-        string change
+        string change,
+        Func<int, int, TCommand> createCommand
     )
     {
         // Arrange
@@ -84,25 +75,10 @@ public class LibraryComparisonPublicationUnitTests : BaseUnitTest
             Mock.Container.Resolve<IAppRuntimeInfo>(),
             db.DatabaseName
         );
-        var telemetry = Mock.Mock<ITelemetry>().Object;
+        SetupDependencies(builder => builder.RegisterInstance<IReaparrDbContext>(writer));
 
         // Act
-        var result = type switch
-        {
-            PlexMediaType.Movie => await new CompareMoviePlexLibraryCommandHandler(Log, writer, telemetry).ExecuteAsync(
-                new CompareMoviePlexLibraryCommand(owned.Id, remote.Id),
-                CancellationToken
-            ),
-            PlexMediaType.TvShow => await new CompareTvShowPlexLibraryCommandHandler(
-                Log,
-                writer,
-                telemetry
-            ).ExecuteAsync(new CompareTvShowPlexLibraryCommand(owned.Id, remote.Id), CancellationToken),
-            _ => await new CompareMusicPlexLibraryCommandHandler(writer, Log, telemetry).ExecuteAsync(
-                new CompareMusicPlexLibraryCommand(owned.Id, remote.Id),
-                CancellationToken
-            ),
-        };
+        var result = await TestHandlerExecuteAsync(createCommand(owned.Id, remote.Id));
 
         // Assert
         result.IsCancelled.ShouldBeTrue(result.ToString());
@@ -110,8 +86,15 @@ public class LibraryComparisonPublicationUnitTests : BaseUnitTest
         (scope.Id, scope.CompletedAt).ShouldBe((previous.Id, previous.CompletedAt));
     }
 
-    private sealed class BeforePublication(Func<CancellationToken, Task> change) : DbTransactionInterceptor
+    private sealed class BeforePublication : DbTransactionInterceptor
     {
+        private readonly Func<CancellationToken, Task> _change;
+
+        public BeforePublication(Func<CancellationToken, Task> change)
+        {
+            _change = change;
+        }
+
         public override async ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(
             DbConnection connection,
             TransactionStartingEventData eventData,
@@ -119,8 +102,48 @@ public class LibraryComparisonPublicationUnitTests : BaseUnitTest
             CancellationToken cancellationToken = default
         )
         {
-            await change(cancellationToken);
+            await _change(cancellationToken);
             return result;
         }
     }
+}
+
+public class MovieLibraryComparisonPublicationUnitTests
+    : LibraryComparisonPublicationUnitTestsBase<CompareMoviePlexLibraryCommand>
+{
+    [Test]
+    [Arguments("content")]
+    [Arguments("refresh")]
+    [Arguments("processing")]
+    [Arguments("ownership")]
+    public Task ShouldCancelWithoutReplacingPreviousScope_WhenMoviePairChangesDuringMatching(string change) =>
+        VerifyCancelsWithoutReplacingPreviousScopeAsync(PlexMediaType.Movie, change, static (ownedId, remoteId) =>
+            new CompareMoviePlexLibraryCommand(ownedId, remoteId)
+        );
+}
+
+public class TvShowLibraryComparisonPublicationUnitTests
+    : LibraryComparisonPublicationUnitTestsBase<CompareTvShowPlexLibraryCommand>
+{
+    [Test]
+    [Arguments("content")]
+    [Arguments("refresh")]
+    [Arguments("processing")]
+    [Arguments("ownership")]
+    public Task ShouldCancelWithoutReplacingPreviousScope_WhenTvShowPairChangesDuringMatching(string change) =>
+        VerifyCancelsWithoutReplacingPreviousScopeAsync(PlexMediaType.TvShow, change, static (ownedId, remoteId) =>
+            new CompareTvShowPlexLibraryCommand(ownedId, remoteId)
+        );
+}
+
+public class MusicLibraryComparisonPublicationUnitTests
+    : LibraryComparisonPublicationUnitTestsBase<CompareMusicPlexLibraryCommand>
+{
+    [Test]
+    [Arguments("refresh")]
+    [Arguments("processing")]
+    public Task ShouldCancelWithoutReplacingPreviousScope_WhenMusicPairChangesDuringMatching(string change) =>
+        VerifyCancelsWithoutReplacingPreviousScopeAsync(PlexMediaType.MusicArtist, change, static (ownedId, remoteId) =>
+            new CompareMusicPlexLibraryCommand(ownedId, remoteId)
+        );
 }
