@@ -81,6 +81,8 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
     [Arguments(PlexMediaType.PhotoImage, "renamed-kept")]
     [Arguments(PlexMediaType.OtherVideos, "renamed-kept")]
     [Arguments(PlexMediaType.Movie, "retry-overwrite")]
+    [Arguments(PlexMediaType.Movie, "paused-overwrite")]
+    [Arguments(PlexMediaType.Movie, "auto-paused-overwrite")]
     [Arguments(PlexMediaType.Movie, "existing-destination")]
     [Arguments(PlexMediaType.Episode, "existing-destination")]
     [Arguments(PlexMediaType.MusicTrack, "existing-destination")]
@@ -189,8 +191,14 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         target.DirectoryMeta.KeepCompletedInDownloadFolder = strategy == "keep-task";
         target.DataTotal = 8;
         target.DataReceived = 0;
-        var retry = strategy == "retry-overwrite";
-        target.DownloadStatus = retry ? DownloadStatus.MoveError : DownloadStatus.DownloadFinished;
+        target.DownloadStatus = strategy switch
+        {
+            "retry-overwrite" => DownloadStatus.MoveError,
+            "paused-overwrite" => DownloadStatus.MovePaused,
+            "auto-paused-overwrite" => DownloadStatus.AutoMovePaused,
+            _ => DownloadStatus.DownloadFinished,
+        };
+        var retry = target.DownloadStatus != DownloadStatus.DownloadFinished;
         target.Percentage = 75;
         target.CurrentFileTransferBytesOffset = strategy == "existing-offset" ? 4 : 0;
         target.FileDataTransferred = strategy == "existing-offset" ? 4 : 0;
@@ -223,7 +231,7 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         {
             fs.AddFile(strategy == "existing-destination" ? destinationPath : sourceToMove, new MockFileData(content));
             fs.AddFile(control.DownloadFilePath, new MockFileData(controlBytes));
-            if (strategy is "overwrite" or "retry-overwrite" or "in-place" or "keep-task")
+            if (retry || strategy is "overwrite" or "in-place" or "keep-task")
                 fs.AddFile(finalPath, new MockFileData(new byte[] { 1, 2, 3 }));
             if (strategy == "existing-offset")
                 fs.AddFile(destinationPath, new MockFileData(content.Take(4).ToArray()));
