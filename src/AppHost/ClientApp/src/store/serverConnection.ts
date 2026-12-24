@@ -152,7 +152,7 @@ export const useServerConnectionStore = defineStore(StoreNames.ServerConnectionS
 				.map((connection) => connection.id);
 			if (removedIds.length === 0) return;
 			state.serverConnections = state.serverConnections.filter((connection) => connection.plexServerId !== plexServerId);
-			for (const id of removedIds) delete state.connectionLoadingById[id];
+			for (const id of removedIds) Reflect.deleteProperty(state.connectionLoadingById, id);
 		},
 		$reset() {
 			refreshSubscription?.unsubscribe();
