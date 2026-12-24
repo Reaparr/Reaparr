@@ -106,4 +106,110 @@ public class DownloadScheduleUnitTests : BaseUnitTest
         equal.ShouldBeTrue();
         equalToNull.ShouldBeFalse();
     }
+
+    [Test]
+    public void ShouldReturnTrue_WhenDaysAreEmpty()
+    {
+        // Act
+        var result = DownloadSchedule.IsValidDays(new Dictionary<string, Dictionary<string, int?>>());
+
+        // Assert
+        result.ShouldBeTrue();
+    }
+
+    [Test]
+    public void ShouldReturnFalse_WhenDaysAreNull()
+    {
+        // Act
+        var result = DownloadSchedule.IsValidDays(null);
+
+        // Assert
+        result.ShouldBeFalse();
+    }
+
+    [Test]
+    [Arguments("Funday")]
+    [Arguments("")]
+    [Arguments("monday")]
+    public void ShouldReturnFalse_WhenDayNameIsNotAnExactDayOfWeek(string day)
+    {
+        // Arrange
+        var days = new Dictionary<string, Dictionary<string, int?>> { [day] = new() { ["09:00"] = 100 } };
+
+        // Act
+        var result = DownloadSchedule.IsValidDays(days);
+
+        // Assert
+        result.ShouldBeFalse();
+    }
+
+    [Test]
+    public void ShouldReturnFalse_WhenPointsAreNull()
+    {
+        // Arrange
+        var days = new Dictionary<string, Dictionary<string, int?>> { ["Monday"] = null! };
+
+        // Act
+        var result = DownloadSchedule.IsValidDays(days);
+
+        // Assert
+        result.ShouldBeFalse();
+    }
+
+    [Test]
+    [Arguments("9:00")]
+    [Arguments("09:0")]
+    [Arguments("09:00:00")]
+    [Arguments("2X:00")]
+    [Arguments("24:00")]
+    [Arguments("30:00")]
+    [Arguments("0a:00")]
+    [Arguments("09:15")]
+    [Arguments("09:45")]
+    [Arguments("09:10")]
+    [Arguments("09:01")]
+    public void ShouldReturnFalse_WhenTimeIsMalformed(string time)
+    {
+        // Arrange
+        var days = new Dictionary<string, Dictionary<string, int?>> { ["Monday"] = new() { [time] = 100 } };
+
+        // Act
+        var result = DownloadSchedule.IsValidDays(days);
+
+        // Assert
+        result.ShouldBeFalse();
+    }
+
+    [Test]
+    [Arguments(0)]
+    [Arguments(-1)]
+    [Arguments(-100)]
+    public void ShouldReturnFalse_WhenLimitIsNotPositive(int limit)
+    {
+        // Arrange
+        var days = new Dictionary<string, Dictionary<string, int?>> { ["Monday"] = new() { ["09:00"] = limit } };
+
+        // Act
+        var result = DownloadSchedule.IsValidDays(days);
+
+        // Assert
+        result.ShouldBeFalse();
+    }
+
+    [Test]
+    public void ShouldReturnTrue_WhenValidScheduleContainsTimedAndUnlimitedPoints()
+    {
+        // Arrange
+        var days = new Dictionary<string, Dictionary<string, int?>>
+        {
+            ["Monday"] = new() { ["09:00"] = 100, ["17:30"] = null },
+            ["Sunday"] = new() { ["23:00"] = 300 },
+        };
+
+        // Act
+        var result = DownloadSchedule.IsValidDays(days);
+
+        // Assert
+        result.ShouldBeTrue();
+    }
 }

@@ -59,4 +59,29 @@ public class ApplyUpdateEndpointUnitTests : BaseEndpointWithoutRequestUnitTest<A
         Mock.Mock<ITelemetry>().Verify();
         mockSource.VerifyNoOtherCalls();
     }
+
+    [Test]
+    public async Task ShouldReturnFailure_WhenDesktopModeAndNoUpdateStaged()
+    {
+        // Arrange
+        SetAppBuildInfo(x => x.RuntimeMode = "desktop");
+
+        var mockSource = new Mock<IUpdateSource>();
+        var mockLocator = new Mock<IVelopackLocator>();
+        var mockManager = new Mock<UpdateManager>(mockSource.Object, null!, mockLocator.Object);
+        mockManager.Setup(m => m.UpdatePendingRestart).Returns((VelopackAsset?)null).Verifiable(Times.Once());
+
+        // Act
+        var endpointResult = await TestEndpointHandleAsync(extraServices: s => s.AddSingleton(_ => mockManager.Object));
+        var result = endpointResult.Response;
+
+        // Assert
+        result.ShouldNotBeNull();
+        result.IsSuccess.ShouldBeFalse();
+        result.Errors.ShouldHaveSingleItem();
+        result.Errors[0].Message.ShouldBe("No update staged");
+        Mock.Mock<ITelemetry>().Verify(x => x.UpdateApplyAccepted(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+        mockManager.Verify(m => m.UpdatePendingRestart, Times.Once);
+        mockSource.VerifyNoOtherCalls();
+    }
 }
