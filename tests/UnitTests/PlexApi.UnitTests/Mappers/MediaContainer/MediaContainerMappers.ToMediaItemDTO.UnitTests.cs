@@ -319,6 +319,65 @@ public class MediaContainerMappersUnitTests : BaseUnitTest
     }
 
     [Test]
+    [Arguments(null)]
+    [Arguments("")]
+    [Arguments("   ")]
+    [Arguments("unrecognized")]
+    public void ShouldUseEpisodeFilename_WhenPlexResolutionIsUnusable(string? resolution)
+    {
+        var source = new ListedMetadata
+        {
+            Type = "episode",
+            Media =
+            [
+                new DetailMedia
+                {
+                    VideoResolution = resolution,
+                    Width = 0,
+                    Height = 0,
+                    Part = [new DetailPart { File = "Mr. Bean - S01E01 - Mr. Bean WEBDL-1080p.mkv" }],
+                },
+            ],
+        };
+
+        source.ToMediaItemDTO().Media.Single().VideoResolution.ShouldBe(VideoQuality.FullHD);
+    }
+
+    [Test]
+    [Arguments("720", 1920, 1080, VideoQuality.HD)]
+    [Arguments("unknown", 1920, 800, VideoQuality.FullHD)]
+    [Arguments("", 1440, 1080, VideoQuality.FullHD)]
+    [Arguments(null, 0, 720, VideoQuality.HD)]
+    [Arguments(null, 3840, 0, VideoQuality.UHD_4K)]
+    public void ShouldPreferPlexResolutionThenDimensionsOverFilename(
+        string? resolution,
+        int width,
+        int height,
+        VideoQuality expected
+    )
+    {
+        var media = new Media
+        {
+            VideoResolution = resolution,
+            Width = width,
+            Height = height,
+            Part = [new Part { File = "movie-480p.mkv" }],
+        };
+
+        media.ToItemMediaDTO().VideoResolution.ShouldBe(expected);
+    }
+
+    [Test]
+    public void ShouldOnlyInferQualityFromUsableVideoMetadata()
+    {
+        var media = new MetadataMedia { VideoResolution = "unknown", Width = 1920 };
+
+        media.ToItemMediaDTO().VideoResolution.ShouldBe(VideoQuality.FullHD);
+        media.ToItemMediaDTO(inferVideoQuality: false).VideoResolution.ShouldBe(VideoQuality.Unknown);
+        new MetadataMedia().ToItemMediaDTO().VideoResolution.ShouldBe(VideoQuality.Unknown);
+    }
+
+    [Test]
     public void ShouldInferFullHdQuality_WhenMetadataIsNonPhotoClip()
     {
         // Arrange

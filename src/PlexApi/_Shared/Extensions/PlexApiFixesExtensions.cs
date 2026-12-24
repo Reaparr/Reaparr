@@ -26,6 +26,36 @@ public static class PlexApiFixesExtensions
         new Regex(@"(?<!\d)144p(?!\d)", RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromSeconds(1)),
     ];
 
+    internal static VideoQuality ToVideoQualityByWidth(int width) =>
+        width switch
+        {
+            >= 7600 => VideoQuality.UHD_8K,
+            >= 3800 => VideoQuality.UHD_4K,
+            >= 2500 => VideoQuality.QHD,
+            >= 1700 => VideoQuality.FullHD,
+            >= 1200 => VideoQuality.HD,
+            >= 950 => VideoQuality.DVD,
+            >= 700 => VideoQuality.SD,
+            >= 450 => VideoQuality.nHD,
+            >= 300 => VideoQuality.SubSD_CIF,
+            _ => VideoQuality.SubSD_144p,
+        };
+
+    internal static VideoQuality ToVideoQualityByHeight(int height) =>
+        height switch
+        {
+            >= 3800 => VideoQuality.UHD_8K,
+            >= 2000 => VideoQuality.UHD_4K,
+            >= 1300 => VideoQuality.QHD,
+            >= 1000 => VideoQuality.FullHD,
+            >= 700 => VideoQuality.HD,
+            >= 560 => VideoQuality.DVD,
+            >= 470 => VideoQuality.SD,
+            >= 350 => VideoQuality.nHD,
+            >= 200 => VideoQuality.SubSD_CIF,
+            _ => VideoQuality.SubSD_144p,
+        };
+
     /// <summary>
     /// Sometimes Plex does not return the quality of a media item.
     /// This extension method will parse the filename and return the quality if it can be determined.
