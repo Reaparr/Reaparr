@@ -95,6 +95,110 @@ public class ResultExtensionsGuardsTests
     }
 
     [Test]
+    public void ShouldHave400BadRequestError_WhenIsZeroIsCalled()
+    {
+        // Arrange
+        var result = ResultExtensions.IsZero("ParameterXYZ");
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.ShouldHaveSingleItem();
+        result.Has400BadRequestError().ShouldBeTrue();
+        result.GetStatusCode().ShouldBe(400);
+    }
+
+    [Test]
+    public void ShouldHave409ConflictError_WhenServerIsDisabledIsCalled()
+    {
+        // Arrange
+        var result = ResultExtensions.ServerIsDisabled("My Server", 42, "Refresh");
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.ShouldHaveSingleItem();
+        result.GetStatusCode().ShouldBe(409);
+    }
+
+    [Test]
+    public void ShouldHave204NoContentSuccess_WhenIsEmptyQueryResultIsCalled()
+    {
+        // Arrange
+        var result = ResultExtensions.IsEmptyQueryResult("GetMovies", "Library", 7);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.IsFailed.ShouldBeFalse();
+        result.Errors.ShouldBeEmpty();
+        result.Has204NoContentRequestSuccess().ShouldBeTrue();
+        result.GetStatusCode().ShouldBe(204);
+    }
+
+    [Test]
+    public void ShouldPreserveValueAndReport204NoContent_WhenTypedIsEmptyQueryResultIsCalled()
+    {
+        // Arrange
+        var result = ResultExtensions.IsEmptyQueryResult(new[] { 1, 2, 3 }, "GetMovies", "Library", 7);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.IsFailed.ShouldBeFalse();
+        result.Errors.ShouldBeEmpty();
+        result.Has204NoContentRequestSuccess().ShouldBeTrue();
+        result.GetStatusCode().ShouldBe(204);
+        result.Value.ShouldBe([1, 2, 3]);
+    }
+
+    [Test]
+    [Arguments(0)]
+    [Arguments(42)]
+    public void ShouldHave400BadRequestError_WhenIsInvalidIdIsCalledWithAnInt(int value)
+    {
+        // Arrange
+        var result = ResultExtensions.IsInvalidId("ParameterXYZ", value);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.ShouldHaveSingleItem();
+        result.Has400BadRequestError().ShouldBeTrue();
+    }
+
+    [Test]
+    public void ShouldHave400BadRequestError_WhenIsInvalidIdIsCalledWithAGuid()
+    {
+        // Arrange
+        var result = ResultExtensions.IsInvalidId("ParameterXYZ", Guid.NewGuid());
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.ShouldHaveSingleItem();
+        result.Has400BadRequestError().ShouldBeTrue();
+    }
+
+    [Test]
+    public void ShouldHave404NotFoundError_WhenEntityNotFoundIsCalledWithAString()
+    {
+        // Arrange
+        var result = ResultExtensions.EntityNotFound("ParameterXYZ", "custom-data");
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.ShouldHaveSingleItem();
+        result.Has404NotFoundError().ShouldBeTrue();
+    }
+
+    [Test]
+    public void ShouldHave404NotFoundError_WhenEntityNotFoundIsCalledWithAGuid()
+    {
+        // Arrange
+        var result = ResultExtensions.EntityNotFound("ParameterXYZ", Guid.NewGuid());
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.ShouldHaveSingleItem();
+        result.Has404NotFoundError().ShouldBeTrue();
+    }
+
+    [Test]
     public void ShouldRecognizeCancellation_WhenTypedAndUntypedResultsAreViewedThroughBaseContract()
     {
         // Arrange

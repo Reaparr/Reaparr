@@ -458,4 +458,197 @@ public class ResultExtensionsLoggingTests : BaseUnitTest
             logEvent.Level.ShouldBe(LogEventLevel.Warning);
         }
     }
+
+    [Test]
+    public void ShouldLogNothing_WhenLogIfSuccessIsCalledOnFailedResult()
+    {
+        using (TestCorrelator.CreateContext())
+        {
+            // Arrange
+            var result = Result.Fail("Request rejected");
+
+            // Act
+            var returned = result.LogIfSuccess();
+
+            // Assert
+            returned.ShouldBeSameAs(result);
+            TestCorrelator.GetLogEventsFromCurrentContext().ShouldBeEmpty();
+        }
+    }
+
+    [Test]
+    public void ShouldLogInformation_WhenLogIfSuccessIsCalledOnSuccessfulResult()
+    {
+        using (TestCorrelator.CreateContext())
+        {
+            // Arrange
+            var result = ResultExtensions.Create200OkResult("Operation completed");
+
+            // Act
+            var returned = result.LogIfSuccess();
+
+            // Assert
+            returned.ShouldBeSameAs(result);
+            var logEvent = TestCorrelator.GetLogEventsFromCurrentContext().Single();
+            logEvent.Level.ShouldBe(LogEventLevel.Information);
+            logEvent.MessageTemplate.Text.ShouldContain("Operation completed");
+        }
+    }
+
+    [Test]
+    public void ShouldLogNothing_WhenLogIfFailedIsCalledOnSuccessfulResult()
+    {
+        using (TestCorrelator.CreateContext())
+        {
+            // Arrange
+            var result = Result.Ok();
+
+            // Act
+            var returned = ResultExtensions.LogIfFailed(result);
+
+            // Assert
+            returned.ShouldBeSameAs(result);
+            TestCorrelator.GetLogEventsFromCurrentContext().ShouldBeEmpty();
+        }
+    }
+
+    [Test]
+    public void ShouldLogError_WhenLogIfFailedIsCalledOnOrdinaryFailure()
+    {
+        using (TestCorrelator.CreateContext())
+        {
+            // Arrange
+            var result = Result.Fail("Unexpected business failure");
+
+            // Act
+            var returned = ResultExtensions.LogIfFailed(result);
+
+            // Assert
+            returned.ShouldBeSameAs(result);
+            var logEvent = TestCorrelator.GetLogEventsFromCurrentContext().Single();
+            logEvent.Level.ShouldBe(LogEventLevel.Error);
+            logEvent.MessageTemplate.Text.ShouldContain("Unexpected business failure");
+        }
+    }
+
+    [Test]
+    public void ShouldDemoteCancellationToWarning_WhenLogIfFailedIsCalledOnCancelledResult()
+    {
+        using (TestCorrelator.CreateContext())
+        {
+            // Arrange
+            var result = ResultExtensions.TaskIsCancelled("Send command");
+
+            // Act
+            var returned = ResultExtensions.LogIfFailed(result);
+
+            // Assert
+            returned.ShouldBeSameAs(result);
+            var logEvent = TestCorrelator.GetLogEventsFromCurrentContext().Single();
+            logEvent.Level.ShouldBe(LogEventLevel.Warning);
+            logEvent.Exception.ShouldBeOfType<OperationCanceledException>();
+        }
+    }
+
+    [Test]
+    public void ShouldDemoteOfflineServerToWarning_WhenLogIfFailedIsCalledOnOfflineError()
+    {
+        using (TestCorrelator.CreateContext())
+        {
+            // Arrange
+            var result = Result.Fail(new PlexServerOfflineError("Plex server is offline"));
+
+            // Act
+            var returned = ResultExtensions.LogIfFailed(result);
+
+            // Assert
+            returned.ShouldBeSameAs(result);
+            var logEvent = TestCorrelator.GetLogEventsFromCurrentContext().Single();
+            logEvent.Level.ShouldBe(LogEventLevel.Warning);
+            logEvent.MessageTemplate.Text.ShouldContain("Plex server is offline");
+        }
+    }
+
+    [Test]
+    public void ShouldDemoteTimeoutToWarning_WhenLogIfFailedIsCalledOn408Error()
+    {
+        using (TestCorrelator.CreateContext())
+        {
+            // Arrange
+            var result = ResultExtensions.Create408RequestTimeoutError("Request timed out");
+
+            // Act
+            var returned = ResultExtensions.LogIfFailed(result);
+
+            // Assert
+            returned.ShouldBeSameAs(result);
+            var logEvent = TestCorrelator.GetLogEventsFromCurrentContext().Single();
+            logEvent.Level.ShouldBe(LogEventLevel.Warning);
+            logEvent.MessageTemplate.Text.ShouldContain("Request timed out");
+        }
+    }
+
+    [Test]
+    public void ShouldLogErrorAndPreserveException_WhenLogIfFailedIsCalledOnExceptionalFailure()
+    {
+        using (TestCorrelator.CreateContext())
+        {
+            // Arrange
+            var exception = new InvalidOperationException("database unavailable");
+            var result = Result.Fail(new ExceptionalError("Persistence failed", exception));
+
+            // Act
+            var returned = ResultExtensions.LogIfFailed(result);
+
+            // Assert
+            returned.ShouldBeSameAs(result);
+            var logEvent = TestCorrelator.GetLogEventsFromCurrentContext().Single();
+            logEvent.Level.ShouldBe(LogEventLevel.Error);
+            logEvent.MessageTemplate.Text.ShouldBe("Persistence failed");
+            logEvent.Exception.ShouldBeSameAs(exception);
+        }
+    }
+
+    [Test]
+    public void ShouldPreserveValueAndLogNothing_WhenLogIfFailedIsCalledOnSuccessfulGenericResult()
+    {
+        using (TestCorrelator.CreateContext())
+        {
+            // Arrange
+            var result = Result.Ok(42);
+
+            // Act
+            var returned = ResultExtensions.LogIfFailed(result);
+
+            // Assert
+            returned.ShouldBeSameAs(result);
+            returned.Value.ShouldBe(42);
+            TestCorrelator.GetLogEventsFromCurrentContext().ShouldBeEmpty();
+        }
+    }
+
+    [Test]
+    public void ShouldPreserveEachErrorLevel_WhenLogIfFailedIsCalledOnMixedGenericResult()
+    {
+        using (TestCorrelator.CreateContext())
+        {
+            // Arrange
+            var cancellation = new OperationCanceledException("Load library");
+            var persistence = new InvalidOperationException("Database unavailable");
+            var result = Result
+                .Fail<int>(new ExceptionalError(cancellation))
+                .WithError(new ExceptionalError(persistence));
+
+            // Act
+            var returned = ResultExtensions.LogIfFailed(result);
+
+            // Assert
+            returned.ShouldBeSameAs(result);
+            returned.Errors.Count.ShouldBe(2);
+            var events = TestCorrelator.GetLogEventsFromCurrentContext().ToList();
+            events.Select(x => x.Level).ShouldBe([LogEventLevel.Warning, LogEventLevel.Error]);
+            events[0].Exception.ShouldBeSameAs(cancellation);
+            events[1].Exception.ShouldBeSameAs(persistence);
+        }
+    }
 }

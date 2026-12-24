@@ -44,7 +44,7 @@ public static partial class ResultExtensions
                 break;
             case LogEventLevel.Error:
                 _log.Here(sourceFilePath, memberName, sourceLineNumber)
-                    .ErrorResult(e, messageTemplate, memberName, sourceFilePath, sourceLineNumber);
+                    .Error(e, messageTemplate, memberName, sourceFilePath, sourceLineNumber);
                 break;
             case LogEventLevel.Fatal:
                 _log.Here(sourceFilePath, memberName, sourceLineNumber)
