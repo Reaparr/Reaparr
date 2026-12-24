@@ -4,40 +4,25 @@ inputs:
     webhook:
         description: 'The Discord webhook URL for the changelog channel.'
         required: true
-    version:
-        description: 'The version of the release.'
+    tag:
+        description: 'Exact GitHub tag of the published release.'
         required: true
-    changelog:
-        description: 'The fully formatted changelog content.'
-        required: true
-    is-dev:
-        description: 'Whether the release is a development release.'
-        required: false
-        default: 'false'
 
 runs:
     using: 'composite'
     steps:
-        -   name: Post Changelog to Discord (Dev)
-            if: ${{ inputs.is-dev == 'true' }}
-            uses: sarisia/actions-status-discord@v1
-            with:
-                webhook: ${{ inputs.webhook }}
-                nodetail: true
-                title: "📝 Development Release Changelog - ${{ inputs.version }}"
-                color: 0xFF8C00 # Amber / Dev
-                description: ${{ inputs.changelog }}
-                username: Reaparr
-                avatar_url: "https://raw.githubusercontent.com/Reaparr/Reaparr/refs/heads/dev/export/reaparr/logo/reaparr-full-1024.png"
+        -   name: Fetch published release
+            shell: bash
+            env:
+                GH_TOKEN: ${{ github.token }}
+                RELEASE_TAG: ${{ inputs.tag }}
+            run: |
+                gh release view --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,url,body -- "$RELEASE_TAG" \
+                    > "$RUNNER_TEMP/discord-release.json"
 
-        -   name: Post Changelog to Discord (Stable)
-            if: ${{ inputs.is-dev != 'true' }}
-            uses: sarisia/actions-status-discord@v1
-            with:
-                webhook: ${{ inputs.webhook }}
-                nodetail: true
-                title: "📝 Stable Release Changelog - ${{ inputs.version }}"
-                color: 0xff0000 # Red / Stable
-                description: ${{ inputs.changelog }}
-                username: Reaparr
-                avatar_url: "https://raw.githubusercontent.com/Reaparr/Reaparr/refs/heads/dev/export/reaparr/logo/reaparr-full-1024.png"
+        -   name: Send changelog and confirm delivery
+            shell: bash
+            env:
+                DISCORD_WEBHOOK: ${{ inputs.webhook }}
+                RELEASE_TAG: ${{ inputs.tag }}
+            run: node .github/scripts/discord-changelog.mjs "$RELEASE_TAG" < "$RUNNER_TEMP/discord-release.json"
