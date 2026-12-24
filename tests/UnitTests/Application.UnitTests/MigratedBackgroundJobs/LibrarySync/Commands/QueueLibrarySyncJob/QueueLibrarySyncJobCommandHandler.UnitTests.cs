@@ -215,7 +215,8 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
             config.PlexMovieLibraryCount = 1;
         });
 
-        var library = IDbContext.PlexLibraries.First();
+        var dbContext = IDbContext;
+        var library = dbContext.PlexLibraries.First();
 
         var failedItem = new LibrarySyncJobQueue
         {
@@ -229,8 +230,8 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
             ErrorMessage = "Test error",
         };
 
-        await IDbContext.LibrarySyncJobQueues.AddAsync(failedItem, CancellationToken);
-        await IDbContext.SaveChangesAsync(CancellationToken);
+        await dbContext.LibrarySyncJobQueues.AddAsync(failedItem, CancellationToken);
+        (await dbContext.SaveChangesAsync(CancellationToken)).ShouldBe(1);
 
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<CheckQueuedPlexLibraryToSyncCommand>(), It.IsAny<CancellationToken>()))
@@ -642,7 +643,8 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
             config.PlexMovieLibraryCount = 1;
         });
 
-        var library = IDbContext.PlexLibraries.First();
+        var dbContext = IDbContext;
+        var library = dbContext.PlexLibraries.First();
 
         var cancelledItem = new LibrarySyncJobQueue
         {
@@ -654,8 +656,8 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
             CompletedAt = DateTime.UtcNow.AddHours(-1),
         };
 
-        await IDbContext.LibrarySyncJobQueues.AddAsync(cancelledItem, CancellationToken);
-        await IDbContext.SaveChangesAsync(CancellationToken);
+        await dbContext.LibrarySyncJobQueues.AddAsync(cancelledItem, CancellationToken);
+        (await dbContext.SaveChangesAsync(CancellationToken)).ShouldBe(1);
 
         var command = new QueueLibrarySyncJobCommand([library.Id]);
 
@@ -890,18 +892,18 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
             config.PlexMovieLibraryCount = 2;
         });
 
-        var libraries = IDbContext.PlexLibraries.ToList();
+        var dbContext = IDbContext;
+        var libraries = dbContext.PlexLibraries.OrderBy(x => x.Id).ToList();
         var queuedLibrary = libraries[0];
         var recentlySyncedLibrary = libraries[1];
-        var server = IDbContext.PlexServers.First();
-        await IDbContext
+        await dbContext
             .PlexLibraries.Where(x => x.Id == recentlySyncedLibrary.Id)
             .ExecuteUpdateAsync(x => x.SetProperty(y => y.SyncedAt, DateTime.UtcNow.AddHours(-1)), CancellationToken);
 
-        await IDbContext.LibrarySyncJobQueues.AddAsync(
+        await dbContext.LibrarySyncJobQueues.AddAsync(
             new LibrarySyncJobQueue
             {
-                PlexServerId = server.Id,
+                PlexServerId = queuedLibrary.PlexServerId,
                 PlexLibraryId = queuedLibrary.Id,
                 Priority = 1,
                 Status = LibrarySyncJobStatus.Queued,
@@ -909,7 +911,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
             },
             CancellationToken
         );
-        await IDbContext.SaveChangesAsync(CancellationToken);
+        (await dbContext.SaveChangesAsync(CancellationToken)).ShouldBe(1);
 
         var command = new QueueLibrarySyncJobCommand([queuedLibrary.Id, recentlySyncedLibrary.Id]);
 
@@ -943,7 +945,8 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
             config.PlexMovieLibraryCount = 1;
         });
 
-        var library = IDbContext.PlexLibraries.First();
+        var dbContext = IDbContext;
+        var library = dbContext.PlexLibraries.First();
 
         var queuedItem = new LibrarySyncJobQueue
         {
@@ -954,8 +957,8 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
             CreatedAt = DateTime.UtcNow,
         };
 
-        await IDbContext.LibrarySyncJobQueues.AddAsync(queuedItem, CancellationToken);
-        await IDbContext.SaveChangesAsync(CancellationToken);
+        await dbContext.LibrarySyncJobQueues.AddAsync(queuedItem, CancellationToken);
+        (await dbContext.SaveChangesAsync(CancellationToken)).ShouldBe(1);
 
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<CheckQueuedPlexLibraryToSyncCommand>(), It.IsAny<CancellationToken>()))
@@ -1302,16 +1305,19 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
             config.PlexTvShowLibraryCount = 2;
         });
 
-        var server = IDbContext.PlexServers.First();
-        var libraries = IDbContext.PlexLibraries.ToList();
+        var dbContext = IDbContext;
+        var server = dbContext.PlexServers.Single();
+        var libraries = dbContext.PlexLibraries.OrderBy(x => x.Id).ToList();
         var allLibraryIds = libraries.Select(x => x.Id).ToList();
-        var movieLibrary1 = libraries.First(x => x.Type == PlexMediaType.Movie);
-        var movieLibrary2 = libraries.Skip(1).First(x => x.Type == PlexMediaType.Movie);
-        var movieLibrary3 = libraries.Skip(2).First(x => x.Type == PlexMediaType.Movie);
-        var tvShowLibrary1 = libraries.First(x => x.Type == PlexMediaType.TvShow);
-        var tvShowLibrary2 = libraries.Skip(1).First(x => x.Type == PlexMediaType.TvShow);
+        var movies = libraries.Where(x => x.Type == PlexMediaType.Movie).ToList();
+        var tvShows = libraries.Where(x => x.Type == PlexMediaType.TvShow).ToList();
+        var movieLibrary1 = movies[0];
+        var movieLibrary2 = movies[1];
+        var movieLibrary3 = movies[2];
+        var tvShowLibrary1 = tvShows[0];
+        var tvShowLibrary2 = tvShows[1];
 
-        await IDbContext
+        await dbContext
             .PlexLibraries.Where(x => allLibraryIds.Contains(x.Id))
             .ExecuteUpdateAsync(
                 x =>
@@ -1352,8 +1358,8 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
             CreatedAt = DateTime.UtcNow,
         };
 
-        await IDbContext.LibrarySyncJobQueues.AddRangeAsync([completedItem, failedItem, queuedItem], CancellationToken);
-        await IDbContext.SaveChangesAsync(CancellationToken);
+        await dbContext.LibrarySyncJobQueues.AddRangeAsync([completedItem, failedItem, queuedItem], CancellationToken);
+        (await dbContext.SaveChangesAsync(CancellationToken)).ShouldBe(3);
 
         // Queue all libraries (some new, some existing with different statuses)
 
