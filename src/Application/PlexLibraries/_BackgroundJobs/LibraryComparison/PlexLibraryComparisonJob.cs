@@ -138,8 +138,8 @@ public class PlexLibraryComparisonJob : IJob
                     .CountAsync(x => x.Id == remoteLibrary.Id || x.Id == ownedLibrary.Id, cancellationToken);
                 if (currentCount != 2)
                 {
-                    context.SetResult(JobStatus.Cancelled, "Music library sync is no longer current");
-                    return;
+                    result = ResultExtensions.TaskIsCancelled("Music library sync is no longer current");
+                    break;
                 }
 
                 result = await _commandExecutor.Send(

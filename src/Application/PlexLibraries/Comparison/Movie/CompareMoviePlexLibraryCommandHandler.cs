@@ -98,7 +98,7 @@ public class CompareMoviePlexLibraryCommandHandler : ICommandHandler<CompareMovi
             cancellationToken
         );
         if (librarySnapshots.Remote is not { Syncing: false } || librarySnapshots.Owned is not { Syncing: false })
-            return ResultExtensions.TaskIsCancelled("Movie comparison superseded by a library change");
+            return ResultExtensions.TaskIsCancelled("Movie comparison superseded by a library change").LogIfFailed();
 
         // Load remote movies with their quality
         var remoteMovies = await _dbContext

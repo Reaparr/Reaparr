@@ -99,14 +99,15 @@ public class CompareTvShowPlexLibraryCommandHandler : ICommandHandler<CompareTvS
             cancellationToken
         );
         if (librarySnapshots.Remote is not { Syncing: false } || librarySnapshots.Owned is not { Syncing: false })
-            return ResultExtensions.TaskIsCancelled("TV comparison superseded by a library change");
+            return ResultExtensions.TaskIsCancelled("TV comparison superseded by a library change").LogIfFailed();
 
         // Only hit rows need to survive until publication, not the candidate graphs.
         var batches = new List<ComparisonBatch>();
         var lastRemoteShowId = 0;
         while (true)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            if (cancellationToken.IsCancellationRequested)
+                return ResultExtensions.TaskIsCancelled(nameof(CompareTvShowPlexLibraryCommandHandler)).LogIfFailed();
             var remoteShows = await LoadShowBatchAsync(
                 _dbContext,
                 remoteLibraryId,
@@ -184,14 +185,6 @@ public class CompareTvShowPlexLibraryCommandHandler : ICommandHandler<CompareTvS
                     seasonCount += batch.SeasonRows.Count;
                     episodeCount += batch.EpisodeRows.Count;
                 }
-
-                await EnsureLibrarySnapshotsUnchangedAsync(
-                    ctx,
-                    remoteLibraryId,
-                    ownedLibraryId,
-                    librarySnapshots,
-                    txCt
-                );
 
                 var state = await ctx
                     .PlexComparisonScopes.AsTracking()
