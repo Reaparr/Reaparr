@@ -9,7 +9,7 @@ public class ClearCompletedDownloadTasksByDownloadTaskKeyCommandMediaTypesUnitTe
     [Arguments(DownloadTaskType.MusicArtist)]
     [Arguments(DownloadTaskType.PhotoFolder)]
     [Arguments(DownloadTaskType.OtherVideo)]
-    public async Task ShouldDispatchOnlyCompletedTypedRootAndReturnExactCount_WhenClearingMixedStates(
+    public async Task ShouldRemoveOnlyCompletedTypedRootAndReturnExactCount_WhenClearingMixedStates(
         DownloadTaskType type
     )
     {
@@ -49,39 +49,20 @@ public class ClearCompletedDownloadTasksByDownloadTaskKeyCommandMediaTypesUnitTe
             DownloadStatus.Queued
         );
         var requestedKeys = before.Select(x => x.ToKey()).ToList();
-        if (type == DownloadTaskType.TvShow)
-        {
-            Mock.Mock<IDownloadTaskUpdateDispatcher>()
-                .Setup(x =>
-                    x.OnTasksDeletedAsync(
-                        It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.SequenceEqual(new[] { completedKey })),
-                        CancellationToken
-                    )
-                )
-                .Returns(Task.CompletedTask)
-                .Verifiable(Times.Once());
-            var clear = new ClearCompletedDownloadTasksByDownloadTaskKeyCommand(requestedKeys);
-            var cleared = await TestHandlerExecuteAsync<int>(clear);
-            cleared.IsSuccess.ShouldBeTrue();
-            cleared.Errors.Count.ShouldBe(0);
-            cleared.Value.ShouldBe(1);
-            (await TestHandlerExecuteAsync<int>(clear)).Value.ShouldBe(0);
-            (await dbContext.GetDownloadTaskKeysAsync(requestedKeys.Select(x => x.Id).ToList(), CancellationToken))
-                .OrderBy(x => x.Id)
-                .ShouldBe(requestedKeys.Where(x => x != completedKey).OrderBy(x => x.Id));
-            Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
-            Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
-            Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
-            return;
-        }
-        Mock.Mock<ICommandExecutor>()
+        var expected = before
+            .Where(x => x.Id != completedKey.Id)
+            .Flatten(x => x.Children)
+            .Select(x => x.ToKey())
+            .OrderBy(x => x.Id)
+            .ToArray();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
-                x.Send(
-                    It.Is<DeleteDownloadTasksByKeyCommand>(c => c.Keys.SequenceEqual(new[] { completedKey })),
+                x.OnTasksDeletedAsync(
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.SequenceEqual(new[] { completedKey })),
                     CancellationToken
                 )
             )
-            .ReturnsAsync(Result.Ok())
+            .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
 
         // Act
@@ -93,51 +74,102 @@ public class ClearCompletedDownloadTasksByDownloadTaskKeyCommandMediaTypesUnitTe
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
         result.Value.ShouldBe(1);
-        (await dbContext.GetDownloadTaskKeysAsync(requestedKeys.Select(x => x.Id).ToList(), CancellationToken))
+        using var after = IDbContext;
+        (await after.GetAllDownloadTasksByServerAsync(cancellationToken: CancellationToken))
+            .Flatten(x => x.Children)
+            .Select(x => x.ToKey())
             .OrderBy(x => x.Id)
-            .ShouldBe(requestedKeys.OrderBy(x => x.Id));
-        Mock.Mock<ICommandExecutor>().Verify();
-        Mock.Mock<ICommandExecutor>()
-            .Verify(
-                x =>
-                    x.Send(
-                        It.Is<DeleteDownloadTasksByKeyCommand>(c => !c.Keys.SequenceEqual(new[] { completedKey })),
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.Never()
-            );
+            .ShouldBe(expected);
+        var repeat = await TestHandlerExecuteAsync<int>(
+            new ClearCompletedDownloadTasksByDownloadTaskKeyCommand(requestedKeys)
+        );
+        repeat.IsSuccess.ShouldBeTrue();
+        repeat.Errors.ShouldBeEmpty();
+        repeat.Value.ShouldBe(0);
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
     }
 
     [Test]
-    public async Task ShouldClearCompletedPhotoFolderRoot()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldKeepActiveFilesUnderStaleCompletedParents(bool byServer)
     {
         await SetupDatabase(88411, config =>
         {
+            config.MovieDownloadTasksCount = 1;
+            config.IncludeMultiPartMovies = true;
             config.PlexPhotoLibraryCount = 1;
             config.PhotoFolderDownloadTasksCount = 1;
-            config.PhotoImageDownloadTasksCount = 1;
+            config.PhotoImageDownloadTasksCount = 2;
+            config.PlexMusicLibraryCount = 1;
+            config.MusicArtistDownloadTasksCount = 1;
+            config.MusicAlbumDownloadTasksCount = 1;
+            config.MusicTrackDownloadTasksCount = 1;
+            config.MusicTrackFileDownloadTasksCount = 2;
+            config.PlexOtherVideoLibraryCount = 1;
+            config.OtherVideoDownloadTasksCount = 1;
+            config.OtherVideoFileDownloadTasksCount = 2;
         });
-        var dbContext = IDbContext;
-        var roots = await dbContext.GetAllDownloadTasksByServerAsync(cancellationToken: CancellationToken);
-        var root = roots.Single();
-        root.DownloadTaskType.ShouldBe(DownloadTaskType.PhotoFolder);
-        var key = root.ToKey();
-        foreach (var node in new[] { root }.Flatten(x => x.Children))
-            await dbContext.SetDownloadStatus(node.ToKey(), DownloadStatus.Completed);
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x =>
-                x.Send(
-                    It.Is<DeleteDownloadTasksByKeyCommand>(c => c.Keys.SequenceEqual(new[] { key })),
-                    CancellationToken
+        using var db = IDbContext;
+        var roots = await db.GetAllDownloadTasksByServerAsync(cancellationToken: CancellationToken);
+        roots.Count.ShouldBe(4);
+        var completed = new List<DownloadTaskKey>();
+        var retained = new List<DownloadTaskKey>();
+        foreach (var root in roots)
+        {
+            var nodes = new[] { root }.Flatten(x => x.Children).ToList();
+            var files = nodes.Where(x => x.IsDownloadable).OrderBy(x => x.Id).ToArray();
+            files.Length.ShouldBe(2);
+            foreach (var node in nodes)
+            {
+                var status = node.Id == files[1].Id ? DownloadStatus.Moving : DownloadStatus.Completed;
+                (await db.SetDownloadStatus(node.ToKey(), status)).ShouldBe(1);
+                if (node.Id == files[0].Id)
+                    completed.Add(node.ToKey());
+                else
+                    retained.Add(node.ToKey());
+            }
+        }
+        var serverId = roots.Select(x => x.PlexServerId).Distinct().Single();
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        if (!byServer)
+            dispatcher
+                .Setup(x =>
+                    x.OnTasksDeletedAsync(
+                        It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys =>
+                            keys.OrderBy(k => k.Id).SequenceEqual(completed.OrderBy(k => k.Id))
+                        ),
+                        CancellationToken
+                    )
                 )
-            )
-            .ReturnsAsync(Result.Ok())
-            .Verifiable(Times.Once());
+                .Returns(Task.CompletedTask)
+                .Verifiable(Times.Once());
 
-        var result = await TestHandlerExecuteAsync<int>(new ClearCompletedDownloadTasksByDownloadTaskKeyCommand([key]));
+        var result = byServer
+            ? await new ClearCompletedDownloadTasksByServerIdCommandHandler(db).ExecuteAsync(
+                new ClearCompletedDownloadTasksByServerIdCommand(serverId),
+                CancellationToken
+            )
+            : await TestHandlerExecuteAsync<int>(
+                new ClearCompletedDownloadTasksByDownloadTaskKeyCommand(roots.Select(x => x.ToKey()).ToList())
+            );
 
         result.IsSuccess.ShouldBeTrue();
-        result.Value.ShouldBe(1);
-        Mock.Mock<ICommandExecutor>().Verify();
+        result.Errors.ShouldBeEmpty();
+        result.Value.ShouldBe(byServer ? 4 : 0);
+        using var after = IDbContext;
+        var survivors = await after.GetAllDownloadTasksByServerAsync(cancellationToken: CancellationToken);
+        survivors
+            .Flatten(x => x.Children)
+            .Select(x => x.ToKey())
+            .OrderBy(x => x.Id)
+            .ShouldBe(retained.OrderBy(x => x.Id));
+        foreach (var root in survivors)
+            (await after.GetDownloadStatusAsync(root.GetDownloadableChildTaskKeys().Single())).ShouldBe(
+                DownloadStatus.Moving
+            );
+        dispatcher.Verify();
+        dispatcher.VerifyNoOtherCalls();
     }
 }

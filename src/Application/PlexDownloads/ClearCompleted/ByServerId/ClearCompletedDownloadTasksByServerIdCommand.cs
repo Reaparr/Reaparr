@@ -24,12 +24,22 @@ public class ClearCompletedDownloadTasksByServerIdCommandHandler
         CancellationToken ct
     )
     {
-        var plexServerId = request.PlexServerId;
+        var result = await _dbContext.ExecuteTransactionAsync(
+            (_, token) => ClearAsync(request.PlexServerId, token),
+            ct
+        );
+        return result.LogIfFailed();
+    }
+
+    private async Task<int> ClearAsync(int plexServerId, CancellationToken ct)
+    {
         var totalRowsDeleted = 0;
 
         totalRowsDeleted += await _dbContext
             .DownloadTaskMovie.Where(x =>
-                x.DownloadStatus == DownloadStatus.Completed && x.PlexServerId == plexServerId
+                x.DownloadStatus == DownloadStatus.Completed
+                && x.PlexServerId == plexServerId
+                && !x.Children.Any(f => f.PlexServerId != plexServerId || f.DownloadStatus != DownloadStatus.Completed)
             )
             .ExecuteDeleteAsync(ct);
 
@@ -87,7 +97,10 @@ public class ClearCompletedDownloadTasksByServerIdCommandHandler
 
         totalRowsDeleted += await _dbContext
             .DownloadTaskPhotoFolders.Where(x =>
-                x.DownloadStatus == DownloadStatus.Completed && x.PlexServerId == plexServerId
+                x.DownloadStatus == DownloadStatus.Completed
+                && x.PlexServerId == plexServerId
+                && !x.Children.Any()
+                && !x.Files.Any(f => f.PlexServerId != plexServerId || f.DownloadStatus != DownloadStatus.Completed)
             )
             .ExecuteDeleteAsync(ct);
         totalRowsDeleted += await _dbContext
@@ -98,17 +111,39 @@ public class ClearCompletedDownloadTasksByServerIdCommandHandler
 
         totalRowsDeleted += await _dbContext
             .DownloadTaskMusicArtists.Where(x =>
-                x.DownloadStatus == DownloadStatus.Completed && x.PlexServerId == plexServerId
+                x.DownloadStatus == DownloadStatus.Completed
+                && x.PlexServerId == plexServerId
+                && !x.Children.Any(a =>
+                    a.PlexServerId != plexServerId
+                    || a.DownloadStatus != DownloadStatus.Completed
+                    || a.Children.Any(t =>
+                        t.PlexServerId != plexServerId
+                        || t.DownloadStatus != DownloadStatus.Completed
+                        || t.Children.Any(f =>
+                            f.PlexServerId != plexServerId || f.DownloadStatus != DownloadStatus.Completed
+                        )
+                    )
+                )
             )
             .ExecuteDeleteAsync(ct);
         totalRowsDeleted += await _dbContext
             .DownloadTaskMusicAlbums.Where(x =>
-                x.DownloadStatus == DownloadStatus.Completed && x.PlexServerId == plexServerId
+                x.DownloadStatus == DownloadStatus.Completed
+                && x.PlexServerId == plexServerId
+                && !x.Children.Any(t =>
+                    t.PlexServerId != plexServerId
+                    || t.DownloadStatus != DownloadStatus.Completed
+                    || t.Children.Any(f =>
+                        f.PlexServerId != plexServerId || f.DownloadStatus != DownloadStatus.Completed
+                    )
+                )
             )
             .ExecuteDeleteAsync(ct);
         totalRowsDeleted += await _dbContext
             .DownloadTaskMusicTracks.Where(x =>
-                x.DownloadStatus == DownloadStatus.Completed && x.PlexServerId == plexServerId
+                x.DownloadStatus == DownloadStatus.Completed
+                && x.PlexServerId == plexServerId
+                && !x.Children.Any(f => f.PlexServerId != plexServerId || f.DownloadStatus != DownloadStatus.Completed)
             )
             .ExecuteDeleteAsync(ct);
         totalRowsDeleted += await _dbContext
@@ -118,7 +153,9 @@ public class ClearCompletedDownloadTasksByServerIdCommandHandler
             .ExecuteDeleteAsync(ct);
         totalRowsDeleted += await _dbContext
             .DownloadTaskOtherVideos.Where(x =>
-                x.DownloadStatus == DownloadStatus.Completed && x.PlexServerId == plexServerId
+                x.DownloadStatus == DownloadStatus.Completed
+                && x.PlexServerId == plexServerId
+                && !x.Children.Any(f => f.PlexServerId != plexServerId || f.DownloadStatus != DownloadStatus.Completed)
             )
             .ExecuteDeleteAsync(ct);
         totalRowsDeleted += await _dbContext
@@ -129,6 +166,6 @@ public class ClearCompletedDownloadTasksByServerIdCommandHandler
 
         totalRowsDeleted += await _dbContext.DeleteOrphanedParentTasksByServerIdAsync(plexServerId, ct);
 
-        return Result.Ok(totalRowsDeleted);
+        return totalRowsDeleted;
     }
 }

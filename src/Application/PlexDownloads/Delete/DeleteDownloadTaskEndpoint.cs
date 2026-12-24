@@ -71,15 +71,7 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
         var descendants = new HashSet<Guid>();
         var selectedFiles = new List<DownloadTaskKey>();
         var expanded = new HashSet<Guid>();
-        foreach (
-            var parent in keys.Where(x =>
-                x.Type
-                    is DownloadTaskType.TvShow
-                        or DownloadTaskType.Season
-                        or DownloadTaskType.MusicArtist
-                        or DownloadTaskType.MusicAlbum
-            )
-        )
+        foreach (var parent in keys.Where(x => !x.Type.IsDownloadable()))
         {
             if (descendants.Contains(parent.Id))
                 continue;
@@ -89,31 +81,30 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
                 includeDisabledLibraries: true,
                 ct
             );
-            if (tree is null)
-                continue;
-            CollectChildren(tree, descendants, selectedFiles);
             expanded.Add(parent.Id);
+            if (tree is not null)
+                CollectChildren(tree, descendants, selectedFiles);
         }
 
-        HashSet<Guid>? photoIds = null;
+        var photoIds = selectedFiles.Where(x => x.Type == DownloadTaskType.PhotoAsset).Select(x => x.Id).ToHashSet();
         foreach (var key in keys)
         {
             // A second Stop on an explicitly selected child would also remove its plain file.
             if (descendants.Contains(key.Id))
                 continue;
             var photo = key.Type is DownloadTaskType.PhotoFolder or DownloadTaskType.PhotoAsset;
-            if (photo)
-            {
-                photoIds ??= [];
-                if (key.Type == DownloadTaskType.PhotoAsset)
-                    photoIds.Add(key.Id);
-                else
-                    photoIds.UnionWith((await _dbContext.GetDownloadableChildTaskKeys(key, ct)).Select(x => x.Id));
-            }
+            if (key.Type == DownloadTaskType.PhotoAsset)
+                photoIds.Add(key.Id);
 
             // Pause also settles waiting folder children and keeps their resume data if file cleanup fails.
             var stopResult = photo
-                ? await _commandExecutor.Send(new PauseDownloadTaskCommand(key.Id), ct)
+                ? await _commandExecutor.Send(
+                    new PauseDownloadTaskCommand(key.Id)
+                    {
+                        SelectedDescendantIds = key.Type == DownloadTaskType.PhotoFolder ? photoIds : null,
+                    },
+                    ct
+                )
                 : await _commandExecutor.Send(
                     new StopDownloadTaskCommand(key)
                     {
@@ -130,7 +121,7 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
         }
 
         // Different destinations can share a staging path. Clean them together after all stops have settled.
-        if (photoIds is { Count: > 0 })
+        if (photoIds.Count > 0)
         {
             var photos = await _dbContext
                 .DownloadTaskPhotoImageFiles.IgnoreQueryFilters(["IsEnabled"])
@@ -181,9 +172,13 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
             }
         }
 
-        if (selectedFiles.Count > 0)
+        // Stop handles individual titles and photo cleanup ran above. Only grouped selections skip idle parts.
+        if (keys.Any(x => x.Type.IsParent() && x.Type != DownloadTaskType.PhotoFolder))
         {
-            var cleanup = await DeletePausedPartials(selectedFiles, ct);
+            var cleanup = await DeletePausedPartials(
+                selectedFiles.FindAll(x => x.Type is DownloadTaskType.EpisodeData or DownloadTaskType.MusicTrackData),
+                ct
+            );
             if (cleanup.IsCancelledOrFailed)
             {
                 _telemetry.DownloadDeletionProcessed(req.DownloadTaskIds, keys, cleanup);

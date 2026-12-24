@@ -25,32 +25,56 @@ public class DeleteDownloadTasksByKeyCommandHandler : ICommandHandler<DeleteDown
 
     public async Task<Result> ExecuteAsync(DeleteDownloadTasksByKeyCommand command, CancellationToken ct)
     {
-        var affectedRootIds = await _dbContext.GetAffectedRootDownloadTaskIdsAsync(
-            command.Keys.Select(k => k.Id).ToList(),
+        var result = await _dbContext.ExecuteTransactionAsync(
+            async (db, token) =>
+            {
+                var requested = command.Keys.ToHashSet();
+                var keys = await db.GetDownloadTaskKeysAsync(command.Keys.Select(x => x.Id).ToList(), token);
+                keys.RemoveAll(x => !requested.Contains(x));
+                return await DeleteSelectedAsync(db, keys, command.PruneOnlyParentIds, token);
+            },
             ct
         );
-        var orphanParentCandidates = await GetOrphanParentCandidatesAsync(affectedRootIds, ct);
+        if (result.IsCancelledOrFailed)
+            return result.ToResult().LogIfFailed();
+
+        if (result.Value.Count > 0)
+            await _downloadTaskUpdateDispatcher.OnTasksDeletedAsync(result.Value, ct);
+        return Result.Ok();
+    }
+
+    // Both callers resolve their selection inside the same write transaction as the deletion.
+    internal static async Task<List<DownloadTaskKey>> DeleteSelectedAsync(
+        IReaparrDbContext db,
+        List<DownloadTaskKey> keys,
+        IReadOnlySet<Guid>? pruneOnly,
+        CancellationToken ct
+    )
+    {
+        if (keys.Count == 0)
+            return [];
+
+        var affectedRootIds = await db.GetAffectedRootDownloadTaskIdsAsync(keys.Select(k => k.Id).ToList(), ct);
+        var orphanParentCandidates = await GetOrphanParentCandidatesAsync(db, affectedRootIds, ct);
 
         // Group by type so each delete targets its own task table.
-        var direct = command.PruneOnlyParentIds is { } pruneOnly
-            ? command.Keys.Where(x => !pruneOnly.Contains(x.Id)).ToList()
-            : command.Keys;
+        var direct = pruneOnly is null ? keys : keys.FindAll(x => !pruneOnly.Contains(x.Id));
         var byType = direct.ToLookup(k => k.Type, k => k.Id);
 
-        await DeleteAsync(_dbContext.DownloadTaskMovie, DownloadTaskType.Movie);
-        await DeleteAsync(_dbContext.DownloadTaskMovieFile, DownloadTaskType.MovieData);
-        await DeleteAsync(_dbContext.DownloadTaskTvShow, DownloadTaskType.TvShow);
-        await DeleteAsync(_dbContext.DownloadTaskTvShowSeason, DownloadTaskType.Season);
-        await DeleteAsync(_dbContext.DownloadTaskTvShowEpisode, DownloadTaskType.Episode);
-        await DeleteAsync(_dbContext.DownloadTaskTvShowEpisodeFile, DownloadTaskType.EpisodeData);
-        await DeleteAsync(_dbContext.DownloadTaskPhotoFolders, DownloadTaskType.PhotoFolder);
-        await DeleteAsync(_dbContext.DownloadTaskPhotoImageFiles, DownloadTaskType.PhotoAsset);
-        await DeleteAsync(_dbContext.DownloadTaskMusicArtists, DownloadTaskType.MusicArtist);
-        await DeleteAsync(_dbContext.DownloadTaskMusicAlbums, DownloadTaskType.MusicAlbum);
-        await DeleteAsync(_dbContext.DownloadTaskMusicTracks, DownloadTaskType.MusicTrack);
-        await DeleteAsync(_dbContext.DownloadTaskMusicTrackFiles, DownloadTaskType.MusicTrackData);
-        await DeleteAsync(_dbContext.DownloadTaskOtherVideos, DownloadTaskType.OtherVideo);
-        await DeleteAsync(_dbContext.DownloadTaskOtherVideoFiles, DownloadTaskType.OtherVideoData);
+        await DeleteAsync(db.DownloadTaskMovie, DownloadTaskType.Movie);
+        await DeleteAsync(db.DownloadTaskMovieFile, DownloadTaskType.MovieData);
+        await DeleteAsync(db.DownloadTaskTvShow, DownloadTaskType.TvShow);
+        await DeleteAsync(db.DownloadTaskTvShowSeason, DownloadTaskType.Season);
+        await DeleteAsync(db.DownloadTaskTvShowEpisode, DownloadTaskType.Episode);
+        await DeleteAsync(db.DownloadTaskTvShowEpisodeFile, DownloadTaskType.EpisodeData);
+        await DeleteAsync(db.DownloadTaskPhotoFolders, DownloadTaskType.PhotoFolder);
+        await DeleteAsync(db.DownloadTaskPhotoImageFiles, DownloadTaskType.PhotoAsset);
+        await DeleteAsync(db.DownloadTaskMusicArtists, DownloadTaskType.MusicArtist);
+        await DeleteAsync(db.DownloadTaskMusicAlbums, DownloadTaskType.MusicAlbum);
+        await DeleteAsync(db.DownloadTaskMusicTracks, DownloadTaskType.MusicTrack);
+        await DeleteAsync(db.DownloadTaskMusicTrackFiles, DownloadTaskType.MusicTrackData);
+        await DeleteAsync(db.DownloadTaskOtherVideos, DownloadTaskType.OtherVideo);
+        await DeleteAsync(db.DownloadTaskOtherVideoFiles, DownloadTaskType.OtherVideoData);
 
         // Exclude roots that were already directly deleted above — orphan cleanup only
         // applies to roots whose children were removed, not roots deleted explicitly.
@@ -62,40 +86,19 @@ public class DeleteDownloadTasksByKeyCommandHandler : ICommandHandler<DeleteDown
                 .Concat(byType[DownloadTaskType.OtherVideo])
         );
         var orphanRootIds = affectedRootIds.Where(id => !directlyDeletedRootIds.Contains(id)).ToList();
-        await _dbContext.DeleteOrphanedParentTasksByRootIdsAsync(orphanRootIds, ct);
+        await db.DeleteOrphanedParentTasksByRootIdsAsync(orphanRootIds, ct);
 
-        var orphanDeletedParentKeys = await GetDeletedParentKeysAsync(orphanParentCandidates, ct);
+        var orphanDeletedParentKeys = await GetDeletedParentKeysAsync(db, orphanParentCandidates, ct);
 
-        // Notify front-end in a single batched deletion pass.
-        var notified = new HashSet<(Guid Id, DownloadTaskType Type)>();
-        var deletedKeys = new List<DownloadTaskKey>(direct.Count + orphanDeletedParentKeys.Count);
-        foreach (var key in direct)
-        {
-            if (notified.Add((key.Id, key.Type)))
-                deletedKeys.Add(key);
-        }
+        return direct.Union(orphanDeletedParentKeys).ToList();
 
-        foreach (var parentKey in orphanDeletedParentKeys)
-        {
-            if (notified.Add((parentKey.Id, parentKey.Type)))
-                deletedKeys.Add(parentKey);
-        }
-
-        if (deletedKeys.Count > 0)
-            await _downloadTaskUpdateDispatcher.OnTasksDeletedAsync(deletedKeys, ct);
-
-        return Result.Ok();
-
-        Task DeleteAsync<T>(IQueryable<T> tasks, DownloadTaskType type, DownloadTaskType? partType = null)
+        Task DeleteAsync<T>(IQueryable<T> tasks, DownloadTaskType type)
             where T : DownloadTaskBase =>
-            _dbContext.BulkDeleteByIdsAsync(
-                partType.HasValue ? byType[type].Concat(byType[partType.Value]) : byType[type],
-                (_, ids) => tasks.Where(x => ids.Contains(x.Id)),
-                ct
-            );
+            db.BulkDeleteByIdsAsync(byType[type], (_, ids) => tasks.Where(x => ids.Contains(x.Id)), ct);
     }
 
-    private async Task<List<DownloadTaskKey>> GetOrphanParentCandidatesAsync(
+    private static async Task<List<DownloadTaskKey>> GetOrphanParentCandidatesAsync(
+        IReaparrDbContext db,
         IReadOnlyCollection<Guid> rootIds,
         CancellationToken ct
     )
@@ -104,38 +107,20 @@ public class DeleteDownloadTasksByKeyCommandHandler : ICommandHandler<DeleteDown
             return [];
 
         var candidates = new List<DownloadTaskKey>();
-        await AddCandidatesAsync(_dbContext.DownloadTaskMovie.Where(x => rootIds.Contains(x.Id)).ProjectToKey());
-        await AddCandidatesAsync(_dbContext.DownloadTaskTvShow.Where(x => rootIds.Contains(x.Id)).ProjectToKey());
+        await AddCandidatesAsync(db.DownloadTaskMovie.Where(x => rootIds.Contains(x.Id)).ProjectToKey());
+        await AddCandidatesAsync(db.DownloadTaskTvShow.Where(x => rootIds.Contains(x.Id)).ProjectToKey());
+        await AddCandidatesAsync(db.DownloadTaskTvShowSeason.Where(x => rootIds.Contains(x.ParentId)).ProjectToKey());
         await AddCandidatesAsync(
-            _dbContext.DownloadTaskTvShowSeason.Where(x => rootIds.Contains(x.ParentId)).ProjectToKey()
+            db.DownloadTaskTvShowEpisode.Where(x => rootIds.Contains(x.Parent!.ParentId)).ProjectToKey()
         );
+        var photoFolderIds = await db.GetPhotoFolderDescendantIdsAsync(rootIds, ct);
+        await AddCandidatesAsync(db.DownloadTaskPhotoFolders.Where(x => photoFolderIds.Contains(x.Id)).ProjectToKey());
+        await AddCandidatesAsync(db.DownloadTaskMusicArtists.Where(x => rootIds.Contains(x.Id)).ProjectToKey());
+        await AddCandidatesAsync(db.DownloadTaskMusicAlbums.Where(x => rootIds.Contains(x.ParentId)).ProjectToKey());
         await AddCandidatesAsync(
-            _dbContext.DownloadTaskTvShowEpisode.Where(x => rootIds.Contains(x.Parent!.ParentId)).ProjectToKey()
+            db.DownloadTaskMusicTracks.Where(x => rootIds.Contains(x.Parent!.ParentId)).ProjectToKey()
         );
-        var photoFolders = await _dbContext
-            .DownloadTaskPhotoFolders.Select(x => new { x.Id, x.ParentId })
-            .ToListAsync(ct);
-        var photoFolderIds = rootIds.ToHashSet();
-        var pendingPhotoFolders = new Stack<Guid>(rootIds);
-        while (pendingPhotoFolders.TryPop(out var parentId))
-        {
-            foreach (var childId in photoFolders.Where(x => x.ParentId == parentId).Select(x => x.Id))
-            {
-                if (photoFolderIds.Add(childId))
-                    pendingPhotoFolders.Push(childId);
-            }
-        }
-        await AddCandidatesAsync(
-            _dbContext.DownloadTaskPhotoFolders.Where(x => photoFolderIds.Contains(x.Id)).ProjectToKey()
-        );
-        await AddCandidatesAsync(_dbContext.DownloadTaskMusicArtists.Where(x => rootIds.Contains(x.Id)).ProjectToKey());
-        await AddCandidatesAsync(
-            _dbContext.DownloadTaskMusicAlbums.Where(x => rootIds.Contains(x.ParentId)).ProjectToKey()
-        );
-        await AddCandidatesAsync(
-            _dbContext.DownloadTaskMusicTracks.Where(x => rootIds.Contains(x.Parent!.ParentId)).ProjectToKey()
-        );
-        await AddCandidatesAsync(_dbContext.DownloadTaskOtherVideos.Where(x => rootIds.Contains(x.Id)).ProjectToKey());
+        await AddCandidatesAsync(db.DownloadTaskOtherVideos.Where(x => rootIds.Contains(x.Id)).ProjectToKey());
 
         return candidates.DistinctBy(x => (x.Id, x.Type, x.PlexServerId, x.PlexLibraryId)).ToList();
 
@@ -143,7 +128,8 @@ public class DeleteDownloadTasksByKeyCommandHandler : ICommandHandler<DeleteDown
             candidates.AddRange(await query.ToListAsync(ct));
     }
 
-    private async Task<List<DownloadTaskKey>> GetDeletedParentKeysAsync(
+    private static async Task<List<DownloadTaskKey>> GetDeletedParentKeysAsync(
+        IReaparrDbContext db,
         IReadOnlyCollection<DownloadTaskKey> candidates,
         CancellationToken ct
     )
@@ -155,15 +141,15 @@ public class DeleteDownloadTasksByKeyCommandHandler : ICommandHandler<DeleteDown
 
         var existing = new HashSet<Guid>();
 
-        await AddExistingAsync(_dbContext.DownloadTaskMovie, DownloadTaskType.Movie);
-        await AddExistingAsync(_dbContext.DownloadTaskTvShow, DownloadTaskType.TvShow);
-        await AddExistingAsync(_dbContext.DownloadTaskTvShowSeason, DownloadTaskType.Season);
-        await AddExistingAsync(_dbContext.DownloadTaskTvShowEpisode, DownloadTaskType.Episode);
-        await AddExistingAsync(_dbContext.DownloadTaskPhotoFolders, DownloadTaskType.PhotoFolder);
-        await AddExistingAsync(_dbContext.DownloadTaskMusicArtists, DownloadTaskType.MusicArtist);
-        await AddExistingAsync(_dbContext.DownloadTaskMusicAlbums, DownloadTaskType.MusicAlbum);
-        await AddExistingAsync(_dbContext.DownloadTaskMusicTracks, DownloadTaskType.MusicTrack);
-        await AddExistingAsync(_dbContext.DownloadTaskOtherVideos, DownloadTaskType.OtherVideo);
+        await AddExistingAsync(db.DownloadTaskMovie, DownloadTaskType.Movie);
+        await AddExistingAsync(db.DownloadTaskTvShow, DownloadTaskType.TvShow);
+        await AddExistingAsync(db.DownloadTaskTvShowSeason, DownloadTaskType.Season);
+        await AddExistingAsync(db.DownloadTaskTvShowEpisode, DownloadTaskType.Episode);
+        await AddExistingAsync(db.DownloadTaskPhotoFolders, DownloadTaskType.PhotoFolder);
+        await AddExistingAsync(db.DownloadTaskMusicArtists, DownloadTaskType.MusicArtist);
+        await AddExistingAsync(db.DownloadTaskMusicAlbums, DownloadTaskType.MusicAlbum);
+        await AddExistingAsync(db.DownloadTaskMusicTracks, DownloadTaskType.MusicTrack);
+        await AddExistingAsync(db.DownloadTaskOtherVideos, DownloadTaskType.OtherVideo);
 
         return candidates.Where(x => !existing.Contains(x.Id)).ToList();
 

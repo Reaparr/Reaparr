@@ -33,22 +33,13 @@ public class ClearCompletedDownloadTasksByDownloadTaskIdEndpointUnitTests
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
                 x.OnTasksDeletedAsync(
-                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.Count == 5),
-                    It.IsAny<CancellationToken>()
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys =>
+                        keys.OrderBy(k => k.Id).SequenceEqual(expectedSelectedKeys)
+                    ),
+                    CancellationToken
                 )
             )
             .Returns(Task.CompletedTask)
-            .Verifiable(Times.Once());
-
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<DeleteDownloadTasksByKeyCommand>(), It.IsAny<CancellationToken>()))
-            .Returns(
-                (DeleteDownloadTasksByKeyCommand command, CancellationToken ct) =>
-                    new DeleteDownloadTasksByKeyCommandHandler(
-                        dbContext,
-                        Mock.Mock<IDownloadTaskUpdateDispatcher>().Object
-                    ).ExecuteAsync(command, ct)
-            )
             .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
@@ -58,7 +49,6 @@ public class ClearCompletedDownloadTasksByDownloadTaskIdEndpointUnitTests
                 (ClearCompletedDownloadTasksByDownloadTaskKeyCommand command, CancellationToken ct) =>
                     new ClearCompletedDownloadTasksByDownloadTaskKeyCommandHandler(
                         dbContext,
-                        Mock.Mock<ICommandExecutor>().Object,
                         Mock.Mock<IDownloadTaskUpdateDispatcher>().Object
                     ).ExecuteAsync(command, ct)
             )
@@ -102,8 +92,9 @@ public class ClearCompletedDownloadTasksByDownloadTaskIdEndpointUnitTests
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x => x.Send(It.IsAny<DeleteDownloadTasksByKeyCommand>(), It.IsAny<CancellationToken>()),
-                Times.Once()
+                Times.Never()
             );
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
         Mock.Mock<ITelemetry>().Verify();
     }
 
@@ -132,11 +123,6 @@ public class ClearCompletedDownloadTasksByDownloadTaskIdEndpointUnitTests
         var expectedFileIds = downloadTasks.SelectMany(x => x.Children).Select(x => x.Id).Order().ToArray();
 
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<DeleteDownloadTasksByKeyCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok())
-            .Verifiable(Times.Never());
-
-        Mock.Mock<ICommandExecutor>()
             .Setup(x =>
                 x.Send(It.IsAny<ClearCompletedDownloadTasksByDownloadTaskKeyCommand>(), It.IsAny<CancellationToken>())
             )
@@ -144,7 +130,6 @@ public class ClearCompletedDownloadTasksByDownloadTaskIdEndpointUnitTests
                 (ClearCompletedDownloadTasksByDownloadTaskKeyCommand command, CancellationToken ct) =>
                     new ClearCompletedDownloadTasksByDownloadTaskKeyCommandHandler(
                         dbContext,
-                        Mock.Mock<ICommandExecutor>().Object,
                         Mock.Mock<IDownloadTaskUpdateDispatcher>().Object
                     ).ExecuteAsync(command, ct)
             )
@@ -238,15 +223,6 @@ public class ClearCompletedDownloadTasksByDownloadTaskIdEndpointUnitTests
             .Verifiable(Times.Once());
 
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<DeleteDownloadTasksByKeyCommand>(), It.IsAny<CancellationToken>()))
-            .Returns(
-                (DeleteDownloadTasksByKeyCommand command, CancellationToken ct) =>
-                    new DeleteDownloadTasksByKeyCommandHandler(
-                        dbContext,
-                        Mock.Mock<IDownloadTaskUpdateDispatcher>().Object
-                    ).ExecuteAsync(command, ct)
-            );
-        Mock.Mock<ICommandExecutor>()
             .Setup(x =>
                 x.Send(It.IsAny<ClearCompletedDownloadTasksByDownloadTaskKeyCommand>(), It.IsAny<CancellationToken>())
             )
@@ -254,7 +230,6 @@ public class ClearCompletedDownloadTasksByDownloadTaskIdEndpointUnitTests
                 (ClearCompletedDownloadTasksByDownloadTaskKeyCommand command, CancellationToken ct) =>
                     new ClearCompletedDownloadTasksByDownloadTaskKeyCommandHandler(
                         dbContext,
-                        Mock.Mock<ICommandExecutor>().Object,
                         Mock.Mock<IDownloadTaskUpdateDispatcher>().Object
                     ).ExecuteAsync(command, ct)
             );

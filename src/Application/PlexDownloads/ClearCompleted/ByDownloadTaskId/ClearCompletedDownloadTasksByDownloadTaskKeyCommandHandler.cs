@@ -13,17 +13,14 @@ public class ClearCompletedDownloadTasksByDownloadTaskKeyCommandHandler
     : ICommandHandler<ClearCompletedDownloadTasksByDownloadTaskKeyCommand, Result<int>>
 {
     private readonly IReaparrDbContext _dbContext;
-    private readonly ICommandExecutor _commandExecutor;
     private readonly IDownloadTaskUpdateDispatcher _dispatcher;
 
     public ClearCompletedDownloadTasksByDownloadTaskKeyCommandHandler(
         IReaparrDbContext dbContext,
-        ICommandExecutor commandExecutor,
         IDownloadTaskUpdateDispatcher dispatcher
     )
     {
         _dbContext = dbContext;
-        _commandExecutor = commandExecutor;
         _dispatcher = dispatcher;
     }
 
@@ -32,165 +29,129 @@ public class ClearCompletedDownloadTasksByDownloadTaskKeyCommandHandler
         CancellationToken ct
     )
     {
-        var completedKeys = await _dbContext.GetDownloadTaskKeysByStatusAsync(
-            request.DownloadTaskKeys,
-            [DownloadStatus.Completed],
+        var result = await _dbContext.ExecuteTransactionAsync(
+            (db, token) => ClearAsync(db, request.DownloadTaskKeys, token),
             ct
         );
-
-        if (completedKeys.Count == 0)
-            return Result.Ok(0);
-
-        var tvKeys = completedKeys.FindAll(x =>
-            x.Type
-                is DownloadTaskType.TvShow
-                    or DownloadTaskType.Season
-                    or DownloadTaskType.Episode
-                    or DownloadTaskType.EpisodeData
-        );
-        var cleared = 0;
-        if (tvKeys.Count > 0)
-        {
-            var result = await _dbContext.ExecuteTransactionAsync((db, token) => ClearTvAsync(db, tvKeys, token), ct);
-            if (result.IsCancelledOrFailed)
-                return result.ToResult<int>().LogIfFailed();
-            if (result.Value.Notifications.Count > 0)
-                await _dispatcher.OnTasksDeletedAsync(result.Value.Notifications, ct);
-            cleared = result.Value.Count;
-            completedKeys.RemoveAll(x =>
-                x.Type
-                    is DownloadTaskType.TvShow
-                        or DownloadTaskType.Season
-                        or DownloadTaskType.Episode
-                        or DownloadTaskType.EpisodeData
-            );
-        }
-        if (completedKeys.Count == 0)
-            return Result.Ok(cleared);
-        var deleteResult = await _commandExecutor.Send(new DeleteDownloadTasksByKeyCommand(completedKeys), ct);
-
-        return deleteResult.IsFailed ? deleteResult.LogIfFailed() : Result.Ok(cleared + completedKeys.Count);
+        if (result.IsCancelledOrFailed)
+            return result.ToResult<int>().LogIfFailed();
+        if (result.Value.Notifications.Count > 0)
+            await _dispatcher.OnTasksDeletedAsync(result.Value.Notifications, ct);
+        return Result.Ok(result.Value.Count);
     }
 
-    private static async Task<(int Count, List<DownloadTaskKey> Notifications)> ClearTvAsync(
+    private static async Task<(int Count, List<DownloadTaskKey> Notifications)> ClearAsync(
         IReaparrDbContext db,
         List<DownloadTaskKey> requested,
         CancellationToken ct
     )
     {
-        // Recheck the selection under the write lock; a new version can arrive after the initial lookup.
         var keys = await db.GetDownloadTaskKeysByStatusAsync(requested, [DownloadStatus.Completed], ct);
+        var selection = requested.ToHashSet();
+        keys.RemoveAll(x => !selection.Contains(x));
+        if (keys.Count == 0)
+            return (0, []);
+
+        // A completed parent can have new, active children. Expand only the selected branches and
+        // delete completed files, never a parent by cascade. Empty ancestors are pruned afterwards.
+        var selected = keys.ToHashSet();
         var byType = keys.ToLookup(x => x.Type, x => x.Id);
-        var shows = byType[DownloadTaskType.TvShow].ToArray();
-        var seasons = byType[DownloadTaskType.Season].ToArray();
-        var episodes = byType[DownloadTaskType.Episode].ToArray();
-        var files = byType[DownloadTaskType.EpisodeData].ToArray();
-        var rootIds = await db.GetAffectedRootDownloadTaskIdsAsync(keys.Select(x => x.Id).ToArray(), ct);
-        var leaves = await db
-            .DownloadTaskTvShowEpisodeFile.Where(x =>
-                x.DownloadStatus == DownloadStatus.Completed
-                && (
-                    files.Contains(x.Id)
-                    || (episodes.Contains(x.ParentId) && x.PlexServerId == x.Parent!.PlexServerId)
-                    || (seasons.Contains(x.Parent!.ParentId) && x.PlexServerId == x.Parent.Parent!.PlexServerId)
-                    || (
-                        shows.Contains(x.Parent!.Parent!.ParentId)
-                        && x.PlexServerId == x.Parent.Parent.Parent!.PlexServerId
-                    )
+        var parents = new Dictionary<Guid, Guid>();
+        var pruneOnly = keys.Where(x => !x.Type.IsDownloadable()).Select(x => x.Id).ToHashSet();
+        await AddFilesAsync(db.DownloadTaskMovieFile, DownloadTaskType.MovieData, byType[DownloadTaskType.Movie]);
+        await AddFilesAsync(
+            db.DownloadTaskOtherVideoFiles,
+            DownloadTaskType.OtherVideoData,
+            byType[DownloadTaskType.OtherVideo]
+        );
+        var seasons = await AddParentsAsync(db.DownloadTaskTvShowSeason, byType[DownloadTaskType.TvShow]);
+        var episodes = await AddParentsAsync(
+            db.DownloadTaskTvShowEpisode,
+            seasons.Concat(byType[DownloadTaskType.Season])
+        );
+        await AddFilesAsync(
+            db.DownloadTaskTvShowEpisodeFile,
+            DownloadTaskType.EpisodeData,
+            episodes.Concat(byType[DownloadTaskType.Episode])
+        );
+        var albums = await AddParentsAsync(db.DownloadTaskMusicAlbums, byType[DownloadTaskType.MusicArtist]);
+        var tracks = await AddParentsAsync(
+            db.DownloadTaskMusicTracks,
+            albums.Concat(byType[DownloadTaskType.MusicAlbum])
+        );
+        await AddFilesAsync(
+            db.DownloadTaskMusicTrackFiles,
+            DownloadTaskType.MusicTrackData,
+            tracks.Concat(byType[DownloadTaskType.MusicTrack])
+        );
+        var folders = byType[DownloadTaskType.PhotoFolder].ToHashSet();
+        var level = folders.ToList();
+        while (level.Count > 0)
+        {
+            level = await AddParentsAsync(db.DownloadTaskPhotoFolders, level);
+            level.RemoveAll(id => !folders.Add(id));
+        }
+        await AddFilesAsync(db.DownloadTaskPhotoImageFiles, DownloadTaskType.PhotoAsset, folders);
+
+        var removed = await DeleteDownloadTasksByKeyCommandHandler.DeleteSelectedAsync(db, keys, pruneOnly, ct);
+        selected.IntersectWith(removed);
+        // The client drops a whole branch when its selected root disappears.
+        var clearedIds = selected.Select(x => x.Id).ToHashSet();
+        removed.RemoveAll(key =>
+        {
+            if (selected.Contains(key))
+                return false;
+            var id = key.Id;
+            while (parents.TryGetValue(id, out id))
+                if (clearedIds.Contains(id))
+                    return true;
+            return false;
+        });
+        return (selected.Count, removed);
+
+        async Task<List<Guid>> AddParentsAsync<T>(IQueryable<T> tasks, IEnumerable<Guid> parentIds)
+            where T : DownloadTaskParentBase
+        {
+            var ids = parentIds.Distinct().ToArray();
+            if (ids.Length == 0)
+                return [];
+            var rows = await tasks
+                .Where(x => ids.Contains(EF.Property<Guid>(x, "ParentId")))
+                .Select(x => new { x.Id, ParentId = EF.Property<Guid>(x, "ParentId") })
+                .ToListAsync(ct);
+            foreach (var row in rows)
+                parents[row.Id] = row.ParentId;
+            return rows.ConvertAll(x => x.Id);
+        }
+
+        async Task AddFilesAsync<T>(IQueryable<T> files, DownloadTaskType type, IEnumerable<Guid> parentIds)
+            where T : DownloadTaskFileBase
+        {
+            var ids = parentIds.Distinct().ToArray();
+            if (ids.Length == 0)
+                return;
+            var rows = await files
+                .Where(x =>
+                    x.DownloadStatus == DownloadStatus.Completed && ids.Contains(EF.Property<Guid>(x, "ParentId"))
                 )
-            )
-            .Select(x => new
+                .Select(x => new
+                {
+                    ParentId = EF.Property<Guid>(x, "ParentId"),
+                    Key = new DownloadTaskKey
+                    {
+                        Id = x.Id,
+                        Type = type,
+                        PlexServerId = x.PlexServerId,
+                        PlexLibraryId = x.PlexLibraryId,
+                    },
+                })
+                .ToListAsync(ct);
+            foreach (var row in rows)
             {
-                x.Id,
-                x.PlexServerId,
-                x.PlexLibraryId,
-                x.ParentId,
-            })
-            .ToListAsync(ct);
-        var removed = leaves
-            .Select(x => new DownloadTaskKey
-            {
-                Id = x.Id,
-                Type = DownloadTaskType.EpisodeData,
-                PlexServerId = x.PlexServerId,
-                PlexLibraryId = x.PlexLibraryId,
-            })
-            .ToHashSet();
-        await db.BulkDeleteByIdsAsync(
-            leaves.Select(x => x.Id),
-            (ctx, ids) => ctx.DownloadTaskTvShowEpisodeFile.Where(x => ids.Contains(x.Id)),
-            ct
-        );
-        var emptyEpisodes = await db
-            .DownloadTaskTvShowEpisode.Where(x => !x.Children.Any() && rootIds.Contains(x.Parent!.ParentId))
-            .Select(x => new
-            {
-                x.Id,
-                x.ParentId,
-                x.PlexServerId,
-                x.PlexLibraryId,
-            })
-            .ToListAsync(ct);
-        removed.UnionWith(
-            emptyEpisodes.Select(x => new DownloadTaskKey
-            {
-                Id = x.Id,
-                Type = DownloadTaskType.Episode,
-                PlexServerId = x.PlexServerId,
-                PlexLibraryId = x.PlexLibraryId,
-            })
-        );
-        await db.BulkDeleteByIdsAsync(
-            emptyEpisodes.Select(x => x.Id),
-            (ctx, ids) => ctx.DownloadTaskTvShowEpisode.Where(x => ids.Contains(x.Id) && !x.Children.Any()),
-            ct
-        );
-        var emptySeasons = await db
-            .DownloadTaskTvShowSeason.Where(x => !x.Children.Any() && rootIds.Contains(x.ParentId))
-            .Select(x => new
-            {
-                x.Id,
-                x.ParentId,
-                x.PlexServerId,
-                x.PlexLibraryId,
-            })
-            .ToListAsync(ct);
-        removed.UnionWith(
-            emptySeasons.Select(x => new DownloadTaskKey
-            {
-                Id = x.Id,
-                Type = DownloadTaskType.Season,
-                PlexServerId = x.PlexServerId,
-                PlexLibraryId = x.PlexLibraryId,
-            })
-        );
-        await db.BulkDeleteByIdsAsync(
-            emptySeasons.Select(x => x.Id),
-            (ctx, ids) => ctx.DownloadTaskTvShowSeason.Where(x => ids.Contains(x.Id) && !x.Children.Any()),
-            ct
-        );
-        var emptyShows = await db
-            .DownloadTaskTvShow.Where(x => rootIds.Contains(x.Id) && !x.Children.Any())
-            .ProjectToKey()
-            .ToListAsync(ct);
-        removed.UnionWith(emptyShows);
-        await db.BulkDeleteByIdsAsync(
-            emptyShows.Select(x => x.Id),
-            (ctx, ids) => ctx.DownloadTaskTvShow.Where(x => ids.Contains(x.Id) && !x.Children.Any()),
-            ct
-        );
-        // A selected parent deletion already removes its entire subtree from the client.
-        var selected = keys.Where(removed.Contains).Select(x => x.Id).ToHashSet();
-        var hidden = new HashSet<Guid>();
-        foreach (var season in emptySeasons)
-            if (selected.Contains(season.ParentId))
-                hidden.Add(season.Id);
-        foreach (var episode in emptyEpisodes)
-            if (selected.Contains(episode.ParentId) || hidden.Contains(episode.ParentId))
-                hidden.Add(episode.Id);
-        foreach (var leaf in leaves)
-            if (selected.Contains(leaf.ParentId) || hidden.Contains(leaf.ParentId))
-                hidden.Add(leaf.Id);
-        return (selected.Count, removed.Where(x => !hidden.Contains(x.Id) || selected.Contains(x.Id)).ToList());
+                parents[row.Key.Id] = row.ParentId;
+                if (!selected.Contains(row.Key))
+                    keys.Add(row.Key);
+            }
+        }
     }
 }
