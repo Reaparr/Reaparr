@@ -15,19 +15,7 @@ public sealed class GetPhotoAlbumMediaByTypeCommandValidator : AbstractValidator
             .ChildRules(filter =>
             {
                 filter.RuleFor(x => x.MediaType).Equal(PlexMediaType.PhotoAlbum);
-                filter.RuleFor(x => x.ComparisonState).Null().When(x => !x.MediaType.SupportsComparison());
-                filter
-                    .RuleFor(x => x.ComparisonState)
-                    .Must(x =>
-                        x
-                            is null
-                                or PlexMediaComparisonState.NotCompared
-                                or PlexMediaComparisonState.Pending
-                                or PlexMediaComparisonState.Owned
-                                or PlexMediaComparisonState.Missing
-                                or PlexMediaComparisonState.Partial
-                    )
-                    .When(x => x.MediaType == PlexMediaType.MusicArtist);
+                filter.RuleFor(x => x.ComparisonState).Null();
                 filter
                     .RuleFor(x => x.Parameters.Sort)
                     .Must((value, sort) => sort.IsSupportedSort(value.MediaType))

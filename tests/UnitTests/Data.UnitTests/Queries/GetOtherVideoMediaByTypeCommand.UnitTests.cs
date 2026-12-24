@@ -6,6 +6,31 @@ namespace Reaparr.Data.UnitTests;
 public class GetOtherVideoMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetOtherVideoMediaByTypeCommand>
 {
     [Test]
+    [Arguments(PlexMediaComparisonState.Missing)]
+    [Arguments(PlexMediaComparisonState.PartialAndHigherQuality)]
+    public void ShouldRejectComparisonFilterOnce_WhenBrowsingOtherVideos(PlexMediaComparisonState state)
+    {
+        // Arrange
+        var command = new GetOtherVideoMediaByTypeCommand(
+            new MediaQueryFilter
+            {
+                MediaType = PlexMediaType.OtherVideos,
+                PlexLibraryId = 1,
+                ComparisonState = state,
+                FilterOfflineMedia = false,
+                FilterOwnedMedia = false,
+                Parameters = new FlexQueryParameters(),
+            }
+        );
+
+        // Act
+        var result = new GetOtherVideoMediaByTypeCommandValidator().Validate(command);
+
+        // Assert
+        result.Errors.ShouldHaveSingleItem().PropertyName.ShouldBe("Filter.ComparisonState");
+    }
+
+    [Test]
     [Arguments(false, "Actors")]
     [Arguments(true, "Actors")]
     [Arguments(false, "Countries")]

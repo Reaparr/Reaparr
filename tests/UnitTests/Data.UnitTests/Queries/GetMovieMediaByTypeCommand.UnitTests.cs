@@ -50,6 +50,11 @@ public class GetMovieMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetMovieM
             }
         );
 
+        var expectedIds = await dbContext
+            .PlexMovies.Where(x => x.PlexLibraryId == targetLibraryId)
+            .Select(x => x.Id)
+            .ToListAsync(CancellationToken);
+        expectedIds.Count.ShouldBe(6);
         var projectedLibraryIds = new List<int?>();
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<ApplyComparisonStateCommand>(), It.IsAny<CancellationToken>()))
@@ -64,7 +69,8 @@ public class GetMovieMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetMovieM
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        result.Value.Items.ShouldNotBeEmpty();
+        result.Errors.ShouldBeEmpty();
+        AssertReturnedExactMovies(result.Value, expectedIds);
         result.Value.Items.ShouldAllBe(x => x.PlexLibraryId == targetLibraryId);
         projectedLibraryIds.ShouldBe([targetLibraryId]);
         Mock.Mock<ICommandExecutor>().Verify();
@@ -228,6 +234,11 @@ public class GetMovieMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetMovieM
             cfg.PlexMovieLibraryCount = 2;
             cfg.MovieCount = 4;
         });
+        var expected = await IDbContext
+            .PlexMovies.OrderBy(x => x.Id)
+            .Select(x => new { x.Id, x.PlexLibraryId })
+            .ToListAsync(CancellationToken);
+        expected.Select(x => x.PlexLibraryId).Distinct().Count().ShouldBe(2);
 
         var command = new GetMovieMediaByTypeCommand(
             new MediaQueryFilter
@@ -251,8 +262,9 @@ public class GetMovieMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetMovieM
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        result.Value.Items.ShouldNotBeEmpty();
-        result.Value.Items.Select(x => x.PlexLibraryId).Distinct().Count().ShouldBe(2);
+        result.Errors.ShouldBeEmpty();
+        result.Value.TotalCount.ShouldBe(expected.Count);
+        result.Value.Items.OrderBy(x => x.Id).Select(x => new { x.Id, x.PlexLibraryId }).ShouldBe(expected);
     }
 
     [Test]
@@ -1331,8 +1343,15 @@ public class GetMovieMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetMovieM
         {
             cfg.PlexServerCount = 1;
             cfg.PlexMovieLibraryCount = 1;
-            cfg.MovieCount = 10;
+            cfg.MovieCount = 5;
         });
+        var dbContext = IDbContext;
+        var movies = await dbContext.PlexMovies.AsTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        int[] years = [2020, 2001, 1999, 2001, 2010];
+        movies.Count.ShouldBe(years.Length);
+        for (var i = 0; i < years.Length; i++)
+            movies[i].Year = years[i];
+        await dbContext.SaveChangesAsync(CancellationToken);
 
         var command = new GetMovieMediaByTypeCommand(
             new MediaQueryFilter
@@ -1356,9 +1375,12 @@ public class GetMovieMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetMovieM
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        result.Value.Items.Count.ShouldBe(2);
-        result.Value.NavigationIndexes.ShouldNotBeEmpty();
-        result.Value.NavigationIndexes.Max(x => x.Index).ShouldBeLessThan(result.Value.TotalCount);
+        result.Errors.ShouldBeEmpty();
+        result.Value.TotalCount.ShouldBe(years.Length);
+        result.Value.Items.Select(x => x.Year).ShouldBe([1999, 2001]);
+        result
+            .Value.NavigationIndexes.Select(x => (x.Label, x.Index))
+            .ShouldBe([("1999", 0), ("2001", 1), ("2010", 3), ("2020", 4)]);
     }
 
     [Test]
@@ -1368,9 +1390,12 @@ public class GetMovieMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetMovieM
         await SetupDatabase(70015, cfg =>
         {
             cfg.PlexServerCount = 1;
-            cfg.PlexMovieLibraryCount = 1;
-            cfg.MovieCount = 10;
+            cfg.PlexMovieLibraryCount = 2;
+            cfg.MovieCount = 4;
         });
+        var dbContext = IDbContext;
+        var movieIds = await dbContext.PlexMovies.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken);
+        await SetAllLibrarySortIndexRegressionDataAsync(dbContext, movieIds);
 
         var page1 = new GetMovieMediaByTypeCommand(
             new MediaQueryFilter
@@ -1383,7 +1408,7 @@ public class GetMovieMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetMovieM
                 {
                     Page = 1,
                     PageSize = 3,
-                    Sort = null,
+                    Sort = "Title:asc",
                     Filter = null,
                 },
             }
@@ -1399,7 +1424,7 @@ public class GetMovieMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetMovieM
                 {
                     Page = 2,
                     PageSize = 3,
-                    Sort = null,
+                    Sort = "Title:asc",
                     Filter = null,
                 },
             }
@@ -1407,15 +1432,21 @@ public class GetMovieMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetMovieM
 
         // Act
         var resultPage1 = await TestHandlerExecuteAsync<PagedMediaQueryResult>(page1);
-        var page1Ids = resultPage1.Value.Items.Select(x => x.Id).ToList();
-
         var resultPage2 = await TestHandlerExecuteAsync<PagedMediaQueryResult>(page2);
-        var page2Ids = resultPage2.Value.Items.Select(x => x.Id).ToList();
 
         // Assert
         resultPage1.IsSuccess.ShouldBeTrue();
+        resultPage1.Errors.ShouldBeEmpty();
         resultPage2.IsSuccess.ShouldBeTrue();
-        page1Ids.ShouldNotBe(page2Ids);
+        resultPage2.Errors.ShouldBeEmpty();
+        resultPage1.Value.TotalCount.ShouldBe(8);
+        resultPage2.Value.TotalCount.ShouldBe(8);
+        resultPage1
+            .Value.Items.Select(x => (x.Id, x.SortIndex))
+            .ShouldBe([(movieIds[1], 1), (movieIds[3], 2), (movieIds[2], 3)]);
+        resultPage2
+            .Value.Items.Select(x => (x.Id, x.SortIndex))
+            .ShouldBe([(movieIds[5], 4), (movieIds[7], 5), (movieIds[6], 6)]);
     }
 
     [Test]
