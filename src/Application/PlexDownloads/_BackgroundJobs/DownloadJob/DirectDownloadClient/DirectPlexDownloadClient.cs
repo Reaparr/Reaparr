@@ -151,21 +151,21 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
 
         if (ensureDirectoryResult.IsFailed)
         {
-            var status = DownloadDirectoryAccessDeniedError.IsAccessDenied(ensureDirectoryResult)
+            var status =
+                DownloadDirectoryAccessDeniedError.IsAccessDenied(ensureDirectoryResult)
                 || ensureDirectoryResult.HasError<DownloadDirectoryInvalidPathError>()
-                ? Domain.DownloadStatus.Paused
-                : Domain.DownloadStatus.StorageError;
+                    ? Domain.DownloadStatus.Paused
+                    : Domain.DownloadStatus.StorageError;
             await SetDownloadStatusAsync(status, ensureDirectoryResult);
             return ensureDirectoryResult;
         }
 
-        _reservation = _outputs.TryReserve(
-            downloadTask.DownloadFilePath.RemoveReapTempSuffix(),
-            downloadTask.DirectDownloadSnapshot?.FileName
-        );
+        _reservation = await _outputs.TryReserveAsync(_dbContext, downloadTask, cancellationToken);
         if (_reservation is null)
         {
-            var conflict = Result.Fail(new ExceptionalError(new IOException("Another download owns this output file.")));
+            var conflict = Result.Fail(
+                new ExceptionalError(new IOException("Another download owns this output file."))
+            );
             await SetDownloadStatusAsync(Domain.DownloadStatus.StorageError, conflict);
             return conflict;
         }

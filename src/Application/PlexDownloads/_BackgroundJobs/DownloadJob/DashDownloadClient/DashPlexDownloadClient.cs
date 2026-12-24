@@ -110,10 +110,11 @@ public class DashPlexDownloadClient : IPlexDownloadClient
 
         if (ensureDirectoryResult.IsFailed)
         {
-            var status = DownloadDirectoryAccessDeniedError.IsAccessDenied(ensureDirectoryResult)
+            var status =
+                DownloadDirectoryAccessDeniedError.IsAccessDenied(ensureDirectoryResult)
                 || ensureDirectoryResult.HasError<DownloadDirectoryInvalidPathError>()
-                ? DownloadStatus.Paused
-                : DownloadStatus.StorageError;
+                    ? DownloadStatus.Paused
+                    : DownloadStatus.StorageError;
             var storageErrorResult = await SetDownloadStatusAsync(status, ensureDirectoryResult);
             if (storageErrorResult.IsFailed)
                 return storageErrorResult.LogIfFailed();
@@ -143,10 +144,12 @@ public class DashPlexDownloadClient : IPlexDownloadClient
             await _notificationHubService.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks);
         }
 
-        _reservation = _outputs.TryReserve(downloadTask.DownloadFilePath.RemoveReapTempSuffix());
+        _reservation = await _outputs.TryReserveAsync(_dbContext, downloadTask, cancellationToken);
         if (_reservation is null)
         {
-            var conflict = Result.Fail(new ExceptionalError(new IOException("Another download owns this output file.")));
+            var conflict = Result.Fail(
+                new ExceptionalError(new IOException("Another download owns this output file."))
+            );
             await SetDownloadStatusAsync(DownloadStatus.StorageError, conflict);
             return conflict;
         }

@@ -1,21 +1,70 @@
 namespace Reaparr.Application.UnitTests;
 
-public class DownloadOutputPathsUnitTests
+public class DownloadOutputPathsUnitTests : BaseUnitTest
 {
     [Test]
-    public void ShouldExcludeOverlappingWritersUntilRelease()
+    public async Task ShouldExcludeOverlappingWritersUntilRelease()
     {
-        var outputs = new DownloadOutputPaths();
-        using (var first = outputs.TryReserve("movie.mkv", "legacy.mkv"))
+        await SetupDatabase(84031, config => config.MovieDownloadTasksCount = 2);
+        var db = IDbContext;
+        var files = await db.DownloadTaskMovieFile.OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+        var first = files[0];
+        var other = files[1];
+        var legacy = Path.Combine(first.DownloadDirectory, "legacy.mkv");
+        first.DirectDownloadSnapshot = new DirectDownloadSnapshot
         {
-            first.ShouldNotBeNull();
-            outputs.TryReserve(Path.Combine(".", "movie.mkv")).ShouldBeNull();
-            outputs.TryReserve("other.mkv", "legacy.mkv").ShouldBeNull();
-            using var independent = outputs.TryReserve("other.mkv");
+            FileName = legacy,
+            DownloadingFileExtension = FilePathExtensions.TempDownloadFileSuffix,
+            SaveProgress = 50,
+            TotalFileSize = 10,
+            Status = 1,
+            Urls = [],
+            Chunks = [],
+            IsSupportDownloadInRange = true,
+        };
+        var outputs = new DownloadOutputPaths();
+        using (var writer = await outputs.TryReserveAsync(db, first, CancellationToken))
+        {
+            writer.ShouldNotBeNull();
+            outputs
+                .TryReservePartial(Path.Combine(first.DownloadDirectory, ".", Path.GetFileName(first.DownloadFilePath)))
+                .ShouldBeNull();
+            outputs.TryReservePartial(first.DownloadFilePath.RemoveReapTempSuffix()).ShouldBeNull();
+            outputs.TryReservePartial(legacy + FilePathExtensions.TempDownloadFileSuffix).ShouldBeNull();
+            other.DirectDownloadSnapshot = first.DirectDownloadSnapshot;
+            (await outputs.TryReserveAsync(db, other, CancellationToken)).ShouldBeNull();
+            other.DirectDownloadSnapshot = null;
+            using var independent = await outputs.TryReserveAsync(db, other, CancellationToken);
             independent.ShouldNotBeNull();
         }
 
-        using var next = outputs.TryReserve("legacy.mkv", "movie.mkv");
+        using var next = await outputs.TryReserveAsync(db, first, CancellationToken);
         next.ShouldNotBeNull();
+    }
+
+    [Test]
+    [Arguments(DownloadStatus.DownloadFinished)]
+    [Arguments(DownloadStatus.Moving)]
+    [Arguments(DownloadStatus.MovePaused)]
+    [Arguments(DownloadStatus.AutoMovePaused)]
+    [Arguments(DownloadStatus.MoveError)]
+    [Arguments(DownloadStatus.MoveFinished)]
+    public async Task ShouldProtectTransferSourceAfterRestartUntilCompletion(DownloadStatus status)
+    {
+        await SetupDatabase(84032, config => config.MovieDownloadTasksCount = 2);
+        var db = IDbContext;
+        var files = await db.DownloadTaskMovieFile.OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+        var owner = files[0];
+        var contender = files[1];
+        contender.DirectoryMeta.DownloadRootPath = owner.DirectoryMeta.DownloadRootPath;
+        contender.DirectoryMeta.MovieFolder = owner.DirectoryMeta.MovieFolder;
+        contender.FileName = owner.FileName;
+        await db.SetDownloadStatus(owner.ToKey(), status);
+        var outputs = new DownloadOutputPaths();
+        (await outputs.TryReserveAsync(db, contender, CancellationToken)).ShouldBeNull();
+        (await outputs.TryReserveAsync(db, contender, CancellationToken, deleting: true)).ShouldBeNull();
+        await db.SetDownloadStatus(owner.ToKey(), DownloadStatus.Completed);
+        using var released = await outputs.TryReserveAsync(db, contender, CancellationToken);
+        released.ShouldNotBeNull();
     }
 }

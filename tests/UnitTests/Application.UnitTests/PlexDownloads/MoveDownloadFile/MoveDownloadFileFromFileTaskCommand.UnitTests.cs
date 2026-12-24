@@ -235,6 +235,23 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         (await dbContext.GetDownloadTaskFileAsync(key, CancellationToken))!.DownloadStatus.ShouldBe(
             DownloadStatus.DownloadFinished
         );
+        if (family == PlexMediaType.Movie && strategy is "normal" or "renamed")
+        {
+            // The writer has been disposed. A new writer must not create a competing partial before move.
+            var contender = await dbContext
+                .DownloadTaskMovieFile.AsNoTracking()
+                .SingleAsync(x => x.Id == control.Id, CancellationToken);
+            contender.DirectoryMeta.DownloadRootPath = target.DirectoryMeta.DownloadRootPath;
+            contender.DirectoryMeta.MovieFolder = target.DirectoryMeta.MovieFolder;
+            contender.FileName = target.FileName;
+            contender.DownloadFilePath.ShouldBe(sourcePath);
+            using var admission = await new DownloadOutputPaths().TryReserveAsync(
+                dbContext,
+                contender,
+                CancellationToken
+            );
+            admission.ShouldBeNull();
+        }
         using var progress = new Subject<IDownloadFileTransferProgress>();
         var updates = new List<IDownloadFileTransferProgress>();
         var subjectCompleted = false;

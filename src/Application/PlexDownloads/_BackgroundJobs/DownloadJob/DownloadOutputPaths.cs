@@ -1,6 +1,6 @@
 namespace Reaparr.Application;
 
-/// <summary>Shared by direct and DASH clients until their writers have been disposed.</summary>
+/// <summary>Coordinates staging paths for download writers and destructive cleanup.</summary>
 public sealed class DownloadOutputPaths
 {
     private readonly Lock _gate = new();
@@ -8,28 +8,99 @@ public sealed class DownloadOutputPaths
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal
     );
 
-    internal IDisposable? TryReserve(string output, string? resumeOutput = null)
+    internal async Task<IDisposable?> TryReserveAsync(
+        IReaparrDbContext db,
+        DownloadTaskFileBase task,
+        CancellationToken cancellationToken,
+        bool deleting = false
+    )
     {
-        var path = Path.GetFullPath(output);
-        var resume = string.IsNullOrEmpty(resumeOutput) ? null : Path.GetFullPath(resumeOutput);
+        var partial = Path.GetFullPath(task.DownloadFilePath);
+        var paths = new HashSet<string>(_active.Comparer) { partial, partial.RemoveReapTempSuffix() };
+        if (deleting)
+            paths.Add(Path.GetFullPath(task.GetLegacyPartialPath()));
+        else if (task.DirectDownloadSnapshot is { FileName.Length: > 0 } snapshot)
+        {
+            paths.Add(Path.GetFullPath(snapshot.FileName));
+            paths.Add(Path.GetFullPath(snapshot.FileName + snapshot.DownloadingFileExtension));
+        }
+
+        // Take the writer lock first: the previous writer commits DownloadFinished before releasing it.
+        // The persisted transfer phase then protects both possible sources, even after process restart.
+        var reservation = TryReserve(paths);
+        if (reservation is null)
+            return null;
+
+        var acquired = false;
+        try
+        {
+            var owners = await Transfers(db.DownloadTaskMovieFile, DownloadTaskType.MovieData)
+                .Concat(Transfers(db.DownloadTaskTvShowEpisodeFile, DownloadTaskType.EpisodeData))
+                .Concat(Transfers(db.DownloadTaskMusicTrackFiles, DownloadTaskType.MusicTrackData))
+                .Concat(Transfers(db.DownloadTaskPhotoImageFiles, DownloadTaskType.PhotoAsset))
+                .Concat(Transfers(db.DownloadTaskOtherVideoFiles, DownloadTaskType.OtherVideoData))
+                .ToListAsync(cancellationToken);
+            foreach (var owner in owners)
+            {
+                var directory = owner.Directory.GetDownloadDirectory(owner.Type);
+                if (string.IsNullOrEmpty(directory) || owner.Name.TryClampDownloadFileName(directory) is not { } name)
+                    continue;
+                var plain = Path.GetFullPath(Path.Combine(directory, name));
+                if (paths.Contains(plain) || paths.Contains(plain + FilePathExtensions.TempDownloadFileSuffix))
+                    return null;
+            }
+
+            acquired = true;
+            return reservation;
+        }
+        finally
+        {
+            if (!acquired)
+                reservation.Dispose();
+        }
+
+        IQueryable<TransferSource> Transfers<T>(IQueryable<T> files, DownloadTaskType type)
+            where T : DownloadTaskFileBase =>
+            files
+                .IgnoreQueryFilters()
+                .Where(x => x.Id != task.Id && _transferStatuses.Contains(x.DownloadStatus))
+                .Select(x => new TransferSource
+                {
+                    Type = type,
+                    Directory = x.DirectoryMeta,
+                    Name = x.FileName,
+                });
+    }
+
+    private static readonly DownloadStatus[] _transferStatuses = Enum.GetValues<DownloadStatus>()
+        .Where(status =>
+            status != DownloadStatus.Unknown && status.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer
+        )
+        .ToArray();
+
+    private sealed record TransferSource
+    {
+        public required DownloadTaskType Type { get; init; }
+        public required DownloadTaskDirectory Directory { get; init; }
+        public required string Name { get; init; }
+    }
+
+    internal IDisposable? TryReservePartial(string path) =>
+        TryReserve(new HashSet<string>(_active.Comparer) { Path.GetFullPath(path) });
+
+    private IDisposable? TryReserve(HashSet<string> paths)
+    {
         lock (_gate)
         {
-            if (_active.Contains(path) || (resume is not null && _active.Contains(resume)))
+            if (_active.Overlaps(paths))
                 return null;
-
-            _active.Add(path);
-            if (resume is not null)
-                _active.Add(resume);
+            _active.UnionWith(paths);
         }
 
         return System.Reactive.Disposables.Disposable.Create(() =>
         {
             lock (_gate)
-            {
-                _active.Remove(path);
-                if (resume is not null)
-                    _active.Remove(resume);
-            }
+                _active.ExceptWith(paths);
         });
     }
 }
