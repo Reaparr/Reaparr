@@ -316,8 +316,7 @@ export interface DebugSettingsDTO {
 }
 
 export interface DeletePlexServerJobUpdateDTO {
-  /** @default "" */
-  category: string;
+  category: PlexServerDeletionCategory;
   /**
    * @format int32
    * @default 0
@@ -1873,6 +1872,22 @@ export interface PlexServerDTO {
   publicAddressMatches: boolean;
   relay: boolean;
   synced: boolean;
+}
+
+export enum PlexServerDeletionCategory {
+  None = "None",
+  Episodes = "Episodes",
+  Seasons = "Seasons",
+  Shows = "Shows",
+  Movies = "Movies",
+  Tracks = "Tracks",
+  Albums = "Albums",
+  Artists = "Artists",
+  Videos = "Videos",
+  Photos = "Photos",
+  PhotoAlbums = "PhotoAlbums",
+  Folders = "Folders",
+  Finalizing = "Finalizing",
 }
 
 export interface PlexServerDeletionDTO {

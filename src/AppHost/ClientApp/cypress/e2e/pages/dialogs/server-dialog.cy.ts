@@ -6,6 +6,17 @@ import { generateFailedResultDTO, generateJobStatusUpdate, generateResultDTO } f
 
 describe('Reaparr Server Dialog', () => {
 	beforeEach(() => {
+		cy.hubClear();
+		// The mock package's commands otherwise retain the previous document's window.
+		Cypress.Commands.overwrite('hubPublish', (_original, hubName, messageType, payload) =>
+			cy.window().then((autWindow) => {
+				const hub = autWindow['cypress-signalr-mock']?.mocks.findLast((mock) => mock.name === hubName);
+				if (!hub) {
+					throw new Error(`SignalR mock hub ${hubName} is not ready in the current page`);
+				}
+				hub.publish(messageType, payload);
+			}),
+		);
 		cy.basePageSetup({
 			plexAccountCount: 1,
 			plexServerCount: 5,
@@ -237,14 +248,10 @@ describe('Reaparr Server Dialog', () => {
 			cy.getCy('confirmation-dialog-confirmation-button').click();
 			cy.wrap(null).should(() => expect(requested).to.equal(true));
 			cy.getCy('confirmation-dialog').should('be.visible');
-			cy.window().then((win) => {
-				const hubs = win['cypress-signalr-mock'].mocks.filter((hub) => hub.name === 'progress');
-				expect(hubs).to.have.length(1);
-				hubs[0]!.publish(MessageTypes.JobStatusUpdate, generateJobStatusUpdate({
-					jobType: JobTypes.DeletePlexServerJob, jobStatus: JobStatus.Started,
-					data: { plexServerId: target.id, serverName: target.name, deletedCount: 0, totalCount: 251 },
-				}));
-			});
+			cy.hubPublish('progress', MessageTypes.JobStatusUpdate, generateJobStatusUpdate({
+				jobType: JobTypes.DeletePlexServerJob, jobStatus: JobStatus.Started,
+				data: { plexServerId: target.id, serverName: target.name, deletedCount: 0, totalCount: 251 },
+			}));
 			cy.getCy('confirmation-dialog').should('not.exist');
 			cy.getCy('server-dialog-cy').should('not.exist');
 			cy.getCy(`server-drawer-item-${target.id}`).should('not.exist');
@@ -312,13 +319,9 @@ describe('Reaparr Server Dialog', () => {
 			cy.visitEmptyPage();
 			cy.getCy('page-load-completed').should('be.visible');
 			cy.getCy('background-activity-button').click();
-			cy.getCy(`${JobTypes.DeletePlexServerJob}activity-button`).should('contain.text', '250 / 610 (40%)');
-			cy.window().then((win) => {
-				const progress = win['cypress-signalr-mock'].mocks.findLast((hub) => hub.name === 'progress');
-				if (!progress) throw new Error('Missing progress hub for deletion failure');
-				progress.publish(MessageTypes.JobStatusUpdate, { ...job, status: JobStatus.Failed });
-			});
-			cy.getCy('retry-server-deletion').should('be.visible');
+			cy.getCy(`${JobTypes.DeletePlexServerJob}activity-button-${id}`).should('contain.text', '250 / 610 (40%)');
+			cy.hubPublish('progress', MessageTypes.JobStatusUpdate, { ...job, status: JobStatus.Failed });
+			cy.getCy(`retry-server-deletion-${id}`).should('be.visible');
 			cy.getCy(`server-drawer-item-${id}`).should('not.exist');
 			cy.intercept('GET', BackgroundJobsPaths.getAllBackgroundJobsEndpoint(), { body: generateResultDTO([]), ...headers });
 			cy.intercept('GET', PlexServerPaths.getPlexServerDeletionsEndpoint(), {
@@ -327,17 +330,13 @@ describe('Reaparr Server Dialog', () => {
 			cy.visitEmptyPage();
 			cy.getCy('page-load-completed').should('be.visible');
 			cy.getCy('background-activity-button').click();
-			cy.getCy('server-deletion-failed').find('button').should('have.length', 1).and('contain.text', 'Retry deletion').click();
+			cy.getCy(`server-deletion-failed-${id}`).find('button').should('have.length', 1).and('contain.text', 'Retry deletion').click();
 			cy.wait('@deleteServer').its('response.statusCode').should('equal', 200);
-			cy.getCy('server-deletion-failed').should('not.exist');
+			cy.getCy(`server-deletion-failed-${id}`).should('not.exist');
 			cy.getCy(`server-drawer-item-${id}`).should('not.exist');
-			cy.window().then((win) => {
-				const progress = win['cypress-signalr-mock'].mocks.findLast((hub) => hub.name === 'progress');
-				if (!progress) throw new Error('Missing progress hub for deletion completion');
-				progress.publish(MessageTypes.JobStatusUpdate, generateJobStatusUpdate({
-					jobType: JobTypes.DeletePlexServerJob, jobStatus: JobStatus.Completed, data: { plexServerId: id },
-				}));
-			});
+			cy.hubPublish('progress', MessageTypes.JobStatusUpdate, generateJobStatusUpdate({
+				jobType: JobTypes.DeletePlexServerJob, jobStatus: JobStatus.Completed, data: { plexServerId: id },
+			}));
 			cy.getCy('background-activity-button-badge').should('not.exist');
 			cy.get('.q-notification').should('contain.text', 'Deleted Plex server');
 			cy.getCy(`server-drawer-item-${id}`).should('not.exist');
