@@ -283,10 +283,10 @@ public class GetDashTranscodeDecisionCommandHandler
     private static VideoQuality ResolveStreamQuality(DecisionStream stream, DecisionMedia media)
     {
         if (stream.Width is { } streamWidth)
-            return ToVideoQualityByWidth(Convert.ToInt32(streamWidth));
+            return PlexApiFixesExtensions.ToVideoQualityByWidth(Convert.ToInt32(streamWidth));
 
         if (stream.Height is { } streamHeight)
-            return ToVideoQuality(Convert.ToInt32(streamHeight));
+            return PlexApiFixesExtensions.ToVideoQualityByHeight(Convert.ToInt32(streamHeight));
 
         var mediaResolutionQuality = media.VideoResolution?.ToVideoQuality() ?? VideoQuality.Unknown;
         return mediaResolutionQuality is not VideoQuality.Unknown ? mediaResolutionQuality : VideoQuality.None;
@@ -299,58 +299,12 @@ public class GetDashTranscodeDecisionCommandHandler
             return mediaResolutionQuality;
 
         if (media.Width is { } width)
-            return ToVideoQualityByWidth(Convert.ToInt32(width));
+            return PlexApiFixesExtensions.ToVideoQualityByWidth(Convert.ToInt32(width));
 
         if (media.Height is { } height)
-            return ToVideoQuality(Convert.ToInt32(height));
+            return PlexApiFixesExtensions.ToVideoQualityByHeight(Convert.ToInt32(height));
 
         return VideoQuality.None;
-    }
-
-    private static VideoQuality ToVideoQualityByWidth(int width)
-    {
-        if (width >= 7600)
-            return VideoQuality.UHD_8K;
-        if (width >= 3800)
-            return VideoQuality.UHD_4K;
-        if (width >= 2500)
-            return VideoQuality.QHD;
-        if (width >= 1700)
-            return VideoQuality.FullHD;
-        if (width >= 1200)
-            return VideoQuality.HD;
-        if (width >= 950)
-            return VideoQuality.DVD;
-        if (width >= 700)
-            return VideoQuality.SD;
-        if (width >= 450)
-            return VideoQuality.nHD;
-        if (width >= 300)
-            return VideoQuality.SubSD_CIF;
-        return VideoQuality.SubSD_144p;
-    }
-
-    private static VideoQuality ToVideoQuality(int height)
-    {
-        if (height >= 3800)
-            return VideoQuality.UHD_8K;
-        if (height >= 2000)
-            return VideoQuality.UHD_4K;
-        if (height >= 1300)
-            return VideoQuality.QHD;
-        if (height >= 1000)
-            return VideoQuality.FullHD;
-        if (height >= 700)
-            return VideoQuality.HD;
-        if (height >= 560)
-            return VideoQuality.DVD;
-        if (height >= 470)
-            return VideoQuality.SD;
-        if (height >= 350)
-            return VideoQuality.nHD;
-        if (height >= 200)
-            return VideoQuality.SubSD_CIF;
-        return VideoQuality.SubSD_144p;
     }
 
     private static VideoQuality GetHighestVideoQuality(VideoQuality current, VideoQuality candidate) =>

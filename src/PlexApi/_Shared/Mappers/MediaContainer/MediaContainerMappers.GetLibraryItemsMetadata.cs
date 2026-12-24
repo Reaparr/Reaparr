@@ -217,11 +217,12 @@ public static class MediaContainerMappers
             AudioCodec = media.AudioCodec ?? string.Empty,
             VideoCodec = media.VideoCodec ?? string.Empty,
             VideoResolution = inferVideoQuality
-                ? (
-                    media.VideoResolution
-                    ?? media.Part?.FirstOrDefault()?.File.ParseQualityFromFileName()
-                    ?? string.Empty
-                ).ToVideoQuality()
+                ? ResolveVideoQuality(
+                    media.VideoResolution,
+                    media.Width,
+                    media.Height,
+                    media.Part?.FirstOrDefault()?.File
+                )
                 : VideoQuality.Unknown,
             Container = media.Container ?? string.Empty,
             VideoFrameRate = media.VideoFrameRate ?? string.Empty,
@@ -244,11 +245,12 @@ public static class MediaContainerMappers
             AudioCodec = media.AudioCodec ?? string.Empty,
             VideoCodec = media.VideoCodec ?? string.Empty,
             VideoResolution = inferVideoQuality
-                ? (
-                    media.VideoResolution
-                    ?? media.Part?.FirstOrDefault()?.File.ParseQualityFromFileName()
-                    ?? string.Empty
-                ).ToVideoQuality()
+                ? ResolveVideoQuality(
+                    media.VideoResolution,
+                    media.Width,
+                    media.Height,
+                    media.Part?.FirstOrDefault()?.File
+                )
                 : VideoQuality.Unknown,
             Container = media.Container ?? string.Empty,
             VideoFrameRate = media.VideoFrameRate ?? string.Empty,
@@ -271,11 +273,12 @@ public static class MediaContainerMappers
             AudioCodec = media.AudioCodec ?? string.Empty,
             VideoCodec = media.VideoCodec ?? string.Empty,
             VideoResolution = inferVideoQuality
-                ? (
-                    media.VideoResolution
-                    ?? media.Part?.FirstOrDefault()?.File.ParseQualityFromFileName()
-                    ?? string.Empty
-                ).ToVideoQuality()
+                ? ResolveVideoQuality(
+                    media.VideoResolution,
+                    media.Width,
+                    media.Height,
+                    media.Part?.FirstOrDefault()?.File
+                )
                 : VideoQuality.Unknown,
             Container = media.Container ?? string.Empty,
             VideoFrameRate = media.VideoFrameRate ?? string.Empty,
@@ -479,6 +482,26 @@ public static class MediaContainerMappers
             Dub = source.Dub,
             Title = source.Title,
         };
+
+    private static VideoQuality ResolveVideoQuality(string? resolution, int? width, int? height, string? file)
+    {
+        var quality = resolution.ToVideoQuality();
+        if (quality != VideoQuality.Unknown)
+            return quality;
+
+        if (width is > 0 || height is > 0)
+        {
+            var byWidth = width is > 0
+                ? PlexApiFixesExtensions.ToVideoQualityByWidth(width.Value)
+                : VideoQuality.Unknown;
+            var byHeight = height is > 0
+                ? PlexApiFixesExtensions.ToVideoQualityByHeight(height.Value)
+                : VideoQuality.Unknown;
+            return byWidth > byHeight ? byWidth : byHeight;
+        }
+
+        return file.ParseQualityFromFileName().ToVideoQuality();
+    }
 
     private static bool ShouldInferVideoQuality(
         PlexMediaType mediaType,
