@@ -311,10 +311,11 @@ public class MoveDownloadFileFromFileTaskCommandHandler
                 return await ErrorDownloadTask(key, createDirectoryResult);
 
             var isResumingMove =
-                downloadTask.DownloadStatus
-                is DownloadStatus.MovePaused
-                    or DownloadStatus.AutoMovePaused
-                    or DownloadStatus.MoveError;
+                downloadTask.DownloadStatus is DownloadStatus.MovePaused or DownloadStatus.AutoMovePaused
+                || (
+                    downloadTask.DownloadStatus == DownloadStatus.MoveError
+                    && downloadTask.CurrentFileTransferBytesOffset != 0
+                );
             var destinationAlreadyExists = _file.Exists(destinationPath);
             if (staged)
             {
