@@ -309,8 +309,13 @@ public class ScheduledDownloadMembershipUnitTests : BaseUnitTest<DownloadTaskUpd
         Mock.Mock<INotificationHubService>()
             .Setup(x => x.SendRefreshNotificationAsync(It.IsAny<RefreshDataType>()))
             .Returns(Task.CompletedTask);
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackDownloadStartedAsync(file.Id, file.DownloadTaskType))
+            .ReturnsAsync(true)
+            .Verifiable(initialStatus == DownloadStatus.Queued ? Times.Once() : Times.Never());
         var dispatcher = Sut;
         await using var client = Mock.Create<DashPlexDownloadClient>(
+            new NamedParameter("fileInfoFactory", new MockFileSystem().FileInfo),
             new NamedParameter("dashWrapper", wrapper.Object),
             new NamedParameter("downloadTaskUpdateDispatcher", dispatcher),
             new NamedParameter("speedLimits", speedLimits)
@@ -325,6 +330,7 @@ public class ScheduledDownloadMembershipUnitTests : BaseUnitTest<DownloadTaskUpd
         launchedLimit.ShouldBe("1024000");
         speedLimits.GetEffectiveDownloadSpeedLimit(machineIdentifier).ShouldBe(1024000);
         wrapper.Verify(x => x.StartAsync(It.IsAny<DashMpdCliOptions>()), Times.Once());
+        Mock.Mock<INotificationIntegration>().Verify();
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<TimeProvider>().Verify();
         Mock.Mock<IDownloadTaskScheduler>().Verify();
