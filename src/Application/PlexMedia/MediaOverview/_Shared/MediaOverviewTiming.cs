@@ -7,6 +7,7 @@ internal sealed class MediaOverviewTiming : IDisposable
     private readonly ILogger _log;
     private readonly MediaQueryFilter? _filter;
     private readonly IReadOnlyCollection<PlexMediaType>? _mediaTypes;
+    private readonly TimeSpan _leaseWait;
     private readonly long _started;
     private long _phaseStart;
     private PlexMediaType _mediaType;
@@ -23,8 +24,12 @@ internal sealed class MediaOverviewTiming : IDisposable
     public MediaOverviewTiming(ILogger log, MediaQueryFilter filter)
         : this(log) => _filter = filter;
 
-    public MediaOverviewTiming(ILogger log, IReadOnlyCollection<PlexMediaType> mediaTypes)
-        : this(log) => _mediaTypes = mediaTypes;
+    public MediaOverviewTiming(ILogger log, IReadOnlyCollection<PlexMediaType> mediaTypes, TimeSpan leaseWait)
+        : this(log)
+    {
+        _mediaTypes = mediaTypes;
+        _leaseWait = leaseWait;
+    }
 
     public void StartRebuild(PlexMediaType mediaType)
     {
@@ -62,7 +67,7 @@ internal sealed class MediaOverviewTiming : IDisposable
     public void Dispose()
     {
         var elapsed = Stopwatch.GetElapsedTime(_started);
-        var level = _filter is null ? RebuildLevel(elapsed) : QueryLevel(elapsed, _slowest.Duration);
+        var level = _filter is null ? RebuildLevel(elapsed + _leaseWait) : QueryLevel(elapsed, _slowest.Duration);
         if (!_log.IsEnabled(level))
             return;
 
@@ -71,8 +76,9 @@ internal sealed class MediaOverviewTiming : IDisposable
             _log.Here()
                 .Write(
                     level,
-                    "Media overview rebuild for {MediaTypes}: {RowCount} input rows; slowest phase {SlowestPhase} for {SlowestMediaType} in {SlowestPhaseMs} ms; total {DurationMs} ms",
+                    "Media overview rebuild for {MediaTypes}: waited {LeaseWaitMs} ms for lease; {RowCount} input rows; slowest phase {SlowestPhase} for {SlowestMediaType} in {SlowestPhaseMs} ms; rebuild {DurationMs} ms",
                     _mediaTypes,
+                    _leaseWait.TotalMilliseconds,
                     _rowCount,
                     _slowest.Phase,
                     _slowest.MediaType,

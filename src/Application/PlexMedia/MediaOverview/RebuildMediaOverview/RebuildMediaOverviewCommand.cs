@@ -36,8 +36,9 @@ public sealed class RebuildMediaOverviewCommandHandler : ICommandHandler<Rebuild
     public async Task<Result> ExecuteAsync(RebuildMediaOverviewCommand command, CancellationToken cancellationToken)
     {
         var mediaTypes = command.MediaTypes ?? MediaOverviewRebuildCoordinator.AllMediaTypes;
-        using var timing = new MediaOverviewTiming(_log, mediaTypes);
+        var requested = Stopwatch.GetTimestamp();
         using var lease = await _coordinator.AcquireRebuildLeaseAsync(cancellationToken);
+        using var timing = new MediaOverviewTiming(_log, mediaTypes, Stopwatch.GetElapsedTime(requested));
 
         var results = new List<Result>(mediaTypes.Count);
         foreach (var mediaType in mediaTypes.Distinct())

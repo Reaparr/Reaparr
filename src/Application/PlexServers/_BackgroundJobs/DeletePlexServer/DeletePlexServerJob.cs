@@ -175,10 +175,14 @@ public sealed class DeletePlexServerJob : IJob
                 );
 
             // Commit leaves before parents; never hold one write transaction across the entire catalog.
-            await DeleteBatchesAsync(episodes, PlexServerDeletionCategory.Episodes, episodeCount);
+            var episodeResult = await DeleteBatchesAsync(episodes, PlexServerDeletionCategory.Episodes, episodeCount);
+            if (episodeResult.IsCancelledOrFailed)
+                return episodeResult;
             await DeleteBatchesAsync(seasons, PlexServerDeletionCategory.Seasons, seasonCount);
             await DeleteBatchesAsync(shows, PlexServerDeletionCategory.Shows, showCount);
-            await DeleteBatchesAsync(movies, PlexServerDeletionCategory.Movies, movieCount);
+            var movieResult = await DeleteBatchesAsync(movies, PlexServerDeletionCategory.Movies, movieCount);
+            if (movieResult.IsCancelledOrFailed)
+                return movieResult;
             await DeleteBatchesAsync(tracks, PlexServerDeletionCategory.Tracks, trackCount);
             await DeleteBatchesAsync(albums, PlexServerDeletionCategory.Albums, albumCount);
             await DeleteBatchesAsync(artists, PlexServerDeletionCategory.Artists, artistCount);
@@ -312,20 +316,67 @@ public sealed class DeletePlexServerJob : IJob
                     );
         }
 
-        async Task DeleteBatchesAsync<T>(IQueryable<T> rows, PlexServerDeletionCategory category, int expected)
+        async Task<Result> DeleteBatchesAsync<T>(IQueryable<T> rows, PlexServerDeletionCategory category, int expected)
             where T : BaseEntity
         {
             if (expected == 0)
-                return;
+                return Result.Ok();
             await ReportAsync(category);
             var categoryStart = Stopwatch.GetTimestamp();
             var batch = rows.OrderBy(x => x.Id).Take(BATCH_SIZE);
+            var ids = batch.Select(x => x.Id);
             var removed = 0;
             while (removed < expected)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var batchStart = Stopwatch.GetTimestamp();
-                var count = await batch.ExecuteDeleteAsync(cancellationToken);
+                int count;
+                if (category is PlexServerDeletionCategory.Movies or PlexServerDeletionCategory.Episodes)
+                {
+                    // The ordered subquery must identify the same parents until every child write commits.
+                    var write = await _db.ExecuteTransactionAsync(
+                        async (db, token) =>
+                        {
+                            if (category == PlexServerDeletionCategory.Movies)
+                            {
+                                await db
+                                    .PlexMovieData.Where(x => ids.Contains(x.PlexMovieId))
+                                    .ExecuteDeleteAsync(token);
+                                await db
+                                    .PlexMovieActors.Where(x => ids.Contains(x.PlexMovieId))
+                                    .ExecuteDeleteAsync(token);
+                                await db
+                                    .PlexMovieCountries.Where(x => ids.Contains(x.PlexMovieId))
+                                    .ExecuteDeleteAsync(token);
+                                await db
+                                    .PlexMovieGenres.Where(x => ids.Contains(x.PlexMovieId))
+                                    .ExecuteDeleteAsync(token);
+                                await db
+                                    .MediaOverviewMovieSnapshots.Where(x => ids.Contains(x.PlexMovieId))
+                                    .ExecuteDeleteAsync(token);
+                                await db
+                                    .PlexMovieComparisons.Where(x => ids.Contains(x.RemotePlexMediaId))
+                                    .ExecuteDeleteAsync(token);
+                            }
+                            else
+                            {
+                                await db
+                                    .PlexTvShowEpisodeData.Where(x => ids.Contains(x.PlexTvShowEpisodeId))
+                                    .ExecuteDeleteAsync(token);
+                                await db
+                                    .PlexEpisodeComparisons.Where(x => ids.Contains(x.RemotePlexMediaId))
+                                    .ExecuteDeleteAsync(token);
+                            }
+                            return await batch.ExecuteDeleteAsync(token);
+                        },
+                        cancellationToken
+                    );
+                    if (write.IsCancelledOrFailed)
+                        return write.ToResult();
+                    count = write.Value;
+                }
+                else
+                    count = await batch.ExecuteDeleteAsync(cancellationToken);
                 var duration = Stopwatch.GetElapsedTime(batchStart).TotalMilliseconds;
                 WarnSlowWrite(duration);
                 if (count == 0)
@@ -346,6 +397,7 @@ public sealed class DeletePlexServerJob : IJob
                     serverId,
                     Stopwatch.GetElapsedTime(categoryStart).TotalMilliseconds
                 );
+            return Result.Ok();
         }
     }
 

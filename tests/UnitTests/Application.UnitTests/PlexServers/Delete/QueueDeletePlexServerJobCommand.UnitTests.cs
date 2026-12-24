@@ -333,6 +333,98 @@ public class QueueDeletePlexServerJobCommandUnitTests : BaseCommandUnitTest<Queu
     }
 
     [Test]
+    public async Task ShouldRollBackOnlyTheRejectedMovieBatchAndKeepSharedActors_WhenParentDeletionFails()
+    {
+        await SetupDatabase(91344, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 251;
+        });
+        await using var db = (ReaparrDbContext)IDbContext;
+        var serverId = await db.PlexServers.MinAsync(x => x.Id, CancellationToken);
+        var movies = await db.PlexMovies.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var target = movies.Where(x => x.PlexServerId == serverId).ToList();
+        target.Count.ShouldBe(251);
+        var last = target[^1];
+        var other = movies.First(x => x.PlexServerId != serverId);
+        var actor = new PlexActor { Name = "Shared actor", Key = "shared-actor" };
+        db.PlexActors.Add(actor);
+        await db.SaveChangesAsync(CancellationToken);
+        foreach (var movie in new[] { target[0], last, other })
+            db.PlexMovieActors.Add(new PlexMovieActors(actor.Id, movie.PlexLibraryId, movie.Id));
+        await db.SaveChangesAsync(CancellationToken);
+        var table = db.Model.FindEntityType(typeof(PlexMovie))!.GetTableName()!;
+        var sql =
+            $"CREATE TRIGGER RejectLast BEFORE DELETE ON \"{table}\" WHEN OLD.Id = {last.Id} BEGIN SELECT RAISE(ABORT, 'rejected movie'); END;";
+        await db.Database.ExecuteSqlRawAsync(sql, CancellationToken);
+        var jobs = CaptureJobs(serverId);
+        Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand()).ReturnsAsync(Result.Ok());
+        Mock.Mock<INotificationHubService>()
+            .Setup(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()))
+            .Returns(Task.CompletedTask);
+        Mock.Mock<IEventPublisher>()
+            .Setup(x => x.PublishAsync(It.IsAny<SendNotificationResult>(), Mode.WaitForAll, CancellationToken.None))
+            .Returns(Task.CompletedTask);
+
+        var accepted = await TestHandlerExecuteAsync(new QueueDeletePlexServerJobCommand(serverId));
+        accepted.IsSuccess.ShouldBeTrue();
+        accepted.Errors.Count.ShouldBe(0);
+        var outcome = await RunJobAsync(jobs.Single(), CancellationToken);
+        outcome.Status.ShouldBe(JobStatus.Failed);
+        outcome.ErrorSummary.ShouldNotBeNull().ShouldContain("rejected movie");
+        outcome
+            .CronUpdate.ShouldBeOfType<JobStatusUpdate<DeletePlexServerJobUpdateDTO>>()
+            .Data.DeletedCount.ShouldBe(250);
+        (
+            await db.PlexMovies.Where(x => x.PlexServerId == serverId).Select(x => x.Id).SingleAsync(CancellationToken)
+        ).ShouldBe(last.Id);
+        (await db.PlexMovieData.AnyAsync(x => x.PlexMovieId == last.Id, CancellationToken)).ShouldBeTrue();
+        (await db.PlexMovieActors.Select(x => x.PlexMovieId).ToListAsync(CancellationToken)).ShouldBe(
+            [last.Id, other.Id],
+            ignoreOrder: true
+        );
+
+        await db.Database.ExecuteSqlRawAsync("DROP TRIGGER RejectLast", CancellationToken);
+        var retry = await TestHandlerExecuteAsync(new QueueDeletePlexServerJobCommand(serverId));
+        retry.IsSuccess.ShouldBeTrue();
+        retry.Errors.Count.ShouldBe(0);
+        (await RunJobAsync(jobs[1], CancellationToken)).Status.ShouldBe(JobStatus.Completed);
+        var remaining = await db.PlexMovieActors.SingleAsync(CancellationToken);
+        remaining.PlexActorId.ShouldBe(actor.Id);
+        remaining.PlexMovieId.ShouldBe(other.Id);
+        (await db.PlexMovieData.CountAsync(CancellationToken)).ShouldBe(251);
+    }
+
+    [Test]
+    public async Task ShouldRecoverOnlyPendingClaims_WhenRestartingBeforeScheduling()
+    {
+        await SetupDatabase(91345, config => config.PlexServerCount = 3);
+        var db = IDbContext;
+        var servers = await db.PlexServers.AsTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        servers[1].DeletionState = PlexServerDeletionState.Failed;
+        servers[2].DeletionState = PlexServerDeletionState.Pending;
+        await db.SaveChangesAsync(CancellationToken);
+        var pending = servers[2];
+        var jobs = CaptureJobs(pending.Id);
+        var key = DeletePlexServerJob.GetJobKey(pending.Id);
+        Mock.Mock<IScheduler>().Setup(x => x.DeleteJob(key, CancellationToken)).ReturnsAsync(false);
+
+        var recovery = await Mock.Create<RecoverInterruptedPlexServerDeletionsCommandHandler>()
+            .ExecuteAsync(new RecoverInterruptedPlexServerDeletionsCommand(), CancellationToken);
+
+        recovery.IsSuccess.ShouldBeTrue();
+        recovery.Errors.Count.ShouldBe(0);
+        jobs.Single()
+            .JobDataMap.GetPayload<DeletePlexServerJobUpdateDTO>()
+            .ShouldBe(new DeletePlexServerJobUpdateDTO(pending.Id, ServerName: pending.Name));
+        (await IDbContext.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken)).ShouldBe(servers[0].Id);
+        (
+            await IDbContext.PlexServers.IgnoreQueryFilters().SingleAsync(x => x.Id == servers[1].Id, CancellationToken)
+        ).DeletionState.ShouldBe(PlexServerDeletionState.Failed);
+    }
+
+    [Test]
     public async Task ShouldResumeRemainingMediaAfterRestart_WhenInterruptedBetweenBatches()
     {
         // Arrange
