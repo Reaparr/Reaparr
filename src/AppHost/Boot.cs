@@ -110,6 +110,17 @@ public class Boot : IHostedService
             return;
         }
 
+        var recoverPlexServerDeletionsResult = await _commandExecutor.Send(
+            new RecoverInterruptedPlexServerDeletionsCommand(),
+            cancellationToken
+        );
+        if (recoverPlexServerDeletionsResult.IsCancelledOrFailed)
+        {
+            recoverPlexServerDeletionsResult.LogIfFailed();
+            TerminateApplication();
+            return;
+        }
+
         var setupResult = await _backgroundJobsSetup.SetupAsync(cancellationToken);
         setupResult.LogIfFailed();
         if (setupResult.IsFailed)
