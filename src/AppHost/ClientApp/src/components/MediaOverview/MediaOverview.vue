@@ -54,6 +54,29 @@
 				:library-id="libraryId"
 				mode="queued"
 				variant="banner" />
+			<QAlert
+				v-if="showSyncFailure"
+				type="error"
+				role="alert"
+				cy="media-overview-library-sync-failed">
+				<QRow
+					align="center"
+					gutter="md">
+					<QCol>
+						<strong>{{ t('components.media-overview.sync-failed') }}</strong>
+						<div v-if="syncQueue?.errorMessage">
+							{{ syncQueue.errorMessage }}
+						</div>
+					</QCol>
+					<QCol cols="auto">
+						<BaseButton
+							cy="retry-library-sync-button"
+							:label="t('components.media-overview.retry-media-load')"
+							:disabled="isRefreshDisabled"
+							@click="onAction('refresh-library')" />
+					</QCol>
+				</QRow>
+			</QAlert>
 		</template>
 		<template #default>
 			<template v-if="!mediaOverviewStore.loading">
@@ -120,7 +143,7 @@
 						</QCol>
 					</QRow>
 				</template>
-				<template v-else>
+				<template v-else-if="!showSyncFailure || mediaOverviewStore.hasNoSearchResults || mediaOverviewStore.hasNoFilterResults">
 					<QRow
 						class="q-mt-md"
 						justify="center"
@@ -137,7 +160,7 @@
 								<template v-else-if="mediaOverviewStore.allMediaMode">
 									{{ t('components.media-overview.no-media-items-available') }}
 								</template>
-								<template v-else-if="library?.syncedAt === null">
+								<template v-else-if="library && library.syncedAt == null">
 									{{ t('components.media-overview.library-not-yet-synced') }}
 								</template>
 								<template
@@ -228,6 +251,8 @@ const syncQueueKey = computed(() => {
 	return queue ? `${queue.status}|${queue.createdAt}|${queue.completedAt ?? ''}` : '';
 });
 const isQueued = computed(() => get(syncQueue)?.status === LibrarySyncJobStatus.Queued);
+const showSyncFailure = computed(() => get(syncQueue)?.status === LibrarySyncJobStatus.Failed
+	&& get(library)?.isEnabled && !get(isLibraryInaccessible));
 const isRefreshDisabled = computed(() => {
 	const status = get(syncQueue)?.status;
 	return get(refreshSubmitting)
@@ -238,7 +263,7 @@ const showQueuedPanel = computed(() => {
 	const currentLibrary = get(library);
 	return get(isQueued)
 		&& currentLibrary?.isEnabled === true
-		&& currentLibrary.syncedAt === null
+		&& currentLibrary.syncedAt == null
 		&& !get(isLibraryInaccessible);
 });
 

@@ -246,6 +246,40 @@ describe('MediaOverview startup visibility', () => {
 		expect(mock.history.get.some((request) => request.url === '/api/PlexMedia')).toBe(false);
 	});
 
+	test.each(['omitted', 'null'])('distinguishes first sync, failure and a synced empty library with an initially %s timestamp', async (timestamp) => {
+		const libraries = useLibraryStore();
+		const library = generatePlexLibrary({
+			seed: new Seed(691), plexServerId: 7, type: PlexMediaType.TvShow, partialData: { id: 11, isEnabled: true, count: 0, syncedAt: null },
+		});
+		if (timestamp === 'omitted') delete library.syncedAt;
+		useAccountStore().accounts = [generatePlexAccount({ id: 1, config: { seed: 691 }, partialData: { plexServerAccess: [7], plexLibraryAccess: [11] } })];
+		useGlobalStore().pageReadyObservable.next(true);
+		mock.onGet(PlexLibraryPaths.getPlexLibraryByIdEndpoint(11)).reply(200, generateResultDTO(library));
+		wrapper = await mountSuspended(MediaOverview, { props: { libraryId: 11 }, global: {
+			plugins: [pinia, createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })], stubs,
+		} });
+		await flushPromises();
+		expect(mock.history.get.map(({ url }) => url)).toEqual([PlexLibraryPaths.getPlexLibraryByIdEndpoint(11)]);
+		expect(wrapper.text()).toContain('has not yet been synced');
+		expect(wrapper.text()).not.toContain('has been synced but contains no media');
+
+		const queued = generateLibrarySyncJobQueue({ plexLibraryId: 11, plexServerId: 7, status: LibrarySyncJobStatus.Queued });
+		libraries.updateSyncQueue(queued);
+		await flushPromises();
+		expect(wrapper.getComponent({ name: 'MediaOverviewRefresh' }).props('variant')).toBe('panel');
+		libraries.updateSyncQueue({ ...queued, status: LibrarySyncJobStatus.Failed });
+		await flushPromises();
+		expect(wrapper.text()).toContain('Library sync failed.');
+		expect(wrapper.text()).not.toContain('has not yet been synced');
+		expect(wrapper.text()).not.toContain('has been synced but contains no media');
+
+		libraries.updateLibrary({ ...library, syncedAt: '2026-01-01T00:00:00Z' });
+		libraries.updateSyncQueue({ ...queued, status: LibrarySyncJobStatus.Completed });
+		await flushPromises();
+		expect(wrapper.text()).not.toContain('Library sync failed.');
+		expect(wrapper.text()).toContain('has been synced but contains no media');
+	});
+
 	test.each([LibrarySyncJobStatus.Cancelled, LibrarySyncJobStatus.Failed])('applies blocked visibility changes when sync ends with %s', async (status) => {
 		const settings = useSettingsStore();
 		const media = useMediaOverviewStore();

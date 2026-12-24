@@ -291,7 +291,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 						return of(null);
 					}
 					const library = libraryStore.getLibrary(state.libraryId);
-					if (library && (!library.isEnabled || library.syncedAt === null)) {
+					if (library && (!library.isEnabled || library.syncedAt == null)) {
 						state.loading = false;
 						return of(null);
 					}
