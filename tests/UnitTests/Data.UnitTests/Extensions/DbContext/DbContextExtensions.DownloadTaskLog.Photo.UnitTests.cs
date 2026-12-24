@@ -169,7 +169,19 @@ public class DbContextExtensionsDownloadTaskLogPhotoUnitTests : BaseUnitTest
         var key = folder ? root.ToKey() : file.ToKey();
 
         // Act
-        foreach (var wrong in new[] { key with { PlexServerId = key.PlexServerId + 1 }, key with { PlexLibraryId = key.PlexLibraryId + 1 } })
+        foreach (
+            var wrong in new[]
+            {
+                key with
+                {
+                    PlexServerId = key.PlexServerId + 1,
+                },
+                key with
+                {
+                    PlexLibraryId = key.PlexLibraryId + 1,
+                },
+            }
+        )
         {
             var read = await db.GetDownloadTaskLogsAsync(wrong, null, null, CancellationToken);
             read.IsSuccess.ShouldBeTrue();
