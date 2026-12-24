@@ -12,12 +12,12 @@ public sealed class DownloadOutputPaths
         IReaparrDbContext db,
         DownloadTaskFileBase task,
         CancellationToken cancellationToken,
-        bool deleting = false
+        IReadOnlySet<DownloadTaskKey>? deleting = null
     )
     {
         var partial = Path.GetFullPath(task.DownloadFilePath);
         var paths = new HashSet<string>(_active.Comparer) { partial, partial.RemoveReapTempSuffix() };
-        if (deleting)
+        if (deleting is not null)
             paths.Add(Path.GetFullPath(task.GetLegacyPartialPath()));
         else if (task.DirectDownloadSnapshot is { FileName.Length: > 0 } snapshot)
         {
@@ -42,7 +42,10 @@ public sealed class DownloadOutputPaths
                 .ToListAsync(cancellationToken);
             foreach (var owner in owners)
             {
-                var directory = owner.Directory.GetDownloadDirectory(owner.Type);
+                // Paused siblings in the same cleanup batch can share a source. A resumed move still owns it.
+                if (owner.Status == DownloadStatus.MovePaused && deleting?.Contains(owner.Key) == true)
+                    continue;
+                var directory = owner.Directory.GetDownloadDirectory(owner.Key.Type);
                 if (string.IsNullOrEmpty(directory) || owner.Name.TryClampDownloadFileName(directory) is not { } name)
                     continue;
                 var plain = Path.GetFullPath(Path.Combine(directory, name));
@@ -66,7 +69,14 @@ public sealed class DownloadOutputPaths
                 .Where(x => x.Id != task.Id && _transferStatuses.Contains(x.DownloadStatus))
                 .Select(x => new TransferSource
                 {
-                    Type = type,
+                    Key = new DownloadTaskKey
+                    {
+                        Id = x.Id,
+                        Type = type,
+                        PlexServerId = x.PlexServerId,
+                        PlexLibraryId = x.PlexLibraryId,
+                    },
+                    Status = x.DownloadStatus,
                     Directory = x.DirectoryMeta,
                     Name = x.FileName,
                 });
@@ -80,7 +90,8 @@ public sealed class DownloadOutputPaths
 
     private sealed record TransferSource
     {
-        public required DownloadTaskType Type { get; init; }
+        public required DownloadTaskKey Key { get; init; }
+        public required DownloadStatus Status { get; init; }
         public required DownloadTaskDirectory Directory { get; init; }
         public required string Name { get; init; }
     }
