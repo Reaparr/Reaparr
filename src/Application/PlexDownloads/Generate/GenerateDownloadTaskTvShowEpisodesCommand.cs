@@ -37,8 +37,6 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
     private readonly ILogger _log;
     private readonly IReaparrDbContext _dbContext;
 
-    private readonly List<DownloadTaskTvShow> _tvShowDownloads = [];
-
     public GenerateDownloadTaskTvShowEpisodesCommandHandler(ILogger log, IReaparrDbContext dbContext)
     {
         _log = log.ForContext<GenerateDownloadTaskTvShowEpisodesCommandHandler>();
@@ -94,12 +92,22 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
             _log.Here().Warning("No episodes found for media IDs: {MediaIds}", string.Join(", ", episodeIds));
         }
 
+        var tvShowDownloads = new List<DownloadTaskTvShow>();
         var rootTaskIds = new HashSet<Guid>();
         var downloadTasks = new List<DownloadTaskTvShowEpisodeFile>();
         var changedSeasons = new HashSet<DownloadTaskTvShowSeason>();
         var changedShows = new HashSet<DownloadTaskTvShow>();
         foreach (var tvShowEpisode in plexEpisodes)
         {
+            var selection = selectionByEpisodeId[tvShowEpisode.Id];
+            var requested = selection.Qualities.FirstOrDefault(x => x.MediaId == tvShowEpisode.Id);
+            var parts = EpisodeDownloadParts.Select(tvShowEpisode, requested?.DataId);
+            if (parts.Count == 0)
+            {
+                _log.Here().Error("Failed to select quality for episode {EpisodeKey}", tvShowEpisode.PlexApiRatingKey);
+                continue;
+            }
+
             var plexTvShow = tvShowEpisode.TvShow!;
             var plexSeason = tvShowEpisode.TvShowSeason!;
 
@@ -115,7 +123,12 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
                 );
 
             // Get or create Tv-show download tasks
-            var downloadTaskTvShow = await GetOrCreateTvShowDownloadTaskAsync(plexTvShow, request.Integration, ct);
+            var downloadTaskTvShow = await GetOrCreateTvShowDownloadTaskAsync(
+                plexTvShow,
+                request.Integration,
+                tvShowDownloads,
+                ct
+            );
             if (downloadTaskTvShow is null)
             {
                 return Result.Fail("Failed to create or retrieve TV Show download task for {Title}", plexTvShow.Title);
@@ -152,21 +165,15 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
                     );
             }
 
-            // Process episode media data
-            var processResult = ProcessEpisodeMediaData(
+            var files = ProcessEpisodeMediaData(
                 tvShowEpisode,
                 episodeDownloadTask,
-                selectionByEpisodeId[tvShowEpisode.Id],
+                selection,
                 request,
-                downloadRootPath
+                downloadRootPath,
+                parts
             );
-            if (processResult.IsFailed)
-            {
-                processResult.LogError();
-                continue;
-            }
-
-            if (processResult.Value.Count > 0)
+            if (files.Count > 0)
             {
                 episodeDownloadTask.DownloadStatus = DownloadTaskActions.Aggregate(
                     episodeDownloadTask.Children.Select(x => x.DownloadStatus).ToList()
@@ -175,7 +182,7 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
                 changedShows.Add(downloadTaskTvShow);
             }
 
-            downloadTasks.AddRange(processResult.Value);
+            downloadTasks.AddRange(files);
         }
 
         foreach (var season in changedSeasons)
@@ -185,31 +192,30 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
         foreach (var show in changedShows)
             show.DownloadStatus = DownloadTaskActions.Aggregate(show.Children.Select(x => x.DownloadStatus).ToList());
 
-        var saveResult = await Result.Try(() => _dbContext.SaveChangesAsync(ct));
-        if (saveResult.IsFailed)
+        if (downloadTasks.Count > 0)
         {
-            return saveResult.LogError();
+            var saveResult = await _dbContext.ExecuteTransactionOnceAsync(
+                async (db, token) =>
+                {
+                    await db.SaveChangesAsync(token);
+                    var logs = downloadTasks.ConvertAll(file => new DownloadTaskTvShowEpisodeFileLog
+                    {
+                        Status = DownloadStatus.Queued,
+                        LogLevel = NotificationLevel.Information,
+                        Message = $"DownloadTask {file.FileName} was queued for downloading",
+                        DownloadTaskFileId = file.Id,
+                        DownloadTaskTvShowEpisodeId = file.ParentId,
+                        DownloadTaskTvShowSeasonId = file.Parent!.ParentId,
+                        DownloadTaskTvShowId = file.Parent.Parent!.ParentId,
+                        CreatedAt = DateTime.UtcNow,
+                    });
+                    await db.CreateDownloadClientLogs(logs, token);
+                },
+                ct
+            );
+            if (saveResult.IsCancelledOrFailed)
+                return saveResult.LogIfFailed();
         }
-
-        var logs = new List<DownloadTaskTvShowEpisodeFileLog>();
-
-        logs.AddRange(
-            downloadTasks.Select(downloadTaskTvShowEpisodeFile => new DownloadTaskTvShowEpisodeFileLog
-            {
-                Status = DownloadStatus.Queued,
-                LogLevel = NotificationLevel.Information,
-                Message = $"DownloadTask {downloadTaskTvShowEpisodeFile.FileName} was queued for downloading",
-                DownloadTaskFileId = downloadTaskTvShowEpisodeFile.Id,
-                DownloadTaskTvShowEpisodeId = downloadTaskTvShowEpisodeFile.ParentId,
-                DownloadTaskTvShowSeasonId = downloadTaskTvShowEpisodeFile.Parent?.Parent?.Id
-                    ?? throw new ArgumentNullException(nameof(downloadTaskTvShowEpisodeFile)),
-                DownloadTaskTvShowId = downloadTaskTvShowEpisodeFile.Parent?.Parent?.Parent?.Id
-                    ?? throw new ArgumentNullException(nameof(downloadTaskTvShowEpisodeFile)),
-                CreatedAt = DateTime.UtcNow,
-            })
-        );
-
-        await _dbContext.CreateDownloadClientLogs(logs, ct);
 
         return Result.Ok(
             new DownloadTaskCreationReport
@@ -223,11 +229,12 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
     private async Task<DownloadTaskTvShow?> GetOrCreateTvShowDownloadTaskAsync(
         PlexTvShow plexTvShow,
         IntegrationIdentity? integration,
+        List<DownloadTaskTvShow> tvShowDownloads,
         CancellationToken ct
     )
     {
         // Check if the tvShowDownloadTask has already been created this run
-        var downloadTaskTvShow = _tvShowDownloads
+        var downloadTaskTvShow = tvShowDownloads
             .AsQueryable()
             .WhereIntegrationOwnershipMatches(integration)
             .FirstOrDefault(x =>
@@ -246,14 +253,14 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
                     ct
                 );
             if (downloadTaskTvShow is not null)
-                _tvShowDownloads.Add(downloadTaskTvShow);
+                tvShowDownloads.Add(downloadTaskTvShow);
         }
 
         // Create a new TV Show download task if none exists
         if (downloadTaskTvShow is null)
         {
             downloadTaskTvShow = plexTvShow.MapToDownloadTask(integration);
-            _tvShowDownloads.Add(downloadTaskTvShow);
+            tvShowDownloads.Add(downloadTaskTvShow);
             _dbContext.DownloadTaskTvShow.Add(downloadTaskTvShow);
         }
 
@@ -286,26 +293,15 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
         return downloadTaskTvShowSeason;
     }
 
-    private Result<List<DownloadTaskTvShowEpisodeFile>> ProcessEpisodeMediaData(
+    private List<DownloadTaskTvShowEpisodeFile> ProcessEpisodeMediaData(
         PlexTvShowEpisode tvShowEpisode,
         DownloadTaskTvShowEpisode episodeDownloadTask,
         DownloadMediaDTO downloadMediaDto,
         CreateDownloadTasksRequest request,
-        string downloadRootPath
+        string downloadRootPath,
+        ICollection<PlexTvShowEpisodeMediaData> parts
     )
     {
-        var requested = downloadMediaDto.Qualities.FirstOrDefault(x => x.MediaId == tvShowEpisode.Id);
-        var parts = EpisodeDownloadParts.Select(tvShowEpisode, requested?.DataId);
-        if (parts.Count == 0)
-        {
-            _log.Here().Error("Failed to select quality for episode {EpisodeKey}", tvShowEpisode.PlexApiRatingKey);
-            return Result.Fail(
-                "No suitable quality found for episode {PlexApiRatingKey} ({Title})",
-                tvShowEpisode.PlexApiRatingKey,
-                tvShowEpisode.Title
-            );
-        }
-
         // A selected quality may contain multiple physical parts; every part must be queued.
         var downloadFiles = parts
             .Where(mediaData =>
@@ -327,6 +323,6 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
         episodeDownloadTask.Children.AddRange(downloadFiles);
         _dbContext.DownloadTaskTvShowEpisodeFile.AddRange(downloadFiles);
 
-        return Result.Ok(downloadFiles);
+        return downloadFiles;
     }
 }
