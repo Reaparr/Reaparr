@@ -57,12 +57,12 @@
 				<q-item
 					v-for="entry in failedDeletions"
 					:key="entry.plexServerId"
-					data-cy="server-deletion-failed">
+					:data-cy="`server-deletion-failed-${entry.plexServerId}`">
 					<q-item-section>
 						<strong>{{ t('components.background-activity-toggle-button.failed', { server: displayName(entry) }) }}</strong>
 						<BaseButton
 							class="q-mt-xs"
-							cy="retry-server-deletion"
+							:cy="`retry-server-deletion-${entry.plexServerId}`"
 							:disabled="requests.has(entry.plexServerId)"
 							:label="t('components.background-activity-toggle-button.retry-delete')"
 							@click="retryDeletion(entry.plexServerId)" />
@@ -71,13 +71,13 @@
 				<q-item
 					v-for="job in deletions"
 					:key="job.id"
-					data-cy="DeletePlexServerJobactivity-button">
+					:data-cy="`DeletePlexServerJobactivity-button-${job.data.plexServerId}`">
 					<q-item-section>
 						<strong>{{ t('components.background-activity-toggle-button.deleting-server', { server: displayName(job.data) }) }}</strong>
 						<q-linear-progress
 							class="q-my-sm"
 							size="8px"
-							:indeterminate="!job.data.totalCount || job.data.category === 'finalizing'"
+							:indeterminate="!job.data.totalCount || job.data.category === PlexServerDeletionCategory.Finalizing"
 							:value="job.data.totalCount ? job.data.deletedCount / job.data.totalCount : 0" />
 						<span v-if="job.data.totalCount">
 							{{ t('components.background-activity-toggle-button.progress', {
@@ -86,7 +86,7 @@
 								percent: Math.floor(100 * job.data.deletedCount / job.data.totalCount),
 							}) }}
 						</span>
-						<span v-if="job.data.category">{{ deletionStage(job.data.category) }}</span>
+						<span v-if="job.data.category && job.data.category !== PlexServerDeletionCategory.None">{{ deletionStage(job.data.category) }}</span>
 						<span>{{ t('components.background-activity-toggle-button.elapsed', { seconds: elapsed(job.jobStartTime) }) }}</span>
 					</q-item-section>
 				</q-item>
@@ -111,7 +111,7 @@ import { useSubscription } from '@vueuse/rxjs';
 import { Notify } from 'quasar';
 import { finalize } from 'rxjs/operators';
 import type { JobStatusUpdateDTO } from '@api';
-import { JobStatus, JobTypes, LibrarySyncJobStatus, type CheckAllConnectionStatusUpdateDTO, type DeletePlexServerJobUpdateDTO, type PlexServerDeletionDTO } from '@dto';
+import { JobStatus, JobTypes, LibrarySyncJobStatus, PlexServerDeletionCategory, type CheckAllConnectionStatusUpdateDTO, type DeletePlexServerJobUpdateDTO, type PlexServerDeletionDTO } from '@dto';
 import { useBackgroundJobsStore, useDialogStore, useLibraryStore, useServerStore, useSettingsStore } from '@store';
 import { useI18n } from '#imports';
 
@@ -135,20 +135,20 @@ function displayName(data: PlexServerDeletionDTO) {
 	return settingsStore.displayName('server', data.plexServerId, data.serverName || `#${data.plexServerId}`);
 }
 
-function deletionStage(category: string): string {
+function deletionStage(category: PlexServerDeletionCategory): string {
 	switch (category) {
-		case 'episodes': return t('components.background-activity-toggle-button.stage.episodes');
-		case 'seasons': return t('components.background-activity-toggle-button.stage.seasons');
-		case 'shows': return t('components.background-activity-toggle-button.stage.shows');
-		case 'movies': return t('components.background-activity-toggle-button.stage.movies');
-		case 'tracks': return t('components.background-activity-toggle-button.stage.tracks');
-		case 'albums': return t('components.background-activity-toggle-button.stage.albums');
-		case 'artists': return t('components.background-activity-toggle-button.stage.artists');
-		case 'videos': return t('components.background-activity-toggle-button.stage.videos');
-		case 'photos': return t('components.background-activity-toggle-button.stage.photos');
-		case 'photoAlbums': return t('components.background-activity-toggle-button.stage.photo-albums');
-		case 'folders': return t('components.background-activity-toggle-button.stage.folders');
-		case 'finalizing': return t('components.background-activity-toggle-button.stage.finalizing');
+		case PlexServerDeletionCategory.Episodes: return t('components.background-activity-toggle-button.stage.episodes');
+		case PlexServerDeletionCategory.Seasons: return t('components.background-activity-toggle-button.stage.seasons');
+		case PlexServerDeletionCategory.Shows: return t('components.background-activity-toggle-button.stage.shows');
+		case PlexServerDeletionCategory.Movies: return t('components.background-activity-toggle-button.stage.movies');
+		case PlexServerDeletionCategory.Tracks: return t('components.background-activity-toggle-button.stage.tracks');
+		case PlexServerDeletionCategory.Albums: return t('components.background-activity-toggle-button.stage.albums');
+		case PlexServerDeletionCategory.Artists: return t('components.background-activity-toggle-button.stage.artists');
+		case PlexServerDeletionCategory.Videos: return t('components.background-activity-toggle-button.stage.videos');
+		case PlexServerDeletionCategory.Photos: return t('components.background-activity-toggle-button.stage.photos');
+		case PlexServerDeletionCategory.PhotoAlbums: return t('components.background-activity-toggle-button.stage.photo-albums');
+		case PlexServerDeletionCategory.Folders: return t('components.background-activity-toggle-button.stage.folders');
+		case PlexServerDeletionCategory.Finalizing: return t('components.background-activity-toggle-button.stage.finalizing');
 		default: return '';
 	}
 }
