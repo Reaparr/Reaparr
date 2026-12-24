@@ -30,6 +30,7 @@ public enum TelemetryActivity
     MetadataSync,
     PlexAccessRefresh,
     ServerInspection,
+    DeletePlexServer,
     ConnectionCheck,
     ScheduledConnectionCheck,
     ScheduledDownloadLimits,

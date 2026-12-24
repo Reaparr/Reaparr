@@ -5,7 +5,7 @@ public sealed record DeletePlexServerJobUpdateDTO(
     int DeletedCount = 0,
     int TotalCount = 0,
     string ServerName = "",
-    string Category = ""
+    PlexServerDeletionCategory Category = PlexServerDeletionCategory.None
 );
 
 [DisallowConcurrentExecution]
@@ -49,6 +49,10 @@ public sealed class DeletePlexServerJob : IJob
 
     public async ValueTask Execute(IJobExecutionContext context, CancellationToken cancellationToken = default)
     {
+        using var telemetryScope = _telemetry.BeginJob(
+            TelemetryActivity.DeletePlexServer,
+            context.GetTelemetryContext()
+        );
         try
         {
             await RunAsync(context, cancellationToken);
@@ -90,12 +94,9 @@ public sealed class DeletePlexServerJob : IJob
                     s => s.SetProperty(x => x.DeletionState, PlexServerDeletionState.Deleting),
                     cancellationToken
                 );
-            var server = await pending
-                .AsNoTracking()
-                .Include(x => x.PlexAccountServers)
-                .SingleOrDefaultAsync(cancellationToken);
+            var server = await pending.Include(x => x.PlexAccountServers).SingleOrDefaultAsync(cancellationToken);
             if (server is null)
-                return Result.Fail("No matching server deletion is pending.");
+                return Result.Fail("No matching server deletion is pending.").LogError();
 
             _log.Here()
                 .Information(
@@ -174,25 +175,29 @@ public sealed class DeletePlexServerJob : IJob
                 );
 
             // Commit leaves before parents; never hold one write transaction across the entire catalog.
-            await DeleteBatchesAsync(episodes, "episodes", episodeCount);
-            await DeleteBatchesAsync(seasons, "seasons", seasonCount);
-            await DeleteBatchesAsync(shows, "shows", showCount);
-            await DeleteBatchesAsync(movies, "movies", movieCount);
-            await DeleteBatchesAsync(tracks, "tracks", trackCount);
-            await DeleteBatchesAsync(albums, "albums", albumCount);
-            await DeleteBatchesAsync(artists, "artists", artistCount);
-            await DeleteBatchesAsync(videos, "videos", videoCount);
-            await DeleteBatchesAsync(photos, "photos", photoCount);
-            await DeleteBatchesAsync(photoAlbums, "photoAlbums", photoAlbumCount);
-            await DeleteBatchesAsync(folders.Where(x => !x.Children.Any()), "folders", folderCount);
+            await DeleteBatchesAsync(episodes, PlexServerDeletionCategory.Episodes, episodeCount);
+            await DeleteBatchesAsync(seasons, PlexServerDeletionCategory.Seasons, seasonCount);
+            await DeleteBatchesAsync(shows, PlexServerDeletionCategory.Shows, showCount);
+            await DeleteBatchesAsync(movies, PlexServerDeletionCategory.Movies, movieCount);
+            await DeleteBatchesAsync(tracks, PlexServerDeletionCategory.Tracks, trackCount);
+            await DeleteBatchesAsync(albums, PlexServerDeletionCategory.Albums, albumCount);
+            await DeleteBatchesAsync(artists, PlexServerDeletionCategory.Artists, artistCount);
+            await DeleteBatchesAsync(videos, PlexServerDeletionCategory.Videos, videoCount);
+            await DeleteBatchesAsync(photos, PlexServerDeletionCategory.Photos, photoCount);
+            await DeleteBatchesAsync(photoAlbums, PlexServerDeletionCategory.PhotoAlbums, photoAlbumCount);
+            await DeleteBatchesAsync(
+                folders.Where(x => !x.Children.Any()),
+                PlexServerDeletionCategory.Folders,
+                folderCount
+            );
 
-            await ReportAsync("finalizing");
+            await ReportAsync(PlexServerDeletionCategory.Finalizing);
             var cascadeStart = Stopwatch.GetTimestamp();
             var removed = await pending.ExecuteDeleteAsync(cancellationToken);
             cascadeMs = Stopwatch.GetElapsedTime(cascadeStart).TotalMilliseconds;
             WarnSlowWrite(cascadeMs);
             if (removed != 1)
-                return Result.Fail("Server deletion lost its claim.");
+                return Result.Fail("Server deletion lost its claim.").LogError();
             deleted = server;
             return Result.Ok();
         });
@@ -217,6 +222,7 @@ public sealed class DeletePlexServerJob : IJob
         };
         if (result.IsCancelledOrFailed)
         {
+            _telemetry.CaptureErrors(result, TelemetryActivity.DeletePlexServer);
             var error = result.Errors.FirstOrDefault()?.Message ?? "Cleanup was cancelled.";
             _log.Here()
                 .Error(
@@ -228,17 +234,23 @@ public sealed class DeletePlexServerJob : IJob
                     elapsedMs,
                     error
                 );
-            await target
-                .Where(x =>
-                    x.DeletionState == PlexServerDeletionState.Deleting
-                    || x.DeletionState == PlexServerDeletionState.Pending
-                )
-                .ExecuteUpdateAsync(
-                    s => s.SetProperty(x => x.DeletionState, PlexServerDeletionState.Failed),
-                    CancellationToken.None
-                );
+            var markFailedResult = await Result.Try(() =>
+                target
+                    .Where(x =>
+                        x.DeletionState == PlexServerDeletionState.Deleting
+                        || x.DeletionState == PlexServerDeletionState.Pending
+                    )
+                    .ExecuteUpdateAsync(
+                        s => s.SetProperty(x => x.DeletionState, PlexServerDeletionState.Failed),
+                        CancellationToken.None
+                    )
+            );
+            markFailedResult.LogIfFailed();
             var failure = Result.Fail("Plex server {PlexServerId} deletion failed: {ErrorMessage}", serverId, error);
-            await _events.PublishAsync(new SendNotificationResult(failure), Mode.WaitForAll, CancellationToken.None);
+            var publishResult = await Result.Try(() =>
+                _events.PublishAsync(new SendNotificationResult(failure), Mode.WaitForAll, CancellationToken.None)
+            );
+            publishResult.LogIfFailed();
         }
         else if (deleted is not null)
         {
@@ -264,7 +276,7 @@ public sealed class DeletePlexServerJob : IJob
         JobStatusUpdate<DeletePlexServerJobUpdateDTO> Update(JobStatus state) =>
             new(JobTypes.DeletePlexServerJob, state, payload, context.FireInstanceId, context.FireTimeUtc.UtcDateTime);
 
-        async Task ReportAsync(string category, int removed = 0, bool force = false)
+        async Task ReportAsync(PlexServerDeletionCategory category, int removed = 0, bool force = false)
         {
             payload = payload with
             {
@@ -298,7 +310,7 @@ public sealed class DeletePlexServerJob : IJob
                     );
         }
 
-        async Task DeleteBatchesAsync<T>(IQueryable<T> rows, string category, int expected)
+        async Task DeleteBatchesAsync<T>(IQueryable<T> rows, PlexServerDeletionCategory category, int expected)
             where T : BaseEntity
         {
             if (expected == 0)

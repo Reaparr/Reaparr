@@ -38,7 +38,8 @@ public class QueueDeletePlexServerJobCommandHandler : ICommandHandler<QueueDelet
             return Conflict();
 
         // Once claimed, finish scheduling or release the claim even if the client disconnects.
-        cancellationToken.ThrowIfCancellationRequested();
+        if (cancellationToken.IsCancellationRequested)
+            return ResultExtensions.TaskIsCancelled(nameof(QueueDeletePlexServerJobCommandHandler)).LogIfFailed();
         var claimed = await target
             .Where(x => x.DeletionState == previous)
             .ExecuteUpdateAsync(
@@ -87,11 +88,13 @@ public class QueueDeletePlexServerJobCommandHandler : ICommandHandler<QueueDelet
                 : Conflict();
 
         static Result Conflict() =>
-            Result.Fail(
-                new Error("Server state changed. Refresh background activity and try again.").WithMetadata(
-                    ResultExtensions.StatusCodeName,
-                    StatusCodes.Status409Conflict
+            Result
+                .Fail(
+                    new Error("Server state changed. Refresh background activity and try again.").WithMetadata(
+                        ResultExtensions.StatusCodeName,
+                        StatusCodes.Status409Conflict
+                    )
                 )
-            );
+                .LogIfFailed();
     }
 }
