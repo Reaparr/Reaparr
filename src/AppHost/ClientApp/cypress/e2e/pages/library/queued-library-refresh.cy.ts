@@ -174,11 +174,15 @@ describe('Queued library refresh visibility', () => {
 					expect(mediaRequestCount, 'failure must not reload media as success').to.equal(mediaRequestsBeforeTerminal);
 				});
 
-				// Retry through the ordinary refresh action, then observe completion without Processing.
-				cy.getCy('media-overview-refresh-library-btn').click();
+				cy.getCy('media-overview-library-sync-failed').should('be.visible').and('contain.text', 'Plex refresh failed');
+				cy.getCy('retry-library-sync-button').click();
 				cy.getCy('refresh-mode-incremental-button').click();
-				cy.wait('@queueLibraryRefresh');
+				cy.wait('@queueLibraryRefresh').its('request.body').should('deep.equal', {
+					forceLibrarySync: true,
+					forceMediaRefresh: false,
+				});
 				cy.getCy('media-overview-library-sync-queued-banner').should('be.visible');
+				cy.getCy('media-overview-library-sync-failed').should('not.exist');
 				cy.intercept('GET', PlexLibraryPaths.getMetadataFilter(queuedLibrary.id, { excludeRoles: true, mediaType: PlexMediaType.Movie }), {
 					body: generateResultDTO({ roles: [], genres: [], countries: [], qualities: [], audioLanguages: [], subtitleLanguages: ['nld'] }),
 				}).as('refreshedFilters');
@@ -243,15 +247,15 @@ describe('Queued library refresh visibility', () => {
 					}))),
 				});
 
+				const unsynced = { ...queuedLibrary, count: 0 };
+				delete unsynced.syncedAt;
 				cy.intercept('GET', PlexLibraryPaths.getAllPlexLibrariesEndpoint(), {
 					statusCode: 200,
-					body: generateResultDTO(data.plexLibraries.map((library) => library.id === queuedLibrary.id
-						? { ...library, syncedAt: null, count: 0 }
-						: library)),
+					body: generateResultDTO(data.plexLibraries.map((library) => library.id === queuedLibrary.id ? unsynced : library)),
 				});
 				cy.intercept('GET', PlexLibraryPaths.getPlexLibraryByIdEndpoint(queuedLibrary.id), {
 					statusCode: 200,
-					body: generateResultDTO({ ...queuedLibrary, syncedAt: null, count: 0 }),
+					body: generateResultDTO(unsynced),
 				});
 				cy.visit(route(`/movies/${queuedLibrary.id}`));
 				cy.getCy('page-load-completed').should('exist');
