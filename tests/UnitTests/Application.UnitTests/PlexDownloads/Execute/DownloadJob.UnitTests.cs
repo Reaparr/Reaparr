@@ -503,6 +503,85 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
     }
 
     [Test]
+    [Arguments(@"\\server")]
+    [Arguments("C:relative")]
+    public async Task ShouldPauseBeforeClientSelectionAndUseCorrectedFolderOnResume(string invalidRoot)
+    {
+        await SetupDatabase(39404, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        var folder = await db.GetDownloadFolder();
+        var metadata = file.DirectoryMeta with { DownloadRootPath = invalidRoot };
+        await db
+            .DownloadTaskMovieFile.Where(x => x.Id == key.Id)
+            .ExecuteUpdateAsync(x => x.SetProperty(f => f.DirectoryMeta, metadata), CancellationToken);
+        await db
+            .FolderPaths.Where(x => x.Id == folder.Id)
+            .ExecuteUpdateAsync(x => x.SetProperty(f => f.DirectoryPath, invalidRoot), CancellationToken);
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Setup(x =>
+                x.OnStatusChangedAsync(
+                    key,
+                    DownloadStatus.Paused,
+                    It.Is<Result>(r => r.HasError<DownloadDirectoryInvalidPathError>()),
+                    CancellationToken.None
+                )
+            )
+            .Returns(async () =>
+            {
+                await db.SetDownloadStatus(key, DownloadStatus.Paused);
+            })
+            .Verifiable(Times.Once());
+        Mock.Mock<IEventPublisher>()
+            .Setup(x => x.PublishAsync(It.IsAny<SendNotificationResult>(), CancellationToken.None))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(It.IsAny<DeterminePlexDownloadClientCommand>(), CancellationToken.None))
+            .ReturnsAsync(Result.Ok(PlexDownloadClientType.Direct));
+        var client = Mock.Mock<IPlexDownloadClient>();
+        client.Setup(x => x.Start(key, CancellationToken.None)).ReturnsAsync(Result.Ok());
+        client.Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        var index = new Mock<IIndex<PlexDownloadClientType, IPlexDownloadClient>>();
+        index.Setup(x => x[PlexDownloadClientType.Direct]).Returns(client.Object);
+        var sut = Mock.Create<DownloadJob>(new NamedParameter("plexDownloadClientFactory", index.Object));
+
+        await sut.Execute(SetupJobContext(key));
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.Paused);
+        executor.Verify(
+            x => x.Send(It.IsAny<DeterminePlexDownloadClientCommand>(), It.IsAny<CancellationToken>()),
+            Times.Never()
+        );
+        var corrected = Path.Combine(folder.DirectoryPath, "corrected");
+        await db
+            .FolderPaths.Where(x => x.Id == folder.Id)
+            .ExecuteUpdateAsync(x => x.SetProperty(f => f.DirectoryPath, corrected), CancellationToken);
+        await db.SetDownloadStatus(key, DownloadStatus.Queued);
+        await sut.Execute(SetupJobContext(key));
+        var resumed = (await db.GetDownloadTaskFileAsync(key, CancellationToken)).ShouldNotBeNull();
+        resumed.DirectoryMeta.DownloadRootPath.ShouldBe(corrected);
+        resumed.DirectoryMeta.DestinationRootPath.ShouldBe(metadata.DestinationRootPath);
+        client.Verify(x => x.Start(key, CancellationToken.None), Times.Once());
+
+        // Further configuration changes must not redirect an existing, usable partial.
+        await db
+            .FolderPaths.Where(x => x.Id == folder.Id)
+            .ExecuteUpdateAsync(x => x.SetProperty(f => f.DirectoryPath, folder.DirectoryPath), CancellationToken);
+        await db
+            .DownloadTaskMovieFile.Where(x => x.Id == key.Id)
+            .ExecuteUpdateAsync(x => x.SetProperty(f => f.DataReceived, 17L), CancellationToken);
+        await sut.Execute(SetupJobContext(key));
+        var pinned = (await db.GetDownloadTaskFileAsync(key, CancellationToken)).ShouldNotBeNull();
+        pinned.DownloadFilePath.ShouldBe(resumed.DownloadFilePath);
+        pinned.DataReceived.ShouldBe(17);
+        client.Verify(x => x.Start(key, CancellationToken.None), Times.Exactly(2));
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+        Mock.Mock<IEventPublisher>().Verify();
+    }
+
+    [Test]
     public async Task ShouldReportStorageError_WhenNoDestinationFolderCanBeResolved()
     {
         // Arrange

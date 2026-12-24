@@ -92,7 +92,9 @@ public class DownloadJob : IJob
                 {
                     await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
                         downloadTaskKey,
-                        DownloadStatus.StorageError,
+                        result.HasError<DownloadDirectoryInvalidPathError>()
+                            ? DownloadStatus.Paused
+                            : DownloadStatus.StorageError,
                         result.ToResult(),
                         cancellationToken
                     );
@@ -282,13 +284,18 @@ public class DownloadJob : IJob
         CancellationToken cancellationToken
     )
     {
-        if (string.IsNullOrWhiteSpace(downloadTask.DirectoryMeta.DownloadRootPath))
+        // Keep a usable staging root pinned to its partial, even if the configured folder changed.
+        if (!downloadTask.DirectoryMeta.DownloadRootPath.IsValidDownloadRoot())
         {
             var integration = (
                 downloadTask.SonarrIntegrationId,
                 downloadTask.RadarrIntegrationId
             ).ToIntegrationIdentity();
             var downloadFolder = await _dbContext.GetDownloadFolder(integration);
+            if (!downloadFolder.DirectoryPath.IsValidDownloadRoot())
+                return Result.Fail<DownloadTaskFileBase>(
+                    new DownloadDirectoryInvalidPathError(downloadFolder.DirectoryPath)
+                );
             downloadTask.DirectoryMeta.DownloadRootPath = downloadFolder.DirectoryPath;
         }
 
