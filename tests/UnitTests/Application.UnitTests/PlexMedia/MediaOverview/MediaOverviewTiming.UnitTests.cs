@@ -58,6 +58,23 @@ public class MediaOverviewTimingUnitTests : BaseUnitTest
     }
 
     [Test]
+    public void ShouldSurfaceSlowLeaseWaitSeparatelyFromRebuildWork()
+    {
+        using var capture = TestCorrelator.CreateContext();
+        using var logger = new LoggerConfiguration().MinimumLevel.Warning().WriteTo.TestCorrelator().CreateLogger();
+        using (var timing = new MediaOverviewTiming(logger, [PlexMediaType.Movie], TimeSpan.FromMinutes(5)))
+        {
+            timing.StartRebuild(PlexMediaType.Movie);
+            timing.RecordPhase("Load", 3);
+        }
+
+        var summary = TestCorrelator.GetLogEventsFromContextId(capture.Id).ShouldHaveSingleItem();
+        summary.GetIntProperty("LeaseWaitMs").ShouldBe(300000);
+        summary.GetIntProperty("RowCount").ShouldBe(3);
+        summary.GetStringProperty("SlowestPhase").ShouldBe("Load");
+    }
+
+    [Test]
     public async Task ShouldReportReplacedRowsOnceForTheRebuiltSnapshot()
     {
         await SetupDatabase(84002, config =>
