@@ -703,8 +703,8 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
         nextCalled.ShouldBeTrue();
         next.Verify(x => x(context), Times.Once);
 
-        var logEvents = TestCorrelator.GetLogEventsFromCurrentContext();
-        logEvents.ShouldContain(e => e.MessageTemplate.Text.Contains("The wrong user is passed in"));
+        Mock.Mock<IUserService>().Verify(x => x.FindByNameAsync(TEST_USERNAME), Times.Once);
+        AssertRejectedHeader(TEST_USERNAME);
     }
 
     [Test]
@@ -752,8 +752,20 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
         nextCalled.ShouldBeTrue();
         next.Verify(x => x(context), Times.Once);
 
-        var logEvents = TestCorrelator.GetLogEventsFromCurrentContext();
-        logEvents.ShouldContain(e => e.MessageTemplate.Text.Contains("The wrong user is passed in"));
+        Mock.Mock<IUserService>().Verify(x => x.FindByEmailAsync(TEST_EMAIL), Times.Once);
+        AssertRejectedHeader(TEST_EMAIL);
+    }
+
+    private void AssertRejectedHeader(string headerValue)
+    {
+        Mock.Mock<IUserService>().VerifyNoOtherCalls();
+        Mock.Mock<IIdentitySignInService>().VerifyNoOtherCalls();
+        var warning = TestCorrelator.GetLogEventsFromCurrentContext().ShouldHaveSingleItem();
+        warning.Level.ShouldBe(Serilog.Events.LogEventLevel.Warning);
+        warning.MessageTemplate.Text.ShouldContain("No user matched the authentication header");
+        warning.Properties.ContainsKey("HeaderValue").ShouldBeFalse();
+        warning.Properties.Values.ShouldNotContain(value => value.ToString().Contains(headerValue));
+        warning.RenderMessage().ShouldNotContain(headerValue);
     }
 
     [Test]
@@ -1268,8 +1280,10 @@ public class HeaderAuthenticationMiddlewareUnitTests : BaseUnitTest<HeaderAuthen
         nextCalled.ShouldBeTrue();
         next.Verify(x => x(context), Times.Once);
 
-        var logEvents = TestCorrelator.GetLogEventsFromCurrentContext();
-        logEvents.ShouldNotContain(e => e.MessageTemplate.Text.Contains("The wrong user is passed in"));
+        Mock.Mock<IUserService>().Verify(x => x.FindByNameAsync(TEST_USERNAME), Times.Once);
+        Mock.Mock<IUserService>().VerifyNoOtherCalls();
+        Mock.Mock<IIdentitySignInService>().VerifyNoOtherCalls();
+        TestCorrelator.GetLogEventsFromCurrentContext().ShouldBeEmpty();
     }
 
     [Test]

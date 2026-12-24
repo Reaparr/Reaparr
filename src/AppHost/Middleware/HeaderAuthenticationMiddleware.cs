@@ -121,9 +121,9 @@ public class HeaderAuthenticationMiddleware
             if (_headerAuthentication.EnableLogging)
                 _log.Here()
                     .Warning(
-                        "The wrong user is passed in. Make sure to use the same username you use to log into Reaparr. Header: {HeaderName}, Value: {HeaderValue}, IP: {RemoteIp}",
+                        "No user matched the authentication header. Header: {HeaderName}, Mapping: {MappingType}, IP: {RemoteIp}",
                         _appRuntimeInfo.HeaderAuthTokenName,
-                        headerValue,
+                        _headerAuthentication.MappingType,
                         context.Connection.RemoteIpAddress
                     );
 
