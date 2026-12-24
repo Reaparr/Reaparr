@@ -25,6 +25,7 @@ public class DashPlexDownloadClient : IPlexDownloadClient
     private IDisposable? _reservation;
     private DownloadTaskKey? _downloadTaskKey;
     private string? _dashOutputFilePath;
+    private (long Length, DateTime LastWriteTimeUtc)? _outputBeforeRun;
     private long _effectiveSpeedLimitBytes;
     private readonly CompositeDisposable _subscriptions = new();
     private readonly Subject<Unit> _destroy = new();
@@ -164,6 +165,16 @@ public class DashPlexDownloadClient : IPlexDownloadClient
         await LogStreamDetailsAsync(downloadTaskKey, downloadUrlResult.Value);
         var options = await CreateDashOptions(downloadTask, downloadUrlResult.Value.DownloadUrl);
         _dashOutputFilePath = options.Output;
+        var capture = Result.Try(() =>
+        {
+            var output = _fileInfoFactory.New(options.Output);
+            _outputBeforeRun = output.Exists ? (output.Length, output.LastWriteTimeUtc) : null;
+        });
+        if (capture.IsCancelledOrFailed)
+        {
+            await SetDownloadStatusAsync(DownloadStatus.DownloadClientError, capture);
+            return capture.LogIfFailed();
+        }
         using var attemptActivity = _telemetry.StartDashDownloadAttempt(
             downloadTask,
             options.Output,
@@ -495,7 +506,17 @@ public class DashPlexDownloadClient : IPlexDownloadClient
             if (!fileInfo.Exists)
                 throw new FileNotFoundException("DASH output file does not exist.", outputPath);
 
-            return fileInfo.Length;
+            var length = fileInfo.Length;
+            if (length <= 0)
+                throw new IOException("DASH output file is empty; the download produced no data.");
+
+            // A retry can rewrite exactly the same number of bytes as a previous attempt.
+            if (_outputBeforeRun == (length, fileInfo.LastWriteTimeUtc))
+                throw new IOException(
+                    "DASH output file was not rewritten by this run and may be stale from a previous attempt."
+                );
+
+            return length;
         });
     }
 

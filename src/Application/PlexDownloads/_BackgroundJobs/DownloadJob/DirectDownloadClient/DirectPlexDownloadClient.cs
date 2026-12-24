@@ -4,6 +4,7 @@ using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using Downloader;
+using Microsoft.Extensions.Hosting;
 using Polly;
 using Polly.Retry;
 using HttpStatusCode = System.Net.HttpStatusCode;
@@ -17,6 +18,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
     private readonly IReaparrDbContextFactory _dbContextFactory;
     private readonly ICommandExecutor _commandExecutor;
     private readonly IEventPublisher _eventPublisher;
+    private readonly IHostApplicationLifetime _appLifetime;
     private readonly IDownloadTaskUpdateDispatcher _downloadTaskUpdateDispatcher;
     private readonly IDownloadSpeedLimitProvider _speedLimits;
     private readonly IFile _file;
@@ -55,7 +57,8 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         Func<DownloadConfiguration, IDownloadService> downloadServiceFactory,
         ITelemetry telemetry,
         IEventPublisher eventPublisher,
-        DownloadOutputPaths outputs
+        DownloadOutputPaths outputs,
+        IHostApplicationLifetime appLifetime
     )
     {
         _log = log.ForContext<DirectPlexDownloadClient>();
@@ -69,6 +72,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         _telemetry = telemetry;
         _eventPublisher = eventPublisher;
         _outputs = outputs;
+        _appLifetime = appLifetime;
 
         _configuredDownloadSegments = downloadManagerSettings.DownloadSegments;
         var downloadSegments = Math.Max(1, _configuredDownloadSegments);
@@ -502,7 +506,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
 
             // Downloader 7.1 restarts instead of reusing saved offsets in a short file.
             if (artifactLength.Value >= snapshot.TotalFileSize)
-                requiredBytes = GetRemainingDownloadBytes(snapshot);
+                requiredBytes = snapshot.TotalFileSize - snapshot.Chunks.Sum(chunk => chunk.Position);
         }
         return Result.Ok(requiredBytes);
     }
@@ -521,22 +525,6 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
             new EnsureDownloadDirectoryCommand(downloadTask.DownloadDirectory, Math.Max(0, requiredBytes)),
             cancellationToken
         );
-    }
-
-    private static long GetRemainingDownloadBytes(DirectDownloadSnapshot snapshot)
-    {
-        var remaining = snapshot.TotalFileSize;
-        var nextStart = 0L;
-        foreach (var chunk in snapshot.Chunks)
-        {
-            if (chunk.Start != nextStart || !HasValidSavedPosition(chunk, snapshot.TotalFileSize))
-                return snapshot.TotalFileSize;
-
-            remaining -= chunk.Position;
-            nextStart = chunk.End + 1;
-        }
-
-        return nextStart == snapshot.TotalFileSize ? remaining : snapshot.TotalFileSize;
     }
 
     private static bool HasValidSavedPosition(DirectDownloadSnapshotChunk chunk, long totalBytes) =>
@@ -581,10 +569,28 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
     private Result<long> GetResumeArtifactLength(DirectDownloadSnapshot snapshot) =>
         Result.Try(() =>
         {
+            // A preallocated file can have the right length even if the saved ranges skip bytes.
+            var nextStart = 0L;
             var requiredLength = 0L;
             foreach (var chunk in snapshot.Chunks)
+            {
+                if (snapshot.TotalFileSize > 0)
+                {
+                    if (chunk.Start != nextStart || !HasValidSavedPosition(chunk, snapshot.TotalFileSize))
+                        return Result.Fail<long>(
+                            new ExceptionalError(new IOException("Invalid saved download range."))
+                        );
+
+                    nextStart = chunk.End + 1;
+                }
                 if (chunk.Position > 0)
                     requiredLength = Math.Max(requiredLength, chunk.Start + chunk.Position);
+            }
+
+            if (snapshot.TotalFileSize > 0 && nextStart != snapshot.TotalFileSize)
+                return Result.Fail<long>(
+                    new ExceptionalError(new IOException("Saved ranges do not cover the download."))
+                );
 
             var partialPath = snapshot.FileName + snapshot.DownloadingFileExtension;
             if (requiredLength == 0)
@@ -649,11 +655,12 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
     {
         var package = _downloader.Package;
 
-        var completionResult = VerifyCompletedDownload(package, downloadFilePath, expectedFileSize, legacyPath);
+        var completionResult = package is { IsSaveComplete: false }
+            ? Result.Fail<long>($"Download of {_filename} ended without completion in state {package.Status}.")
+            : VerifyCompletedDownload(package, downloadFilePath, expectedFileSize, legacyPath);
         if (completionResult.IsFailed)
         {
             var failure = completionResult.ToResult();
-
             _log.Here()
                 .Error(
                     "Download finished execution without completion callback and verification failed for {MediaFileName}",
@@ -717,7 +724,11 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         }
         if (args.Cancelled)
         {
-            await SetDownloadStatusAsync(Domain.DownloadStatus.Paused);
+            await SetDownloadStatusAsync(
+                _appLifetime.ApplicationStopping.IsCancellationRequested
+                    ? Domain.DownloadStatus.AutoPaused
+                    : Domain.DownloadStatus.Paused
+            );
             return Result.Ok();
         }
 
@@ -809,9 +820,15 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         var partialPath = legacyPath is null
             ? downloadFilePath
             : legacyPath + FilePathExtensions.TempDownloadFileSuffix;
-        var existingPath = _file.Exists(completedFilePath) ? completedFilePath : partialPath;
+        var completedExists = _file.Exists(completedFilePath);
+        var partialExists = _file.Exists(partialPath);
+        // The move job consumes the temporary path first. Never verify one file and hand off another.
+        if (completedExists && partialExists)
+            return Result
+                .Fail<long>($"Both completed and partial files exist for {_filename}; refusing to move either.")
+                .LogError();
 
-        if (!_file.Exists(existingPath))
+        if (!completedExists && !partialExists)
         {
             return Result
                 .Fail<long>(
@@ -820,6 +837,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                 .LogError();
         }
 
+        var existingPath = completedExists ? completedFilePath : partialPath;
         var actualFileSize = _fileInfoFactory.New(existingPath).Length;
         if (actualFileSize != expectedFileSize)
         {

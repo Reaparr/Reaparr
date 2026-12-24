@@ -61,13 +61,15 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
     }
 
     [Test]
-    [Arguments(12345L, "12345", 0L, false)]
-    [Arguments(0L, null, 999L, true)]
+    [Arguments(12345L, "12345", 0L, false, null)]
+    [Arguments(0L, null, 999L, true, 7_654L)]
+    [Arguments(0L, null, 12_000L, true, 5_000L)]
     public async Task ShouldReturnSuccessAndPersistActualOutputProgress_WhenProcessExitsZero(
         long speedLimitBytes,
         string? expectedLimitRate,
         long reportedTotalBytes,
-        bool confirmed
+        bool confirmed,
+        long? previousLength
     )
     {
         // Arrange
@@ -194,10 +196,21 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
             .Returns(Task.CompletedTask);
 
         var sut = CreateSut(dashWrapperMock);
-        var outputFileInfoMock = new Mock<IFileInfo>();
-        outputFileInfoMock.Setup(x => x.Exists).Returns(true);
-        outputFileInfoMock.Setup(x => x.Length).Returns(7_654L);
-        Mock.Mock<IFileInfoFactory>().Setup(x => x.New(It.IsAny<string>())).Returns(outputFileInfoMock.Object);
+        var preRunFileInfo = new Mock<IFileInfo>();
+        preRunFileInfo.Setup(x => x.Exists).Returns(previousLength.HasValue);
+        preRunFileInfo.Setup(x => x.Length).Returns(previousLength.GetValueOrDefault());
+        preRunFileInfo.Setup(x => x.LastWriteTimeUtc).Returns(DateTime.UnixEpoch);
+
+        var completedFileInfo = new Mock<IFileInfo>();
+        completedFileInfo.Setup(x => x.Exists).Returns(true);
+        completedFileInfo.Setup(x => x.Length).Returns(7_654L);
+        completedFileInfo
+            .Setup(x => x.LastWriteTimeUtc)
+            .Returns(previousLength == 7_654L ? DateTime.UnixEpoch.AddMinutes(1) : DateTime.UnixEpoch);
+        Mock.Mock<IFileInfoFactory>()
+            .SetupSequence(x => x.New(It.IsAny<string>()))
+            .Returns(preRunFileInfo.Object)
+            .Returns(completedFileInfo.Object);
 
         DownloadTaskProgress? finalProgress = null;
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
@@ -245,7 +258,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         var verified = result.Reasons.OfType<VerifiedDownload>().ShouldHaveSingleItem();
         verified.SizeBytes.ShouldBe(7_654L);
         verified.FileName.ShouldBe(attemptDownloadTask.FileName);
-        attemptOutputPath.ShouldNotBeNullOrWhiteSpace();
+        attemptOutputPath.ShouldBe(capturedOptions.Output);
         attemptEffectiveSpeedLimitBytes.ShouldBe(speedLimitBytes);
         finalProgress.ShouldNotBeNull();
         finalProgress!.DataTotal.ShouldBe(7_654L);
@@ -263,7 +276,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
                     ),
                 Times.Once()
             );
-        Mock.Mock<IFileInfoFactory>().Verify(x => x.New(capturedOptions!.Output), Times.Once());
+        Mock.Mock<IFileInfoFactory>().Verify(x => x.New(capturedOptions!.Output), Times.Exactly(2));
 
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
@@ -290,11 +303,15 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
     }
 
     [Test]
-    [Arguments(false, false)]
-    [Arguments(true, true)]
-    public async Task ShouldReportDownloadClientError_WhenDashOutputIsMissingOrUnreadable(
-        bool outputExists,
-        bool outputIsUnreadable
+    [Arguments(null, null, false)]
+    [Arguments(null, 0L, false)]
+    [Arguments(null, 7_654L, true)]
+    [Arguments(7_654L, 7_654L, false)]
+    [Arguments(7_654L, null, true)]
+    public async Task ShouldRejectUnverifiedOutput_WhenDashFileIsMissingUnreadableEmptyOrUnchanged(
+        long? previousLength,
+        long? outputLength,
+        bool unreadable
     )
     {
         // Arrange
@@ -348,13 +365,24 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         dashWrapperMock.Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask);
 
         var sut = CreateSut(dashWrapperMock);
-        var outputFileInfoMock = new Mock<IFileInfo>();
-        outputFileInfoMock.Setup(x => x.Exists).Returns(outputExists);
-        if (outputIsUnreadable)
-            outputFileInfoMock.Setup(x => x.Length).Throws(new IOException("Cannot read DASH output length."));
+        var previous = new Mock<IFileInfo>();
+        previous.Setup(x => x.Exists).Returns(previousLength.HasValue);
+        var readError = new IOException("Cannot read DASH output length.");
+        var preflightFailed = unreadable && previousLength.HasValue;
+        if (preflightFailed)
+            previous.Setup(x => x.Length).Throws(readError);
         else
-            outputFileInfoMock.Setup(x => x.Length).Returns(0);
-        Mock.Mock<IFileInfoFactory>().Setup(x => x.New(It.IsAny<string>())).Returns(outputFileInfoMock.Object);
+            previous.Setup(x => x.Length).Returns(previousLength.GetValueOrDefault());
+        var output = new Mock<IFileInfo>();
+        output.Setup(x => x.Exists).Returns(outputLength.HasValue);
+        if (unreadable && !preflightFailed)
+            output.Setup(x => x.Length).Throws(readError);
+        else
+            output.Setup(x => x.Length).Returns(outputLength.GetValueOrDefault());
+        Mock.Mock<IFileInfoFactory>()
+            .SetupSequence(x => x.New(It.IsAny<string>()))
+            .Returns(previous.Object)
+            .Returns(output.Object);
 
         // Act
         var result = await sut.Start(downloadTask.ToKey(), CancellationToken);
@@ -362,6 +390,24 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         // Assert
         result.IsFailed.ShouldBeTrue();
         result.Errors.Count.ShouldBe(1);
+        result.Reasons.OfType<VerifiedDownload>().ShouldBeEmpty();
+        if (unreadable)
+            result.Errors.Single().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(readError);
+        dashWrapperMock.Verify(
+            x => x.StartAsync(It.IsAny<DashMpdCliOptions>()),
+            preflightFailed ? Times.Never() : Times.Once()
+        );
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Verify(
+                x =>
+                    x.OnStatusChangedAsync(
+                        downloadTask.ToKey(),
+                        DownloadStatus.DownloadClientError,
+                        It.Is<Result>(r => r.Errors.Single() == result.Errors.Single()),
+                        CancellationToken.None
+                    ),
+                Times.Once()
+            );
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
@@ -440,10 +486,17 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         dashWrapperMock.Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask);
 
         var sut = CreateSut(dashWrapperMock);
-        var outputFileInfoMock = new Mock<IFileInfo>();
-        outputFileInfoMock.Setup(x => x.Exists).Returns(true);
-        outputFileInfoMock.Setup(x => x.Length).Returns(7_654L);
-        Mock.Mock<IFileInfoFactory>().Setup(x => x.New(It.IsAny<string>())).Returns(outputFileInfoMock.Object);
+        var preRunFileInfo = new Mock<IFileInfo>();
+        preRunFileInfo.Setup(x => x.Exists).Returns(false);
+
+        var completedFileInfo = new Mock<IFileInfo>();
+        completedFileInfo.Setup(x => x.Exists).Returns(true);
+        completedFileInfo.Setup(x => x.Length).Returns(7_654L);
+
+        var fileInfoCalls = 0;
+        Mock.Mock<IFileInfoFactory>()
+            .Setup(x => x.New(It.IsAny<string>()))
+            .Returns(() => ++fileInfoCalls == 1 ? preRunFileInfo.Object : completedFileInfo.Object);
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
                 x.PersistProgressAsync(
@@ -527,10 +580,17 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
             .Returns(Task.CompletedTask)
             .Verifiable(Times.AtLeastOnce());
 
-        var outputFileInfoMock = new Mock<IFileInfo>();
-        outputFileInfoMock.Setup(x => x.Exists).Returns(true);
-        outputFileInfoMock.Setup(x => x.Length).Returns(7_654L);
-        Mock.Mock<IFileInfoFactory>().Setup(x => x.New(It.IsAny<string>())).Returns(outputFileInfoMock.Object);
+        var preRunFileInfo = new Mock<IFileInfo>();
+        preRunFileInfo.Setup(x => x.Exists).Returns(false);
+
+        var completedFileInfo = new Mock<IFileInfo>();
+        completedFileInfo.Setup(x => x.Exists).Returns(true);
+        completedFileInfo.Setup(x => x.Length).Returns(7_654L);
+
+        var fileInfoCalls = 0;
+        Mock.Mock<IFileInfoFactory>()
+            .Setup(x => x.New(It.IsAny<string>()))
+            .Returns(() => ++fileInfoCalls == 1 ? preRunFileInfo.Object : completedFileInfo.Object);
 
         var progressSubject = new Subject<DashDownloadProgress>();
         var outputSubject = new Subject<string>();

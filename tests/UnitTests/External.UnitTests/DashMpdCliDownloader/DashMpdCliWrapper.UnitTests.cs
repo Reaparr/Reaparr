@@ -95,6 +95,73 @@ public class DashMpdCliWrapperUnitTests : BaseUnitTest
     }
 
     [Test]
+    public async Task ShouldFailStart_WhenBinaryIsMissing()
+    {
+        // Arrange
+        await using var wrapper = CreateWrapper(
+            Path.Combine(Path.GetTempPath(), $"reaparr-missing-dash-{Guid.NewGuid():N}")
+        );
+
+        // Act
+        var result = await wrapper.StartAsync(CreateOptions());
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Single().Message.ShouldContain("binary not found");
+    }
+
+    [Test]
+    [Arguments("")]
+    [Arguments("   ")]
+    public async Task ShouldFailStart_WhenMpdUrlIsMissing(string mpdUrl)
+    {
+        // Arrange
+        await using var wrapper = CreateWrapper("/usr/bin/true");
+        var options = CreateOptions() with { MpdUrl = mpdUrl };
+
+        // Act
+        var result = await wrapper.StartAsync(options);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Single().Message.ShouldContain("MPD URL");
+    }
+
+    [Test]
+    [Arguments("")]
+    [Arguments("   ")]
+    public async Task ShouldFailStart_WhenOutputIsMissing(string output)
+    {
+        // Arrange
+        await using var wrapper = CreateWrapper("/usr/bin/true");
+        var options = CreateOptions() with { Output = output };
+
+        // Act
+        var result = await wrapper.StartAsync(options);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Single().Message.ShouldContain("Output path");
+    }
+
+    [Test]
+    [Arguments("")]
+    [Arguments("   ")]
+    public async Task ShouldFailStart_WhenWorkingDirectoryIsMissing(string workingDirectory)
+    {
+        // Arrange
+        await using var wrapper = CreateWrapper("/usr/bin/true");
+        var options = CreateOptions() with { WorkingDirectory = workingDirectory };
+
+        // Act
+        var result = await wrapper.StartAsync(options);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Single().Message.ShouldContain("Working directory");
+    }
+
+    [Test]
     public async Task ShouldAwaitNativeRunnerBeforeStopCompletes()
     {
         // Arrange

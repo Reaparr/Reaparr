@@ -117,17 +117,34 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
     [Test]
     [Arguments(-1)]
     [Arguments(19)]
-    public async Task ShouldPreserveUnusableSnapshot_WhenStorageIsUnavailable(int partialLength)
+    [Arguments(32, 15, 31, 4)]
+    [Arguments(32, 17, 31, 4)]
+    [Arguments(32, 16, 30, 4)]
+    [Arguments(32, 16, 32, 4)]
+    [Arguments(32, 16, 31, -1)]
+    [Arguments(33, 16, 31, 17)]
+    [Arguments(32, long.MaxValue, long.MaxValue, 1)]
+    public async Task ShouldReturnStorageErrorAndPreserveSnapshot_WhenSavedRangesAreInvalidOrMissing(
+        int partialLength,
+        long start = 16,
+        long end = 31,
+        long position = 4
+    )
     {
         // Arrange
-        var (task, snapshot, fileSystem) = await CreateScenario(partialLength);
+        var (task, snapshot, fileSystem) = await CreateScenario(partialLength, secondPosition: position);
+        snapshot.Chunks[1] = snapshot.Chunks[1] with { Start = start, End = end };
+        var taskId = task.Id;
+        await IDbContext
+            .DownloadTaskMovieFile.Where(x => x.Id == taskId)
+            .ExecuteUpdateAsync(x => x.SetProperty(p => p.DirectDownloadSnapshot, snapshot), CancellationToken);
         var key = task.ToKey();
         Mock.Mock<IDownloadManagerSettings>().Setup(x => x.DownloadSegments).Returns(1);
         var partialPath = snapshot.FileName + snapshot.DownloadingFileExtension;
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.Is<EnsureDownloadDirectoryCommand>(c => c.FileSize == 32), CancellationToken))
             .ReturnsAsync(Result.Fail(new ExceptionalError(new IOException("Drive unavailable"))))
-            .Verifiable(Times.Once());
+            .Verifiable(partialLength < 32 ? Times.Once() : Times.Never());
         var downloader = new Mock<IDownloadService>(MockBehavior.Strict);
         downloader.As<IAsyncDisposable>().Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask);
         Mock.Mock<ICommandExecutor>()
@@ -179,10 +196,17 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
         var persisted = await IDbContext.GetDownloadTaskFileAsync(key, CancellationToken);
         persisted.ShouldNotBeNull();
         persisted.DirectDownloadSnapshot.ShouldNotBeNull();
-        persisted.DirectDownloadSnapshot.FileName.ShouldBe(snapshot.FileName);
-        persisted
-            .DirectDownloadSnapshot.Chunks.Select(x => (x.Start, x.End, x.Position))
-            .ShouldBe(snapshot.Chunks.Select(x => (x.Start, x.End, x.Position)));
+        JsonSerializer.Serialize(persisted.DirectDownloadSnapshot).ShouldBe(JsonSerializer.Serialize(snapshot));
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Verify(
+                x =>
+                    x.OnProgressUpdated(
+                        It.IsAny<DownloadTaskKey>(),
+                        It.IsAny<DownloadTaskProgress>(),
+                        It.IsAny<DirectDownloadSnapshot?>()
+                    ),
+                Times.Never()
+            );
         fileSystem.File.Exists(partialPath).ShouldBe(partialLength >= 0);
         if (partialLength >= 0)
             (await fileSystem.File.ReadAllBytesAsync(partialPath, CancellationToken)).ShouldBe([
@@ -210,6 +234,8 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
     [Test]
     [Arguments(32, 20, 8, 4)]
     [Arguments(32, 0, 16, 16)]
+    [Arguments(32, 1, 16, 15)]
+    [Arguments(32, 16, 16, 0)]
     [Arguments(-1, 32, 8, 4, true)]
     [Arguments(-1, 32, 8, 4)]
     [Arguments(19, 32, 8, 4)]
@@ -354,7 +380,8 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
                 .Returns(async () =>
                 {
                     resetCompleted.ShouldBeTrue();
-                    await fileSystem.File.WriteAllBytesAsync(snapshot.FileName, output, CancellationToken);
+                    await fileSystem.File.WriteAllBytesAsync(task.DownloadFilePath, output, CancellationToken);
+                    fileSystem.File.Move(task.DownloadFilePath, snapshot.FileName, true);
                     var package = new DownloadPackage { FileName = snapshot.FileName, TotalFileSize = output.Length };
                     downloader.Raise(
                         x => x.DownloadFileCompleted += null,
@@ -444,7 +471,6 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
     [Arguments(ResumeSpaceScenario.Fresh, 31, 32)]
     [Arguments(ResumeSpaceScenario.NoChunks, 31, 32)]
     [Arguments(ResumeSpaceScenario.NoRanges, 31, 32)]
-    [Arguments(ResumeSpaceScenario.Overlapping, 31, 32)]
     [Arguments(ResumeSpaceScenario.SizeMismatch, 31, 32)]
     public async Task ShouldPreservePartialFileWithoutStarting_WhenFreeSpaceIsLessThanRequiredBytes(
         ResumeSpaceScenario scenario,
@@ -557,7 +583,6 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
         Fresh,
         NoChunks,
         NoRanges,
-        Overlapping,
         SizeMismatch,
     }
 
@@ -570,8 +595,11 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
             ResumeSpaceScenario.Fresh => null,
             ResumeSpaceScenario.NoChunks => snapshot with { Chunks = [] },
             ResumeSpaceScenario.NoRanges => snapshot with { IsSupportDownloadInRange = false },
-            ResumeSpaceScenario.Overlapping => snapshot with { Chunks = [snapshot.Chunks[0], snapshot.Chunks[0]] },
-            ResumeSpaceScenario.SizeMismatch => snapshot with { TotalFileSize = 64 },
+            ResumeSpaceScenario.SizeMismatch => snapshot with
+            {
+                TotalFileSize = 64,
+                Chunks = [snapshot.Chunks[0], snapshot.Chunks[1] with { End = 63 }],
+            },
             _ => snapshot,
         };
 
