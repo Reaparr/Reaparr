@@ -17,13 +17,15 @@ public static class IPathExtensions
     {
         var root = OperatingSystem.IsWindows() ? GetWindowsCapacityRoot(directory) : directory;
         if (root is null)
-            return Result.Fail<long>(new InvalidCapacityPathError(directory));
+            return Result.Fail<long>(new InvalidCapacityPathError(directory)).LogError();
 
-        return Result.Try(() =>
-            OperatingSystem.IsWindows() && root.StartsWith(@"\\", StringComparison.Ordinal)
-                ? GetNetworkCapacity(directory).AvailableFreeSpace
-                : path.FileSystem.DriveInfo.New(root).AvailableFreeSpace
-        );
+        return Result
+            .Try(() =>
+                OperatingSystem.IsWindows() && root.StartsWith(@"\\", StringComparison.Ordinal)
+                    ? GetNetworkCapacity(directory).AvailableFreeSpace
+                    : path.FileSystem.DriveInfo.New(root).AvailableFreeSpace
+            )
+            .LogIfFailed();
     }
 
     public static (long AvailableFreeSpace, long TotalSize) GetNetworkCapacity(string directory)
