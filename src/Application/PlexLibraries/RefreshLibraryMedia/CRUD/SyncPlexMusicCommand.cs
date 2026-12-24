@@ -83,10 +83,10 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
                 tracks.Add(track);
         }
         var bulkConfig = new BulkConfig { BatchSize = 500 };
-        var result = await Result.Try(async Task<Result<CrudMusicReport>> () =>
+        var report = new CrudMusicReport();
+        var result = await Result.Try(async Task<Result> () =>
         {
             var ctx = _dbContext;
-            var report = new CrudMusicReport();
             List<PlexMusicArtist> currentArtists;
             List<PlexMusicAlbum> currentAlbums;
             List<PlexMusicTrack> currentTracks;
@@ -105,7 +105,6 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
                 report.DeletedArtists = currentCounts.Count;
                 report.DeletedAlbums = currentCounts.Sum(x => x.AlbumCount);
                 report.DeletedTracks = currentCounts.Sum(x => x.TrackCount);
-                await ctx.PlexMusicArtists.Where(x => x.PlexLibraryId == library.Id).ExecuteDeleteAsync(ct);
                 currentArtists = [];
                 currentAlbums = [];
                 currentTracks = [];
@@ -131,8 +130,6 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
             var createdTracks = new List<(PlexMusicTrack Incoming, PlexMusicTrack Stored)>();
             var refreshedMediaData = new List<PlexMusicTrackMediaData>();
             var createdMediaData = new List<(PlexMusicTrackMediaData Incoming, PlexMusicTrackMediaData Stored)>();
-            if (currentTracks.Count > 0)
-                await RecoverLyricsLanguagesAsync(ctx, library.Id, incomingTracks, ct);
             foreach (var incomingArtist in incomingArtists)
             {
                 artistByKey.TryGetValue(incomingArtist.PlexApiRatingKey, out var artist);
@@ -276,77 +273,85 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
             report.UnchangedArtists = artists.Count - report.CreatedArtists - report.UpdatedArtists;
             report.UnchangedAlbums = albums.Count - report.CreatedAlbums - report.UpdatedAlbums;
             report.UnchangedTracks = tracks.Count - report.CreatedTracks - report.UpdatedTracks;
-            await ctx.SaveChangesAsync(ct);
+            return await ctx.ExecuteTransactionOnceAsync(PersistMusicAsync, ct);
 
-            foreach (var (incoming, stored) in refreshedArtists)
-                incoming.Id = stored.Id;
-            foreach (var (incoming, stored) in refreshedAlbums)
+            async Task PersistMusicAsync(IReaparrDbContext context, CancellationToken token)
             {
-                incoming.Id = stored.Id;
-                incoming.PlexArtistId = stored.PlexArtistId;
-            }
+                if (command.ForceMediaRefresh)
+                    await context.PlexMusicArtists.Where(x => x.PlexLibraryId == library.Id).ExecuteDeleteAsync(token);
+                else if (currentTracks.Count > 0)
+                    await RecoverLyricsLanguagesAsync(context, library.Id, incomingTracks, token);
+                await context.SaveChangesAsync(token);
 
-            foreach (var (incoming, stored) in createdTracks)
-            {
-                incoming.Id = stored.Id;
-                incoming.PlexAlbumId = stored.PlexAlbumId;
-            }
-            foreach (var (incoming, stored) in createdMediaData)
-            {
-                incoming.Id = stored.Id;
-                incoming.PlexTrackId = stored.PlexTrackId;
-            }
-            if (refreshedMediaData.Count > 0)
-                await ReconcileMusicTrackStreamsAsync(ctx, refreshedMediaData, ct);
-            if (refreshedArtists.Count > 0)
-            {
-                var metadataArtists = refreshedArtists.Select(x => x.Incoming).ToList();
-                await SyncArtistCountries(ctx, metadataArtists, command.LibraryMetadata, bulkConfig, ct);
-                await SyncArtistGenres(ctx, metadataArtists, command.LibraryMetadata, bulkConfig, ct);
-                await SyncArtistActors(ctx, metadataArtists, command.LibraryMetadata, bulkConfig, ct);
-            }
-            if (refreshedAlbums.Count > 0)
-                await SyncAlbumCountries(
-                    ctx,
-                    refreshedAlbums.Select(x => x.Incoming).ToList(),
-                    command.LibraryMetadata,
-                    bulkConfig,
-                    ct
-                );
-            if (refreshedArtists.Count > 0 || refreshedAlbums.Count > 0)
-                await PersistMusicAudioQualities(
-                    ctx,
-                    refreshedArtists.Select(x => x.Stored).ToList(),
-                    refreshedAlbums.Select(x => x.Stored).ToList(),
+                foreach (var (incoming, stored) in refreshedArtists)
+                    incoming.Id = stored.Id;
+                foreach (var (incoming, stored) in refreshedAlbums)
+                {
+                    incoming.Id = stored.Id;
+                    incoming.PlexArtistId = stored.PlexArtistId;
+                }
+
+                foreach (var (incoming, stored) in createdTracks)
+                {
+                    incoming.Id = stored.Id;
+                    incoming.PlexAlbumId = stored.PlexAlbumId;
+                }
+                foreach (var (incoming, stored) in createdMediaData)
+                {
+                    incoming.Id = stored.Id;
+                    incoming.PlexTrackId = stored.PlexTrackId;
+                }
+                if (refreshedMediaData.Count > 0)
+                    await ReconcileMusicTrackStreamsAsync(context, refreshedMediaData, token);
+                if (refreshedArtists.Count > 0)
+                {
+                    var metadataArtists = refreshedArtists.Select(x => x.Incoming).ToList();
+                    await SyncArtistCountries(context, metadataArtists, command.LibraryMetadata, bulkConfig, token);
+                    await SyncArtistGenres(context, metadataArtists, command.LibraryMetadata, bulkConfig, token);
+                    await SyncArtistActors(context, metadataArtists, command.LibraryMetadata, bulkConfig, token);
+                }
+                if (refreshedAlbums.Count > 0)
+                    await SyncAlbumCountries(
+                        context,
+                        refreshedAlbums.Select(x => x.Incoming).ToList(),
+                        command.LibraryMetadata,
+                        bulkConfig,
+                        token
+                    );
+                if (refreshedArtists.Count > 0 || refreshedAlbums.Count > 0)
+                    await PersistMusicAudioQualities(
+                        context,
+                        refreshedArtists.Select(x => x.Stored).ToList(),
+                        refreshedAlbums.Select(x => x.Stored).ToList(),
+                        library.Id,
+                        bulkConfig,
+                        token
+                    );
+
+                // Refresh library metrics for every completed authoritative snapshot, including empty no-op snapshots.
+                await context.SetMusicMediaMetrics(
                     library.Id,
-                    bulkConfig,
-                    ct
+                    artists.Count,
+                    albums.Count,
+                    tracks.Count,
+                    tracks.Sum(x => x.MediaSize),
+                    token
                 );
-
-            // Refresh library metrics for every completed authoritative snapshot, including empty no-op snapshots.
-            await ctx.SetMusicMediaMetrics(
-                library.Id,
-                artists.Count,
-                albums.Count,
-                tracks.Count,
-                tracks.Sum(x => x.MediaSize),
-                ct
-            );
-            if (report.ChangedItemCount > 0)
-                await ctx
-                    .PlexLibraries.Where(x => x.Id == library.Id)
-                    .ExecuteUpdateAsync(x => x.SetProperty(y => y.Outdated, true), ct);
-            return Result.Ok(report);
+                if (report.ChangedItemCount > 0)
+                    await context
+                        .PlexLibraries.Where(x => x.Id == library.Id)
+                        .ExecuteUpdateAsync(x => x.SetProperty(y => y.Outdated, true), token);
+            }
         });
 
-        if (result.IsFailed)
+        if (result.IsCancelledOrFailed)
             return result.LogIfFailed();
 
         library.Music.AddRange(artists);
         library.Albums.AddRange(albums);
         library.Tracks.AddRange(tracks);
-        _log.Here().Verbose("Synchronized Music library {PlexLibraryId}: {@Report}", library.Id, result.Value);
-        return result;
+        _log.Here().Verbose("Synchronized Music library {PlexLibraryId}: {@Report}", library.Id, report);
+        return Result.Ok(report);
     }
 
     private static async Task RecoverLyricsLanguagesAsync(

@@ -75,42 +75,43 @@ public class QueueMediaOverviewRebuildCommandUnitTests : BaseCommandUnitTest<Que
     }
 
     [Test]
-    public async Task ShouldPermitRetry_WhenQuartzTriggerFails()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldPermitRetry_WhenQuartzTriggerFails(bool cancelled)
     {
         // Arrange
-        SetupDependencies(builder =>
-            builder
-                .RegisterInstance(new MediaOverviewRebuildCoordinator())
-                .As<IMediaOverviewRebuildCoordinator>()
-                .SingleInstance()
-        );
+        var coordinator = new MediaOverviewRebuildCoordinator();
+        SetupDependencies(builder => builder.RegisterInstance(coordinator).As<IMediaOverviewRebuildCoordinator>());
+        Exception failure = cancelled
+            ? new OperationCanceledException()
+            : new InvalidOperationException("trigger failed");
+        var attempts = 0;
         Mock.Mock<IScheduler>()
-            .SetupSequence(x =>
+            .Setup(x =>
                 x.TriggerJob(
                     It.Is<JobKey>(key => key.Equals(MediaOverviewSnapshotJob.GetJobKey())),
                     null,
-                    It.IsAny<CancellationToken>()
+                    CancellationToken
                 )
             )
-            .ThrowsAsync(new InvalidOperationException("trigger failed"))
-            .Returns(ValueTask.CompletedTask);
+            .Returns(() => ++attempts == 1 ? ValueTask.FromException(failure) : ValueTask.CompletedTask)
+            .Verifiable(Times.Exactly(2));
 
         // Act
-        var failedResult = await TestHandlerExecuteAsync(new QueueMediaOverviewRebuildCommand());
-        var retryResult = await TestHandlerExecuteAsync(new QueueMediaOverviewRebuildCommand());
+        var failedResult = await TestHandlerExecuteAsync(new QueueMediaOverviewRebuildCommand(PlexMediaType.Movie));
+        var retryResult = await TestHandlerExecuteAsync(new QueueMediaOverviewRebuildCommand(PlexMediaType.TvShow));
+        var scope = coordinator.BeginRebuild(DateTimeOffset.UtcNow);
 
         // Assert
         failedResult.IsFailed.ShouldBeTrue();
+        failedResult.IsCancelled.ShouldBe(cancelled);
+        failedResult.Errors.Count.ShouldBe(1);
+        failedResult.Errors[0].ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(failure);
         retryResult.IsSuccess.ShouldBeTrue();
-        Mock.Mock<IScheduler>()
-            .Verify(
-                x =>
-                    x.TriggerJob(
-                        It.Is<JobKey>(key => key.Equals(MediaOverviewSnapshotJob.GetJobKey())),
-                        null,
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.Exactly(2)
-            );
+        retryResult.Errors.Count.ShouldBe(0);
+        scope.ShouldNotBeNull();
+        scope.RebuildAll.ShouldBeFalse();
+        scope.MediaTypes.Order().ShouldBe(new[] { PlexMediaType.Movie, PlexMediaType.TvShow }.Order());
+        Mock.Mock<IScheduler>().Verify();
     }
 }

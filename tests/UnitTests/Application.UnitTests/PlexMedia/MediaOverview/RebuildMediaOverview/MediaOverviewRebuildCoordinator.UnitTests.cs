@@ -7,11 +7,11 @@ public class MediaOverviewRebuildCoordinatorUnitTests
     {
         // Arrange
         var coordinator = new MediaOverviewRebuildCoordinator();
-        using var syncLease = await coordinator.AcquireLibrarySyncLeaseAsync(CancellationToken.None);
-        var rebuildTask = coordinator.AcquireRebuildLeaseAsync(CancellationToken.None);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var syncLease = await coordinator.AcquireLibrarySyncLeaseAsync(deadline.Token);
 
         // Act
-        await Task.Delay(10);
+        var rebuildTask = coordinator.AcquireRebuildLeaseAsync(deadline.Token);
 
         // Assert
         rebuildTask.IsCompleted.ShouldBeFalse();
@@ -56,11 +56,11 @@ public class MediaOverviewRebuildCoordinatorUnitTests
     {
         // Arrange
         var coordinator = new MediaOverviewRebuildCoordinator();
-        using var rebuildLease = await coordinator.AcquireRebuildLeaseAsync(CancellationToken.None);
-        var syncTask = coordinator.AcquireLibrarySyncLeaseAsync(CancellationToken.None);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var rebuildLease = await coordinator.AcquireRebuildLeaseAsync(deadline.Token);
 
         // Act
-        await Task.Delay(10);
+        var syncTask = coordinator.AcquireLibrarySyncLeaseAsync(deadline.Token);
 
         // Assert
         syncTask.IsCompleted.ShouldBeFalse();
@@ -68,6 +68,34 @@ public class MediaOverviewRebuildCoordinatorUnitTests
         rebuildLease.Dispose();
         using var syncLease = await syncTask;
         syncLease.ShouldNotBeNull();
+    }
+
+    [Test]
+    public async Task ShouldKeepRebuildExclusive_WhenWaitingSyncIsCancelled()
+    {
+        // Arrange
+        var coordinator = new MediaOverviewRebuildCoordinator();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var cancellation = new CancellationTokenSource();
+        Task<IDisposable> nextRebuild;
+        using (await coordinator.AcquireRebuildLeaseAsync(deadline.Token))
+        {
+            var waitingSync = coordinator.AcquireLibrarySyncLeaseAsync(cancellation.Token);
+            waitingSync.IsCompleted.ShouldBeFalse();
+
+            // Act
+            await cancellation.CancelAsync();
+
+            // Assert
+            await Should.ThrowAsync<OperationCanceledException>(async () =>
+                await waitingSync.WaitAsync(deadline.Token)
+            );
+            waitingSync.IsCanceled.ShouldBeTrue();
+            nextRebuild = coordinator.AcquireRebuildLeaseAsync(deadline.Token);
+            nextRebuild.IsCompleted.ShouldBeFalse();
+        }
+
+        using var acquired = await nextRebuild.WaitAsync(deadline.Token);
     }
 
     [Test]

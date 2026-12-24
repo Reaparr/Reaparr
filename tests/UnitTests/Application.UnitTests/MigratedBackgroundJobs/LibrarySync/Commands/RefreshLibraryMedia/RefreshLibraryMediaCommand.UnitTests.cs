@@ -35,6 +35,36 @@ public class RefreshLibraryMediaCommandUnitTests : BaseCommandUnitTest<RefreshLi
         return newLibrary;
     }
 
+    private sealed record RetainedMediaRow(
+        int Id,
+        int PlexLibraryId,
+        int PlexServerId,
+        int PlexApiRatingKey,
+        string Title
+    );
+
+    private async Task<List<RetainedMediaRow>> GetRetainedMediaRowsAsync(int libraryId, PlexMediaType type)
+    {
+        var query = type switch
+        {
+            PlexMediaType.Movie => IDbContext
+                .PlexMovies.Where(x => x.PlexLibraryId == libraryId)
+                .OrderBy(x => x.Id)
+                .Select(x => new RetainedMediaRow(x.Id, x.PlexLibraryId, x.PlexServerId, x.PlexApiRatingKey, x.Title)),
+            PlexMediaType.TvShow => IDbContext
+                .PlexTvShows.Where(x => x.PlexLibraryId == libraryId)
+                .OrderBy(x => x.Id)
+                .Select(x => new RetainedMediaRow(x.Id, x.PlexLibraryId, x.PlexServerId, x.PlexApiRatingKey, x.Title)),
+            PlexMediaType.PhotoAlbum => IDbContext
+                .PlexPhotoAlbums.Where(x => x.PlexLibraryId == libraryId)
+                .OrderBy(x => x.Id)
+                .Select(x => new RetainedMediaRow(x.Id, x.PlexLibraryId, x.PlexServerId, x.PlexApiRatingKey, x.Title)),
+            _ => throw new ArgumentOutOfRangeException(nameof(type), type, null),
+        };
+
+        return await query.ToListAsync(CancellationToken);
+    }
+
     [Test]
     public async Task ShouldReturnFailedResult_WhenPlexLibraryNotFound()
     {
@@ -323,9 +353,15 @@ public class RefreshLibraryMediaCommandUnitTests : BaseCommandUnitTest<RefreshLi
             config.PlexServerCount = 1;
             config.PlexMovieLibraryCount = libraryType == PlexMediaType.Movie ? 1 : 0;
             config.PlexPhotoLibraryCount = libraryType == PlexMediaType.PhotoAlbum ? 1 : 0;
+            config.MovieCount = libraryType == PlexMediaType.Movie ? 2 : 0;
+            config.PhotoAlbumCount = libraryType == PlexMediaType.PhotoAlbum ? 2 : 0;
+            config.PhotoCount = libraryType == PlexMediaType.PhotoAlbum ? 1 : 0;
         });
-        var plexLibrary = await IDbContext.PlexLibraries.FirstOrDefaultAsync(CancellationToken);
-        plexLibrary.ShouldNotBeNull();
+        var plexLibrary = await IDbContext.PlexLibraries.SingleAsync(CancellationToken);
+        var beforeMedia = await GetRetainedMediaRowsAsync(plexLibrary.Id, libraryType);
+        beforeMedia.Count.ShouldBe(2);
+        beforeMedia.ShouldAllBe(x => x.PlexServerId == plexLibrary.PlexServerId && x.PlexLibraryId == plexLibrary.Id);
+        beforeMedia.Select(x => x.Id).ShouldBeUnique();
         var before = (plexLibrary.SyncedAt, plexLibrary.SyncedContentChangedAt, plexLibrary.Outdated);
 
         Mock.SetupCommand(() => It.Is<GetLibraryMediaFromPlexApiCommand>(c => c.PlexLibrary.Id == plexLibrary.Id))
@@ -351,11 +387,21 @@ public class RefreshLibraryMediaCommandUnitTests : BaseCommandUnitTest<RefreshLi
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(1);
-        result.Errors.Single().Message.ShouldBe(insertionFails ? "Metadata insert failed" : "Metadata sync failed");
-        var after = await IDbContext.PlexLibraries.SingleAsync(x => x.Id == plexLibrary.Id);
-        (after.SyncedAt, after.SyncedContentChangedAt, after.Outdated).ShouldBe(before);
+        result.IsCancelled.ShouldBeFalse();
+        result
+            .Errors.ShouldHaveSingleItem()
+            .Message.ShouldBe(insertionFails ? "Metadata insert failed" : "Metadata sync failed");
+        var after = await IDbContext.PlexLibraries.AsNoTracking().SingleAsync(CancellationToken);
+        (after.Id, after.SyncedAt, after.SyncedContentChangedAt, after.Outdated).ShouldBe(
+            (plexLibrary.Id, before.SyncedAt, before.SyncedContentChangedAt, before.Outdated)
+        );
+        (await GetRetainedMediaRowsAsync(plexLibrary.Id, libraryType)).ShouldBe(beforeMedia);
         Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>()
+            .Verify(
+                x => x.Send(It.IsAny<RefreshPlexMovieLibraryCommand>(), It.IsAny<CancellationToken>()),
+                Times.Never()
+            );
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x => x.Send(It.IsAny<RefreshPlexPhotoLibraryCommand>(), It.IsAny<CancellationToken>()),
@@ -364,9 +410,13 @@ public class RefreshLibraryMediaCommandUnitTests : BaseCommandUnitTest<RefreshLi
     }
 
     [Test]
-    [Arguments(PlexMediaType.Movie)]
-    [Arguments(PlexMediaType.PhotoAlbum)]
-    public async Task ShouldNotAdvanceSync_WhenTypedLibraryRefreshFails(PlexMediaType libraryType)
+    [Arguments(PlexMediaType.Movie, false)]
+    [Arguments(PlexMediaType.Movie, true)]
+    [Arguments(PlexMediaType.PhotoAlbum, false)]
+    [Arguments(PlexMediaType.PhotoAlbum, true)]
+    [Arguments(PlexMediaType.TvShow, false)]
+    [Arguments(PlexMediaType.TvShow, true)]
+    public async Task ShouldNotAdvanceSync_WhenTypedLibraryRefreshFails(PlexMediaType libraryType, bool cancelled)
     {
         // Arrange
         var seed = await SetupDatabase(1441, config =>
@@ -374,37 +424,58 @@ public class RefreshLibraryMediaCommandUnitTests : BaseCommandUnitTest<RefreshLi
             config.PlexServerCount = 1;
             config.PlexMovieLibraryCount = libraryType == PlexMediaType.Movie ? 1 : 0;
             config.PlexPhotoLibraryCount = libraryType == PlexMediaType.PhotoAlbum ? 1 : 0;
+            config.PlexTvShowLibraryCount = libraryType == PlexMediaType.TvShow ? 3 : 0;
+            config.MovieCount = libraryType == PlexMediaType.Movie ? 2 : 0;
+            config.PhotoAlbumCount = libraryType == PlexMediaType.PhotoAlbum ? 2 : 0;
+            config.PhotoCount = libraryType == PlexMediaType.PhotoAlbum ? 1 : 0;
+            config.TvShowCount = libraryType == PlexMediaType.TvShow ? 2 : 0;
         });
         var updatedLibrary = await GetUpdatedLibrary(seed, libraryType);
-        var before = await IDbContext
+        var beforeMedia = await GetRetainedMediaRowsAsync(updatedLibrary.Id, libraryType);
+        beforeMedia.Count.ShouldBe(2);
+        beforeMedia.ShouldAllBe(x =>
+            x.PlexServerId == updatedLibrary.PlexServerId && !string.IsNullOrWhiteSpace(x.Title)
+        );
+        beforeMedia.Select(x => x.PlexApiRatingKey).ShouldBeUnique();
+        await IDbContext
             .PlexLibraries.Where(x => x.Id == updatedLibrary.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Outdated, true), CancellationToken);
+        var libraries = IDbContext
+            .PlexLibraries.OrderBy(x => x.Id)
             .Select(x => new
             {
+                x.Id,
                 x.SyncedAt,
                 x.SyncedContentChangedAt,
                 x.Outdated,
-            })
-            .SingleAsync();
+            });
+        var before = await libraries.ToListAsync(CancellationToken);
+        before.Count.ShouldBe(libraryType == PlexMediaType.TvShow ? 3 : 1);
+        before.Single(x => x.Id == updatedLibrary.Id).Outdated.ShouldBeTrue();
 
-        Mock.SetupCommand(It.IsAny<InsertMediaMetaDataCommand>)
-            .ReturnsAsync(Result.Ok(new InsertMediaMetaDataCommandResponse(updatedLibrary)));
-        Mock.SetupCommand(It.IsAny<GetLibraryMediaFromPlexApiCommand>)
-            .ReturnsAsync(Result.Ok(new LibraryMetadata(updatedLibrary)));
-
-        Mock.SetupCommand(It.IsAny<SyncPlexLibraryMediaMetaDataCommand>).ReturnsAsync(Result.Ok());
-
-        if (libraryType == PlexMediaType.PhotoAlbum)
-            Mock.SetupCommand(() =>
-                    It.Is<RefreshPlexPhotoLibraryCommand>(c => c.LibraryMetadata.PlexLibrary == updatedLibrary)
-                )
-                .ReturnsAsync(Result.Fail<PlexLibrary>("Typed refresh failed"))
-                .Verifiable(Times.Once());
-        else
-            Mock.SetupCommand(() =>
-                    It.Is<RefreshPlexMovieLibraryCommand>(c => c.LibraryMetadata.PlexLibrary == updatedLibrary)
-                )
-                .ReturnsAsync(Result.Fail<PlexLibrary>("Typed refresh failed"))
-                .Verifiable(Times.Once());
+        var metadata = new LibraryMetadata(updatedLibrary);
+        var inserted = new InsertMediaMetaDataCommandResponse(updatedLibrary);
+        var failure = cancelled
+            ? ResultExtensions.TaskIsCancelled("Typed refresh").ToResult<PlexLibrary>()
+            : Result.Fail<PlexLibrary>("Typed refresh failed");
+        Mock.SetupCommand(() => It.Is<GetLibraryMediaFromPlexApiCommand>(c => c.PlexLibrary.Id == updatedLibrary.Id))
+            .ReturnsAsync(Result.Ok(metadata))
+            .Verifiable(Times.Once());
+        Mock.SetupCommand(() => It.Is<InsertMediaMetaDataCommand>(c => c.LibraryMetadata == metadata))
+            .ReturnsAsync(Result.Ok(inserted))
+            .Verifiable(Times.Once());
+        Mock.SetupCommand(() => It.Is<SyncPlexLibraryMediaMetaDataCommand>(c => c.LibraryMetadata == inserted))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        Mock.SetupCommand(() => It.Is<RefreshPlexPhotoLibraryCommand>(c => c.LibraryMetadata == inserted))
+            .ReturnsAsync(failure)
+            .Verifiable(libraryType == PlexMediaType.PhotoAlbum ? Times.Once() : Times.Never());
+        Mock.SetupCommand(() => It.Is<RefreshPlexMovieLibraryCommand>(c => c.LibraryMetadata == inserted))
+            .ReturnsAsync(failure)
+            .Verifiable(libraryType == PlexMediaType.Movie ? Times.Once() : Times.Never());
+        Mock.SetupCommand(() => It.Is<RefreshPlexTvShowLibraryCommand>(c => c.LibraryMetadata == inserted))
+            .ReturnsAsync(failure)
+            .Verifiable(libraryType == PlexMediaType.TvShow ? Times.Once() : Times.Never());
 
         var command = new RefreshLibraryMediaCommand(updatedLibrary.Id);
 
@@ -413,49 +484,11 @@ public class RefreshLibraryMediaCommandUnitTests : BaseCommandUnitTest<RefreshLi
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(1);
-        result.Errors.Single().Message.ShouldBe("Typed refresh failed");
-        var after = await IDbContext
-            .PlexLibraries.Where(x => x.Id == updatedLibrary.Id)
-            .Select(x => new
-            {
-                x.SyncedAt,
-                x.SyncedContentChangedAt,
-                x.Outdated,
-            })
-            .SingleAsync();
-        after.ShouldBe(before);
+        result.IsCancelled.ShouldBe(cancelled);
+        result.Errors.ShouldHaveSingleItem().ShouldBeSameAs(failure.Errors.Single());
+        result.ValueOrDefault.ShouldBeNull();
+        (await libraries.ToListAsync(CancellationToken)).ShouldBe(before);
+        (await GetRetainedMediaRowsAsync(updatedLibrary.Id, libraryType)).ShouldBe(beforeMedia);
         Mock.Mock<ICommandExecutor>().Verify();
-    }
-
-    [Test]
-    public async Task ShouldReturnFailedResult_WhenTvShowLibraryCommandFails()
-    {
-        // Arrange
-        var seed = await SetupDatabase(1442, config =>
-        {
-            config.PlexServerCount = 1;
-            config.PlexTvShowLibraryCount = 3;
-        });
-        var updatedLibrary = await GetUpdatedLibrary(seed, PlexMediaType.TvShow);
-
-        Mock.SetupCommand(It.IsAny<GetLibraryMediaFromPlexApiCommand>)
-            .ReturnsAsync(Result.Ok(new LibraryMetadata(updatedLibrary)));
-
-        Mock.SetupCommand(It.IsAny<InsertMediaMetaDataCommand>)
-            .ReturnsAsync(Result.Ok(new InsertMediaMetaDataCommandResponse(updatedLibrary)));
-        Mock.SetupCommand(It.IsAny<SyncPlexLibraryMediaMetaDataCommand>).ReturnsAsync(Result.Ok());
-
-        Mock.SetupCommand(It.IsAny<RefreshPlexTvShowLibraryCommand>)
-            .ReturnsAsync(Result.Fail<PlexLibrary>("TV Show command failed"));
-
-        var command = new RefreshLibraryMediaCommand(updatedLibrary.Id);
-
-        // Act
-        var result = await TestHandlerExecuteAsync<PlexLibrary>(command);
-
-        // Assert
-        result.IsFailed.ShouldBeTrue();
-        result.Errors.ShouldContain(x => x.Message.Contains("TV Show command failed"));
     }
 }

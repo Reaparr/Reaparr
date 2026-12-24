@@ -1119,6 +1119,132 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
     }
 
     [Test]
+    [Arguments("disable")]
+    [Arguments("revoke")]
+    [Arguments("delete")]
+    [Arguments("replace")]
+    public async Task ShouldCancelStaleCompletion_WhenLibraryOrRequestChangesDuringRefresh(string change)
+    {
+        // Arrange
+        SetupDependencies(builder =>
+            builder
+                .RegisterType<MediaOverviewRebuildCoordinator>()
+                .As<IMediaOverviewRebuildCoordinator>()
+                .SingleInstance()
+        );
+        await SetupDatabase(55113, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
+        });
+        var dbContext = IDbContext;
+        var library = await dbContext.PlexLibraries.SingleAsync(CancellationToken);
+        var startedAt = new DateTime(2026, 10, 17, 12, 0, 0, DateTimeKind.Utc);
+        dbContext.LibrarySyncJobQueues.Add(
+            new LibrarySyncJobQueue
+            {
+                PlexServerId = library.PlexServerId,
+                PlexLibraryId = library.Id,
+                Priority = 1,
+                Status = LibrarySyncJobStatus.Processing,
+                CreatedAt = startedAt,
+                StartedAt = startedAt,
+                ForceMediaRefresh = true,
+            }
+        );
+        await dbContext.SaveChangesAsync(CancellationToken);
+        await dbContext.PlexServerStatuses.ExecuteUpdateAsync(
+            x => x.SetProperty(y => y.IsSuccessful, true),
+            CancellationToken
+        );
+
+        var replacementTime = startedAt.AddMinutes(1);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<CheckQueuedPlexLibraryToSyncCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<RefreshLibraryMediaCommand>(c => c.PlexLibraryId == library.Id && c.ForceMediaRefresh),
+                    CancellationToken
+                )
+            )
+            .Returns(
+                async (RefreshLibraryMediaCommand _, CancellationToken token) =>
+                {
+                    var affected = change switch
+                    {
+                        "revoke" => await dbContext.PlexAccountServers.ExecuteDeleteAsync(token),
+                        "delete" => await dbContext
+                            .PlexLibraries.Where(x => x.Id == library.Id)
+                            .ExecuteDeleteAsync(token),
+                        "replace" => await dbContext.LibrarySyncJobQueues.ExecuteUpdateAsync(
+                            x =>
+                                x.SetProperty(y => y.CreatedAt, replacementTime)
+                                    .SetProperty(y => y.StartedAt, replacementTime),
+                            token
+                        ),
+                        _ => await dbContext
+                            .PlexLibraries.Where(x => x.Id == library.Id)
+                            .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsEnabled, false), token),
+                    };
+                    affected.ShouldBe(1);
+                    return Result.Ok(library);
+                }
+            )
+            .Verifiable(Times.Once());
+        Mock.Mock<INotificationHubService>()
+            .Setup(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        var context = SetupJobContext(library.PlexServerId, library.Id, CancellationToken);
+        SetupBeginJob();
+
+        // Act
+        await ExecuteWithListenerAsync(context.Object);
+
+        // Assert
+        context.Object.Result.ShouldBeOfType<BackgroundJobResult>().Status.ShouldBe(JobStatus.Cancelled);
+        var rows = await IDbContext.LibrarySyncJobQueues.IgnoreQueryFilters().ToListAsync(CancellationToken);
+        if (change == "delete")
+            rows.ShouldBeEmpty();
+        else
+        {
+            var after = rows.Single();
+            after.PlexLibraryId.ShouldBe(library.Id);
+            after.Status.ShouldBe(change == "replace" ? LibrarySyncJobStatus.Processing : LibrarySyncJobStatus.Queued);
+            after.CreatedAt.ShouldBe(change == "replace" ? replacementTime : startedAt);
+            after.StartedAt.ShouldBe(change == "replace" ? replacementTime : null);
+            after.CompletedAt.ShouldBeNull();
+            after.ForceMediaRefresh.ShouldBeTrue();
+        }
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>()
+            .Verify(
+                x => x.Send(It.IsAny<ScheduleAffectedLibraryComparisonJobsCommand>(), It.IsAny<CancellationToken>()),
+                Times.Never()
+            );
+        Mock.Mock<INotificationHubService>().Verify();
+        Mock.Mock<INotificationIntegration>().Verify(x => x.TrackLibrarySyncStartedAsync(library.Id), Times.Once());
+        Mock.Mock<INotificationIntegration>().VerifyNoOtherCalls();
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x =>
+                    x.LibrarySyncFinished(
+                        It.IsAny<LibrarySyncJobQueue>(),
+                        It.IsAny<PlexMediaType?>(),
+                        It.IsAny<bool>(),
+                        It.IsAny<LibrarySyncJobStatus>(),
+                        It.IsAny<bool>()
+                    ),
+                Times.Never()
+            );
+        Mock.Mock<ITelemetry>().Verify();
+    }
+
+    [Test]
     public async Task ShouldPersistFailureWhenRequeueFails_WhenParentServerIsDisabledBeforeExecution()
     {
         // Arrange

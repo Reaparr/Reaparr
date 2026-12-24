@@ -890,6 +890,85 @@ public class SyncPlexOtherVideosCommandUnitTests : BaseCommandUnitTest<SyncPlexO
             .ShouldBe(beforeMetrics);
     }
 
+    [Test]
+    public async Task ShouldRestoreFirstDeleteBatch_WhenOtherVideoSyncIsCancelledBeforeSecondBatch()
+    {
+        // Arrange
+        const int batchSize = 800;
+        await SetupDatabase(625297, config =>
+        {
+            config.PlexOtherVideoLibraryCount = 1;
+            config.OtherVideoCount = batchSize + 1;
+        });
+        var cancellation = new CancellationTokenSource();
+        Mock.Container.Disposer.AddInstanceForDisposal(cancellation);
+        var db = IDbContext;
+        var library = await db.PlexLibraries.SingleAsync(CancellationToken);
+        var videos = await db
+            .PlexOtherVideos.OrderBy(x => x.Id)
+            .Select(x => new { x.Id, x.PlexApiRatingKey })
+            .ToListAsync(CancellationToken);
+        var files = await db
+            .PlexOtherVideoData.OrderBy(x => x.Id)
+            .Select(x => new
+            {
+                x.Id,
+                x.PlexOtherVideoId,
+                x.PlexApiPartId,
+            })
+            .ToListAsync(CancellationToken);
+        videos.Count.ShouldBe(batchSize + 1);
+        files.Select(x => x.PlexOtherVideoId).Order().ShouldBe(videos.Select(x => x.Id));
+        library.OtherVideos.ShouldBeEmpty();
+        var command = new SyncPlexOtherVideosCommand(new InsertMediaMetaDataCommandResponse(library));
+        (
+            await new SyncPlexOtherVideosCommandValidator().ValidateAsync(command, CancellationToken)
+        ).IsValid.ShouldBeTrue();
+        var deleted = 0;
+        var database = ((DbContext)db).Database;
+        var connection = (Microsoft.Data.Sqlite.SqliteConnection)database.GetDbConnection();
+        connection.CreateFunction("observe_delete", () =>
+        {
+            if (++deleted == batchSize)
+                cancellation.Cancel();
+            return deleted;
+        });
+        await database.ExecuteSqlRawAsync(
+            "CREATE TRIGGER CancelVideoBatch AFTER DELETE ON PlexOtherVideos BEGIN SELECT observe_delete(); END;",
+            CancellationToken
+        );
+        SetupDependencies(builder => builder.RegisterInstance(db).As<IReaparrDbContext>().ExternallyOwned());
+
+        // Act
+        var result = await Mock.Create<SyncPlexOtherVideosCommandHandler>().ExecuteAsync(command, cancellation.Token);
+
+        // Assert
+        deleted.ShouldBe(batchSize);
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        var persisted = IDbContext;
+        (
+            await persisted
+                .PlexOtherVideos.OrderBy(x => x.Id)
+                .Select(x => new { x.Id, x.PlexApiRatingKey })
+                .ToListAsync(CancellationToken)
+        ).ShouldBe(videos);
+        (
+            await persisted
+                .PlexOtherVideoData.OrderBy(x => x.Id)
+                .Select(x => new
+                {
+                    x.Id,
+                    x.PlexOtherVideoId,
+                    x.PlexApiPartId,
+                })
+                .ToListAsync(CancellationToken)
+        ).ShouldBe(files);
+        var metrics = await persisted.PlexLibraries.SingleAsync(CancellationToken);
+        (metrics.OtherVideoCount, metrics.MediaSize).ShouldBe((library.OtherVideoCount, library.MediaSize));
+    }
+
     private static PlexOtherVideo ToIncomingVideo(IReaparrDbContext db, PlexOtherVideo source)
     {
         var video = (PlexOtherVideo)db.Entry(source).CurrentValues.ToObject();

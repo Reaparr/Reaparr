@@ -1945,6 +1945,114 @@ public class SyncPlexTvShowsCommandUnitTests : BaseCommandUnitTest<SyncPlexTvSho
             .ShouldBe(beforeMetrics);
     }
 
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldRestoreHierarchyAndOriginalCast_WhenCastReplacementFails(bool force)
+    {
+        // Arrange
+        await SetupDatabase(11879, config =>
+        {
+            config.PlexTvShowLibraryCount = 1;
+            config.TvShowCount = 1;
+            config.TvShowSeasonCount = 1;
+            config.TvShowEpisodeCount = 2;
+        });
+        var db = IDbContext;
+        var library = await db.PlexLibraries.SingleAsync(CancellationToken);
+        var show = await db
+            .PlexTvShows.Include(x => x.Seasons)
+                .ThenInclude(x => x.Episodes)
+                    .ThenInclude(x => x.MediaDataList)
+            .SingleAsync(CancellationToken);
+        var season = show.Seasons.Single();
+        var originalShow = (show.Id, show.Title, show.UpdatedAt);
+        var originalSeason = (season.Id, season.TvShowId, season.UpdatedAt);
+        var episodes = season.Episodes.OrderBy(x => x.Id).ToList();
+        episodes.Count.ShouldBe(2);
+        var originalEpisodes = episodes.Select(x => (x.Id, x.TvShowSeasonId, x.Title, x.UpdatedAt)).ToArray();
+        var originalFiles = episodes
+            .SelectMany(x => x.MediaDataList)
+            .OrderBy(x => x.Id)
+            .Select(x => (x.Id, x.PlexTvShowEpisodeId, x.PlexApiPartId))
+            .ToArray();
+        originalFiles.Length.ShouldBe(2);
+        var oldActor = new PlexActor { Name = "Old actor", Key = "original-cast" };
+        var newActor = new PlexActor { Name = "New actor", Key = "replacement-cast" };
+        db.PlexActors.AddRange(oldActor, newActor);
+        await db.SaveChangesAsync(CancellationToken);
+        db.PlexTvShowActors.Add(new PlexTvShowActors(oldActor.Id, library.Id, show.Id));
+        await db.SaveChangesAsync(CancellationToken);
+        var originalCast = await db
+            .PlexTvShowActors.OrderBy(x => x.PlexActorId)
+            .Select(x => new
+            {
+                x.PlexActorId,
+                x.PlexTvShowId,
+                x.PlexLibraryId,
+            })
+            .ToListAsync(CancellationToken);
+        originalCast.ShouldContain(
+            new
+            {
+                PlexActorId = oldActor.Id,
+                PlexTvShowId = show.Id,
+                PlexLibraryId = library.Id,
+            }
+        );
+        show.Title = "Replacement series";
+        show.UpdatedAt = show.UpdatedAt?.AddDays(1) ?? DateTime.UnixEpoch;
+        season.UpdatedAt = season.UpdatedAt?.AddDays(1) ?? DateTime.UnixEpoch;
+        season.Episodes = [episodes[0]];
+        episodes[0].UpdatedAt = episodes[0].UpdatedAt?.AddDays(1) ?? DateTime.UnixEpoch;
+        show.Actors.Add(newActor);
+        SetIds(library, [show]);
+        library.TvShows.Add(show);
+        var metadata = new InsertMediaMetaDataCommandResponse(library)
+        {
+            PlexActors = new() { [newActor.Key] = newActor },
+        };
+        await ((DbContext)db).Database.ExecuteSqlRawAsync(
+            "CREATE TRIGGER FailShowCast BEFORE INSERT ON PlexTvShowActors BEGIN SELECT RAISE(ABORT, 'TV cast failed'); END;",
+            CancellationToken
+        );
+
+        // Act
+        var result = await TestHandlerExecuteAsync<BulkInsertTvShowsRapport>(
+            new SyncPlexTvShowsCommand(metadata, force)
+        );
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.Count.ShouldBe(1);
+        result.Errors[0].ShouldBeOfType<ExceptionalError>().Exception.Message.ShouldContain("TV cast failed");
+        var persisted = IDbContext;
+        var series = await persisted.PlexTvShows.SingleAsync(CancellationToken);
+        (series.Id, series.Title, series.UpdatedAt).ShouldBe(originalShow);
+        var storedSeason = await persisted.PlexTvShowSeason.SingleAsync(CancellationToken);
+        (storedSeason.Id, storedSeason.TvShowId, storedSeason.UpdatedAt).ShouldBe(originalSeason);
+        var storedEpisodes = await persisted.PlexTvShowEpisodes.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        storedEpisodes.Select(x => (x.Id, x.TvShowSeasonId, x.Title, x.UpdatedAt)).ShouldBe(originalEpisodes);
+        var files = await persisted.PlexTvShowEpisodeData.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        files.Select(x => (x.Id, x.PlexTvShowEpisodeId, x.PlexApiPartId)).ShouldBe(originalFiles);
+        (
+            await persisted
+                .PlexTvShowActors.OrderBy(x => x.PlexActorId)
+                .Select(x => new
+                {
+                    x.PlexActorId,
+                    x.PlexTvShowId,
+                    x.PlexLibraryId,
+                })
+                .ToListAsync(CancellationToken)
+        ).ShouldBe(originalCast);
+        var metrics = await persisted.PlexLibraries.SingleAsync(CancellationToken);
+        (metrics.EpisodeCount, metrics.EpisodeMediaDataCount, metrics.MediaSize).ShouldBe(
+            (library.EpisodeCount, library.EpisodeMediaDataCount, library.MediaSize)
+        );
+    }
+
     private void VerifyKeys(ICollection<PlexTvShow> newTvShows)
     {
         var plexLibraryId = newTvShows.First().PlexLibraryId;

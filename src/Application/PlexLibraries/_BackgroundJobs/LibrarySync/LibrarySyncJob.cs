@@ -91,7 +91,7 @@ public class LibrarySyncJob : IJob
                     shouldDispatch = false;
                     context.SetResult(JobStatus.Cancelled);
                     if (queueStatus == LibrarySyncJobStatus.Processing && parentServerDisabled)
-                        await UpdateQueueItemAsync(LibrarySyncJobStatus.Queued);
+                        await UpdateQueueItemAsync(LibrarySyncJobStatus.Queued, createdAt: queueItem!.CreatedAt);
                     _log.Here()
                         .Information(
                             "Skipping library sync job for server {ServerId}, library {LibraryId} because its queue status is {QueueStatus}",
@@ -120,12 +120,15 @@ public class LibrarySyncJob : IJob
                 using var syncLease = await _mediaOverviewRebuildCoordinator.AcquireLibrarySyncLeaseAsync(
                     cancellationToken
                 );
-                var claimed = await UpdateQueueItemAsync(LibrarySyncJobStatus.Processing);
+                var claimed = await UpdateQueueItemAsync(
+                    LibrarySyncJobStatus.Processing,
+                    createdAt: queueItem!.CreatedAt
+                );
                 if (claimed != 1)
                 {
                     shouldDispatch = false;
                     context.SetResult(JobStatus.Cancelled);
-                    await UpdateQueueItemAsync(LibrarySyncJobStatus.Queued);
+                    await UpdateQueueItemAsync(LibrarySyncJobStatus.Queued, createdAt: queueItem.CreatedAt);
                     return Result.Ok();
                 }
 
@@ -189,13 +192,22 @@ public class LibrarySyncJob : IJob
 
         // Persist the outcome even when cancellation occurred before media synchronization began.
         // The Quartz job token may already be cancelled, so persist the outcome independently.
-        var persistenceResult = await Result.Try(() =>
-            UpdateQueueItemAsync(
+        var persistenceResult = await Result.Try(async Task<int> () =>
+        {
+            var updated = await UpdateQueueItemAsync(
                 status,
                 errorMessage: status == LibrarySyncJobStatus.Failed ? result.Errors.FirstOrDefault()?.Message : null,
-                isServerOffline: isServerOffline
-            )
-        );
+                isServerOffline: isServerOffline,
+                createdAt: queueItem?.CreatedAt
+            );
+            if (status == LibrarySyncJobStatus.Completed && updated == 0)
+            {
+                context.SetResult(JobStatus.Cancelled);
+                // Return only the original, still-processing request to the queue if access was lost.
+                await UpdateQueueItemAsync(LibrarySyncJobStatus.Queued, createdAt: queueItem!.CreatedAt);
+            }
+            return updated;
+        });
         persistenceResult.LogIfFailed();
         var persisted = persistenceResult.IsSuccess && persistenceResult.Value == 1;
         if (persistenceResult.IsFailed)
@@ -239,7 +251,8 @@ public class LibrarySyncJob : IJob
     private async Task<int> UpdateQueueItemAsync(
         LibrarySyncJobStatus status,
         string? errorMessage = null,
-        bool isServerOffline = false
+        bool isServerOffline = false,
+        DateTime? createdAt = null
     )
     {
         var query = _dbContext
@@ -249,7 +262,9 @@ public class LibrarySyncJob : IJob
                 && x.PlexLibraryId == _libraryId
                 && x.Status == LibrarySyncJobStatus.Processing
             );
-        if (status == LibrarySyncJobStatus.Processing)
+        if (createdAt.HasValue)
+            query = query.Where(x => x.CreatedAt == createdAt.Value);
+        if (status is LibrarySyncJobStatus.Processing or LibrarySyncJobStatus.Completed)
             query = query.WhereCanSync(_dbContext);
 
         return status switch
