@@ -101,7 +101,10 @@ public sealed class GetMediaOverviewOtherVideoCommandHandler
 
         timing.RecordPhase("SnapshotExists");
 
-        var candidates = context.PlexOtherVideos.ApplyFilter(options).WhereStreamLanguagesMatch(context, filter);
+        var candidates = context
+            .PlexOtherVideos.ApplyFilter(options)
+            .WhereStreamLanguagesMatch(context, filter)
+            .WhereSearchTitleContains(filter.SearchTerms);
         var snapshots = context.MediaOverviewOtherVideoSnapshots.Where(snapshot =>
             allowedLibraryIds.Contains(snapshot.PlexLibraryId)
             && candidates.Any(otherVideo => otherVideo.Id == snapshot.PlexOtherVideoId)

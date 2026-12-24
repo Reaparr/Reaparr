@@ -28,6 +28,8 @@ public record MediaQueryFilter
     public bool HasLanguageFilter =>
         AudioLanguage is not null || SubtitleLanguage is not null || LyricsLanguage is not null;
 
+    public IReadOnlyList<string> SearchTerms { get; init; } = [];
+
     public required FlexQueryParameters Parameters { get; init; }
 
     public string QueryHash => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(BuildHashInput())));
@@ -54,6 +56,7 @@ public record MediaQueryFilter
             $"LyricsLanguage={LyricsLanguage}",
             $"StreamQuality={StreamQuality}",
             "Query=",
+            $"SearchTerms={string.Join(' ', SearchTerms)}",
             $"{nameof(FlexQueryParameters.Filter)}={parameters.Filter ?? string.Empty}",
             $"{nameof(FlexQueryParameters.Sort)}={parameters.Sort ?? string.Empty}",
             $"{nameof(FlexQueryParameters.Select)}={parameters.Select ?? string.Empty}",

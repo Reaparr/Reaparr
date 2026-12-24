@@ -21,7 +21,11 @@ internal static class MediaQueryPreparation
         var options = filter.Parameters.ToQueryOptions();
         options.Paging.Disabled = filter.PageSize == 0;
         options.Paging.PageSize = filter.PageSize;
-        var hasUserFilters = options.HasFiltersApplied() || filter.ComparisonState.HasValue || filter.HasLanguageFilter;
+        var hasUserFilters =
+            options.HasFiltersApplied()
+            || filter.SearchTerms.Count > 0
+            || filter.ComparisonState.HasValue
+            || filter.HasLanguageFilter;
         ApplyLibraryScope(options, libraryIds);
         foreach (var sort in options.Sort)
             sort.Field = sort.Field.ToSortType().ToSortValue();

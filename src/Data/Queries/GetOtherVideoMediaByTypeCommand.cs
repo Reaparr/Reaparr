@@ -62,6 +62,7 @@ public sealed class GetOtherVideoMediaByTypeCommandHandler
         var videoQuery = _dbContext
             .PlexOtherVideos.ApplyFilter(options)
             .WhereStreamLanguagesMatch(_dbContext, filter)
+            .WhereSearchTitleContains(filter.SearchTerms)
             .ApplySort(options);
         response.TotalCount = await videoQuery.CountAsync(cancellationToken);
         response.MediaSize = await videoQuery.SumAsync(x => x.MediaSize, cancellationToken);

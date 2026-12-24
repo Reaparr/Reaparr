@@ -109,7 +109,10 @@ public sealed class GetMediaOverviewMusicCommandHandler
 
         timing.RecordPhase("SnapshotExists");
 
-        var candidates = context.PlexMusicArtists.ApplyFilter(options).WhereStreamLanguagesMatch(context, filter);
+        var candidates = context
+            .PlexMusicArtists.ApplyFilter(options)
+            .WhereStreamLanguagesMatch(context, filter)
+            .WhereSearchTitleContains(filter.SearchTerms);
         var snapshots = context.MediaOverviewMusicArtistSnapshots.Where(snapshot =>
             allowedLibraryIds.Contains(snapshot.PlexLibraryId)
             && candidates.Any(artist => artist.Id == snapshot.PlexArtistId)

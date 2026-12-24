@@ -62,7 +62,10 @@ public sealed class GetMovieMediaByTypeCommandHandler
         if (libraryIds.Count == 0)
             return Result.Ok(response);
 
-        var movieQuery = _dbContext.PlexMovies.ApplyFilter(options).WhereStreamLanguagesMatch(_dbContext, filter);
+        var movieQuery = _dbContext
+            .PlexMovies.ApplyFilter(options)
+            .WhereStreamLanguagesMatch(_dbContext, filter)
+            .WhereSearchTitleContains(filter.SearchTerms);
         var sortType = options.Sort.Count == 0 ? SortType.Title : options.Sort[0].Field.ToSortType();
         if (options.Sort.Any(sort => sort.Field.ToSortType() == SortType.ComparisonState))
         {

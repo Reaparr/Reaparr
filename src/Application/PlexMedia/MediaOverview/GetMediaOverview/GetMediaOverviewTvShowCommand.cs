@@ -89,7 +89,10 @@ public sealed class GetMediaOverviewTvShowCommandHandler
 
         timing.RecordPhase("SnapshotExists");
 
-        var candidates = context.PlexTvShows.ApplyFilter(options).WhereStreamLanguagesMatch(context, filter);
+        var candidates = context
+            .PlexTvShows.ApplyFilter(options)
+            .WhereStreamLanguagesMatch(context, filter)
+            .WhereSearchTitleContains(filter.SearchTerms);
         var snapshots = context.MediaOverviewTvShowSnapshots.Where(x => allowedLibraryIds.Contains(x.PlexLibraryId));
         var field = sort.Value.Field;
         var rows = ApplyOrder(snapshots, field, sort.Value.Direction)

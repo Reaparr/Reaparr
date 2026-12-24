@@ -171,11 +171,13 @@ public class GetAllMediaByTypeEndpoint : Endpoint<GetAllMediaByTypeRequest, Plex
     public override async Task HandleAsync(GetAllMediaByTypeRequest req, CancellationToken ct)
     {
         _log.Here().DebugApiCall(HttpContext, req);
+        var searchTerms = GetSearchTerms(req.Search);
         var filter = BuildFilter(req);
         var result = await _commandExecutor.Send(
             new GetMediaOverviewCommand(
                 new MediaQueryFilter
                 {
+                    SearchTerms = searchTerms,
                     MediaType = req.MediaType,
                     PlexLibraryId = req.PlexLibraryId ?? 0,
                     FilterOfflineMedia = req.FilterOfflineMedia,
@@ -227,21 +229,19 @@ public class GetAllMediaByTypeEndpoint : Endpoint<GetAllMediaByTypeRequest, Plex
             Sort = request.Sort,
         };
 
-    private static string BuildFilter(GetAllMediaByTypeRequest req)
-    {
-        var filters = new List<string>();
-
-        var x = string.IsNullOrWhiteSpace(req.Search)
+    private static string[] GetSearchTerms(string? search) =>
+        string.IsNullOrWhiteSpace(search)
             ? []
-            : req
-                .Search.ToSearchTitle()
+            : search
+                .ToSearchTitle()
                 .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Where(x => x.Length >= 2)
                 .Distinct()
                 .ToArray();
 
-        foreach (var term in x)
-            filters.Add($"SearchTitle:contains:\"{term}\"");
+    private static string BuildFilter(GetAllMediaByTypeRequest req)
+    {
+        var filters = new List<string>();
 
         if (req.CountryId is > 0)
             filters.Add($"Countries:any:Id:eq:{req.CountryId}");
