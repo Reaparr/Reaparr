@@ -10,13 +10,18 @@ public class FakeDataPlexMediaDataUnitTests : BaseUnitTest
         // Arrange
         var seed = new Seed(24680);
         const int configuredSizeMb = 128;
+        var single = FakeData
+            .GetPlexMovieMediaData(seed, options => options.DownloadFileSizeInMb = configuredSizeMb)
+            .RuleFor(x => x.PlexApiMediaId, 1);
+        var multipart = FakeData.GetPlexMovieMediaData(seed).RuleFor(x => x.PlexApiMediaId, 2);
 
         // Act
-        var mediaData = FakeData
-            .GetPlexMovieMediaData(seed, options => options.DownloadFileSizeInMb = configuredSizeMb)
-            .Generate();
+        var mediaData = single.Generate();
+        var parts = multipart.Generate(2);
 
         // Assert
+        mediaData.PlexApiMediaId.ShouldBe(1);
+        parts.Select(x => x.PlexApiMediaId).ShouldBe([2L, 2L]);
         mediaData.Size.ShouldBe((long)ByteSize.FromMebiBytes(configuredSizeMb).Bytes);
     }
 
@@ -26,13 +31,17 @@ public class FakeDataPlexMediaDataUnitTests : BaseUnitTest
         // Arrange
         var seed = new Seed(13579);
         const int configuredSizeMb = 64;
+        var first = FakeData.GetPlexTvShowEpisodeMediaData(seed, options =>
+            options.DownloadFileSizeInMb = configuredSizeMb
+        );
+        var second = FakeData.GetPlexTvShowEpisodeMediaData(seed, options => options.DownloadFileSizeInMb = 16);
 
         // Act
-        var mediaData = FakeData
-            .GetPlexTvShowEpisodeMediaData(seed, options => options.DownloadFileSizeInMb = configuredSizeMb)
-            .Generate();
+        var mediaData = first.Generate();
+        var other = second.Generate();
 
         // Assert
+        other.Size.ShouldBe((long)ByteSize.FromMebiBytes(16).Bytes);
         mediaData.Size.ShouldBe((long)ByteSize.FromMebiBytes(configuredSizeMb).Bytes);
     }
 }
