@@ -98,10 +98,11 @@ public sealed class GetOtherVideoMediaByTypeCommandHandler
         CancellationToken cancellationToken
     )
     {
-        var rows = await _dbContext
-            .PlexOtherVideos.Where(x => pageIds.Contains(x.Id))
-            .ProjectOtherVideoMetadataRows()
-            .ToListAsync(cancellationToken);
+        var rows = await _dbContext.ToListInIdBatchesAsync(
+            pageIds,
+            (db, batch) => db.PlexOtherVideos.Where(x => batch.Contains(x.Id)).ProjectOtherVideoMetadataRows(),
+            cancellationToken
+        );
 
         return (
             rows.SelectMany(x => x.Roles).Distinct().Order().ToList(),

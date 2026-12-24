@@ -86,19 +86,25 @@ public class GetTvShowMediaComparisonDetailsCommandHandler
             .ToListAsync(ct);
 
         var episodeIds = episodes.Select(x => x.Id).ToHashSet();
-        var hits = await _dbContext
-            .PlexEpisodeComparisons.Where(x =>
-                x.RemotePlexLibraryId == tvShow.PlexLibraryId
-                && currentOwnedLibraryIds.Contains(x.OwnedPlexLibraryId)
-                && episodeIds.Contains(x.RemotePlexMediaId)
-            )
-            .ToListAsync(ct);
+        var hits = await _dbContext.ToListInIdBatchesAsync(
+            episodeIds,
+            (db, batch) =>
+                db.PlexEpisodeComparisons.Where(x =>
+                    x.RemotePlexLibraryId == tvShow.PlexLibraryId
+                    && currentOwnedLibraryIds.Contains(x.OwnedPlexLibraryId)
+                    && batch.Contains(x.RemotePlexMediaId)
+                ),
+            ct
+        );
 
         var ownedEpisodeIds = hits.Select(x => x.OwnedPlexMediaId).ToHashSet();
-        var ownedEpisodes = await _dbContext
-            .PlexTvShowEpisodes.Include(x => x.MediaDataList)
-            .Where(x => ownedEpisodeIds.Contains(x.Id))
-            .ToDictionaryAsync(x => x.Id, ct);
+        var ownedEpisodes = await _dbContext.ToDictionaryInIdBatchesAsync(
+            ownedEpisodeIds,
+            (db, batch) => db.PlexTvShowEpisodes.Include(x => x.MediaDataList).Where(x => batch.Contains(x.Id)),
+            x => x.Id,
+            x => x,
+            ct
+        );
         var remoteServerIds = await GetPlexServerIdsByLibraryIdAsync(
             hits.Select(x => x.RemotePlexLibraryId).Append(tvShow.PlexLibraryId),
             ct
@@ -146,19 +152,25 @@ public class GetTvShowMediaComparisonDetailsCommandHandler
             .ToListAsync(ct);
 
         var remoteEpisodeIds = remoteEpisodes.Select(x => x.Id).ToHashSet();
-        var hits = await _dbContext
-            .PlexEpisodeComparisons.Where(x =>
-                currentRemoteLibraryIds.Contains(x.RemotePlexLibraryId)
-                && x.OwnedPlexLibraryId == tvShow.PlexLibraryId
-                && remoteEpisodeIds.Contains(x.RemotePlexMediaId)
-            )
-            .ToListAsync(ct);
+        var hits = await _dbContext.ToListInIdBatchesAsync(
+            remoteEpisodeIds,
+            (db, batch) =>
+                db.PlexEpisodeComparisons.Where(x =>
+                    currentRemoteLibraryIds.Contains(x.RemotePlexLibraryId)
+                    && x.OwnedPlexLibraryId == tvShow.PlexLibraryId
+                    && batch.Contains(x.RemotePlexMediaId)
+                ),
+            ct
+        );
 
         var ownedEpisodeIds = hits.Select(x => x.OwnedPlexMediaId).ToHashSet();
-        var ownedEpisodes = await _dbContext
-            .PlexTvShowEpisodes.Include(x => x.MediaDataList)
-            .Where(x => ownedEpisodeIds.Contains(x.Id))
-            .ToDictionaryAsync(x => x.Id, ct);
+        var ownedEpisodes = await _dbContext.ToDictionaryInIdBatchesAsync(
+            ownedEpisodeIds,
+            (db, batch) => db.PlexTvShowEpisodes.Include(x => x.MediaDataList).Where(x => batch.Contains(x.Id)),
+            x => x.Id,
+            x => x,
+            ct
+        );
         var remoteServerIds = await GetPlexServerIdsByLibraryIdAsync(
             hits.Select(x => x.RemotePlexLibraryId).Concat(showHits.Select(x => x.RemotePlexLibraryId)),
             ct
