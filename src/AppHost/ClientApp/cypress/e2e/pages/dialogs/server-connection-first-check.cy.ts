@@ -97,6 +97,8 @@ describe('First manual server connection check', () => {
 			// Act
 			cy.getCy(button).click();
 			cy.wait('@manualCheck').its('response.body.value.isSuccessful').should('eq', true);
+			cy.getCy('check-server-connection-dialog-hide-btn').click();
+			cy.getCy('check-server-connection-dialog').should('not.exist');
 
 			// Assert
 			row().find('[data-cy="status-indicator-online"]').should('be.visible').and('have.attr', 'positive');
@@ -105,6 +107,8 @@ describe('First manual server connection check', () => {
 			// Act
 			cy.getCy(button).click();
 			cy.wait('@manualCheck').its('response.body.value.isSuccessful').should('eq', false);
+			cy.getCy('check-server-connection-dialog-hide-btn').click();
+			cy.getCy('check-server-connection-dialog').should('not.exist');
 
 			// Assert
 			row().find('[data-cy="status-indicator-offline"]').should('be.visible').and('have.attr', 'negative');

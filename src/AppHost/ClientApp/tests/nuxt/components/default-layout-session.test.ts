@@ -81,6 +81,8 @@ describe('Default layout session callbacks', () => {
 		}));
 		await renderLayout(true);
 		const progress = '[data-cy="check-server-connections-dialog-server-title-8"]';
+		expect(document.querySelector('[data-cy="check-server-connection-dialog"]')).toBeNull();
+		useDialogStore().openCheckServerConnectionsDialog({ plexServersWithConnectionIds: { 8: [] } });
 		await expect.poll(() => document.querySelector(progress)?.textContent).toContain('Startup source');
 		mock.onGet(AuthenticationPaths.authenticationStatusEndpoint()).reply(500, generateFailedResultDTO({ statusCode: 500 }));
 
@@ -138,14 +140,17 @@ describe('Default layout session callbacks', () => {
 
 			const opened = subscribeSpyTo(dialogs.getDialogState());
 			jobs.setStatusJobUpdate(generateJobStatusUpdate({ jobType: JobTypes.InspectPlexServerJob, jobStatus: JobStatus.Started, data: { plexServerIds: [id] } }));
+			await flushPromises();
+			expect(document.querySelector('[data-cy="check-server-connection-dialog"]')).toBeNull();
+			dialogs.openCheckServerConnectionsDialog({ plexServersWithConnectionIds: { [id]: [100 + id] } });
 			await expect.poll(() => document.querySelector(`[data-cy="check-server-connections-dialog-server-title-${id}"]`)?.textContent).toContain(`Source ${id}`);
 			expect(opened.getValues().filter((event) => event.name === DialogType.CheckServerConnectionDialogName && event.state)).toHaveLength(1);
 			opened.unsubscribe();
 			expect(document.querySelector('[data-cy="check-server-connection-dialog-progress"]')?.getAttribute('data-completed')).toBe('false');
-			signalr.serverConnectionCheckStatusProgressSubject.next([{
+			signalr.serverConnectionCheckStatusProgress = [{
 				plexServerId: id, plexServerConnectionId: 100 + id, completed: true, connectionSuccessful: true,
 				message: 'Connected', statusCode: 200, retryAttemptCount: 0, retryAttemptIndex: 0, timeToNextRetry: 0,
-			}]);
+			}];
 			await expect.poll(() => document.querySelector('[data-cy="check-server-connection-dialog-progress"]')?.getAttribute('data-completed')).toBe('true');
 			expect(document.querySelectorAll(`[data-cy="check-server-connections-dialog-result-text-success-${id}"]`)).toHaveLength(1);
 		}

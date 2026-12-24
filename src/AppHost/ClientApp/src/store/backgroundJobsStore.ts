@@ -6,7 +6,6 @@ import { catchError, filter, finalize, map, shareReplay, takeUntil } from 'rxjs/
 import { StoreNames, type ISetupResult } from '@interfaces';
 import type {
 	DeletePlexServerJobUpdateDTO,
-	InspectPlexServerJobUpdateDTO,
 	JobStatusUpdateDTO as ApiJobStatusUpdateDTO, LibraryComparisonCompletedDTO,
 } from '@dto';
 import {
@@ -25,7 +24,6 @@ export const useBackgroundJobsStore = defineStore(StoreNames.BackgroundJobsStore
 	const state = reactive<IBackgroundJobsStore>({ running: new Map(), synchronized: null });
 	let live = new Subject<JobStatusUpdateDTO>();
 	let reconnected = new Subject<void>();
-	let reconciled = new Subject<ReadonlyMap<string, JobStatusUpdateDTO>>();
 	const reset = new Subject<void>();
 	const finished = new Set<string>();
 	let pending: Observable<ISetupResult> | null = null;
@@ -71,10 +69,8 @@ export const useBackgroundJobsStore = defineStore(StoreNames.BackgroundJobsStore
 			reset.next();
 			live.complete();
 			reconnected.complete();
-			reconciled.complete();
 			live = new Subject<JobStatusUpdateDTO>();
 			reconnected = new Subject<void>();
-			reconciled = new Subject<ReadonlyMap<string, JobStatusUpdateDTO>>();
 			state.running.clear();
 			state.synchronized = null;
 			finished.clear();
@@ -107,10 +103,8 @@ export const useBackgroundJobsStore = defineStore(StoreNames.BackgroundJobsStore
 				for (const [id, job] of state.running) {
 					if (initial.get(id) !== job) running.set(id, job);
 				}
-				const previous = state.running;
 				state.running = running;
 				state.synchronized = true;
-				reconciled.next(previous);
 				return { name: StoreNames.BackgroundJobsStore, isSuccess: true };
 			}),
 			catchError((error) => {
@@ -148,9 +142,6 @@ export const useBackgroundJobsStore = defineStore(StoreNames.BackgroundJobsStore
 		getJobInvalidation: (jobType: JobTypes) =>
 			merge(reconnected, getters.getJobStatusUpdate(jobType, JobStatus.Completed)),
 		getReconnect: () => reconnected.asObservable(),
-		getReconciled: () => reconciled.asObservable(),
-		getInspectPlexServerJobUpdate: (status: JobStatus | null = null): Observable<JobStatusUpdateDTO<InspectPlexServerJobUpdateDTO>> =>
-			getters.getJobStatusUpdate(JobTypes.InspectPlexServerJob, status),
 
 		getLibrarySyncJobUpdate: (status: JobStatus | null = null): Observable<JobStatusUpdateDTO<unknown>> =>
 			getters.getJobStatusUpdate(JobTypes.LibrarySyncJob, status),

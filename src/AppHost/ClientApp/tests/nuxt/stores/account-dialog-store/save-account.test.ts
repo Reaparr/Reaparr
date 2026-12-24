@@ -64,6 +64,7 @@ describe('AccountDialogStore.saveAccount()', () => {
 		}));
 		await subscribeSpyTo(accountDialogStore.validatePlexAccount()).onComplete();
 
+		const inspections = vi.spyOn(dialogStore, 'openCheckServerConnectionsDialog');
 		const failedResult = generateFailedResultDTO({ statusCode: 409 });
 		const successfulResult = generateResultDTO(account);
 		mock
@@ -96,6 +97,8 @@ describe('AccountDialogStore.saveAccount()', () => {
 		expect(successfulSave.getFirstValue()).toEqual(successfulResult);
 		expect(closeDialogSpy).toHaveBeenCalledWith(DialogType.AccountDialog);
 		expect(accountDialogStore.savingLoading).toBe(false);
+		expect(inspections).toHaveBeenCalledTimes(1);
+		expect(inspections).toHaveBeenCalledWith({ accountId: account.id });
 		expect(capture.mock.calls).toEqual([
 			[FrontendTelemetryEvent.FrontendAccountInteraction, {
 				action: FrontendTelemetryAction.ValidateCredentials,

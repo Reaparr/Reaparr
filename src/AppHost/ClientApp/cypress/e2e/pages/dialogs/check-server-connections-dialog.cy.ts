@@ -1,6 +1,6 @@
 import { PlexServerConnectionPaths } from '@api-urls';
 import { route } from '@fixtures';
-import { JobStatus, MessageTypes, PlexConnectionTypes, type PlexServerConnectionDTO, type ServerConnectionCheckStatusProgressDTO, type UpdatePlexServerConnectionEndpointRequest } from '@dto';
+import { JobStatus, JobTypes, MessageTypes, PlexConnectionTypes, type PlexServerConnectionDTO, type ServerConnectionCheckStatusProgressDTO, type UpdatePlexServerConnectionEndpointRequest } from '@dto';
 import { generatePlexServer, generatePlexServerConnection, generateResultDTO } from '@mock';
 
 describe('Check server connections dialog', () => {
@@ -20,7 +20,7 @@ describe('Check server connections dialog', () => {
 		cy.visit(route('/empty'));
 	});
 
-	it('Should display the check server connections dialog when given the back-end signal', () => {
+	it('Should stay silent until the user opens connection progress from background activity', () => {
 		cy.getPageData().then(({ plexServers, plexServerConnections }) => {
 			const serversUnderTest = plexServers.slice(0, 3);
 			const successServer = serversUnderTest[0]!;
@@ -39,6 +39,11 @@ describe('Check server connections dialog', () => {
 				cy.hubPublishInspectPlexServerJob(JobStatus.Started, [server.id]);
 			}
 
+			cy.hubPublishCheckPlexServerConnectionsJob(JobStatus.Started, serversUnderTest, plexServerConnections);
+			cy.getCy('background-activity-button-loading').should('exist');
+			cy.getCy('check-server-connection-dialog').should('not.exist');
+			cy.getCy('background-activity-button').click();
+			cy.getCy(JobTypes.CheckAllConnectionsStatusByPlexServerJob + 'activity-button').click();
 			cy.getCy('check-server-connection-dialog').should('exist').and('be.visible');
 
 			cy.getCy('check-server-connection-dialog-progress')
