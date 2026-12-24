@@ -40,6 +40,57 @@ public class QuartzRuntimeIntegrationTests : BaseIntegrationTests
     }
 
     [Test]
+    [NotInParallel("PersistentQuartz")]
+    public async Task ShouldPublishStallWarning_WhenQuartzCannotScanTheTriggerTable()
+    {
+        var paths = new MockPathProvider($"quartz-runtime-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(paths.ConfigDirectory);
+        await using var database = new ReaparrDbContext(LogFactory.Create(), paths, new Mock<IAppRuntimeInfo>().Object);
+        var migrated = database.Migrate();
+        migrated.IsSuccess.ShouldBeTrue(migrated.ToString());
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IPathProvider>(paths);
+        services.ConfigureQuartz(integrationTestMode: false);
+        var builder = new ContainerBuilder();
+        builder.Populate(services);
+        await using var container = builder.Build();
+        var scheduler = container.Resolve<IScheduler>();
+        var publisher = new Mock<IEventPublisher>();
+        var warning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        publisher
+            .Setup(x =>
+                x.PublishAsync(
+                    It.Is<SendNotificationResult>(n =>
+                        n.Result.Errors.Single().Message.Contains("Queued downloads may stall")
+                    ),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .Callback(() => warning.TrySetResult())
+            .Returns(Task.CompletedTask);
+        scheduler.ListenerManager.AddSchedulerListener(new SchedulerListener(LogFactory.Create(), publisher.Object));
+        try
+        {
+            await scheduler.Start(CancellationToken);
+            await scheduler.Standby(CancellationToken);
+            await database.Database.ExecuteSqlRawAsync(
+                "ALTER TABLE QRTZ_TRIGGERS RENAME TO unavailable_triggers",
+                CancellationToken
+            );
+            await scheduler.Start(CancellationToken);
+            await warning.Task.WaitAsync(TimeSpan.FromSeconds(15), CancellationToken);
+            publisher.VerifyAll();
+        }
+        finally
+        {
+            await scheduler.Shutdown(true, CancellationToken.None);
+        }
+    }
+
+    [Test]
+    [NotInParallel("PersistentQuartz")]
     public async Task ShouldDeferPersistentStoreConstructionUntilAfterMigration_AndPreservePausedJobsAndPayloads()
     {
         // Arrange
