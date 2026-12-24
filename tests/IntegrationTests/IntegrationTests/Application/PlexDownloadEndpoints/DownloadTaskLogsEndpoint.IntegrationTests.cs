@@ -25,7 +25,12 @@ public class DownloadTaskLogsEndpointIntegrationTests : BaseIntegrationTests
         target.ParentId.ShouldNotBe(sibling.ParentId);
         foreach (var file in files)
             (await db.SetDownloadStatus(file.ToKey(), DownloadStatus.Paused)).ShouldBe(1);
-        await db.CreateDownloadClientLog(target.ToKey(), NotificationLevel.Information, DownloadStatus.Paused, "target");
+        await db.CreateDownloadClientLog(
+            target.ToKey(),
+            NotificationLevel.Information,
+            DownloadStatus.Paused,
+            "target"
+        );
         await db.CreateDownloadClientLog(sibling.ToKey(), NotificationLevel.Warning, DownloadStatus.Error, "sibling");
         var logs = await db.DownloadTaskMovieFileLogs.OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
         logs.Select(x => (x.DownloadTaskFileId, x.Message)).ShouldBe([(target.Id, "target"), (sibling.Id, "sibling")]);
@@ -34,14 +39,23 @@ public class DownloadTaskLogsEndpointIntegrationTests : BaseIntegrationTests
         await client.SignIn();
 
         // Act
-        foreach (var request in new[]
+        foreach (
+            var request in new[]
+            {
+                key with
+                {
+                    PlexServerId = key.PlexServerId + 1,
+                },
+                key with
+                {
+                    PlexLibraryId = key.PlexLibraryId + 1,
+                },
+                key,
+            }
+        )
         {
-            key with { PlexServerId = key.PlexServerId + 1 },
-            key with { PlexLibraryId = key.PlexLibraryId + 1 },
-            key,
-        })
-        {
-            var route = $"{ApiRoutes.DownloadController}/logs/{request.Id}/?type={request.Type}&plexServerId={request.PlexServerId}&plexLibraryId={request.PlexLibraryId}";
+            var route =
+                $"{ApiRoutes.DownloadController}/logs/{request.Id}/?type={request.Type}&plexServerId={request.PlexServerId}&plexLibraryId={request.PlexLibraryId}";
             using var read = await client.GetAsync(route, CancellationToken);
             read.StatusCode.ShouldBe(HttpStatusCode.OK);
             var body = await read.Content.ReadFromJsonAsync<ResultDTO<List<DownloadTaskLogDTO>>>(
@@ -78,8 +92,8 @@ public class DownloadTaskLogsEndpointIntegrationTests : BaseIntegrationTests
             (logs[1].Id, sibling.Id, sibling.ParentId, "sibling")
         );
         var remaining = await after.DownloadTaskMovieFile.OrderBy(x => x.Id).ToListAsync(CancellationToken);
-        remaining.Select(x => (x.Id, x.ParentId, x.DownloadStatus)).ShouldBe(
-            files.Select(x => (x.Id, x.ParentId, DownloadStatus.Paused))
-        );
+        remaining
+            .Select(x => (x.Id, x.ParentId, x.DownloadStatus))
+            .ShouldBe(files.Select(x => (x.Id, x.ParentId, DownloadStatus.Paused)));
     }
 }
