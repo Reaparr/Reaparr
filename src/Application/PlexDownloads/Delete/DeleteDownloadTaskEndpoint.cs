@@ -22,6 +22,7 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
     private readonly ITelemetry _telemetry;
     private readonly IFile _file;
     private readonly IDownloadTaskUpdateDispatcher _dispatcher;
+    private readonly DownloadOutputPaths _outputs;
 
     public DeleteDownloadTaskEndpoint(
         ILogger log,
@@ -29,7 +30,8 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
         ICommandExecutor commandExecutor,
         ITelemetry telemetry,
         IFile file,
-        IDownloadTaskUpdateDispatcher dispatcher
+        IDownloadTaskUpdateDispatcher dispatcher,
+        DownloadOutputPaths outputs
     )
     {
         _log = log.ForContext<DeleteDownloadTaskEndpoint>();
@@ -38,6 +40,7 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
         _telemetry = telemetry;
         _file = file;
         _dispatcher = dispatcher;
+        _outputs = outputs;
     }
 
     public override void Configure()
@@ -244,6 +247,7 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
                     if (
                         file.DownloadStatus is not (DownloadStatus.Paused or DownloadStatus.AutoPaused)
                         || !Path.IsPathFullyQualified(file.DirectoryMeta.DownloadRootPath)
+                        || string.IsNullOrEmpty(file.DownloadDirectory)
                         || string.IsNullOrWhiteSpace(file.FileName)
                         || Path.GetFileName(file.FileName) != file.FileName
                     )
@@ -281,7 +285,10 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
                 await ProtectOwners(db.DownloadTaskPhotoImageFiles, DownloadTaskType.PhotoAsset);
                 foreach (var (path, file) in unique)
                 {
-                    if (shared.Contains(path) || !_file.Exists(path))
+                    if (shared.Contains(path))
+                        continue;
+                    using var reservation = _outputs.TryReservePartial(path);
+                    if (reservation is null || !_file.Exists(path))
                         continue;
                     await db.ResetDownloadTaskProgress(file.ToKey(), DownloadStatus.Stopped, token);
                     _file.Delete(path);

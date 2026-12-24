@@ -17,6 +17,7 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
     private readonly IDirectory _directory;
     private readonly IPath _path;
     private readonly IDownloadTaskUpdateDispatcher _dispatcher;
+    private readonly DownloadOutputPaths _outputs;
 
     public DeleteDownloadTaskFilesCommandHandler(
         ILogger log,
@@ -24,7 +25,8 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         IFile file,
         IDirectory directory,
         IPath path,
-        IDownloadTaskUpdateDispatcher dispatcher
+        IDownloadTaskUpdateDispatcher dispatcher,
+        DownloadOutputPaths outputs
     )
     {
         _log = log.ForContext<DeleteDownloadTaskFilesCommandHandler>();
@@ -33,6 +35,7 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         _directory = directory;
         _path = path;
         _dispatcher = dispatcher;
+        _outputs = outputs;
     }
 
     public async Task<Result> ExecuteAsync(DeleteDownloadTaskFilesCommand command, CancellationToken cancellationToken)
@@ -47,6 +50,11 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         var deleteFileResult = Result.Ok();
         foreach (var task in allFileTasks)
         {
+            if (string.IsNullOrEmpty(task.DownloadDirectory))
+                continue;
+            using var reservation = await _outputs.TryReserveAsync(_dbContext, task, cancellationToken, deleting: true);
+            if (reservation is null)
+                continue;
             deleteFileResult = DeleteFileIfPresent(task, protectedPaths, removed);
             if (deleteFileResult.IsFailed)
                 break;

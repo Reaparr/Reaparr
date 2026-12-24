@@ -8,6 +8,7 @@ public class DeleteDownloadTaskEndpointUnitTests
     private void AddFileServices(IServiceCollection services)
     {
         services.AddSingleton(Mock.Mock<IFile>().Object);
+        services.AddSingleton(Mock.Container.Resolve<DownloadOutputPaths>());
         services.AddSingleton(Mock.Mock<IDownloadTaskUpdateDispatcher>().Object);
     }
 
@@ -346,9 +347,10 @@ public class DeleteDownloadTaskEndpointUnitTests
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ShouldProtectSavedPathsWithoutBlockingOtherDeletes_WhenOwnerDirectoryIsOverBudget(bool shared)
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task ShouldProtectSavedAndActivePathsWithoutBlockingOtherDeletes(bool shared, bool active)
     {
         // Arrange
         await SetupDatabase(45219, config =>
@@ -385,9 +387,13 @@ public class DeleteDownloadTaskEndpointUnitTests
         db.Entry(target).State = EntityState.Modified;
         await db.SaveChangesAsync(CancellationToken);
         Should.Throw<PathTooLongException>(() => owner.GetDownloadFilePath());
+        using var writer = active ? Mock.Container.Resolve<DownloadOutputPaths>().TryReservePartial(partial) : null;
+        if (active)
+            writer.ShouldNotBeNull();
+        var protectedPath = shared || active;
         var file = Mock.Mock<IFile>();
-        file.Setup(x => x.Exists(partial)).Returns(true).Verifiable(shared ? Times.Never() : Times.Once());
-        file.Setup(x => x.Delete(partial)).Verifiable(shared ? Times.Never() : Times.Once());
+        file.Setup(x => x.Exists(partial)).Returns(true).Verifiable(protectedPath ? Times.Never() : Times.Once());
+        file.Setup(x => x.Delete(partial)).Verifiable(protectedPath ? Times.Never() : Times.Once());
         var executor = Mock.Mock<ICommandExecutor>();
         executor
             .Setup(x => x.Send(It.Is<StopDownloadTaskCommand>(c => c.ResolvedKey == show.ToKey()), CancellationToken))
@@ -408,7 +414,7 @@ public class DeleteDownloadTaskEndpointUnitTests
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x => x.NotifyFileTransferProgress(target.ToKey()))
-            .Verifiable(shared ? Times.Never() : Times.Once());
+            .Verifiable(protectedPath ? Times.Never() : Times.Once());
 
         // Act
         var response = await TestEndpointHandleAsync(
@@ -421,7 +427,7 @@ public class DeleteDownloadTaskEndpointUnitTests
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
         (await db.GetDownloadStatusAsync(target.ToKey())).ShouldBe(
-            shared ? DownloadStatus.Paused : DownloadStatus.Stopped
+            protectedPath ? DownloadStatus.Paused : DownloadStatus.Stopped
         );
         file.Verify();
         executor.Verify();
