@@ -42,6 +42,7 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
     {
         var keys = command.Keys;
         var allFileTasks = await _dbContext.GetDownloadTaskFilesAsync(keys, cancellationToken);
+        var deleting = allFileTasks.Select(x => x.ToKey()).ToHashSet();
 
         var protectedPaths = await GetOtherPhotoPathsAsync(allFileTasks, cancellationToken);
         var removed = protectedPaths is null
@@ -52,7 +53,7 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         {
             if (string.IsNullOrEmpty(task.DownloadDirectory))
                 continue;
-            using var reservation = await _outputs.TryReserveAsync(_dbContext, task, cancellationToken, deleting: true);
+            using var reservation = await _outputs.TryReserveAsync(_dbContext, task, cancellationToken, deleting);
             if (reservation is null)
                 continue;
             deleteFileResult = DeleteFileIfPresent(task, protectedPaths, removed);
@@ -115,10 +116,7 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         var activeDirectories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (allFileTasks.Count > 0)
         {
-            activeDirectories = await _dbContext.GetActiveDownloadDirectoriesAsync(
-                allFileTasks.Select(x => x.ToKey()).ToHashSet(),
-                cancellationToken
-            );
+            activeDirectories = await _dbContext.GetActiveDownloadDirectoriesAsync(deleting, cancellationToken);
         }
 
         foreach (var (directory, stopRoot) in directoryToStopRoot)

@@ -62,7 +62,16 @@ public class DownloadOutputPathsUnitTests : BaseUnitTest
         await db.SetDownloadStatus(owner.ToKey(), status);
         var outputs = new DownloadOutputPaths();
         (await outputs.TryReserveAsync(db, contender, CancellationToken)).ShouldBeNull();
-        (await outputs.TryReserveAsync(db, contender, CancellationToken, deleting: true)).ShouldBeNull();
+        var deleting = new HashSet<DownloadTaskKey> { contender.ToKey() };
+        (await outputs.TryReserveAsync(db, contender, CancellationToken, deleting)).ShouldBeNull();
+        deleting.Add(owner.ToKey());
+        using (var cleanup = await outputs.TryReserveAsync(db, contender, CancellationToken, deleting))
+        {
+            if (status == DownloadStatus.MovePaused)
+                cleanup.ShouldNotBeNull();
+            else
+                cleanup.ShouldBeNull();
+        }
         await db.SetDownloadStatus(owner.ToKey(), DownloadStatus.Completed);
         using var released = await outputs.TryReserveAsync(db, contender, CancellationToken);
         released.ShouldNotBeNull();
