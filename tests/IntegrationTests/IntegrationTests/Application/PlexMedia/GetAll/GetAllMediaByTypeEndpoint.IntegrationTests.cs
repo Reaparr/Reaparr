@@ -142,6 +142,125 @@ public class GetAllMediaByTypeEndpointIntegrationTests : BaseIntegrationTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldPageAllLibrariesByNormalizedTitle_WhenSortIsOmitted(bool useSnapshot)
+    {
+        // Arrange
+        var seed = new Seed(29106);
+        using var container = await CreateContainer(seed, config =>
+        {
+            config.HttpClientOptions = (handler, _) => handler.SetupIdentityRequest(seed);
+            config.DatabaseOptions = data =>
+            {
+                data.PlexAccountCount = 1;
+                data.PlexServerCount = 1;
+                data.PlexMovieLibraryCount = 2;
+                data.MovieCount = 2;
+            };
+        });
+        using var context = container.DbContext;
+        var movies = await context
+            .PlexMovies.OrderBy(x => x.PlexLibraryId)
+            .ThenBy(x => x.Id)
+            .Select(x => new
+            {
+                x.Id,
+                x.PlexLibraryId,
+                x.MediaSize,
+            })
+            .ToArrayAsync(CancellationToken);
+        movies.Length.ShouldBe(4);
+        movies.GroupBy(x => x.PlexLibraryId).Select(group => group.Count()).ShouldBe([2, 2]);
+        string[] titles = ["Zulu", "The Charlie", "Bravo", "Alpha"];
+        for (var index = 0; index < movies.Length; index++)
+        {
+            var id = movies[index].Id;
+            var title = titles[index];
+            var rank = index % 2 == 0 ? 2 : 1;
+            await context
+                .PlexMovies.Where(x => x.Id == id)
+                .ExecuteUpdateAsync(
+                    update =>
+                        update
+                            .SetProperty(x => x.Title, title)
+                            .SetProperty(x => x.SearchTitle, title.ToSearchTitle())
+                            .SetProperty(x => x.SortIndex, rank),
+                    CancellationToken
+                );
+        }
+        if (useSnapshot)
+        {
+            var rebuilt = await container
+                .Resolve<ICommandExecutor>()
+                .Send(new RebuildMediaOverviewCommand([PlexMediaType.Movie]), CancellationToken);
+            rebuilt.IsSuccess.ShouldBeTrue();
+            rebuilt.Errors.ShouldBeEmpty();
+        }
+        int[] rankedIds = useSnapshot ? [movies[3].Id, movies[2].Id, movies[1].Id, movies[0].Id] : [];
+        (
+            await context
+                .MediaOverviewMovieSnapshots.OrderBy(x => x.TitleRank)
+                .Select(x => x.PlexMovieId)
+                .ToArrayAsync(CancellationToken)
+        ).ShouldBe(rankedIds);
+        using var client = container.GetApiClient();
+        await client.SignIn();
+
+        // Act
+        var response = await client.GETAsync<
+            GetAllMediaByTypeEndpoint,
+            GetAllMediaByTypeRequest,
+            ResultDTO<PlexMediaStatisticsDTO>
+        >(
+            new GetAllMediaByTypeRequest
+            {
+                MediaType = PlexMediaType.Movie,
+                Page = 2,
+                PageSize = 2,
+            }
+        );
+
+        // Assert
+        response.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Result.IsSuccess.ShouldBeTrue();
+        response.Result.Errors.ShouldBeEmpty();
+        var page = response.Result.Value.ShouldNotBeNull();
+        (page.Page, page.PageSize, page.TotalCount, page.MovieCount, page.MediaCount).ShouldBe((2, 2, 4, 4, 4));
+        page.MediaSize.ShouldBe(movies.Sum(x => x.MediaSize));
+        page.MediaList.Select(x => (x.Id, x.PlexLibraryId, x.Title, x.SortIndex))
+            .ShouldBe([
+                (movies[1].Id, movies[1].PlexLibraryId, "The Charlie", 3),
+                (movies[0].Id, movies[0].PlexLibraryId, "Zulu", 4),
+            ]);
+        page.NavigationIndexes.Select(x => (x.Label, x.Index)).ShouldBe([("A", 0), ("B", 1), ("C", 2), ("Z", 3)]);
+        using var after = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+        (
+            await after
+                .MediaOverviewMovieSnapshots.OrderBy(x => x.TitleRank)
+                .Select(x => x.PlexMovieId)
+                .ToArrayAsync(CancellationToken)
+        ).ShouldBe(rankedIds);
+        (
+            await after
+                .PlexMovies.OrderBy(x => x.PlexLibraryId)
+                .ThenBy(x => x.Id)
+                .Select(x => new
+                {
+                    x.Id,
+                    x.PlexLibraryId,
+                    x.Title,
+                    x.SortIndex,
+                })
+                .ToArrayAsync(CancellationToken)
+        )
+            .Select(x => (x.Id, x.PlexLibraryId, x.Title, x.SortIndex))
+            .ShouldBe(
+                movies.Select((movie, index) => (movie.Id, movie.PlexLibraryId, titles[index], index % 2 == 0 ? 2 : 1))
+            );
+    }
+
+    [Test]
     public async Task ShouldHideDisabledParentServerLibraryWithoutChangingEnabledControl_WhenUsingOptimizedAndCanonicalOverviewPaths()
     {
         // Arrange

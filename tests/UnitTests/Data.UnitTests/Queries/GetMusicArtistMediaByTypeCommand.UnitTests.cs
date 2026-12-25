@@ -187,6 +187,149 @@ public class GetMusicArtistMediaByTypeCommandUnitTests : BaseCommandUnitTest<Get
     }
 
     [Test]
+    public async Task ShouldPageByNormalizedArtistTitleAcrossEnabledLibraries_WhenSortIsOmitted()
+    {
+        // Arrange
+        await SetupDatabase(73110, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMusicLibraryCount = 4;
+            config.MusicArtistCount = 1;
+        });
+        using var db = IDbContext;
+        var artists = await db
+            .PlexMusicArtists.OrderBy(x => x.Id)
+            .Select(x => new { x.Id, x.PlexLibraryId })
+            .ToListAsync(CancellationToken);
+        artists.Count.ShouldBe(4);
+        artists.Select(x => x.PlexLibraryId).Distinct().Count().ShouldBe(4);
+        string[] titles = ["Zulu", "The Alpha", "Atlas", "Bravo"];
+        for (var index = 0; index < artists.Count; index++)
+        {
+            var id = artists[index].Id;
+            var title = titles[index];
+            await db
+                .PlexMusicArtists.Where(x => x.Id == id)
+                .ExecuteUpdateAsync(
+                    update =>
+                        update
+                            .SetProperty(x => x.Title, title)
+                            .SetProperty(x => x.SearchTitle, title.ToSearchTitle())
+                            .SetProperty(x => x.SortIndex, 1),
+                    CancellationToken
+                );
+        }
+        var disabledId = artists[2].PlexLibraryId;
+        await db
+            .PlexLibraries.Where(x => x.Id == disabledId)
+            .ExecuteUpdateAsync(update => update.SetProperty(x => x.IsEnabled, false), CancellationToken);
+        var expected = artists[3];
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<ApplyComparisonStateCommand>(c =>
+                        c.PlexLibraryId == null
+                        && c.MediaType == PlexMediaType.MusicArtist
+                        && c.Items.Count == 1
+                        && c.Items[0].Id == expected.Id
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        var command = new GetMusicArtistMediaByTypeCommand(
+            new MediaQueryFilter
+            {
+                MediaType = PlexMediaType.MusicArtist,
+                PlexLibraryId = 0,
+                FilterOfflineMedia = false,
+                FilterOwnedMedia = false,
+                Parameters = new FlexQueryParameters { Page = 2, PageSize = 1 },
+            }
+        );
+
+        // Act
+        var result = await TestHandlerExecuteAsync<PagedMediaQueryResult>(command);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        var page = result.Value;
+        (page.TotalCount, page.MediaCount, page.Page, page.PageSize).ShouldBe((3, 3, 2, 1));
+        var item = page.Items.ShouldHaveSingleItem();
+        (item.Id, item.PlexLibraryId, item.Title, item.SortIndex).ShouldBe(
+            (expected.Id, expected.PlexLibraryId, "Bravo", 2)
+        );
+        page.NavigationIndexes.Select(x => (x.Label, x.Index)).ShouldBe([("A", 0), ("B", 1), ("Z", 2)]);
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldKeepOnlyEnabledLibraryTotalsAndSkipComparison_WhenArtistPageStartsPastLastMatch()
+    {
+        // Arrange
+        await SetupDatabase(73109, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMusicLibraryCount = 3;
+            config.MusicArtistCount = 1;
+            config.MusicAlbumCount = 1;
+            config.MusicTrackCount = 1;
+        });
+        using var db = IDbContext;
+        var artists = await db
+            .PlexMusicArtists.AsTracking()
+            .OrderBy(x => x.PlexLibraryId)
+            .ToListAsync(CancellationToken);
+        artists.Select(x => x.PlexLibraryId).Distinct().Count().ShouldBe(3);
+        artists[0].MediaSize = 100;
+        artists[1].MediaSize = 200;
+        artists[2].MediaSize = 400;
+        await db.SaveChangesAsync(CancellationToken);
+        var disabledId = artists[1].PlexLibraryId;
+        var disabled = await db
+            .PlexLibraries.Where(x => x.Id == disabledId)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsEnabled, false), CancellationToken);
+        disabled.ShouldBe(1);
+        var command = new GetMusicArtistMediaByTypeCommand(
+            new MediaQueryFilter
+            {
+                MediaType = PlexMediaType.MusicArtist,
+                PlexLibraryId = 0,
+                FilterOfflineMedia = false,
+                FilterOwnedMedia = false,
+                Parameters = new FlexQueryParameters
+                {
+                    Page = 2,
+                    PageSize = 2,
+                    Sort = "Duration:desc",
+                },
+            }
+        );
+
+        // Act
+        var result = await TestHandlerExecuteAsync<PagedMediaQueryResult>(command);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var response = result.Value;
+        response.Page.ShouldBe(2);
+        response.PageSize.ShouldBe(2);
+        response.TotalCount.ShouldBe(2);
+        response.MediaCount.ShouldBe(2);
+        response.MediaSize.ShouldBe(500);
+        response.TotalMediaSize.ShouldBe(500);
+        response.Items.ShouldBeEmpty();
+        response.Roles.ShouldBeEmpty();
+        response.Countries.ShouldBeEmpty();
+        response.Genres.ShouldBeEmpty();
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<ApplyComparisonStateCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Test]
     [Arguments(null, null)]
     [Arguments("Title:asc", PlexMediaComparisonState.Owned)]
     [Arguments("comparisonState:desc,Title:asc", null)]

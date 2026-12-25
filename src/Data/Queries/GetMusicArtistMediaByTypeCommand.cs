@@ -1,5 +1,4 @@
 using FlexQuery.NET;
-using FlexQuery.NET.Models.Paging;
 using Reaparr.Application.Contracts;
 using static Reaparr.Data.MediaByTypeQuerySupport;
 
@@ -60,10 +59,7 @@ public sealed class GetMusicArtistMediaByTypeCommandHandler
             return Result.Ok(response);
 
         var options = preparation.Options;
-        if (options.Sort.Count == 0 && filter.PlexLibraryId > 0)
-            options.Sort.Add(new SortNode { Field = SortType.Title.ToSortValue(), Descending = false });
-
-        var sortType = options.Sort.Count == 0 ? SortType.Title : options.Sort[0].Field.ToSortType();
+        var sortType = options.Sort[0].Field.ToSortType();
         var artists = _dbContext
             .PlexMusicArtists.WhereStreamLanguagesMatch(_dbContext, filter)
             .ApplyFilter(options)

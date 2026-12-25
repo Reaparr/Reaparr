@@ -52,9 +52,6 @@ public sealed class GetPhotoAlbumMediaByTypeCommandHandler
                 sort.Field = nameof(PlexPhotoAlbum.Title);
         }
 
-        if (options.Sort.Count == 0)
-            options.Sort.Add(new SortNode { Field = nameof(PlexPhotoAlbum.Title), Descending = false });
-
         options.Sort.Add(new SortNode { Field = nameof(PlexPhotoAlbum.Id), Descending = false });
 
         var albums = _dbContext.PlexPhotoAlbums.ApplyFilter(options).WhereSearchTitleContains(filter.SearchTerms);
@@ -67,8 +64,18 @@ public sealed class GetPhotoAlbumMediaByTypeCommandHandler
                 x.SearchTitle,
                 x.AddedAt,
                 x.UpdatedAt,
-                Duration = x.Memberships.Sum(edge => edge.PlexPhotoMediaData!.Duration ?? 0),
-                MediaSize = x.Memberships.Sum(edge => edge.PlexPhotoMediaData!.Size),
+                Duration = x
+                    .Memberships.Where(edge =>
+                        edge.PlexPhotoMediaData!.PlexLibraryId == x.PlexLibraryId
+                        && edge.PlexPhotoMediaData.PlexServerId == x.PlexServerId
+                    )
+                    .Sum(edge => edge.PlexPhotoMediaData!.Duration ?? 0),
+                MediaSize = x
+                    .Memberships.Where(edge =>
+                        edge.PlexPhotoMediaData!.PlexLibraryId == x.PlexLibraryId
+                        && edge.PlexPhotoMediaData.PlexServerId == x.PlexServerId
+                    )
+                    .Sum(edge => edge.PlexPhotoMediaData!.Size),
             })
             .ApplySort(options)
             .Select(x => x.Album);
@@ -76,7 +83,14 @@ public sealed class GetPhotoAlbumMediaByTypeCommandHandler
         response.TotalCount = await albums.CountAsync(ct);
         response.MediaSize = await _dbContext
             .PlexPhotoMediaData.Where(file =>
-                file.AlbumMemberships.Any(edge => albums.Any(album => album.Id == edge.PlexPhotoAlbumId))
+                preparation.LibraryIds.Contains(file.PlexLibraryId)
+                && file.AlbumMemberships.Any(edge =>
+                    albums.Any(album =>
+                        album.Id == edge.PlexPhotoAlbumId
+                        && album.PlexLibraryId == file.PlexLibraryId
+                        && album.PlexServerId == file.PlexServerId
+                    )
+                )
             )
             .SumAsync(file => file.Size, ct);
         response.TotalMediaSize = response.MediaSize;

@@ -239,4 +239,67 @@ public class GetOtherVideoMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetO
         Mock.Mock<ICommandExecutor>()
             .Verify(x => x.Send(It.IsAny<ApplyComparisonStateCommand>(), It.IsAny<CancellationToken>()), Times.Never());
     }
+
+    [Test]
+    public async Task ShouldReturnEmpty_WhenRequestedPageIsBeyondAvailableRange()
+    {
+        // Arrange
+        await SetupDatabase(73103, cfg =>
+        {
+            cfg.PlexServerCount = 1;
+            cfg.PlexOtherVideoLibraryCount = 1;
+            cfg.OtherVideoCount = 3;
+        });
+        var db = IDbContext;
+        var ids = await db.PlexOtherVideos.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken);
+        ids.Count.ShouldBe(3);
+        string[] titles = ["Zulu", "The Alpha", "Alpine"];
+        for (var index = 0; index < ids.Count; index++)
+        {
+            var id = ids[index];
+            var title = titles[index];
+            var size = (index + 1) * 100L;
+            await db
+                .PlexOtherVideos.Where(x => x.Id == id)
+                .ExecuteUpdateAsync(
+                    update =>
+                        update
+                            .SetProperty(x => x.Title, title)
+                            .SetProperty(x => x.SearchTitle, title.ToSearchTitle())
+                            .SetProperty(x => x.MediaSize, size),
+                    CancellationToken
+                );
+        }
+
+        var command = new GetOtherVideoMediaByTypeCommand(
+            new MediaQueryFilter
+            {
+                MediaType = PlexMediaType.OtherVideos,
+                PlexLibraryId = 0,
+                FilterOfflineMedia = false,
+                FilterOwnedMedia = false,
+                Parameters = new FlexQueryParameters { Page = 2, PageSize = 3 },
+            }
+        );
+
+        // Act
+        var result = await TestHandlerExecuteAsync<PagedMediaQueryResult>(command);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var response = result.Value;
+        response.Items.ShouldBeEmpty();
+        (response.Page, response.PageSize, response.TotalCount, response.MediaCount).ShouldBe((2, 3, 3, 3));
+        (response.MediaSize, response.TotalMediaSize).ShouldBe((600L, 600L));
+        response.NavigationIndexes.Select(x => (x.Label, x.Index)).ShouldBe([("A", 0), ("Z", 2)]);
+        response.Roles.ShouldBeEmpty();
+        response.Countries.ShouldBeEmpty();
+        response.Genres.ShouldBeEmpty();
+        response.Qualities.ShouldBeEmpty();
+        response.MovieCount.ShouldBe(0);
+        response.TvShowCount.ShouldBe(0);
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<ApplyComparisonStateCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
 }

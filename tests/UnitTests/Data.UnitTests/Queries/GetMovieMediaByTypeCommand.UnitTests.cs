@@ -1766,11 +1766,12 @@ public class GetMovieMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetMovieM
     }
 
     [Test]
+    [Arguments(null)]
     [Arguments("Title:asc")]
     [Arguments("sortIndex:asc")]
     [Arguments("SORTINDEX:asc")]
     [Arguments("SoRtInDeX:asc")]
-    public async Task ShouldSortAllLibraryMoviesByTitle_WhenCanonicalOrLegacyTitleSortIsRequested(string sort)
+    public async Task ShouldSortAllLibraryMoviesByTitle_WhenSortIsOmittedOrUsesATitleAlias(string? sort)
     {
         // Arrange
         await SetupDatabase(70233, cfg =>
@@ -1807,6 +1808,8 @@ public class GetMovieMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetMovieM
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        result.Value.TotalCount.ShouldBe(8);
         result
             .Value.Items.Select(x => x.Title)
             .ShouldBe(["Alpha", "Bravo", "Charlie", "Delta", "Whiskey", "Xray", "Yankee", "Zulu"]);

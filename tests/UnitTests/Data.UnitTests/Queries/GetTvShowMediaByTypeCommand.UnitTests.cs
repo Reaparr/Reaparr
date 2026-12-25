@@ -209,7 +209,14 @@ public class GetTvShowMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetTvSho
         var db = IDbContext;
         var ids = await db.PlexTvShows.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken);
         await db.PlexTvShows.ExecuteUpdateAsync(
-            s => s.SetProperty(x => x.SearchTitle, x => x.Id == ids[0] ? "aæ" : x.Id == ids[1] ? "東京" : "aæe 東京"),
+            s =>
+                s.SetProperty(
+                    x => x.SearchTitle,
+                    x =>
+                        x.Id == ids[0] ? "aæ"
+                        : x.Id == ids[1] ? "東京"
+                        : "aæe 東京"
+                ),
             CancellationToken
         );
         var filter = new MediaQueryFilter
@@ -496,6 +503,118 @@ public class GetTvShowMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetTvSho
             ]);
         result.Value.Qualities.ShouldBe([VideoQuality.SD.ToId(), VideoQuality.UHD_4K.ToId()]);
         Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldFilterTvShowsByComparisonStateAndPageOnlyTheMatchingShows()
+    {
+        // Arrange
+        await SetupDatabase(73106, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexTvShowLibraryCount = 1;
+            config.TvShowCount = 4;
+        });
+        var db = IDbContext;
+        var libraryId = await db.PlexLibraries.Select(x => x.Id).SingleAsync(CancellationToken);
+        var shows = await db
+            .PlexTvShows.OrderBy(x => x.Id)
+            .Select(x => new { x.Id, x.PlexLibraryId })
+            .ToListAsync(CancellationToken);
+        shows.Select(x => x.PlexLibraryId).ShouldBe([libraryId, libraryId, libraryId, libraryId]);
+        string[] titles = ["Delta", "Bravo", "Charlie", "Alpha"];
+        int[] ranks = [4, 2, 3, 1];
+        int[] seasons = [7, 3, 5, 2];
+        for (var index = 0; index < shows.Count; index++)
+        {
+            var id = shows[index].Id;
+            var title = titles[index];
+            var rank = ranks[index];
+            var seasonCount = seasons[index];
+            await db
+                .PlexTvShows.Where(x => x.Id == id)
+                .ExecuteUpdateAsync(
+                    update =>
+                        update
+                            .SetProperty(x => x.Title, title)
+                            .SetProperty(x => x.SearchTitle, title.ToSearchTitle())
+                            .SetProperty(x => x.SortIndex, rank)
+                            .SetProperty(x => x.ChildCount, seasonCount)
+                            .SetProperty(x => x.GrandChildCount, rank * 10)
+                            .SetProperty(x => x.MediaSize, rank * 100L),
+                    CancellationToken
+                );
+        }
+        await db
+            .PlexLibraries.Where(x => x.Id == libraryId)
+            .ExecuteUpdateAsync(
+                update => update.SetProperty(x => x.SeasonCount, 17).SetProperty(x => x.EpisodeCount, 100),
+                CancellationToken
+            );
+
+        var projectedIds = new List<int>();
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<ApplyComparisonStateCommand>(), It.IsAny<CancellationToken>()))
+            .Callback<ICommand<Result>, CancellationToken>(
+                (command, _) =>
+                {
+                    var applyCommand = (ApplyComparisonStateCommand)command;
+                    projectedIds.AddRange(applyCommand.Items.Select(item => item.Id));
+                    foreach (var item in applyCommand.Items)
+                        item.SetComparisonState(
+                            item.Id == shows[2].Id || item.Id == shows[3].Id
+                                ? PlexMediaComparisonState.Owned
+                                : PlexMediaComparisonState.Missing
+                        );
+                }
+            )
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync<PagedMediaQueryResult>(
+            new GetTvShowMediaByTypeCommand(
+                new MediaQueryFilter
+                {
+                    MediaType = PlexMediaType.TvShow,
+                    PlexLibraryId = libraryId,
+                    FilterOfflineMedia = false,
+                    FilterOwnedMedia = false,
+                    ComparisonState = PlexMediaComparisonState.Owned,
+                    Parameters = new FlexQueryParameters
+                    {
+                        Sort = "Title:asc",
+                        Page = 2,
+                        PageSize = 1,
+                    },
+                }
+            )
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        projectedIds.ShouldBe([shows[3].Id, shows[1].Id, shows[2].Id, shows[0].Id]);
+        var page = result.Value;
+        (page.TotalCount, page.MediaCount, page.TvShowCount, page.TotalTvShowCount).ShouldBe((2, 2, 2, 2));
+        (page.SeasonCount, page.EpisodeCount, page.TotalSeasonCount, page.TotalEpisodeCount).ShouldBe((7, 40, 17, 100));
+        (page.MediaSize, page.TotalMediaSize).ShouldBe((400L, 400L));
+        page.NavigationIndexes.Select(x => (x.Label, x.Index)).ShouldBe([("A", 0), ("C", 1)]);
+        var item = page.Items.ShouldHaveSingleItem();
+        (item.Id, item.Title, item.PlexLibraryId, item.SortIndex).ShouldBe((shows[2].Id, "Charlie", libraryId, 2));
+        item.ComparisonId.ShouldBe(PlexMediaComparisonState.Owned.ToComparisonId());
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>()
+            .Verify(
+                x =>
+                    x.Send(
+                        It.Is<ApplyComparisonStateCommand>(c =>
+                            c.MediaType == PlexMediaType.TvShow && c.PlexLibraryId == libraryId
+                        ),
+                        CancellationToken
+                    ),
+                Times.Once()
+            );
     }
 
     private async Task SetTvShowQualitySortTestDataAsync(IReaparrDbContext dbContext, IReadOnlyList<int> tvShowIds)

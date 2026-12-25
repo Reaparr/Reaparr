@@ -247,9 +247,22 @@ public static class PlexMediaSlimDTOMapper
             Title = x.Title,
             SortIndex = 0, // The overview assigns the one-based position after sorting and paging.
             Year = 0,
-            Duration = x.Memberships.Sum(edge => edge.PlexPhotoMediaData!.Duration ?? 0),
-            MediaSize = x.Memberships.Sum(edge => edge.PlexPhotoMediaData!.Size),
-            ChildCount = x.Memberships.Count,
+            Duration = x
+                .Memberships.Where(edge =>
+                    edge.PlexPhotoMediaData!.PlexLibraryId == x.PlexLibraryId
+                    && edge.PlexPhotoMediaData.PlexServerId == x.PlexServerId
+                )
+                .Sum(edge => edge.PlexPhotoMediaData!.Duration ?? 0),
+            MediaSize = x
+                .Memberships.Where(edge =>
+                    edge.PlexPhotoMediaData!.PlexLibraryId == x.PlexLibraryId
+                    && edge.PlexPhotoMediaData.PlexServerId == x.PlexServerId
+                )
+                .Sum(edge => edge.PlexPhotoMediaData!.Size),
+            ChildCount = x.Memberships.Count(edge =>
+                edge.PlexPhotoMediaData!.PlexLibraryId == x.PlexLibraryId
+                && edge.PlexPhotoMediaData.PlexServerId == x.PlexServerId
+            ),
             GrandChildCount = 0,
             AddedAt = x.AddedAt,
             UpdatedAt = x.UpdatedAt,
