@@ -27,6 +27,7 @@ public static partial class FakeData
     private static Faker<DownloadTaskMusicTrack> GetDownloadTaskMusicTrack(Seed seed, FakeDataConfig config)
     {
         return _downloadTaskMusicTrackFaker
+            .Clone() // Isolate per-call child rules and random seed across parallel tests.
             .RuleFor(
                 x => x.Children,
                 _ =>
