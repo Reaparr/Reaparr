@@ -290,6 +290,8 @@
 				"library-defaults": "Use each library’s default destination",
 				"header": "Download Destination:",
 				"not-set": "Not set",
+				"retained": "Completed files stay in the download folder. Configured destination:",
+				"mixed": "Some files stay in the download folder. The rest move to:",
 				"selected": "Downloading to:"
 			}
 		},
