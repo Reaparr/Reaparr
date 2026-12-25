@@ -9,10 +9,12 @@ public class UpdatePlexAccountByIdEndpointUnitTests
 {
     [Test]
     [Arguments(false, false)]
+    [Arguments(false, true)]
     [Arguments(true, false)]
     [Arguments(true, true)]
     public async Task ShouldIgnoreClientSubscriptionAndResetOnlyWhenEffectiveTokenChanges(bool tokenOnly, bool replace)
     {
+        // Arrange
         await SetupDatabase(93218, config => config.PlexAccountCount = 1);
         await IDbContext.PlexAccounts.ExecuteUpdateAsync(
             s => s.SetProperty(x => x.SubscriptionStatus, PlexSubscriptionStatus.PlexPass),
@@ -20,65 +22,159 @@ public class UpdatePlexAccountByIdEndpointUnitTests
         );
         var original = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
         var expectedToken = replace ? "replacement-token" : original.AuthenticationToken;
-        if (tokenOnly)
-            original.AuthenticationToken = string.Empty;
-        var dto = original.ToDTO();
-        dto.DisplayName = "updated";
-        dto.SubscriptionStatus = PlexSubscriptionStatus.RemoteWatchPass;
-        if (tokenOnly)
+        original.GetAuthToken.ShouldBe(original.AuthenticationToken);
+        original.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.PlexPass);
+        var dto = original.ToDTO() with
         {
-            dto.Username = string.Empty;
-            dto.Password = string.Empty;
-            dto.CustomAuthenticationToken = expectedToken;
-        }
+            DisplayName = "updated",
+            SubscriptionStatus = PlexSubscriptionStatus.RemoteWatchPass,
+            Username = tokenOnly ? string.Empty : "user1",
+            Password = tokenOnly ? string.Empty : "pass1",
+            AuthenticationToken = tokenOnly ? string.Empty : expectedToken,
+            CustomAuthenticationToken = tokenOnly ? expectedToken : string.Empty,
+        };
 
+        // Act
         var response = await TestEndpointHandleAsync(new UpdatePlexAccountByIdEndpointRequest { PlexAccountDTO = dto });
 
+        // Assert
+        response.IsValid.ShouldBeTrue();
         response.StatusCode.ShouldBe(StatusCodes.Status200OK);
-        var account = response.Response.ShouldNotBeNull().Value.ShouldNotBeNull();
+        var result = response.Response.ShouldNotBeNull();
+        (result.IsSuccess, result.Errors.Count, result.StatusCode).ShouldBe((true, 0, StatusCodes.Status200OK));
+        var account = result.Value.ShouldNotBeNull();
         var expected = replace ? PlexSubscriptionStatus.Unknown : PlexSubscriptionStatus.PlexPass;
-        account.DisplayName.ShouldBe("updated");
-        account.SubscriptionStatus.ShouldBe(expected);
+        (account.Id, account.DisplayName, account.SubscriptionStatus).ShouldBe((original.Id, "updated", expected));
+        (account.AuthenticationToken, account.CustomAuthenticationToken).ShouldBe(
+            (dto.AuthenticationToken, dto.CustomAuthenticationToken)
+        );
         var saved = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
-        saved.DisplayName.ShouldBe("updated");
-        saved.GetAuthToken.ShouldBe(expectedToken);
-        saved.SubscriptionStatus.ShouldBe(expected);
+        (saved.Id, saved.DisplayName, saved.IsAuthTokenMode, saved.GetAuthToken, saved.SubscriptionStatus).ShouldBe(
+            (original.Id, "updated", tokenOnly, expectedToken, expected)
+        );
+        (saved.Username, saved.Password).ShouldBe((dto.Username, dto.Password));
         Mock.Mock<ICommandExecutor>()
             .Verify(x => x.Send(It.IsAny<ValidatePlexTokenCommand>(), It.IsAny<CancellationToken>()), Times.Never());
     }
 
     [Test]
-    public void UpdatePlexAccountByIdEndpointRequestValidator_ShouldRejectNullPlexAccountDto()
+    public async Task UpdatePlexAccountByIdEndpointRequestValidator_ShouldRejectNullPlexAccountDto()
     {
         // Arrange
-        var validator = new UpdatePlexAccountByIdEndpointRequestValidator();
         var request = new UpdatePlexAccountByIdEndpointRequest { PlexAccountDTO = null };
 
         // Act
-        var result = validator.Validate(request);
+        var result = await TestEndpointHandleAsync(request);
 
         // Assert
         result.IsValid.ShouldBeFalse();
-        result.Errors.ShouldContain(x => x.PropertyName == nameof(UpdatePlexAccountByIdEndpointRequest.PlexAccountDTO));
+        result
+            .ValidationErrors.Single()
+            .PropertyName.ShouldBe(nameof(UpdatePlexAccountByIdEndpointRequest.PlexAccountDTO));
+        result.Response.ShouldBeNull();
+        result.Endpoint.HttpContext.Response.Body.Length.ShouldBe(0);
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.PlexAccountChanged(It.IsAny<TelemetryAction>(), It.IsAny<int>(), It.IsAny<PlexAccount?>()),
+                Times.Never()
+            );
+    }
+
+    [Test]
+    [Arguments(0, "valid", "user1", "pass1", nameof(PlexAccountDTO.Id))]
+    [Arguments(-1, "valid", "user1", "pass1", nameof(PlexAccountDTO.Id))]
+    [Arguments(1, "   ", "user1", "pass1", nameof(PlexAccountDTO.DisplayName))]
+    [Arguments(1, "valid", "user", "pass1", nameof(PlexAccountDTO.Username))]
+    [Arguments(1, "valid", "user1", "pass", nameof(PlexAccountDTO.Password))]
+    public async Task ShouldRejectInvalidAccountFieldsWithoutSaving(
+        int id,
+        string name,
+        string username,
+        string password,
+        string field
+    )
+    {
+        // Arrange
+        await SetupDatabase(93221, config => config.PlexAccountCount = 1);
+        var original = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
+        var dto = original.ToDTO() with
+        {
+            Id = id > 0 ? original.Id : id,
+            DisplayName = name,
+            Username = username,
+            Password = password,
+            IsEnabled = !original.IsEnabled,
+        };
+
+        // Act
+        var result = await TestEndpointHandleAsync(new UpdatePlexAccountByIdEndpointRequest { PlexAccountDTO = dto });
+
+        // Assert
+        result.IsValid.ShouldBeFalse();
+        result
+            .ValidationErrors.Single()
+            .PropertyName.ShouldBe($"{nameof(UpdatePlexAccountByIdEndpointRequest.PlexAccountDTO)}.{field}");
+        result.Response.ShouldBeNull();
+        result.Endpoint.HttpContext.Response.Body.Length.ShouldBe(0);
+        var saved = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
+        (saved.Id, saved.DisplayName, saved.Username, saved.Password, saved.IsEnabled).ShouldBe(
+            (original.Id, original.DisplayName, original.Username, original.Password, original.IsEnabled)
+        );
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.PlexAccountChanged(It.IsAny<TelemetryAction>(), It.IsAny<int>(), It.IsAny<PlexAccount?>()),
+                Times.Never()
+            );
     }
 
     [Test]
     public async Task ShouldEmitAccountChangedTelemetry_WhenAccountIsUpdated()
     {
         // Arrange
-        await SetupDatabase(93219, config => config.PlexAccountCount = 1);
-        var original = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
-        var dto = original.ToDTO();
-        dto.DisplayName = "renamed";
-        Mock.Mock<ITelemetry>().Invocations.Clear();
+        await SetupDatabase(93219, config =>
+        {
+            config.PlexAccountCount = 2;
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+        });
+        using var db = IDbContext;
+        var accounts = await db.PlexAccounts.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var control = accounts[0];
+        var original = accounts[1];
+        var serverId = await db.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
+        var libraryId = await db.PlexLibraries.Select(x => x.Id).SingleAsync(CancellationToken);
+        var dto = original.ToDTO() with
+        {
+            DisplayName = "renamed",
+            PlexServerAccess = [serverId + 1],
+            PlexLibraryAccess = [],
+        };
 
         // Act
         var response = await TestEndpointHandleAsync(new UpdatePlexAccountByIdEndpointRequest { PlexAccountDTO = dto });
 
         // Assert
+        response.IsValid.ShouldBeTrue();
         response.StatusCode.ShouldBe(StatusCodes.Status200OK);
-        var account = response.Response.ShouldNotBeNull().Value.ShouldNotBeNull();
-        account.DisplayName.ShouldBe("renamed");
+        var result = response.Response.ShouldNotBeNull();
+        (result.IsSuccess, result.Errors.Count, result.StatusCode).ShouldBe((true, 0, StatusCodes.Status200OK));
+        var account = result.Value.ShouldNotBeNull();
+        (account.Id, account.DisplayName).ShouldBe((original.Id, "renamed"));
+        account.PlexServerAccess.ShouldBe([serverId]);
+        account.PlexLibraryAccess.ShouldBe([libraryId]);
+        using var after = IDbContext;
+        var saved = await after.PlexAccounts.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        saved
+            .Select(x => (x.Id, x.DisplayName))
+            .ShouldBe([(control.Id, control.DisplayName), (original.Id, "renamed")]);
+        var servers = await after.PlexAccountServers.OrderBy(x => x.PlexAccountId).ToListAsync(CancellationToken);
+        servers
+            .Select(x => (x.PlexAccountId, x.PlexServerId))
+            .ShouldBe([(control.Id, serverId), (original.Id, serverId)]);
+        var libraries = await after.PlexAccountLibraries.OrderBy(x => x.PlexAccountId).ToListAsync(CancellationToken);
+        libraries
+            .Select(x => (x.PlexAccountId, x.PlexLibraryId))
+            .ShouldBe([(control.Id, libraryId), (original.Id, libraryId)]);
         Mock.Mock<ITelemetry>()
             .Verify(
                 x =>
@@ -92,23 +188,63 @@ public class UpdatePlexAccountByIdEndpointUnitTests
     }
 
     [Test]
+    public async Task ShouldRejectAnotherAccountsUuidWithoutChangingEitherAccount()
+    {
+        // Arrange
+        await SetupDatabase(93222, config => config.PlexAccountCount = 2);
+        var before = await IDbContext.PlexAccounts.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var owner = before[0];
+        var target = before[1];
+        target.Uuid.ShouldNotBe(owner.Uuid);
+        var dto = target.ToDTO() with
+        {
+            Uuid = owner.Uuid,
+            DisplayName = "conflicting update",
+            AuthenticationToken = "replacement-token",
+        };
+
+        // Act
+        var outcome = await TestEndpointHandleAsync(new UpdatePlexAccountByIdEndpointRequest { PlexAccountDTO = dto });
+
+        // Assert
+        outcome.IsValid.ShouldBeTrue();
+        outcome.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
+        var result = outcome.Response.ShouldNotBeNull();
+        (result.IsSuccess, result.StatusCode).ShouldBe((false, StatusCodes.Status400BadRequest));
+        result.Errors.Single().Message.ShouldContain("UUID");
+        result.Value.ShouldBeNull();
+        var saved = await IDbContext.PlexAccounts.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        saved
+            .Select(x => (x.Id, x.Uuid, x.DisplayName, x.GetAuthToken))
+            .ShouldBe(before.Select(x => (x.Id, x.Uuid, x.DisplayName, x.GetAuthToken)));
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.PlexAccountChanged(It.IsAny<TelemetryAction>(), It.IsAny<int>(), It.IsAny<PlexAccount?>()),
+                Times.Never()
+            );
+    }
+
+    [Test]
     public async Task ShouldReturnNotFound_WhenAccountDoesNotExist()
     {
         // Arrange
         await SetupDatabase(93220, config => config.PlexAccountCount = 1);
         var original = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
         var dto = original.ToDTO();
-        dto.Id = 9999;
-        Mock.Mock<ITelemetry>().Invocations.Clear();
+        dto.Id = original.Id + 1;
+        dto.DisplayName = "must not be saved";
 
         // Act
         var response = await TestEndpointHandleAsync(new UpdatePlexAccountByIdEndpointRequest { PlexAccountDTO = dto });
 
         // Assert
+        response.IsValid.ShouldBeTrue();
         response.StatusCode.ShouldBe(StatusCodes.Status404NotFound);
-        response.Response.ShouldNotBeNull();
-        response.Response!.IsSuccess.ShouldBeFalse();
-        response.Response.Errors.Count.ShouldBe(1);
+        var result = response.Response.ShouldNotBeNull();
+        (result.IsSuccess, result.Errors.Count, result.StatusCode).ShouldBe((false, 1, StatusCodes.Status404NotFound));
+        result.Value.ShouldBeNull();
+        var saved = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
+        (saved.Id, saved.DisplayName, saved.Uuid).ShouldBe((original.Id, original.DisplayName, original.Uuid));
         Mock.Mock<ITelemetry>()
             .Verify(
                 x => x.PlexAccountChanged(It.IsAny<TelemetryAction>(), It.IsAny<int>(), It.IsAny<PlexAccount?>()),

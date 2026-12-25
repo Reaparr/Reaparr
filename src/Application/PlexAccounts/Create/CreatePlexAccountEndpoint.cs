@@ -122,17 +122,13 @@ public class CreatePlexAccountEndpoint : Endpoint<CreatePlexAccountEndpointReque
                 await Send.FluentResult(ResultExtensions.Create400BadRequestResult(msg).LogError(), ct);
                 return;
             }
+        }
 
-            // Check if account with the same UUID already exists
-            var uuidResult = await _dbContext.PlexAccounts.Where(x => x.Uuid == req.Uuid).FirstOrDefaultAsync(ct);
-            if (uuidResult is not null)
-            {
-                var badResult = ResultExtensions
-                    .Create400BadRequestResult("Account with the same UUID {plexAccount.Uuid} already exists")
-                    .LogWarning();
-                await Send.FluentResult(badResult, ct);
-                return;
-            }
+        if (await _dbContext.PlexAccounts.AnyAsync(x => x.Uuid == req.Uuid, CancellationToken.None))
+        {
+            var badResult = ResultExtensions.Create400BadRequestResult("An account with the same UUID already exists");
+            await Send.FluentResult(badResult.LogWarning(), ct);
+            return;
         }
 
         _log.Here().Debug("Creating account with username {DisplayName}", req.DisplayName);
