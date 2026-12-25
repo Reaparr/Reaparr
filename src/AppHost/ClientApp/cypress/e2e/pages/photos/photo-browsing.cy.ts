@@ -228,6 +228,59 @@ describe('Photos browsing', () => {
 		cy.get('main').should('not.contain.text', 'Search results for');
 		cy.getCy('photo-asset-41-501').should('contain.text', 'Beach photo');
 	});
+	it('leaves an album for library content, but keeps its scope for layout changes and Back', () => {
+		setupPage();
+		setupPhotoApi([asset, { ...asset, id: 502, title: 'Outside the album' }]);
+		cy.intercept('GET', `**/api/PlexPhoto/libraries/${libraryId}/albums/${albumId}/assets*`, {
+			statusCode: 200, body: generateResultDTO({ items: [asset], page: 1, pageSize: 100, totalCount: 1, totalBytes: asset.size }), ...headers,
+		}).as('members');
+		const albumPath = `/photos/${libraryId}/details/${albumId}`;
+		cy.viewport(1280, 800);
+		cy.visit(route(`${albumPath}?sort=${SortType.MediaSize}:desc`));
+		cy.wait('@members');
+		cy.getCy('photo-overview-list').should('contain.text', 'Beach photo').and('not.contain.text', 'Outside the album');
+		cy.getCy('change-view-mode-btn').filter(':visible').click();
+		cy.getCy('view-mode-assets-btn').filter(':visible').find('.q-icon').should('not.exist');
+		cy.getCy('view-mode-table-btn').filter(':visible').click();
+		cy.getCy('photo-overview-table').should('contain.text', 'Beach photo');
+		cy.location('pathname').should('eq', albumPath);
+		cy.getCy('change-view-mode-btn').filter(':visible').click();
+		cy.getCy('view-mode-poster-btn').filter(':visible').click();
+		cy.getCy('photo-asset-41-501').should('be.visible');
+		cy.location('pathname').should('eq', albumPath);
+
+		cy.getCy('change-view-mode-btn').filter(':visible').click();
+		cy.getCy('view-mode-assets-btn').filter(':visible').click();
+		cy.wait('@photoAssets').its('request.query.plexLibraryId').should('eq', String(libraryId));
+		cy.location('pathname').should('eq', `/photos/${libraryId}`);
+		cy.location('search').should('eq', '?view=assets');
+		cy.getCy('photo-asset-41-502').should('contain.text', 'Outside the album');
+		cy.reload();
+		cy.wait('@photoAssets').its('request.query.plexLibraryId').should('eq', String(libraryId));
+		cy.getCy('photo-asset-41-502').should('be.visible');
+		cy.go('back');
+		cy.location('pathname').should('eq', albumPath);
+		cy.location('search').should((search) => expect(new URLSearchParams(search).get('sort')).to.equal(`${SortType.MediaSize}:desc`));
+		cy.getCy('photo-overview-list').should('contain.text', 'Beach photo').and('not.contain.text', 'Outside the album');
+
+		cy.getCy('change-view-mode-btn').filter(':visible').click();
+		cy.getCy('view-mode-albums-btn').filter(':visible').click();
+		cy.wait('@photoAlbums').its('request.query.plexLibraryId').should('eq', String(libraryId));
+		cy.location('search').should('eq', '?view=albums');
+		cy.getCy('photo-album-41-301').should('contain.text', 'Summer trip');
+		cy.go('back');
+		cy.location('pathname').should('eq', albumPath);
+		cy.getCy('photo-asset-41-501').should('be.visible');
+		cy.viewport(390, 844);
+		cy.getCy('media-overview-bar-mobile-menu').should('be.visible').click();
+		cy.getCy('change-view-mode-btn').filter(':visible').click();
+		cy.getCy('view-mode-folders-btn').filter(':visible').click();
+		cy.wait('@photoRoots');
+		cy.location('pathname').should('eq', `/photos/${libraryId}`);
+		cy.location('search').should('eq', '?view=folders');
+		cy.getCy('photo-folder-601').should('contain.text', 'Trips');
+	});
+
 	it('switches scoped photo views through the shared dropdown and changes the route and content', () => {
 		setupPage();
 		setupPhotoApi();

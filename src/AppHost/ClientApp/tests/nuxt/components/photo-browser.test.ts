@@ -229,6 +229,28 @@ describe('PhotoBrowser - unified route context', () => {
 		// Assert
 		expect(navigation.push).toHaveBeenCalledWith({ query: { sort: `${SortType.Title}:desc` } });
 	});
+	test.each(['albums', 'folders', 'assets'])('Should leave the album and its search context when choosing library %s', async (view) => {
+		// Arrange
+		navigation.route.path = '/photos/4/details/9';
+		navigation.route.query = { q: 'sun', folderId: '17', sort: `${SortType.MediaSize}:desc` };
+		navigation.route.fullPath = `${navigation.route.path}?${new URLSearchParams(navigation.route.query)}`;
+		const viewBar = defineComponent({
+			name: 'MediaOverviewBar', emits: ['photo-view'],
+			setup(_, { emit }) {
+				return () => h('button', { 'data-cy': 'catalog-view', onClick: () => emit('photo-view', view) });
+			},
+		});
+		const wrapper = await render(4, 9, true, viewBar);
+		navigation.replace.mockClear();
+
+		// Act
+		await wrapper.get('[data-cy="catalog-view"]').trigger('click');
+
+		// Assert
+		expect(navigation.push).toHaveBeenCalledExactlyOnceWith({ path: '/photos/4', query: { view } });
+		expect(navigation.replace).not.toHaveBeenCalled();
+	});
+
 	test('resets an unsupported asset sort when switching to folder view', async () => {
 		// Arrange
 		navigation.route.fullPath = `/photos/4?view=assets&sort=${SortType.MediaSize}:asc`;

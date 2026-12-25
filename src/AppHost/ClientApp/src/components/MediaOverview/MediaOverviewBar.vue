@@ -448,7 +448,7 @@ function isSelected(viewMode: ViewMode | PhotoBrowseView): boolean {
 			? settingsStore.displaySettings.photoAlbumViewMode
 			: mediaOverviewStore.getMediaViewMode) === viewMode;
 	}
-	return props.photoMode && photoStore.view === viewMode;
+	return props.photoMode && photoStore.mode !== 'album' && photoStore.view === viewMode;
 }
 function download(): void {
 	if (props.photoMode) {
