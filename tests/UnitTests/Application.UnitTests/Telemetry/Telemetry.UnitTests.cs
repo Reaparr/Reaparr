@@ -1904,7 +1904,7 @@ public class TelemetryUnitTests : BaseUnitTest
                 (_, name, properties, _, _, _) => events.Add((name, properties!))
             )
             .Returns(true)
-            .Verifiable(Times.Exactly(9));
+            .Verifiable(Times.Exactly(10));
         using var telemetry = new Telemetry(
             client.Object,
             Mock.Container.Resolve<IAppBuildInfo>(),
@@ -1952,6 +1952,12 @@ public class TelemetryUnitTests : BaseUnitTest
             offline: true
         );
         telemetry.LibrarySyncCancellationProcessed(42, Result.Ok(), interrupted: false, noOp: true);
+        telemetry.LibrarySyncCancellationProcessed(
+            queue,
+            Result.Ok(),
+            interrupted: true,
+            finalStatus: LibrarySyncJobStatus.Cancelled
+        );
         telemetry.PhotoSearchFinished(
             photoRequest with
             {
@@ -1972,6 +1978,7 @@ public class TelemetryUnitTests : BaseUnitTest
                 nameof(TelemetryEvent.ServerMediaSyncRequested),
                 nameof(TelemetryEvent.LibrarySyncQueued),
                 nameof(TelemetryEvent.LibrarySyncFinished),
+                nameof(TelemetryEvent.LibrarySyncCancellationProcessed),
                 nameof(TelemetryEvent.LibrarySyncCancellationProcessed),
                 nameof(TelemetryEvent.PhotoSearchFinished),
             ]);
@@ -2027,7 +2034,15 @@ public class TelemetryUnitTests : BaseUnitTest
         cancellation[TelemetryProperty.Libraries.Interrupted].ShouldBe(false);
         cancellation[TelemetryProperty.Outcome].ShouldBe(nameof(TelemetryOutcome.NoOp));
         cancellation.ContainsKey(TelemetryProperty.CreatedAt).ShouldBeFalse();
-        var rejectedPhoto = events[7].Properties;
+        cancellation.ContainsKey(TelemetryProperty.Status).ShouldBeFalse();
+        var interrupted = events[7].Properties;
+        interrupted[TelemetryProperty.LibraryId].ShouldBe(12);
+        interrupted[TelemetryProperty.ServerId].ShouldBe(34);
+        interrupted[TelemetryProperty.CreatedAt].ShouldBe(createdAt);
+        interrupted[TelemetryProperty.Libraries.Interrupted].ShouldBe(true);
+        interrupted[TelemetryProperty.Status].ShouldBe(nameof(LibrarySyncJobStatus.Cancelled));
+        interrupted[TelemetryProperty.Outcome].ShouldBe(nameof(TelemetryOutcome.Succeeded));
+        var rejectedPhoto = events[8].Properties;
         rejectedPhoto[TelemetryProperty.Query].ShouldBe(" \"quoted phrase\"  repeated   spaces résumé 😀 ");
         rejectedPhoto[TelemetryProperty.Outcome].ShouldBe(nameof(TelemetryOutcome.Rejected));
         rejectedPhoto.ContainsKey(TelemetryProperty.ReturnedItemCount).ShouldBeFalse();
