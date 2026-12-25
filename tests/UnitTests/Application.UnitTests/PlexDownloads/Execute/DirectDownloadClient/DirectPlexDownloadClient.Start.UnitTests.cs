@@ -636,62 +636,35 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
     [Arguments("full", DomainDownloadStatus.StorageError)]
     [Arguments("denied", DomainDownloadStatus.Paused)]
     [Arguments("invalid", DomainDownloadStatus.Paused)]
+    [Arguments("too-long", DomainDownloadStatus.Paused)]
     public async Task ShouldPersistStorageFailureStatus_WhenDirectoryPreparationFails(
         string reason,
         DomainDownloadStatus expected
     )
     {
         // Arrange
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+        await SetupDatabase(33333, config => config.MovieDownloadTasksCount = 1);
+        var task = await IDbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var key = task.ToKey();
+        task.DataTotal.ShouldBeGreaterThan(0);
+        var directory = task.DownloadDirectory;
+        var create = Mock.Mock<IDirectory>().Setup(x => x.CreateDirectory(directory));
+        var failure = new IOException("Disk full");
+        if (reason == "denied")
+            create.Throws<UnauthorizedAccessException>();
+        else if (reason == "invalid")
+            create.Throws<ArgumentException>();
+        else if (reason == "too-long")
+            create.Throws<PathTooLongException>();
+        else
+            create.Throws(failure);
+        var handler = Mock.Create<EnsureDownloadDirectoryCommandHandler>();
+        Mock.Mock<IDownloadManagerSettings>().Setup(x => x.DownloadSegments).Returns(1);
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<Domain.DownloadStatus>(),
-                    It.IsAny<CancellationToken>()
-                )
+                x.Send(new GetDirectDownloadUrlCommand(task.PlexServerId, task.FileLocationUrl), CancellationToken)
             )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Once());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<Domain.DownloadStatus>(),
-                    It.IsAny<Result?>(),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Once());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnProgressUpdated(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadTaskProgress>(),
-                    It.IsAny<DirectDownloadSnapshot?>()
-                )
-            );
-
-        await SetupDatabase(33333, config =>
-        {
-            config.PlexServerCount = 1;
-            config.PlexAccountCount = 1;
-            config.MovieDownloadTasksCount = 1;
-        });
-
-        var dbContext = IDbContext;
-        var downloadTask = await dbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
-        var serverMachineIdentifier = await dbContext.GetPlexServerMachineIdentifierById(downloadTask.PlexServerId);
-
-        SetupSpeedLimitMocks(serverMachineIdentifier);
-
-        // All Result commands succeed by default
-        Mock.Mock<ICommandExecutor>()
-            .Setup(m => m.Send(It.IsAny<ICommand<Result>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok());
-
-        Mock.Mock<ICommandExecutor>()
-            .Setup(m => m.Send(It.IsAny<GetDirectDownloadUrlCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(
                 Result.Ok(
                     new GetDirectDownloadUrlResult(
@@ -699,47 +672,44 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
                         new PlexServerToken("test-token", 1, "Test Account")
                     )
                 )
-            );
-
-        // Make EnsureDownloadDirectoryCommand fail (registered last to override the general ICommand<Result> setup)
-        Mock.Mock<ICommandExecutor>()
-            .Setup(m => m.Send(It.IsAny<EnsureDownloadDirectoryCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(
-                reason switch
-                {
-                    "denied" => Result.Fail(new DownloadDirectoryAccessDeniedError("/downloads")),
-                    "invalid" => Result.Fail(new DownloadDirectoryInvalidPathError("C:relative")),
-                    _ => Result.Fail("Disk full"),
-                }
-            );
+            )
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x => x.Send(new EnsureDownloadDirectoryCommand(directory, task.DataTotal), CancellationToken))
+            .Returns(
+                (EnsureDownloadDirectoryCommand command, CancellationToken ct) => handler.ExecuteAsync(command, ct)
+            )
+            .Verifiable(Times.Once());
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher
+            .Setup(x => x.OnStatusChangedAsync(key, expected, It.IsAny<Result>(), CancellationToken.None))
+            .Returns(Task.CompletedTask);
+        var downloader = new Mock<IDownloadService>(MockBehavior.Strict);
+        downloader.As<IAsyncDisposable>().Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        await using var sut = CreateSut(downloader);
 
         // Act
-        var fileMock = new Mock<IFile>();
-        var fileInfoFactoryMock = new Mock<IFileInfoFactory>();
-        var sut = CreateSut(
-            BuildSuccessDownloadServiceMock(downloadTask.DataTotal, fileMock, fileInfoFactoryMock),
-            fileMock,
-            fileInfoFactoryMock
-        );
-        var result = await sut.Start(downloadTask.ToKey(), CancellationToken);
+        var result = await sut.Start(key, CancellationToken);
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.ShouldNotBeEmpty();
-
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x =>
-                    x.OnStatusChangedAsync(
-                        It.IsAny<DownloadTaskKey>(),
-                        expected,
-                        It.IsAny<Result>(),
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.Once()
-            );
-        Mock.Mock<ICommandExecutor>()
-            .Verify(x => x.Send(It.IsAny<GetDirectDownloadUrlCommand>(), It.IsAny<CancellationToken>()), Times.Once());
+        var error = result.Errors.ShouldHaveSingleItem();
+        error.Message.ShouldContain(directory);
+        if (reason == "full")
+            error
+                .ShouldBeOfType<DownloadDirectoryStorageError>()
+                .Reasons.ShouldHaveSingleItem()
+                .ShouldBeOfType<ExceptionalError>()
+                .Exception.ShouldBeSameAs(failure);
+        else if (reason == "denied")
+            error.ShouldBeOfType<DownloadDirectoryAccessDeniedError>();
+        else
+            error.ShouldBeOfType<DownloadDirectoryInvalidPathError>();
+        dispatcher.Verify(x => x.OnStatusChangedAsync(key, expected, result, CancellationToken.None), Times.Once());
+        dispatcher.VerifyNoOtherCalls();
+        executor.Verify();
+        Mock.Mock<IDirectory>().Verify(x => x.CreateDirectory(directory), Times.Once());
+        downloader.VerifyNoOtherCalls();
     }
 
     [Test]
