@@ -91,7 +91,9 @@ public class EnrichFolderPathDirectoryStatsCommandUnitTests : BaseCommandUnitTes
     }
 
     [Test]
-    public async Task ShouldKeepFolderPathsAndEnrichRemainingPaths_WhenDriveCapacityLookupThrows()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldKeepFolderPathsAndEnrichRemainingPaths_WhenDriveCapacityLookupThrows(bool failOnTotalSize)
     {
         // Arrange
         SetAppBuildInfo(build => build.CurrentOS = OperatingSystemPlatform.Linux);
@@ -101,11 +103,17 @@ public class EnrichFolderPathDirectoryStatsCommandUnitTests : BaseCommandUnitTes
             new(FolderType.TvShowFolder, "Shows", "/mnt/media/shows"),
         };
         var failedDriveInfo = new Mock<IDriveInfo>(MockBehavior.Strict);
-        failedDriveInfo
-            .SetupGet(x => x.AvailableFreeSpace)
-            .Throws(new IOException("Drive unavailable"))
-            .Verifiable(Times.Once());
-        failedDriveInfo.SetupGet(x => x.TotalSize).Verifiable(Times.Never());
+        var error = new IOException("Drive unavailable");
+        if (failOnTotalSize)
+        {
+            failedDriveInfo.SetupGet(x => x.AvailableFreeSpace).Returns(123).Verifiable(Times.Once());
+            failedDriveInfo.SetupGet(x => x.TotalSize).Throws(error).Verifiable(Times.Once());
+        }
+        else
+        {
+            failedDriveInfo.SetupGet(x => x.AvailableFreeSpace).Throws(error).Verifiable(Times.Once());
+            failedDriveInfo.SetupGet(x => x.TotalSize).Verifiable(Times.Never());
+        }
         var validDriveInfo = new Mock<IDriveInfo>(MockBehavior.Strict);
         validDriveInfo.SetupGet(x => x.AvailableFreeSpace).Returns(50).Verifiable(Times.Once());
         validDriveInfo.SetupGet(x => x.TotalSize).Returns(200).Verifiable(Times.Once());
@@ -147,7 +155,8 @@ public class EnrichFolderPathDirectoryStatsCommandUnitTests : BaseCommandUnitTes
             .GetLogEventsFromCurrentContext()
             .Single(x => x.MessageTemplate.Text == "Unable to read capacity for folder {DirectoryPath}");
         diagnostic.Properties["DirectoryPath"].ShouldBeOfType<Serilog.Events.ScalarValue>().Value.ShouldBe("/Games");
-        diagnostic.Exception.ShouldBeOfType<IOException>().Message.ShouldBe("Drive unavailable");
+        diagnostic.Exception.ShouldBeSameAs(error);
+        fileSystem.Verify();
         driveInfoFactory.Verify();
         failedDriveInfo.Verify();
         validDriveInfo.Verify();

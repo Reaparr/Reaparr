@@ -4,9 +4,10 @@ public class UpdateFolderPathEndpointUnitTests
     : BaseEndpointUnitTest<UpdateFolderPathEndpoint, UpdateFolderPathEndpointRequest, ResultDTO<FolderPathDTO>>
 {
     [Test]
-    [Arguments(2)]
-    [Arguments(11)]
-    public async Task ShouldUpdateNameAndPath_WhenFolderRoleIsUnchanged(int folderId)
+    [Arguments(2, true)]
+    [Arguments(11, true)]
+    [Arguments(11, false)]
+    public async Task ShouldUpdateNameAndPath_WhenFolderRoleIsUnchanged(int folderId, bool directoryExists)
     {
         // Arrange
         await SetupDatabase(44201);
@@ -18,6 +19,7 @@ public class UpdateFolderPathEndpointUnitTests
         }
         var before = await db.FolderPaths.SingleAsync(x => x.Id == folderId, CancellationToken);
         var request = Request(folderId, before.FolderType, before.MediaType);
+        request.FolderPathDTO.IsValid = !directoryExists;
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
                 x.Send(
@@ -27,24 +29,21 @@ public class UpdateFolderPathEndpointUnitTests
                         && command.FolderPaths[0].DisplayName == "Changed name"
                         && command.FolderPaths[0].DirectoryPath == "/tmp/folder-role-new"
                     ),
-                    It.IsAny<CancellationToken>()
+                    CancellationToken
                 )
             )
             .ReturnsAsync(
                 (EnrichFolderPathDirectoryStatsCommand command, CancellationToken _) =>
                 {
-                    command.FolderPaths[0].AvailableFreeSpace = 123;
-                    command.FolderPaths[0].TotalSize = 456;
-                    return Result.Ok(
-                        command
-                            .FolderPaths.Select(folder => new FolderPathStorageObservation(
-                                folder,
-                                true,
-                                folder.AvailableFreeSpace,
-                                folder.TotalSize
-                            ))
-                            .ToList()
-                    );
+                    var folder = command.FolderPaths.Single();
+                    if (directoryExists)
+                    {
+                        folder.AvailableFreeSpace = 123;
+                        folder.TotalSize = 456;
+                    }
+                    return Result.Ok<List<FolderPathStorageObservation>>([
+                        new(folder, directoryExists, directoryExists ? 123 : null, directoryExists ? 456 : null),
+                    ]);
                 }
             )
             .Verifiable(Times.Once());
@@ -77,7 +76,9 @@ public class UpdateFolderPathEndpointUnitTests
         (value.Id, value.DisplayName, value.Directory, value.FolderType, value.MediaType).ShouldBe(
             (folderId, "Changed name", "/tmp/folder-role-new", before.FolderType, before.MediaType)
         );
-        (value.AvailableFreeSpace, value.TotalSize).ShouldBe((123L, 456L));
+        (value.IsValid, value.IsDefault).ShouldBe((directoryExists, folderId == 2));
+        (value.AvailableFreeSpace, value.TotalSize).ShouldBe(directoryExists ? (123L, 456L) : (0L, 0L));
+        (after.AvailableFreeSpace, after.TotalSize).ShouldBe((0L, 0L));
         (after.Id, after.DisplayName, after.DirectoryPath, after.FolderType, after.MediaType).ShouldBe(
             (folderId, "Changed name", "/tmp/folder-role-new", before.FolderType, before.MediaType)
         );
@@ -407,6 +408,210 @@ public class UpdateFolderPathEndpointUnitTests
         Mock.Mock<ICommandExecutor>().Verify();
     }
 
+    [Test]
+    public async Task ShouldUpdatePathOnly_WhenNameAndRoleAreUnchanged()
+    {
+        // Arrange
+        await SetupDatabase(44208);
+        var db = IDbContext;
+        var before = await db.FolderPaths.SingleAsync(x => x.Id == 2, CancellationToken);
+        var control = await db.FolderPaths.SingleAsync(x => x.Id == 3, CancellationToken);
+        const string newDirectory = "/tmp/folder-path-only-new";
+        var request = Request(before.Id, before.FolderType, before.MediaType, before.DisplayName, newDirectory);
+        SetupDirectoryStats(before.Id);
+        Mock.Mock<ITelemetry>()
+            .Setup(x =>
+                x.FolderPathChanged(
+                    It.Is<FolderPath>(folder =>
+                        folder.Id == before.Id
+                        && folder.DisplayName == request.FolderPathDTO.DisplayName
+                        && folder.DirectoryPath == request.FolderPathDTO.Directory
+                        && folder.FolderType == before.FolderType
+                        && folder.MediaType == before.MediaType
+                    ),
+                    TelemetryAction.Update
+                )
+            )
+            .Verifiable(Times.Once());
+
+        // Act
+        var outcome = await TestEndpointHandleAsync(request);
+        var after = await db.FolderPaths.SingleAsync(x => x.Id == 2, CancellationToken);
+        var afterControl = await db.FolderPaths.SingleAsync(x => x.Id == 3, CancellationToken);
+
+        // Assert
+        outcome.IsValid.ShouldBeTrue();
+        outcome.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        var result = outcome.Response.ShouldNotBeNull();
+        (result.IsSuccess, result.Errors.Count).ShouldBe((true, 0));
+        var value = result.Value.ShouldNotBeNull();
+        (value.Id, value.DisplayName, value.Directory, value.FolderType, value.MediaType).ShouldBe(
+            (before.Id, before.DisplayName, newDirectory, before.FolderType, before.MediaType)
+        );
+        (after.Id, after.DisplayName, after.DirectoryPath, after.FolderType, after.MediaType).ShouldBe(
+            (before.Id, before.DisplayName, newDirectory, before.FolderType, before.MediaType)
+        );
+        (
+            afterControl.Id,
+            afterControl.DisplayName,
+            afterControl.DirectoryPath,
+            afterControl.FolderType,
+            afterControl.MediaType
+        ).ShouldBe((control.Id, control.DisplayName, control.DirectoryPath, control.FolderType, control.MediaType));
+        Mock.Mock<ITelemetry>().Verify();
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldUpdateNameOnly_WhenPathAndRoleAreUnchanged()
+    {
+        // Arrange
+        await SetupDatabase(44209);
+        var db = IDbContext;
+        var before = await db.FolderPaths.SingleAsync(x => x.Id == 2, CancellationToken);
+        const string newName = "Renamed path";
+        var request = Request(before.Id, before.FolderType, before.MediaType, newName, before.DirectoryPath);
+        SetupDirectoryStats(before.Id);
+        Mock.Mock<ITelemetry>()
+            .Setup(x =>
+                x.FolderPathChanged(
+                    It.Is<FolderPath>(folder =>
+                        folder.Id == before.Id
+                        && folder.DisplayName == request.FolderPathDTO.DisplayName
+                        && folder.DirectoryPath == request.FolderPathDTO.Directory
+                        && folder.FolderType == before.FolderType
+                        && folder.MediaType == before.MediaType
+                    ),
+                    TelemetryAction.Update
+                )
+            )
+            .Verifiable(Times.Once());
+
+        // Act
+        var outcome = await TestEndpointHandleAsync(request);
+        var after = await db.FolderPaths.SingleAsync(x => x.Id == 2, CancellationToken);
+
+        // Assert
+        outcome.IsValid.ShouldBeTrue();
+        outcome.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        var result = outcome.Response.ShouldNotBeNull();
+        (result.IsSuccess, result.Errors.Count).ShouldBe((true, 0));
+        var value = result.Value.ShouldNotBeNull();
+        (value.Id, value.DisplayName, value.Directory, value.FolderType, value.MediaType).ShouldBe(
+            (before.Id, newName, before.DirectoryPath, before.FolderType, before.MediaType)
+        );
+        (after.Id, after.DisplayName, after.DirectoryPath, after.FolderType, after.MediaType).ShouldBe(
+            (before.Id, newName, before.DirectoryPath, before.FolderType, before.MediaType)
+        );
+        Mock.Mock<ITelemetry>().Verify();
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldUpdateRoleOnly_WhenCustomFolderIsUnassigned()
+    {
+        // Arrange
+        await SetupDatabase(44210);
+        var db = IDbContext;
+        db.FolderPaths.AddRange(
+            NewFolder(11, FolderType.DownloadFolder, PlexMediaType.None),
+            NewFolder(12, FolderType.DownloadFolder, PlexMediaType.None)
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        var before = await db.FolderPaths.SingleAsync(x => x.Id == 11, CancellationToken);
+        var control = await db.FolderPaths.SingleAsync(x => x.Id == 12, CancellationToken);
+        var request = Request(
+            11,
+            FolderType.MovieFolder,
+            PlexMediaType.Movie,
+            before.DisplayName,
+            before.DirectoryPath
+        );
+        SetupDirectoryStats(11);
+        Mock.Mock<ITelemetry>()
+            .Setup(x =>
+                x.FolderPathChanged(
+                    It.Is<FolderPath>(folder =>
+                        folder.Id == 11
+                        && folder.FolderType == FolderType.MovieFolder
+                        && folder.MediaType == PlexMediaType.Movie
+                        && folder.DisplayName == before.DisplayName
+                        && folder.DirectoryPath == before.DirectoryPath
+                    ),
+                    TelemetryAction.Update
+                )
+            )
+            .Verifiable(Times.Once());
+
+        // Act
+        var outcome = await TestEndpointHandleAsync(request);
+        var after = await db.FolderPaths.SingleAsync(x => x.Id == 11, CancellationToken);
+        var afterControl = await db.FolderPaths.SingleAsync(x => x.Id == 12, CancellationToken);
+
+        // Assert
+        outcome.IsValid.ShouldBeTrue();
+        outcome.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        var result = outcome.Response.ShouldNotBeNull();
+        (result.IsSuccess, result.Errors.Count).ShouldBe((true, 0));
+        var value = result.Value.ShouldNotBeNull();
+        (value.Id, value.DisplayName, value.Directory, value.FolderType, value.MediaType).ShouldBe(
+            (11, before.DisplayName, before.DirectoryPath, FolderType.MovieFolder, PlexMediaType.Movie)
+        );
+        (after.Id, after.DisplayName, after.DirectoryPath, after.FolderType, after.MediaType).ShouldBe(
+            (11, before.DisplayName, before.DirectoryPath, FolderType.MovieFolder, PlexMediaType.Movie)
+        );
+        (
+            afterControl.Id,
+            afterControl.DisplayName,
+            afterControl.DirectoryPath,
+            afterControl.FolderType,
+            afterControl.MediaType
+        ).ShouldBe((control.Id, control.DisplayName, control.DirectoryPath, control.FolderType, control.MediaType));
+        Mock.Mock<ITelemetry>().Verify();
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldNotPersistOrReportTelemetry_WhenDirectoryStatsFail()
+    {
+        // Arrange
+        await SetupDatabase(44211);
+        var db = IDbContext;
+        var before = await db.FolderPaths.SingleAsync(x => x.Id == 2, CancellationToken);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<EnrichFolderPathDirectoryStatsCommand>(command =>
+                        command.FolderPaths.Count == 1
+                        && command.FolderPaths[0].Id == before.Id
+                        && command.FolderPaths[0].DirectoryPath == "/tmp/folder-role-new"
+                        && command.FolderPaths[0].DisplayName == "Changed name"
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(Result.Fail<List<FolderPathStorageObservation>>("Directory stats failed"))
+            .Verifiable(Times.Once());
+
+        // Act
+        var outcome = await TestEndpointHandleAsync(Request(2, before.FolderType, before.MediaType));
+        var after = await db.FolderPaths.SingleAsync(x => x.Id == 2, CancellationToken);
+
+        // Assert
+        outcome.IsValid.ShouldBeTrue();
+        outcome.StatusCode.ShouldBe(StatusCodes.Status500InternalServerError);
+        var result = outcome.Response.ShouldNotBeNull();
+        (result.IsSuccess, result.Errors.Count).ShouldBe((false, 1));
+        result.Errors.Single().Message.ShouldBe("Directory stats failed");
+        result.Value.ShouldBeNull();
+        (after.Id, after.DisplayName, after.DirectoryPath, after.FolderType, after.MediaType).ShouldBe(
+            (before.Id, before.DisplayName, before.DirectoryPath, before.FolderType, before.MediaType)
+        );
+        Mock.Mock<ITelemetry>()
+            .Verify(x => x.FolderPathChanged(It.IsAny<FolderPath>(), TelemetryAction.Update), Times.Never);
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
     private void SetupDirectoryStats(int folderId)
     {
         Mock.Mock<ICommandExecutor>()
@@ -439,14 +644,20 @@ public class UpdateFolderPathEndpointUnitTests
             MediaType = mediaType,
         };
 
-    private static UpdateFolderPathEndpointRequest Request(int id, FolderType folderType, PlexMediaType mediaType) =>
+    private static UpdateFolderPathEndpointRequest Request(
+        int id,
+        FolderType folderType,
+        PlexMediaType mediaType,
+        string displayName = "Changed name",
+        string directory = "/tmp/folder-role-new"
+    ) =>
         new()
         {
             FolderPathDTO = new FolderPathDTO
             {
                 Id = id,
-                DisplayName = "Changed name",
-                Directory = "/tmp/folder-role-new",
+                DisplayName = displayName,
+                Directory = directory,
                 FolderType = folderType,
                 MediaType = mediaType,
                 IsDefault = false,

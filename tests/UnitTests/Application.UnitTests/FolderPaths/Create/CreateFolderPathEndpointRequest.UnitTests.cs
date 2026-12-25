@@ -15,10 +15,9 @@ public class CreateFolderPathEndpointRequestUnitTests
         // Assert
         result.IsValid.ShouldBeFalse();
         result.Response.ShouldBeNull();
-        result.ValidationResult.ShouldNotBeNull();
-        result.ValidationResult.Errors.ShouldContain(x =>
-            x.PropertyName == nameof(CreateFolderPathEndpointRequest.FolderPathDto)
-        );
+        result
+            .ValidationErrors.Select(x => x.PropertyName)
+            .ShouldBe([nameof(CreateFolderPathEndpointRequest.FolderPathDto)]);
     }
 
     [Test]
@@ -26,6 +25,8 @@ public class CreateFolderPathEndpointRequestUnitTests
     {
         // Arrange
         await SetupDatabase(45801);
+        var db = IDbContext;
+        var existingIds = await db.FolderPaths.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken);
 
         var request = new CreateFolderPathEndpointRequest
         {
@@ -46,9 +47,12 @@ public class CreateFolderPathEndpointRequestUnitTests
             .Setup(x =>
                 x.Send(
                     It.Is<EnrichFolderPathDirectoryStatsCommand>(command =>
-                        command.FolderPaths.Count == 1 && command.FolderPaths[0].FolderType == FolderType.DownloadFolder
+                        command.FolderPaths.Count == 1
+                        && command.FolderPaths[0].FolderType == FolderType.DownloadFolder
+                        && command.FolderPaths[0].MediaType == PlexMediaType.None
+                        && command.FolderPaths[0].DirectoryPath == request.FolderPathDto.Directory
                     ),
-                    It.IsAny<CancellationToken>()
+                    CancellationToken
                 )
             )
             .ReturnsAsync(
@@ -66,8 +70,20 @@ public class CreateFolderPathEndpointRequestUnitTests
 
         // Assert
         result.IsValid.ShouldBeTrue();
-        result.Response.ShouldNotBeNull();
-        result.Response.IsSuccess.ShouldBeTrue();
+        result.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        var response = result.Response.ShouldNotBeNull();
+        (response.IsSuccess, response.Errors.Count).ShouldBe((true, 0));
+        var value = response.Value.ShouldNotBeNull();
+        value.IsDefault.ShouldBeFalse();
+        (value.FolderType, value.MediaType, value.DisplayName, value.Directory).ShouldBe(
+            (FolderType.DownloadFolder, PlexMediaType.None, "Download path", request.FolderPathDto.Directory)
+        );
+        var folders = await db.FolderPaths.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        folders.Select(x => x.Id).ShouldBe(existingIds.Append(value.Id));
+        var created = folders.Single(x => x.Id == value.Id);
+        (created.FolderType, created.MediaType, created.DisplayName, created.DirectoryPath).ShouldBe(
+            (value.FolderType, value.MediaType, value.DisplayName, value.Directory)
+        );
         Mock.Mock<ICommandExecutor>().Verify();
     }
 
@@ -97,7 +113,61 @@ public class CreateFolderPathEndpointRequestUnitTests
         // Assert
         result.IsValid.ShouldBeFalse();
         result.Response.ShouldBeNull();
-        result.ValidationResult.ShouldNotBeNull();
-        result.ValidationResult.Errors.ShouldContain(x => x.PropertyName == "FolderPathDto.Directory");
+        result.ValidationErrors.Select(x => x.PropertyName).ShouldBe(["FolderPathDto.Directory"]);
+    }
+
+    [Test]
+    [Arguments(-1, FolderType.MovieFolder, PlexMediaType.Movie, "FolderPathDto.Id")]
+    [Arguments(10, FolderType.MovieFolder, PlexMediaType.Movie, "FolderPathDto.Id")]
+    [Arguments(11, FolderType.MovieFolder, PlexMediaType.Movie, "FolderPathDto.Id")]
+    [Arguments(0, FolderType.None, PlexMediaType.Movie, "FolderPathDto.FolderType")]
+    [Arguments(0, FolderType.Unknown, PlexMediaType.Movie, "FolderPathDto.FolderType")]
+    [Arguments(0, (FolderType)999, PlexMediaType.Movie, "FolderPathDto.FolderType")]
+    [Arguments(0, FolderType.MovieFolder, PlexMediaType.None, "FolderPathDto.MediaType")]
+    [Arguments(0, FolderType.DownloadFolder, PlexMediaType.Unknown, "FolderPathDto.MediaType")]
+    [Arguments(0, FolderType.MovieFolder, (PlexMediaType)6, "FolderPathDto.MediaType")]
+    public async Task ShouldRejectInvalidIdentityOrRoleBeforeCreatingFolder(
+        int id,
+        FolderType folderType,
+        PlexMediaType mediaType,
+        string errorProperty
+    )
+    {
+        // Arrange
+        await SetupDatabase(45802);
+        var db = IDbContext;
+        var before = await db.FolderPaths.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var request = new CreateFolderPathEndpointRequest
+        {
+            FolderPathDto = new FolderPathDTO
+            {
+                Id = id,
+                DisplayName = "Rejected folder",
+                Directory = "/rejected",
+                FolderType = folderType,
+                MediaType = mediaType,
+                IsDefault = false,
+                IsValid = true,
+            },
+        };
+
+        // Act
+        var outcome = await TestEndpointHandleAsync(request);
+
+        // Assert
+        outcome.IsValid.ShouldBeFalse();
+        outcome.Response.ShouldBeNull();
+        outcome.ValidationErrors.Select(x => x.PropertyName).ShouldBe([errorProperty]);
+        var after = await db.FolderPaths.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        after
+            .Select(x => (x.Id, x.DisplayName, x.DirectoryPath, x.FolderType, x.MediaType))
+            .ShouldBe(before.Select(x => (x.Id, x.DisplayName, x.DirectoryPath, x.FolderType, x.MediaType)));
+        Mock.Mock<ICommandExecutor>()
+            .Verify(
+                x => x.Send(It.IsAny<EnrichFolderPathDirectoryStatsCommand>(), It.IsAny<CancellationToken>()),
+                Times.Never
+            );
+        Mock.Mock<ITelemetry>()
+            .Verify(x => x.FolderPathChanged(It.IsAny<FolderPath>(), It.IsAny<TelemetryAction>()), Times.Never);
     }
 }

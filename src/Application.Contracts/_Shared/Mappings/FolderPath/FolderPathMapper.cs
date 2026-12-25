@@ -4,7 +4,9 @@ public static class FolderPathMapper
 {
     #region ToDTO
 
-    public static FolderPathDTO ToDTO(this FolderPath folderPath) =>
+    public static FolderPathDTO ToDTO(this FolderPath folderPath) => folderPath.ToDTO(folderPath.IsValid);
+
+    public static FolderPathDTO ToDTO(this FolderPath folderPath, bool directoryExists) =>
         new()
         {
             Id = folderPath.Id,
@@ -12,7 +14,7 @@ public static class FolderPathMapper
             MediaType = folderPath.MediaType,
             DisplayName = folderPath.DisplayName,
             Directory = folderPath.DirectoryPath,
-            IsValid = folderPath.IsValid,
+            IsValid = directoryExists,
             IsDefault = folderPath.Id <= 10,
             AvailableFreeSpace = folderPath.AvailableFreeSpace,
             TotalSize = folderPath.TotalSize,

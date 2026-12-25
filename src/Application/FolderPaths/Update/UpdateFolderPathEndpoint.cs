@@ -16,8 +16,12 @@ public class UpdateFolderPathEndpointRequestValidator : Validator<UpdateFolderPa
             {
                 RuleFor(x => x.FolderPathDTO.DisplayName).NotEmpty();
                 RuleFor(x => x.FolderPathDTO.Directory).NotEmpty();
-                RuleFor(x => x.FolderPathDTO.FolderType).NotEqual(FolderType.None).NotEqual(FolderType.Unknown);
+                RuleFor(x => x.FolderPathDTO.FolderType)
+                    .IsInEnum()
+                    .NotEqual(FolderType.None)
+                    .NotEqual(FolderType.Unknown);
                 RuleFor(x => x.FolderPathDTO.MediaType)
+                    .IsInEnum()
                     .NotEqual(PlexMediaType.Unknown)
                     .Must(
                         (request, mediaType) =>
@@ -85,18 +89,8 @@ public class UpdateFolderPathEndpoint : Endpoint<UpdateFolderPathEndpointRequest
             return;
         }
 
-        var changed = !folderPathDb.Equals(folderPath);
-
-        _dbContext.Entry(folderPathDb).CurrentValues.SetValues(folderPath);
-        await _dbContext.SaveChangesAsync(ct);
-
-        if (changed)
-        {
-            _telemetry.FolderPathChanged(folderPathDb, TelemetryAction.Update);
-        }
-
         var folderPathResults = await _commandExecutor.Send(
-            new EnrichFolderPathDirectoryStatsCommand { FolderPaths = [folderPathDb] },
+            new EnrichFolderPathDirectoryStatsCommand { FolderPaths = [folderPath] },
             ct
         );
 
@@ -106,8 +100,17 @@ public class UpdateFolderPathEndpoint : Endpoint<UpdateFolderPathEndpointRequest
             return;
         }
 
-        var enrichedFolderPath = folderPathResults.Value.Single().FolderPath;
-        await Send.FluentResult(Result.Ok(enrichedFolderPath), x => x.ToDTO(), ct);
+        var observation = folderPathResults.Value.Single();
+        var changed = !folderPathDb.Equals(folderPath);
+        _dbContext.Entry(folderPathDb).CurrentValues.SetValues(folderPath);
+        await _dbContext.SaveChangesAsync(ct);
+
+        if (changed)
+        {
+            _telemetry.FolderPathChanged(folderPathDb, TelemetryAction.Update);
+        }
+
+        await Send.FluentResult(Result.Ok(observation.FolderPath.ToDTO(observation.DirectoryExists)), ct);
     }
 
     private async Task<bool> CanChangeRoleAsync(FolderPath folderPath)
