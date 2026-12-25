@@ -32,6 +32,9 @@ public class RestartDownloadTaskCommandOtherVideoUnitTests : BaseCommandUnitTest
             .SingleAsync(CancellationToken);
         DownloadTaskBase node =
             selection == DownloadTaskType.OtherVideo ? ((DownloadTaskOtherVideoFile)target).Parent! : target;
+        var staleVideoQuality = source.VideoQuality == VideoQuality.SD ? VideoQuality.HD : VideoQuality.SD;
+        dbContext.Entry(source).CurrentValues.SetValues(new { OriginalFilename = "/catalog/new-video.mp4" });
+        dbContext.Entry(source).State = EntityState.Modified;
         dbContext
             .Entry(target)
             .CurrentValues.SetValues(
@@ -40,6 +43,7 @@ public class RestartDownloadTaskCommandOtherVideoUnitTests : BaseCommandUnitTest
                     source.PlexApiRatingKey,
                     source.PlexApiMediaId,
                     source.PlexApiPartId,
+                    Title = "old.mp4",
                     FileName = "old.mp4",
                     DataReceived = 128L,
                     FileDataTransferred = 64L,
@@ -47,6 +51,7 @@ public class RestartDownloadTaskCommandOtherVideoUnitTests : BaseCommandUnitTest
                     Percentage = 50m,
                     HashId = "retained-hash",
                     DownloadClientType = PlexDownloadClientType.Dash,
+                    VideoQuality = staleVideoQuality,
                 }
             );
         target.DirectoryMeta.KeepCompletedInDownloadFolder = true;
@@ -79,6 +84,11 @@ public class RestartDownloadTaskCommandOtherVideoUnitTests : BaseCommandUnitTest
             )
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
+        if (!sourceMissing)
+            Mock.Mock<INotificationHubService>()
+                .Setup(x => x.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks))
+                .Returns(Task.CompletedTask)
+                .Verifiable(Times.Once());
 
         // Act
         var result = await TestHandlerExecuteAsync(new RestartDownloadTaskCommand(node.Id));
@@ -89,6 +99,13 @@ public class RestartDownloadTaskCommandOtherVideoUnitTests : BaseCommandUnitTest
         var after = (await dbContext.GetDownloadTaskFileAsync(target.ToKey(), CancellationToken))!;
         after.DownloadStatus.ShouldBe(sourceMissing ? DownloadStatus.SourceUnavailable : DownloadStatus.Queued);
         after.FileName.ShouldBe(sourceMissing ? before.FileName : source.OriginalFilename.GetFileName());
+        after.Title.ShouldBe(sourceMissing ? before.Title : source.OriginalFilename.GetFileName());
+        after.FullTitle.ShouldBe(
+            sourceMissing
+                ? before.FullTitle
+                : $"{((PlexOtherVideoMediaData)source).PlexOtherVideo!.Title}/{source.OriginalFilename.GetFileName()}"
+        );
+        after.VideoQuality.ShouldBe(sourceMissing ? staleVideoQuality : source.VideoQuality);
         after.FileLocationUrl.ShouldBe(sourceMissing ? before.FileLocationUrl : source.Key);
         after.DataTotal.ShouldBe(sourceMissing ? before.DataTotal : source.Size);
         after.DataReceived.ShouldBe(sourceMissing ? 128 : 0);
@@ -117,6 +134,11 @@ public class RestartDownloadTaskCommandOtherVideoUnitTests : BaseCommandUnitTest
         control.DownloadStatus.ShouldBe(retainedBefore.DownloadStatus);
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<IEventPublisher>().Verify();
+        Mock.Mock<INotificationHubService>()
+            .Verify(
+                x => x.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks),
+                sourceMissing ? Times.Never() : Times.Once()
+            );
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x =>
@@ -140,6 +162,7 @@ public class RestartDownloadTaskCommandOtherVideoUnitTests : BaseCommandUnitTest
         });
         var dbContext = IDbContext;
         var file = await dbContext.DownloadTaskOtherVideoFiles.SingleAsync(CancellationToken);
+        file.DownloadStatus = DownloadStatus.Paused;
         file.DataReceived = 128;
         dbContext.Entry(file).State = EntityState.Modified;
         await dbContext.SaveChangesAsync(CancellationToken);
@@ -164,7 +187,8 @@ public class RestartDownloadTaskCommandOtherVideoUnitTests : BaseCommandUnitTest
         result.IsCancelled.ShouldBeTrue();
         result.Errors.Count.ShouldBe(1);
         var after = (await dbContext.GetDownloadTaskFileAsync(file.ToKey(), CancellationToken))!;
-        after.DownloadStatus.ShouldBe(DownloadStatus.Restarting);
+        after.DownloadStatus.ShouldBe(DownloadStatus.Paused);
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
         after.DataReceived.ShouldBe(128);
         after.FileName.ShouldBe(file.FileName);
         after.FileLocationUrl.ShouldBe(file.FileLocationUrl);

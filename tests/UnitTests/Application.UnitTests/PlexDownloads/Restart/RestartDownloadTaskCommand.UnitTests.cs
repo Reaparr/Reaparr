@@ -1,118 +1,145 @@
 namespace Reaparr.Application.UnitTests;
 
-public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadTaskCommandHandler>
+public class RestartDownloadTaskCommandUnitTests : BaseCommandUnitTest<RestartDownloadTaskCommand>
 {
     [Test]
-    public async Task ShouldRequeueDownloadTasks_WhenRestartingValidId()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldRequeueDownloadTasks_WhenRestartingValidId(bool multipart)
     {
         // Arrange
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(
-                async (DownloadTaskKey key, DownloadStatus status, CancellationToken _) =>
-                    await IDbContext.SetDownloadStatus(key, status)
-            );
-
-        await SetupDatabase(72153, config =>
+        var seed = await SetupDatabase(72153, config =>
         {
             config.PlexServerCount = 1;
             config.PlexMovieLibraryCount = 1;
             config.MovieCount = 1;
             config.MovieDownloadTasksCount = 1;
         });
-
-        var downloadTasks = await IDbContext.GetAllDownloadTasksByServerAsync(cancellationToken: CancellationToken);
-        var movieTask = downloadTasks.First();
-        var childKeys = await IDbContext.GetDownloadableChildTaskKeys(movieTask.ToKey(), CancellationToken);
-
-        childKeys.Count.ShouldBeGreaterThan(0);
-
-        var sourceMedia = await IDbContext
-            .PlexMovieData.Select(x => new
-            {
-                x.PlexApiMediaId,
-                x.PlexApiPartId,
-                x.PlexMovie!.PlexApiRatingKey,
-            })
-            .FirstAsync(CancellationToken);
-
-        await IDbContext
-            .DownloadTaskMovieFile.Where(x => x.ParentId == movieTask.Id)
-            .ExecuteUpdateAsync(
-                p =>
-                    p.SetProperty(x => x.PlexApiMediaId, sourceMedia.PlexApiMediaId)
-                        .SetProperty(x => x.PlexApiPartId, sourceMedia.PlexApiPartId)
-                        .SetProperty(x => x.PlexApiRatingKey, sourceMedia.PlexApiRatingKey),
-                CancellationToken
-            );
-
-        foreach (var childKey in childKeys)
+        var db = IDbContext;
+        var movie = await db.DownloadTaskMovie.AsTracking().Include(x => x.Children).SingleAsync(CancellationToken);
+        var source = await db.PlexMovies.AsTracking().Include(x => x.MediaDataList).SingleAsync(CancellationToken);
+        if (multipart)
         {
-            await IDbContext
-                .DownloadTaskMovieFile.Where(x => x.Id == childKey.Id)
-                .ExecuteUpdateAsync(
-                    p => p.SetProperty(x => x.DownloadStatus, DownloadStatus.Stopped),
-                    CancellationToken
+            var extra = FakeData.GetPlexMovieMediaData(seed).Generate();
+            db.Entry(extra)
+                .CurrentValues.SetValues(
+                    new
+                    {
+                        PlexMovieId = source.Id,
+                        source.PlexLibraryId,
+                        source.PlexServerId,
+                        source.PlexApiRatingKey,
+                    }
                 );
+            db.PlexMovieData.Add(extra);
+            var sibling = FakeData.GetDownloadTaskMovieFile(seed).Generate();
+            db.Entry(sibling)
+                .CurrentValues.SetValues(
+                    new
+                    {
+                        ParentId = movie.Id,
+                        movie.PlexServerId,
+                        movie.PlexLibraryId,
+                    }
+                );
+            db.DownloadTaskMovieFile.Add(sibling);
         }
-
-        Mock.SetupCommand(It.IsAny<StopDownloadTaskCommand>).ReturnsAsync(Result.Ok());
-        Mock.PublishEvent(It.IsAny<CheckDownloadQueueEvent>).Returns(Task.CompletedTask);
+        var parts = source.MediaDataList.ToArray();
+        parts.Length.ShouldBe(multipart ? 2 : 1);
+        movie.Children.Count.ShouldBe(parts.Length);
+        movie.DownloadStatus = DownloadStatus.Stopped;
+        var expected = new Dictionary<Guid, PlexMovieMediaData>();
+        foreach (var file in movie.Children)
+        {
+            var i = expected.Count;
+            var part = parts[i];
+            db.Entry(part)
+                .CurrentValues.SetValues(
+                    new
+                    {
+                        PlexApiMediaId = 7001L,
+                        PlexApiPartId = 8001L + i,
+                        GeneratedFilename = $"Movie.part{i + 1}.mkv",
+                        Key = $"/library/parts/{8001 + i}/file.mkv",
+                        Size = 8192L + i,
+                    }
+                );
+            db.Entry(file)
+                .CurrentValues.SetValues(
+                    new
+                    {
+                        source.PlexApiRatingKey,
+                        part.PlexApiMediaId,
+                        part.PlexApiPartId,
+                        Title = $"old-{i}.mkv",
+                        FileName = $"old-{i}.mkv",
+                        DownloadStatus = DownloadStatus.Stopped,
+                        DataReceived = 512L,
+                    }
+                );
+            expected.Add(file.Id, part);
+        }
+        await db.SaveChangesAsync(CancellationToken);
+        db.ClearChangeTracker();
+        (await db.GetDownloadStatusAsync(movie.ToKey())).ShouldBe(DownloadStatus.Stopped);
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
+        foreach (var file in movie.Children)
+            Mock.Mock<ICommandExecutor>()
+                .Setup(x => x.Send(new StopDownloadTaskCommand(file.ToKey()), CancellationToken))
+                .ReturnsAsync(Result.Ok())
+                .Verifiable(Times.Once());
+        Mock.Mock<IEventPublisher>()
+            .Setup(x =>
+                x.PublishAsync(
+                    It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { movie.PlexServerId })),
+                    CancellationToken
+                )
+            )
+            .Returns(async () =>
+            {
+                (await db.GetDownloadStatusAsync(movie.ToKey())).ShouldBe(DownloadStatus.Queued);
+                foreach (var file in movie.Children)
+                    (await db.GetDownloadStatusAsync(file.ToKey())).ShouldBe(DownloadStatus.Queued);
+            })
+            .Verifiable(Times.Once());
+        Mock.Mock<INotificationHubService>()
+            .Setup(x => x.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
 
         // Act
-        var result = await Sut.ExecuteAsync(new RestartDownloadTaskCommand(movieTask.Id), CancellationToken);
+        var result = await TestHandlerExecuteAsync(new RestartDownloadTaskCommand(movie.Id));
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
-
-        foreach (var childKey in childKeys)
+        var persisted = await db.DownloadTaskMovieFile.ToDictionaryAsync(x => x.Id, CancellationToken);
+        persisted.Keys.Order().ShouldBe(expected.Keys.Order());
+        var logs = await db
+            .DownloadTaskMovieFileLogs.Where(x =>
+                x.LogLevel == NotificationLevel.Information && x.Status == DownloadStatus.Queued
+            )
+            .ToListAsync(CancellationToken);
+        logs.Select(x => x.DownloadTaskFileId).Order().ShouldBe(expected.Keys.Order());
+        foreach (var (id, part) in expected)
         {
-            var task = await IDbContext.GetDownloadTaskFileAsync(childKey, CancellationToken);
-            task.ShouldNotBeNull();
-            task.DownloadStatus.ShouldBe(DownloadStatus.Queued);
-
-            Mock.VerifyEventPublished(() => new StopDownloadTaskCommand(childKey), Times.Once());
-            Mock.Mock<IDownloadTaskUpdateDispatcher>()
-                .Verify(
-                    x =>
-                        x.OnStatusChangedAsync(
-                            It.Is<DownloadTaskKey>(k => k == childKey),
-                            DownloadStatus.Restarting,
-                            It.IsAny<CancellationToken>()
-                        ),
-                    Times.Once()
-                );
+            var saved = persisted[id];
+            (saved.ParentId, saved.PlexApiMediaId, saved.PlexApiPartId).ShouldBe((movie.Id, 7001L, part.PlexApiPartId));
+            (saved.Title, saved.FileName, saved.FileLocationUrl).ShouldBe(
+                (part.GetFileName, part.GetFileName, part.Key)
+            );
+            (saved.DataReceived, saved.DataTotal, saved.DownloadStatus).ShouldBe(
+                (0L, part.Size, DownloadStatus.Queued)
+            );
+            var log = logs.Single(x => x.DownloadTaskFileId == id);
+            log.DownloadTaskMovieId.ShouldBe(movie.Id);
+            log.Message.ShouldContain(part.GetFileName);
         }
-
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x =>
-                    x.OnStatusChangedAsync(
-                        It.Is<DownloadTaskKey>(k => k.Id == movieTask.Id),
-                        DownloadStatus.Restarting,
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.Once()
-            );
-
-        Mock.Mock<IEventPublisher>()
-            .Verify(
-                x =>
-                    x.PublishAsync(
-                        It.Is<CheckDownloadQueueEvent>(e =>
-                            e.PlexServerIds.SequenceEqual(new[] { movieTask.PlexServerId })
-                        ),
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.Once
-            );
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<IEventPublisher>().Verify();
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
+        Mock.Mock<INotificationHubService>().Verify();
     }
 
     [Test]
@@ -139,16 +166,16 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
         await IDbContext.PlexMovieData.ExecuteDeleteAsync(CancellationToken);
 
         var downloadTasks = await IDbContext.GetAllDownloadTasksByServerAsync(cancellationToken: CancellationToken);
-        var movieTask = downloadTasks.First();
+        var movieTask = downloadTasks.Single();
         var childKeys = await IDbContext.GetDownloadableChildTaskKeys(movieTask.ToKey(), CancellationToken);
 
-        childKeys.Count.ShouldBeGreaterThan(0);
+        childKeys.Count.ShouldBe(1);
 
         Mock.SetupCommand(It.IsAny<StopDownloadTaskCommand>).ReturnsAsync(Result.Ok());
         Mock.PublishEvent(It.IsAny<CheckDownloadQueueEvent>).Returns(Task.CompletedTask);
 
         // Act
-        var result = await Sut.ExecuteAsync(new RestartDownloadTaskCommand(movieTask.Id), CancellationToken);
+        var result = await TestHandlerExecuteAsync(new RestartDownloadTaskCommand(movieTask.Id));
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
@@ -232,12 +259,14 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
             .Verifiable(Times.Never());
 
         // Act
-        var result = await Sut.ExecuteAsync(new RestartDownloadTaskCommand(missingId), CancellationToken);
+        var result = await TestHandlerExecuteAsync(new RestartDownloadTaskCommand(missingId));
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.Count.ShouldBeGreaterThan(0);
-        result.Errors.Select(x => x.Message).ShouldContain(x => x.Contains(nameof(DownloadTaskGeneric)));
+        result.Errors.Count.ShouldBe(1);
+        result.FindStatusCode().ShouldBe(404);
+        result.Errors.Single().Message.ShouldContain(missingId.ToString());
+        result.Errors.Single().Message.ShouldContain(nameof(DownloadTaskGeneric));
 
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
         Mock.Mock<IEventPublisher>().Verify();
@@ -246,7 +275,9 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
     }
 
     [Test]
-    public async Task ShouldReturnStopFailure_AndNotPublishQueueEvent_WhenStoppingChildTaskFails()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldReturnStopFailure_AndNotPublishQueueEvent_WhenStoppingChildTaskFails(bool selectFile)
     {
         // Arrange
         await SetupDatabase(72156, config =>
@@ -257,293 +288,40 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
             config.MovieDownloadTasksCount = 1;
         });
 
-        var downloadTasks = await IDbContext.GetAllDownloadTasksByServerAsync(cancellationToken: CancellationToken);
-        var movieTask = downloadTasks.First();
-        var childKeys = await IDbContext.GetDownloadableChildTaskKeys(movieTask.ToKey(), CancellationToken);
-        childKeys.Count.ShouldBeGreaterThan(0);
-
-        var failedChild = childKeys.First();
+        var db = IDbContext;
+        var movie = await db.DownloadTaskMovie.AsTracking().Include(x => x.Children).SingleAsync(CancellationToken);
+        var child = movie.Children.Single();
+        movie.DownloadStatus = child.DownloadStatus = DownloadStatus.Completed;
+        child.DataReceived = child.DataTotal;
+        await db.SaveChangesAsync(CancellationToken);
+        db.ClearChangeTracker();
+        var failedChild = child.ToKey();
+        (await db.GetDownloadStatusAsync(failedChild)).ShouldBe(DownloadStatus.Completed);
         var stopFailure = Result.Fail("Stop failed for test");
-
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(
-                async (DownloadTaskKey key, DownloadStatus status, CancellationToken _) =>
-                {
-                    await IDbContext.SetDownloadStatus(key, status);
-                }
-            );
-
-        Mock.SetupCommand(() => new StopDownloadTaskCommand(failedChild))
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(new StopDownloadTaskCommand(failedChild), CancellationToken))
             .ReturnsAsync(stopFailure)
             .Verifiable(Times.Once());
 
-        Mock.Mock<IEventPublisher>()
-            .Setup(x => x.PublishAsync(It.IsAny<CheckDownloadQueueEvent>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Never());
-
         // Act
-        var result = await Sut.ExecuteAsync(new RestartDownloadTaskCommand(movieTask.Id), CancellationToken);
+        var result = await TestHandlerExecuteAsync(new RestartDownloadTaskCommand(selectFile ? child.Id : movie.Id));
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.Count.ShouldBeGreaterThan(0);
-        result.Errors.Select(x => x.Message).ShouldContain(x => x.Contains("Stop failed for test"));
+        result.ShouldBeSameAs(stopFailure);
+        result.Errors.Count.ShouldBe(1);
+        result.Errors.Single().Message.ShouldBe("Stop failed for test");
 
-        var failedChildAfter = await IDbContext.GetDownloadTaskFileAsync(failedChild, CancellationToken);
-        failedChildAfter.ShouldNotBeNull();
-        failedChildAfter.DownloadStatus.ShouldNotBe(DownloadStatus.Restarting);
-
-        Mock.VerifyEventPublished(() => new StopDownloadTaskCommand(failedChild), Times.Once());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x =>
-                    x.OnStatusChangedAsync(
-                        It.Is<DownloadTaskKey>(k => k == failedChild),
-                        DownloadStatus.Restarting,
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.Never()
-            );
-        Mock.Mock<IEventPublisher>().Verify();
-    }
-
-    [Test]
-    public async Task ShouldSetRestartingForParent_WhenRestartingValidId()
-    {
-        // Arrange
-        await SetupDatabase(72157, config =>
-        {
-            config.PlexServerCount = 1;
-            config.PlexMovieLibraryCount = 1;
-            config.MovieCount = 1;
-            config.MovieDownloadTasksCount = 1;
-        });
-
-        var movieTask = (
-            await IDbContext.GetAllDownloadTasksByServerAsync(cancellationToken: CancellationToken)
-        ).First();
-        var childKeys = await IDbContext.GetDownloadableChildTaskKeys(movieTask.ToKey(), CancellationToken);
-        childKeys.Count.ShouldBeGreaterThan(0);
-
-        var sourceMedia = await IDbContext
-            .PlexMovieData.Select(x => new
-            {
-                x.PlexApiMediaId,
-                x.PlexApiPartId,
-                x.PlexMovie!.PlexApiRatingKey,
-            })
-            .FirstAsync(CancellationToken);
-
-        await IDbContext
-            .DownloadTaskMovieFile.Where(x => x.ParentId == movieTask.Id)
-            .ExecuteUpdateAsync(
-                p =>
-                    p.SetProperty(x => x.PlexApiMediaId, sourceMedia.PlexApiMediaId)
-                        .SetProperty(x => x.PlexApiPartId, sourceMedia.PlexApiPartId)
-                        .SetProperty(x => x.PlexApiRatingKey, sourceMedia.PlexApiRatingKey),
-                CancellationToken
-            );
-
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(
-                async (DownloadTaskKey key, DownloadStatus status, CancellationToken _) =>
-                {
-                    await IDbContext.SetDownloadStatus(key, status);
-                }
-            );
-
-        Mock.SetupCommand<Result>(x => x is StopDownloadTaskCommand).ReturnsAsync(Result.Ok());
-        Mock.Mock<IEventPublisher>()
-            .Setup(x => x.PublishAsync(It.IsAny<CheckDownloadQueueEvent>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
-        // Act
-        var result = await Sut.ExecuteAsync(new RestartDownloadTaskCommand(movieTask.Id), CancellationToken);
-
-        // Assert
-        result.IsSuccess.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(0);
-
-        var parentAfter = await IDbContext.GetDownloadTaskAsync(movieTask.ToKey(), CancellationToken);
-        parentAfter.ShouldNotBeNull();
-        parentAfter.DownloadStatus.ShouldBe(DownloadStatus.Queued);
-
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x =>
-                    x.OnStatusChangedAsync(
-                        It.Is<DownloadTaskKey>(k => k.Id == movieTask.Id),
-                        DownloadStatus.Restarting,
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.Once()
-            );
-    }
-
-    [Test]
-    public async Task ShouldPublishQueueEventOnce_WhenRestartSucceeds()
-    {
-        // Arrange
-        await SetupDatabase(72158, config =>
-        {
-            config.PlexServerCount = 1;
-            config.PlexMovieLibraryCount = 1;
-            config.MovieCount = 1;
-            config.MovieDownloadTasksCount = 1;
-        });
-
-        var movieTask = (
-            await IDbContext.GetAllDownloadTasksByServerAsync(cancellationToken: CancellationToken)
-        ).First();
-        var childKeys = await IDbContext.GetDownloadableChildTaskKeys(movieTask.ToKey(), CancellationToken);
-        childKeys.Count.ShouldBeGreaterThan(0);
-
-        var sourceMedia = await IDbContext
-            .PlexMovieData.Select(x => new
-            {
-                x.PlexApiMediaId,
-                x.PlexApiPartId,
-                x.PlexMovie!.PlexApiRatingKey,
-            })
-            .FirstAsync(CancellationToken);
-
-        await IDbContext
-            .DownloadTaskMovieFile.Where(x => x.ParentId == movieTask.Id)
-            .ExecuteUpdateAsync(
-                p =>
-                    p.SetProperty(x => x.PlexApiMediaId, sourceMedia.PlexApiMediaId)
-                        .SetProperty(x => x.PlexApiPartId, sourceMedia.PlexApiPartId)
-                        .SetProperty(x => x.PlexApiRatingKey, sourceMedia.PlexApiRatingKey),
-                CancellationToken
-            );
-
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(
-                async (DownloadTaskKey key, DownloadStatus status, CancellationToken _) =>
-                {
-                    await IDbContext.SetDownloadStatus(key, status);
-                }
-            );
-
-        Mock.SetupCommand<Result>(x => x is StopDownloadTaskCommand).ReturnsAsync(Result.Ok());
-        Mock.Mock<IEventPublisher>()
-            .Setup(x => x.PublishAsync(It.IsAny<CheckDownloadQueueEvent>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
-        // Act
-        var result = await Sut.ExecuteAsync(new RestartDownloadTaskCommand(movieTask.Id), CancellationToken);
-
-        // Assert
-        result.IsSuccess.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(0);
-
-        foreach (var childKey in childKeys)
-        {
-            var childAfter = await IDbContext.GetDownloadTaskFileAsync(childKey, CancellationToken);
-            childAfter.ShouldNotBeNull();
-            childAfter.DownloadStatus.ShouldBe(DownloadStatus.Queued);
-        }
-
-        Mock.Mock<IEventPublisher>()
-            .Verify(
-                x => x.PublishAsync(It.IsAny<CheckDownloadQueueEvent>(), It.IsAny<CancellationToken>()),
-                Times.Once()
-            );
-    }
-
-    [Test]
-    public async Task ShouldInvokeStopCommandForEveryChild_WhenRestartingValidId()
-    {
-        // Arrange
-        await SetupDatabase(72159, config =>
-        {
-            config.PlexServerCount = 1;
-            config.PlexMovieLibraryCount = 1;
-            config.MovieCount = 1;
-            config.MovieDownloadTasksCount = 1;
-        });
-
-        var movieTask = (
-            await IDbContext.GetAllDownloadTasksByServerAsync(cancellationToken: CancellationToken)
-        ).First();
-        var childKeys = await IDbContext.GetDownloadableChildTaskKeys(movieTask.ToKey(), CancellationToken);
-        childKeys.Count.ShouldBeGreaterThan(0);
-
-        var sourceMedia = await IDbContext
-            .PlexMovieData.Select(x => new
-            {
-                x.PlexApiMediaId,
-                x.PlexApiPartId,
-                x.PlexMovie!.PlexApiRatingKey,
-            })
-            .FirstAsync(CancellationToken);
-
-        await IDbContext
-            .DownloadTaskMovieFile.Where(x => x.ParentId == movieTask.Id)
-            .ExecuteUpdateAsync(
-                p =>
-                    p.SetProperty(x => x.PlexApiMediaId, sourceMedia.PlexApiMediaId)
-                        .SetProperty(x => x.PlexApiPartId, sourceMedia.PlexApiPartId)
-                        .SetProperty(x => x.PlexApiRatingKey, sourceMedia.PlexApiRatingKey),
-                CancellationToken
-            );
-
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(
-                async (DownloadTaskKey key, DownloadStatus status, CancellationToken _) =>
-                {
-                    await IDbContext.SetDownloadStatus(key, status);
-                }
-            );
-
-        Mock.SetupCommand<Result>(x => x is StopDownloadTaskCommand).ReturnsAsync(Result.Ok());
-        Mock.Mock<IEventPublisher>()
-            .Setup(x => x.PublishAsync(It.IsAny<CheckDownloadQueueEvent>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
-        // Act
-        var result = await Sut.ExecuteAsync(new RestartDownloadTaskCommand(movieTask.Id), CancellationToken);
-
-        // Assert
-        result.IsSuccess.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(0);
-
-        foreach (var childKey in childKeys)
-        {
-            var childAfter = await IDbContext.GetDownloadTaskFileAsync(childKey, CancellationToken);
-            childAfter.ShouldNotBeNull();
-            childAfter.DownloadStatus.ShouldBe(DownloadStatus.Queued);
-            Mock.VerifyEventPublished(() => new StopDownloadTaskCommand(childKey), Times.Once());
-        }
+        var after = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        (after.ToKey(), after.DownloadStatus, after.DataReceived, after.FileName).ShouldBe(
+            (failedChild, DownloadStatus.Completed, child.DataTotal, child.FileName)
+        );
+        (await db.GetDownloadStatusAsync(movie.ToKey())).ShouldBe(DownloadStatus.Completed);
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
     }
 
     [Test]
@@ -558,8 +336,8 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
             config.MovieDownloadTasksCount = 1;
         });
 
-        var parent = (await IDbContext.GetAllDownloadTasksByServerAsync(cancellationToken: CancellationToken)).First();
-        var childKey = (await IDbContext.GetDownloadableChildTaskKeys(parent.ToKey(), CancellationToken)).First();
+        var parent = (await IDbContext.GetAllDownloadTasksByServerAsync(cancellationToken: CancellationToken)).Single();
+        var childKey = (await IDbContext.GetDownloadableChildTaskKeys(parent.ToKey(), CancellationToken)).Single();
 
         var sourceMedia = await IDbContext
             .PlexMovieData.Select(x => new
@@ -571,7 +349,7 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
                 x.Key,
                 x.GetFileName,
             })
-            .FirstAsync(CancellationToken);
+            .SingleAsync(CancellationToken);
 
         var snapshot = InterruptedDownload();
         await IDbContext
@@ -584,6 +362,11 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
                         .SetProperty(x => x.FileLocationUrl, "/old/part")
                         .SetProperty(x => x.DataTotal, snapshot.TotalFileSize)
                         .SetProperty(x => x.DataReceived, 16L)
+                        .SetProperty(x => x.Title, "old.mkv")
+                        .SetProperty(x => x.FileName, "old.mkv")
+                        .SetProperty(x => x.FileDataTransferred, 12L)
+                        .SetProperty(x => x.CurrentFileTransferBytesOffset, 12L)
+                        .SetProperty(x => x.Percentage, 50m)
                         .SetProperty(x => x.DirectDownloadSnapshot, snapshot),
                 CancellationToken
             );
@@ -591,6 +374,13 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
         var before = await IDbContext.DownloadTaskMovieFile.SingleAsync(x => x.Id == childKey.Id, CancellationToken);
         before.DataTotal.ShouldNotBe(sourceMedia.Size);
         before.DirectDownloadSnapshot.ShouldNotBeNull().Chunks.Single().Position.ShouldBe(16L);
+        (before.FileDataTransferred, before.CurrentFileTransferBytesOffset, before.Percentage).ShouldBe(
+            (12L, 12L, 50m)
+        );
+        Mock.Mock<INotificationHubService>()
+            .Setup(x => x.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
 
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
@@ -613,7 +403,7 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
             .Returns(Task.CompletedTask);
 
         // Act
-        var result = await Sut.ExecuteAsync(new RestartDownloadTaskCommand(parent.Id), CancellationToken);
+        var result = await TestHandlerExecuteAsync(new RestartDownloadTaskCommand(parent.Id));
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
@@ -641,8 +431,24 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
         after.DirectoryMeta.DestinationRootPath.ShouldBe(before.DirectoryMeta.DestinationRootPath);
         after.DirectoryMeta.KeepCompletedInDownloadFolder.ShouldBe(before.DirectoryMeta.KeepCompletedInDownloadFolder);
         after.DirectoryMeta.MovieFolder.ShouldNotBeNullOrWhiteSpace();
-        after.FileName.ShouldBe(sourceMedia.GetFileName);
-        after.FullTitle.ShouldContain(after.FileName);
+        (after.CurrentFileTransferBytesOffset, after.Percentage).ShouldBe((0L, 0m));
+        (after.FileName, after.Title).ShouldBe((sourceMedia.GetFileName, sourceMedia.GetFileName));
+        after.FullTitle.ShouldEndWith($"/{sourceMedia.GetFileName}");
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher.Verify(
+            x => x.OnStatusChangedAsync(parent.ToKey(), DownloadStatus.Restarting, CancellationToken),
+            Times.Once()
+        );
+        dispatcher.Verify(
+            x => x.OnStatusChangedAsync(childKey, DownloadStatus.Restarting, CancellationToken),
+            Times.Once()
+        );
+        dispatcher.Verify(
+            x => x.OnStatusChangedAsync(childKey, DownloadStatus.Queued, CancellationToken),
+            Times.Once()
+        );
+        dispatcher.VerifyNoOtherCalls();
+        Mock.Mock<INotificationHubService>().Verify();
     }
 
     [Test]
@@ -653,14 +459,16 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
         {
             config.PlexServerCount = 1;
             config.PlexTvShowLibraryCount = 1;
-            config.TvShowCount = 5;
+            config.TvShowCount = 1;
             config.TvShowSeasonCount = 1;
             config.TvShowEpisodeCount = 1;
             config.TvShowDownloadTasksCount = 1;
+            config.TvShowSeasonDownloadTasksCount = 1;
+            config.TvShowEpisodeDownloadTasksCount = 1;
         });
 
-        var parent = (await IDbContext.GetAllDownloadTasksByServerAsync(cancellationToken: CancellationToken)).First();
-        var childKey = (await IDbContext.GetDownloadableChildTaskKeys(parent.ToKey(), CancellationToken)).First();
+        var parent = (await IDbContext.GetAllDownloadTasksByServerAsync(cancellationToken: CancellationToken)).Single();
+        var childKey = (await IDbContext.GetDownloadableChildTaskKeys(parent.ToKey(), CancellationToken)).Single();
 
         var sourceMedia = await IDbContext
             .PlexTvShowEpisodeData.Select(x => new
@@ -672,7 +480,7 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
                 x.Key,
                 x.GetFileName,
             })
-            .FirstAsync(CancellationToken);
+            .SingleAsync(CancellationToken);
         var snapshot = InterruptedDownload();
 
         await IDbContext
@@ -685,6 +493,11 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
                         .SetProperty(x => x.FileLocationUrl, "/old/part")
                         .SetProperty(x => x.DataTotal, snapshot.TotalFileSize)
                         .SetProperty(x => x.DataReceived, 16L)
+                        .SetProperty(x => x.Title, "old.mkv")
+                        .SetProperty(x => x.FileName, "old.mkv")
+                        .SetProperty(x => x.FileDataTransferred, 12L)
+                        .SetProperty(x => x.CurrentFileTransferBytesOffset, 12L)
+                        .SetProperty(x => x.Percentage, 50m)
                         .SetProperty(x => x.DirectDownloadSnapshot, snapshot),
                 CancellationToken
             );
@@ -695,6 +508,13 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
         );
         before.DataTotal.ShouldNotBe(sourceMedia.Size);
         before.DirectDownloadSnapshot.ShouldNotBeNull().Chunks.Single().Position.ShouldBe(16L);
+        (before.FileDataTransferred, before.CurrentFileTransferBytesOffset, before.Percentage).ShouldBe(
+            (12L, 12L, 50m)
+        );
+        Mock.Mock<INotificationHubService>()
+            .Setup(x => x.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
 
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
@@ -717,7 +537,7 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
             .Returns(Task.CompletedTask);
 
         // Act
-        var result = await Sut.ExecuteAsync(new RestartDownloadTaskCommand(parent.Id), CancellationToken);
+        var result = await TestHandlerExecuteAsync(new RestartDownloadTaskCommand(parent.Id));
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
@@ -749,8 +569,24 @@ public class RestartDownloadTaskCommandUnitTests : BaseUnitTest<RestartDownloadT
         after.DirectoryMeta.KeepCompletedInDownloadFolder.ShouldBe(before.DirectoryMeta.KeepCompletedInDownloadFolder);
         after.DirectoryMeta.TvShowFolder.ShouldNotBeNullOrWhiteSpace();
         after.DirectoryMeta.SeasonFolder.ShouldNotBeNullOrWhiteSpace();
-        after.FileName.ShouldBe(sourceMedia.GetFileName);
-        after.FullTitle.ShouldContain(after.FileName);
+        (after.CurrentFileTransferBytesOffset, after.Percentage).ShouldBe((0L, 0m));
+        (after.FileName, after.Title).ShouldBe((sourceMedia.GetFileName, sourceMedia.GetFileName));
+        after.FullTitle.ShouldEndWith($"/{sourceMedia.GetFileName}");
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher.Verify(
+            x => x.OnStatusChangedAsync(parent.ToKey(), DownloadStatus.Restarting, CancellationToken),
+            Times.Once()
+        );
+        dispatcher.Verify(
+            x => x.OnStatusChangedAsync(childKey, DownloadStatus.Restarting, CancellationToken),
+            Times.Once()
+        );
+        dispatcher.Verify(
+            x => x.OnStatusChangedAsync(childKey, DownloadStatus.Queued, CancellationToken),
+            Times.Once()
+        );
+        dispatcher.VerifyNoOtherCalls();
+        Mock.Mock<INotificationHubService>().Verify();
     }
 
     private static DirectDownloadSnapshot InterruptedDownload() =>

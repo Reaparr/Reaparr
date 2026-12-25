@@ -40,6 +40,7 @@ public class RestartDownloadTaskCommandSourceScopeUnitTests : BaseCommandUnitTes
                         source.PlexApiMediaId,
                         source.PlexApiPartId,
                         source.PlexTvShowEpisode!.PlexApiRatingKey,
+                        Title = $"old-{i}.mkv",
                         FileLocationUrl = $"/old/{i}",
                     }
                 );
@@ -52,6 +53,10 @@ public class RestartDownloadTaskCommandSourceScopeUnitTests : BaseCommandUnitTes
             ? Result.Try((Action)(() => throw new OperationCanceledException(CancellationToken)))
             : Result.Fail("second stop rejected");
         SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
+        Mock.Mock<INotificationHubService>()
+            .Setup(x => x.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
         var executor = Mock.Mock<ICommandExecutor>();
         executor
             .Setup(x => x.Send(new StopDownloadTaskCommand(keys[0]), CancellationToken))
@@ -77,6 +82,8 @@ public class RestartDownloadTaskCommandSourceScopeUnitTests : BaseCommandUnitTes
         (first.DownloadStatus, first.FileLocationUrl, first.DataReceived, first.DataTotal).ShouldBe(
             (DownloadStatus.Queued, sources[0].Key, 0L, sources[0].Size)
         );
+        (await db.GetDownloadStatusAsync(first.ToParentKey())).ShouldBe(DownloadStatus.Queued);
+        Mock.Mock<INotificationHubService>().Verify();
         foreach (var key in keys.Skip(1))
         {
             var saved = after[key.Id];
@@ -95,6 +102,117 @@ public class RestartDownloadTaskCommandSourceScopeUnitTests : BaseCommandUnitTes
                 x => x.PublishAsync(It.IsAny<CheckDownloadQueueEvent>(), It.IsAny<CancellationToken>()),
                 Times.Never()
             );
+    }
+
+    [Test]
+    public async Task ShouldKeepEarlierQueuedChildAndMarkLaterChildUnavailable_WhenLaterEpisodeSourceMissing()
+    {
+        // Arrange
+        await SetupDatabase(88404, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexTvShowLibraryCount = 1;
+            config.TvShowCount = 1;
+            config.TvShowSeasonCount = 1;
+            config.TvShowEpisodeCount = 2;
+            config.TvShowDownloadTasksCount = 1;
+            config.TvShowSeasonDownloadTasksCount = 1;
+            config.TvShowEpisodeDownloadTasksCount = 2;
+        });
+        var db = IDbContext;
+        var show = await db.DownloadTaskTvShow.SingleAsync(CancellationToken);
+        var keys = await db.GetDownloadableChildTaskKeys(show.ToKey(), CancellationToken);
+        keys.Count.ShouldBe(2);
+        var sources = await db
+            .PlexTvShowEpisodeData.Include(x => x.PlexTvShowEpisode)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        var files = await db.DownloadTaskTvShowEpisodeFile.AsTracking().ToDictionaryAsync(x => x.Id, CancellationToken);
+        for (var i = 0; i < keys.Count; i++)
+        {
+            var source = sources[i];
+            var file = files[keys[i].Id];
+            db.Entry(file)
+                .CurrentValues.SetValues(
+                    new
+                    {
+                        source.PlexApiMediaId,
+                        source.PlexApiPartId,
+                        source.PlexTvShowEpisode!.PlexApiRatingKey,
+                        Title = $"old-{i}.mkv",
+                        FileLocationUrl = $"/old/{i}",
+                    }
+                );
+            file.DownloadStatus = DownloadStatus.Paused;
+            file.DataReceived = 100 + i;
+        }
+        db.PlexTvShowEpisodeData.Remove(sources[1]);
+        await db.SaveChangesAsync(CancellationToken);
+        db.ClearChangeTracker();
+        (await db.PlexTvShowEpisodeData.Select(x => x.Id).ToListAsync(CancellationToken)).ShouldBe([sources[0].Id]);
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
+        Mock.Mock<INotificationHubService>()
+            .Setup(x => x.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x =>
+                x.TrackDownloadFailedAsync(keys[1].Id, DownloadTaskType.EpisodeData, DownloadStatus.SourceUnavailable)
+            )
+            .ReturnsAsync(true)
+            .Verifiable(Times.Once());
+        foreach (var key in keys)
+            Mock.Mock<ICommandExecutor>()
+                .Setup(x => x.Send(new StopDownloadTaskCommand(key), CancellationToken))
+                .ReturnsAsync(Result.Ok())
+                .Verifiable(Times.Once());
+        Mock.Mock<IEventPublisher>()
+            .Setup(x =>
+                x.PublishAsync(
+                    It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { show.PlexServerId })),
+                    CancellationToken
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new RestartDownloadTaskCommand(show.Id));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var after = await db
+            .DownloadTaskTvShowEpisodeFile.AsNoTracking()
+            .ToDictionaryAsync(x => x.Id, CancellationToken);
+        after.Keys.Order().ShouldBe(files.Keys.Order());
+        var first = after[keys[0].Id];
+        (first.ParentId, first.DownloadStatus, first.FileLocationUrl, first.DataReceived, first.DataTotal).ShouldBe(
+            (files[first.Id].ParentId, DownloadStatus.Queued, sources[0].Key, 0L, sources[0].Size)
+        );
+        var second = after[keys[1].Id];
+        (
+            second.ParentId,
+            second.DownloadStatus,
+            second.FileLocationUrl,
+            second.DataReceived,
+            second.DataTotal
+        ).ShouldBe(
+            (files[second.Id].ParentId, DownloadStatus.SourceUnavailable, "/old/1", 101L, files[second.Id].DataTotal)
+        );
+        (await db.GetDownloadStatusAsync(first.ToParentKey())).ShouldBe(DownloadStatus.Queued);
+        (await db.GetDownloadStatusAsync(second.ToParentKey())).ShouldBe(DownloadStatus.SourceUnavailable);
+        (await db.DownloadTaskTvShowSeason.SingleAsync(CancellationToken)).DownloadStatus.ShouldBe(
+            DownloadStatus.SourceUnavailable
+        );
+        (await db.GetDownloadStatusAsync(show.ToKey())).ShouldBe(DownloadStatus.SourceUnavailable);
+        Mock.Mock<INotificationIntegration>().Verify();
+        Mock.Mock<INotificationIntegration>().VerifyNoOtherCalls();
+        Mock.Mock<INotificationHubService>().Verify();
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<IEventPublisher>().Verify();
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
     }
 
     [Test]
@@ -162,6 +280,7 @@ public class RestartDownloadTaskCommandSourceScopeUnitTests : BaseCommandUnitTes
                     PlexApiMediaId = 83001L,
                     PlexApiPartId = 84001L,
                     DownloadStatus = DownloadStatus.Stopped,
+                    Title = "Episode.1080p.part84001.mkv",
                     FileName = "Episode.1080p.part84001.mkv",
                 }
             );
@@ -196,6 +315,10 @@ public class RestartDownloadTaskCommandSourceScopeUnitTests : BaseCommandUnitTes
         (after.Id, after.PlexApiMediaId, after.PlexApiPartId).ShouldBe((key.Id, 83001, 84001));
         after.ToParentKey().ShouldBe(parentKey);
         after.FileName.ShouldBe("Episode.1080p.part84001.mkv");
+        (await dbContext.GetDownloadStatusAsync(parentKey)).ShouldBe(DownloadStatus.Queued);
+        (await dbContext.GetDownloadStatusAsync(root.Children.Single().ToKey())).ShouldBe(DownloadStatus.Queued);
+        (await dbContext.GetDownloadStatusAsync(root.ToKey())).ShouldBe(DownloadStatus.Queued);
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
         after.FullTitle.ShouldBe($"{episode.FullTitle}/Episode.1080p.part84001.mkv");
         after.FileLocationUrl.ShouldBe(source.Key);
         after.DataTotal.ShouldBe(source.Size);
@@ -351,6 +474,7 @@ public class RestartDownloadTaskCommandSourceScopeUnitTests : BaseCommandUnitTes
                     PlexApiMediaId = 41001L,
                     PlexApiPartId = 42001L,
                     DownloadStatus = DownloadStatus.Stopped,
+                    Title = "before-restart.mkv",
                     FileName = "before-restart.mkv",
                     FileLocationUrl = "/library/parts/before/file.mkv",
                     DataTotal = 4096L,
@@ -384,6 +508,16 @@ public class RestartDownloadTaskCommandSourceScopeUnitTests : BaseCommandUnitTes
         SetupDependencies(builder =>
             builder.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>()
         );
+        if (!originalMissing)
+            Mock.Mock<INotificationHubService>()
+                .Setup(x => x.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks))
+                .Returns(Task.CompletedTask)
+                .Verifiable(Times.Once());
+        else
+            Mock.Mock<INotificationIntegration>()
+                .Setup(x => x.TrackDownloadFailedAsync(target.Id, key.Type, DownloadStatus.SourceUnavailable))
+                .ReturnsAsync(true)
+                .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
                 x.Send(
@@ -424,6 +558,27 @@ public class RestartDownloadTaskCommandSourceScopeUnitTests : BaseCommandUnitTes
         after.DataTotal.ShouldBe(originalMissing ? 4096 : 8192);
         after.DownloadStatus.ShouldBe(originalMissing ? DownloadStatus.SourceUnavailable : DownloadStatus.Queued);
         after.HashId.ShouldBe("preserved-hash");
+        (await dbContext.GetDownloadStatusAsync(root.ToKey())).ShouldBe(after.DownloadStatus);
+        (await dbContext.GetDownloadStatusAsync(target.ToParentKey()!)).ShouldBe(after.DownloadStatus);
+        var logs =
+            family == PlexMediaType.Movie
+                ? await dbContext
+                    .DownloadTaskMovieFileLogs.Where(x => x.DownloadTaskFileId == target.Id)
+                    .OrderBy(x => x.Id)
+                    .Select(x => x.Status)
+                    .ToListAsync(CancellationToken)
+                : await dbContext
+                    .DownloadTaskTvShowEpisodeFileLogs.Where(x => x.DownloadTaskFileId == target.Id)
+                    .OrderBy(x => x.Id)
+                    .Select(x => x.Status)
+                    .ToListAsync(CancellationToken);
+        logs.Last().ShouldBe(after.DownloadStatus);
+        if (originalMissing)
+            logs.ShouldNotContain(DownloadStatus.Queued);
+        Mock.Mock<INotificationHubService>().Verify();
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
+        Mock.Mock<INotificationIntegration>().Verify();
+        Mock.Mock<INotificationIntegration>().VerifyNoOtherCalls();
         if (!originalMissing)
         {
             after.VideoQuality.ShouldBe(source.VideoQuality);

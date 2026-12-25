@@ -46,33 +46,36 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
 
         var childKeys = await _dbContext.GetDownloadableChildTaskKeys(downloadTaskKey, cancellationToken);
 
-        await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-            downloadTaskKey,
-            DownloadStatus.Restarting,
-            cancellationToken
-        );
+        // Stop needs the original file status to protect completed outputs and reconcile partial cleanup.
+        if (!downloadTaskKey.Type.IsDownloadable())
+        {
+            await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
+                downloadTaskKey,
+                DownloadStatus.Restarting,
+                cancellationToken
+            );
+            await _dbContext.CreateDownloadClientLog(
+                downloadTaskKey,
+                NotificationLevel.Information,
+                DownloadStatus.Restarting,
+                $"Restart requested for download task group {downloadTaskKey.Id}. {childKeys.Count} child task(s) will be processed."
+            );
+        }
 
-        await _dbContext.CreateDownloadClientLog(
-            downloadTaskKey,
-            NotificationLevel.Information,
-            DownloadStatus.Restarting,
-            $"Restart requested for download task group {downloadTaskKey.Id}. {childKeys.Count} child task(s) will be processed."
-        );
-
-        var musicSourceReplaced = false;
+        var refreshSnapshot = false;
         try
         {
             return await RestartChildrenAsync(
                 downloadTaskKey,
                 childKeys,
-                () => musicSourceReplaced = true,
+                () => refreshSnapshot = true,
                 cancellationToken
             );
         }
         finally
         {
             // Progress patches omit filenames, even when a later child or queue publication fails.
-            if (musicSourceReplaced)
+            if (refreshSnapshot)
                 await _notificationHubService.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks);
         }
     }
@@ -80,7 +83,7 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
     private async Task<Result> RestartChildrenAsync(
         DownloadTaskKey downloadTaskKey,
         List<DownloadTaskKey> childKeys,
-        Action onMusicSourceReplaced,
+        Action requestSnapshotRefresh,
         CancellationToken cancellationToken
     )
     {
@@ -95,7 +98,7 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
 
             var stopResult = await _commandExecutor.Send(new StopDownloadTaskCommand(childKey), cancellationToken);
 
-            if (stopResult.IsFailed)
+            if (stopResult.IsCancelledOrFailed)
                 return stopResult.LogIfFailed();
 
             await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
@@ -111,75 +114,40 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
                 $"Restart workflow: stop completed for child task {childKey.Id} ({downloadTask.FileName}), preparing to queue."
             );
 
-            switch (downloadTask.DownloadTaskType)
+            var refresh = downloadTask.DownloadTaskType switch
             {
-                case DownloadTaskType.MovieData:
-                    var refreshResult = await RefreshMovieDownloadTask(childKey, cancellationToken);
-                    if (refreshResult.IsCancelled)
-                        return refreshResult.LogWarning();
-
-                    if (refreshResult.IsFailed)
-                    {
-                        refreshResult.LogError();
-                        continue;
-                    }
-
-                    break;
-
-                case DownloadTaskType.EpisodeData:
-                    var refreshEpisodeResult = await RefreshEpisodeMovieDownloadTask(childKey, cancellationToken);
-                    if (refreshEpisodeResult.IsCancelled)
-                        return refreshEpisodeResult.LogWarning();
-
-                    if (refreshEpisodeResult.IsFailed)
-                    {
-                        refreshEpisodeResult.LogError();
-                        continue;
-                    }
-                    break;
-                case DownloadTaskType.PhotoAsset:
-                    var refreshPhotoResult = await RefreshPhotoDownloadTask(childKey, cancellationToken);
-                    if (refreshPhotoResult.IsCancelled)
-                        return refreshPhotoResult.LogWarning();
-                    if (refreshPhotoResult.IsFailed)
-                    {
-                        refreshPhotoResult.LogError();
-                        continue;
-                    }
-                    break;
-                case DownloadTaskType.MusicTrackData:
-                    var refreshMusicResult = await RefreshMusicDownloadTask(
-                        childKey,
-                        onMusicSourceReplaced,
-                        cancellationToken
-                    );
-                    if (refreshMusicResult.IsCancelled)
-                        return refreshMusicResult.LogWarning();
-                    if (refreshMusicResult.IsFailed)
-                    {
-                        refreshMusicResult.LogError();
-                        continue;
-                    }
-                    break;
-                case DownloadTaskType.OtherVideoData:
-                    var refreshOtherVideoResult = await RefreshOtherVideoDownloadTask(childKey, cancellationToken);
-                    if (refreshOtherVideoResult.IsCancelled)
-                        return refreshOtherVideoResult.LogWarning();
-                    if (refreshOtherVideoResult.IsFailed)
-                    {
-                        refreshOtherVideoResult.LogError();
-                        continue;
-                    }
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException($"The {downloadTask.DownloadTaskType} is unsupported");
+                DownloadTaskType.MovieData => await RefreshMovieDownloadTask(childKey, cancellationToken),
+                DownloadTaskType.EpisodeData => await RefreshEpisodeMovieDownloadTask(childKey, cancellationToken),
+                DownloadTaskType.PhotoAsset => await RefreshPhotoDownloadTask(childKey, cancellationToken),
+                DownloadTaskType.MusicTrackData => await RefreshMusicDownloadTask(
+                    childKey,
+                    requestSnapshotRefresh,
+                    cancellationToken
+                ),
+                DownloadTaskType.OtherVideoData => await RefreshOtherVideoDownloadTask(childKey, cancellationToken),
+                _ => throw new ArgumentOutOfRangeException($"The {downloadTask.DownloadTaskType} is unsupported"),
+            };
+            if (refresh.IsCancelled)
+                return refresh.ToResult().LogWarning();
+            if (refresh.IsFailed)
+            {
+                refresh.LogError();
+                continue;
             }
 
+            if (downloadTask.Title != refresh.Value)
+                requestSnapshotRefresh();
+
+            await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
+                childKey,
+                DownloadStatus.Queued,
+                cancellationToken
+            );
             await _dbContext.CreateDownloadClientLog(
                 childKey,
                 NotificationLevel.Information,
                 DownloadStatus.Queued,
-                $"Restart workflow: child task {childKey.Id} ({downloadTask.FileName}) queued again."
+                $"Restart workflow: child task {childKey.Id} ({refresh.Value}) queued again."
             );
         }
 
@@ -188,17 +156,10 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
             cancellationToken
         );
 
-        await _dbContext.CreateDownloadClientLog(
-            downloadTaskKey,
-            NotificationLevel.Information,
-            DownloadStatus.Queued,
-            $"Restart workflow complete for group {downloadTaskKey.Id}; queue check published."
-        );
-
         return Result.Ok();
     }
 
-    private async Task<Result> RefreshMovieDownloadTask(
+    private async Task<Result<string>> RefreshMovieDownloadTask(
         DownloadTaskKey downloadTaskKey,
         CancellationToken cancellationToken
     )
@@ -286,14 +247,15 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
             );
         }
 
-        return await Result.Try(async Task () =>
+        return await Result.Try(async Task<string> () =>
         {
             _dbContext.DownloadTaskMovieFile.Update(newDownloadTask);
             await _dbContext.SaveChangesAsync(cancellationToken);
+            return newDownloadTask.FileName;
         });
     }
 
-    private async Task<Result> RefreshEpisodeMovieDownloadTask(
+    private async Task<Result<string>> RefreshEpisodeMovieDownloadTask(
         DownloadTaskKey downloadTaskKey,
         CancellationToken cancellationToken
     )
@@ -388,14 +350,15 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
             );
         }
 
-        return await Result.Try(async Task () =>
+        return await Result.Try(async Task<string> () =>
         {
             _dbContext.DownloadTaskTvShowEpisodeFile.Update(newDownloadTask);
             await _dbContext.SaveChangesAsync(cancellationToken);
+            return newDownloadTask.FileName;
         });
     }
 
-    private async Task<Result> RefreshPhotoDownloadTask(
+    private async Task<Result<string>> RefreshPhotoDownloadTask(
         DownloadTaskKey downloadTaskKey,
         CancellationToken cancellationToken
     )
@@ -466,17 +429,12 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
             downloadTask.DirectDownloadSnapshot = null;
             await _dbContext.SaveChangesAsync(cancellationToken);
         });
-        if (result.IsFailed)
+        if (result.IsCancelledOrFailed)
             return result.LogIfFailed();
-        await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-            downloadTaskKey,
-            DownloadStatus.Queued,
-            cancellationToken
-        );
-        return Result.Ok();
+        return Result.Ok(source.FileName);
     }
 
-    private async Task<Result> RefreshMusicDownloadTask(
+    private async Task<Result<string>> RefreshMusicDownloadTask(
         DownloadTaskKey downloadTaskKey,
         Action onMusicSourceReplaced,
         CancellationToken cancellationToken
@@ -620,12 +578,7 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
                 $"Replaced unavailable Plex part {oldPartId} with {source.PlexApiPartId} ({fileName})."
             );
         }
-        await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-            downloadTaskKey,
-            DownloadStatus.Queued,
-            cancellationToken
-        );
-        return Result.Ok();
+        return Result.Ok(fileName);
     }
 
     private async Task<Result> HandleUnavailableMusicSourceAsync(
@@ -648,7 +601,7 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
         return Result.Fail("Could not find a unique compatible source for the music download").LogError();
     }
 
-    private async Task<Result> RefreshOtherVideoDownloadTask(
+    private async Task<Result<string>> RefreshOtherVideoDownloadTask(
         DownloadTaskKey downloadTaskKey,
         CancellationToken cancellationToken
     )
@@ -674,7 +627,7 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
                 FullTitle = x.PlexOtherVideo!.Title,
                 x.Key,
                 x.Size,
-                Quality = x.VideoQuality,
+                x.VideoQuality,
                 OtherVideoFolder = x.PlexOtherVideo.Title.SanitizeFolderName(),
             })
             .FirstOrDefaultAsync(cancellationToken);
@@ -708,7 +661,7 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
                     DataTotal = source.Size,
                     source.FileName,
                     FileLocationUrl = source.Key,
-                    source.Quality,
+                    source.VideoQuality,
                     DataReceived = 0L,
                     DownloadSpeed = 0L,
                     FileTransferSpeed = 0L,
@@ -728,13 +681,8 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
             downloadTask.DirectoryMeta.OtherVideoFolder = source.OtherVideoFolder;
             await _dbContext.SaveChangesAsync(cancellationToken);
         });
-        if (result.IsFailed)
+        if (result.IsCancelledOrFailed)
             return result.LogIfFailed();
-        await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-            downloadTaskKey,
-            DownloadStatus.Queued,
-            cancellationToken
-        );
-        return Result.Ok();
+        return Result.Ok(source.FileName);
     }
 }

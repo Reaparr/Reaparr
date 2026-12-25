@@ -57,6 +57,7 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
                     source.PlexApiRatingKey,
                     source.PlexApiMediaId,
                     source.PlexApiPartId,
+                    Title = "old.flac",
                     FileName = "old.flac",
                     DataReceived = 128L,
                     FileDataTransferred = 64L,
@@ -102,6 +103,11 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
             )
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
+        if (!sourceMissing)
+            Mock.Mock<INotificationHubService>()
+                .Setup(x => x.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks))
+                .Returns(Task.CompletedTask)
+                .Verifiable(Times.Once());
 
         // Act
         var result = await TestHandlerExecuteAsync(new RestartDownloadTaskCommand(node.Id));
@@ -132,8 +138,17 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
         if (!sourceMissing)
         {
             var track = source.PlexTrack!;
+            after.Title.ShouldBe(source.OriginalFilename.GetFileName());
+            after.FullTitle.ShouldBe(
+                $"{track.PlexAlbum!.PlexArtist!.Title}/{track.PlexAlbum.Title}/{track.Title}/{source.OriginalFilename.GetFileName()}"
+            );
             after.DirectoryMeta.MusicArtistFolder.ShouldBe(track.PlexAlbum!.PlexArtist!.Title.SanitizeFolderName());
             after.DirectoryMeta.MusicAlbumFolder.ShouldBe(track.PlexAlbum.Title.SanitizeFolderName());
+        }
+        else
+        {
+            after.Title.ShouldBe(before.Title);
+            after.FullTitle.ShouldBe(before.FullTitle);
         }
         foreach (var parentKey in parentKeys)
             (await dbContext.GetDownloadTaskAsync(parentKey, CancellationToken))!.DownloadStatus.ShouldBe(
@@ -143,6 +158,11 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
         control.FileName.ShouldBe(retainedBefore.FileName);
         control.DataReceived.ShouldBe(retainedBefore.DataReceived);
         control.DownloadStatus.ShouldBe(retainedBefore.DownloadStatus);
+        Mock.Mock<INotificationHubService>()
+            .Verify(
+                x => x.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks),
+                sourceMissing ? Times.Never() : Times.Once()
+            );
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<IEventPublisher>().Verify();
         Mock.Mock<ICommandExecutor>()
@@ -400,6 +420,7 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
         });
         var dbContext = IDbContext;
         var file = await dbContext.DownloadTaskMusicTrackFiles.SingleAsync(CancellationToken);
+        file.DownloadStatus = DownloadStatus.Paused;
         file.DataReceived = 128;
         dbContext.Entry(file).State = EntityState.Modified;
         await dbContext.SaveChangesAsync(CancellationToken);
@@ -424,11 +445,119 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
         result.IsCancelled.ShouldBeTrue();
         result.Errors.Count.ShouldBe(1);
         var after = (await dbContext.GetDownloadTaskFileAsync(file.ToKey(), CancellationToken))!;
-        after.DownloadStatus.ShouldBe(DownloadStatus.Restarting);
+        after.DownloadStatus.ShouldBe(DownloadStatus.Paused);
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
         after.DataReceived.ShouldBe(128);
         after.FileName.ShouldBe(file.FileName);
         after.FileLocationUrl.ShouldBe(file.FileLocationUrl);
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.VerifyEventPublished(It.IsAny<CheckDownloadQueueEvent>, Times.Never());
+    }
+
+    [Test]
+    public async Task ShouldQueueRenamedChildAndMarkMissingChildUnavailableAndNotifyOnce_WhenRestartingGroupWithMixedSources()
+    {
+        // Arrange
+        await SetupDatabase(88362, c =>
+        {
+            c.PlexMusicLibraryCount = 1;
+            c.MusicArtistCount = 1;
+            c.MusicAlbumCount = 1;
+            c.MusicTrackCount = 2;
+            c.MusicArtistDownloadTasksCount = 1;
+            c.MusicAlbumDownloadTasksCount = 1;
+            c.MusicTrackDownloadTasksCount = 2;
+            c.MusicTrackFileDownloadTasksCount = 1;
+        });
+        var dbContext = IDbContext;
+        var files = await dbContext
+            .DownloadTaskMusicTrackFiles.AsTracking()
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        var sources = await dbContext.PlexMusicTrackData.AsTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var album = await dbContext.DownloadTaskMusicAlbums.SingleAsync(CancellationToken);
+        var renamed = files[0];
+        var missing = files[1];
+        dbContext
+            .Entry(renamed)
+            .CurrentValues.SetValues(
+                new
+                {
+                    sources[0].PlexApiRatingKey,
+                    sources[0].PlexApiMediaId,
+                    sources[0].PlexApiPartId,
+                    Title = "old.flac",
+                    FileName = "old.flac",
+                    DownloadStatus = DownloadStatus.Stopped,
+                }
+            );
+        dbContext
+            .Entry(missing)
+            .CurrentValues.SetValues(
+                new
+                {
+                    sources[1].PlexApiRatingKey,
+                    sources[1].PlexApiMediaId,
+                    sources[1].PlexApiPartId,
+                    Title = "still-missing.flac",
+                    FileName = "still-missing.flac",
+                    DownloadStatus = DownloadStatus.Stopped,
+                }
+            );
+        await dbContext.SaveChangesAsync(CancellationToken);
+        await dbContext.PlexMusicTrackData.Where(x => x.Id == sources[1].Id).ExecuteDeleteAsync(CancellationToken);
+        dbContext.ClearChangeTracker();
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
+        foreach (var file in files)
+            Mock.Mock<ICommandExecutor>()
+                .Setup(x => x.Send(new StopDownloadTaskCommand(file.ToKey()), CancellationToken))
+                .ReturnsAsync(Result.Ok())
+                .Verifiable(Times.Once());
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x =>
+                x.TrackDownloadFailedAsync(
+                    missing.Id,
+                    DownloadTaskType.MusicTrackData,
+                    DownloadStatus.SourceUnavailable
+                )
+            )
+            .ReturnsAsync(true)
+            .Verifiable(Times.Once());
+        Mock.Mock<IEventPublisher>()
+            .Setup(x =>
+                x.PublishAsync(
+                    It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { album.PlexServerId })),
+                    CancellationToken
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        Mock.Mock<INotificationHubService>()
+            .Setup(x => x.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new RestartDownloadTaskCommand(album.Id));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var afterRenamed = (await dbContext.GetDownloadTaskFileAsync(renamed.ToKey(), CancellationToken))!;
+        afterRenamed.DownloadStatus.ShouldBe(DownloadStatus.Queued);
+        afterRenamed.FileName.ShouldBe(sources[0].OriginalFilename.GetFileName());
+        var afterMissing = (await dbContext.GetDownloadTaskFileAsync(missing.ToKey(), CancellationToken))!;
+        afterMissing.DownloadStatus.ShouldBe(DownloadStatus.SourceUnavailable);
+        afterMissing.FileName.ShouldBe("still-missing.flac");
+        afterMissing.PlexApiRatingKey.ShouldBe(sources[1].PlexApiRatingKey);
+        (await dbContext.GetDownloadStatusAsync(renamed.ToParentKey())).ShouldBe(DownloadStatus.Queued);
+        (await dbContext.GetDownloadStatusAsync(missing.ToParentKey())).ShouldBe(DownloadStatus.SourceUnavailable);
+        (await dbContext.GetDownloadStatusAsync(album.ToKey())).ShouldBe(DownloadStatus.SourceUnavailable);
+        (await dbContext.GetDownloadStatusAsync(album.ToParentKey())).ShouldBe(DownloadStatus.SourceUnavailable);
+        Mock.Mock<INotificationIntegration>().Verify();
+        Mock.Mock<INotificationIntegration>().VerifyNoOtherCalls();
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<IEventPublisher>().Verify();
+        Mock.Mock<INotificationHubService>().Verify();
     }
 }
