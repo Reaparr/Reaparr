@@ -38,6 +38,11 @@ public class InspectAllPlexServersByAccountIdCommandUnitTests
         commands
             .Setup(x => x.Send(It.IsAny<QueueInspectPlexServerJobCommand>(), CancellationToken))
             .ReturnsAsync(Result.Ok());
+        var notifications = Mock.Mock<INotificationHubService>();
+        notifications
+            .Setup(x => x.SendNoAccessiblePlexServersAsync(target.Id))
+            .Returns(Task.CompletedTask)
+            .Verifiable(revokeAll ? Times.Once() : Times.Never());
 
         // Act
         var result = await TestHandlerExecuteAsync(new InspectAllPlexServersByAccountIdCommand(target.Id));
@@ -56,6 +61,7 @@ public class InspectAllPlexServersByAccountIdCommandUnitTests
             revokeAll ? Times.Never : Times.Once
         );
         commands.VerifyNoOtherCalls();
+        notifications.Verify();
         using var persisted = IDbContext;
         var grants = await persisted.PlexAccountServers.OrderBy(x => x.PlexServerId).ToListAsync(CancellationToken);
         grants
