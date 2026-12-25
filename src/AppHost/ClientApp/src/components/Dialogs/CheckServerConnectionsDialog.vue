@@ -142,7 +142,7 @@ import { get, set } from '@vueuse/core';
 import type { CheckAllConnectionStatusUpdateDTO, ServerConnectionCheckStatusProgressDTO, PlexConnectionTypes } from '@dto';
 import { DialogType } from '@enums';
 import { clamp } from 'lodash-es';
-import { useAccountStore, useServerConnectionStore, useServerStore, useSignalrStore } from '@store';
+import { type ConnectionCheckScope, useAccountStore, useBackgroundJobsStore, useServerConnectionStore, useServerStore, useSignalrStore } from '@store';
 import Log from 'consola';
 
 interface IPlexServerNode {
@@ -161,13 +161,24 @@ interface IPlexServerNode {
 }
 
 const expanded = ref<number[]>([]);
-const scope = ref<CheckAllConnectionStatusUpdateDTO | { accountId: number } | null>(null);
+const scope = ref<ConnectionCheckScope | null>(null);
 
 const { t } = useI18n();
 const serverStore = useServerStore();
 const connectionStore = useServerConnectionStore();
 const accountStore = useAccountStore();
 const signalrStore = useSignalrStore();
+const jobs = useBackgroundJobsStore();
+
+// Capture details before a terminal update removes the job from the running map.
+watchEffect(() => {
+	const data = get(scope);
+	if (!data || !('pendingJobIds' in data) || !data.pendingJobIds?.length) return;
+	for (const id of data.pendingJobIds) {
+		const details: CheckAllConnectionStatusUpdateDTO | undefined = jobs.running.get(id)?.data;
+		Object.assign(data.plexServersWithConnectionIds, details?.plexServersWithConnectionIds);
+	}
+}, { flush: 'sync' });
 
 const completedCount = computed(() => {
 	return get(plexServerNodes).filter((progress) => progress.completed).length;
@@ -281,7 +292,7 @@ function getConnectionProgress(connectionId: number, serverId: number): ServerCo
 function isServer(node: IPlexServerNode): boolean {
 	return node.type === 'server';
 }
-function onOpened(data: CheckAllConnectionStatusUpdateDTO | { accountId: number } | null): void {
+function onOpened(data: ConnectionCheckScope | null): void {
 	set(scope, data);
 }
 function onClosed(): void {
