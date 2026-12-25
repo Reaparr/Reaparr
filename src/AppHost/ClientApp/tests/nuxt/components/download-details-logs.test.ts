@@ -10,6 +10,7 @@ import { DownloadPaths } from '@api-urls';
 import { DownloadStatus, DownloadTaskType, NotificationLevel, type DownloadTaskLogDTO } from '@dto';
 import { FrontendTelemetryAction, FrontendTelemetryEvent } from '@composables/telemetry/events';
 import DownloadDetailsLogs from '@/components/Dialogs/DownloadDetailsDialog/Tabs/DownloadDetailsDialogLogsTabContent.vue';
+import { showErrorNotification, showSuccessNotification } from '@composables';
 import type * as Composables from '@composables';
 import messages from '@/lang/en-US.json';
 
@@ -20,6 +21,7 @@ beforeEach(async () => {
 });
 vi.mock('@composables', async (importOriginal) => ({
 	...await importOriginal<typeof Composables>(),
+	showErrorNotification: vi.fn(),
 	showSuccessNotification: vi.fn(),
 }));
 const Confirmation = defineComponent({
@@ -40,6 +42,8 @@ describe('DownloadDetailsLogs - confirmed deletion intent', () => {
 		pinia = createPinia();
 		setActivePinia(pinia);
 		capture.mockClear();
+		vi.mocked(showErrorNotification).mockClear();
+		vi.mocked(showSuccessNotification).mockClear();
 	});
 	afterEach(() => {
 		wrapper?.unmount();
@@ -47,7 +51,7 @@ describe('DownloadDetailsLogs - confirmed deletion intent', () => {
 		mock.restore();
 	});
 
-	test.each([true, false])('Should capture intent before the response and only once when deletion success is %s', async (success) => {
+	test.each(['success', 'rejection', 'network error'])('Should report log deletion %s without repeating the confirmed intent', async (outcome) => {
 		// Arrange
 		const task = generateDownloadTask({
 			id: '00000000-0000-4000-8000-000000000101',
@@ -88,11 +92,16 @@ describe('DownloadDetailsLogs - confirmed deletion intent', () => {
 		expect(wrapper.emitted('logs-deleted')).toBeUndefined();
 
 		// Act
-		response.resolve([200, success ? generateResultDTO(1) : generateFailedResultDTO()]);
+		const success = outcome === 'success';
+		if (outcome === 'network error') response.reject(new Error('Connection lost'));
+		else response.resolve([200, success ? generateResultDTO(1) : generateFailedResultDTO()]);
 		await flushPromises();
 
 		// Assert: neither success nor rejection creates another intention.
 		expect(capture).toHaveBeenCalledTimes(1);
 		expect(wrapper.emitted('logs-deleted')).toEqual(success ? [[]] : undefined);
+		expect(showSuccessNotification).toHaveBeenCalledTimes(success ? 1 : 0);
+		expect(showErrorNotification).toHaveBeenCalledTimes(success ? 0 : 1);
+		if (!success) expect(showErrorNotification).toHaveBeenCalledWith(expect.stringContaining('Could not confirm log deletion'), expect.any(Number));
 	});
 });

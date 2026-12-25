@@ -170,7 +170,7 @@ import { useSubscription } from '@vueuse/rxjs';
 import { useVirtualizer, type VirtualItem } from '@tanstack/vue-virtual';
 import { format } from 'date-fns';
 import { downloadApi } from '@api';
-import type { BaseResultDTO, DownloadTaskDTO, DownloadTaskLogDTO } from '@dto';
+import type { DownloadTaskDTO, DownloadTaskLogDTO } from '@dto';
 import { NotificationLevel } from '@dto';
 import Convert from '@class/Convert';
 import { firstValueFrom } from 'rxjs';
@@ -343,6 +343,11 @@ function deleteLogs() {
 	logRefreshTimer.pause();
 	dialogStore.closeDialog(DialogType.DownloadDetailsDeleteLogsConfirmationDialog);
 	telemetry.downloadLogsClearRequested(props.downloadTaskId, get(logs).length);
+	const reportFailure = () => {
+		set(logsLoading, false);
+		resumeVisiblePolling();
+		showErrorNotification(t('components.download-details-dialog.logs.delete-unconfirmed'), 5000);
+	};
 
 	useSubscription(
 		downloadApi.deleteAllDownloadTaskLogsByDownloadTaskIdEndpoint(props.downloadTaskId, {
@@ -351,12 +356,7 @@ function deleteLogs() {
 			plexServerId: props.downloadTask.plexServerId,
 		}).subscribe({
 			next: (result) => {
-				const deleteResult = result as BaseResultDTO;
-				if (!deleteResult.isSuccess) {
-					set(logsLoading, false);
-					resumeVisiblePolling();
-					return;
-				}
+				if (!result.isSuccess) return reportFailure();
 
 				readGeneration++;
 				exportGeneration++;
@@ -368,10 +368,7 @@ function deleteLogs() {
 				set(logsLoading, false);
 				resumeVisiblePolling();
 			},
-			error: () => {
-				set(logsLoading, false);
-				resumeVisiblePolling();
-			},
+			error: reportFailure,
 		}),
 	);
 }

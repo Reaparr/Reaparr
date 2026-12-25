@@ -314,6 +314,7 @@
                 "copy-failed": "Nie udało się skopiować pełnej historii dziennika. Spróbuj ponownie.",
                 "entry-copied-to-clipboard": "Wpis logu skopiowano do schowka",
                 "deleted": "Logi usunięto",
+                "delete-unconfirmed": "Nie można potwierdzić usunięcia logów. Przed ponowną próbą otwórz ponownie szczegóły pobierania i sprawdź logi.",
                 "no-logs": "Nie znaleziono logów dla tego zadania pobierania.",
                 "delete-confirmation": {
                     "title": "Usuń wszystkie logi",

@@ -314,6 +314,7 @@
                 "copy-failed": "Impossible de copier tout l’historique du journal. Veuillez réessayer.",
                 "entry-copied-to-clipboard": "Entrée de journal copiée dans le presse-papiers",
                 "deleted": "Journaux supprimés",
+                "delete-unconfirmed": "Impossible de confirmer la suppression des journaux. Rouvrez les détails du téléchargement pour vérifier les journaux avant de réessayer.",
                 "no-logs": "Aucun journal trouvé pour cette tâche de téléchargement.",
                 "delete-confirmation": {
                     "title": "Supprimer tous les journaux",

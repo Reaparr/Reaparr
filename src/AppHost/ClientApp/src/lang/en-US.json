@@ -318,6 +318,7 @@
 				"copy-failed": "Could not copy the full log history. Please retry.",
 				"entry-copied-to-clipboard": "Log entry copied to clipboard",
 				"deleted": "Logs deleted",
+				"delete-unconfirmed": "Could not confirm log deletion. Reopen the download details to check the logs before retrying.",
 				"no-logs": "No logs found for this download task.",
 				"delete-confirmation": {
 					"title": "Delete all logs",
