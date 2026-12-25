@@ -278,6 +278,11 @@
         "resolved": "4.0.0",
         "contentHash": "rpts69yYgvJqg6PPgqShBQEZ4aNzWQqWpWppcT0oDWxDCIsBqiod4pj6LQZdhk+1OozLFagemldMRACdHF3CsA=="
       },
+      "GeoTimeZone": {
+        "type": "Transitive",
+        "resolved": "7.0.0",
+        "contentHash": "IPVO7FeCcCmWjp4zctVJCF45IaRPrFNxyvCcxbJC/rqcMvtE08ZFFb5YL8fkFyrq2MJY3GdIsVr8npjU1iefcQ=="
+      },
       "Google.Protobuf": {
         "type": "Transitive",
         "resolved": "3.30.1",
@@ -1000,6 +1005,7 @@
         "dependencies": {
           "Autofac": "[9.3.5, )",
           "FastEndpoints": "[9.0.0, )",
+          "GeoTimeZone": "[7.0.0, )",
           "OpenPlexApi": "[0.4.2-preview, )",
           "Polly.Core": "[8.9.1, )",
           "Reaparr.Application.Contracts": "[1.0.0, )",

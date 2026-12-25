@@ -26,6 +26,12 @@
           "FluentValidation": "12.2.0"
         }
       },
+      "GeoTimeZone": {
+        "type": "Direct",
+        "requested": "[7.0.0, )",
+        "resolved": "7.0.0",
+        "contentHash": "IPVO7FeCcCmWjp4zctVJCF45IaRPrFNxyvCcxbJC/rqcMvtE08ZFFb5YL8fkFyrq2MJY3GdIsVr8npjU1iefcQ=="
+      },
       "Meziantou.Analyzer": {
         "type": "Direct",
         "requested": "[3.0.353, )",
