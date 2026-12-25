@@ -183,6 +183,7 @@ export class PlexMediaPaths {
     filterOwnedMedia: boolean;
     /** @format int32 */
     genreId?: null | number;
+    lyricsLanguage?: null | string;
     mediaType: PlexMediaType;
     /** @format int32 */
     page?: null | number;

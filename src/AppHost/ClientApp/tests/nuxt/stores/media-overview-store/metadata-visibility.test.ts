@@ -49,6 +49,7 @@ function filterMetadataFor(scopeId: number): PlexMediaFilterMetadataDTO {
 		roles: [scopeId],
 		audioLanguages: [],
 		subtitleLanguages: [],
+		lyricsLanguages: [],
 		languageEquivalents: {},
 	};
 }
@@ -158,6 +159,7 @@ describe('MediaOverviewStore metadata visibility scope', () => {
 		const first = subscribeSpyTo(store.loadRoles());
 		await subscribeSpyTo(store.loadRoles()).onComplete();
 		expect(plexLibraryApi.getLibraryMediaMetadata).toHaveBeenCalledExactlyOnceWith(0, {
+			excludeRoles: false,
 			mediaType: PlexMediaType.Movie, filterOwnedMedia: true, filterOfflineMedia: false,
 		});
 		store.$reset();

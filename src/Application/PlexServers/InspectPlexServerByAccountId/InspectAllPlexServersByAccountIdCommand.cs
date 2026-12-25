@@ -23,16 +23,19 @@ public class InspectAllPlexServersByAccountIdCommandHandler
     private readonly ILogger _log;
     private readonly ICommandExecutor _commandExecutor;
     private readonly IReaparrDbContext _dbContext;
+    private readonly INotificationHubService _notificationHubService;
 
     public InspectAllPlexServersByAccountIdCommandHandler(
         ILogger log,
         ICommandExecutor commandExecutor,
-        IReaparrDbContext dbContext
+        IReaparrDbContext dbContext,
+        INotificationHubService notificationHubService
     )
     {
         _log = log.ForContext<InspectAllPlexServersByAccountIdCommandHandler>();
         _commandExecutor = commandExecutor;
         _dbContext = dbContext;
+        _notificationHubService = notificationHubService;
     }
 
     public async Task<Result> ExecuteAsync(
@@ -62,8 +65,11 @@ public class InspectAllPlexServersByAccountIdCommandHandler
         if (plexServers.IsFailed)
             return plexServers.ToResult().LogIfFailed();
 
-        if (!plexServers.Value.Any())
+        if (plexServers.Value.Count == 0)
+        {
+            await _notificationHubService.SendNoAccessiblePlexServersAsync(plexAccountId);
             return Result.Ok();
+        }
 
         // Inspect all PlexServers
         var queueResult = await _commandExecutor.Send(

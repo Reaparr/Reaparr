@@ -134,10 +134,9 @@ public class CreatePlexAccountEndpointIntegrationTests : BaseIntegrationTests
                 .Deserialize<InspectPlexServerJobUpdateDTO>(update.JsonString)
                 .ShouldNotBeNull()
                 .PlexServerIds.ShouldBe([server.Id]);
-        var refreshes = (
-            (MockNotificationHubService)container.Resolve<INotificationHubService>()
-        ).RefreshNotificationList;
-        refreshes
+        var notifications = (MockNotificationHubService)container.Resolve<INotificationHubService>();
+        notifications.AccountsWithoutServers.ShouldBeEmpty();
+        notifications.RefreshNotificationList
             .Where(x => x is RefreshDataType.PlexAccount or RefreshDataType.PlexLibrary)
             .ShouldBe([RefreshDataType.PlexAccount, RefreshDataType.PlexLibrary]);
     }
@@ -504,5 +503,13 @@ public class CreatePlexAccountEndpointIntegrationTests : BaseIntegrationTests
         response.Result.Value.IsMain.ShouldBe(request.IsMain);
         response.Result.Value.Is2Fa.ShouldBe(request.Is2Fa);
         response.Result.Value.Id.ShouldBeGreaterThan(0);
+
+        var notifications = container.Resolve<INotificationHubService>() as MockNotificationHubService;
+        notifications.ShouldNotBeNull();
+        await WaitForDatabaseConditionAsync(() => notifications.AccountsWithoutServers.Count > 0);
+        notifications.AccountsWithoutServers.Single().ShouldBe(response.Result.Value.Id);
+        container.MockProgressHubService.JobStatusUpdateList.ShouldNotContain(x =>
+            x.JobType == JobTypes.InspectPlexServerJob
+        );
     }
 }

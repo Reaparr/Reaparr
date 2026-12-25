@@ -359,6 +359,8 @@ export type DictionaryOfStringAndDictionaryOfStringAndNullableOfInt32 = Record<
   DictionaryOfStringAndNullableOfInt32
 >;
 
+export type DictionaryOfStringAndListOfString = Record<string, ListOfString>;
+
 export type DictionaryOfStringAndNullableOfInt32 = Record<
   string,
   null | number
@@ -572,7 +574,6 @@ export enum DownloadStatus {
   Restarting = "Restarting",
   PlexPassRequired = "PlexPassRequired",
 }
-
 
 export interface DownloadTaskCreationReportDTO {
   /** @format int32 */
@@ -1100,6 +1101,7 @@ export enum MessageTypes {
   AppUpdateDownloadProgress = "AppUpdateDownloadProgress",
   LogEvent = "LogEvent",
   IntegrationSetupProgress = "IntegrationSetupProgress",
+  NoAccessiblePlexServers = "NoAccessiblePlexServers",
 }
 
 export interface MoveDownloadFileJobUpdateDTO {
@@ -1396,13 +1398,6 @@ export enum PlexAccessState {
   Granted = "Granted",
 }
 
-export enum PlexSubscriptionStatus {
-  Unknown = "Unknown",
-  None = "None",
-  PlexPass = "PlexPass",
-  RemoteWatchPass = "RemoteWatchPass",
-}
-
 export interface PlexAccountDTO {
   is2Fa: boolean;
   authenticationToken: string;
@@ -1657,9 +1652,9 @@ export interface PlexMediaDataDTO {
   fileName: string;
   /** @format int32 */
   id: number;
-  /** @format int32 */
+  /** @format int64 */
   plexApiMediaId: number;
-  /** @format int32 */
+  /** @format int64 */
   plexApiPartId: number;
   /** @format int64 */
   size: number;
@@ -1668,14 +1663,14 @@ export interface PlexMediaDataDTO {
 }
 
 export interface PlexMediaFilterMetadataDTO {
-  audioLanguages?: ListOfString;
+  audioLanguages: ListOfString;
   countries: ListOfInt32;
   genres: ListOfInt32;
-  languageEquivalents?: Record<string, ListOfString>;
-  lyricsLanguages?: ListOfString;
+  languageEquivalents: DictionaryOfStringAndListOfString;
+  lyricsLanguages: ListOfString;
   qualities: ListOfInt32;
   roles: ListOfInt32;
-  subtitleLanguages?: ListOfString;
+  subtitleLanguages: ListOfString;
 }
 
 export interface PlexMediaMetadataDTO {
@@ -1917,6 +1912,13 @@ export interface PlexServerStatusDTO {
   /** @format int32 */
   statusCode: number;
   statusMessage: string;
+}
+
+export enum PlexSubscriptionStatus {
+  Unknown = "Unknown",
+  None = "None",
+  PlexPass = "PlexPass",
+  RemoteWatchPass = "RemoteWatchPass",
 }
 
 export interface RadarrIntegrationDTO {
@@ -2499,7 +2501,6 @@ export interface ResultDTOOfWebhookIntegrationDTO {
   successes: IReadOnlyListOfSuccessDTO;
   value?: null | WebhookIntegrationDTO;
 }
-
 
 export interface ServerConnectionCheckStatusProgressDTO {
   completed: boolean;

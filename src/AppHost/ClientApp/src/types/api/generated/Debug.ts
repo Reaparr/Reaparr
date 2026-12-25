@@ -11,12 +11,8 @@
  */
 
 import type { RequestParams } from "./http-client";
-import { ContentType } from "./http-client";
 
-import type {
-  BaseResultDTO,
-  PlexMediaType,
-} from "./data-contracts";
+import type { PlexMediaType } from "./data-contracts";
 
 import { apiCheckPipe, axiosObservable } from "@api/base";
 import queryString from "query-string";
@@ -37,7 +33,6 @@ export class Debug {
       responseType: "json",
       ...params,
     }).pipe(apiCheckPipe<import("./data-contracts").LiveLogEventDTO[]>);
-
 
   /**
    * No description
@@ -67,7 +62,6 @@ export class Debug {
 export class DebugPaths {
   static getAllLogsEndpoint = () =>
     queryString.stringifyUrl({ url: `/api/Debug/logs` });
-
 
   static getAllUniqueMediaTitlesEndpoint = (query: {
     /** @format int32 */

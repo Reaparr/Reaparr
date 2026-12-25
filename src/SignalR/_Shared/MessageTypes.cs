@@ -78,4 +78,8 @@ public enum MessageTypes
     /// </summary>
     [JsonStringEnumMemberName(nameof(IntegrationSetupProgress))]
     IntegrationSetupProgress = 12,
+
+    /// <summary>Account discovery finished without any servers to inspect.</summary>
+    [JsonStringEnumMemberName(nameof(NoAccessiblePlexServers))]
+    NoAccessiblePlexServers = 13,
 }

@@ -358,7 +358,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			const generation = metadataRequestGeneration;
 			state.rolesLoading = true;
 			state.rolesError = false;
-			return plexLibraryApi.getLibraryMediaMetadata(state.libraryId, metadataScope()).pipe(
+			return plexLibraryApi.getLibraryMediaMetadata(state.libraryId, { excludeRoles: false, ...metadataScope() }).pipe(
 				takeUntil(metadataCancelSubject$),
 				tap((result) => {
 					if (!isMetadataGenerationActive(generation)) return;

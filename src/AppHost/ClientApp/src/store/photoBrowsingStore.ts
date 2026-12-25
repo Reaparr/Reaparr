@@ -884,6 +884,7 @@ export const usePhotoBrowsingStore = defineStore(StoreNames.PhotoBrowsingStore, 
 
 		sortMetadataRequestKey = key;
 		const request$ = plexLibraryApi.getLibraryMediaMetadata(context.libraryId, {
+			excludeRoles: true,
 			mediaType: PlexMediaType.PhotoAlbum,
 			photoView: photoSortView(context),
 		}, photoBrowseRequestParams).pipe(
