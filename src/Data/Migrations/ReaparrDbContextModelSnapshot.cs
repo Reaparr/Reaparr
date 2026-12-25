@@ -15,7 +15,7 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261223225136_AddPlexServerDeletionState";
+    public override string LastMigrationId => "20261225115646_AddPlexServerStateAndSnapshotsAndAccountSubscriptions";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -3835,6 +3835,14 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(0);
 
+                b.Property<string>("CapabilitiesJson")
+                    .HasColumnType("TEXT")
+                    .HasColumnOrder(26);
+
+                b.Property<DateTimeOffset?>("CapabilitiesUpdatedAt")
+                    .HasColumnType("TEXT")
+                    .HasColumnOrder(27);
+
                 b.Property<DateTime>("CreatedAt")
                     .HasColumnType("TEXT")
                     .HasColumnOrder(10);
@@ -3872,6 +3880,22 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTime>("LastSeenAt")
                     .HasColumnType("TEXT")
                     .HasColumnOrder(11);
+
+                b.Property<string>("LocationCity")
+                    .HasColumnType("TEXT")
+                    .HasColumnOrder(30);
+
+                b.Property<string>("LocationCountryCode")
+                    .HasColumnType("TEXT")
+                    .HasColumnOrder(29);
+
+                b.Property<string>("LocationPublicAddress")
+                    .HasColumnType("TEXT")
+                    .HasColumnOrder(28);
+
+                b.Property<string>("LocationTimeZone")
+                    .HasColumnType("TEXT")
+                    .HasColumnOrder(31);
 
                 b.Property<string>("MachineIdentifier")
                     .IsRequired()
