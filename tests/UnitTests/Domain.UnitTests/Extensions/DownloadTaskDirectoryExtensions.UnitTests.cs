@@ -53,7 +53,9 @@ public class DownloadTaskDirectoryExtensionsUnitTests : BaseUnitTest
     public void ShouldKeepShare_WhenRootIsComplete()
     {
         var directory = CreateDirectory() with { DownloadRootPath = @"\\server\share" };
-        directory.GetDownloadDirectory(DownloadTaskType.MovieData).ShouldBe(Path.Combine(@"\\server\share", "Movies", "Movie"));
+        directory
+            .GetDownloadDirectory(DownloadTaskType.MovieData)
+            .ShouldBe(Path.Combine(@"\\server\share", "Movies", "Movie"));
     }
 
     [Test]
