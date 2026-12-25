@@ -1815,6 +1815,24 @@ export interface PlexServerAccessRapportDTO {
   state: PlexAccessState;
 }
 
+export interface PlexServerCapabilitiesDTO {
+  /** @format int32 */
+  activeVideoTranscodes?: null | number;
+  allowMediaDeletion?: null | boolean;
+  allowSharing?: null | boolean;
+  allowSync?: null | boolean;
+  audio?: null | boolean;
+  bitrates?: null | string;
+  offline?: null | boolean;
+  ownerHasPlexPass?: null | boolean;
+  readOnlyLibraries?: null | boolean;
+  resolutions?: null | string;
+  subtitles?: null | boolean;
+  /** @format date-time */
+  updatedAt?: null | string;
+  video?: null | boolean;
+}
+
 export interface PlexServerConnectionDTO {
   iPv4: boolean;
   iPv6: boolean;
@@ -1889,6 +1907,12 @@ export interface PlexServerDeletionDTO {
   /** @format int32 */
   plexServerId: number;
   serverName: string;
+}
+
+export interface PlexServerLocationDTO {
+  city?: null | string;
+  countryCode?: null | string;
+  timeZone?: null | string;
 }
 
 export interface PlexServerSettingItemModule {
@@ -2376,6 +2400,15 @@ export interface ResultDTOOfPlexMediaStatisticsDTO {
   value?: null | PlexMediaStatisticsDTO;
 }
 
+export interface ResultDTOOfPlexServerCapabilitiesDTO {
+  errors: IReadOnlyListOfErrorDTO;
+  isSuccess: boolean;
+  /** @format int32 */
+  statusCode: number;
+  successes: IReadOnlyListOfSuccessDTO;
+  value?: null | PlexServerCapabilitiesDTO;
+}
+
 export interface ResultDTOOfPlexServerConnectionDTO {
   errors: IReadOnlyListOfErrorDTO;
   isSuccess: boolean;
@@ -2392,6 +2425,15 @@ export interface ResultDTOOfPlexServerDTO {
   statusCode: number;
   successes: IReadOnlyListOfSuccessDTO;
   value?: null | PlexServerDTO;
+}
+
+export interface ResultDTOOfPlexServerLocationDTO {
+  errors: IReadOnlyListOfErrorDTO;
+  isSuccess: boolean;
+  /** @format int32 */
+  statusCode: number;
+  successes: IReadOnlyListOfSuccessDTO;
+  value?: null | PlexServerLocationDTO;
 }
 
 export interface ResultDTOOfPlexServerStatusDTO {
