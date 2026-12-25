@@ -368,7 +368,9 @@ public class CleanUpDownloadTaskFoldersPhotoUnitTests : BaseCommandUnitTest<Clea
     }
 
     [Test]
-    public async Task ShouldRemoveAllEmptyPhotoAncestors_WithoutDeletingPhotosCategoryRoot()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldRemoveAllEmptyPhotoAncestors_WithoutDeletingPhotosCategoryRoot(bool leafAlreadyRemoved)
     {
         // Arrange
         await SetupDatabase(88107, config => config.PlexPhotoLibraryCount = 1);
@@ -393,7 +395,10 @@ public class CleanUpDownloadTaskFoldersPhotoUnitTests : BaseCommandUnitTest<Clea
         var parentDirectory = Path.GetDirectoryName(directDirectory)!;
         var ancestorDirectory = Path.GetDirectoryName(parentDirectory)!;
         var categoryDirectory = file.DirectoryMeta.GetDownloadCategoryDirectory(file.DownloadTaskType);
-        SetupFileSystem(fs => fs.AddDirectory(directDirectory));
+        SetupFileSystem(fs => fs.AddDirectory(leafAlreadyRemoved ? parentDirectory : directDirectory));
+        var fs = Mock.Container.Resolve<IFileSystem>();
+        fs.Directory.Exists(directDirectory).ShouldBe(!leafAlreadyRemoved);
+        fs.Directory.Exists(parentDirectory).ShouldBeTrue();
 
         // Act
         var result = await TestHandlerExecuteAsync(new CleanUpDownloadTaskFoldersCommand(file.ToKey()));
@@ -401,7 +406,6 @@ public class CleanUpDownloadTaskFoldersPhotoUnitTests : BaseCommandUnitTest<Clea
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
-        var fs = Mock.Container.Resolve<IFileSystem>();
         fs.Directory.Exists(directDirectory).ShouldBeFalse();
         fs.Directory.Exists(parentDirectory).ShouldBeFalse();
         fs.Directory.Exists(ancestorDirectory).ShouldBeFalse();

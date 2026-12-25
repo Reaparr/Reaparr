@@ -886,6 +886,49 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
     }
 
     [Test]
+    public async Task ShouldSkipCleanupAndContinueQueue_WhenCompletionIsNotCommitted()
+    {
+        // Arrange
+        await SetupDatabase(11006, c => c.MovieDownloadTasksCount = 1);
+        var dbContext = IDbContext;
+        var target = await dbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        target.DownloadStatus = DownloadStatus.MoveFinished;
+        dbContext.Entry(target).State = EntityState.Modified;
+        await dbContext.SaveChangesAsync(CancellationToken);
+        var key = target.ToKey();
+        var context = SetupJobContext(key);
+        var movedFile = new MovedDownloadFile(target.DestinationFilePath, 4);
+
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.Is<MoveDownloadFileFromFileTaskCommand>(c => c.Key == key), CancellationToken.None))
+            .ReturnsAsync(Result.Ok(movedFile))
+            .Verifiable(Times.Once());
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Setup(x => x.OnFileMovedAsync(key, movedFile.FilePath, movedFile.FinalBytes))
+            .ReturnsAsync((false, Result.Ok()))
+            .Verifiable(Times.Once());
+        Mock.Mock<IMoveDownloadFileQueue>()
+            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+
+        // Act
+        await Sut.Execute(context, context.CancellationToken);
+
+        // Assert
+        context.Result.ShouldBeNull();
+        (await dbContext.GetDownloadTaskStatusAsync(key, CancellationToken)).ShouldBe(DownloadStatus.MoveFinished);
+        Mock.Mock<ICommandExecutor>()
+            .Verify(
+                x => x.Send(It.IsAny<CleanUpDownloadTaskFoldersCommand>(), It.IsAny<CancellationToken>()),
+                Times.Never()
+            );
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+        Mock.Mock<IMoveDownloadFileQueue>().Verify();
+    }
+
+    [Test]
     [Arguments(DownloadTaskType.MovieData, false)]
     [Arguments(DownloadTaskType.EpisodeData, false)]
     [Arguments(DownloadTaskType.MusicTrackData, false)]
