@@ -396,16 +396,14 @@ public class CompareMoviePlexLibraryCommandOwnershipUnitTests : BaseCommandUnitT
         await SetOwnedOverrideAsync(ownedLibrary.PlexServerId, true);
         await SetLibraryContentChangedAtAsync(remoteLibrary.Id, remoteContentChangedAt);
         await SetLibraryContentChangedAtAsync(ownedLibrary.Id, ownedContentChangedAt);
-        dbContext.PlexComparisonScopes.Add(
-            new PlexComparisonState
-            {
-                Id = 0,
-                RemotePlexLibraryId = remoteLibrary.Id,
-                OwnedPlexLibraryId = ownedLibrary.Id,
-                MediaType = PlexMediaType.Movie,
-                CompletedAt = new DateTime(2026, 7, 20, 22, 19, 16, DateTimeKind.Utc),
-            }
-        );
+        var previousScope = new PlexComparisonState
+        {
+            RemotePlexLibraryId = remoteLibrary.Id,
+            OwnedPlexLibraryId = ownedLibrary.Id,
+            MediaType = PlexMediaType.Movie,
+            CompletedAt = DateTime.UnixEpoch,
+        };
+        dbContext.PlexComparisonScopes.Add(previousScope);
         await dbContext.SaveChangesAsync(CancellationToken);
 
         // Act
@@ -416,13 +414,12 @@ public class CompareMoviePlexLibraryCommandOwnershipUnitTests : BaseCommandUnitT
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.ShouldBeEmpty();
-        await IDbContext.PlexComparisonScopes.SingleAsync(
-            x =>
-                x.RemotePlexLibraryId == remoteLibrary.Id
-                && x.OwnedPlexLibraryId == ownedLibrary.Id
-                && x.MediaType == PlexMediaType.Movie,
-            CancellationToken
-        );
+        var scope = await IDbContext.PlexComparisonScopes.SingleAsync(CancellationToken);
+        scope.Id.ShouldBe(previousScope.Id);
+        scope.RemotePlexLibraryId.ShouldBe(remoteLibrary.Id);
+        scope.OwnedPlexLibraryId.ShouldBe(ownedLibrary.Id);
+        scope.MediaType.ShouldBe(PlexMediaType.Movie);
+        scope.CompletedAt.ShouldBeGreaterThan(previousScope.CompletedAt);
     }
 
     private async Task<List<PlexMovie>> GetLibraryMoviesAsync(int plexLibraryId) =>

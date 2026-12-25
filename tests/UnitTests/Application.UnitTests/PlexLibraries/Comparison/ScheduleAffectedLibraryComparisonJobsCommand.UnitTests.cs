@@ -460,6 +460,8 @@ public class ScheduleAffectedLibraryComparisonJobsCommandUnitTests
     [Arguments(PlexMediaType.TvShow, "blocked")]
     [Arguments(PlexMediaType.TvShow, "running")]
     [Arguments(PlexMediaType.MusicArtist, "running")]
+    [Arguments(PlexMediaType.Movie, "paused")]
+    [Arguments(PlexMediaType.TvShow, "error")]
     [Arguments(PlexMediaType.TvShow, "finished")]
     public async Task ShouldKeepOneFutureComparison_WhenJobAlreadyExists(PlexMediaType type, string state)
     {
@@ -503,18 +505,26 @@ public class ScheduleAffectedLibraryComparisonJobsCommandUnitTests
             )
             .Verifiable(Times.Once());
         var triggerKey = new TriggerKey(key.Name, key.Group);
-        var pending = state is "queued" or "blocked";
+        var pending = state is "queued" or "blocked" or "paused";
+        var triggerState = state switch
+        {
+            "queued" => TriggerState.Normal,
+            "blocked" => TriggerState.Blocked,
+            "paused" => TriggerState.Paused,
+            "running" => TriggerState.Executing,
+            "error" => TriggerState.Error,
+            "finished" => TriggerState.Complete,
+            _ => throw new ArgumentOutOfRangeException(nameof(state)),
+        };
         var trigger = new TriggerHeader(
             triggerKey,
             key,
             null,
             "SIMPLE",
-            state == "blocked" ? TriggerState.Blocked
-                : pending ? TriggerState.Normal
-                : TriggerState.Complete,
+            triggerState,
             DateTimeOffset.UnixEpoch,
             null,
-            pending ? DateTimeOffset.UtcNow.AddMinutes(1) : null,
+            state is "queued" or "blocked" ? DateTimeOffset.UtcNow.AddMinutes(1) : null,
             null,
             null,
             5,
@@ -524,14 +534,15 @@ public class ScheduleAffectedLibraryComparisonJobsCommandUnitTests
         );
         scheduler
             .Setup(x => x.QueryTriggers(It.Is<TriggerQuery>(q => q.Job == key), CancellationToken))
-            .ReturnsAsync(new PagedResult<TriggerHeader>([trigger], false));
+            .ReturnsAsync(new PagedResult<TriggerHeader>([trigger], false))
+            .Verifiable(Times.Once());
         var before = DateTimeOffset.UtcNow;
         scheduler
             .Setup(x => x.RescheduleJob(triggerKey, It.IsAny<ITrigger>(), CancellationToken))
             .ReturnsAsync(state == "finished" ? null : before.AddMinutes(2));
         if (state == "finished")
         {
-            scheduler.Setup(x => x.Exists(key, CancellationToken)).ReturnsAsync(false);
+            scheduler.Setup(x => x.Exists(key, CancellationToken)).ReturnsAsync(false).Verifiable(Times.Once());
             scheduler
                 .Setup(x =>
                     x.ScheduleJobs(
@@ -572,6 +583,7 @@ public class ScheduleAffectedLibraryComparisonJobsCommandUnitTests
                 ),
             state == "finished" ? Times.Once() : Times.Never()
         );
+        scheduler.VerifyNoOtherCalls();
     }
 
     [Test]
@@ -666,7 +678,61 @@ public class ScheduleAffectedLibraryComparisonJobsCommandUnitTests
     }
 
     [Test]
-    public async Task ShouldScheduleRemainingPairs_WhenConcurrentSyncCausesObjectAlreadyExists()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldPreserveSchedulerErrorWithoutRetry_WhenBatchFailsOrIsCancelled(bool cancelled)
+    {
+        // Arrange
+        await SetupDatabase(91119, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexMovieLibraryCount = 1;
+        });
+        using var db = IDbContext;
+        var libraries = await db.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        libraries.Count.ShouldBe(2);
+        var remote = libraries[0];
+        var owned = libraries[1];
+        await SetOwnedOverrideAsync(remote.PlexServerId, false);
+        await SetOwnedOverrideAsync(owned.PlexServerId, true);
+        var key = PlexLibraryComparisonJob.GetJobKey(owned.Id, remote.Id);
+        Exception failure = cancelled
+            ? new OperationCanceledException(CancellationToken)
+            : new SchedulerException("Batch failed");
+        var scheduler = Mock.Mock<IScheduler>();
+        scheduler
+            .Setup(x => x.QueryJobs(It.IsAny<JobQuery>(), CancellationToken))
+            .ReturnsAsync(new PagedResult<JobHeader>([], false))
+            .Verifiable(Times.Once());
+        scheduler.Setup(x => x.Exists(key, CancellationToken)).ReturnsAsync(false).Verifiable(Times.Once());
+        scheduler
+            .Setup(x =>
+                x.ScheduleJobs(
+                    It.Is<IReadOnlyDictionary<IJobDetail, IReadOnlyCollection<ITrigger>>>(jobs =>
+                        jobs.Single().Key.Key == key && jobs.Single().Value.Single().JobKey == key
+                    ),
+                    It.Is<ScheduleJobOptions>(options => !options.Replace),
+                    CancellationToken
+                )
+            )
+            .ThrowsAsync(failure)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new ScheduleAffectedLibraryComparisonJobsCommand(remote.Id));
+
+        // Assert
+        result.IsSuccess.ShouldBeFalse();
+        result.IsCancelled.ShouldBe(cancelled);
+        result.Errors.Single().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(failure);
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldScheduleRemainingPairs_WhenConcurrentSyncCausesObjectAlreadyExists(bool remainingFails)
     {
         // Arrange
         await SetupDatabase(91116, config =>
@@ -708,24 +774,30 @@ public class ScheduleAffectedLibraryComparisonJobsCommandUnitTests
             )
             .ThrowsAsync(new ObjectAlreadyExistsException("Concurrent sync already scheduled job"))
             .Verifiable(Times.Once());
-        scheduler
-            .Setup(x =>
-                x.ScheduleJob(
-                    It.Is<IJobDetail>(detail => detail.Key == remainingKey),
-                    It.IsAny<ITrigger>(),
-                    It.IsAny<ScheduleJobOptions>(),
-                    CancellationToken
-                )
+        var failure = new SchedulerException("Remaining comparison could not be scheduled");
+        var remaining = scheduler.Setup(x =>
+            x.ScheduleJob(
+                It.Is<IJobDetail>(detail => detail.Key == remainingKey),
+                It.Is<ITrigger>(trigger => trigger.JobKey == remainingKey),
+                It.IsAny<ScheduleJobOptions>(),
+                CancellationToken
             )
-            .ReturnsAsync(DateTimeOffset.UtcNow.AddMinutes(2))
-            .Verifiable(Times.Once());
+        );
+        if (remainingFails)
+            remaining.ThrowsAsync(failure).Verifiable(Times.Once());
+        else
+            remaining.ReturnsAsync(DateTimeOffset.UtcNow.AddMinutes(2)).Verifiable(Times.Once());
 
         // Act
         var result = await TestHandlerExecuteAsync(new ScheduleAffectedLibraryComparisonJobsCommand(libraries[0].Id));
 
         // Assert
-        result.IsSuccess.ShouldBeTrue(result.ToString());
-        result.Errors.ShouldBeEmpty();
+        result.IsSuccess.ShouldBe(!remainingFails, result.ToString());
+        result.IsCancelled.ShouldBeFalse();
+        if (remainingFails)
+            result.Errors.Single().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(failure);
+        else
+            result.Errors.Count.ShouldBe(0);
         scheduler.Verify();
     }
 
