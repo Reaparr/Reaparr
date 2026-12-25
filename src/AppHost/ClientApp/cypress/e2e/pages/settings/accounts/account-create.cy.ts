@@ -203,6 +203,10 @@ describe('Add Plex account to Reaparr', () => {
 			statusCode: 200,
 			body: generateResultDTO({ ...plexAccount, isValidated: true }),
 		}).as('createAccount');
+		cy.intercept('GET', PlexAccountPaths.getAllPlexAccountsEndpoint(), {
+			statusCode: 200,
+			body: generateResultDTO([{ ...plexAccount, isValidated: true }]),
+		});
 
 		cy.getCy('account-dialog-save-button').click();
 		cy.getCy('account-dialog-form').should('not.exist');
@@ -214,6 +218,16 @@ describe('Add Plex account to Reaparr', () => {
 			expect(interception.request.body.is2Fa).to.equal(true);
 			expect(interception.request.body.displayName).to.equal(plexAccount.displayName);
 		});
+		cy.getCy('check-server-connection-dialog-progress').should('be.visible');
+		cy.hubPublish('notifications', MessageTypes.PlexServerDiscoveryFailed, plexAccount.id + 1);
+		cy.getCy('check-server-connection-dialog-progress').should('be.visible');
+		cy.hubPublish('notifications', MessageTypes.PlexServerDiscoveryFailed, plexAccount.id);
+		cy.getCy('check-server-connection-dialog-result').should('be.visible').and('contain.text', 'couldn’t retrieve its Plex servers');
+		cy.getCy('check-server-connection-dialog-progress').should('not.exist');
+		cy.getCy('check-server-connection-dialog-hide-btn').click();
+		cy.getCy('check-server-connection-dialog').should('not.exist');
+		cy.getCy('account-card-id-99').scrollIntoView();
+		cy.getCy('account-card-id-99').should('be.visible');
 	});
 
 	it('Should create an Account when a valid token is added manually', () => {

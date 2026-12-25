@@ -79,18 +79,21 @@ public class CreatePlexAccountEndpoint : Endpoint<CreatePlexAccountEndpointReque
     private readonly ILogger _log;
     private readonly IReaparrDbContext _dbContext;
     private readonly ICommandExecutor _commandExecutor;
+    private readonly INotificationHubService _notificationHubService;
     private readonly ITelemetry _telemetry;
 
     public CreatePlexAccountEndpoint(
         ILogger log,
         IReaparrDbContext dbContext,
         ICommandExecutor commandExecutor,
+        INotificationHubService notificationHubService,
         ITelemetry telemetry
     )
     {
         _log = log.ForContext<CreatePlexAccountEndpoint>();
         _dbContext = dbContext;
         _commandExecutor = commandExecutor;
+        _notificationHubService = notificationHubService;
         _telemetry = telemetry;
     }
 
@@ -186,8 +189,12 @@ public class CreatePlexAccountEndpoint : Endpoint<CreatePlexAccountEndpointReque
             ct
         );
 
-        if (inspectResult.IsFailed)
+        if (inspectResult.IsCancelledOrFailed)
+        {
+            inspectResult.LogIfFailed();
             _log.Here()
                 .Error("Failed to queue inspect server job for PlexAccount with id {PlexAccountId}", plexAccountDb.Id);
+            await _notificationHubService.SendPlexServerDiscoveryFailedAsync(plexAccountDb.Id);
+        }
     }
 }

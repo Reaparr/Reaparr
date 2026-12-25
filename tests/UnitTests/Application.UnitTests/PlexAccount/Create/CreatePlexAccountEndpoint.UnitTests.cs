@@ -38,6 +38,11 @@ public class CreatePlexAccountEndpointUnitTests
             .Setup(x => x.Send(It.IsAny<InspectAllPlexServersByAccountIdCommand>(), CancellationToken))
             .ReturnsAsync(inspectionFails ? Result.Fail("Inspection failed") : Result.Ok())
             .Verifiable(Times.Once());
+        var notifications = Mock.Mock<INotificationHubService>();
+        notifications
+            .Setup(x => x.SendPlexServerDiscoveryFailedAsync(It.Is<int>(id => id > 0)))
+            .Returns(Task.CompletedTask)
+            .Verifiable(inspectionFails ? Times.Once() : Times.Never());
 
         // Act
         var endpointResult = await TestEndpointHandleAsync(createPlexAccountDTO);
@@ -66,6 +71,11 @@ public class CreatePlexAccountEndpointUnitTests
         commands.Verify(
             x => x.Send(new InspectAllPlexServersByAccountIdCommand(createdAccount.Id), CancellationToken),
             Times.Once()
+        );
+        notifications.Verify();
+        notifications.Verify(
+            x => x.SendPlexServerDiscoveryFailedAsync(createdAccount.Id),
+            inspectionFails ? Times.Once : Times.Never
         );
         Mock.Mock<ITelemetry>()
             .Verify(

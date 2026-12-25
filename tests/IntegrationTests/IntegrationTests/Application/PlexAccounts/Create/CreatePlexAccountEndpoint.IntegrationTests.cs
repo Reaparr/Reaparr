@@ -136,8 +136,9 @@ public class CreatePlexAccountEndpointIntegrationTests : BaseIntegrationTests
                 .PlexServerIds.ShouldBe([server.Id]);
         var notifications = (MockNotificationHubService)container.Resolve<INotificationHubService>();
         notifications.AccountsWithoutServers.ShouldBeEmpty();
-        notifications.RefreshNotificationList
-            .Where(x => x is RefreshDataType.PlexAccount or RefreshDataType.PlexLibrary)
+        notifications.FailedServerDiscoveries.ShouldBeEmpty();
+        notifications
+            .RefreshNotificationList.Where(x => x is RefreshDataType.PlexAccount or RefreshDataType.PlexLibrary)
             .ShouldBe([RefreshDataType.PlexAccount, RefreshDataType.PlexLibrary]);
     }
 
@@ -442,10 +443,13 @@ public class CreatePlexAccountEndpointIntegrationTests : BaseIntegrationTests
     }
 
     [Test]
-    public async Task ShouldReturnCreatedAccount_WhenSuccessful()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldReturnCreatedAccount_WhenDiscoveryIsEmptyOrFails(bool discoveryFails)
     {
         // Arrange
         var seed = new Seed(33333);
+        var queries = new ConcurrentBag<string>();
         using var container = await CreateContainer(seed.Next(), config =>
         {
             config.DatabaseOptions = x =>
@@ -454,12 +458,26 @@ public class CreatePlexAccountEndpointIntegrationTests : BaseIntegrationTests
                 x.PlexAccountCount = 0;
             };
 
-            config.BaseMockHttpClientOptions = x =>
-            {
-                x.PlexServerAccessCount = 0;
-            };
+            config.HttpClientOptions = (handler, _) =>
+                handler
+                    .SetupRequestAnyQuery(HttpMethod.Get, new Uri("https://plex.tv/api/v2/resources"))
+                    .ReturnsAsync(
+                        (HttpRequestMessage request, CancellationToken _) =>
+                        {
+                            queries.Add(string.Join('&', request.RequestUri!.Query.TrimStart('?').Split('&').Order()));
+                            return discoveryFails
+                                ? new { error = "Discovery failed" }.ToJsonHttpResponse(
+                                    request,
+                                    HttpStatusCode.BadRequest
+                                )
+                                : Array.Empty<string>().ToJsonHttpResponse(request, HttpStatusCode.OK);
+                        }
+                    );
         });
 
+        using var before = container.DbContext;
+        (await before.PlexAccounts.AnyAsync()).ShouldBeFalse();
+        (await before.PlexServers.IgnoreQueryFilters().AnyAsync()).ShouldBeFalse();
         var plexAccount = FakeData.GetPlexAccount(seed.Next()).Generate();
         var request = new CreatePlexAccountEndpointRequest
         {
@@ -493,6 +511,8 @@ public class CreatePlexAccountEndpointIntegrationTests : BaseIntegrationTests
         response.Response.StatusCode.ShouldBe(HttpStatusCode.Created);
         response.Result.IsSuccess.ShouldBeTrue();
         response.Result.Value.ShouldNotBeNull();
+        response.Result.Errors.ShouldBeEmpty();
+        response.Result.StatusCode.ShouldBe(StatusCodes.Status201Created);
         response.Result.Value.DisplayName.ShouldBe(request.DisplayName);
         response.Result.Value.Username.ShouldBe(request.Username);
         response.Result.Value.Email.ShouldBe(request.Email);
@@ -504,10 +524,19 @@ public class CreatePlexAccountEndpointIntegrationTests : BaseIntegrationTests
         response.Result.Value.Is2Fa.ShouldBe(request.Is2Fa);
         response.Result.Value.Id.ShouldBeGreaterThan(0);
 
-        var notifications = container.Resolve<INotificationHubService>() as MockNotificationHubService;
-        notifications.ShouldNotBeNull();
-        await WaitForDatabaseConditionAsync(() => notifications.AccountsWithoutServers.Count > 0);
-        notifications.AccountsWithoutServers.Single().ShouldBe(response.Result.Value.Id);
+        var notifications = (MockNotificationHubService)container.Resolve<INotificationHubService>();
+        await WaitForDatabaseConditionAsync(() =>
+            notifications.AccountsWithoutServers.Count > 0 || notifications.FailedServerDiscoveries.Count > 0
+        );
+        queries.Order().ShouldBe(["", "includeHttps=1&includeIPv6=1&includeRelay=1"]);
+        var accountId = response.Result.Value.Id;
+        notifications.FailedServerDiscoveries.ToArray().ShouldBe(discoveryFails ? [accountId] : Array.Empty<int>());
+        notifications.AccountsWithoutServers.ToArray().ShouldBe(discoveryFails ? Array.Empty<int>() : [accountId]);
+        using var after = container.DbContext;
+        var saved = await after.PlexAccounts.SingleAsync();
+        (saved.Id, saved.Uuid).ShouldBe((accountId, request.Uuid));
+        (await after.PlexAccountServers.AnyAsync()).ShouldBeFalse();
+        (await after.PlexServers.IgnoreQueryFilters().AnyAsync()).ShouldBeFalse();
         container.MockProgressHubService.JobStatusUpdateList.ShouldNotContain(x =>
             x.JobType == JobTypes.InspectPlexServerJob
         );

@@ -82,4 +82,8 @@ public enum MessageTypes
     /// <summary>Account discovery finished without any servers to inspect.</summary>
     [JsonStringEnumMemberName(nameof(NoAccessiblePlexServers))]
     NoAccessiblePlexServers = 13,
+
+    /// <summary>Account discovery failed before server inspection started.</summary>
+    [JsonStringEnumMemberName(nameof(PlexServerDiscoveryFailed))]
+    PlexServerDiscoveryFailed = 14,
 }

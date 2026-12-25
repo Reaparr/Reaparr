@@ -10,6 +10,9 @@ public interface INotificationHubService
     /// <summary>Reports that discovery finished without any servers to inspect for a new account.</summary>
     Task SendNoAccessiblePlexServersAsync(int plexAccountId);
 
+    /// <summary>Reports that discovery stopped before inspection could start for a new account.</summary>
+    Task SendPlexServerDiscoveryFailedAsync(int plexAccountId);
+
     /// <summary>
     /// Sends a refresh data notification to the front-end. Refresh notifications are intentionally
     /// non-cancellable so callers can notify clients after committing state changes.

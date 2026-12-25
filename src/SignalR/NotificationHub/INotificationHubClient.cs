@@ -14,6 +14,9 @@ public interface INotificationHubClient
     /// <summary>Reports that a new account has no accessible servers to inspect.</summary>
     Task NoAccessiblePlexServers(int plexAccountId);
 
+    /// <summary>Reports that server discovery failed for the newly created account.</summary>
+    Task PlexServerDiscoveryFailed(int plexAccountId);
+
     /// <summary>
     ///  Refreshes the notification.
     /// </summary>
