@@ -34,33 +34,26 @@ public class CreateDefaultAppUserCommandHandler : ICommandHandler<CreateDefaultA
 
     public async Task<Result> ExecuteAsync(CreateDefaultAppUserCommand command, CancellationToken cancellationToken)
     {
-        if (_authenticationSettings.ResetCredentials)
-        {
-            _log.Here()
-                .Warning(
-                    "Setting: {ResetCredentials} has been enabled! Resetting Reaparr app username and password!",
-                    nameof(_authenticationSettings.ResetCredentials)
-                );
-            var toBeDeletedUser = await _userService.GetFirstUserAsync(cancellationToken);
-            if (toBeDeletedUser != null)
-            {
-                _log.Here().Information("Reaparr app user was found, deleting now and creating the default one");
-                await _userService.DeleteAsync(toBeDeletedUser);
-            }
-        }
-
-        // Create default roles if they don't exist
         var adminRole = DefaultUserAppCredentials.DefaultAdminRole;
-        var defaultRoles = new[] { adminRole };
-        foreach (var role in defaultRoles)
+        if (!await _roleService.RoleExistsAsync(adminRole))
         {
-            if (!await _roleService.RoleExistsAsync(role))
-            {
-                await _roleService.CreateAsync(new IdentityRole(role));
-            }
+            var roleResult = await _roleService.CreateAsync(new IdentityRole(adminRole));
+            if (!roleResult.Succeeded)
+                return Result.Fail(roleResult.Errors.Select(e => e.Description));
         }
 
-        // Create default user
+        var reset = _authenticationSettings.ResetCredentials;
+        var user = await _userService.GetFirstUserAsync(cancellationToken);
+        if (user is not null)
+        {
+            if (!reset)
+                return Result.Ok();
+
+            _log.Here().Warning("Resetting the Reaparr app credentials");
+            var deleteResult = await _userService.DeleteAsync(user);
+            if (!deleteResult.Succeeded)
+                return Result.Fail(deleteResult.Errors.Select(e => e.Description));
+        }
         var defaultUsername = DefaultUserAppCredentials.DefaultUsername;
         var defaultPassword = DefaultUserAppCredentials.DefaultPassword;
         var defaultUser = new AppUser
@@ -71,40 +64,25 @@ public class CreateDefaultAppUserCommandHandler : ICommandHandler<CreateDefaultA
             EmailConfirmed = true,
         };
 
-        var user = await _userService.GetFirstUserAsync(cancellationToken);
-        if (user is null)
-        {
-            var result = await _userService.CreateAsync(defaultUser, defaultPassword);
-            if (result.Succeeded)
-            {
-                await _userService.AddToRoleAsync(defaultUser, adminRole);
-                _log.Here()
-                    .Warning(
-                        "APP USER CREATED: user \"{DefaultUserName}\" with password \"{DefaultPassword}\" created successfully, make sure to update this default user!",
-                        defaultUsername,
-                        defaultPassword
-                    );
-            }
-            else
-            {
-                _log.Here().Error("Failed to create default user {DefaultUserName}:", defaultUsername);
+        var createResult = await _userService.CreateAsync(defaultUser, defaultPassword);
+        if (!createResult.Succeeded)
+            return Result.Fail(createResult.Errors.Select(e => e.Description));
 
-                foreach (var error in result.Errors)
-                {
-                    _log.Here().Error(" - {Error}", error.Description);
-                }
-            }
+        var assignment = await _userService.AddToRoleAsync(defaultUser, adminRole);
+        if (!assignment.Succeeded)
+        {
+            // A partial first-run account would be mistaken for an initialized user on the next boot.
+            var failure = Result.Fail(assignment.Errors.Select(e => e.Description));
+            var cleanup = await _userService.DeleteAsync(defaultUser);
+            if (!cleanup.Succeeded)
+                failure.WithErrors(cleanup.Errors.Select(e => e.Description));
+            return failure;
         }
 
-        if (_authenticationSettings.ResetCredentials)
-        {
-            _log.Here()
-                .Information(
-                    "Setting: {ResetCredentials} back to false!",
-                    nameof(_authenticationSettings.ResetCredentials)
-                );
+        _log.Here()
+            .Warning("Created the default Reaparr app user {DefaultUserName}. Change its credentials", defaultUsername);
+        if (reset)
             _authenticationSettings.ResetCredentials = false;
-        }
 
         return Result.Ok();
     }
