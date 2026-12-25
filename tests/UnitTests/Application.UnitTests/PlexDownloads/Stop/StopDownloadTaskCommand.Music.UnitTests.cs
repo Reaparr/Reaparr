@@ -126,4 +126,105 @@ public class StopDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<StopDow
                 Times.Never()
             );
     }
+
+    [Test]
+    public async Task ShouldStopDownloadingAndMovingSiblingsButExcludeIdleSibling_WhenStoppingMusicArtist()
+    {
+        // Arrange
+        await SetupDatabase(88221, c =>
+        {
+            c.PlexMusicLibraryCount = 1;
+            c.MusicArtistDownloadTasksCount = 1;
+            c.MusicAlbumDownloadTasksCount = 3;
+            c.MusicTrackDownloadTasksCount = 1;
+            c.MusicTrackFileDownloadTasksCount = 1;
+        });
+        var dbContext = IDbContext;
+        var musicFiles = await dbContext
+            .DownloadTaskMusicTrackFiles.Include(x => x.Parent)
+                .ThenInclude(x => x!.Parent)
+                    .ThenInclude(x => x!.Parent)
+            .OrderBy(x => x.PlexApiRatingKey)
+            .ToArrayAsync(CancellationToken);
+        musicFiles.Length.ShouldBe(3);
+        var target = musicFiles[0];
+        var moveTarget = musicFiles[1];
+        var control = musicFiles[2];
+        var artist = target.Parent!.Parent!.Parent!;
+        target.DataReceived = 128;
+        dbContext.Entry(target).State = EntityState.Modified;
+        moveTarget.FileDataTransferred = 64;
+        moveTarget.CurrentFileTransferBytesOffset = 64;
+        dbContext.Entry(moveTarget).State = EntityState.Modified;
+        await dbContext.SaveChangesAsync(CancellationToken);
+        await dbContext.SetDownloadStatus(target.ToKey(), DownloadStatus.Downloading);
+        await dbContext.SetDownloadStatus(moveTarget.ToKey(), DownloadStatus.Moving);
+        var selected = await dbContext.GetDownloadableChildTaskKeys(artist.ToKey(), CancellationToken);
+        selected.Select(x => x.Id).Order().ShouldBe(new[] { target.Id, moveTarget.Id, control.Id }.Order());
+        foreach (var key in selected)
+        {
+            Mock.Mock<IDownloadTaskScheduler>()
+                .Setup(x => x.IsDownloading(key, CancellationToken))
+                .ReturnsAsync(key.Id == target.Id)
+                .Verifiable(Times.Once());
+            Mock.Mock<IMoveDownloadFileScheduler>()
+                .Setup(x => x.IsDownloadFileMoving(key, CancellationToken))
+                .ReturnsAsync(key.Id == moveTarget.Id)
+                .Verifiable(Times.Once());
+        }
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Setup(x => x.StopDownloadTaskJob(target.ToKey(), CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        Mock.Mock<IMoveDownloadFileScheduler>()
+            .Setup(x => x.StopMoveDownloadFileJob(moveTarget.ToKey(), CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        foreach (var key in new[] { target.ToKey(), moveTarget.ToKey() })
+        {
+            Mock.Mock<ICommandExecutor>()
+                .Setup(x =>
+                    x.Send(
+                        It.Is<DeleteDownloadTaskFilesCommand>(c => c.Keys.SequenceEqual(new[] { key })),
+                        CancellationToken
+                    )
+                )
+                .ReturnsAsync(Result.Ok())
+                .Verifiable(Times.Once());
+            Mock.Mock<IDownloadTaskUpdateDispatcher>()
+                .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Stopped, CancellationToken))
+                .Returns(Task.CompletedTask)
+                .Verifiable(Times.Once());
+        }
+        Mock.Mock<IMoveDownloadFileQueue>()
+            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new StopDownloadTaskCommand(artist.Id));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var afterTarget = (await dbContext.GetDownloadTaskFileAsync(target.ToKey(), CancellationToken))!;
+        afterTarget.DownloadStatus.ShouldBe(DownloadStatus.Stopped);
+        afterTarget.DataReceived.ShouldBe(0);
+        var afterMove = (await dbContext.GetDownloadTaskFileAsync(moveTarget.ToKey(), CancellationToken))!;
+        afterMove.DownloadStatus.ShouldBe(DownloadStatus.Stopped);
+        afterMove.FileDataTransferred.ShouldBe(0);
+        afterMove.CurrentFileTransferBytesOffset.ShouldBe(0);
+        (await dbContext.GetDownloadTaskFileAsync(control.ToKey(), CancellationToken))!.DownloadStatus.ShouldBe(
+            DownloadStatus.Queued
+        );
+        Mock.Mock<IDownloadTaskScheduler>().Verify();
+        Mock.Mock<IMoveDownloadFileScheduler>().Verify();
+        Mock.Mock<IMoveDownloadFileScheduler>().VerifyNoOtherCalls();
+        Mock.Mock<IMoveDownloadFileQueue>().Verify();
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+        Mock.Mock<IDownloadTaskScheduler>().VerifyNoOtherCalls();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
+    }
 }
