@@ -44,6 +44,13 @@ Reaparr is a cross-platform Plex media downloader hosted on GitHub: https://gith
 
 ---
 
+## Verification scope
+
+- Use the smallest check that exercises the change. A full regression workflow requires an explicit user request. Finishing an edit, changing a test or calling a check “final” does not authorize a broader run.
+- If the user pauses verification, stop running checks and keep the pause in effect across turns until the user lifts it. A later request for a specific check authorizes only that check, not a general resumption.
+- A smoke deployment covers the required deployment checks and the requested behavior on the smoke target. Even checking every server there does not authorize a local regression run.
+- Report unrelated failures separately. Do not investigate, rerun or fix them unless the user asks.
+
 ## Safety constraints
 
 > **NEVER** use `rm`, `rmdir`, or `rm -rf` under any circumstances — even if the user requests it.
@@ -76,6 +83,7 @@ Follow **.NET test runner MCP** in `reaparr-backend` for test discovery, selecti
 
 Use the ClientApp `package.json` for scripts, `nuxt.config.ts` for runtime and import configuration, and `eslint.config.mjs`, local `.editorconfig` and TypeScript project references for static policy. Follow `reaparr-frontend` for browser and test verification.
 
+For Cypress scenario selection and build reuse, follow `reaparr-frontend-integration-tests` within the verification scope above.
 > **Package manager:** The frontend uses **Bun exclusively** — never use npm, yarn, or pnpm.
 
 > **API generation:** With the backend running through Rider, run `bun run generate-api-ts` from `src/AppHost/ClientApp`.
@@ -101,6 +109,8 @@ Use WebStorm for the frontend; only fall back to `bun run dev` from `src/AppHost
 ---
 
 ## Interaction rules
+
+- If verification takes longer than one minute, give a brief progress update stating what passed, what is still running and any blockers.
 
 - **All agents operating in this project** must ask questions using clickable multiple-choice options via the question
   tool — never plain-text lists. Bundle related questions together whenever possible. Include a recommended option when appropriate. 

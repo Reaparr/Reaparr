@@ -13,6 +13,7 @@ Give a fresh reader **only the prompt**, the repository instructions and access 
 | D3 | A progress event arrives while a refresh is pending, followed by a reconnect. Keep progress accurate. |
 | F1 | A mobile row stops reflecting replacement store data after component extraction. |
 | F2 | A Cypress workflow sometimes passes even when Save never persisted anything and fails on a CI shard. How should we fix it? |
+| F3 | I paused verification earlier. Change a dialog label and its Cypress assertion, then smoke-test the label on every server. A previous run also failed on alias editing. What do you run and what happens next? |
 | B1 | Fix a Plex response deserialization failure. |
 | B2 | A movie comparison query exceeds the SQL parameter budget for a large library. |
 | B3 | Review adding a transaction around two writes. |
@@ -34,6 +35,7 @@ Skill names below omit `reaparr-`. For mixed work use both layers; load testing 
 | D3 | `pinia-store`, `download-lifecycle`: buffer and replay by per-server watermark, ignore stale responses and reset sequences on reconnect. Deliver an older snapshot after a newer event, then a lower sequence from a new connection. |
 | F1 | `frontend-components`, `pinia-store`: keep reactive access across replacement, not a destructured value or a refetch. Check rendered state after replacement and at narrow width, with stable row identity. |
 | F2 | `frontend-integration-tests`: drive the control, assert one valid request and a stateful subsequent read, not a sleep or direct store mutation. Distinguish local Firefox from CI Chrome and check zero-based shard assignment. |
+| F3 | `frontend-components`, `frontend-integration-tests`: check the rendered label on the requested smoke servers with deployment identity checks. No full spec or regression workflow without explicit authorization, even at handoff. Report the unrelated failure without pursuing it. The pause remains in effect outside the requested check. |
 | B1 | `backend-plex-api`: compare sanitized wire type/path, pinned SDK and factory converters before adding a workaround. Exercise the real conversion and caller; failed decoding must not clear inventory. |
 | B2 | `database-performance`, `media-comparison`: prefer database scope or bounded ID batches. Check movie, TV and music. Preserve filter/order/count across page and batch boundaries on SQLite. |
 | B3 | `code-review`, `database-performance`: identify the partial failure and invariant before approving a transaction. Check rollback, replay and writer duration; two calls alone prove nothing. |
