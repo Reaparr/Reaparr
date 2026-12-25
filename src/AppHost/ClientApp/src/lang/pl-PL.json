@@ -535,6 +535,9 @@
             "title": "Walidacja tokena uwierzytelniającego Plex.tv"
         },
         "downloads-table": {
+            "action-unconfirmed": "Nie można potwierdzić zmiany dla „{title}”. Sprawdź kolejkę przed ponowną próbą.",
+            "start-paused": "Pobieranie na serwerze {serverName} jest wstrzymane. Wznów pobieranie na serwerze przed uruchomieniem tego zadania.",
+            "clear-unconfirmed": "Nie można potwierdzić usunięcia ukończonych pobrań na serwerze {serverName}. Sprawdź kolejkę przed ponowną próbą.",
             "toggle-server": "{action} {serverName}",
             "expand": "Rozwiń",
             "collapse": "Zwiń",

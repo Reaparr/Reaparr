@@ -535,6 +535,9 @@
             "title": "Validierung des Plex.tv-Authentifizierungstokens"
         },
         "downloads-table": {
+            "action-unconfirmed": "Die Änderung an „{title}“ konnte nicht bestätigt werden. Prüfe vor einem erneuten Versuch die Warteschlange.",
+            "start-paused": "Downloads auf {serverName} sind pausiert. Setze die Downloads auf dem Server fort, bevor du diese Aufgabe startest.",
+            "clear-unconfirmed": "Es konnte nicht bestätigt werden, dass abgeschlossene Downloads auf {serverName} entfernt wurden. Prüfe vor einem erneuten Versuch die Warteschlange.",
             "toggle-server": "{action} {serverName}",
             "expand": "Erweitern",
             "collapse": "Reduzieren",

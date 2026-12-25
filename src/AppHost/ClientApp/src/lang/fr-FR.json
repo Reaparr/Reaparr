@@ -536,6 +536,9 @@
             "title": "Validation du jeton d'authentification Plex.tv"
         },
         "downloads-table": {
+            "action-unconfirmed": "Impossible de confirmer la modification de « {title} ». Vérifiez la file d’attente avant de réessayer.",
+            "start-paused": "Les téléchargements sont en pause sur {serverName}. Reprenez les téléchargements sur le serveur avant de démarrer cette tâche.",
+            "clear-unconfirmed": "Impossible de confirmer le retrait des téléchargements terminés sur {serverName}. Vérifiez la file d’attente avant de réessayer.",
             "toggle-server": "{action} {serverName}",
             "expand": "Développer",
             "collapse": "Réduire",
