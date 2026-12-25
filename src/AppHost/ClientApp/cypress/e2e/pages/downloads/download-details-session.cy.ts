@@ -182,6 +182,7 @@ describe('Download details opening ownership', () => {
 		const started = Promise.withResolvers<undefined>();
 		const released = Promise.withResolvers<undefined>();
 		let deleted = false;
+		let deleteAttempts = 0;
 		let held = false;
 		cy.then(() => {
 			const pathname = `/api/Download/logs/${first.id}`;
@@ -196,28 +197,30 @@ describe('Download details opening ownership', () => {
 				req.reply({ body: generateResultDTO(req.query.sinceId ? [] : [log(101, 'Original log')]), ...headers });
 			});
 			cy.intercept({ method: 'DELETE', pathname }, (req) => {
-				if (!deleted) return req.reply({ body: generateFailedResultDTO({}), ...headers });
-				req.reply({ body: generateResultDTO(null), ...headers });
+				if (++deleteAttempts === 1) return req.reply({ statusCode: 503, body: generateFailedResultDTO({ statusCode: 503 }), ...headers });
+				deleted = true;
+				req.reply({ body: generateResultDTO(1), ...headers });
 			}).as('deleteLogs');
 			visible(`column-actions-details-${first.id}`).click();
 		});
 		visible('download-details-dialog-tab-2').click();
 		cy.contains('Original log').should('be.visible');
+		const clear = () => {
+			cy.findByRole('button', { name: 'Delete all logs' }).click();
+			visible('confirmation-dialog-confirmation-button').click();
+			return cy.wait('@deleteLogs');
+		};
+		clear().its('response.statusCode').should('eq', 503);
+		cy.contains('.q-notification', 'Could not confirm log deletion. Reopen the download details').should('be.visible');
+		cy.contains('Original log').should('be.visible');
+		cy.contains('Logs deleted').should('not.exist');
 		cy.tick(1000);
 		cy.then(() => started.promise);
-		const clear = () => {
-			cy.get('.logs-toolbar button[aria-label*="Delete"]').click();
-			visible('confirmation-dialog-confirmation-button').click();
-			cy.wait('@deleteLogs');
-		};
-		clear();
-		cy.contains('Original log').should('be.visible');
-		cy.then(() => {
-			deleted = true;
-		});
-		clear();
+		cy.get('@deleteLogs.all').should('have.length', 1);
+		clear().its('response.statusCode').should('eq', 200);
+		cy.contains('.q-notification', 'Logs deleted').should('be.visible');
 		cy.then(() => released.resolve(undefined));
-		cy.wait('@oldPoll');
+		cy.wait('@oldPoll').its('request.query.sinceId').should('eq', '101');
 		cy.tick(1000);
 		cy.contains('New after clear').should('be.visible');
 		cy.get('.logs-panel').should('not.contain.text', 'Original log').and('not.contain.text', 'Deleted delayed log');

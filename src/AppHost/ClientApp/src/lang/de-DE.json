@@ -314,6 +314,7 @@
                 "copy-failed": "Der vollständige Protokollverlauf konnte nicht kopiert werden. Bitte erneut versuchen.",
                 "entry-copied-to-clipboard": "Log-Eintrag in die Zwischenablage kopiert",
                 "deleted": "Logs gelöscht",
+                "delete-unconfirmed": "Das Löschen der Logs konnte nicht bestätigt werden. Öffne die Download-Details erneut und prüfe die Logs vor einem erneuten Versuch.",
                 "no-logs": "Keine Logs für diese Download-Aufgabe gefunden.",
                 "delete-confirmation": {
                     "title": "Alle Logs löschen",
