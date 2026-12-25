@@ -113,4 +113,141 @@ public class PausePlexServerDownloadsCommandUnitTests : BaseCommandUnitTest<Paus
         Mock.Mock<ITelemetry>()
             .Verify(x => x.ServerDownloadControlProcessed(server.Id, TelemetryAction.Pause, true), Times.Never());
     }
+
+    [Test]
+    [Arguments(0)]
+    [Arguments(-1)]
+    public async Task ShouldRejectRequestWithoutPausing_WhenServerIdIsNotPositive(int serverId)
+    {
+        // Arrange
+        await SetupDatabase(42215);
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new PausePlexServerDownloadsCommand(serverId));
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(2);
+        result.Has404NotFoundError().ShouldBeFalse();
+
+        (await IDbContext.PlexServers.SingleAsync(CancellationToken)).IsDownloadsPausedByUser.ShouldBeFalse();
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Verify(x => x.GetCurrentlyDownloadingKeysByServer(It.IsAny<int>()), Times.Never());
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<PauseDownloadTaskCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.ServerDownloadControlProcessed(It.IsAny<int>(), It.IsAny<TelemetryAction>(), It.IsAny<bool>()),
+                Times.Never()
+            );
+    }
+
+    [Test]
+    public async Task ShouldReturnNotFoundWithoutMutation_WhenServerDoesNotExist()
+    {
+        // Arrange
+        await SetupDatabase(42216);
+        const int missingServerId = 999_999;
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new PausePlexServerDownloadsCommand(missingServerId));
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Has404NotFoundError().ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<PauseDownloadTaskCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+
+        (await IDbContext.PlexServers.SingleAsync(CancellationToken)).IsDownloadsPausedByUser.ShouldBeFalse();
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Verify(x => x.GetCurrentlyDownloadingKeysByServer(It.IsAny<int>()), Times.Never());
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.ServerDownloadControlProcessed(It.IsAny<int>(), It.IsAny<TelemetryAction>(), It.IsAny<bool>()),
+                Times.Never()
+            );
+    }
+
+    [Test]
+    public async Task ShouldPauseServerAndStopEveryDownloadingJob_WhenMultipleDownloadsAreActive()
+    {
+        // Arrange
+        await SetupDatabase(42217, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieDownloadTasksCount = 3;
+        });
+        var db = IDbContext;
+        var server = await db.PlexServers.AsNoTracking().SingleAsync(CancellationToken);
+        var files = await db.DownloadTaskMovieFile.AsNoTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        files.Count.ShouldBe(3);
+        server.IsDownloadsPausedByUser.ShouldBeFalse();
+        var keys = files.Select(x => x.ToKey()).ToList();
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(server.Id))
+            .Returns(async () =>
+            {
+                using var observed = IDbContext;
+                (
+                    await observed.PlexServers.Select(x => x.IsDownloadsPausedByUser).SingleAsync(CancellationToken)
+                ).ShouldBeTrue();
+                return keys;
+            })
+            .Verifiable(Times.Once());
+        var executor = Mock.Mock<ICommandExecutor>();
+        foreach (var key in keys)
+            executor
+                .Setup(x => x.Send(new PauseDownloadTaskCommand(key.Id), CancellationToken))
+                .ReturnsAsync(Result.Ok())
+                .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new PausePlexServerDownloadsCommand(server.Id));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        (await db.PlexServers.AsNoTracking().SingleAsync(CancellationToken)).IsDownloadsPausedByUser.ShouldBeTrue();
+        Mock.Mock<IDownloadTaskScheduler>().Verify();
+        executor.Verify();
+        Mock.Mock<ITelemetry>()
+            .Verify(x => x.ServerDownloadControlProcessed(server.Id, TelemetryAction.Pause, true), Times.Once());
+    }
+
+    [Test]
+    public async Task ShouldPauseOnlyRequestedServer_WhenAnotherServerExists()
+    {
+        // Arrange
+        await SetupDatabase(42218, config => config.PlexServerCount = 2);
+        var db = IDbContext;
+        var servers = await db.PlexServers.AsNoTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        servers.Count.ShouldBe(2);
+        var target = servers[1];
+        var control = servers[0];
+        servers.Select(x => x.IsDownloadsPausedByUser).ShouldBe([false, false]);
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(target.Id))
+            .ReturnsAsync([])
+            .Verifiable(Times.Once());
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(control.Id))
+            .ReturnsAsync([])
+            .Verifiable(Times.Never());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new PausePlexServerDownloadsCommand(target.Id));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        var after = await db.PlexServers.AsNoTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        after.Select(x => (x.Id, x.IsDownloadsPausedByUser)).ShouldBe([(control.Id, false), (target.Id, true)]);
+        Mock.Mock<IDownloadTaskScheduler>().Verify();
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<PauseDownloadTaskCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+        Mock.Mock<ITelemetry>()
+            .Verify(x => x.ServerDownloadControlProcessed(target.Id, TelemetryAction.Pause, true), Times.Once());
+    }
 }

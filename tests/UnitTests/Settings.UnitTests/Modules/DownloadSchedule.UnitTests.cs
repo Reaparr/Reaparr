@@ -44,6 +44,8 @@ public class DownloadScheduleUnitTests : BaseUnitTest
     [Arguments("limit")]
     [Arguments("unlimited")]
     [Arguments("added-point")]
+    [Arguments("removed-point")]
+    [Arguments("added-day")]
     [Arguments("removed-day")]
     public void ShouldCompareSchedulesAsDifferent_WhenTheirContentsChange(string change)
     {
@@ -76,6 +78,12 @@ public class DownloadScheduleUnitTests : BaseUnitTest
                 break;
             case "added-point":
                 right.Days["Monday"]["10:00"] = 300;
+                break;
+            case "removed-point":
+                right.Days["Monday"].Remove("17:00");
+                break;
+            case "added-day":
+                right.Days["Tuesday"] = new() { ["08:00"] = 400 };
                 break;
             case "removed-day":
                 right.Days.Clear();
@@ -168,6 +176,10 @@ public class DownloadScheduleUnitTests : BaseUnitTest
     [Arguments("09:45")]
     [Arguments("09:10")]
     [Arguments("09:01")]
+    [Arguments("09:60")]
+    [Arguments("23:31")]
+    [Arguments("24:30")]
+    [Arguments("09-30")]
     public void ShouldReturnFalse_WhenTimeIsMalformed(string time)
     {
         // Arrange
@@ -194,6 +206,52 @@ public class DownloadScheduleUnitTests : BaseUnitTest
 
         // Assert
         result.ShouldBeFalse();
+    }
+
+    [Test]
+    [Arguments("00:00")]
+    [Arguments("00:30")]
+    [Arguments("23:00")]
+    [Arguments("23:30")]
+    public void ShouldReturnTrue_WhenTimeIsAtHalfHourDayBoundary(string time)
+    {
+        // Arrange
+        var days = new Dictionary<string, Dictionary<string, int?>> { ["Sunday"] = new() { [time] = 100 } };
+
+        // Act
+        var result = DownloadSchedule.IsValidDays(days);
+
+        // Assert
+        result.ShouldBeTrue();
+    }
+
+    [Test]
+    [Arguments(1)]
+    [Arguments(int.MaxValue)]
+    public void ShouldReturnTrue_WhenLimitIsAtPositiveBoundary(int limit)
+    {
+        // Arrange
+        var days = new Dictionary<string, Dictionary<string, int?>> { ["Monday"] = new() { ["09:00"] = limit } };
+
+        // Act
+        var result = DownloadSchedule.IsValidDays(days);
+
+        // Assert
+        result.ShouldBeTrue();
+    }
+
+    [Test]
+    [Arguments("23:30", 0)]
+    [Arguments("23:45", 100)]
+    public void ShouldRejectEntireSchedule_WhenOnlyLastPointIsInvalid(string time, int limit)
+    {
+        var days = new Dictionary<string, Dictionary<string, int?>>
+        {
+            ["Monday"] = new() { ["09:00"] = 100 },
+            ["Sunday"] = new() { ["00:00"] = null, [time] = limit },
+        };
+
+        DownloadSchedule.IsValidDays(days).ShouldBeFalse();
     }
 
     [Test]

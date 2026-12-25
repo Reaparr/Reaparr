@@ -49,7 +49,7 @@ public class UpdateScheduledDownloadLimitsCommandUnitTests : BaseCommandUnitTest
             Enabled = true,
             Days = new Dictionary<string, Dictionary<string, int?>> { ["Monday"] = new() { ["00:00"] = 1000 } },
         };
-        settings.ServerSettings.SetDownloadSpeedLimit(servers[0].MachineIdentifier, 100);
+        settings.ServerSettings.SetDownloadSpeedLimit(servers[2].MachineIdentifier, 100);
         settings.ServerSettings.SetDownloadSpeedLimit(servers[3].MachineIdentifier, 200);
         SetupDependencies(builder =>
         {
@@ -69,9 +69,10 @@ public class UpdateScheduledDownloadLimitsCommandUnitTests : BaseCommandUnitTest
         // Assert
         servers
             .Select(x => speedLimits.GetEffectiveDownloadSpeedLimit(x.MachineIdentifier))
-            .ShouldBe([102400, 460800, 460800, 204800]);
+            .ShouldBe([460800, 460800, 102400, 204800]);
+        settings.ServerSettings.Data.Count.ShouldBe(2);
         settings
-            .ServerSettings.Data.Single(x => x.MachineIdentifier == servers[0].MachineIdentifier)
+            .ServerSettings.Data.Single(x => x.MachineIdentifier == servers[2].MachineIdentifier)
             .DownloadSpeedLimit.ShouldBe(100);
         settings
             .ServerSettings.Data.Single(x => x.MachineIdentifier == servers[3].MachineIdentifier)
@@ -81,7 +82,25 @@ public class UpdateScheduledDownloadLimitsCommandUnitTests : BaseCommandUnitTest
     }
 
     [Test]
-    public async Task ShouldIncludeMusicPhotoAndOtherVideoFilesAsDistinctParticipants()
+    [Arguments(
+        DownloadStatus.Downloading,
+        DownloadStatus.Downloading,
+        DownloadStatus.Downloading,
+        1024000L,
+        1024000L,
+        1024000L
+    )]
+    [Arguments(DownloadStatus.Queued, DownloadStatus.Downloading, DownloadStatus.Downloading, 0L, 1536000L, 1536000L)]
+    [Arguments(DownloadStatus.Downloading, DownloadStatus.Moving, DownloadStatus.Downloading, 1536000L, 0L, 1536000L)]
+    [Arguments(DownloadStatus.Downloading, DownloadStatus.Downloading, DownloadStatus.Paused, 1536000L, 1536000L, 0L)]
+    public async Task ShouldIncludeMusicPhotoAndOtherVideoFilesAsDistinctParticipants(
+        DownloadStatus music,
+        DownloadStatus photo,
+        DownloadStatus video,
+        long musicBytes,
+        long photoBytes,
+        long videoBytes
+    )
     {
         // Arrange
         await SetupDatabase(85304, config =>
@@ -138,18 +157,24 @@ public class UpdateScheduledDownloadLimitsCommandUnitTests : BaseCommandUnitTest
         }
 
         await dbContext.SaveChangesAsync(CancellationToken);
-        await dbContext.DownloadTaskMusicTrackFiles.ExecuteUpdateAsync(
-            x => x.SetProperty(p => p.DownloadStatus, DownloadStatus.Downloading),
-            CancellationToken
-        );
-        await dbContext.DownloadTaskPhotoImageFiles.ExecuteUpdateAsync(
-            x => x.SetProperty(p => p.DownloadStatus, DownloadStatus.Downloading),
-            CancellationToken
-        );
-        await dbContext.DownloadTaskOtherVideoFiles.ExecuteUpdateAsync(
-            x => x.SetProperty(p => p.DownloadStatus, DownloadStatus.Downloading),
-            CancellationToken
-        );
+        (
+            await dbContext.DownloadTaskMusicTrackFiles.ExecuteUpdateAsync(
+                x => x.SetProperty(p => p.DownloadStatus, music),
+                CancellationToken
+            )
+        ).ShouldBe(1);
+        (
+            await dbContext.DownloadTaskPhotoImageFiles.ExecuteUpdateAsync(
+                x => x.SetProperty(p => p.DownloadStatus, photo),
+                CancellationToken
+            )
+        ).ShouldBe(1);
+        (
+            await dbContext.DownloadTaskOtherVideoFiles.ExecuteUpdateAsync(
+                x => x.SetProperty(p => p.DownloadStatus, video),
+                CancellationToken
+            )
+        ).ShouldBe(1);
 
         var settings = new UserSettings
         {
@@ -179,9 +204,20 @@ public class UpdateScheduledDownloadLimitsCommandUnitTests : BaseCommandUnitTest
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
         servers
             .Select(x => speedLimits.GetEffectiveDownloadSpeedLimit(x.MachineIdentifier))
-            .ShouldBe([1_024_000, 1_024_000, 1_024_000]);
+            .ShouldBe([musicBytes, photoBytes, videoBytes]);
+        settings.ServerSettings.Data.ShouldBeEmpty();
+        (
+            await dbContext.DownloadTaskMusicTrackFiles.Select(x => x.DownloadStatus).SingleAsync(CancellationToken)
+        ).ShouldBe(music);
+        (
+            await dbContext.DownloadTaskPhotoImageFiles.Select(x => x.DownloadStatus).SingleAsync(CancellationToken)
+        ).ShouldBe(photo);
+        (
+            await dbContext.DownloadTaskOtherVideoFiles.Select(x => x.DownloadStatus).SingleAsync(CancellationToken)
+        ).ShouldBe(video);
     }
 
     [Test]
@@ -360,6 +396,11 @@ public class UpdateScheduledDownloadLimitsCommandUnitTests : BaseCommandUnitTest
         servers.Select(x => settings.ServerSettings.GetDownloadSpeedLimit(x.MachineIdentifier)).ShouldBe([100, 200]);
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
+
+        // The manual ceilings alone would mask a missing or oversized scheduled grant.
+        foreach (var server in servers)
+            settings.ServerSettings.SetDownloadSpeedLimit(server.MachineIdentifier);
+        servers.Select(x => speedLimits.GetEffectiveDownloadSpeedLimit(x.MachineIdentifier)).ShouldBe([102400, 204800]);
     }
 
     [Test]
