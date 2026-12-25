@@ -3,6 +3,30 @@ namespace Reaparr.PlexApi.UnitTests;
 public class PlexMediaDataMapperBaseUnitTests : BaseUnitTest
 {
     [Test]
+    public void ShouldDecideNameGenerationPerMoviePart_WhenDimensionsResembleAnEpisode()
+    {
+        // Arrange
+        var source = FakeData
+            .GetLibraryMediaItemDTO(new Seed(625804), config => config.IncludeMultiPartMovies = true)
+            .Generate();
+        var parts = source.Media.ShouldHaveSingleItem().Parts;
+        parts.Count.ShouldBe(2);
+        parts[0] = parts[0] with { File = @"D:\Archive\S01E02\Movie.1920x1080.mkv" };
+        parts[1] = parts[1] with { File = "/movies/Movie.2024.WEB-DL.4320p.mkv" };
+
+        // Act
+        var movie = source.ToPlexMovie();
+
+        // Assert
+        movie
+            .MediaDataList.Select(x => (x.PlexApiPartId, x.OriginalFilename, x.NeedsGeneratedName))
+            .ShouldBe([
+                (parts[0].Id, "Movie.1920x1080.mkv", true),
+                (parts[1].Id, "Movie.2024.WEB-DL.4320p.mkv", false),
+            ]);
+    }
+
+    [Test]
     [Arguments("flac", true, ReleaseSource.WebRip)]
     [Arguments("mkv", true, ReleaseSource.WebDl)]
     [Arguments("mp4", false, ReleaseSource.WebRip)]

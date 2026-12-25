@@ -4,7 +4,13 @@ namespace Reaparr.PlexApi;
 
 public static partial class MediaFileNameExtensions
 {
-    [GeneratedRegex(@"(?:S\d+E\d+|S\d{2,}E\d{2,}|\d+x\d+|\d{4}[-.\s]\d{2}[-.\s]\d{2})", RegexOptions.IgnoreCase, 1000)]
+    // The "1x02" season-by-episode form is constrained to 1-2 digit season / 1-3 digit episode so that
+    // pixel resolutions like "1920x1080" or "1280x720" are not mistaken for episode identifiers.
+    [GeneratedRegex(
+        @"(?:S\d+E\d+|(?<!\d)\d{1,2}x\d{1,3}(?!\d)|\d{4}[-.\s]\d{2}[-.\s]\d{2})",
+        RegexOptions.IgnoreCase,
+        1000
+    )]
     private static partial Regex EpisodeIdentifierRegex();
 
     [GeneratedRegex(@"\b(?:19\d{2}|20\d{2})\b", RegexOptions.None, 1000)]
@@ -20,7 +26,7 @@ public static partial class MediaFileNameExtensions
     )]
     private static partial Regex SourceTagRegex();
 
-    [GeneratedRegex(@"\b(?:720p|1080p|2160p|4k|uhd|480p|576p|1440p|8k)\b", RegexOptions.IgnoreCase, 1000)]
+    [GeneratedRegex(@"\b(?:720p|1080p|2160p|4k|uhd|480p|576p|1440p|4320p|8k)\b", RegexOptions.IgnoreCase, 1000)]
     private static partial Regex ResolutionRegex();
 
     [GeneratedRegex(@"\b(?:x264|x265|h264|h265|AVC|HEVC|XviD|DivX|VP9|AV1)\b", RegexOptions.IgnoreCase, 1000)]
@@ -61,7 +67,7 @@ public static partial class MediaFileNameExtensions
     /// </summary>
     /// <param name="fileName">The filename to validate (can be a full path or just the filename)</param>
     /// <returns>True if the filename is already in a parseable format; otherwise, false</returns>
-    public static bool IsValidMediaFileName(this string fileName)
+    public static bool IsValidMediaFileName(this string? fileName)
     {
         if (string.IsNullOrWhiteSpace(fileName))
             return false;
