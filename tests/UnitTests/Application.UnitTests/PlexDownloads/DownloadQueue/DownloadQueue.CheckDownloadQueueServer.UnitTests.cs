@@ -596,4 +596,68 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
         result.Value.ShouldNotBeNull().ToKey().ShouldBe(expected);
         scheduler.Verify();
     }
+
+    [Test]
+    public async Task ShouldNotStartNextDownloadTask_WhenActiveJobFileWasDeleted()
+    {
+        // Arrange: the Quartz job is still registered, but its persisted file row was already removed.
+        await SetupDatabase(88235, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 3;
+            config.MovieDownloadTasksCount = 3;
+        });
+
+        var db = IDbContext;
+        var files = await db.DownloadTaskMovieFile.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        files.Count.ShouldBe(3);
+        var activeKey = files[0].ToKey();
+        (
+            await db.DownloadTaskMovieFile.Where(x => x.Id == activeKey.Id).ExecuteDeleteAsync(CancellationToken)
+        ).ShouldBe(1);
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(activeKey.PlexServerId))
+            .ReturnsAsync([activeKey])
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.CheckDownloadQueueServer(activeKey.PlexServerId, CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.ValueOrDefault.ShouldBeNull();
+        result
+            .Errors.ShouldHaveSingleItem()
+            .Message.ShouldBe("Cannot select the next download task because server is already downloading one");
+        var remaining = await db.DownloadTaskMovieFile.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        remaining
+            .Select(x => (x.ToKey(), x.DownloadStatus))
+            .ShouldBe(files.Skip(1).Select(x => (x.ToKey(), DownloadStatus.Queued)));
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments(0)]
+    [Arguments(-1)]
+    public async Task ShouldReturnInvalidId_WhenServerIdIsNotPositive(int serverId)
+    {
+        // Arrange
+        await SetupDatabase(88236);
+
+        // Act
+        var result = await Sut.CheckDownloadQueueServer(serverId, CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.ValueOrDefault.ShouldBeNull();
+        var error = result.Errors.ShouldHaveSingleItem();
+        error.Message.ShouldBe($"The plexServerId parameter has an invalid id of {serverId}");
+        error.Metadata[ResultExtensions.StatusCodeName].ShouldBe(400);
+        Mock.Mock<IDownloadTaskScheduler>().VerifyNoOtherCalls();
+    }
 }

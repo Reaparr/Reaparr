@@ -150,6 +150,30 @@ public class DownloadSpeedLimitProviderUnitTests : BaseUnitTest
     }
 
     [Test]
+    public void ShouldRevealLatestGrantOnlyForTheAffectedSubscriber_WhenManualCeilingIsRemoved()
+    {
+        // Arrange
+        var settings = new UserSettings();
+        settings.ServerSettings.SetDownloadSpeedLimit("first", 1);
+        using var sut = new DownloadSpeedLimitProvider(settings);
+        sut.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["first"] = 2048, ["second"] = 512 });
+        var first = new List<long>();
+        var second = new List<long>();
+        using var firstSubscription = sut.GetEffectiveDownloadSpeedLimitObservable("first").Subscribe(first.Add);
+        using var secondSubscription = sut.GetEffectiveDownloadSpeedLimitObservable("second").Subscribe(second.Add);
+
+        // Act
+        sut.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["first"] = 4096 });
+        settings.ServerSettings.SetDownloadSpeedLimit("first");
+
+        // Assert
+        first.ShouldBe([1024L, 4096L]);
+        second.ShouldBe([512L, 0L]);
+        sut.GetEffectiveDownloadSpeedLimit("first").ShouldBe(4096);
+        sut.GetEffectiveDownloadSpeedLimit("second").ShouldBe(0);
+    }
+
+    [Test]
     [Arguments(0L)]
     [Arguments(-1L)]
     public void ShouldRejectNonPositiveScheduledLimitsWithoutPublishingAPartialAllocation_WhenPublishingAllocation(
@@ -159,6 +183,8 @@ public class DownloadSpeedLimitProviderUnitTests : BaseUnitTest
         // Arrange
         using var sut = new DownloadSpeedLimitProvider(new UserSettings());
         sut.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["machine1"] = 100 });
+        var emitted = new List<long>();
+        using var subscription = sut.GetEffectiveDownloadSpeedLimitObservable("machine1").Subscribe(emitted.Add);
 
         // Act
         Should.Throw<ArgumentOutOfRangeException>(() =>
@@ -168,6 +194,7 @@ public class DownloadSpeedLimitProviderUnitTests : BaseUnitTest
         );
 
         // Assert
+        emitted.ShouldBe([100L]);
         sut.GetEffectiveDownloadSpeedLimit("machine1").ShouldBe(100);
         sut.GetEffectiveDownloadSpeedLimit("machine2").ShouldBe(0);
     }
