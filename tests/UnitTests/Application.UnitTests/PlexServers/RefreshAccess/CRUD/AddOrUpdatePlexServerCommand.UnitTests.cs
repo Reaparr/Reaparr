@@ -32,6 +32,38 @@ public class AddOrUpdatePlexServerCommandUnitTests : BaseUnitTest<AddOrUpdatePle
     }
 
     [Test]
+    public async Task ShouldPreserveServerSnapshots_WhenRefreshingPlexMetadata()
+    {
+        await SetupDatabase(23727, config => config.PlexServerCount = 1);
+        var db = IDbContext;
+        var incoming = await db.PlexServers.SingleAsync(CancellationToken);
+        var updatedAt = DateTimeOffset.UnixEpoch;
+        const string capabilities = """{"Video":true}""";
+        await db.PlexServers.ExecuteUpdateAsync(
+            x =>
+                x.SetProperty(s => s.CapabilitiesJson, capabilities)
+                    .SetProperty(s => s.CapabilitiesUpdatedAt, updatedAt)
+                    .SetProperty(s => s.LocationPublicAddress, incoming.PublicAddress)
+                    .SetProperty(s => s.LocationCountryCode, "NL")
+                    .SetProperty(s => s.LocationCity, "Amsterdam")
+                    .SetProperty(s => s.LocationTimeZone, "Europe/Amsterdam"),
+            CancellationToken
+        );
+
+        var result = await Sut.ExecuteAsync(new AddOrUpdatePlexServersCommand([incoming]), CancellationToken);
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Value.Updated.ShouldBe([incoming.Id]);
+        var saved = await db.PlexServers.SingleAsync(CancellationToken);
+        saved.CapabilitiesJson.ShouldBe(capabilities);
+        saved.CapabilitiesUpdatedAt.ShouldBe(updatedAt);
+        saved.LocationPublicAddress.ShouldBe(incoming.PublicAddress);
+        saved.LocationCountryCode.ShouldBe("NL");
+        saved.LocationCity.ShouldBe("Amsterdam");
+        saved.LocationTimeZone.ShouldBe("Europe/Amsterdam");
+    }
+
+    [Test]
     public async Task ShouldPreserveCustomOwnership_WhenPlexAdvertisesThenOmitsSameConnection()
     {
         // Arrange

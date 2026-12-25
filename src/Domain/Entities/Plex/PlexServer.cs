@@ -116,6 +116,24 @@ public class PlexServer : BaseEntity
     [Column(Order = 25)]
     public required PlexServerDeletionState DeletionState { get; set; }
 
+    [Column(Order = 26)]
+    public string? CapabilitiesJson { get; set; }
+
+    [Column(Order = 27)]
+    public DateTimeOffset? CapabilitiesUpdatedAt { get; set; }
+
+    [Column(Order = 28)]
+    public string? LocationPublicAddress { get; set; }
+
+    [Column(Order = 29)]
+    public string? LocationCountryCode { get; set; }
+
+    [Column(Order = 30)]
+    public string? LocationCity { get; set; }
+
+    [Column(Order = 31)]
+    public string? LocationTimeZone { get; set; }
+
     #endregion
 
     #region Relationships
