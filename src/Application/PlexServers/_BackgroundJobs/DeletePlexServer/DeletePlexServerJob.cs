@@ -203,7 +203,15 @@ public sealed class DeletePlexServerJob : IJob
         });
 
         var elapsedMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-        if (result.IsCancelledOrFailed && cancellationToken.IsCancellationRequested)
+        var status =
+            result.IsSuccess ? JobStatus.Completed
+            : cancellationToken.IsCancellationRequested ? JobStatus.Cancelled
+            : JobStatus.Failed;
+        context.Result = new BackgroundJobResult(status, result.Errors.FirstOrDefault()?.Message)
+        {
+            CronUpdate = Update(status),
+        };
+        if (status == JobStatus.Cancelled)
         {
             _log.Here()
                 .Information(
@@ -211,16 +219,10 @@ public sealed class DeletePlexServerJob : IJob
                     serverId,
                     payload.DeletedCount
                 );
-            context.SetResult(JobStatus.Cancelled, result);
             return;
         }
 
-        var status = result.IsCancelledOrFailed ? JobStatus.Failed : JobStatus.Completed;
-        context.Result = new BackgroundJobResult(status, result.Errors.FirstOrDefault()?.Message)
-        {
-            CronUpdate = Update(status),
-        };
-        if (result.IsCancelledOrFailed)
+        if (status == JobStatus.Failed)
         {
             _telemetry.CaptureErrors(result, TelemetryActivity.DeletePlexServer);
             var error = result.Errors.FirstOrDefault()?.Message ?? "Cleanup was cancelled.";

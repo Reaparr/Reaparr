@@ -32,8 +32,10 @@ public class SyncPlexServerMediaEndpointUnitTests
         );
 
         // Assert
+        endpointResult.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
         endpointResult.Response.ShouldNotBeNull();
         endpointResult.Response.IsSuccess.ShouldBeFalse();
+        endpointResult.Response.Errors.Count.ShouldBe(1);
         endpointResult.Response.Errors.ShouldContain(x =>
             x.Message.Contains("disabled", StringComparison.OrdinalIgnoreCase)
         );
@@ -83,15 +85,19 @@ public class SyncPlexServerMediaEndpointUnitTests
         );
 
         // Assert
+        endpointResult.StatusCode.ShouldBe(StatusCodes.Status200OK);
         endpointResult.Response.ShouldNotBeNull();
         endpointResult.Response.IsSuccess.ShouldBeTrue();
+        endpointResult.Response.Errors.Count.ShouldBe(0);
 
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x =>
                     x.Send(
-                        It.Is<QueueLibrarySyncJobCommand>(cmd => cmd.PlexLibraryIds.Count == 2),
-                        It.IsAny<CancellationToken>()
+                        It.Is<QueueLibrarySyncJobCommand>(cmd =>
+                            cmd.PlexLibraryIds.Count == 2 && cmd.ForceLibrarySync && cmd.ForceMediaRefresh
+                        ),
+                        CancellationToken
                     ),
                 Times.Once()
             );
@@ -127,8 +133,10 @@ public class SyncPlexServerMediaEndpointUnitTests
         );
 
         // Assert
+        endpointResult.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
         endpointResult.Response.ShouldNotBeNull();
         endpointResult.Response.IsSuccess.ShouldBeFalse();
+        endpointResult.Response.Errors.Count.ShouldBe(1);
         endpointResult.Response.Errors.ShouldContain(x =>
             x.Message.Contains("no libraries", StringComparison.OrdinalIgnoreCase)
         );
@@ -149,12 +157,11 @@ public class SyncPlexServerMediaEndpointUnitTests
 
         var db = IDbContext;
         var servers = await db.PlexServers.IgnoreIsEnabledFilter().OrderBy(x => x.Id).ToListAsync(CancellationToken);
-        var targetServerId = servers[0].Id;
-
-        var targetLibraryCount = await db.PlexLibraries.CountAsync(
-            x => x.PlexServerId == targetServerId,
-            CancellationToken
-        );
+        var targetServerId = servers[1].Id;
+        var libraries = await db.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var targetIds = libraries.Where(x => x.PlexServerId == targetServerId).Select(x => x.Id).ToArray();
+        targetIds.Length.ShouldBe(2);
+        libraries.Count(x => x.PlexServerId == servers[0].Id).ShouldBe(2);
 
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<QueueLibrarySyncJobCommand>(), It.IsAny<CancellationToken>()))
@@ -163,26 +170,33 @@ public class SyncPlexServerMediaEndpointUnitTests
 
         // Act
         var endpointResult = await TestEndpointHandleAsync(
-            new SyncPlexServerMediaEndpointRequest { PlexServerId = targetServerId }
+            new SyncPlexServerMediaEndpointRequest { PlexServerId = targetServerId, ForceMediaRefresh = true }
         );
 
         // Assert
         endpointResult.ShouldNotBeNull();
+        endpointResult.StatusCode.ShouldBe(StatusCodes.Status200OK);
         endpointResult.Response.ShouldNotBeNull();
         endpointResult.Response.IsSuccess.ShouldBeTrue();
+        endpointResult.Response.Errors.Count.ShouldBe(0);
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x =>
                     x.Send(
-                        It.Is<QueueLibrarySyncJobCommand>(cmd => cmd.PlexLibraryIds.Count == targetLibraryCount),
-                        It.IsAny<CancellationToken>()
+                        It.Is<QueueLibrarySyncJobCommand>(cmd =>
+                            cmd.PlexLibraryIds.Order().SequenceEqual(targetIds)
+                            && !cmd.ForceLibrarySync
+                            && cmd.ForceMediaRefresh
+                        ),
+                        CancellationToken
                     ),
                 Times.Once()
             );
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
     }
 
     [Test]
-    public async Task ShouldReturnFailedResult_WhenServerDoesNotExist()
+    public async Task ShouldReturnNotFoundAndSkipQueue_WhenServerDoesNotExist()
     {
         // Arrange
         await SetupDatabase(91117, config => config.PlexServerCount = 0);
@@ -199,8 +213,22 @@ public class SyncPlexServerMediaEndpointUnitTests
 
         // Assert
         endpointResult.ShouldNotBeNull();
+        endpointResult.StatusCode.ShouldBe(StatusCodes.Status404NotFound);
         endpointResult.Response.ShouldNotBeNull();
         endpointResult.Response.IsSuccess.ShouldBeFalse();
+        endpointResult.Response.Errors.Count.ShouldBe(1);
+        endpointResult.Response.Errors.ShouldContain(x =>
+            x.Message.Contains("could not be found", StringComparison.OrdinalIgnoreCase)
+        );
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x =>
+                    x.ServerMediaSyncRequested(
+                        It.Is<ServerMediaSyncTelemetryDTO>(request => request.PlexServerId == 9999),
+                        It.Is<ResultBase>(result => result.IsFailed && result.Errors.Count == 1)
+                    ),
+                Times.Once()
+            );
         Mock.Mock<ICommandExecutor>()
             .Verify(x => x.Send(It.IsAny<QueueLibrarySyncJobCommand>(), It.IsAny<CancellationToken>()), Times.Never());
     }
@@ -234,8 +262,10 @@ public class SyncPlexServerMediaEndpointUnitTests
 
         // Assert
         endpointResult.ShouldNotBeNull();
+        endpointResult.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
         endpointResult.Response.ShouldNotBeNull();
         endpointResult.Response.IsSuccess.ShouldBeFalse();
+        endpointResult.Response.Errors.Count.ShouldBe(1);
         endpointResult.Response.Errors.ShouldContain(x =>
             x.Message.Contains("disabled", StringComparison.OrdinalIgnoreCase)
         );
@@ -275,8 +305,10 @@ public class SyncPlexServerMediaEndpointUnitTests
 
         // Assert
         endpointResult.ShouldNotBeNull();
+        endpointResult.StatusCode.ShouldBe(StatusCodes.Status200OK);
         endpointResult.Response.ShouldNotBeNull();
         endpointResult.Response.IsSuccess.ShouldBeTrue();
+        endpointResult.Response.Errors.Count.ShouldBe(0);
         Mock.Mock<ICommandExecutor>()
             .Verify(x => x.Send(It.IsAny<QueueLibrarySyncJobCommand>(), It.IsAny<CancellationToken>()), Times.Once());
     }
@@ -292,6 +324,7 @@ public class SyncPlexServerMediaEndpointUnitTests
 
         // Assert
         result.IsValid.ShouldBeFalse();
+        result.Errors.Single().PropertyName.ShouldBe(nameof(SyncPlexServerMediaEndpointRequest.PlexServerId));
     }
 
     [Test]
@@ -319,8 +352,10 @@ public class SyncPlexServerMediaEndpointUnitTests
 
         // Assert
         endpointResult.ShouldNotBeNull();
+        endpointResult.StatusCode.ShouldBe(StatusCodes.Status200OK);
         endpointResult.Response.ShouldNotBeNull();
         endpointResult.Response.IsSuccess.ShouldBeTrue();
+        endpointResult.Response.Errors.Count.ShouldBe(0);
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x =>
@@ -330,5 +365,81 @@ public class SyncPlexServerMediaEndpointUnitTests
                     ),
                 Times.Once()
             );
+    }
+
+    [Test]
+    public async Task ShouldPropagateFailure_WhenQueueCommandFails()
+    {
+        // Arrange
+        await SetupDatabase(91121, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 2;
+        });
+
+        var dbContext = IDbContext;
+        var plexServerId = (await dbContext.PlexServers.IgnoreIsEnabledFilter().FirstAsync(CancellationToken)).Id;
+
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<QueueLibrarySyncJobCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Result.Fail(new Error("queue admission failed")))
+            .Verifiable(Times.Once());
+        ResultBase? telemetryResult = null;
+        Mock.Mock<ITelemetry>()
+            .Setup(x => x.ServerMediaSyncRequested(It.IsAny<ServerMediaSyncTelemetryDTO>(), It.IsAny<ResultBase>()))
+            .Callback<ServerMediaSyncTelemetryDTO, ResultBase>((_, result) => telemetryResult = result)
+            .Verifiable(Times.Once());
+
+        // Act
+        var endpointResult = await TestEndpointHandleAsync(
+            new SyncPlexServerMediaEndpointRequest { PlexServerId = plexServerId }
+        );
+
+        // Assert
+        endpointResult.StatusCode.ShouldBe(StatusCodes.Status500InternalServerError);
+        endpointResult.Response.ShouldNotBeNull();
+        endpointResult.Response.IsSuccess.ShouldBeFalse();
+        endpointResult.Response.Errors.Single().Message.ShouldBe("queue admission failed");
+        telemetryResult.ShouldNotBeNull().IsFailed.ShouldBeTrue();
+        telemetryResult.IsCancelled.ShouldBeFalse();
+        Mock.Mock<ITelemetry>().Verify();
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldPropagateCancellation_WhenQueueCommandIsCancelled()
+    {
+        // Arrange
+        await SetupDatabase(91122, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 2;
+        });
+
+        var dbContext = IDbContext;
+        var plexServerId = (await dbContext.PlexServers.IgnoreIsEnabledFilter().FirstAsync(CancellationToken)).Id;
+
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<QueueLibrarySyncJobCommand>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ResultExtensions.TaskIsCancelled("server media sync"))
+            .Verifiable(Times.Once());
+        ResultBase? telemetryResult = null;
+        Mock.Mock<ITelemetry>()
+            .Setup(x => x.ServerMediaSyncRequested(It.IsAny<ServerMediaSyncTelemetryDTO>(), It.IsAny<ResultBase>()))
+            .Callback<ServerMediaSyncTelemetryDTO, ResultBase>((_, result) => telemetryResult = result)
+            .Verifiable(Times.Once());
+
+        // Act
+        var endpointResult = await TestEndpointHandleAsync(
+            new SyncPlexServerMediaEndpointRequest { PlexServerId = plexServerId }
+        );
+
+        // Assert
+        endpointResult.Response.ShouldNotBeNull();
+        endpointResult.Response.IsSuccess.ShouldBeFalse();
+        endpointResult.Response.Errors.Count.ShouldBe(1);
+        telemetryResult.ShouldNotBeNull().IsCancelled.ShouldBeTrue();
+        Mock.Mock<ITelemetry>().Verify();
+        Mock.Mock<ICommandExecutor>().Verify();
     }
 }

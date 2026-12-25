@@ -179,35 +179,21 @@ public class RefreshPlexServerAccessCommandHandler
         if (rapport.Access.Count == 0)
             return Result.Ok(rapport);
 
-        var affectedLibraryIds = rapport
-            .RevokedLibraryAccess.SelectMany(x => x.Data)
-            .Select(x => x.PlexLibraryId)
-            .ToList();
+        var cancellation = await RevokeServerLibraryLinks.CancelSyncJobsWithoutEnabledAccessAsync(
+            db,
+            _commandExecutor,
+            rapport.RevokedLibraryAccess,
+            CancellationToken.None
+        );
         // A token rejection is not evidence of a permission change on Plex.
         if (observedServerIdentifiers is null)
             rapport.RevokedLibraryAccess.Clear();
-        if (affectedLibraryIds.Count > 0)
-        {
-            var remainingEnabledLibraryIds = await db
-                .PlexLibraries.WhereCanSync(db)
-                .Where(x => affectedLibraryIds.Contains(x.Id))
-                .Select(x => x.Id)
-                .ToListAsync(CancellationToken.None);
-
-            foreach (var libraryId in affectedLibraryIds.Except(remainingEnabledLibraryIds))
-            {
-                var cancelResult = await _commandExecutor.Send(
-                    new CancelLibrarySyncJobCommand(libraryId),
-                    CancellationToken.None
-                );
-                if (cancelResult.IsCancelledOrFailed)
-                    return Result.Ok(rapport).WithErrors(cancelResult.LogIfFailed().Errors);
-            }
-        }
 
         var rebuildResult = await _commandExecutor.Send(new QueueMediaOverviewRebuildCommand(), CancellationToken.None);
         rebuildResult.LogIfFailed();
 
-        return Result.Ok(rapport);
+        return cancellation.IsCancelledOrFailed
+            ? Result.Ok(rapport).WithErrors(cancellation.Errors)
+            : Result.Ok(rapport);
     }
 }

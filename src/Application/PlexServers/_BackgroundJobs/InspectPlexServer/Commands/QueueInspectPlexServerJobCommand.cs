@@ -32,14 +32,11 @@ public class QueueInspectPlexServerJobCommandHandler : ICommandHandler<QueueInsp
         var plexServers = await _dbContext
             .PlexServers.IgnoreIsEnabledFilter()
             .Where(x => plexServerIds.Contains(x.Id))
+            .Select(x => new { x.Id, x.IsEnabled })
             .ToListAsync(cancellationToken);
 
-        if (!plexServers.Any())
-        {
-            _log.Here()
-                .Warning("No Plex servers found for {PlexServerIds} to queue for InspectPlexServerJob", plexServerIds);
-            return Result.Fail("No Plex servers were found for the requested ids").LogWarning();
-        }
+        if (plexServers.Count == 0)
+            return ResultExtensions.EntityNotFound(nameof(PlexServer), string.Join(", ", plexServerIds)).LogWarning();
 
         var disabledServerIds = plexServers.Where(x => !x.IsEnabled).Select(x => x.Id).ToList();
         if (disabledServerIds.Any())
@@ -58,7 +55,11 @@ public class QueueInspectPlexServerJobCommandHandler : ICommandHandler<QueueInsp
 
         var enabledServerIds = plexServers.Where(x => x.IsEnabled).Select(x => x.Id).ToList();
         if (enabledServerIds.Count == 0)
-            return Result.Fail("No enabled Plex servers were found for the requested ids").LogWarning();
+            return ResultExtensions
+                .Create400BadRequestResult(
+                    $"No enabled Plex servers were found for the requested ids: {string.Join(", ", plexServerIds)}"
+                )
+                .LogWarning();
 
         var queuedServerIds = new List<int>();
         foreach (var serverId in enabledServerIds)
@@ -76,18 +77,29 @@ public class QueueInspectPlexServerJobCommandHandler : ICommandHandler<QueueInsp
         if (queuedServerIds.Count == 0)
             return Result.Ok();
 
-        var schedulingResults = await Task.WhenAll(
-            queuedServerIds.Select(serverId =>
-                _scheduler.ExecuteJob<InspectPlexServerJob, InspectPlexServerJobPayload>(
-                    InspectPlexServerJob.GetJobKey(serverId),
-                    new InspectPlexServerJobPayload([serverId]),
-                    cancellationToken: cancellationToken
-                )
-            )
-        );
+        var schedulingResults = await Task.WhenAll(queuedServerIds.Select(ScheduleAsync));
+        return schedulingResults.Merge().LogIfFailed();
 
-        return schedulingResults.All(x => x.IsSuccess)
-            ? Result.Ok()
-            : Result.Fail("One or more Plex server inspection jobs could not be scheduled").LogError();
+        async Task<Result> ScheduleAsync(int serverId)
+        {
+            var key = InspectPlexServerJob.GetJobKey(serverId);
+            var scheduled = await _scheduler.ExecuteJob<InspectPlexServerJob, InspectPlexServerJobPayload>(
+                key,
+                new InspectPlexServerJobPayload([serverId]),
+                cancellationToken
+            );
+
+            var skipped = scheduled.IsSuccess && scheduled.Value == DateTimeOffset.MinValue;
+            if (!skipped && !scheduled.HasException<ObjectAlreadyExistsException>())
+                return scheduled.ToResult();
+
+            // A competing request only covers this server if its inspection is still live.
+            if (await _scheduler.IsJobScheduledOrExecuting(key, cancellationToken))
+                return Result.Ok();
+
+            return skipped
+                ? Result.Fail("Quartz job {JobKey} exists but is not queued or executing", key)
+                : scheduled.ToResult();
+        }
     }
 }

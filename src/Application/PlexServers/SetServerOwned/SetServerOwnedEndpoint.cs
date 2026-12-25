@@ -51,24 +51,15 @@ public class SetServerOwnedEndpoint : Endpoint<SetServerOwnedRequest, ResultDTO<
     {
         _log.Here().DebugApiCall(HttpContext, req);
 
-        var plexServerExists = await _dbContext
-            .PlexServers.IgnoreIsEnabledFilter()
-            .AnyAsync(x => x.Id == req.PlexServerId, ct);
-        if (!plexServerExists)
+        var target = _dbContext.PlexServers.IgnoreIsEnabledFilter().Where(x => x.Id == req.PlexServerId);
+        var previous = await target.Select(x => new { x.OwnedOverride }).SingleOrDefaultAsync(ct);
+        if (previous is null)
         {
             await Send.FluentResult(ResultExtensions.EntityNotFound(nameof(PlexServer), req.PlexServerId), ct);
             return;
         }
 
-        var previousOwnedOverride = await _dbContext
-            .PlexServers.IgnoreIsEnabledFilter()
-            .Where(x => x.Id == req.PlexServerId)
-            .Select(x => x.OwnedOverride)
-            .FirstAsync(ct);
-        var updateCount = await _dbContext
-            .PlexServers.IgnoreIsEnabledFilter()
-            .Where(x => x.Id == req.PlexServerId)
-            .ExecuteUpdateAsync(x => x.SetProperty(y => y.OwnedOverride, req.IsOwned), ct);
+        var updateCount = await target.ExecuteUpdateAsync(x => x.SetProperty(y => y.OwnedOverride, req.IsOwned), ct);
 
         if (updateCount == 0)
         {
@@ -87,7 +78,7 @@ public class SetServerOwnedEndpoint : Endpoint<SetServerOwnedRequest, ResultDTO<
             return;
         }
 
-        if (previousOwnedOverride != req.IsOwned)
+        if (previous.OwnedOverride != req.IsOwned)
         {
             _telemetry.PlexServerChanged(TelemetryAction.Owned, plexServer.Id, plexServer);
         }
@@ -96,15 +87,19 @@ public class SetServerOwnedEndpoint : Endpoint<SetServerOwnedRequest, ResultDTO<
             .Where(x => x.PlexServerId == req.PlexServerId)
             .Select(x => new { x.Id, x.IsEnabled })
             .ToListAsync(ct);
-        var libraryIds = libraries.Select(x => x.Id).ToList();
+        if (libraries.Count == 0)
+        {
+            await Send.FluentResult(Result.Ok(plexServer), x => x.ToDTO(), ct);
+            return;
+        }
 
         var invalidationResult = await _commandExecutor.Send(
-            new InvalidateLibraryComparisonJobsCommand(libraryIds),
+            new InvalidateLibraryComparisonJobsCommand(libraries.ConvertAll(x => x.Id)),
             ct
         );
-        if (invalidationResult.IsFailed)
+        if (invalidationResult.IsCancelledOrFailed)
         {
-            await Send.FluentResult(invalidationResult.ToResult(), ct);
+            await Send.FluentResult(invalidationResult.LogIfFailed(), ct);
             return;
         }
 
@@ -112,19 +107,17 @@ public class SetServerOwnedEndpoint : Endpoint<SetServerOwnedRequest, ResultDTO<
         foreach (var lib in libraries.Where(x => x.IsEnabled))
         {
             var queueResult = await _commandExecutor.Send(new ScheduleAffectedLibraryComparisonJobsCommand(lib.Id), ct);
-            if (queueResult.IsCancelled)
+            if (queueResult.IsCancelledOrFailed)
             {
-                await Send.FluentResult(queueResult, ct);
-                return;
-            }
-
-            if (queueResult.IsFailed)
                 failedResults.Add(queueResult);
+                if (queueResult.IsCancelled)
+                    break;
+            }
         }
 
         if (failedResults.Count > 0)
         {
-            await Send.FluentResult(Result.Merge(failedResults.ToArray()).LogError(), ct);
+            await Send.FluentResult(Result.Merge(failedResults.ToArray()).LogIfFailed(), ct);
             return;
         }
 

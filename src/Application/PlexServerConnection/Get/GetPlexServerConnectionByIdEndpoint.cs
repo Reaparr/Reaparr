@@ -34,18 +34,41 @@ public class GetPlexServerConnectionByIdEndpoint
 
     public override async Task HandleAsync(GetPlexServerConnectionByIdEndpointRequest req, CancellationToken ct)
     {
-        var plexServerConnection = await _dbContext
-            .PlexServerConnections.Include(x => x.LatestConnectionStatus)
-            .FirstOrDefaultAsync(x => x.Id == req.PlexServerConnectionId, ct);
-
-        if (plexServerConnection is null)
+        var server = await _dbContext.GetConnectionOwnerAsync(req.PlexServerConnectionId, ct);
+        if (server is null)
         {
             await Send.FluentResult(
                 ResultExtensions.EntityNotFound(nameof(PlexServerConnection), req.PlexServerConnectionId),
                 ct
             );
+            return;
         }
-        else
-            await Send.FluentResult(Result.Ok(plexServerConnection), x => x.ToDTO(), ct);
+
+        var connection = server.PlexServerConnections.Single(x => x.Id == req.PlexServerConnectionId);
+        await Send.FluentResult(Result.Ok(connection), x => server.ToConnectionDTO(x), ct);
+    }
+}
+
+internal static class PlexServerConnectionResponseExtensions
+{
+    internal static Task<PlexServer?> GetConnectionOwnerAsync(
+        this IReaparrDbContext db,
+        int connectionId,
+        CancellationToken ct
+    ) =>
+        db
+            .PlexServers.Include(x => x.PlexServerConnections)
+                .ThenInclude(x => x.LatestConnectionStatus)
+            .SingleOrDefaultAsync(server => server.PlexServerConnections.Any(x => x.Id == connectionId), ct);
+
+    internal static PlexServerConnectionDTO ToConnectionDTO(this PlexServer server, PlexServerConnection connection)
+    {
+        var dto = connection.ToDTO();
+        if (connection.IsOnline)
+        {
+            var chosen = server.ChoosePlexServerConnection();
+            dto.ChosenConnection = chosen.IsSuccess && chosen.Value.Id == connection.Id;
+        }
+        return dto;
     }
 }

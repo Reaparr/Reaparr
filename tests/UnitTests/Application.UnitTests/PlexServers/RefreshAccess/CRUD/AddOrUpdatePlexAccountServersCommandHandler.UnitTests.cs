@@ -538,6 +538,96 @@ public class AddOrUpdatePlexAccountServersCommandHandlerUnitTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldRestoreOnlyTheLostGrant_WhenSharedServerReturns(bool rebuildCancelled)
+    {
+        // Arrange
+        await SetupDatabase(71007, config =>
+        {
+            config.PlexAccountCount = 2;
+            config.PlexServerCount = 1;
+        });
+        using var db = IDbContext;
+        var accounts = await db.PlexAccounts.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var target = accounts[0];
+        var control = accounts[1];
+        var server = await db.PlexServers.SingleAsync(CancellationToken);
+        var grants = db
+            .PlexAccountServers.OrderBy(x => x.PlexAccountId)
+            .Select(x => new
+            {
+                x.PlexAccountId,
+                x.PlexServerId,
+                x.AuthToken,
+                x.AuthTokenCreationDate,
+                x.IsServerOwned,
+            });
+        var before = await grants.ToListAsync(CancellationToken);
+        before
+            .Select(x => (x.PlexAccountId, x.PlexServerId))
+            .ShouldBe([(target.Id, server.Id), (control.Id, server.Id)]);
+        var rebuild = rebuildCancelled ? ResultExtensions.TaskIsCancelled("Rebuild") : Result.Ok();
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .SetupSequence(x => x.Send(new QueueMediaOverviewRebuildCommand(), CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .ReturnsAsync(rebuild);
+        var removal = await TestHandlerExecuteAsync<RefreshPlexServerAccessRapport>(
+            new AddOrUpdatePlexAccountServersCommand(target.Id, [], new HashSet<string>())
+            {
+                ExpectedAccountToken = target.GetAuthToken,
+            }
+        );
+        removal.IsSuccess.ShouldBeTrue();
+        removal.Errors.ShouldBeEmpty();
+        removal.Value.Access.ShouldBe([
+            new RefreshPlexServerAccessRapportRow(PlexAccessState.Revoked, server.Id, server.Name),
+        ]);
+        (await grants.ToListAsync(CancellationToken)).ShouldBe([before[1]]);
+        var restored = new ServerAccessTokenDTO
+        {
+            PlexAccountId = target.Id,
+            MachineIdentifier = server.MachineIdentifier,
+            AccessToken = "restored-server-token",
+            IsServerOwned = !before[0].IsServerOwned,
+        };
+        var started = DateTime.UtcNow;
+
+        // Act
+        var result = await TestHandlerExecuteAsync<RefreshPlexServerAccessRapport>(
+            new AddOrUpdatePlexAccountServersCommand(
+                target.Id,
+                [restored],
+                new HashSet<string> { server.MachineIdentifier }
+            )
+            {
+                ExpectedAccountToken = target.GetAuthToken,
+            }
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBe(!rebuildCancelled);
+        result.IsCancelled.ShouldBe(rebuildCancelled);
+        result.Errors.ShouldBe(rebuild.Errors);
+        var report = result.ValueOrDefault.ShouldNotBeNull();
+        (report.PlexAccountId, report.PlexAccountName).ShouldBe((target.Id, target.DisplayName));
+        report.Access.ShouldBe([
+            new RefreshPlexServerAccessRapportRow(PlexAccessState.Granted, server.Id, server.Name),
+        ]);
+        var after = await grants.ToListAsync(CancellationToken);
+        after.Count.ShouldBe(2);
+        after[1].ShouldBe(before[1]);
+        var grant = after[0];
+        (grant.PlexAccountId, grant.PlexServerId, grant.AuthToken, grant.IsServerOwned).ShouldBe(
+            (target.Id, server.Id, restored.AccessToken, restored.IsServerOwned)
+        );
+        grant.AuthTokenCreationDate.ShouldBeInRange(started, DateTime.UtcNow);
+        executor.Verify(x => x.Send(new QueueMediaOverviewRebuildCommand(), CancellationToken), Times.Exactly(2));
+        executor.VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldPersistAccessAndReturnFailure_WhenMediaOverviewRebuildFails()
     {
         // Arrange

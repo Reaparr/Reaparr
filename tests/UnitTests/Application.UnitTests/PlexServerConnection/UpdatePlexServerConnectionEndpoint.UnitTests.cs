@@ -347,6 +347,10 @@ public class UpdatePlexServerConnectionEndpointUnitTests
         await dbContext.SaveChangesAsync(CancellationToken);
         dbContext.ClearChangeTracker();
 
+        await dbContext.PlexServers.ExecuteUpdateAsync(
+            update => update.SetProperty(x => x.PreferredConnectionId, connection.Id),
+            CancellationToken
+        );
         var address = changed ? "changed.example.com" : connection.Address;
         var url = $"https://{address}:32400";
         var request = new UpdatePlexServerConnectionEndpointRequest
@@ -410,30 +414,19 @@ public class UpdatePlexServerConnectionEndpointUnitTests
                                 && updated.Address == address
                                 && updated.Url == url
                             ),
-                            It.IsAny<int?>()
+                            connection.Id
                         ),
                     Times.Once()
                 );
         }
-        else
-        {
-            Mock.Mock<ITelemetry>()
-                .Verify(
-                    x =>
-                        x.PlexConnectionChanged(
-                            It.IsAny<TelemetryAction>(),
-                            It.IsAny<PlexServerConnection>(),
-                            It.IsAny<int?>()
-                        ),
-                    Times.Never()
-                );
-        }
+        Mock.Mock<ITelemetry>().VerifyNoOtherCalls();
     }
 
     [Test]
     [Arguments(true, true)]
     [Arguments(false, true)]
     [Arguments(true, false)]
+    [Arguments(false, false)]
     public async Task ShouldKeepOnlyStatusForUnchangedUrls_WhenUpdatingCustomConnection(bool changeUrl, bool hasStatus)
     {
         // Arrange
@@ -516,6 +509,33 @@ public class UpdatePlexServerConnectionEndpointUnitTests
         result.Value.Address.ShouldBe(request.Address);
         result.Value.Port.ShouldBe(request.Port);
         result.Value.IsCustom.ShouldBeTrue();
+        result.Value.ChosenConnection.ShouldBe(!changeUrl && hasStatus);
+        if (!changeUrl && hasStatus)
+        {
+            var status = result.Value.LatestConnectionStatus.ShouldNotBeNull();
+            var expected = statusesBefore.Single(x => x.PlexServerConnectionId == target.Id);
+            (
+                status.Id,
+                status.PlexServerId,
+                status.PlexServerConnectionId,
+                status.IsSuccessful,
+                status.StatusCode,
+                status.StatusMessage,
+                status.LastChecked
+            ).ShouldBe(
+                (
+                    expected.Id,
+                    target.PlexServerId,
+                    target.Id,
+                    true,
+                    expected.StatusCode,
+                    expected.StatusMessage,
+                    expected.LastChecked
+                )
+            );
+        }
+        else
+            result.Value.LatestConnectionStatus.ShouldBeNull();
         using var verificationContext = IDbContext;
         var statusesAfter = await verificationContext
             .PlexServerStatuses.OrderBy(x => x.PlexServerConnectionId)
@@ -554,6 +574,94 @@ public class UpdatePlexServerConnectionEndpointUnitTests
         selectedAfter.IsSuccess.ShouldBeTrue();
         selectedAfter.Errors.Count.ShouldBe(0);
         selectedAfter.Value.Id.ShouldBe(!changeUrl && hasStatus ? target.Id : control.Id);
+    }
+
+    [Test]
+    [Arguments(false, PlexServerDeletionState.Active)]
+    [Arguments(true, PlexServerDeletionState.Pending)]
+    [Arguments(true, PlexServerDeletionState.Deleting)]
+    [Arguments(true, PlexServerDeletionState.Failed)]
+    public async Task ShouldPreserveCustomConnectionAndHealth_WhenOwnerIsHidden(
+        bool enabled,
+        PlexServerDeletionState state
+    )
+    {
+        await SetupDatabase(44811, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexServerConnectionPerServerCount = 1;
+        });
+        var db = IDbContext;
+        var target = await db.PlexServerConnections.OrderBy(x => x.Id).LastAsync(CancellationToken);
+        await db
+            .PlexServerConnections.Where(x => x.Id == target.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(x => x.IsCustom, true), CancellationToken);
+        await db
+            .PlexServers.Where(x => x.Id == target.PlexServerId)
+            .ExecuteUpdateAsync(
+                set =>
+                    set.SetProperty(x => x.PreferredConnectionId, target.Id)
+                        .SetProperty(x => x.IsEnabled, enabled)
+                        .SetProperty(x => x.DeletionState, state),
+                CancellationToken
+            );
+        var before = await db.PlexServerConnections.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        before.Single(x => x.Id == target.Id).IsCustom.ShouldBeTrue();
+        var health = await db
+            .PlexServerStatuses.OrderBy(x => x.Id)
+            .Select(x => new
+            {
+                x.Id,
+                x.PlexServerConnectionId,
+                x.IsSuccessful,
+                x.LastChecked,
+            })
+            .ToListAsync(CancellationToken);
+        health.Single(x => x.PlexServerConnectionId == target.Id).IsSuccessful.ShouldBeTrue();
+
+        var response = await TestEndpointHandleAsync(
+            new UpdatePlexServerConnectionEndpointRequest
+            {
+                Id = target.Id,
+                PlexServerId = target.PlexServerId,
+                Protocol = "https",
+                Address = "replacement.example.test",
+                Port = 443,
+                Url = "https://replacement.example.test",
+            }
+        );
+
+        response.IsValid.ShouldBeTrue();
+        response.StatusCode.ShouldBe(StatusCodes.Status404NotFound);
+        var result = response.Response.ShouldNotBeNull();
+        result.IsSuccess.ShouldBeFalse();
+        result
+            .Errors.Single()
+            .Message.ShouldBe($"The entity of type PlexServerConnection with id {target.Id} could not be found");
+        result.Value.ShouldBeNull();
+        using var verify = IDbContext;
+        var after = await verify.PlexServerConnections.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        after
+            .Select(x => (x.Id, x.PlexServerId, x.IsCustom, x))
+            .ShouldBe(before.Select(x => (x.Id, x.PlexServerId, x.IsCustom, x)));
+        (
+            await verify
+                .PlexServerStatuses.OrderBy(x => x.Id)
+                .Select(x => new
+                {
+                    x.Id,
+                    x.PlexServerConnectionId,
+                    x.IsSuccessful,
+                    x.LastChecked,
+                })
+                .ToListAsync(CancellationToken)
+        ).ShouldBe(health);
+        (
+            await verify
+                .PlexServers.IgnoreIsEnabledAndDeletionStateFilters()
+                .SingleAsync(x => x.Id == target.PlexServerId, CancellationToken)
+        ).PreferredConnectionId.ShouldBe(target.Id);
+        Mock.Mock<ITelemetry>().VerifyNoOtherCalls();
     }
 
     private static UpdatePlexServerConnectionEndpointRequest CreateInvalidRequest(
