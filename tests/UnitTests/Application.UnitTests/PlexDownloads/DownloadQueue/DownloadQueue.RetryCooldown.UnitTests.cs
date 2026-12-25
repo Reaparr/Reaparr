@@ -776,20 +776,11 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
             )
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(It.IsAny<DownloadTaskKey>(), DownloadStatus.Restarting, CancellationToken)
-            )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Exactly(2));
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x => x.OnStatusChangedAsync(file.ToKey(), DownloadStatus.Queued, CancellationToken))
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Once());
         Mock.Mock<INotificationHubService>()
             .Setup(x => x.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks))
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
+        var dispatcher = Mock.Create<DownloadTaskUpdateDispatcher>();
         var queue = Sut;
         var queueHandler = new CheckDownloadQueueHandler(queue);
         Mock.Mock<IEventPublisher>()
@@ -818,7 +809,9 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
         try
         {
             var idleCleanupTimer = await _clock.NextTimerAsync();
-            restarted = await Mock.Create<RestartDownloadTaskCommandHandler>()
+            restarted = await Mock.Create<RestartDownloadTaskCommandHandler>(
+                    TypedParameter.From<IDownloadTaskUpdateDispatcher>(dispatcher)
+                )
                 .ExecuteAsync(new RestartDownloadTaskCommand(root.Id), CancellationToken);
             await idleCleanupTimer.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(5));
             var timer = await _clock.NextTimerAsync();
@@ -840,11 +833,11 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
         // Assert
         restarted.IsSuccess.ShouldBeTrue();
         restarted.Errors.Count.ShouldBe(0);
+        (await IDbContext.GetDownloadStatusAsync(root.ToKey())).ShouldBe(DownloadStatus.Queued);
         started.ToArray().ShouldBe([file.ToKey(), file.ToKey()]);
         Mock.Mock<INotificationHubService>().Verify();
         Mock.Mock<IDownloadTaskScheduler>().Verify();
         Mock.Mock<ICommandExecutor>().Verify();
-        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
         Mock.Mock<IEventPublisher>().Verify();
     }
 
