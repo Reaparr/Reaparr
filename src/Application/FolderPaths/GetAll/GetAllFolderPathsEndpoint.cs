@@ -43,6 +43,9 @@ public class GetAllFolderPathsEndpoint : EndpointWithoutRequest<List<FolderPathD
         foreach (var observation in folderPathResults.Value)
             await _notificationIntegration.TrackStorageObservationAsync(observation);
 
-        await Send.FluentResult(Result.Ok(folderPathResults.Value.Select(x => x.FolderPath.ToDTO()).ToList()), ct);
+        await Send.FluentResult(
+            Result.Ok(folderPathResults.Value.ConvertAll(x => x.FolderPath.ToDTO(x.DirectoryExists))),
+            ct
+        );
     }
 }

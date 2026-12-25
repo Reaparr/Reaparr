@@ -111,13 +111,14 @@ public class GetFolderPathDirectoryEndpointUnitTests
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ShouldReturnRootListingOnce_WhenPathIsEmptyOrMissing(bool missing)
+    [Arguments("")]
+    [Arguments("   ")]
+    [Arguments("missing")]
+    [Arguments("file.txt")]
+    public async Task ShouldReturnRootListingOnce_WhenPathIsNotADirectory(string path)
     {
         // Arrange
-        var path = missing ? Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")) : "";
-        SetupFileSystem();
+        SetupFileSystem(system => system.AddFile("file.txt", new MockFileData("content")));
         var disk = Mock.Mock<IDiskProvider>();
         disk.Setup(x => x.GetAllMounts()).Returns([]).Verifiable(Times.Once());
         disk.Setup(x => x.GetVolumeName(It.IsAny<DriveInfo>())).Verifiable(Times.Never());
@@ -178,14 +179,200 @@ public class GetFolderPathDirectoryEndpointUnitTests
         disk.Setup(x => x.GetVolumeName(It.IsAny<DriveInfo>())).Verifiable(Times.Never());
         disk.Setup(x => x.GetFiles(It.IsAny<string>())).Verifiable(Times.Never());
         disk.Setup(x => x.GetParent(It.IsAny<string>())).Verifiable(Times.Never());
+        var listingException = new IOException("listing-unavailable");
+        var providerError = new Error("listing-unavailable");
         if (throws)
-            disk.Setup(x => x.GetDirectories(path))
-                .Throws(new IOException("listing-unavailable"))
-                .Verifiable(Times.Once());
+            disk.Setup(x => x.GetDirectories(path)).Throws(listingException).Verifiable(Times.Once());
         else
             disk.Setup(x => x.GetDirectories(path))
-                .Returns(Result.Fail<List<FileSystemModel>>("listing-unavailable"))
+                .Returns(Result.Fail<List<FileSystemModel>>(providerError))
                 .Verifiable(Times.Once());
+        Mock.Mock<ITelemetry>()
+            .Setup(x =>
+                x.FolderDirectoryListed(
+                    path,
+                    It.Is<Result<FileSystemResult>>(result =>
+                        result.IsFailed
+                        && result.Errors.Count == 1
+                        && (
+                            throws
+                                ? result.Errors[0] is ExceptionalError
+                                    && ReferenceEquals(((ExceptionalError)result.Errors[0]).Exception, listingException)
+                                : ReferenceEquals(result.Errors[0], providerError)
+                        )
+                    )
+                )
+            )
+            .Verifiable(Times.Once());
+
+        // Act
+        var outcome = await TestEndpointHandleAsync(new GetFolderPathDirectoryRequest(path), RegisterDirectoryServices);
+
+        // Assert
+        outcome.IsValid.ShouldBeTrue();
+        outcome.StatusCode.ShouldBe(StatusCodes.Status500InternalServerError);
+        var result = (
+            await JsonSerializer.DeserializeAsync<ResultDTO<FileSystemDTO>>(
+                outcome.Endpoint.HttpContext.Response.Body,
+                DefaultJsonSerializerOptions.ConfigStandard,
+                CancellationToken
+            )
+        ).ShouldNotBeNull();
+        (result.IsSuccess, result.StatusCode).ShouldBe((false, StatusCodes.Status500InternalServerError));
+        result.Errors.ShouldHaveSingleItem().Message.ShouldBe("listing-unavailable");
+        result.Value.ShouldBeNull();
+        disk.Verify();
+
+        Mock.Mock<ITelemetry>().Verify();
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldKeepUnavailableMountWithoutClaimingPermissions_WhenVolumeLookupFails(bool stale)
+    {
+        // Arrange
+        var drive = new DriveInfo(Path.GetPathRoot(Directory.GetCurrentDirectory())!);
+        Exception failure = stale ? new IOException("Stale file handle") : new UnauthorizedAccessException();
+        SetupFileSystem();
+        var disk = Mock.Mock<IDiskProvider>();
+        disk.Setup(x => x.GetAllMounts()).Returns([drive]).Verifiable(Times.Once());
+        disk.Setup(x => x.GetVolumeName(drive)).Throws(failure).Verifiable(Times.Once());
+        disk.Setup(x => x.GetDirectories(It.IsAny<string>())).Verifiable(Times.Never());
+        disk.Setup(x => x.GetFiles(It.IsAny<string>())).Verifiable(Times.Never());
+        disk.Setup(x => x.GetParent(It.IsAny<string>())).Verifiable(Times.Never());
+
+        Mock.Mock<ITelemetry>()
+            .Setup(x =>
+                x.FolderDirectoryListed(
+                    "",
+                    It.Is<Result<FileSystemResult>>(result =>
+                        result.IsSuccess
+                        && result.Errors.Count == 0
+                        && result.Value.Parent == ""
+                        && result.Value.Current == null
+                        && result.Value.Directories.Count == 1
+                        && result.Value.Files.Count == 0
+                    )
+                )
+            )
+            .Verifiable(Times.Once());
+
+        // Act
+        var outcome = await TestEndpointHandleAsync(new GetFolderPathDirectoryRequest(), RegisterDirectoryServices);
+
+        // Assert
+        outcome.IsValid.ShouldBeTrue();
+        outcome.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        var result = (
+            await JsonSerializer.DeserializeAsync<ResultDTO<FileSystemDTO>>(
+                outcome.Endpoint.HttpContext.Response.Body,
+                DefaultJsonSerializerOptions.ConfigStandard,
+                CancellationToken
+            )
+        ).ShouldNotBeNull();
+        (result.IsSuccess, result.Errors.Count).ShouldBe((true, 0));
+        var value = result.Value.ShouldNotBeNull();
+        value.Parent.ShouldBe("");
+        value.Current.ShouldBeNull();
+        value.Files.ShouldBeEmpty();
+        var mount = value.Directories.Single();
+        (
+            mount.Type,
+            mount.Name,
+            mount.Path,
+            mount.Extension,
+            mount.Size,
+            mount.LastModified,
+            mount.HasReadPermission,
+            mount.HasWritePermission
+        ).ShouldBe((FileSystemEntityType.Drive, drive.Name, drive.Name, "", 0L, (DateTime?)null, false, false));
+        disk.Verify();
+
+        Mock.Mock<ITelemetry>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldDegradeEachMountIndependently_WhenListingMixesStaleAndDeniedDrives()
+    {
+        // Arrange
+        var staleDrive = new DriveInfo(OperatingSystem.IsWindows() ? @"X:\" : "/mnt/stale");
+        var deniedDrive = new DriveInfo(OperatingSystem.IsWindows() ? @"Y:\" : "/mnt/denied");
+        staleDrive.Name.ShouldNotBe(deniedDrive.Name);
+        SetupFileSystem();
+        var disk = Mock.Mock<IDiskProvider>();
+        disk.Setup(x => x.GetAllMounts()).Returns([staleDrive, deniedDrive]).Verifiable(Times.Once());
+        disk.Setup(x => x.GetVolumeName(staleDrive))
+            .Throws(new IOException("Stale file handle"))
+            .Verifiable(Times.Once());
+        disk.Setup(x => x.GetVolumeName(deniedDrive))
+            .Throws(new UnauthorizedAccessException())
+            .Verifiable(Times.Once());
+        disk.Setup(x => x.GetDirectories(It.IsAny<string>())).Verifiable(Times.Never());
+        disk.Setup(x => x.GetFiles(It.IsAny<string>())).Verifiable(Times.Never());
+        disk.Setup(x => x.GetParent(It.IsAny<string>())).Verifiable(Times.Never());
+
+        Mock.Mock<ITelemetry>()
+            .Setup(x =>
+                x.FolderDirectoryListed(
+                    "",
+                    It.Is<Result<FileSystemResult>>(result =>
+                        result.IsSuccess
+                        && result.Errors.Count == 0
+                        && result.Value.Parent == ""
+                        && result.Value.Current == null
+                        && result.Value.Directories.Count == 2
+                        && result.Value.Files.Count == 0
+                    )
+                )
+            )
+            .Verifiable(Times.Once());
+
+        // Act
+        var outcome = await TestEndpointHandleAsync(new GetFolderPathDirectoryRequest(), RegisterDirectoryServices);
+
+        // Assert
+        outcome.IsValid.ShouldBeTrue();
+        outcome.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        var result = (
+            await JsonSerializer.DeserializeAsync<ResultDTO<FileSystemDTO>>(
+                outcome.Endpoint.HttpContext.Response.Body,
+                DefaultJsonSerializerOptions.ConfigStandard,
+                CancellationToken
+            )
+        ).ShouldNotBeNull();
+        (result.IsSuccess, result.Errors.Count).ShouldBe((true, 0));
+        var value = result.Value.ShouldNotBeNull();
+        value.Parent.ShouldBe("");
+        value.Current.ShouldBeNull();
+        value.Files.ShouldBeEmpty();
+        value
+            .Directories.Select(x =>
+                (x.Type, x.Name, x.Path, x.Extension, x.Size, x.LastModified, x.HasReadPermission, x.HasWritePermission)
+            )
+            .ShouldBe([
+                (FileSystemEntityType.Drive, staleDrive.Name, staleDrive.Name, "", 0L, null, false, false),
+                (FileSystemEntityType.Drive, deniedDrive.Name, deniedDrive.Name, "", 0L, null, false, false),
+            ]);
+        disk.Verify();
+
+        Mock.Mock<ITelemetry>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldPropagateParentFailure_WhenGetParentThrows()
+    {
+        // Arrange
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        SetupFileSystem(system => system.AddDirectory(path));
+        var disk = Mock.Mock<IDiskProvider>();
+        disk.Setup(x => x.GetAllMounts()).Returns([]).Verifiable(Times.Never());
+        disk.Setup(x => x.GetVolumeName(It.IsAny<DriveInfo>())).Verifiable(Times.Never());
+        disk.Setup(x => x.GetFiles(It.IsAny<string>())).Verifiable(Times.Never());
+        disk.Setup(x => x.GetDirectories(path))
+            .Returns(Result.Ok(new List<FileSystemModel>()))
+            .Verifiable(Times.Once());
+        disk.Setup(x => x.GetParent(path)).Throws(new IOException("parent-unavailable")).Verifiable(Times.Once());
         Mock.Mock<ITelemetry>()
             .Setup(x =>
                 x.FolderDirectoryListed(

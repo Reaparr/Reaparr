@@ -116,6 +116,8 @@ public class UpdateFolderPathEndpointRequestUnitTests
     [Arguments(FolderType.MovieFolder, PlexMediaType.Unknown, "FolderPathDTO.MediaType")]
     [Arguments(FolderType.None, PlexMediaType.Movie, "FolderPathDTO.FolderType")]
     [Arguments(FolderType.Unknown, PlexMediaType.Movie, "FolderPathDTO.FolderType")]
+    [Arguments((FolderType)999, PlexMediaType.Movie, "FolderPathDTO.FolderType")]
+    [Arguments(FolderType.MovieFolder, (PlexMediaType)6, "FolderPathDTO.MediaType")]
     public async Task ShouldRejectInvalidRoleWithoutMutation_WhenUpdatingFolderPath(
         FolderType folderType,
         PlexMediaType mediaType,
@@ -150,6 +152,13 @@ public class UpdateFolderPathEndpointRequestUnitTests
         outcome.IsValid.ShouldBeFalse();
         outcome.Response.ShouldBeNull();
         outcome.ValidationResult.ShouldNotBeNull().Errors.Select(x => x.PropertyName).ShouldBe([errorProperty]);
+        Mock.Mock<ICommandExecutor>()
+            .Verify(
+                x => x.Send(It.IsAny<EnrichFolderPathDirectoryStatsCommand>(), It.IsAny<CancellationToken>()),
+                Times.Never
+            );
+        Mock.Mock<ITelemetry>()
+            .Verify(x => x.FolderPathChanged(It.IsAny<FolderPath>(), It.IsAny<TelemetryAction>()), Times.Never);
         (after.Id, after.DisplayName, after.DirectoryPath, after.FolderType, after.MediaType).ShouldBe(
             (before.Id, before.DisplayName, before.DirectoryPath, before.FolderType, before.MediaType)
         );

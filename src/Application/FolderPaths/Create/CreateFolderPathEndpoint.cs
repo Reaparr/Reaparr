@@ -14,10 +14,15 @@ public class CreateFolderPathEndpointRequestValidator : Validator<CreateFolderPa
             .NotNull()
             .DependentRules(() =>
             {
+                RuleFor(x => x.FolderPathDto!.Id).Equal(0);
                 RuleFor(x => x.FolderPathDto!.DisplayName).NotEmpty();
                 RuleFor(x => x.FolderPathDto!.Directory).NotEmpty();
-                RuleFor(x => x.FolderPathDto!.FolderType).NotEqual(FolderType.None).NotEqual(FolderType.Unknown);
+                RuleFor(x => x.FolderPathDto!.FolderType)
+                    .IsInEnum()
+                    .NotEqual(FolderType.None)
+                    .NotEqual(FolderType.Unknown);
                 RuleFor(x => x.FolderPathDto!.MediaType)
+                    .IsInEnum()
                     .NotEqual(PlexMediaType.Unknown)
                     .Must(
                         (request, mediaType) =>
@@ -64,11 +69,6 @@ public class CreateFolderPathEndpoint : Endpoint<CreateFolderPathEndpointRequest
     {
         _log.Here().DebugApiCall(HttpContext, req);
         var folderPath = req.FolderPathDto!.ToModel();
-        await _dbContext.FolderPaths.AddAsync(folderPath, ct);
-        await _dbContext.SaveChangesAsync(ct);
-
-        _telemetry.FolderPathChanged(folderPath, TelemetryAction.Create);
-
         var folderPathResults = await _commandExecutor.Send(
             new EnrichFolderPathDirectoryStatsCommand { FolderPaths = [folderPath] },
             ct
@@ -80,7 +80,11 @@ public class CreateFolderPathEndpoint : Endpoint<CreateFolderPathEndpointRequest
             return;
         }
 
-        var enrichedFolderPath = folderPathResults.Value.Single().FolderPath;
-        await Send.FluentResult(Result.Ok(enrichedFolderPath), x => x.ToDTO(), ct);
+        var observation = folderPathResults.Value.Single();
+        await _dbContext.FolderPaths.AddAsync(observation.FolderPath, ct);
+        await _dbContext.SaveChangesAsync(ct);
+
+        _telemetry.FolderPathChanged(observation.FolderPath, TelemetryAction.Create);
+        await Send.FluentResult(Result.Ok(observation.FolderPath.ToDTO(observation.DirectoryExists)), ct);
     }
 }

@@ -9,11 +9,14 @@ public class CreateFolderPathEndpointUnitTests
     : BaseEndpointUnitTest<CreateFolderPathEndpoint, CreateFolderPathEndpointRequest, ResultDTO<FolderPathDTO>>
 {
     [Test]
-    public async Task ShouldReportPersistedFolder_WhenFolderPathIsCreated()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldReportPersistedFolder_WhenFolderPathIsCreated(bool directoryExists)
     {
         // Arrange
         await SetupDatabase(44208);
         var db = IDbContext;
+        var existingIds = await db.FolderPaths.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken);
         var commands = new List<string>();
         var options = new DbContextOptionsBuilder<ReaparrDbContext>();
         options.ConfigureSqlite(db.DatabaseName, SqliteOpenMode.Memory);
@@ -29,7 +32,7 @@ public class CreateFolderPathEndpointUnitTests
             .Setup(x =>
                 x.FolderPathChanged(
                     It.Is<FolderPath>(folder =>
-                        folder.Id > 0
+                        folder.Id > 10
                         && folder.FolderType == FolderType.MovieFolder
                         && folder.MediaType == PlexMediaType.Movie
                         && folder.DisplayName == "Created folder"
@@ -49,24 +52,21 @@ public class CreateFolderPathEndpointUnitTests
                         && command.FolderPaths[0].DisplayName == "Created folder"
                         && command.FolderPaths[0].DirectoryPath == "/tmp/created-folder"
                     ),
-                    It.IsAny<CancellationToken>()
+                    CancellationToken
                 )
             )
             .ReturnsAsync(
                 (EnrichFolderPathDirectoryStatsCommand command, CancellationToken _) =>
                 {
-                    command.FolderPaths[0].AvailableFreeSpace = 321;
-                    command.FolderPaths[0].TotalSize = 654;
-                    return Result.Ok(
-                        command
-                            .FolderPaths.Select(folder => new FolderPathStorageObservation(
-                                folder,
-                                true,
-                                folder.AvailableFreeSpace,
-                                folder.TotalSize
-                            ))
-                            .ToList()
-                    );
+                    var folder = command.FolderPaths.Single();
+                    if (directoryExists)
+                    {
+                        folder.AvailableFreeSpace = 321;
+                        folder.TotalSize = 654;
+                    }
+                    return Result.Ok<List<FolderPathStorageObservation>>([
+                        new(folder, directoryExists, directoryExists ? 321 : null, directoryExists ? 654 : null),
+                    ]);
                 }
             )
             .Verifiable(Times.Once());
@@ -79,8 +79,10 @@ public class CreateFolderPathEndpointUnitTests
                 MediaType = PlexMediaType.Movie,
                 DisplayName = "Created folder",
                 Directory = "/tmp/created-folder",
-                IsValid = false,
-                IsDefault = false,
+                IsValid = !directoryExists,
+                IsDefault = true,
+                AvailableFreeSpace = 999,
+                TotalSize = 1000,
             },
         };
 
@@ -91,10 +93,13 @@ public class CreateFolderPathEndpointUnitTests
 
         // Assert
         outcome.IsValid.ShouldBeTrue();
+        outcome.StatusCode.ShouldBe(StatusCodes.Status200OK);
         var response = outcome.Response.ShouldNotBeNull();
-        response.IsSuccess.ShouldBeTrue();
-        response.Errors.Count.ShouldBe(0);
+        (response.IsSuccess, response.Errors.Count, response.StatusCode).ShouldBe((true, 0, StatusCodes.Status200OK));
         var created = await db.FolderPaths.SingleAsync(x => x.DisplayName == "Created folder", CancellationToken);
+        (await db.FolderPaths.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken)).ShouldBe(
+            existingIds.Append(created.Id)
+        );
         (created.FolderType, created.MediaType, created.DirectoryPath).ShouldBe(
             (FolderType.MovieFolder, PlexMediaType.Movie, "/tmp/created-folder")
         );
@@ -115,10 +120,11 @@ public class CreateFolderPathEndpointUnitTests
                 created.FolderType,
                 created.MediaType,
                 false,
-                created.IsValid
+                directoryExists
             )
         );
-        (value.AvailableFreeSpace, value.TotalSize).ShouldBe((321L, 654L));
+        (value.AvailableFreeSpace, value.TotalSize).ShouldBe(directoryExists ? (321L, 654L) : (0L, 0L));
+        (created.AvailableFreeSpace, created.TotalSize).ShouldBe((0L, 0L));
         var folderCommand = commands.Where(sql => sql.Contains("\"FolderPaths\"")).ShouldHaveSingleItem();
         folderCommand.ShouldContain("INSERT INTO");
         Mock.Mock<ITelemetry>().Verify();
@@ -130,6 +136,8 @@ public class CreateFolderPathEndpointUnitTests
     {
         // Arrange
         await SetupDatabase(44213);
+        var db = IDbContext;
+        var before = await db.FolderPaths.OrderBy(x => x.Id).ToListAsync(CancellationToken);
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
                 x.Send(
@@ -140,7 +148,7 @@ public class CreateFolderPathEndpointUnitTests
                         && command.FolderPaths[0].DisplayName == "Created folder"
                         && command.FolderPaths[0].DirectoryPath == "/tmp/created-folder"
                     ),
-                    It.IsAny<CancellationToken>()
+                    CancellationToken
                 )
             )
             .ReturnsAsync(Result.Fail<List<FolderPathStorageObservation>>("Capacity lookup failed"))
@@ -161,17 +169,20 @@ public class CreateFolderPathEndpointUnitTests
 
         // Act
         var outcome = await TestEndpointHandleAsync(request);
-        var persistedFolder = await IDbContext.FolderPaths.SingleAsync(
-            x => x.DisplayName == "Created folder",
-            CancellationToken
-        );
+        var after = await db.FolderPaths.OrderBy(x => x.Id).ToListAsync(CancellationToken);
 
         // Assert
         outcome.IsValid.ShouldBeTrue();
         outcome.StatusCode.ShouldBe(StatusCodes.Status500InternalServerError);
-        persistedFolder.DirectoryPath.ShouldBe("/tmp/created-folder");
+        var response = outcome.Response.ShouldNotBeNull();
+        (response.IsSuccess, response.StatusCode).ShouldBe((false, StatusCodes.Status500InternalServerError));
+        response.Errors.ShouldHaveSingleItem().Message.ShouldBe("Capacity lookup failed");
+        response.Value.ShouldBeNull();
+        after
+            .Select(x => (x.Id, x.DisplayName, x.DirectoryPath, x.FolderType, x.MediaType))
+            .ShouldBe(before.Select(x => (x.Id, x.DisplayName, x.DirectoryPath, x.FolderType, x.MediaType)));
         Mock.Mock<ITelemetry>()
-            .Verify(x => x.FolderPathChanged(It.IsAny<FolderPath>(), TelemetryAction.Create), Times.Once());
+            .Verify(x => x.FolderPathChanged(It.IsAny<FolderPath>(), It.IsAny<TelemetryAction>()), Times.Never);
         Mock.Mock<ICommandExecutor>().Verify();
     }
 }
