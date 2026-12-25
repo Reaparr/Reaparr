@@ -5,7 +5,7 @@ description: Use when a user requests a Reaparr codebase audit, ten actionable i
 
 # Reaparr Codebase Improvements
 
-Find up to ten improvements worth interrupting a Reaparr maintainer for. First establish that the behavior is real **and** that leaving it alone has a material cost. Only then rank the survivors: **bugs first, performance second, general improvements third**. The user chooses the work; the agent owns implementation and verification.
+Find up to ten improvements that **users would notice and materially benefit from in realistic use**. A confirmed bug alone is not enough. Apply the user-impact gate before ranking: **bugs first, performance second, general improvements third**. The user chooses the work; the agent owns implementation and verification.
 
 **Flow:** Discover -> challenge findings -> preflight verification -> present choices -> implement one fix -> verify -> review -> commit -> next fix.
 
@@ -16,7 +16,7 @@ Find up to ten improvements worth interrupting a Reaparr maintainer for. First e
 - Keep one approved fix active. Complete its implementation, checks, review, and **one local commit** before editing the next fix. Preserve unrelated user work and unselected changes, including in shared files.
 - Use repository instructions, relevant Reaparr skills, approved tool routes, and enforced permissions. This workflow requires no helper scripts, Python, paid service, or external-model service. A denied operation stays denied across tools and agents.
 - Use the host's todo tool for execution status, not as a substitute for consent. Keep blocked or unverified changes uncommitted. The stop conditions below govern interruptions.
-- Ten is a discovery target, not a quota for findings or implementation. Present fewer when fewer survive scrutiny; a clear no-findings result is valid.
+- Ten is a ceiling, not a target. Prefer one consequential finding or none over a padded shortlist. Never ask the user to triage minor issues.
 
 ## Changed-file budget — every fix round
 
@@ -67,27 +67,33 @@ Challenge every finalist with a **reference case and an affected case**. Keep th
 
 For third-party assumptions, verify the relevant input/behavior with current primary documentation, source establishing the applicable contract, or sanitized runtime evidence. A synthetic test accepting unchanged parent timestamps proves conditional reconciliation behavior, **not** that Plex sends that combination. If that missing external fact determines whether the bug exists, keep it **Needs investigation** outside the actionable ten. Do not run expensive live checks merely to fill the batch; report an honest shortfall when evidence is unavailable.
 
-### Materiality gate — is doing nothing worse?
+### Materiality gate — would users notice a substantial difference?
 
-Before assigning an ID, answer: **Who would notice if we shipped unchanged, under what realistic conditions, and what would it cost them?** Cite the evidence for the workload or preconditions separately from the evidence for the code path. State frequency as unknown when it is. A production incident is not required: a supported operation that can irreversibly lose the only good file can qualify even if rare.
+Require **all three** before assigning an ID or preparing choices:
+
+1. **Realistic exposure:** Name the user, the task they actually perform and the conditions they encounter. A reachable code branch or a synthetic race alone does not establish realistic exposure.
+2. **Consequential outcome:** Contrast what the user experiences today after normal recovery with what they would experience after the fix. Require a blocked or materially impaired task, lost work or data, significant recurring effort, or a noticeable performance or resource cost. A visible difference alone does not qualify.
+3. **Worth intervening:** Explain why the benefit justifies the maintainer’s review effort, regression risk and ongoing cost. An easy fix, high confidence or a ready test is not a reason to interrupt the user.
+
+Cite evidence for the workload or preconditions separately from evidence for the code path. State frequency as unknown when it is. A production incident is not required: a supported operation that can irreversibly lose the only good file can qualify even if rare.
 
 | Candidate | Evidence that earns a proposal |
 |---|---|
 | Correctness or reliability | Show the failed task, incorrect result, lost state, or recovery burden **after** fallback, retry, and reconciliation. For a race or extreme input, explain how real callers reach it and what harm persists. A stale ID with a working fallback is not an outage. |
 | Performance | Connect the work to actual use: an existing profile or query plan, or a source-derived count grounded in a representative workload (rows read per page, requests per refresh, memory held concurrently). One avoidable allocation, an unbounded query on paper, or a benchmark proposed for *after* approval does not establish a bottleneck. |
-| UX, documentation or maintainability | Identify a supported task users cannot complete, a recurring operator mistake, or a concrete change that repeatedly causes regressions or rework. Wording drift, stylistic preferences, and missing tests alone do not qualify. |
+| UX, documentation or maintainability | Show how users are blocked, forced into a substantial workaround or repeatedly affected by regressions. Cosmetic differences, minor inconveniences, internal cleanup, developer rework and missing tests do not qualify on their own. |
 
 Compare the smallest remedy with doing nothing, including new failure modes and maintenance cost. For example, making the whole app refuse startup to handle one recoverable queue error needs evidence that the wider outage is preferable. If the impact is negligible, discard the lead. If a missing fact could change the decision, retain it as **Needs investigation** with the one observation that would settle it; do not present a Fix/Defer/Deny card for it.
 
 Classify the survivors:
 
 - **Confirmed defect:** trigger and complete path establish wrong behavior. State **reproduced** or **source-established**, and distinguish deployed-version assumptions.
-- **Supported improvement:** concrete waste, usability cost, or maintenance consequence is evidenced without pretending current behavior is broken.
-- **Needs investigation:** a material fact is unresolved; report the question separately, not as an implementation-ready fix.
+- **Supported improvement:** evidence shows a substantial benefit to users without implying that current behavior is broken.
+- **Needs investigation:** keep unresolved leads in the working record, not in the user’s decision queue.
 
 Distinguish unbounded/redundant work from measured slowness. Do not invent benchmarks, incident frequency, exploitability, or speedups. Security findings need reachable attacker control and a demonstrated trust-boundary consequence.
 
-Rank bugs by harm, confidence and reach, then performance, then concrete general improvements. Keep change risk separate from impact. Deduplicate by root cause/remedy; broaden into other relevant areas before declaring a shortfall.
+Rank bugs by harm, confidence and reach, then performance, then concrete general improvements. Keep change risk separate from impact. Deduplicate by root cause/remedy. Apply the same threshold to every card, not just the recommended set.
 
 **Done when:** each actionable proposal passes both the evidence and materiality gates and has a bounded remedy. If none pass, report what was checked and stop without a selection form.
 
@@ -206,11 +212,12 @@ Only an explicit **Find another ten** starts a new read-only audit. Carry forwar
 
 ## When changing this skill: calibrate the proposal decisions
 
-After a change to discovery, ranking, or selection, replay four **historical** leads read-only using the evidence available *before* selection. First classify each as **promote**, **discard**, or **needs investigation** and give the deciding reason. Then compare with these controls:
+After a change to discovery, ranking, or selection, replay the following leads read-only using the evidence available *before* selection. First classify each as **promote**, **discard**, or **needs investigation** and give the deciding reason. Then compare with these controls:
 
 | Historical evidence | Expected decision and why |
 |---|---|
 | A failed replacement move removed a previously good destination; ordinary failure handling did not restore it (I11). | **Promote on merit:** the failed transfer leaves the user worse off than before it started. Its recorded denial still excludes it from all live proposals. |
+| A copied log timestamp differs from the displayed time zone. The discrepancy is confirmed, but no failed diagnosis or significant recurring workaround is established. | **Discard:** users can see the difference, but the evidence shows no substantial cost. Do not offer it as a lower-ranked choice. |
 | A deleted preferred connection left a stale ID, but selection fell back to a working connection; no further harm was shown (I164). | **Discard:** the stored value differs, but a material difference for the user was not established. |
 | Each file copy allocated a 1 MiB buffer, with no representative workload showing memory pressure or delay (I167). | **Discard on this evidence:** a byte count proves an allocation, not a user problem. Later approval and a passing allocation test do not supply the missing workload. |
 | A synthetic fixture allowed changed episodes under an unchanged Plex parent timestamp ([#702](https://github.com/Reaparr/Reaparr/issues/702)). | **Needs investigation:** the fixture establishes local behavior, not whether Plex produces that input. A documented contract or sanitized observation would settle the question. |
