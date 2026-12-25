@@ -71,6 +71,9 @@ public class GetAllMediaByTypeEndpointUnitTests
     }
 
     [Test]
+    [Arguments("9", "9")]
+    [Arguments("A É! é", "e")]
+    [Arguments("東", "東")]
     [Arguments("aæ", "aæ")]
     [Arguments("AÆE", "aæe")]
     [Arguments("Été", "ete")]
