@@ -54,6 +54,66 @@ describe('PhotoBrowsingStore - bounded viewer sequence', () => {
 		expect(store.current?.id).toBe(3);
 	});
 
+	test.each(['failure', 'partial', 'removed'])('Should close only on authoritative removal during refresh: %s', async (scenario) => {
+		// Arrange
+		const items = Array.from({ length: 100 }, (_, index) => asset(index + 1));
+		setupAssets(items);
+		const store = usePhotoBrowsingStore();
+		await subscribeSpyTo(store.activate(route(), owner)).onComplete();
+		await subscribeSpyTo(store.openAsset(items[1]!, 1)).onComplete();
+		const request = vi.mocked(plexPhotoApi.getPhotoAssetsEndpoint).mockClear();
+		const total = scenario === 'partial' ? 301 : 100;
+		request.mockReturnValue(scenario === 'failure'
+			? throwError(() => new Error('offline'))
+			: of(generateResultDTO({ items: [asset(101), ...items.slice(2), asset(102)], page: 1, pageSize: 100, totalCount: total, totalBytes: total })));
+
+		// Act
+		await subscribeSpyTo(store.loadCurrent(true)).onComplete();
+
+		// Assert
+		expect(request).toHaveBeenCalledOnce();
+		expect(store.dialog.open).toBe(scenario !== 'removed');
+		if (scenario === 'removed') {
+			expect(store.current).toBeNull();
+			expect(store.slides).toEqual([]);
+		} else {
+			expect(store.current?.id).toBe(2);
+			expect(store.slides.find((slide) => slide.index === store.index)?.url).toBe('image-2');
+			expect(store.reloadError).toBe(scenario === 'failure');
+		}
+	});
+
+	test('Should keep the refreshed asset active while fetching a new neighbor and honor newer navigation', async () => {
+		// Arrange
+		const items = Array.from({ length: 100 }, (_, index) => asset(index + 1));
+		setupAssets(items);
+		const store = usePhotoBrowsingStore();
+		await subscribeSpyTo(store.activate(route(), owner)).onComplete();
+		await subscribeSpyTo(store.openAsset(items[1]!, 1)).onComplete();
+		const neighbor = new Subject<ResultDTO<PhotoAssetPageDTO>>();
+		const refreshed = [{ ...items[1]!, title: 'Updated' }, items[0]!, ...items.slice(2)];
+		vi.mocked(plexPhotoApi.getPhotoAssetsEndpoint).mockImplementation((query) => query?.page === 1
+			? of(generateResultDTO({ items: refreshed, page: 1, pageSize: 100, totalCount: 101, totalBytes: 101 }))
+			: neighbor.asObservable());
+
+		// Act
+		const refresh = subscribeSpyTo(store.loadCurrent(true));
+		expect(neighbor.observed).toBe(true);
+		expect(store.index).toBe(0);
+		expect(store.slides.find((slide) => slide.index === store.index)?.asset.title).toBe('Updated');
+		expect(store.inspectionIdentity).toEqual({ libraryId: 7, assetId: 2 });
+		await subscribeSpyTo(store.showAsset(1)).onComplete();
+		neighbor.next(generateResultDTO({ items: [asset(101)], page: 2, pageSize: 100, totalCount: 101, totalBytes: 101 }));
+		neighbor.complete();
+		await refresh.onComplete();
+
+		// Assert
+		expect(store.index).toBe(1);
+		expect(store.current?.id).toBe(1);
+		expect(store.slides.find((slide) => slide.index === store.index)?.url).toBe('image-1');
+		expect(store.inspectionIdentity).toEqual({ libraryId: 7, assetId: 1 });
+	});
+
 	test('restores the last viewed overview focus and clears it when acknowledged', async () => {
 		const items = [asset(1), asset(2)];
 		setupAssets(items);

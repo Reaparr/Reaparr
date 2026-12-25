@@ -440,7 +440,7 @@ export const usePhotoBrowsingStore = defineStore(StoreNames.PhotoBrowsingStore, 
 			if (currentIndex >= PAGE_SIZE) {
 				rangeRequest = forkJoin([initial, requestRangeInternal(currentIndex, currentIndex + 1, true)]).pipe(map(() => undefined));
 			}
-			const viewerRequest = force && state.dialog.open ? rangeRequest.pipe(switchMap(() => reloadViewerImages())) : rangeRequest;
+			const viewerRequest = force && state.dialog.open ? rangeRequest.pipe(switchMap(() => refreshViewer(context))) : rangeRequest;
 			return viewerRequest.pipe(finalize(() => imagePreloadChanges$.next()));
 		},
 
@@ -1952,6 +1952,22 @@ export const usePhotoBrowsingStore = defineStore(StoreNames.PhotoBrowsingStore, 
 			}),
 		);
 	}
+	function refreshViewer(context: PhotoBrowseReadContext): Observable<void> {
+		if (!state.dialog.open || !state.current) return of(undefined);
+		const index = findOverviewIndex(state.current) - overviewFolderCount();
+		// A failed read can leave old first-page rows; a partial read cannot prove removal.
+		if (index < 0 || !loadedPages[activeAssetSurface()].has(Math.floor(index / PAGE_SIZE) + 1)) return reloadViewerImages();
+		const asset = feedMaps[activeAssetSurface()].get(index) as PhotoAssetBrowseDTO;
+		cancelViewerImageLoads();
+		for (const old of state.slides) releaseSlideUrl(old);
+		slideVersions.clear();
+		state.index = index;
+		selectViewerAsset(asset);
+		// Never expose an old neighbor at the new index while its adjacent page loads.
+		state.slides = [{ asset, index, url: '', loading: true, error: false }];
+		return loadViewerWindow(context, index, assetSequenceCount(), ++viewerGeneration);
+	}
+
 	function reloadViewerImages(): Observable<void> {
 		if (!state.dialog.open || state.slides.length === 0) return of(undefined);
 		const loads = state.slides.map((slide) => {
@@ -2051,6 +2067,10 @@ export const usePhotoBrowsingStore = defineStore(StoreNames.PhotoBrowsingStore, 
 		state.count = count || 1;
 		const visible = state.slides.find((slide) => slide.index === targetIndex);
 		selectViewerAsset(visible?.asset ?? null);
+		return loadViewerWindow(context, targetIndex, count, generation, fallbackAsset);
+	}
+
+	function loadViewerWindow(context: PhotoBrowseReadContext, targetIndex: number, count: number, generation: number, fallbackAsset?: PhotoAssetBrowseDTO): Observable<void> {
 		const targetOverview = assetOverviewIndex(targetIndex);
 		const needed = new Set<number>([targetOverview]);
 		for (const neighbor of desiredAssetIndexes(targetIndex, count || 1)) needed.add(assetOverviewIndex(neighbor));

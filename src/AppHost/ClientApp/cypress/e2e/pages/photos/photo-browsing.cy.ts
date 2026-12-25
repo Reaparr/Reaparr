@@ -557,6 +557,42 @@ describe('Photos browsing', () => {
 		cy.getCy('photo-asset-41-501').find('[role="checkbox"]').should('not.exist');
 	});
 
+	it('keeps the displayed photo, counter and download aligned when a publication reorders the viewer', () => {
+		setupPage();
+		const assets = [{ ...asset, id: 502, title: 'Alpine trail' }, asset, { ...asset, id: 503, title: 'City lights' }];
+		setupPhotoApi(assets);
+		let queues: LibrarySyncJobQueueDTO[] = [];
+		cy.intercept('GET', PlexLibraryPaths.getLibrarySyncStatusEndpoint(), (request) => {
+			request.reply({ statusCode: 200, body: generateResultDTO(queues), ...headers });
+		});
+		cy.intercept('POST', '**/api/Download/preview', {
+			statusCode: 200, body: generateResultDTO({ previews: [], totalSize: 0, expanded: {} }), ...headers,
+		}).as('refreshedPreview');
+		cy.visit(route(`/photos/${libraryId}?view=assets`));
+		cy.wait('@photoAssets');
+		cy.getCy('photo-asset-41-501').click();
+		cy.getCy('photo-viewer-image').should('have.attr', 'alt', 'Beach photo');
+		cy.getCy('photo-viewer-counter').should('have.attr', 'aria-label', '2 / 3');
+		cy.then(() => {
+			assets.splice(0, 1, { ...asset, id: 504, title: 'Dune' });
+			queues = [generateLibrarySyncJobQueue({ plexLibraryId: libraryId, plexServerId: serverId, status: LibrarySyncJobStatus.Completed, completedAt: '2026-01-03T00:00:00Z' })];
+			cy.hubPublishJobStatusUpdate(JobTypes.LibrarySyncJob, JobStatus.Completed, queues[0]);
+		});
+		cy.wait('@photoAssets');
+		cy.getCy('photo-viewer-counter').should('have.attr', 'aria-label', '1 / 3');
+		cy.getCy('photo-viewer-image').should('have.attr', 'alt', 'Beach photo');
+		cy.getCy('photo-viewer-previous').click();
+		cy.getCy('photo-viewer-image').should('have.attr', 'alt', 'Dune');
+		cy.getCy('photo-viewer-counter').should('have.attr', 'aria-label', '3 / 3');
+		cy.getCy('photo-viewer-download').click();
+		cy.wait('@refreshedPreview').its('request.body.downloadMedias.0').should('deep.include', { plexLibraryId: libraryId, mediaIds: [504] });
+		cy.getCy('download-confirmation-cancel').click();
+		cy.getCy('photo-viewer-next').click();
+		cy.getCy('photo-viewer-image').should('have.attr', 'alt', 'Beach photo');
+		cy.getCy('photo-viewer-next').click();
+		cy.getCy('photo-viewer-image').should('have.attr', 'alt', 'City lights');
+	});
+
 	it('keeps the cached catalog through refresh failure and publishes new assets only after authoritative completion', () => {
 		setupPage();
 		setupPhotoApi();
