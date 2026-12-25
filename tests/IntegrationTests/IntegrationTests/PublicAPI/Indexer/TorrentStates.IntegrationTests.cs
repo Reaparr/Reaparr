@@ -135,9 +135,14 @@ public class TorrentStatesIntegrationTests : BaseIntegrationTests
     }
 
     [Test]
-    [Arguments(IntegrationType.Radarr)]
-    [Arguments(IntegrationType.Sonarr)]
-    public async Task ShouldReturnExactWireStatesForOwnedFilesAndPreserveForeignTasks(IntegrationType type)
+    [Arguments(IntegrationType.Radarr, false)]
+    [Arguments(IntegrationType.Radarr, true)]
+    [Arguments(IntegrationType.Sonarr, false)]
+    [Arguments(IntegrationType.Sonarr, true)]
+    public async Task ShouldReturnExactWireStatesForOwnedFilesAndPreserveForeignTasks(
+        IntegrationType type,
+        bool shorten
+    )
     {
         // Arrange
         (DownloadStatus Status, string WireState)[] states =
@@ -234,12 +239,44 @@ public class TorrentStatesIntegrationTests : BaseIntegrationTests
             dbContext.Entry(files[index]).CurrentValues.SetValues(new { HashId = $"{index + 1:x40}" });
             files[index].DownloadStatus = index < states.Length ? states[index].Status : DownloadStatus.StorageError;
         }
+        var completed = files.Single(x =>
+            x.DownloadStatus == DownloadStatus.Completed
+            && (x.RadarrIntegrationId ?? x.SonarrIntegrationId) == integrationId
+        );
+        if (isMovie && shorten)
+            completed.DirectoryMeta.DownloadRootPath = @"C:\" + new string('d', 96);
+        completed.DirectoryMeta.KeepCompletedInDownloadFolder = true;
+        completed.FileName = shorten ? new string(isMovie ? 'x' : '界', isMovie ? 180 : 100) + ".mkv" : "release.mkv";
+        byte[] content = [1, 3, 5, 7];
+        completed.DataTotal = completed.DataReceived = content.Length;
+        completed.DownloadStatus = DownloadStatus.DownloadFinished;
+        dbContext.Entry(completed).State = EntityState.Modified;
         await dbContext.SaveChangesAsync(CancellationToken);
         await dbContext.PlexServers.ExecuteUpdateAsync(
             update =>
                 update.SetProperty(server => server.IsEnabled, true).SetProperty(server => server.OwnedOverride, false),
             CancellationToken
         );
+        var fs = container.Resolve<IFileSystem>();
+        fs.Directory.CreateDirectory(completed.DownloadDirectory);
+        await fs.File.WriteAllBytesAsync(completed.DownloadFilePath, content, CancellationToken);
+        var start = await container.MoveDownloadFileScheduler.StartMoveDownloadFileJob(
+            completed.ToKey(),
+            CancellationToken
+        );
+        start.IsSuccess.ShouldBeTrue();
+        await container.BackgroundJobScheduler.AwaitScheduler(CancellationToken);
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (
+                container.MockDownloadHubService.DownloadPatchList.TryTake(out var patch, 100, CancellationToken)
+                && patch.Upserts.Any(x => x.Id == completed.Id && x.Status == DownloadStatus.Completed)
+            )
+                break;
+        }
+        await dbContext.Entry(completed).ReloadAsync(CancellationToken);
+        completed.DownloadStatus.ShouldBe(DownloadStatus.Completed);
         var before = files
             .OrderBy(file => file.Id)
             .Select(file =>
@@ -291,6 +328,27 @@ public class TorrentStatesIntegrationTests : BaseIntegrationTests
                 .OrderBy(item => item.Hash)
                 .ToArray()
         );
+        var retained = completed.DownloadFilePath.RemoveReapTempSuffix();
+        (Path.GetFileName(retained) != completed.FileName).ShouldBe(shorten);
+        (await fs.File.ReadAllBytesAsync(retained, CancellationToken)).ShouldBe(content);
+        fs.File.Exists(completed.DownloadFilePath).ShouldBeFalse();
+        var info = document
+            .RootElement.EnumerateArray()
+            .Single(x => x.GetProperty("hash").GetString() == completed.HashId);
+        info.GetProperty("name").GetString().ShouldBe(completed.FileName);
+        info.GetProperty("save_path").GetString().ShouldBe(completed.DownloadDirectory);
+        info.GetProperty("content_path").GetString().ShouldBe(retained);
+        var listing = await client.GetStringAsync(
+            $"/api/public/integrations/{integrationId}/download-client/api/v2/torrents/files?hash={completed.HashId}",
+            CancellationToken
+        );
+        using var entries = JsonDocument.Parse(listing);
+        entries
+            .RootElement.EnumerateArray()
+            .Single()
+            .GetProperty("name")
+            .GetString()
+            .ShouldBe(Path.GetRelativePath(completed.DirectoryMeta.DownloadRootPath, retained).Replace('\\', '/'));
         using var afterContext = container.DbContext;
         IEnumerable<DownloadTaskFileBase> afterFiles = isMovie
             ? await afterContext.DownloadTaskMovieFile.OrderBy(file => file.Id).ToListAsync(CancellationToken)
