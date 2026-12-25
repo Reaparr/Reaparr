@@ -708,8 +708,20 @@ public class ReaparrDbContextMigrationUnitTests : BaseUnitTest
             .ShouldBe(legacyDefault);
         var expectedColumns = ensureCreatedSchema
             .Schema.Columns.Where(x => modelTables.Contains(x.Table))
-            .Where(x => x.Table != "PlexServers" || x.Name != "DeletionState")
             .Where(x => x.Table != "BackgroundJobLibrarySyncJobQueues" || x.Name is not ("ResumePending" or "PendingCancellationAccountId"))
+            .Where(x =>
+                x.Table != "PlexServers"
+                || x.Name
+                    is not (
+                        "DeletionState"
+                        or "CapabilitiesJson"
+                        or "CapabilitiesUpdatedAt"
+                        or "LocationPublicAddress"
+                        or "LocationCountryCode"
+                        or "LocationCity"
+                        or "LocationTimeZone"
+                    )
+            )
             .Where(x =>
                 x.Table != "PlexAccounts"
                 || x.Name
@@ -899,7 +911,7 @@ public class ReaparrDbContextMigrationUnitTests : BaseUnitTest
             )
         ).ShouldBe(0);
 
-        await migrator.MigrateAsync("AddPlexServerDeletionState", CancellationToken);
+        await migrator.MigrateAsync("AddPlexServerStateAndSnapshotsAndAccountSubscriptions", CancellationToken);
 
         var account = await context.PlexAccounts.AsNoTracking().SingleAsync(CancellationToken);
         account.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Unknown);
@@ -921,6 +933,12 @@ public class ReaparrDbContextMigrationUnitTests : BaseUnitTest
         var server = await context.PlexServers.SingleAsync(CancellationToken);
         server.Id.ShouldBe(serverId);
         server.DeletionState.ShouldBe(PlexServerDeletionState.Active);
+        server.CapabilitiesJson.ShouldBeNull();
+        server.CapabilitiesUpdatedAt.ShouldBeNull();
+        server.LocationPublicAddress.ShouldBeNull();
+        server.LocationCountryCode.ShouldBeNull();
+        server.LocationCity.ShouldBeNull();
+        server.LocationTimeZone.ShouldBeNull();
         (
             await context
                 .PlexLibraries.Where(x => x.PlexServerId == serverId)
@@ -964,7 +982,7 @@ public class ReaparrDbContextMigrationUnitTests : BaseUnitTest
         );
         await context.SaveChangesAsync(CancellationToken);
         var migrator = ((DbContext)context).Database.GetService<IMigrator>();
-        await migrator.MigrateAsync("20261223225136_AddPlexServerDeletionState", CancellationToken);
+        await migrator.MigrateAsync("20261225115646_AddPlexServerStateAndSnapshotsAndAccountSubscriptions", CancellationToken);
 
         // Act
         await migrator.MigrateAsync("AddPendingSyncCancellationAccount", CancellationToken);
