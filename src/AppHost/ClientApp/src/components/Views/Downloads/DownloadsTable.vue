@@ -8,7 +8,7 @@
 			<QRow
 				align="center"
 				class="download-server-header full-width"
-				:class="{ 'download-server-header--selected': selectedIds.length }">
+				:class="{ 'download-server-header--with-actions': selectedIds.length || canResume }">
 				<div
 					v-if="selectedIds.length"
 					class="download-server-header__selection">
@@ -39,6 +39,9 @@
 						align="center"
 						justify="end"
 						class="download-server-header__buttons">
+						<ServerDownloadStatus
+							v-if="canResume"
+							:plex-server-id="plexServer.id" />
 						<!-- Clean Download Tasks -->
 						<QCol cols="auto">
 							<IconButton
@@ -343,6 +346,7 @@ const nodes = computed((): DownloadTreeNode[] => {
 });
 const mobileNodes = computed(() => flattenNodes(get(nodes)));
 const selectedIds = computed(() => downloadStore.getSelectedDownloadTaskIds(props.plexServer.id));
+const canResume = computed(() => props.plexServer.isEnabled && props.plexServer.isDownloadsPausedByUser && props.downloadRows.length > 0);
 const hasCompletedDownloads = computed((): boolean => {
 	return containsCompletedTasks(props.downloadRows);
 });
@@ -646,7 +650,8 @@ defineEmits<{
 
 <style lang="scss">
 .downloads-table {
-  contain: layout style;
+  // Let the wide tree table scroll without pushing the server controls off screen.
+  contain: inline-size layout style;
 }
 
 .download-server-header {
@@ -670,7 +675,7 @@ defineEmits<{
 }
 
 @media (min-width: $breakpoint-md-min) {
-  .download-server-header--selected {
+  .download-server-header--with-actions {
     display: grid;
     grid-template-columns: 1fr auto 1fr;
 

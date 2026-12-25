@@ -2,7 +2,7 @@ import { cloneDeep } from 'lodash-es';
 import prettyBytes from 'pretty-bytes';
 import { HubConnectionState } from '@microsoft/signalr';
 import { route } from '@fixtures';
-import { DownloadPaths, PlexMediaPaths } from '@api-urls';
+import { DownloadPaths, PlexMediaPaths, PlexServerPaths } from '@api-urls';
 import { DownloadStatus, MessageTypes, PlexMediaType, RefreshDataType, type DownloadProgressDTO } from '@dto';
 import { generateFailedResultDTO, generatePlexMedia, generateResultDTO, toDownloadPatchMessagePackTuple } from '@mock';
 
@@ -54,6 +54,77 @@ describe('Downloads page', () => {
 		cy.wait('@retrySnapshot');
 		cy.getCy('downloads-empty').should('be.visible').and('contain.text', 'There are currently no downloads in progress');
 		cy.getCy('downloads-load-failed').should('not.exist');
+	});
+
+	it('Should retry a server resume on mobile without starting paused files or changing another server', () => {
+		cy.viewport(1280, 800);
+		cy.basePageSetup({
+			seed: 47024, plexAccountCount: 1, plexServerCount: 3, movieDownloadTask: 1, tvShowDownloadTask: 0, isLoggedIn: true,
+		}).then((data) => {
+			const server = data.plexServers[0]!;
+			const other = data.plexServers[1]!;
+			const disabled = data.plexServers[2]!;
+			server.name = 'Living room media server';
+			for (const item of data.plexServers) item.isDownloadsPausedByUser = true;
+			disabled.isEnabled = false;
+			const task = data.serverDownloadProgress[0]!.downloads[0]!;
+			task.id = '2064ebed-9658-4ed1-89cc-8e27c49117df';
+			task.status = DownloadStatus.Paused;
+			const held = Promise.withResolvers<undefined>();
+			let attempts = 0;
+			cy.intercept('GET', DownloadPaths.getAllDownloadTasksEndpoint(), {
+				body: generateResultDTO({ downloads: data.serverDownloadProgress, patchSequenceByServer: {} }),
+			});
+			cy.intercept(DownloadPaths.startDownloadTaskEndpoint(task.id)).as('startFile');
+			cy.intercept('GET', PlexServerPaths.getAllPlexServersEndpoint(), (request) => {
+				request.reply({ body: generateResultDTO(data.plexServers) });
+			}).as('servers');
+			cy.intercept('GET', PlexServerPaths.getPlexServerByIdEndpoint(server.id), (request) => {
+				request.reply({ body: generateResultDTO(server) });
+			}).as('refreshServer');
+			cy.intercept('PUT', PlexServerPaths.resumePlexServerDownloadsEndpoint(server.id), (request) => {
+				if (++attempts === 1) {
+					return held.promise.then(() => {
+						request.reply({ statusCode: 500, body: generateFailedResultDTO({ statusCode: 500 }) });
+					});
+				}
+				server.isDownloadsPausedByUser = false;
+				request.reply({ body: generateResultDTO(null) });
+			}).as('resumeServer');
+
+			cy.visit(route('/downloads'));
+			cy.wait('@servers');
+			const resume = `resume-server-${server.id}`;
+			const otherResume = `resume-server-${other.id}`;
+			cy.getCy(resume).should('be.visible').and('have.attr', 'aria-label', `Resume ${server.name}`);
+			cy.contains('.download-server-header', disabled.name).should('contain.text', 'Paused');
+			cy.getCy(`resume-server-${disabled.id}`).should('not.exist');
+			cy.getCy(resume).click();
+			cy.getCy(resume).should('be.disabled');
+			cy.getCy(otherResume).should('not.be.disabled');
+			cy.then(() => held.resolve(undefined));
+			cy.wait('@resumeServer').its('response.statusCode').should('eq', 500);
+			cy.wait('@refreshServer').its('response.body.value.isDownloadsPausedByUser').should('eq', true);
+			cy.contains('.q-notification', `Could not confirm that downloads resumed on ${server.name}`).should('be.visible');
+			cy.getCy(resume).closest('.download-server-header').should('contain.text', 'Paused');
+			cy.getCy(`column-status-${task.id}`).should('be.visible').and('have.text', 'Paused');
+
+			cy.viewport(390, 844);
+			cy.getCy('download-mobile-list').should('be.visible');
+			cy.getCy(resume).should('be.visible').and('not.be.disabled').click();
+			cy.wait('@resumeServer').its('response.statusCode').should('eq', 200);
+			cy.wait('@refreshServer').its('response.body.value.isDownloadsPausedByUser').should('eq', false);
+			cy.getCy(resume).should('not.exist');
+			cy.getCy(`column-status-${task.id}`).should('be.visible').and('have.text', 'Paused');
+			cy.getCy(otherResume).should('not.be.disabled');
+			cy.reload();
+			cy.wait('@servers');
+			cy.getCy(`column-status-${task.id}`).should('be.visible').and('have.text', 'Paused');
+			cy.getCy(resume).should('not.exist');
+			cy.getCy(otherResume).scrollIntoView().should('be.visible');
+			cy.get('@resumeServer.all').should('have.length', 2);
+			cy.get('@startFile.all').should('have.length', 0);
+		});
 	});
 
 	it('Should link a sourced download title to its exact library detail route', () => {

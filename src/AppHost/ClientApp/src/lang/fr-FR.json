@@ -487,8 +487,9 @@
             }
         },
         "server-download-status": {
-            "pause": "Pause",
-            "start": "Début"
+            "pause": "En pause",
+            "resume": "Reprendre",
+            "resume-failed": "Impossible de confirmer la reprise des téléchargements sur {serverName}. Vérifiez la file d’attente avant de réessayer."
         },
         "q-tree-view-table-row": {
             "invalid-node": "Le nœud était indéfini ou nul"

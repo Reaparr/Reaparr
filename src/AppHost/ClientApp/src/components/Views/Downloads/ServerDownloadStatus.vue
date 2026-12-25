@@ -1,31 +1,41 @@
 <template>
-	<QCol class="q-py-sm">
+	<QCol cols="auto">
 		<BaseButton
-			flat
-			:icon="getButtonIcon"
-			:label="getButtonText"
-			@click.stop="changeStatus" />
+			:cy="`resume-server-${plexServerId}`"
+			icon="mdi-play"
+			:label="t('components.server-download-status.resume')"
+			:aria-label="t('components.downloads-table.toggle-server', { action: t('components.server-download-status.resume'), serverName: serverStore.getServerName(plexServerId) })"
+			:disabled="resuming"
+			:loading="resuming"
+			@click.stop="resume" />
 	</QCol>
 </template>
 
 <script setup lang="ts">
+import { finalize } from 'rxjs';
+import { get, set } from '@vueuse/core';
 import { useSubscription } from '@vueuse/rxjs';
 import { useServerStore } from '@store';
+import { showErrorNotification } from '@composables';
 
 const props = defineProps<{
 	plexServerId: number;
-	isDownloadsPausedByUser: boolean;
 }>();
 
 const { t } = useI18n();
 const serverStore = useServerStore();
 
-const getButtonIcon = computed(() => (props.isDownloadsPausedByUser ? 'mdi-play' : 'mdi-pause'));
-const getButtonText = computed(() =>
-	props.isDownloadsPausedByUser ? t('components.server-download-status.start') : t('components.server-download-status.pause'),
-);
+const resuming = ref(false);
 
-function changeStatus(): void {
-	useSubscription(serverStore.setServerPaused(props.plexServerId, !props.isDownloadsPausedByUser).subscribe());
+function resume(): void {
+	if (get(resuming)) return;
+	set(resuming, true);
+	useSubscription(serverStore.setServerPaused(props.plexServerId, false)
+		.pipe(finalize(() => set(resuming, false)))
+		.subscribe((result) => {
+			if (!result.isSuccess) {
+				showErrorNotification(t('components.server-download-status.resume-failed', { serverName: serverStore.getServerName(props.plexServerId) }), 5000);
+			}
+		}));
 }
 </script>

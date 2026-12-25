@@ -487,8 +487,9 @@
             }
         },
         "server-download-status": {
-            "pause": "Pause",
-            "start": "Start"
+            "pause": "Pausiert",
+            "resume": "Fortsetzen",
+            "resume-failed": "Es konnte nicht bestätigt werden, dass die Downloads auf {serverName} fortgesetzt wurden. Prüfe vor einem erneuten Versuch die Warteschlange."
         },
         "q-tree-view-table-row": {
             "invalid-node": "Der Knoten war nicht definiert oder null"
