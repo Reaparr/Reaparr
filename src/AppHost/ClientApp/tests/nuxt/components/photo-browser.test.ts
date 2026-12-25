@@ -5,9 +5,9 @@ import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime';
 import { flushPromises } from '@vue/test-utils';
 import { createI18n } from 'vue-i18n';
 import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-test-base';
-import { useGlobalStore, useLibraryStore, usePhotoBrowsingStore, useSettingsStore } from '@store';
+import { useDialogStore, useDownloadStore, useGlobalStore, useLibraryStore, usePhotoBrowsingStore, useSettingsStore } from '@store';
 import { mockPhotoMetadata } from '../helpers/photo-metadata';
-import { LibrarySyncJobStatus, PlexMediaType, SortDirection, SortType, ViewMode } from '@dto';
+import { LibrarySyncJobStatus, PhotoItemKind, PlexMediaType, SortDirection, SortType, ViewMode } from '@dto';
 import { generateLibrarySyncJobQueue, generatePlexLibrary, generateResultDTO, Seed } from '@mock';
 import PhotoBrowser from '@/components/Photos/PhotoBrowser.vue';
 import messages from '@/lang/en-US.json';
@@ -173,6 +173,45 @@ describe('PhotoBrowser - unified route context', () => {
 		expect(usePhotoBrowsingStore().active).toBe(true);
 		expect(mock.history.get.some((request) => request.url === '/api/PlexPhoto/assets')).toBe(false);
 	});
+	test.each([
+		{ imageFirst: true, askAlbum: true, askImage: false },
+		{ imageFirst: false, askAlbum: true, askImage: false },
+		{ imageFirst: false, askAlbum: false, askImage: true },
+		{ imageFirst: true, askAlbum: false, askImage: false },
+	])('Should honor both photo prompts (image first: $imageFirst, album: $askAlbum, image: $askImage)', async ({ imageFirst, askAlbum, askImage }) => {
+		// Arrange
+		const bar = defineComponent({
+			name: 'MediaOverviewBar', emits: ['photo-download'],
+			setup(_, { emit }) {
+				return () => h('button', { 'data-cy': 'download', onClick: () => emit('photo-download') });
+			},
+		});
+		const wrapper = await render(0, undefined, true, bar);
+		const settings = useSettingsStore().confirmationSettings;
+		settings.askDownloadPhotoAlbumConfirmation = askAlbum;
+		settings.askDownloadPhotoImageConfirmation = askImage;
+		const scope = { plexServerId: 1, plexLibraryId: 4, stale: false };
+		const album = { ...scope, id: 8, title: 'Trip', kind: PhotoItemKind.Album, type: PlexMediaType.PhotoAlbum };
+		const image = { ...scope, id: 9, title: 'Home', kind: PhotoItemKind.Asset, type: PlexMediaType.PhotoImage };
+		const selected = imageFirst ? [image, album] : [album, image];
+		usePhotoBrowsingStore().selectedSelectors = selected;
+		const preview = vi.spyOn(useDialogStore(), 'openMediaConfirmationDownloadDialog');
+		const create = vi.spyOn(useDownloadStore(), 'downloadMedia').mockImplementation(() => undefined);
+
+		// Act
+		await wrapper.get('[data-cy="download"]').trigger('click');
+
+		// Assert
+		const groups = selected.map(({ type, id }) => expect.objectContaining({ type, mediaIds: [id] }));
+		if (askAlbum || askImage) {
+			expect(preview).toHaveBeenCalledExactlyOnceWith(groups);
+			expect(create).not.toHaveBeenCalled();
+		} else {
+			expect(preview).not.toHaveBeenCalled();
+			expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ downloadMedias: groups }));
+		}
+	});
+
 	test('Should serialize the typed toolbar sort when updating the photo route', async () => {
 		// Arrange
 		const sortBar = defineComponent({

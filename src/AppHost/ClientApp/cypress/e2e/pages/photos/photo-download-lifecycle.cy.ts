@@ -1,6 +1,6 @@
 import { headers, route } from '@fixtures';
 import { generateFailedResultDTO, generateResultDTO } from '@mock';
-import { FolderType, PlexMediaType, PhotoItemKind, type PhotoAlbumBrowseDTO } from '@dto';
+import { FolderType, PlexMediaType, PhotoAssetKind, PhotoItemKind, type PhotoAlbumBrowseDTO, type PhotoAssetBrowseDTO } from '@dto';
 
 const libraryId = 41;
 const serverId = 3;
@@ -38,7 +38,7 @@ function setup(mixed = false) {
 			plexLibraries: (items) => (mixed ? [libraryId, libraryId + 1] : [libraryId]).map((id) => ({ ...items[0]!, id, type: PlexMediaType.PhotoAlbum, plexServerId: serverId, defaultDestinationId: id === libraryId ? 42 : 5, title: `Photo library ${id}`, isEnabled: true, syncedAt: '2026-01-01T00:00:00Z' })),
 			plexAccounts: (items) => items.map((item) => ({ ...item, plexServerAccess: [serverId], plexLibraryAccess: mixed ? [libraryId, libraryId + 1] : [libraryId] })),
 			downloadTasks: (items) => items,
-			settings: (settings) => ({ ...settings, confirmationSettings: { ...settings.confirmationSettings, askDownloadPhotoAlbumConfirmation: true } }),
+			settings: (settings) => ({ ...settings, confirmationSettings: { ...settings.confirmationSettings, askDownloadPhotoAlbumConfirmation: true, askDownloadPhotoImageConfirmation: false } }),
 			folderPaths: (items) => [...items, {
 				id: 42, directory: '/OldPhotos', displayName: 'Removed photo destination',
 				mediaType: PlexMediaType.PhotoAlbum, folderType: FolderType.PhotosFolder,
@@ -106,6 +106,42 @@ describe('Photos download lifecycle', () => {
 		cy.getCy('change-view-mode-btn').filter(':visible').click();
 		cy.getCy('view-mode-poster-btn').filter(':visible').click();
 		cy.getCy(`photo-album-${libraryId}-${albumId}`).should('be.visible');
+	});
+
+	it('requires confirmation for an album selected after an opted-out image and submits both only after approval', () => {
+		setup();
+		const image: PhotoAssetBrowseDTO = {
+			id: 501, plexServerId: serverId, plexLibraryId: libraryId, plexServerName: album.plexServerName,
+			plexLibraryTitle: album.plexLibraryTitle, title: 'Beach photo', assetKind: PhotoAssetKind.Image,
+			hasThumbnail: false, plexApiRatingKey: 501, plexApiMetaDataKey: 501, originalFilename: 'beach.jpg', size: 1024, container: 'jpg',
+		};
+		cy.intercept({ method: 'GET', pathname: '/api/PlexPhoto/assets' }, {
+			statusCode: 200, ...headers,
+			body: generateResultDTO({ items: [image], page: 1, pageSize: 100, totalCount: 1, totalBytes: image.size }),
+		});
+		cy.visit(route('/photos?view=assets'));
+		cy.getCy('change-view-mode-btn').filter(':visible').click();
+		cy.getCy('view-mode-table-btn').filter(':visible').click();
+		cy.getCy('photo-overview-table').contains('tbody tr', image.title).find('[role="checkbox"]').click();
+		cy.getCy('change-view-mode-btn').filter(':visible').click();
+		cy.getCy('view-mode-albums-btn').filter(':visible').click();
+		cy.getCy('photo-overview-table').contains('tbody tr', album.title).find('[role="checkbox"]').click();
+		cy.getCy('media-overview-bar-download-button').click();
+		cy.wait('@photoPreview').its('request.body.downloadMedias').should((groups) => {
+			expect(groups).to.have.length(2);
+			expect(groups[0].mediaIds).to.deep.equal([image.id]);
+			expect(groups[1].mediaIds).to.deep.equal([album.id]);
+		});
+		cy.getCy('download-confirmation-cancel').click();
+		cy.getCy('download-confirmation-submit').should('not.exist');
+		cy.get('@photoCreate.all').should('have.length', 0);
+		cy.getCy('media-overview-bar-download-button').click();
+		cy.wait('@photoPreview').then(({ request }) => {
+			cy.getCy('download-confirmation-submit').find('button').first().click();
+			cy.wait('@photoCreate').its('request.body').should('deep.equal', request.body);
+		});
+		cy.getCy('download-confirmation-submit').should('not.exist');
+		cy.get('@photoCreate.all').should('have.length', 1);
 	});
 
 	it('inherits distinct library destinations in a single confirmed download', () => {

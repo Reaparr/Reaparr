@@ -433,7 +433,7 @@ function downloadSelection(): void {
 }
 function confirmDownload(command: DownloadMediaDTO[]): void {
 	if (command.length === 0) return;
-	if (settingsStore.isConfirmationEnabled(command[0]?.type ?? PlexMediaType.PhotoImage)) {
+	if (command.some((item) => settingsStore.isConfirmationEnabled(item.type))) {
 		dialogStore.openMediaConfirmationDownloadDialog(command);
 		return;
 	}
