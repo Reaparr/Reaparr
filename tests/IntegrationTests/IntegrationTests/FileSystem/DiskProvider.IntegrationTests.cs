@@ -49,6 +49,68 @@ public class DiskProviderIntegrationTests : BaseIntegrationTests
     }
 
     [Test]
+    public async Task ShouldListOnlyVisibleChildren_WhenBrowsingAnEncodedDirectoryPath()
+    {
+        // Arrange
+        using var container = await CreateContainer(new Seed(44833));
+        using var client = container.GetApiClient();
+        await client.SignIn();
+        var root = Directory.CreateDirectory(Path.Combine(container.TestFileSystemRootPath, "Movies + TV & 音楽"));
+        var child = root.CreateSubdirectory("Season 1");
+        var hidden = root.CreateSubdirectory("@eaDir");
+        var file = Path.Combine(root.FullName, "notes.txt");
+        await File.WriteAllTextAsync(file, "keep", CancellationToken);
+        var stamp = new DateTime(2023, 2, 3, 4, 5, 6, DateTimeKind.Utc);
+        Directory.SetLastWriteTimeUtc(hidden.FullName, stamp);
+        Directory.SetLastWriteTimeUtc(child.FullName, stamp);
+        Directory.SetLastWriteTimeUtc(root.FullName, stamp);
+        Directory.GetLastWriteTimeUtc(hidden.FullName).ShouldBe(stamp);
+
+        // Act
+        var response = await client.GETAsync<
+            GetFolderPathDirectoryEndpoint,
+            GetFolderPathDirectoryRequest,
+            ResultDTO<FileSystemDTO>
+        >(new GetFolderPathDirectoryRequest(root.FullName));
+
+        // Assert
+        response.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Result.IsSuccess.ShouldBeTrue();
+        response.Result.Errors.Count.ShouldBe(0);
+        var listing = response.Result.Value.ShouldNotBeNull();
+        listing.Parent.ShouldBe(root.Parent!.FullName + Path.DirectorySeparatorChar);
+        listing.Files.ShouldBeEmpty();
+        var current = listing.Current.ShouldNotBeNull();
+        current.ShouldBe(
+            new FileSystemModelDTO
+            {
+                Name = root.Name,
+                Path = root.FullName + Path.DirectorySeparatorChar,
+                Type = FileSystemEntityType.Folder,
+                Extension = string.Empty,
+                LastModified = stamp,
+                Size = 0,
+                HasReadPermission = true,
+                HasWritePermission = true,
+            }
+        );
+        listing.Directories.ShouldBe([
+            current with
+            {
+                Name = child.Name,
+                Path = child.FullName + Path.DirectorySeparatorChar,
+            },
+        ]);
+        Directory.GetLastWriteTimeUtc(hidden.FullName).ShouldBe(stamp);
+        Directory
+            .GetFileSystemEntries(root.FullName)
+            .Order(StringComparer.Ordinal)
+            .ShouldBe(new[] { child.FullName, hidden.FullName, file }.Order(StringComparer.Ordinal));
+        Directory.GetFileSystemEntries(child.FullName).ShouldBeEmpty();
+        (await File.ReadAllTextAsync(file, CancellationToken)).ShouldBe("keep");
+    }
+
+    [Test]
     public async Task ShouldLeaveExcludedDirectoriesUntouched_WhenListingVisibleDirectories()
     {
         // Arrange

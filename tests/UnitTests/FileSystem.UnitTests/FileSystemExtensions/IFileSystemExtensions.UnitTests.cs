@@ -100,10 +100,8 @@ public class IFileSystemExtensionsUnitTests : BaseUnitTest
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(1);
-        result.Errors.Single().ShouldBeOfType<ExceptionalError>();
+        result.Errors.ShouldHaveSingleItem().ShouldBeOfType<ExceptionalError>();
     }
-
 }
 
 // ReSharper disable once InconsistentNaming
@@ -112,9 +110,14 @@ public class IPathExtensionsCapacityRootUnitTests
     [Test]
     [Arguments(@"\\server\share\Movies", @"\\server\share\")]
     [Arguments(@"\\server\share", @"\\server\share\")]
+    [Arguments(@"\\server\share\", @"\\server\share\")]
     [Arguments(@"\\server\share\Movies\Sub", @"\\server\share\")]
+    [Arguments(@"\\server/share/Movies", @"\\server\share\")]
+    [Arguments(@"\\s\share", @"\\s\share\")]
     [Arguments(@"C:\Movies", @"C:\")]
     [Arguments(@"C:\Movies\Sub", @"C:\")]
+    [Arguments(@"C:\", @"C:\")]
+    [Arguments(@"C:/Movies", @"C:\")]
     [Arguments("//server/share/Movies", @"\\server\share\")]
     [Arguments(@"Z:\Movies", @"Z:\")]
     public void ShouldResolveCapacityRoot(string directory, string expectedRoot)
@@ -124,8 +127,15 @@ public class IPathExtensionsCapacityRootUnitTests
 
     [Test]
     [Arguments(@"\\")]
+    [Arguments(@"\\\server\share")]
     [Arguments(@"\\server")]
     [Arguments(@"\\server\")]
+    [Arguments(@"\\server\.")]
+    [Arguments(@"\\server\..")]
+    [Arguments(@"\\server\ ")]
+    [Arguments(@"\\server\.\Movies")]
+    [Arguments(@"\\server\..\Movies")]
+    [Arguments(@"\\server\ \Movies")]
     [Arguments(@"1:\Movies")]
     [Arguments("C:")]
     [Arguments("C:relative")]
