@@ -217,6 +217,9 @@ const connectionProgress = computed(() => signalrStore.serverConnectionCheckStat
 }));
 const terminalMessage = computed(() => {
 	const data = get(scope);
+	if (data && 'accountId' in data && signalrStore.accountsWithoutServers.has(data.accountId)) {
+		return t('components.check-server-connections-dialog.no-accessible-servers');
+	}
 	if (!data || !('failed' in data) || !data.failed || get(hasAnyProgress)) return '';
 	return Object.values(data.plexServersWithConnectionIds).some((ids) => ids.length)
 		? t('components.check-server-connections-dialog.check-failed')

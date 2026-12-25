@@ -1,6 +1,6 @@
 import { route } from '@fixtures';
 import { generatePlexAccount, generateFailedResultDTO, generateResultDTO } from '@mock';
-import type { CreatePlexAccountEndpointRequest, PlexAccountDTO } from '@dto';
+import { MessageTypes, type CreatePlexAccountEndpointRequest, type PlexAccountDTO } from '@dto';
 import { PlexAccountPaths, PlexLibraryPaths, PlexServerPaths } from '@api-urls';
 
 describe('Add Plex account to Reaparr', () => {
@@ -39,6 +39,7 @@ describe('Add Plex account to Reaparr', () => {
 		const account: PlexAccountDTO = generatePlexAccount({
 			id: 99,
 			partialData: {
+				plexServerAccess: [],
 				is2Fa: false,
 				isValidated: false,
 			},
@@ -97,6 +98,12 @@ describe('Add Plex account to Reaparr', () => {
 		cy.wait('@getLibrariesAfterRetry');
 
 		cy.getCy('account-dialog-form').should('not.exist');
+		cy.getCy('check-server-connection-dialog-progress').should('contain.text', 'Retrieving accessible servers');
+		cy.hubPublish('notifications', MessageTypes.NoAccessiblePlexServers, account.id + 1);
+		cy.getCy('check-server-connection-dialog-progress').should('be.visible');
+		cy.hubPublish('notifications', MessageTypes.NoAccessiblePlexServers, account.id);
+		cy.getCy('check-server-connection-dialog-result').should('be.visible').and('contain.text', 'no accessible servers');
+		cy.getCy('check-server-connection-dialog-progress').should('not.exist');
 		cy.getCy('check-server-connection-dialog-hide-btn').click();
 		cy.getCy('check-server-connection-dialog').should('not.exist');
 		cy.getCy('account-card-id-99').should('be.visible');

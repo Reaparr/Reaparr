@@ -74,6 +74,7 @@ describe('PhotoBrowsingStore - range request contracts', () => {
 		await subscribeSpyTo(store.activate(route({ view: 'folders' }), owner)).onComplete();
 
 		expect(vi.mocked(plexLibraryApi.getLibraryMediaMetadata)).toHaveBeenCalledWith(7, {
+			excludeRoles: true,
 			mediaType: PlexMediaType.PhotoAlbum,
 			photoView: PhotoItemKind.Folder,
 		}, expect.any(Object));

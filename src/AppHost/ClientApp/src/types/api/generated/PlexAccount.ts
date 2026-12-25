@@ -243,9 +243,8 @@ export class PlexAccountPaths {
   static createPlexAccountEndpoint = () =>
     queryString.stringifyUrl({ url: `/api/PlexAccount` });
 
-  static getAllPlexAccountsEndpoint = (query?: {
-    enabledOnly?: boolean;
-  }) => queryString.stringifyUrl({ url: `/api/PlexAccount`, query });
+  static getAllPlexAccountsEndpoint = (query?: { enabledOnly?: boolean }) =>
+    queryString.stringifyUrl({ url: `/api/PlexAccount`, query });
 
   static updatePlexAccountByIdEndpoint = () =>
     queryString.stringifyUrl({ url: `/api/PlexAccount` });

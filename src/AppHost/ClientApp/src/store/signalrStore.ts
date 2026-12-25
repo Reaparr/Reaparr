@@ -52,6 +52,7 @@ export const useSignalrStore = defineStore(StoreNames.SignalrStore, () => {
 	interface ISignalRStoreState {
 		// Data
 		serverConnectionCheckStatusProgress: ServerConnectionCheckStatusProgressDTO[];
+		accountsWithoutServers: Set<number>;
 		// Subjects
 		serverConnectionCheckStatusProgressSubject: Subject<ServerConnectionCheckStatusProgressDTO[]>;
 		refreshDataNotificationSubject: Subject<RefreshDataType>;
@@ -63,6 +64,7 @@ export const useSignalrStore = defineStore(StoreNames.SignalrStore, () => {
 	const defaultState: ISignalRStoreState = {
 		// Data
 		serverConnectionCheckStatusProgress: [],
+		accountsWithoutServers: new Set<number>(),
 
 		// Subjects
 		serverConnectionCheckStatusProgressSubject: new Subject<ServerConnectionCheckStatusProgressDTO[]>(),
@@ -223,6 +225,10 @@ export const useSignalrStore = defineStore(StoreNames.SignalrStore, () => {
 			state.refreshDataNotificationSubject.next(data);
 		});
 		const notificationConnection = notificationHubConnection;
+		// Discovery can finish before the create response and its refreshes reach the account dialog.
+		notificationConnection?.on(MessageTypes.NoAccessiblePlexServers, (accountId: number) => {
+			if (notificationHubConnection === notificationConnection) state.accountsWithoutServers.add(accountId);
+		});
 		notificationConnection?.onreconnected?.(() => {
 			if (notificationHubConnection !== notificationConnection || notificationConnection?.state !== HubConnectionState.Connected) return;
 			recoverLibraryQueue(HubName.Notifications);

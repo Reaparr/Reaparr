@@ -208,6 +208,7 @@
             "checking-progress": "Sprawdzanie {count} z {total} połączeń serwerów Plex",
             "completed": "Zakończono inspekcję {length} serwerów Plex!",
             "fetching-servers": "Pobieranie dostępnych serwerów dla konta Plex {displayName}",
+            "no-accessible-servers": "To konto Plex nie ma dostępu do żadnych serwerów.",
             "no-connections": "Nie znaleziono połączeń dla tego serwera Plex!",
             "check-failed": "Nie udało się sprawdzić wybranych połączeń.",
             "no-progress-yet": "Brak postępu"

@@ -11,6 +11,9 @@ public interface INotificationHubClient
     /// <param name="notification"></param>
     Task Notification(NotificationDTO notification);
 
+    /// <summary>Reports that a new account has no accessible servers to inspect.</summary>
+    Task NoAccessiblePlexServers(int plexAccountId);
+
     /// <summary>
     ///  Refreshes the notification.
     /// </summary>

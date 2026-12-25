@@ -10,6 +10,8 @@ public class MockNotificationHubService : INotificationHubService
 
     public BlockingCollection<RefreshDataType> RefreshNotificationList { get; } = new();
 
+    public BlockingCollection<int> AccountsWithoutServers { get; } = new();
+
     public MockNotificationHubService(ILogger log)
     {
         _log = log.ForContext<MockNotificationHubService>();
@@ -19,6 +21,12 @@ public class MockNotificationHubService : INotificationHubService
     {
         NotificationList.Add(notification);
         _log.Here().Verbose("{ClassName} => {@Notification}", nameof(MockNotificationHubService), notification);
+        return Task.CompletedTask;
+    }
+
+    public Task SendNoAccessiblePlexServersAsync(int plexAccountId)
+    {
+        AccountsWithoutServers.Add(plexAccountId);
         return Task.CompletedTask;
     }
 

@@ -91,6 +91,9 @@ describe('MediaOverviewStore - Request generation ownership', () => {
 			genres: [ids + 1],
 			qualities: [ids + 2],
 			roles: [ids + 3],
+			audioLanguages: [],
+			subtitleLanguages: [],
+			lyricsLanguages: [],
 			languageEquivalents: {},
 		};
 	}

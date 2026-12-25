@@ -169,7 +169,7 @@ export class PlexLibrary {
     plexLibraryId: number,
     query: {
       /** @default false */
-      excludeRoles?: boolean;
+      excludeRoles: boolean;
       /** @default false */
       filterOfflineMedia?: null | boolean;
       /** @default false */
@@ -199,7 +199,7 @@ export class PlexLibrary {
     plexLibraryId: number,
     query: {
       /** @default false */
-      excludeRoles?: boolean;
+      excludeRoles: boolean;
       /** @default false */
       filterOfflineMedia?: null | boolean;
       /** @default false */
@@ -274,7 +274,7 @@ export class PlexLibraryPaths {
     plexLibraryId: number,
     query: {
       /** @default false */
-      excludeRoles?: boolean;
+      excludeRoles: boolean;
       /** @default false */
       filterOfflineMedia?: null | boolean;
       /** @default false */
@@ -292,7 +292,7 @@ export class PlexLibraryPaths {
     plexLibraryId: number,
     query: {
       /** @default false */
-      excludeRoles?: boolean;
+      excludeRoles: boolean;
       /** @default false */
       filterOfflineMedia?: null | boolean;
       /** @default false */

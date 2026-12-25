@@ -99,6 +99,24 @@ describe('Default layout session callbacks', () => {
 		await expect.poll(() => document.body.textContent).toContain('Help still available');
 	});
 
+	test('Should show an empty discovery that arrived before the account dialog opened only in the creating session', async () => {
+		useAuthenticationStore().isLoggedIn = true;
+		await renderLayout(true);
+		const signalr = useSignalrStore();
+		signalr.accountsWithoutServers.add(17);
+		useDialogStore().openCheckServerConnectionsDialog({ accountId: 17 });
+		const result = '[data-cy="check-server-connection-dialog-result"]';
+		await expect.poll(() => document.querySelector(result)?.textContent).toContain('no accessible servers');
+		expect(document.querySelector('[data-cy="check-server-connection-dialog-progress"]')).toBeNull();
+
+		await useGlobalStore().resetSession();
+		useAuthenticationStore().isLoggedIn = true;
+		await flushPromises();
+		useDialogStore().openCheckServerConnectionsDialog({ accountId: 17 });
+		await expect.poll(() => document.querySelector('[data-cy="check-server-connection-dialog-progress"]')).not.toBeNull();
+		expect(document.querySelector(result)).toBeNull();
+	});
+
 	test('Should retain late connection details only for the selected activity after it finishes', async () => {
 		const jobs = useBackgroundJobsStore();
 		useAuthenticationStore().isLoggedIn = true;
