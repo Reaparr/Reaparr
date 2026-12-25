@@ -329,6 +329,10 @@ function cleanPhotoQuery(): Record<string, string | (string | null)[] | null | u
 	return query;
 }
 function changeView(view: PhotoBrowseView): void {
+	if (props.albumId) {
+		void router.push({ path: `/photos/${props.libraryId}`, query: { view } });
+		return;
+	}
 	const currentSort = get(parsedRoute)?.sort ?? photoStore.sort;
 	const searchQuery = scalarQuery('q')?.trim() ?? '';
 	const resetSort = view === 'folders' && !searchQuery && currentSort.field !== SortType.Title;
