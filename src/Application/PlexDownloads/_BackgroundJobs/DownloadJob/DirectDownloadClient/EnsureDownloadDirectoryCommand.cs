@@ -96,6 +96,7 @@ public class EnsureDownloadDirectoryCommandHandler : ICommandHandler<EnsureDownl
             if (
                 createDirectoryResult.HasException<ArgumentException>()
                 || createDirectoryResult.HasException<NotSupportedException>()
+                || createDirectoryResult.HasException<PathTooLongException>()
             )
                 return Task.FromResult(Result.Fail(new DownloadDirectoryInvalidPathError(directory)).LogError());
 

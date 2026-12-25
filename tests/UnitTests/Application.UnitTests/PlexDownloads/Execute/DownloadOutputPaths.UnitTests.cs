@@ -30,16 +30,42 @@ public class DownloadOutputPathsUnitTests : BaseUnitTest
                 .TryReservePartial(Path.Combine(first.DownloadDirectory, ".", Path.GetFileName(first.DownloadFilePath)))
                 .ShouldBeNull();
             outputs.TryReservePartial(first.DownloadFilePath.RemoveReapTempSuffix()).ShouldBeNull();
+            outputs.TryReservePartial(legacy).ShouldBeNull();
             outputs.TryReservePartial(legacy + FilePathExtensions.TempDownloadFileSuffix).ShouldBeNull();
             other.DirectDownloadSnapshot = first.DirectDownloadSnapshot;
             (await outputs.TryReserveAsync(db, other, CancellationToken)).ShouldBeNull();
             other.DirectDownloadSnapshot = null;
             using var independent = await outputs.TryReserveAsync(db, other, CancellationToken);
             independent.ShouldNotBeNull();
+            outputs.TryReservePartial(first.DownloadFilePath).ShouldBeNull();
+            outputs.TryReservePartial(other.DownloadFilePath).ShouldBeNull();
         }
 
         using var next = await outputs.TryReserveAsync(db, first, CancellationToken);
         next.ShouldNotBeNull();
+    }
+
+    [Test]
+    public async Task ShouldReleaseOnlyPendingPaths_WhenTransferLookupIsCancelled()
+    {
+        await SetupDatabase(84033, config => config.MovieDownloadTasksCount = 2);
+        var db = IDbContext;
+        var files = await db.DownloadTaskMovieFile.OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+        var outputs = new DownloadOutputPaths();
+        using var writer = await outputs.TryReserveAsync(db, files[0], CancellationToken);
+        writer.ShouldNotBeNull();
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+
+        var error = await Should.ThrowAsync<OperationCanceledException>(() =>
+            outputs.TryReserveAsync(db, files[1], cancellation.Token)
+        );
+
+        error.CancellationToken.ShouldBe(cancellation.Token);
+        using var retry = await outputs.TryReserveAsync(db, files[1], CancellationToken);
+        retry.ShouldNotBeNull();
+        outputs.TryReservePartial(files[0].DownloadFilePath).ShouldBeNull();
+        outputs.TryReservePartial(files[1].DownloadFilePath.RemoveReapTempSuffix()).ShouldBeNull();
     }
 
     [Test]
