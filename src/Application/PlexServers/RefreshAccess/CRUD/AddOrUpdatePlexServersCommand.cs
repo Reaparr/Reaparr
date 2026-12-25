@@ -84,41 +84,31 @@ public class AddOrUpdatePlexServersCommandHandler
                     .Verbose("Updating PlexServer with id: {PlexServerDbId} in the database", existingServer.Id);
                 incomingPlexServer.Id = existingServer.Id;
 
+                // Copy only discovery fields. A full PlexServer would overwrite local settings and cached capabilities and location.
                 _dbContext
                     .Entry(existingServer)
                     .CurrentValues.SetValues(
-                        new PlexServer
+                        new
                         {
-                            Id = incomingPlexServer.Id,
-                            Name = incomingPlexServer.Name,
-                            OwnerId = incomingPlexServer.OwnerId,
-                            PlexServerOwnerUsername = incomingPlexServer.PlexServerOwnerUsername,
-                            Device = incomingPlexServer.Device,
-                            Platform = incomingPlexServer.Platform,
-                            PlatformVersion = incomingPlexServer.PlatformVersion,
-                            Product = incomingPlexServer.Product,
-                            ProductVersion = incomingPlexServer.ProductVersion,
-                            Provides = incomingPlexServer.Provides,
-                            CreatedAt = incomingPlexServer.CreatedAt,
-                            LastSeenAt = incomingPlexServer.LastSeenAt,
-                            MachineIdentifier = incomingPlexServer.MachineIdentifier,
-                            PublicAddress = incomingPlexServer.PublicAddress,
-                            PreferredConnectionId = existingServer.PreferredConnectionId,
-                            IsEnabled = existingServer.IsEnabled,
-                            IsDownloadsPausedByUser = existingServer.IsDownloadsPausedByUser,
-                            DeletionState = existingServer.DeletionState,
-                            OwnedOverride = existingServer.OwnedOverride,
-                            Synced = incomingPlexServer.Synced,
-                            Relay = incomingPlexServer.Relay,
-                            Presence = incomingPlexServer.Presence,
-                            HttpsRequired = incomingPlexServer.HttpsRequired,
-                            PublicAddressMatches = incomingPlexServer.PublicAddressMatches,
-                            DnsRebindingProtection = incomingPlexServer.DnsRebindingProtection,
-                            NatLoopbackSupported = incomingPlexServer.NatLoopbackSupported,
-                            PlexAccountServers = [],
-                            PlexLibraries = [],
-                            ServerStatus = [],
-                            PlexServerConnections = [],
+                            incomingPlexServer.Name,
+                            incomingPlexServer.OwnerId,
+                            incomingPlexServer.PlexServerOwnerUsername,
+                            incomingPlexServer.Device,
+                            incomingPlexServer.Platform,
+                            incomingPlexServer.PlatformVersion,
+                            incomingPlexServer.Product,
+                            incomingPlexServer.ProductVersion,
+                            incomingPlexServer.Provides,
+                            incomingPlexServer.CreatedAt,
+                            incomingPlexServer.LastSeenAt,
+                            incomingPlexServer.PublicAddress,
+                            incomingPlexServer.Synced,
+                            incomingPlexServer.Relay,
+                            incomingPlexServer.Presence,
+                            incomingPlexServer.HttpsRequired,
+                            incomingPlexServer.PublicAddressMatches,
+                            incomingPlexServer.DnsRebindingProtection,
+                            incomingPlexServer.NatLoopbackSupported,
                         }
                     );
 
