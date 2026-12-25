@@ -8,7 +8,7 @@ public class DashMpdCliWrapperUnitTests : BaseUnitTest
     [Test]
     public async Task ShouldEmitSuccessfulCompletion_WhenProcessExitsZero()
     {
-        var wrapper = CreateWrapper("/usr/bin/true");
+        await using var wrapper = CreateWrapper("/usr/bin/true");
         var completedTcs = new TaskCompletionSource<DashDownloadCompletedEventArgs>(
             TaskCreationOptions.RunContinuationsAsynchronously
         );
@@ -27,19 +27,19 @@ public class DashMpdCliWrapperUnitTests : BaseUnitTest
         );
 
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
         completed.IsSuccess.ShouldBeTrue();
         completed.Cancelled.ShouldBeFalse();
         completed.ExitCode.ShouldBe(0);
         completed.Result.IsSuccess.ShouldBeTrue();
+        completed.Result.Errors.ShouldBeEmpty();
         observableCompleted.ShouldBeTrue();
-
-        await wrapper.DisposeAsync();
     }
 
     [Test]
     public async Task ShouldEmitFailedCompletion_WhenProcessExitsNonZero()
     {
-        var wrapper = CreateWrapper("/usr/bin/false");
+        await using var wrapper = CreateWrapper("/usr/bin/false");
         var completedTcs = new TaskCompletionSource<DashDownloadCompletedEventArgs>(
             TaskCreationOptions.RunContinuationsAsynchronously
         );
@@ -60,11 +60,13 @@ public class DashMpdCliWrapperUnitTests : BaseUnitTest
         result.IsFailed.ShouldBeTrue();
         completed.IsSuccess.ShouldBeFalse();
         completed.Cancelled.ShouldBeFalse();
-        completed.ExitCode.ShouldNotBeNull();
+        completed.ExitCode.ShouldBe(1);
         completed.Result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        var error = result.Errors.Single();
+        error.Message.ShouldContain("exited with code 1");
+        completed.Result.Errors.Single().Message.ShouldBe(error.Message);
         observableCompleted.ShouldBeTrue();
-
-        await wrapper.DisposeAsync();
     }
 
     [Test]
@@ -184,15 +186,20 @@ public class DashMpdCliWrapperUnitTests : BaseUnitTest
             await outputEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
 
             // Act
-            var stopTask = Task.Run(() => wrapper.StopAsync(), CancellationToken);
+            await Should.ThrowAsync<InvalidOperationException>(() => wrapper.StartAsync(CreateOptions("--")));
+            var stopTask = wrapper.StopAsync();
+            var concurrentStop = wrapper.StopAsync();
 
             // Assert
             stopTask.IsCompleted.ShouldBeFalse();
+            concurrentStop.IsCompleted.ShouldBeFalse();
             outputRelease.TrySetResult();
             var stopResult = await stopTask.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
             var startResult = await startTask.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
             stopResult.IsCancelled.ShouldBeTrue();
             startResult.IsCancelled.ShouldBeTrue();
+            (await concurrentStop.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken)).IsCancelled.ShouldBeTrue();
+            (await wrapper.StartAsync(CreateOptions())).IsCancelled.ShouldBeTrue();
         }
         finally
         {
@@ -228,13 +235,19 @@ public class DashMpdCliWrapperUnitTests : BaseUnitTest
             await outputEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
 
             // Act
-            var disposeTask = Task.Run(() => wrapper.DisposeAsync().AsTask(), CancellationToken);
+            var disposeTask = wrapper.DisposeAsync().AsTask();
+            var concurrentDispose = wrapper.DisposeAsync().AsTask();
 
             // Assert
             disposeTask.IsCompleted.ShouldBeFalse();
+            concurrentDispose.IsCompleted.ShouldBeFalse();
             subjectsCompleted.Task.IsCompleted.ShouldBeFalse();
             outputRelease.TrySetResult();
             await disposeTask.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+            await concurrentDispose.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+            var rejected = await wrapper.StartAsync(CreateOptions());
+            rejected.IsFailed.ShouldBeTrue();
+            rejected.Errors.Single().Message.ShouldContain("disposed");
             var startResult = await startTask.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
             startResult.IsCancelled.ShouldBeTrue();
             await subjectsCompleted.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
@@ -264,13 +277,12 @@ public class DashMpdCliWrapperUnitTests : BaseUnitTest
 
     private static DashMpdCliOptions CreateOptions(string mpdUrl = "https://example.com/manifest.mpd")
     {
-        var workingDirectory = Path.Combine(Path.GetTempPath(), $"reaparr-dash-wrapper-test-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(workingDirectory);
+        var workingDirectory = Path.GetTempPath();
 
         return new DashMpdCliOptions
         {
             MpdUrl = mpdUrl,
-            Output = Path.Combine(workingDirectory, "output.mkv.reaptemp"),
+            Output = Path.Combine(workingDirectory, $"reaparr-dash-{Guid.NewGuid():N}.mkv.reaptemp"),
             WorkingDirectory = workingDirectory,
             Quiet = true,
         };

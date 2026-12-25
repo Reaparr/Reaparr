@@ -733,6 +733,86 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
     }
 
     [Test]
+    [Arguments(true, DownloadStatus.Paused)]
+    [Arguments(false, DownloadStatus.StorageError)]
+    public async Task ShouldStopBeforeRenamingOrStartingDash_WhenDirectoryCreationFails(
+        bool tooLong,
+        DownloadStatus expected
+    )
+    {
+        // Arrange
+        await SetupDatabase(12023, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var task = await db.DownloadTaskMovieFile.AsNoTracking().SingleAsync(CancellationToken);
+        var key = task.ToKey();
+        task.DataTotal.ShouldBeGreaterThan(0);
+        var directory = task.DownloadDirectory;
+        Exception failure = tooLong ? new PathTooLongException() : new IOException("Volume unavailable");
+        Mock.Mock<IDirectory>().Setup(x => x.CreateDirectory(directory)).Throws(failure);
+        var handler = Mock.Create<EnsureDownloadDirectoryCommandHandler>();
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x =>
+                x.Send(
+                    It.Is<GetTranscodeUrlCommand>(c =>
+                        c.DownloadTaskKey == key && c.MetaDataPath == $"/library/metadata/{task.PlexApiRatingKey}"
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(
+                Result.Ok(
+                    new GetTranscodeUrlResult
+                    {
+                        DownloadUrl = "https://plex.example/start.mpd",
+                        TranscodedQuality = VideoQuality.SD,
+                    }
+                )
+            )
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x => x.Send(new EnsureDownloadDirectoryCommand(directory, task.DataTotal), CancellationToken))
+            .Returns(
+                (EnsureDownloadDirectoryCommand command, CancellationToken ct) => handler.ExecuteAsync(command, ct)
+            )
+            .Verifiable(Times.Once());
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher
+            .Setup(x => x.OnStatusChangedAsync(key, expected, It.IsAny<Result>(), CancellationToken.None))
+            .Returns(Task.CompletedTask);
+        var wrapper = new Mock<IDashMpdCliWrapper>(MockBehavior.Strict);
+        wrapper.Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        await using var sut = CreateSut(wrapper);
+
+        // Act
+        var result = await sut.Start(key, CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        var error = result.Errors.ShouldHaveSingleItem();
+        error.Message.ShouldContain(directory);
+        if (tooLong)
+            error.ShouldBeOfType<DownloadDirectoryInvalidPathError>();
+        else
+            error
+                .ShouldBeOfType<DownloadDirectoryStorageError>()
+                .Reasons.ShouldHaveSingleItem()
+                .ShouldBeOfType<ExceptionalError>()
+                .Exception.ShouldBeSameAs(failure);
+        dispatcher.Verify(x => x.OnStatusChangedAsync(key, expected, result, CancellationToken.None), Times.Once());
+        dispatcher.VerifyNoOtherCalls();
+        executor.Verify();
+        Mock.Mock<IDirectory>().Verify(x => x.CreateDirectory(directory), Times.Once());
+        wrapper.Verify(x => x.StartAsync(It.IsAny<DashMpdCliOptions>()), Times.Never());
+        Mock.Mock<INotificationHubService>()
+            .Verify(x => x.SendRefreshNotificationAsync(It.IsAny<RefreshDataType>()), Times.Never());
+        var stored = await db.DownloadTaskMovieFile.AsNoTracking().SingleAsync(CancellationToken);
+        (stored.Id, stored.Title, stored.FileName, stored.DataReceived).ShouldBe(
+            (task.Id, task.Title, task.FileName, task.DataReceived)
+        );
+    }
+
+    [Test]
     public async Task ShouldReturnFailedResult_WhenGetDashDownloadUrlFails()
     {
         await SetupDatabase(12003, config =>
