@@ -74,9 +74,10 @@ const connections = computed((): {
 
 function checkAllConnections(): void {
 	const ids = serverConnectionStore.getServerConnectionsByServerId(props.plexServerId).map((connection) => connection.id);
-	dialogStore.openCheckServerConnectionsDialog({ plexServersWithConnectionIds: { [props.plexServerId]: ids } });
-	useSubscription(
-		serverConnectionStore.checkServerStatus(props.plexServerId).subscribe(),
-	);
+	const check = reactive({ plexServersWithConnectionIds: { [props.plexServerId]: ids }, failed: false });
+	dialogStore.openCheckServerConnectionsDialog(check);
+	useSubscription(serverConnectionStore.checkServerStatus(props.plexServerId).subscribe((result) => {
+		check.failed = !Array.isArray(result) && !result.isSuccess;
+	}));
 }
 </script>
