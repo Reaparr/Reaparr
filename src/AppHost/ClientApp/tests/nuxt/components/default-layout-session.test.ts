@@ -99,6 +99,25 @@ describe('Default layout session callbacks', () => {
 		await expect.poll(() => document.body.textContent).toContain('Help still available');
 	});
 
+	test('Should retain late connection details only for the selected activity after it finishes', async () => {
+		const jobs = useBackgroundJobsStore();
+		useAuthenticationStore().isLoggedIn = true;
+		useServerStore().servers = [generatePlexServer({ id: 8 }), generatePlexServer({ id: 9 })];
+		useServerConnectionStore().serverConnections = [11, 12].map((id) => generatePlexServerConnection({ id, plexServerId: 8 }));
+		await renderLayout(true);
+		const job = generateJobStatusUpdate({ jobType: JobTypes.CheckAllConnectionsStatusByPlexServerJob, jobStatus: JobStatus.Started, data: {} });
+		jobs.setStatusJobUpdate(job);
+		useDialogStore().openCheckServerConnectionsDialog({ plexServersWithConnectionIds: {}, pendingJobIds: [job.id] });
+		await expect.poll(() => document.querySelector('[data-cy="check-server-connection-dialog"]')).not.toBeNull();
+
+		jobs.setStatusJobUpdate({ ...job, id: 'other', jsonString: JSON.stringify({ plexServersWithConnectionIds: { 9: [] } }) });
+		jobs.setStatusJobUpdate({ ...job, jsonString: JSON.stringify({ plexServersWithConnectionIds: { 8: [11] } }) });
+		jobs.setStatusJobUpdate({ ...job, status: JobStatus.Completed });
+		await expect.poll(() => document.querySelector('[data-cy="check-server-connections-dialog-connection-title-11"]')).not.toBeNull();
+		expect(document.querySelector('[data-cy="check-server-connections-dialog-connection-title-12"]')).toBeNull();
+		expect(document.querySelector('[data-cy="check-server-connections-dialog-server-title-9"]')).toBeNull();
+	});
+
 	test('Should close old payloads and handle Help and connection events once in each new session', async () => {
 		// Arrange
 		const auth = useAuthenticationStore();

@@ -157,7 +157,7 @@ describe('BackgroundActivityToggleButton', () => {
 		expect(wrapper.find('[data-cy="background-activity-button-loading"]').exists()).toBe(true);
 		const dialog = vi.spyOn(useDialogStore(), 'openCheckServerConnectionsDialog');
 		await wrapper.findComponent(itemSectionStub).trigger('click');
-		expect(dialog).toHaveBeenCalledExactlyOnceWith({ plexServersWithConnectionIds: { 7: [11, 12] } });
+		expect(dialog).toHaveBeenCalledExactlyOnceWith({ plexServersWithConnectionIds: { 7: [11, 12] }, pendingJobIds: [] });
 	});
 
 	test('shows overall activity for a startup update with unknown server ids', async () => {
@@ -165,6 +165,7 @@ describe('BackgroundActivityToggleButton', () => {
 		backgroundJobsStore.setStatusJobUpdate(generateJobStatusUpdate({
 			jobType: JobTypes.CheckAllConnectionsStatusByPlexServerJob,
 			jobStatus: JobStatus.Started,
+			partial: { id: 'starting' },
 			data: {},
 		}));
 
@@ -175,7 +176,7 @@ describe('BackgroundActivityToggleButton', () => {
 		expect(wrapper.find('[data-cy="background-activity-button-loading"]').exists()).toBe(true);
 		expect(wrapper.find(`[data-cy="${JobTypes.CheckAllConnectionsStatusByPlexServerJob}activity-button"]`).exists()).toBe(true);
 		await wrapper.findComponent(itemSectionStub).trigger('click');
-		expect(openDialog).toHaveBeenCalledExactlyOnceWith({ plexServersWithConnectionIds: {} });
+		expect(openDialog).toHaveBeenCalledExactlyOnceWith({ plexServersWithConnectionIds: {}, pendingJobIds: ['starting'] });
 	});
 
 	test('opens the filtered dialog when live activity includes known server ids', async () => {
@@ -189,6 +190,7 @@ describe('BackgroundActivityToggleButton', () => {
 
 		expect(openDialog).toHaveBeenCalledExactlyOnceWith({
 			plexServersWithConnectionIds: { 12: [34, 35] },
+			pendingJobIds: [],
 		});
 	});
 

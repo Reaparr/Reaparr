@@ -172,14 +172,17 @@ useSubscription(backgroundJobStore.getJobStatusUpdate(JobTypes.DeletePlexServerJ
 const connectionChecks = computed(() => [...backgroundJobStore.running.values()]
 	.filter((job) => job.jobType === JobTypes.CheckAllConnectionsStatusByPlexServerJob));
 const isCheckingPlexServerConnections = computed(() => get(connectionChecks).length > 0);
-const checkPlexServerConnections = computed(() => {
+function openConnectionChecks() {
 	const servers: Record<string, number[]> = {};
+	const pendingJobIds: string[] = [];
 	for (const job of get(connectionChecks)) {
 		const data: CheckAllConnectionStatusUpdateDTO | null = job.data;
-		Object.assign(servers, data?.plexServersWithConnectionIds);
+		const ids = data?.plexServersWithConnectionIds;
+		if (ids && Object.keys(ids).length) Object.assign(servers, ids);
+		else pendingJobIds.push(job.id);
 	}
-	return servers;
-});
+	dialogStore.openCheckServerConnectionsDialog({ plexServersWithConnectionIds: servers, pendingJobIds });
+}
 
 const hasActiveLibrarySync = computed(() => libraryStore.syncQueues.some((queue) =>
 	queue.status === LibrarySyncJobStatus.Queued || queue.status === LibrarySyncJobStatus.Processing));
@@ -208,7 +211,7 @@ const menuItems = computed(() => {
 			label: t('components.background-activity-toggle-button.checking-plex-server-connections'),
 			icon: 'mdi-server-network',
 			cy: JobTypes.CheckAllConnectionsStatusByPlexServerJob + 'activity-button',
-			action: () => dialogStore.openCheckServerConnectionsDialog({ plexServersWithConnectionIds: get(checkPlexServerConnections) }),
+			action: openConnectionChecks,
 		});
 	}
 

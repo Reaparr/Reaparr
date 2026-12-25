@@ -13,6 +13,8 @@ import type {
 } from '@dto';
 import { cloneDeep } from 'lodash-es';
 
+export type ConnectionCheckScope = (CheckAllConnectionStatusUpdateDTO & { pendingJobIds?: string[] }) | { accountId: number };
+
 interface IDialogStoreState {
 	dialogUpdate: Subject<IDialogState>;
 }
@@ -34,7 +36,7 @@ export const useDialogStore = defineStore(StoreNames.DialogStore, () => {
 		openDialog(name: DialogType, id?: number): void {
 			state.dialogUpdate.next({ name, state: true, data: {} as unknown, id });
 		},
-		openCheckServerConnectionsDialog(data: CheckAllConnectionStatusUpdateDTO | { accountId: number }): void {
+		openCheckServerConnectionsDialog(data: ConnectionCheckScope): void {
 			state.dialogUpdate.next({ name: DialogType.CheckServerConnectionDialogName, state: true, data });
 		},
 		openAccountDialog(data: IAccountDialog): void {
