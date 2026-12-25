@@ -147,6 +147,10 @@ describe('PhotoBrowsingStore - refresh and eligibility lifecycle', () => {
 		]);
 		expect(store.dialog.open).toBe(true);
 		expect(store.current?.id).toBe(current.id);
+		expect(store.index).toBe(100);
+		expect(store.count).toBe(102);
+		expect([...store.slides].sort((a, b) => a.index - b.index).map((slide) => [slide.index, slide.asset.id, slide.url]))
+			.toEqual([[99, 100, 'image-100'], [100, 102, 'image-102'], [101, 103, 'image-103']]);
 		expect(store.assets.items).toEqual([...pageOne, current, fresh]);
 		expect(store.assets.items).not.toContainEqual(removed);
 	});
