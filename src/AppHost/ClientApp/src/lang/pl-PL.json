@@ -286,6 +286,8 @@
                 "library-defaults": "Użyj domyślnego miejsca docelowego każdej biblioteki",
                 "header": "Miejsce docelowe pobierania:",
                 "not-set": "Nie ustawiono",
+                "retained": "Pobrane pliki pozostają w folderze pobierania. Ustawione miejsce docelowe:",
+                "mixed": "Część plików pozostaje w folderze pobierania. Pozostałe zostaną przeniesione do:",
                 "selected": "Pobieranie do:"
             }
         },

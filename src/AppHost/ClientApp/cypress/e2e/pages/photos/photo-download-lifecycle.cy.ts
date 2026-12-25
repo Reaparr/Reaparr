@@ -19,7 +19,7 @@ const album: PhotoAlbumBrowseDTO = {
 	assetBytes: 2048,
 };
 
-function setup(mixed = false) {
+function setup(mixed = false, keepCompletedInDownloadFolder = false) {
 	cy.intercept({ method: 'GET', pathname: '/api/**' }, (request) => {
 		if (request.url.includes('/api/PlexPhoto/')) return;
 		throw new Error(`Unmocked API request: ${request.method} ${request.url}`);
@@ -38,7 +38,11 @@ function setup(mixed = false) {
 			plexLibraries: (items) => (mixed ? [libraryId, libraryId + 1] : [libraryId]).map((id) => ({ ...items[0]!, id, type: PlexMediaType.PhotoAlbum, plexServerId: serverId, defaultDestinationId: id === libraryId ? 42 : 5, title: `Photo library ${id}`, isEnabled: true, syncedAt: '2026-01-01T00:00:00Z' })),
 			plexAccounts: (items) => items.map((item) => ({ ...item, plexServerAccess: [serverId], plexLibraryAccess: mixed ? [libraryId, libraryId + 1] : [libraryId] })),
 			downloadTasks: (items) => items,
-			settings: (settings) => ({ ...settings, confirmationSettings: { ...settings.confirmationSettings, askDownloadPhotoAlbumConfirmation: true, askDownloadPhotoImageConfirmation: false } }),
+			settings: (settings) => ({
+				...settings,
+				confirmationSettings: { ...settings.confirmationSettings, askDownloadPhotoAlbumConfirmation: true, askDownloadPhotoImageConfirmation: false },
+				downloadManagerSettings: { ...settings.downloadManagerSettings, keepCompletedInDownloadFolder },
+			}),
 			folderPaths: (items) => [...items, {
 				id: 42, directory: '/OldPhotos', displayName: 'Removed photo destination',
 				mediaType: PlexMediaType.PhotoAlbum, folderType: FolderType.PhotosFolder,
@@ -109,7 +113,7 @@ describe('Photos download lifecycle', () => {
 	});
 
 	it('requires confirmation for an album selected after an opted-out image and submits both only after approval', () => {
-		setup();
+		setup(false, true);
 		const image: PhotoAssetBrowseDTO = {
 			id: 501, plexServerId: serverId, plexLibraryId: libraryId, plexServerName: album.plexServerName,
 			plexLibraryTitle: album.plexLibraryTitle, title: 'Beach photo', assetKind: PhotoAssetKind.Image,
@@ -132,12 +136,21 @@ describe('Photos download lifecycle', () => {
 			expect(groups[0].mediaIds).to.deep.equal([image.id]);
 			expect(groups[1].mediaIds).to.deep.equal([album.id]);
 		});
+		cy.get('.download-confirmation-destination').should('contain.text', 'Completed files stay in the download folder').and('contain.text', '/OldPhotos');
 		cy.getCy('download-confirmation-cancel').click();
 		cy.getCy('download-confirmation-submit').should('not.exist');
 		cy.get('@photoCreate.all').should('have.length', 0);
 		cy.getCy('media-overview-bar-download-button').click();
+		cy.wait('@photoPreview');
+		cy.getCy('download-confirmation-submit').find('button').last().click();
+		cy.getCy('download-confirmation-destination-5').click();
 		cy.wait('@photoPreview').then(({ request }) => {
-			cy.getCy('download-confirmation-submit').find('button').first().click();
+			expect(request.body.destinationFolderPathId).to.equal(5);
+			expect(request.body.downloadMedias.map((item: { keepCompletedInDownloadFolder: boolean }) => item.keepCompletedInDownloadFolder)).to.deep.equal([true, true]);
+			cy.viewport(390, 844);
+			cy.get('.download-confirmation-destination').should('be.visible').and('contain.text', 'Completed files stay in the download folder').and('contain.text', '/Photos')
+				.should(($label) => expect($label[0]!.scrollWidth).to.be.at.most($label[0]!.clientWidth));
+			cy.getCy('download-confirmation-submit').find('button').first().should('be.visible').click();
 			cy.wait('@photoCreate').its('request.body').should('deep.equal', request.body);
 		});
 		cy.getCy('download-confirmation-submit').should('not.exist');

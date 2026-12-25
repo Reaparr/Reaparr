@@ -135,10 +135,41 @@ describe('DownloadConfirmation - family destinations and preview lifetime', () =
 		expect(submit().attributes('disabled')).toBeDefined();
 		response.next(preview('Chosen media', type));
 		await flushPromises();
+		expect(wrapper.text()).toContain('Downloading to:');
 		expect(wrapper.text()).toContain('/destination/21');
 		expect(submit().attributes('disabled')).toBeUndefined();
 		await submit().trigger('click');
 		expect(wrapper.emitted('download')?.[0]?.[0]).toMatchObject({ destinationFolderPathId: null, customDestinationFolderPath: '' });
+	});
+
+	test.each([false, true])('Should distinguish retained files from the configured destination (mixed: %s)', async (mixed) => {
+		// Arrange
+		const type = PlexMediaType.Movie;
+		const selections = command(type);
+		selections[0]!.keepCompletedInDownloadFolder = true;
+		if (mixed) selections.push({ ...selections[0]!, mediaIds: [102], keepCompletedInDownloadFolder: false });
+		const initial = new Subject<DownloadPreviewContainerDTO | null>();
+		const custom = new Subject<DownloadPreviewContainerDTO | null>();
+		const wrapper = await render([folder(21, type, FolderType.MovieFolder, true)], [initial, custom]);
+		wrapper.getComponent(CardDialog).vm.$emit('opened', selections);
+		initial.next(preview('Movies', type));
+		await flushPromises();
+		const label = mixed ? 'Some files stay in the download folder. The rest move to:' : 'Completed files stay in the download folder. Configured destination:';
+		expect(wrapper.text()).toContain(label);
+		expect(wrapper.text()).toContain('/destination/21');
+
+		// Act
+		wrapper.getComponent(DirectoryBrowser).vm.$emit('confirm', { ...folder(0, type, FolderType.MovieFolder), directory: '/custom' });
+		custom.next(preview('Movies', type));
+		await flushPromises();
+
+		// Assert
+		expect(wrapper.text()).toContain(label);
+		expect(wrapper.text()).not.toContain('Downloading to:');
+		expect(wrapper.text()).toContain('/custom');
+		await wrapper.get('[data-cy="download-confirmation-submit"]').findAll('button')[0]!.trigger('click');
+		expect(previewRequests[1]).toEqual({ downloadMedias: selections, destinationFolderPathId: 0, customDestinationFolderPath: '/custom' });
+		expect(wrapper.emitted('download')).toEqual([[previewRequests[1]]]);
 	});
 
 	test.each([PlexMediaType.MusicTrack, PlexMediaType.PhotoImage])('Should omit video quality controls from a %s preview', async (type) => {

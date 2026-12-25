@@ -286,6 +286,8 @@
                 "library-defaults": "Utiliser la destination par défaut de chaque bibliothèque",
                 "header": "Destination de téléchargement :",
                 "not-set": "Non défini",
+                "retained": "Les fichiers téléchargés restent dans le dossier de téléchargement. Destination configurée :",
+                "mixed": "Certains fichiers restent dans le dossier de téléchargement. Les autres sont déplacés vers :",
                 "selected": "Téléchargement vers :"
             }
         },

@@ -286,6 +286,8 @@
                 "library-defaults": "Standardziel jeder Bibliothek verwenden",
                 "header": "Download-Ziel:",
                 "not-set": "Nicht festgelegt",
+                "retained": "Fertige Dateien bleiben im Downloadordner. Eingestelltes Ziel:",
+                "mixed": "Einige Dateien bleiben im Downloadordner. Die übrigen werden hierhin verschoben:",
                 "selected": "Herunterladen nach:"
             }
         },

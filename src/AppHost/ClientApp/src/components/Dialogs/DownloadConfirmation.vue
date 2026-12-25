@@ -102,7 +102,7 @@
 					class="download-confirmation-destination"
 					:title="selectedDestination">
 					<QText
-						:value="t('components.download-confirmation.destination.selected')"
+						:value="destinationLabel"
 						bold="" />
 					<QText
 						:value="selectedDestination"
@@ -292,6 +292,14 @@ const folderPathDestinations = computed(() => folderPathStore.getFolderPaths().f
 const canDownload = computed(() =>
 	!get(loading) && !get(previewFailed) && !get(noEligibleFiles) && get(downloadPreview).length > 0,
 );
+const destinationLabel = computed(() => {
+	const selections = get(downloadMediaCommand);
+	if (!selections.some((item) => item.keepCompletedInDownloadFolder))
+		return t('components.download-confirmation.destination.selected');
+	return selections.every((item) => item.keepCompletedInDownloadFolder)
+		? t('components.download-confirmation.destination.retained')
+		: t('components.download-confirmation.destination.mixed');
+});
 const selectedDestination = computed(() => {
 	const selected = get(selectedFolderPath);
 	if (selected !== 'inherit') return selected.directory || t('components.download-confirmation.destination.not-set');
