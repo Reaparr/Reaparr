@@ -39,7 +39,7 @@ public class CreateDefaultAppUserCommandHandler : ICommandHandler<CreateDefaultA
         {
             var roleResult = await _roleService.CreateAsync(new IdentityRole(adminRole));
             if (!roleResult.Succeeded)
-                return Result.Fail(roleResult.Errors.Select(e => e.Description));
+                return Result.Fail(roleResult.Errors.Select(e => e.Description)).LogError();
         }
 
         var reset = _authenticationSettings.ResetCredentials;
@@ -52,7 +52,7 @@ public class CreateDefaultAppUserCommandHandler : ICommandHandler<CreateDefaultA
             _log.Here().Warning("Resetting the Reaparr app credentials");
             var deleteResult = await _userService.DeleteAsync(user);
             if (!deleteResult.Succeeded)
-                return Result.Fail(deleteResult.Errors.Select(e => e.Description));
+                return Result.Fail(deleteResult.Errors.Select(e => e.Description)).LogError();
         }
         var defaultUsername = DefaultUserAppCredentials.DefaultUsername;
         var defaultPassword = DefaultUserAppCredentials.DefaultPassword;
@@ -66,7 +66,7 @@ public class CreateDefaultAppUserCommandHandler : ICommandHandler<CreateDefaultA
 
         var createResult = await _userService.CreateAsync(defaultUser, defaultPassword);
         if (!createResult.Succeeded)
-            return Result.Fail(createResult.Errors.Select(e => e.Description));
+            return Result.Fail(createResult.Errors.Select(e => e.Description)).LogError();
 
         var assignment = await _userService.AddToRoleAsync(defaultUser, adminRole);
         if (!assignment.Succeeded)
@@ -76,7 +76,7 @@ public class CreateDefaultAppUserCommandHandler : ICommandHandler<CreateDefaultA
             var cleanup = await _userService.DeleteAsync(defaultUser);
             if (!cleanup.Succeeded)
                 failure.WithErrors(cleanup.Errors.Select(e => e.Description));
-            return failure;
+            return failure.LogError();
         }
 
         _log.Here()
