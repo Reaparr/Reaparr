@@ -110,6 +110,60 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
     }
 
     [Test]
+    [Arguments(null, null, null)]
+    [Arguments("", "", null)]
+    [Arguments("", "unused", null)]
+    [Arguments("X-Integration-Secret", "", null)]
+    [Arguments("X-Integration-Secret", "test", "test")]
+    public async Task ShouldSendOnlyCompleteWebhookHeaders_WhenProbingAndDelivering(
+        string? name,
+        string? value,
+        string? expectedSecret
+    )
+    {
+        // Arrange
+        await SetupDatabase(68741);
+        var db = IDbContext;
+        var webhook = new WebhookIntegration
+        {
+            Id = Guid.NewGuid(),
+            DisplayName = "Webhook",
+            Enabled = true,
+            Url = "https://receiver.test/hook",
+            HeaderName = name,
+            HeaderValue = value,
+            DisabledEvents = [],
+        };
+        db.WebhookNotificationIntegrations.Add(webhook);
+        await db.SaveChangesAsync(CancellationToken);
+        var requests = Channel.CreateUnbounded<(HttpMethod Method, string Url, string? Secret)>();
+        using var receiver = new DelegateReceiver(
+            async (request, ct) =>
+            {
+                var secret = request.Headers.TryGetValues("X-Integration-Secret", out var values)
+                    ? values.Single()
+                    : null;
+                await requests.Writer.WriteAsync((request.Method, request.RequestUri!.AbsoluteUri, secret), ct);
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            }
+        );
+        using var dispatcher = CreateDispatcher(new DispatchClock(), receiver);
+        await dispatcher.SetupAsync(CancellationToken);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+
+        // Act
+        await dispatcher.CheckDestinationsOnStartupAsync(deadline.Token);
+        var admitted = dispatcher.TrackInstanceReady();
+
+        // Assert
+        dispatcher.GetStartupCheck(webhook)!.Status.ShouldBe(TestConnectionStatus.Success);
+        admitted.ShouldBeTrue();
+        (await requests.Reader.ReadAsync(deadline.Token)).ShouldBe((HttpMethod.Head, webhook.Url, expectedSecret));
+        (await requests.Reader.ReadAsync(deadline.Token)).ShouldBe((HttpMethod.Post, webhook.Url, expectedSecret));
+    }
+
+    [Test]
     public async Task ShouldNotReportConnectionFailure_WhenStartupCheckIsCancelled()
     {
         // Arrange

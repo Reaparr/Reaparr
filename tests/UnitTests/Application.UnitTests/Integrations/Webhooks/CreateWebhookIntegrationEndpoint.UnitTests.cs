@@ -8,13 +8,14 @@ public class CreateWebhookIntegrationEndpointUnitTests
     >
 {
     [Test]
+    [Arguments(null, null, null, null)]
     [Arguments("", "", null, null)]
     [Arguments("X-Integration-Secret", "", "X-Integration-Secret", null)]
     [Arguments("", "value", null, "value")]
     [Arguments("X-Integration-Secret", "value", "X-Integration-Secret", "value")]
     public async Task ShouldNormalizeEmptyHeaderFields_WhenSavingWebhook(
-        string name,
-        string value,
+        string? name,
+        string? value,
         string? expectedName,
         string? expectedValue
     )
