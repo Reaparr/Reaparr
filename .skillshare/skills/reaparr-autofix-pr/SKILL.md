@@ -27,7 +27,7 @@ The operating loop is evidence-driven and batch-oriented:
 6. fix the complete proven repair batch, using separate focused commits when appropriate;
 7. complete the bounded local verification defined below; use existing CI evidence instead of rerunning a failing baseline;
 8. push the verified commit batch once;
-9. wait for CI on the new SHA and repeat until green or genuinely blocked.
+9. start job-level monitoring on the new SHA immediately and repeat until green or genuinely blocked.
 
 Minimize expensive workflow runs without sacrificing evidence or verification. Commit granularity and push granularity are independent: keep commits focused, but normally push all verified repairs from one completed run together.
 
@@ -44,7 +44,7 @@ Use this sequence: **bind current SHA → read failed CI evidence → trace sour
 - **One timeout is enough:** before launching a local diagnostic or verification, set and record a finite execution timeout, or use tooling with a known finite limit. On expiry or runner unavailability, record incomplete verification and return to the repair/push/CI sequence. Do not extend the limit, switch runners, invoke direct executables, or add suites solely to obtain a local green result. Report the limitation; replacement CI must prove the gate.
 - **Local failures are not new scope:** inspect their evidence once to distinguish an introduced repair regression from an unrelated issue. Correct an introduced regression, then rerun only the invalidated check. An unrelated local failure does not authorize repository repairs or a new investigation; record it and let the replacement CI establish whether it is pipeline-relevant.
 - **Preserve the harness:** retain existing imports, test isolation attributes, cancellation behavior, and fixtures unless changing them is the evidenced repair. Review the complete repair diff before committing; accidental harness changes must be restored.
-- **After push, watch CI:** do not start local validation while the replacement workflow runs. Diagnose new terminal CI failures from that exact SHA; green ends pipeline work immediately.
+- **After push, watch CI:** do not repeat already verified checks. Start repairs and their focused verification as individual jobs fail on the new SHA; green ends pipeline work immediately.
 
 Before any local validation command, state the failed CI job, the changed behavior it verifies, and why the selected scope is minimal. If these cannot be named, omit the command. A permission denial still requires authorization for the underlying operation; this contract never authorizes another execution path.
 
@@ -116,14 +116,14 @@ At the beginning of a repair session, reread:
 
 - `.github/workflows/dev-test.yml`;
 - local composite actions invoked by it;
-- reusable Docker and desktop workflows invoked by it;
+- any reusable workflows it invokes;
 - relevant package scripts and project-specific skills.
 
 The checked-in workflow is canonical. Do not rely on a stale gate list in this skill if the workflow has changed.
 
 Derive the applicable gates from job conditions, path filters and matrices for this SHA. Check the composite setup actions and `global.json` for SDK selection. Distinguish ClientApp's local Firefox script from CI's pinned Chrome and `cypress-split` shards (see `reaparr-frontend-integration-tests`). InspectCode groups may continue past the test deadline; a green test matrix alone is not a green workflow.
 
-Trust the workflow conditions when deciding whether a skipped job is legitimately non-applicable. Docker and desktop reusable workflows are downstream pipeline gates and must be monitored even when frontend/backend path-filtered jobs are skipped.
+Trust the workflow conditions when deciding whether a skipped job is legitimately non-applicable. Include downstream gates even when path-filtered jobs are skipped, but do not wait for jobs the workflow does not define.
 
 ## Non-Negotiable Repair Rules
 
@@ -174,16 +174,12 @@ If the PR is draft and `Check-PR-Status` prevents the pipeline from running, rep
 
 ## Phase 2 — Observe the Current-SHA Workflow
 
-Do not begin by running every local suite speculatively. First wait for GitHub CI to identify actual pipeline failures.
+Monitor **jobs**, not just workflow completion. A check-suite event fires too late to start repairs. Never block on a review, another matrix child or the whole run before acting on a failed job.
 
-For the current remote PR head SHA:
-
-1. locate the `dev-test.yml` / `Execute Tests` workflow run triggered for that exact SHA;
-2. if it has not appeared yet, poll until it appears;
-3. if it is queued or in progress, poll continuously; when an individual job reaches a terminal failure, collect its evidence immediately while the remaining jobs continue;
-4. ignore runs belonging to older SHAs;
-5. record every failed, cancelled, timed-out, action-required, or unexpectedly missing job;
-6. distinguish legitimate conditional skips from pipeline problems.
+1. Bind `dev-test.yml` / `Execute Tests` to the remote PR head SHA, run ID and attempt. Read the current jobs immediately, including failures that predate the watcher. Ignore stale SHAs.
+2. Start a bounded job-level watch. For example, use `gh pr checks <pr> --watch --fail-fast` for the first failure. Keep `gh run watch <run-id> --compact --exit-status` streaming in the background with failure notifications for subsequent jobs. Do not restart a fail-fast watch against an already failed check. Track handled job IDs per attempt to avoid duplicate work.
+3. On each new failure, fetch that job's log immediately (`gh api repos/<owner>/<repo>/actions/jobs/<job-id>/logs`), annotations and relevant artifacts. Start Phases 3–4 while other jobs run. If logs are not yet available, use available evidence and continue other repairs; do not guess.
+4. Reconcile all jobs against the exact run before delivery, including cancelled, timed-out, action-required, unexpectedly missing and conditionally skipped jobs. A watcher exiting or timing out is not evidence that the run finished.
 
 If the run completes green, stop without editing or pushing and report the green run URL and SHA.
 
@@ -231,7 +227,7 @@ For transient or unknown failures, gather missing GitHub logs, annotations, and 
 
 ## Phase 4 — Batched Repair Loop
 
-Process terminal failures from the current-SHA run as one repair batch. A completed failed job may be diagnosed and repaired before unrelated jobs finish, but the batch must remain open until every applicable job in that run is terminal.
+Start each evidenced repair immediately. Accumulate focused commits locally as failures arrive. Only the push waits for the full run: every applicable job must be terminal and every failure accounted for. When working alongside `reaparr-coderabbit-autofix`, include approved review fixes in that same push and leave thread decisions to that skill.
 
 1. retrieve complete evidence for each terminal failed job before editing that job's failure;
 2. use CI as the reproduction; run a local diagnostic only when a specific causal question remains unresolved;
@@ -248,7 +244,7 @@ Process terminal failures from the current-SHA run as one repair batch. A comple
 9. create separate focused Reaparr-conformant commits for independent root causes;
 10. after bounded verification and all current-run diagnoses are complete, push the commit batch once without force;
 11. verify the PR head SHA updated to the final pushed commit;
-12. wait for the workflow run for that new exact SHA;
+12. restart Phase 2 monitoring for that new exact SHA;
 13. inspect every job in the replacement run and repeat only for newly evidenced failures.
 
 Automatic commit/push is part of this loop. Do not ask for confirmation for each narrowly scoped repair. Do not push immediately after the first fix while other failures from the same completed run remain undiagnosed or while a bounded family sweep is incomplete.
@@ -296,7 +292,7 @@ After each push, start evaluation from the new SHA. Previous green jobs are stal
 A replacement run can reveal:
 
 - the original failure remains: revisit the diagnosis rather than stacking speculative edits;
-- the original failure is fixed but another job now fails: collect all failures from the completed replacement run and begin a new batched repair;
+- another job fails: start its repair immediately and add later failures to the same batch;
 - a transient infrastructure failure occurs: verify from logs; rerun through the permitted GitHub mechanism if appropriate, but do not change code to disguise infrastructure problems;
 - a permission/secret/runner outage blocks CI: report the blocker and stop when repository code cannot resolve it;
 - all applicable jobs pass: finish without further commits.
@@ -310,8 +306,7 @@ The repair loop is complete only when the workflow for the current PR head SHA s
 - no failed, cancelled, timed-out, action-required, or unexpectedly missing required jobs;
 - every path-applicable frontend/backend/actionlint job is successful;
 - backend matrix children and integration/coverage jobs are successful when applicable;
-- Docker amd64 and arm64 jobs are successful;
-- desktop Windows, Linux, and macOS jobs are successful;
+- every applicable inspection group and downstream job is successful;
 - every skipped job is explainable by the checked-in workflow condition.
 
 Then stop. Do not merge, enable auto-merge, mark ready, resolve reviews, or make cleanup commits.
