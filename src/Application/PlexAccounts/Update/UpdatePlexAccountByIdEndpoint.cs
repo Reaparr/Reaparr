@@ -46,6 +46,7 @@ public class UpdatePlexAccountByIdEndpoint : Endpoint<UpdatePlexAccountByIdEndpo
 
         Description(x =>
             x.Produces(StatusCodes.Status200OK, typeof(ResultDTO<PlexAccountDTO>))
+                .Produces(StatusCodes.Status400BadRequest, typeof(BaseResultDTO))
                 .Produces(StatusCodes.Status404NotFound, typeof(BaseResultDTO))
                 .Produces(StatusCodes.Status500InternalServerError, typeof(BaseResultDTO))
         );
@@ -62,6 +63,16 @@ public class UpdatePlexAccountByIdEndpoint : Endpoint<UpdatePlexAccountByIdEndpo
         if (accountInDb == null)
         {
             await Send.FluentResult(ResultExtensions.EntityNotFound(nameof(PlexAccount), plexAccountDTO.Id), ct);
+            return;
+        }
+
+        if (
+            accountInDb.Uuid != plexAccountDTO.Uuid
+            && await _dbContext.PlexAccounts.AnyAsync(x => x.Uuid == plexAccountDTO.Uuid, CancellationToken.None)
+        )
+        {
+            var badResult = ResultExtensions.Create400BadRequestResult("An account with the same UUID already exists");
+            await Send.FluentResult(badResult.LogWarning(), ct);
             return;
         }
 

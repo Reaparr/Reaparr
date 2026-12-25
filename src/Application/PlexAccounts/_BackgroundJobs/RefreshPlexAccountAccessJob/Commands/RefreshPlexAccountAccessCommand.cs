@@ -214,8 +214,10 @@ public class RefreshPlexAccountAccessCommandHandler
                     OfflineServers = [],
                 };
                 _notifications.TrackPlexServerAccessChanged(revoked.Server, libraryReport);
-                var revocationCancelResult = await CancelSyncJobsWithoutEnabledAccess(
-                    libraryReport.Reports.SelectMany(x => x.Data).Select(x => x.PlexLibraryId).ToList(),
+                var revocationCancelResult = await RevokeServerLibraryLinks.CancelSyncJobsWithoutEnabledAccessAsync(
+                    _dbContext,
+                    _commandExecutor,
+                    libraryReport.Reports,
                     cancellationToken
                 );
                 if (revocationCancelResult.IsCancelledOrFailed)
@@ -289,8 +291,10 @@ public class RefreshPlexAccountAccessCommandHandler
                 serverAccessRapport.RevokedLibraryAccess.AddRange(removedHere);
             }
 
-            var cancelResult = await CancelSyncJobsWithoutEnabledAccess(
-                removedHere.SelectMany(x => x.Data).Select(x => x.PlexLibraryId).Distinct().ToList(),
+            var cancelResult = await RevokeServerLibraryLinks.CancelSyncJobsWithoutEnabledAccessAsync(
+                _dbContext,
+                _commandExecutor,
+                removedHere,
                 cancellationToken
             );
             if (cancelResult.IsCancelledOrFailed)
@@ -416,32 +420,6 @@ public class RefreshPlexAccountAccessCommandHandler
     }
 
     private sealed record RevokedAccess(RefreshPlexServerAccessRapport Server, bool WasValidated);
-
-    private async Task<Result> CancelSyncJobsWithoutEnabledAccess(
-        IReadOnlyCollection<int> affectedLibraryIds,
-        CancellationToken cancellationToken
-    )
-    {
-        if (affectedLibraryIds.Count == 0)
-            return Result.Ok();
-
-        var remainingEnabledLibraryIds = await _dbContext
-            .PlexLibraries.WhereCanSync(_dbContext)
-            .Where(x => affectedLibraryIds.Contains(x.Id))
-            .Select(x => x.Id)
-            .ToListAsync(cancellationToken);
-
-        foreach (var libraryId in affectedLibraryIds.Except(remainingEnabledLibraryIds))
-        {
-            var cancelResult = await _commandExecutor.Send(
-                new CancelLibrarySyncJobCommand(libraryId),
-                cancellationToken
-            );
-            if (cancelResult.IsCancelledOrFailed)
-                return cancelResult.LogIfFailed();
-        }
-        return Result.Ok();
-    }
 
     private static RefreshPlexAccountAccessRapportDTO ToDTO(
         RefreshPlexServerAccessRapport serverAccessRapport,

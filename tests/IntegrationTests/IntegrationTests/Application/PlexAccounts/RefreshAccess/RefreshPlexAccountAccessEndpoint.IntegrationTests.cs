@@ -86,6 +86,143 @@ public class RefreshPlexAccountAccessEndpointIntegrationTestsIntegrationTests : 
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldCancelQueuedSyncOnlyAfterLastGrantIsLost_WhenOneAccountIsRejected(bool shared)
+    {
+        // Arrange
+        var validations = 0;
+        using var container = await CreateContainer(22456, config =>
+        {
+            config.DatabaseOptions = x =>
+            {
+                x.PlexAccountCount = shared ? 2 : 1;
+                x.PlexServerCount = 1;
+                x.PlexMovieLibraryCount = 1;
+                x.MovieCount = 2;
+            };
+            config.HttpClientOptions = (handler, _) =>
+                handler
+                    .SetupRequest(HttpMethod.Get, "https://plex.tv/api/v2/user")
+                    .ReturnsAsync(
+                        (HttpRequestMessage request, CancellationToken _) =>
+                        {
+                            Interlocked.Increment(ref validations);
+                            return FakePlexApiData
+                                .GetPlexUnauthorizedResponseMessage(request)
+                                .ToJsonHttpResponse(request, HttpStatusCode.Unauthorized);
+                        }
+                    );
+        });
+        using var client = container.GetApiClient();
+        await client.SignIn();
+        using var db = container.DbContext;
+        var accounts = await db.PlexAccounts.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        accounts.Count.ShouldBe(shared ? 2 : 1);
+        accounts.ShouldAllBe(x => x.IsValidated && x.IsEnabled);
+        var target = accounts[0];
+        var library = await db.PlexLibraries.SingleAsync(CancellationToken);
+        var server = await db.PlexServers.SingleAsync(CancellationToken);
+        library.PlexServerId.ShouldBe(server.Id);
+        var grants = await db.PlexAccountServers.OrderBy(x => x.PlexAccountId).ToListAsync(CancellationToken);
+        grants.Select(x => (x.PlexAccountId, x.PlexServerId)).ShouldBe(accounts.Select(x => (x.Id, server.Id)));
+        grants.ShouldAllBe(x => !string.IsNullOrWhiteSpace(x.AuthToken));
+        var links = await db.PlexAccountLibraries.OrderBy(x => x.PlexAccountId).ToListAsync(CancellationToken);
+        links
+            .Select(x => (x.PlexAccountId, x.PlexServerId, x.PlexLibraryId))
+            .ShouldBe(accounts.Select(x => (x.Id, server.Id, library.Id)));
+        var movies = await db
+            .PlexMovies.OrderBy(x => x.Id)
+            .Select(x => new
+            {
+                x.Id,
+                x.PlexLibraryId,
+                x.Title,
+            })
+            .ToListAsync(CancellationToken);
+        movies.Select(x => x.PlexLibraryId).ShouldBe([library.Id, library.Id]);
+        var created = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        db.LibrarySyncJobQueues.Add(
+            new LibrarySyncJobQueue
+            {
+                PlexServerId = server.Id,
+                PlexLibraryId = library.Id,
+                Priority = 1,
+                Status = LibrarySyncJobStatus.Queued,
+                CreatedAt = created,
+                ForceMediaRefresh = true,
+            }
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        (await db.LibrarySyncJobQueues.SingleAsync(CancellationToken)).Status.ShouldBe(LibrarySyncJobStatus.Queued);
+        var hub = (MockNotificationHubService)container.Resolve<INotificationHubService>();
+        var previousRefreshes = hub.RefreshNotificationList.Count;
+
+        // Act
+        var response = await client.GETAsync<
+            RefreshPlexAccountAccessEndpoint,
+            RefreshPlexAccountAccessEndpointRequest,
+            ResultDTO<List<RefreshPlexAccountAccessRapportDTO>>
+        >(new RefreshPlexAccountAccessEndpointRequest(target.Id));
+
+        // Assert
+        response.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Result.IsSuccess.ShouldBeTrue();
+        response.Result.Errors.ShouldBeEmpty();
+        var report = response.Result.Value.ShouldNotBeNull().Single();
+        (report.PlexAccountId, report.PlexAccountName).ShouldBe((target.Id, target.DisplayName));
+        var lost = report.Access.Single();
+        (lost.PlexServerId, lost.State, lost.IsServerOffline, lost.LibraryRefreshFailed).ShouldBe(
+            (server.Id, PlexAccessState.Revoked, false, false)
+        );
+        var row = lost.LibraryAccess.Single();
+        (row.PlexServerId, row.PlexLibraryId, row.PlexLibraryName, row.State).ShouldBe(
+            (server.Id, library.Id, library.Name, PlexAccessState.Revoked)
+        );
+        validations.ShouldBe(1);
+        using var after = container.DbContext;
+        var saved = await after.PlexAccounts.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        saved.Select(x => (x.Id, x.IsValidated)).ShouldBe(accounts.Select(x => (x.Id, x.Id != target.Id)));
+        saved[0].ValidatedAt.ShouldBeNull();
+        var remaining = await after.PlexAccountServers.ToListAsync(CancellationToken);
+        remaining
+            .Select(x => (x.PlexAccountId, x.PlexServerId, x.AuthToken))
+            .ShouldBe(grants.Skip(1).Select(x => (x.PlexAccountId, x.PlexServerId, x.AuthToken)));
+        var retained = await after.PlexAccountLibraries.ToListAsync(CancellationToken);
+        retained
+            .Select(x => (x.PlexAccountId, x.PlexServerId, x.PlexLibraryId))
+            .ShouldBe(links.Skip(1).Select(x => (x.PlexAccountId, x.PlexServerId, x.PlexLibraryId)));
+        (await after.PlexLibraryAccessHistoryEvents.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (
+            await after
+                .PlexMovies.OrderBy(x => x.Id)
+                .Select(x => new
+                {
+                    x.Id,
+                    x.PlexLibraryId,
+                    x.Title,
+                })
+                .ToListAsync(CancellationToken)
+        ).ShouldBe(movies);
+        var queue = await after.LibrarySyncJobQueues.SingleAsync(CancellationToken);
+        (queue.PlexServerId, queue.PlexLibraryId, queue.CreatedAt, queue.ForceMediaRefresh).ShouldBe(
+            (server.Id, library.Id, created, true)
+        );
+        queue.Status.ShouldBe(shared ? LibrarySyncJobStatus.Queued : LibrarySyncJobStatus.Cancelled);
+        queue.CompletedAt.HasValue.ShouldBe(!shared);
+        queue.StartedAt.ShouldBeNull();
+        queue.ErrorMessage.ShouldBeNull();
+        container
+            .MockProgressHubService.JobStatusUpdateList.Where(x => x.JobType == JobTypes.LibrarySyncJob)
+            .ShouldBeEmpty();
+        var refreshes = hub.RefreshNotificationList.Skip(previousRefreshes).ToList();
+        refreshes.Count(x => x == RefreshDataType.PlexLibrarySyncStatus).ShouldBe(shared ? 0 : 1);
+        refreshes
+            .Where(x => x is RefreshDataType.PlexAccount or RefreshDataType.PlexLibrary)
+            .ShouldBe([RefreshDataType.PlexAccount, RefreshDataType.PlexLibrary]);
+    }
+
+    [Test]
     public async Task ShouldRefreshAccessPlexAccountAndNot500_WhenAPlexAccountIsUnauthorized()
     {
         // Arrange

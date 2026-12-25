@@ -221,4 +221,97 @@ public class GetAllPlexAccountsEndpointUnitTests
 
         Mock.Mock<ICommandExecutor>().Verify();
     }
+
+    [Test]
+    public async Task ShouldReturnEachAccountsOwnAccess_WhenAccountsHaveDistinctServers()
+    {
+        // Arrange
+        await SetupDatabase(81207, config =>
+        {
+            config.PlexAccountCount = 2;
+            config.PlexServerCount = 2;
+            config.PlexMovieLibraryCount = 1;
+        });
+        var db = IDbContext;
+        var accounts = await db.PlexAccounts.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var servers = await db.PlexServers.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var firstAccountId = accounts[0].Id;
+        var secondAccountId = accounts[1].Id;
+        var firstServerId = servers[0].Id;
+        var secondServerId = servers[1].Id;
+        var firstLibraryId = await db
+            .PlexLibraries.Where(x => x.PlexServerId == firstServerId)
+            .Select(x => x.Id)
+            .SingleAsync(CancellationToken);
+
+        await db
+            .PlexAccountServers.Where(x =>
+                (x.PlexAccountId == firstAccountId && x.PlexServerId == secondServerId)
+                || (x.PlexAccountId == secondAccountId && x.PlexServerId == firstServerId)
+            )
+            .ExecuteDeleteAsync(CancellationToken);
+        var secondLibraryId = await db
+            .PlexLibraries.Where(x => x.PlexServerId == secondServerId)
+            .Select(x => x.Id)
+            .SingleAsync(CancellationToken);
+        await db
+            .PlexAccountLibraries.Where(x =>
+                (x.PlexAccountId == firstAccountId && x.PlexServerId == secondServerId)
+                || (x.PlexAccountId == secondAccountId && x.PlexServerId == firstServerId)
+            )
+            .ExecuteDeleteAsync(CancellationToken);
+
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<ValidatePlexTokenCommand>(), It.IsAny<CancellationToken>()))
+            .Verifiable(Times.Never());
+
+        // Act
+        var endpointResult = await TestEndpointHandleAsync(new GetAllPlexAccountsEndpointRequest());
+
+        // Assert
+        endpointResult.IsValid.ShouldBeTrue();
+        endpointResult.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        var result = endpointResult.Response.ShouldNotBeNull();
+        (result.IsSuccess, result.Errors.Count, result.StatusCode).ShouldBe((true, 0, StatusCodes.Status200OK));
+        var resultList = result.Value.ShouldNotBeNull();
+        resultList.Count.ShouldBe(2);
+        var first = resultList.Single(x => x.Id == firstAccountId);
+        var second = resultList.Single(x => x.Id == secondAccountId);
+        first.PlexServerAccess.ShouldBe([firstServerId]);
+        first.PlexLibraryAccess.ShouldBe([firstLibraryId]);
+        second.PlexServerAccess.ShouldBe([secondServerId]);
+        second.PlexLibraryAccess.ShouldBe([secondLibraryId]);
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldReturnDisabledAccountByDefault_WhenEnabledOnlyIsFalse()
+    {
+        // Arrange
+        await SetupDatabase(81208, config => config.PlexAccountCount = 2);
+        var db = IDbContext;
+        var accounts = await db.PlexAccounts.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        await db
+            .PlexAccounts.Where(x => x.Id == accounts[1].Id)
+            .ExecuteUpdateAsync(p => p.SetProperty(x => x.IsEnabled, false), CancellationToken);
+
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<ValidatePlexTokenCommand>(), It.IsAny<CancellationToken>()))
+            .Verifiable(Times.Never());
+
+        // Act
+        var endpointResult = await TestEndpointHandleAsync(new GetAllPlexAccountsEndpointRequest());
+
+        // Assert
+        endpointResult.IsValid.ShouldBeTrue();
+        endpointResult.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        var result = endpointResult.Response.ShouldNotBeNull();
+        (result.IsSuccess, result.Errors.Count, result.StatusCode).ShouldBe((true, 0, StatusCodes.Status200OK));
+        result
+            .Value.ShouldNotBeNull()
+            .OrderBy(x => x.Id)
+            .Select(x => (x.Id, x.IsEnabled))
+            .ShouldBe([(accounts[0].Id, true), (accounts[1].Id, false)]);
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
 }

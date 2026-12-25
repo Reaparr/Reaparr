@@ -1738,6 +1738,136 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldRetainSyncErrorsAfterRevocation_WhenAnotherCancellationFailsOrIsCancelled(bool cancelled)
+    {
+        // Arrange
+        SetupDependencies(builder => builder.RegisterInstance(TimeProvider.System).As<TimeProvider>());
+        await SetupDatabase(77613, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 3;
+        });
+        using var db = IDbContext;
+        var account = await db.PlexAccounts.SingleAsync(CancellationToken);
+        account.IsValidated.ShouldBeTrue();
+        var server = await db.PlexServers.SingleAsync(CancellationToken);
+        var grant = await db.PlexAccountServers.SingleAsync(CancellationToken);
+        (grant.PlexAccountId, grant.PlexServerId).ShouldBe((account.Id, server.Id));
+        var ids = await db.PlexLibraries.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken);
+        ids.Count.ShouldBe(3);
+        var links = await db.PlexAccountLibraries.OrderBy(x => x.PlexLibraryId).ToListAsync(CancellationToken);
+        links
+            .Select(x => (x.PlexAccountId, x.PlexServerId, x.PlexLibraryId))
+            .ShouldBe(ids.Select(id => (account.Id, server.Id, id)));
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(new ValidatePlexTokenCommand(account.GetAuthToken), CancellationToken))
+            .ReturnsAsync(Result.Fail<ValidatePlexTokenCommandResult>("Unauthorized").AddPlex401UnauthorizedError())
+            .Verifiable(Times.Once());
+        var first = Result.Fail("Scheduler could not interrupt the first job");
+        var second = cancelled ? ResultExtensions.TaskIsCancelled("Cancel sync") : Result.Fail("Second job timed out");
+        var attempted = new List<int>();
+        executor
+            .Setup(x => x.Send(It.IsAny<CancelLibrarySyncJobCommand>(), CancellationToken))
+            .ReturnsAsync(
+                (ICommand<Result> request, CancellationToken _) =>
+                {
+                    attempted.Add(((CancelLibrarySyncJobCommand)request).PlexLibraryId);
+                    return attempted.Count switch
+                    {
+                        1 => first,
+                        2 => second,
+                        _ => Result.Ok(),
+                    };
+                }
+            )
+            .Verifiable(Times.Exactly(cancelled ? 2 : 3));
+        executor
+            .Setup(x => x.Send(new QueueMediaOverviewRebuildCommand(), CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(cancelled ? Times.Never() : Times.Once());
+        Mock.Mock<INotificationHubService>()
+            .Setup(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()))
+            .Returns(Task.CompletedTask)
+            .Verifiable(cancelled ? Times.Never() : Times.Once());
+        Mock.Mock<IEventPublisher>()
+            .Setup(x =>
+                x.PublishAsync(
+                    new PlexAccountInvalidatedNotification(account.Id, account.DisplayName),
+                    Mode.WaitForAll,
+                    CancellationToken
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x =>
+                x.TrackPlexServerAccessChanged(
+                    It.Is<RefreshPlexServerAccessRapport>(r =>
+                        r.PlexAccountId == account.Id
+                        && r.Access.Count == 1
+                        && r.Access[0].PlexServerId == server.Id
+                        && r.Access[0].State == PlexAccessState.Revoked
+                    ),
+                    It.Is<PlexLibraryAccessRefreshResponse>(r =>
+                        r.Reports.SelectMany(l => l.GetRevoked)
+                            .Select(row => row.PlexLibraryId)
+                            .Order()
+                            .SequenceEqual(ids)
+                    )
+                )
+            )
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync<List<RefreshPlexAccountAccessRapportDTO>>(
+            new RefreshPlexAccountAccessCommand(account.Id, TelemetryTrigger.Scheduled)
+        );
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBe(cancelled);
+        result.Errors.ShouldBe([first.Errors.Single(), second.Errors.Single()]);
+        if (cancelled)
+        {
+            result.ValueOrDefault.ShouldBeNull();
+            attempted.Distinct().Count().ShouldBe(2);
+            attempted.Except(ids).ShouldBeEmpty();
+        }
+        else
+        {
+            result.ValueOrDefault.ShouldNotBeNull().ShouldBeEmpty();
+            attempted.Order().ShouldBe(ids);
+        }
+        using var after = IDbContext;
+        (await after.PlexAccounts.SingleAsync(CancellationToken)).IsValidated.ShouldBeFalse();
+        (await after.PlexAccountServers.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await after.PlexAccountLibraries.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await after.PlexLibraryAccessHistoryEvents.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await after.PlexLibraries.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken)).ShouldBe(ids);
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x =>
+                    x.PlexAccessRefreshFinished(
+                        account.Id,
+                        TelemetryTrigger.Scheduled,
+                        It.Is<Result<PlexLibraryAccessRefreshResponse>>(r => r.Errors.SequenceEqual(result.Errors)),
+                        null
+                    ),
+                Times.Once()
+            );
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+        Mock.Mock<IEventPublisher>().Verify();
+        Mock.Mock<INotificationIntegration>().Verify();
+        Mock.Mock<INotificationIntegration>().VerifyNoOtherCalls();
+        Mock.Mock<INotificationHubService>().Verify();
+    }
+
+    [Test]
     [Arguments(true, false, false)]
     [Arguments(false, false, false)]
     [Arguments(true, true, false)]

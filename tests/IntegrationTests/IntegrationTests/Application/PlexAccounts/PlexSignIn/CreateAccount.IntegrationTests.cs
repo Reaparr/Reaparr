@@ -3,12 +3,16 @@ namespace Reaparr.IntegrationTests;
 public class CreateAccountIntegrationTests : BaseIntegrationTests
 {
     [Test]
-    public async Task ShouldCreateAndInspectAccessibleServers_WhenPlexAccountIsValid()
+    [Arguments(HttpStatusCode.OK, JobStatus.Completed)]
+    [Arguments(HttpStatusCode.Forbidden, JobStatus.Failed)]
+    public async Task ShouldKeepAccountAndServerWithoutSync_WhenSectionsAreEmptyOrRejected(
+        HttpStatusCode sectionStatus,
+        JobStatus expectedStatus
+    )
     {
         // Arrange
         var seed = new Seed(236234);
-        var serverCount = 1;
-        var libraryCount = 3;
+        var syncCount = 0;
 
         using var container = await CreateContainer(seed.Next(), config =>
         {
@@ -23,16 +27,22 @@ public class CreateAccountIntegrationTests : BaseIntegrationTests
 
             config.BaseMockHttpClientOptions = x =>
             {
-                x.PlexServerAccessCount = serverCount;
-                x.MovieLibraryCount = libraryCount;
-                x.MoviesPerLibraryCount = 25;
+                x.PlexServerAccessCount = 1;
+                x.MovieLibraryCount = sectionStatus == HttpStatusCode.OK ? 0 : 1;
+                x.SetLibrarySectionsResponse = sectionStatus;
             };
 
             config.OverrideServices = builder =>
                 builder
                     .Register(_ =>
                         new FakeCommandExecutor()
-                            .Intercept<QueueLibrarySyncJobCommand, Result>((_, _) => Task.FromResult(Result.Ok()))
+                            .Intercept<QueueLibrarySyncJobCommand, Result>(
+                                (_, _) =>
+                                {
+                                    Interlocked.Increment(ref syncCount);
+                                    return Task.FromResult(Result.Ok());
+                                }
+                            )
                             .Intercept<QueueMediaOverviewRebuildCommand, Result>((_, _) => Task.FromResult(Result.Ok()))
                     )
                     .As<ICommandExecutor>()
@@ -59,9 +69,14 @@ public class CreateAccountIntegrationTests : BaseIntegrationTests
             AuthenticationToken = plexAccount.AuthenticationToken,
         };
 
-        // Act
-        var client = container.GetApiClient();
+        using var client = container.GetApiClient();
         await client.SignIn();
+        using var before = container.DbContext;
+        (await before.PlexAccounts.AnyAsync()).ShouldBeFalse();
+        (await before.PlexServers.IgnoreQueryFilters().AnyAsync()).ShouldBeFalse();
+        (await before.PlexLibraries.IgnoreQueryFilters().AnyAsync()).ShouldBeFalse();
+
+        // Act
         var response = await client.POSTAsync<
             CreatePlexAccountEndpoint,
             CreatePlexAccountEndpointRequest,
@@ -69,83 +84,47 @@ public class CreateAccountIntegrationTests : BaseIntegrationTests
         >(plexAccountDTO);
         response.Response.StatusCode.ShouldBe(HttpStatusCode.Created);
 
-        var resultDTO = response.Result;
-        resultDTO.IsSuccess.ShouldBeTrue();
-
+        // Account creation completes before the asynchronous inspection.
+        response.Result.IsSuccess.ShouldBeTrue();
+        response.Result.StatusCode.ShouldBe(StatusCodes.Status201Created);
+        response.Result.Errors.Count.ShouldBe(0);
+        var created = response.Result.Value.ShouldNotBeNull();
+        created.Uuid.ShouldBe(plexAccountDTO.Uuid);
+        var updates = container.MockProgressHubService.JobStatusUpdateList;
         await WaitForDatabaseConditionAsync(
-            () =>
-            {
-                var account = container
-                    .DbContext.PlexAccounts.AsNoTracking()
-                    .Include(x => x.PlexAccountServers)
-                    .Include(x => x.PlexAccountLibraries)
-                    .FirstOrDefault();
-                return account is not null
-                    && account.PlexAccountServers.Count == serverCount
-                    && account.PlexAccountLibraries.Count == libraryCount;
-            },
-            maxRetries: 30,
-            delayMs: 500
-        );
-
-        await WaitForDatabaseConditionAsync(
-            () =>
-            {
-                var updates = container.MockProgressHubService.JobStatusUpdateList.ToList();
-                return updates.Any(x => x is { JobType: JobTypes.InspectPlexServerJob, Status: JobStatus.Started })
-                    && updates.Any(x => x is { JobType: JobTypes.InspectPlexServerJob, Status: JobStatus.Completed });
-            },
-            maxRetries: 20,
+            () => updates.Any(x => x.JobType == JobTypes.InspectPlexServerJob && x.Status != JobStatus.Started),
+            maxRetries: 60,
             delayMs: 250
         );
 
         // Assert
-        resultDTO.IsSuccess.ShouldBeTrue();
-        container.DbContext.PlexAccounts.ToList().Count.ShouldBe(1);
-
-        // Ensure an account has been created
-        var plexAccountDb = container
-            .DbContext.PlexAccounts.Include(x => x.PlexAccountLibraries)
-                .ThenInclude(x => x.PlexLibrary)
-            .Include(x => x.PlexAccountServers)
-                .ThenInclude(x => x.PlexServer)
-            .FirstOrDefault();
-
-        plexAccountDb.ShouldNotBeNull();
-        plexAccountDb.IsValidated.ShouldBeTrue();
-        plexAccountDb.PlexServers.Count.ShouldBe(1);
-        plexAccountDb.DisplayName.ShouldBe(plexAccountDTO.DisplayName);
-        plexAccountDb.Username.ShouldBe(plexAccountDTO.Username);
-        plexAccountDb.Password.ShouldBe(plexAccountDTO.Password);
-        plexAccountDb.PlexAccountLibraries.Count.ShouldBe(libraryCount);
-
-        // Ensure PlexServer has been created
-        container.DbContext.PlexServers.ToList().Count.ShouldBe(serverCount);
-
-        var serverCountDb = container.DbContext.PlexServers.Count();
-        var jobStatusUpdateList = container.MockProgressHubService.JobStatusUpdateList.ToList();
-
-        plexAccountDb.PlexServers.Count.ShouldBe(serverCount);
-        serverCountDb.ShouldBe(serverCount);
-
-        var plexServersDb = container
-            .DbContext.PlexServers.Include(x => x.PlexLibraries)
-            .IncludeLibrariesWithMedia()
-            .FirstOrDefault();
-        plexServersDb.ShouldNotBeNull();
-        plexServersDb.MachineIdentifier.ShouldNotBeEmpty();
-
-        // Libraries may or may not be created depending on job completion
-        plexAccountDb.PlexAccountLibraries.Count.ShouldBe(libraryCount);
-        plexServersDb.PlexLibraries.Count.ShouldBe(libraryCount);
-
-        // Verify job notifications if jobs ran
-        jobStatusUpdateList.Count.ShouldBeGreaterThanOrEqualTo(2);
-        jobStatusUpdateList
-            .Any(x => x is { JobType: JobTypes.InspectPlexServerJob, Status: JobStatus.Started })
-            .ShouldBeTrue();
-        jobStatusUpdateList
-            .Any(x => x is { JobType: JobTypes.InspectPlexServerJob, Status: JobStatus.Completed })
-            .ShouldBeTrue();
+        using var db = container.DbContext;
+        var account = await db.PlexAccounts.SingleAsync();
+        (account.Id, account.Uuid, account.IsValidated).ShouldBe((created.Id, plexAccountDTO.Uuid, true));
+        var server = await db.PlexServers.IgnoreQueryFilters().SingleAsync();
+        var access = await db.PlexAccountServers.SingleAsync();
+        (access.PlexAccountId, access.PlexServerId).ShouldBe((created.Id, server.Id));
+        (await db.PlexLibraries.IgnoreQueryFilters().AnyAsync()).ShouldBeFalse();
+        (await db.PlexAccountLibraries.AnyAsync()).ShouldBeFalse();
+        (await db.PlexLibraryAccessHistoryEvents.AnyAsync()).ShouldBeFalse();
+        (await db.LibrarySyncJobQueues.AnyAsync()).ShouldBeFalse();
+        syncCount.ShouldBe(0);
+        updates.ShouldNotContain(x => x.JobType == JobTypes.LibrarySyncJob);
+        var inspections = updates.Where(x => x.JobType == JobTypes.InspectPlexServerJob).ToArray();
+        inspections.Select(x => x.Status).ShouldBe([JobStatus.Started, expectedStatus]);
+        inspections[1].Id.ShouldBe(inspections[0].Id);
+        var requests = container
+            .Resolve<Mock<HttpMessageHandler>>()
+            .Invocations.SelectMany(x => x.Arguments.OfType<HttpRequestMessage>())
+            .ToList();
+        requests
+            .Count(x => x.Method == HttpMethod.Get && x.RequestUri!.AbsolutePath == "/api/v2/resources")
+            .ShouldBe(2);
+        var sections = requests.Single(x =>
+            x.RequestUri!.AbsolutePath is "/library/sections" or "/library/sections/all"
+        );
+        sections.Method.ShouldBe(HttpMethod.Get);
+        var connections = await db.PlexServerConnections.Where(x => x.PlexServerId == server.Id).ToListAsync();
+        connections.ShouldContain(x => new Uri(x.Url).Authority == sections.RequestUri!.Authority);
     }
 }

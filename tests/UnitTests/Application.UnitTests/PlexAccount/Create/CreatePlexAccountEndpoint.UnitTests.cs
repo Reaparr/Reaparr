@@ -4,14 +4,14 @@ public class CreatePlexAccountEndpointUnitTests
     : BaseEndpointUnitTest<CreatePlexAccountEndpoint, CreatePlexAccountEndpointRequest, ResultDTO<PlexAccountDTO>>
 {
     [Test]
-    public async Task CreatePlexAccountAsync_ShouldSuccessResult_WhenAccountIsValid()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task CreatePlexAccountAsync_ShouldSuccessResult_WhenAccountIsValid(bool inspectionFails)
     {
         // Arrange
         var seed = new Seed(352);
         await SetupDatabase(seed);
         var newAccount = FakeData.GetPlexAccount(seed).Generate();
-
-        Mock.SetupCommand(It.IsAny<InspectAllPlexServersByAccountIdCommand>).ReturnsAsync(Result.Ok());
 
         var createPlexAccountDTO = new CreatePlexAccountEndpointRequest
         {
@@ -32,18 +32,28 @@ public class CreatePlexAccountEndpointUnitTests
             AuthenticationToken = newAccount.AuthenticationToken,
         };
 
+        (await IDbContext.PlexAccounts.AnyAsync(CancellationToken)).ShouldBeFalse();
+        var commands = Mock.Mock<ICommandExecutor>();
+        commands
+            .Setup(x => x.Send(It.IsAny<InspectAllPlexServersByAccountIdCommand>(), CancellationToken))
+            .ReturnsAsync(inspectionFails ? Result.Fail("Inspection failed") : Result.Ok())
+            .Verifiable(Times.Once());
+
         // Act
         var endpointResult = await TestEndpointHandleAsync(createPlexAccountDTO);
 
         // Assert
-        endpointResult.ShouldNotBeNull();
-        endpointResult.Response.ShouldNotBeNull();
-        endpointResult.Response.IsSuccess.ShouldBeTrue();
-        var createdAccount = await IDbContext.PlexAccounts.SingleOrDefaultAsync(
-            x => x.Username == newAccount.Username,
-            CancellationToken
+        endpointResult.IsValid.ShouldBeTrue();
+        endpointResult.StatusCode.ShouldBe(StatusCodes.Status201Created);
+        var result = endpointResult.Response.ShouldNotBeNull();
+        (result.IsSuccess, result.Errors.Count, result.StatusCode).ShouldBe((true, 0, StatusCodes.Status201Created));
+        var account = result.Value.ShouldNotBeNull();
+        var createdAccount = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
+        createdAccount.Id.ShouldBeGreaterThan(0);
+        (account.Id, account.Uuid, account.DisplayName).ShouldBe(
+            (createdAccount.Id, newAccount.Uuid, newAccount.DisplayName)
         );
-        createdAccount.ShouldNotBeNull();
+        (createdAccount.Uuid, createdAccount.GetAuthToken).ShouldBe((newAccount.Uuid, newAccount.AuthenticationToken));
         createdAccount.Username.ShouldBe(newAccount.Username);
         createdAccount.IsValidated.ShouldBeTrue();
         createdAccount.ValidatedAt.ShouldBe(newAccount.ValidatedAt);
@@ -52,10 +62,20 @@ public class CreatePlexAccountEndpointUnitTests
         Mock.Mock<ICommandExecutor>()
             .Verify(x => x.Send(It.IsAny<ValidatePlexTokenCommand>(), It.IsAny<CancellationToken>()), Times.Never);
 
-        Mock.Mock<ICommandExecutor>()
+        commands.Verify();
+        commands.Verify(
+            x => x.Send(new InspectAllPlexServersByAccountIdCommand(createdAccount.Id), CancellationToken),
+            Times.Once()
+        );
+        Mock.Mock<ITelemetry>()
             .Verify(
-                x => x.Send(It.IsAny<InspectAllPlexServersByAccountIdCommand>(), It.IsAny<CancellationToken>()),
-                Times.Once
+                x =>
+                    x.PlexAccountChanged(
+                        TelemetryAction.Create,
+                        createdAccount.Id,
+                        It.Is<PlexAccount?>(a => a != null && a.Id == createdAccount.Id && a.Uuid == newAccount.Uuid)
+                    ),
+                Times.Once()
             );
     }
 
@@ -64,18 +84,14 @@ public class CreatePlexAccountEndpointUnitTests
     {
         // Arrange
         await SetupDatabase(234, config => config.PlexAccountCount = 1);
-        var plexAccount = await IDbContext.PlexAccounts.GetAsync(1, CancellationToken);
-        plexAccount.ShouldNotBeNull();
-
-        var newAccount = FakeData.GetPlexAccount(234).Generate();
-        var duplicateUsername = plexAccount.Username;
-
-        Mock.SetupCommand(It.IsAny<InspectAllPlexServersByAccountIdCommand>).ReturnsAsync(Result.Ok());
+        var plexAccount = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
+        var newAccount = FakeData.GetPlexAccount(235).Generate();
+        newAccount.Uuid.ShouldNotBe(plexAccount.Uuid);
 
         var createPlexAccountDTO = new CreatePlexAccountEndpointRequest
         {
             DisplayName = newAccount.DisplayName,
-            Username = duplicateUsername,
+            Username = plexAccount.Username,
             Password = newAccount.Password,
             IsEnabled = newAccount.IsEnabled,
             IsMain = newAccount.IsMain,
@@ -95,14 +111,21 @@ public class CreatePlexAccountEndpointUnitTests
         var endpointResult = await TestEndpointHandleAsync(createPlexAccountDTO);
 
         // Assert
-        endpointResult.ShouldNotBeNull();
-        endpointResult.Response.ShouldNotBeNull();
-        endpointResult.Response.IsSuccess.ShouldBeFalse();
-        var duplicateAccounts = await IDbContext.PlexAccounts.CountAsync(
-            x => x.Username == duplicateUsername,
-            CancellationToken
+        endpointResult.IsValid.ShouldBeTrue();
+        endpointResult.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
+        var result = endpointResult.Response.ShouldNotBeNull();
+        (result.IsSuccess, result.StatusCode).ShouldBe((false, StatusCodes.Status400BadRequest));
+        result.Errors.Single().Message.ShouldContain("username");
+        result.Value.ShouldBeNull();
+        var saved = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
+        (saved.Id, saved.Username, saved.Uuid, saved.GetAuthToken).ShouldBe(
+            (plexAccount.Id, plexAccount.Username, plexAccount.Uuid, plexAccount.GetAuthToken)
         );
-        duplicateAccounts.ShouldBe(1);
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.PlexAccountChanged(It.IsAny<TelemetryAction>(), It.IsAny<int>(), It.IsAny<PlexAccount?>()),
+                Times.Never()
+            );
 
         Mock.Mock<ICommandExecutor>()
             .Verify(
