@@ -13,6 +13,12 @@ public sealed class GetPlexServerLocationCommandHandlerUnitTests : BaseUnitTest<
     [Arguments("::ffff:10.0.0.1", false)]
     [Arguments("fd00::1", false)]
     [Arguments("2001:db8::1", false)]
+    [Arguments("100.127.255.255", false)]
+    [Arguments("172.31.255.255", false)]
+    [Arguments("224.0.0.1", false)]
+    [Arguments("2001:1ff::1", false)]
+    [Arguments("3fff:fff::1", false)]
+    [Arguments("2606:4700:4700::1111%3", false)]
     [Arguments("invalid", false)]
     [Arguments("192.168.10.1", true)]
     public async Task ShouldSkipGeoIp_WhenAddressIsNotPublic(string address, bool relay)
@@ -84,9 +90,13 @@ public sealed class GetPlexServerLocationCommandHandlerUnitTests : BaseUnitTest<
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ShouldPersistLookupKeyedToAddressAndReuseOnlyMatchingLookup_WhenIpChanges(bool relay)
+    [Arguments(false, "1.1.1.1")]
+    [Arguments(true, "1.1.1.1")]
+    [Arguments(true, "2606:4700:4700::1111")]
+    public async Task ShouldPersistLookupKeyedToAddressAndReuseOnlyMatchingLookup_WhenIpChanges(
+        bool relay,
+        string newAddress
+    )
     {
         await SetupDatabase(48341, config =>
         {
@@ -155,12 +165,15 @@ public sealed class GetPlexServerLocationCommandHandlerUnitTests : BaseUnitTest<
             CancellationToken
         );
 
-        await db.PlexServers.ExecuteUpdateAsync(x => x.SetProperty(s => s.PublicAddress, "1.1.1.1"), CancellationToken);
+        await db.PlexServers.ExecuteUpdateAsync(
+            x => x.SetProperty(s => s.PublicAddress, newAddress),
+            CancellationToken
+        );
         var third = await new GetPlexServerLocationCommandHandler(db, factory).ExecuteAsync(command, CancellationToken);
 
         first.Value.ShouldBe(new PlexServerLocationDTO("US", "Portland", "America/Los_Angeles"));
         second.Value.ShouldBe(first.Value);
         third.Value.ShouldBe(new PlexServerLocationDTO("NL", "Amsterdam", "Europe/Amsterdam"));
-        addresses.ShouldBe(["8.8.8.8", "1.1.1.1"]);
+        addresses.ShouldBe(["8.8.8.8", newAddress]);
     }
 }
