@@ -71,11 +71,18 @@ public class GetDashTranscodeDecisionCommandHandler
         if (details.IsCancelledOrFailed)
             return await HandlePlexFailureAsync(details.ToResult(), token, cancellationToken);
 
-        var versions = details.Value.MediaContainer?.Metadata?.FirstOrDefault(x => x.RatingKey == ratingKey)?.Media;
-        var mediaIndex = versions?.FindIndex(x => x.Id == selection.PlexApiMediaId) ?? -1;
-        var partIndex =
-            mediaIndex < 0 ? -1 : versions![mediaIndex].Part?.FindIndex(x => x.Id == selection.PlexApiPartId) ?? -1;
-        if (partIndex < 0)
+        if (
+            selection.PlexApiMediaId == 0
+            || selection.PlexApiPartId == 0
+            || details.Value.MediaContainer?.Metadata is not [var item]
+            || item.RatingKey != ratingKey
+            || item.Media is not { } versions
+            || versions.FindIndex(x => x.Id == selection.PlexApiMediaId) is not (>= 0 and var mediaIndex)
+            || versions.FindLastIndex(x => x.Id == selection.PlexApiMediaId) != mediaIndex
+            || versions[mediaIndex].Part is not { } parts
+            || parts.FindIndex(x => x.Id == selection.PlexApiPartId) is not (>= 0 and var partIndex)
+            || parts.FindLastIndex(x => x.Id == selection.PlexApiPartId) != partIndex
+        )
             return ResultExtensions
                 .EntityNotFound("Plex media part", $"{ratingKey}/{selection.PlexApiMediaId}/{selection.PlexApiPartId}")
                 .LogWarning();
