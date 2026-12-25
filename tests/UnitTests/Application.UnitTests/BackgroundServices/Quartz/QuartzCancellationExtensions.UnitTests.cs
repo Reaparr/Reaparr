@@ -165,7 +165,9 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
     }
 
     [Test]
-    public async Task ShouldInterruptTheExactJob_WhenItStartsRunningDuringQueuedDeletion()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldInterruptTheExactJob_WhenItStartsRunningDuringQueuedDeletion(bool stillQueued)
     {
         // Arrange
         var key = new JobKey("started-during-delete", nameof(JobTypes.LibrarySyncJob));
@@ -197,9 +199,10 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
                     CancellationToken
                 )
             )
-            .ReturnsAsync(new PagedResult<TriggerHeader>([CreateTrigger(key)], false))
+            .ReturnsAsync(new PagedResult<TriggerHeader>(stillQueued ? [CreateTrigger(key)] : [], false))
             .Verifiable(Times.Once());
-        scheduler.Setup(x => x.DeleteJob(key, CancellationToken)).ReturnsAsync(true).Verifiable(Times.Once());
+        if (stillQueued)
+            scheduler.Setup(x => x.DeleteJob(key, CancellationToken)).ReturnsAsync(true).Verifiable(Times.Once());
         scheduler.Setup(x => x.Interrupt(key, CancellationToken)).ReturnsAsync(true).Verifiable(Times.Once());
 
         // Act
@@ -211,6 +214,10 @@ public class QuartzCancellationExtensionsUnitTests : BaseUnitTest
         result.Errors.Count.ShouldBe(0);
         executionQueries.ShouldBe(2);
         scheduler.Verify();
+        scheduler.Verify(
+            x => x.DeleteJob(It.IsAny<JobKey>(), It.IsAny<CancellationToken>()),
+            stillQueued ? Times.Once() : Times.Never()
+        );
         scheduler.Verify(
             x =>
                 x.QueryFireInstances(

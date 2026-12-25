@@ -344,8 +344,18 @@ public class QuartzRuntimeIntegrationTests : BaseIntegrationTests
         await using var container = builder.Build();
         var scheduler = container.Resolve<IScheduler>();
         var key = new JobKey("interrupted", "upgrade-regression");
-
-        // Act
+        var control = new JobKey(key.Name, "unrelated");
+        var controlTrigger = new TriggerKey(control.Name, control.Group);
+        await scheduler.ScheduleJob(
+            JobBuilder.Create<CancellableProbeJob>().WithIdentity(control).Build(),
+            TriggerBuilder
+                .Create()
+                .WithIdentity(controlTrigger)
+                .ForJob(control)
+                .StartAt(DateTimeOffset.UtcNow.AddHours(1))
+                .Build(),
+            cancellationToken: CancellationToken
+        );
         await scheduler.Start(CancellationToken);
         await scheduler.ScheduleJob(
             JobBuilder.Create<CancellableProbeJob>().WithIdentity(key).Build(),
@@ -353,13 +363,25 @@ public class QuartzRuntimeIntegrationTests : BaseIntegrationTests
             cancellationToken: CancellationToken
         );
         await state.Executing.Task.WaitAsync(TimeSpan.FromSeconds(15), CancellationToken);
-        var interrupted = await scheduler.Interrupt(key, CancellationToken);
-        await state.Cancelled.Task.WaitAsync(TimeSpan.FromSeconds(15), CancellationToken);
-        await state.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(15), CancellationToken);
+        (await scheduler.IsJobExecuting(key, CancellationToken)).ShouldBeTrue();
+        (await scheduler.IsQueued(control, CancellationToken)).ShouldBeTrue();
+
+        // Act
+        var result = await scheduler.CancelJob(key, CancellationToken);
+        var stillExecuting = await scheduler.IsJobExecuting(key, CancellationToken);
+        var stillStored = await scheduler.Exists(key, CancellationToken);
+        var controlState = await scheduler.GetTriggerState(controlTrigger, CancellationToken);
+        var cancelled = state.Cancelled.Task.IsCompletedSuccessfully;
         await scheduler.Shutdown(true, CancellationToken);
 
         // Assert
-        interrupted.ShouldBeTrue();
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        cancelled.ShouldBeTrue();
+        stillExecuting.ShouldBeFalse();
+        stillStored.ShouldBeFalse();
+        controlState.ShouldBe(TriggerState.Normal);
+        state.Disposed.Task.IsCompletedSuccessfully.ShouldBeTrue();
         state.Created.ShouldBe(1);
         state.Released.ShouldBe(1);
         state.TokenMatched.ShouldBeTrue();

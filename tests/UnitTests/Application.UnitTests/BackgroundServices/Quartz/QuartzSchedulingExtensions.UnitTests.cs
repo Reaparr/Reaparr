@@ -141,11 +141,15 @@ public class QuartzSchedulingExtensionsUnitTests : BaseUnitTest
     }
 
     [Test]
-    public async Task ShouldReturnOriginalSchedulerExceptionAsFailure_WhenSingleJobSchedulingFails()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldReturnOriginalSchedulerExceptionAsFailure_WhenSingleJobSchedulingFails(bool cancelled)
     {
         // Arrange
         var key = LibrarySyncJob.GetJobKey(17, 42);
-        var exception = new SchedulerException("schedule rejected");
+        Exception exception = cancelled
+            ? new OperationCanceledException("schedule cancelled")
+            : new SchedulerException("schedule rejected");
         var scheduler = Mock.Mock<IScheduler>();
         scheduler.Setup(x => x.Exists(key, CancellationToken)).ReturnsAsync(false).Verifiable(Times.Once());
         scheduler
@@ -169,9 +173,11 @@ public class QuartzSchedulingExtensionsUnitTests : BaseUnitTest
 
         // Assert
         result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBe(cancelled);
         result.Errors.Count.ShouldBe(1);
         result.Errors[0].ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(exception);
         scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
     }
 
     [Test]
@@ -312,14 +318,18 @@ public class QuartzSchedulingExtensionsUnitTests : BaseUnitTest
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ShouldPropagateOriginalException_WhenBatchSchedulingFails(bool typed)
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    [Arguments(true, true)]
+    public async Task ShouldPropagateOriginalException_WhenBatchSchedulingFails(bool typed, bool cancelled)
     {
         // Arrange
         var key = LibrarySyncJob.GetJobKey(17, 42);
         var payload = new LibrarySyncJobPayload(17, 42);
-        var exception = new SchedulerException("batch rejected");
+        Exception exception = cancelled
+            ? new OperationCanceledException("batch cancelled")
+            : new SchedulerException("batch rejected");
         var scheduler = Mock.Mock<IScheduler>();
         scheduler.Setup(x => x.Exists(key, CancellationToken)).ReturnsAsync(false).Verifiable(Times.Once());
         scheduler
@@ -345,18 +355,26 @@ public class QuartzSchedulingExtensionsUnitTests : BaseUnitTest
 
         // Assert
         result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBe(cancelled);
         result.Errors.Count.ShouldBe(1);
         result.Errors[0].ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(exception);
         scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
     }
 
     [Test]
-    public async Task ShouldScheduleRemainingJobsAndPropagateUnexpectedFallbackErrors_WhenBatchHitsDuplicateKey()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldScheduleRemainingJobsAndPropagateUnexpectedFallbackErrors_WhenBatchHitsDuplicateKey(
+        bool cancelled
+    )
     {
         // Arrange
         var duplicateKey = LibrarySyncJob.GetJobKey(17, 42);
         var remainingKey = LibrarySyncJob.GetJobKey(17, 43);
-        var unexpectedException = new SchedulerException("fallback rejected");
+        Exception unexpectedException = cancelled
+            ? new OperationCanceledException("fallback cancelled")
+            : new SchedulerException("fallback rejected");
         var scheduler = Mock.Mock<IScheduler>();
         scheduler.Setup(x => x.Exists(duplicateKey, CancellationToken)).ReturnsAsync(false).Verifiable(Times.Once());
         scheduler.Setup(x => x.Exists(remainingKey, CancellationToken)).ReturnsAsync(false).Verifiable(Times.Once());
@@ -401,9 +419,11 @@ public class QuartzSchedulingExtensionsUnitTests : BaseUnitTest
 
         // Assert
         result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBe(cancelled);
         result.Errors.Count.ShouldBe(1);
         result.Errors[0].ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(unexpectedException);
         scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
     }
 
     [Test]
