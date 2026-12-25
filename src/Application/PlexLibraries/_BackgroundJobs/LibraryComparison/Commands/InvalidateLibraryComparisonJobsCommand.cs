@@ -63,7 +63,10 @@ public class InvalidateLibraryComparisonJobsCommandHandler
         foreach (var runningJobKey in jobKeysToDelete.Where(executingJobKeys.Contains))
         {
             var cancellationResult = await _scheduler.CancelJob(runningJobKey, cancellationToken);
-            if (cancellationResult.IsCancelled || cancellationResult.IsFailed)
+            // A one-shot comparison can finish between the execution snapshot and cancellation.
+            if (
+                cancellationResult.IsCancelledOrFailed && cancellationResult.Reasons is not [QuartzJobNotScheduledError]
+            )
                 return cancellationResult.LogIfFailed();
         }
 
@@ -125,8 +128,8 @@ public class InvalidateLibraryComparisonJobsCommandHandler
             },
             cancellationToken
         );
-        if (comparisonResult.IsFailed)
-            return comparisonResult;
+        if (comparisonResult.IsCancelledOrFailed)
+            return comparisonResult.LogIfFailed();
 
         _log.Here().Debug("Invalidated comparison jobs for libraries {LibraryIds}", command.PlexLibraryIds);
 

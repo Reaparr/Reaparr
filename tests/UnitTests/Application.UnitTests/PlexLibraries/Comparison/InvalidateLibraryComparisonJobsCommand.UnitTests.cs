@@ -113,11 +113,16 @@ public class InvalidateLibraryComparisonJobsCommandUnitTests
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
         scheduler.VerifyAll();
     }
 
     [Test]
-    public async Task ShouldInvalidateComparisonsAfterRunningJobIsRemoved_WhenBatchDeletionReportsMissingKey()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldInvalidateComparisonsAfterRunningJobIsRemoved_WhenBatchDeletionReportsMissingKey(
+        bool finishesBeforeCancellation
+    )
     {
         // Arrange
         await SetupDatabase(91115, config =>
@@ -167,7 +172,13 @@ public class InvalidateLibraryComparisonJobsCommandUnitTests
             scheduler,
             jobKey,
             new PlexLibraryComparisonJobPayload(ownedLibrary.Id, remoteLibrary.Id),
-            () => isExecuting,
+            () =>
+            {
+                var running = isExecuting;
+                if (finishesBeforeCancellation)
+                    isExecuting = false;
+                return running;
+            },
             () => isExecuting = false,
             interruptSucceeds: true
         );
@@ -197,7 +208,14 @@ public class InvalidateLibraryComparisonJobsCommandUnitTests
                 .Select(x => x.OwnedPlexLibraryId)
                 .ToListAsync(CancellationToken)
         ).ShouldBe([unrelatedLibrary.Id]);
-        scheduler.Verify(x => x.Interrupt(jobKey, CancellationToken), Times.Once);
+        scheduler.Verify(
+            x => x.Interrupt(jobKey, CancellationToken),
+            finishesBeforeCancellation ? Times.Never() : Times.Once()
+        );
+        scheduler.Verify(
+            x => x.DeleteJob(jobKey, CancellationToken),
+            finishesBeforeCancellation ? Times.Never() : Times.Once()
+        );
         scheduler.Verify(
             x =>
                 x.DeleteJobs(
@@ -256,8 +274,13 @@ public class InvalidateLibraryComparisonJobsCommandUnitTests
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        (await dbContext.PlexMovieComparisons.CountAsync(CancellationToken)).ShouldBe(1);
-        (await dbContext.PlexComparisonScopes.CountAsync(CancellationToken)).ShouldBe(1);
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.Count.ShouldBe(1);
+        var hit = await dbContext.PlexMovieComparisons.SingleAsync(CancellationToken);
+        (hit.RemotePlexMediaId, hit.OwnedPlexMediaId).ShouldBe((remoteMovie.Id, ownedMovie.Id));
+        var scope = await dbContext.PlexComparisonScopes.SingleAsync(CancellationToken);
+        (scope.RemotePlexLibraryId, scope.OwnedPlexLibraryId).ShouldBe((remoteLibrary.Id, ownedLibrary.Id));
+        scheduler.Verify(x => x.Interrupt(jobKey, CancellationToken), Times.Once());
         scheduler.Verify(
             x => x.DeleteJobs(It.IsAny<IReadOnlyCollection<JobKey>>(), It.IsAny<CancellationToken>()),
             Times.Never
@@ -329,6 +352,92 @@ public class InvalidateLibraryComparisonJobsCommandUnitTests
                 ),
             Times.Once
         );
+    }
+
+    [Test]
+    public async Task ShouldReturnFailureAndPreserveResults_WhenComparisonResultDeletionFailsAfterJobsDeleted()
+    {
+        // Arrange
+        await SetupDatabase(91119, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 1;
+        });
+        var dbContext = IDbContext;
+        var libraries = await dbContext.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var remoteLibrary = libraries[0];
+        var ownedLibrary = libraries[1];
+        var remoteMovie = await GetLibraryMovieAsync(remoteLibrary.Id);
+        var ownedMovie = await GetLibraryMovieAsync(ownedLibrary.Id);
+        await AddCurrentScopeAsync(remoteLibrary, ownedLibrary, PlexMediaType.Movie);
+        dbContext.PlexMovieComparisons.Add(
+            CreateMovieComparison(
+                remoteLibrary.Id,
+                ownedLibrary.Id,
+                remoteMovie.Id,
+                ownedMovie.Id,
+                PlexMediaComparisonHitState.Matched
+            )
+        );
+        await dbContext.SaveChangesAsync(CancellationToken);
+
+        var jobKey = PlexLibraryComparisonJob.GetJobKey(ownedLibrary.Id, remoteLibrary.Id);
+        var scheduler = Mock.Mock<IScheduler>();
+        ConfigureAffectedJob(
+            scheduler,
+            jobKey,
+            new PlexLibraryComparisonJobPayload(ownedLibrary.Id, remoteLibrary.Id),
+            () => false,
+            static () => { },
+            interruptSucceeds: true
+        );
+        scheduler
+            .Setup(x =>
+                x.DeleteJobs(
+                    It.Is<IReadOnlyCollection<JobKey>>(keys => keys.Count == 1 && keys.Contains(jobKey)),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync([jobKey])
+            .Verifiable(Times.Once());
+        var hit = await dbContext.PlexMovieComparisons.SingleAsync(CancellationToken);
+        var scope = await dbContext.PlexComparisonScopes.SingleAsync(CancellationToken);
+        (hit.RemotePlexMediaId, hit.OwnedPlexMediaId).ShouldBe((remoteMovie.Id, ownedMovie.Id));
+        (scope.RemotePlexLibraryId, scope.OwnedPlexLibraryId).ShouldBe((remoteLibrary.Id, ownedLibrary.Id));
+        await ((DbContext)dbContext).Database.ExecuteSqlRawAsync(
+            "CREATE TRIGGER RejectScopeDelete BEFORE DELETE ON PlexComparisonScopes "
+                + "WHEN NOT EXISTS (SELECT 1 FROM PlexMovieComparisons) BEGIN SELECT RAISE(ABORT, 'Late scope deletion failure'); END;",
+            CancellationToken
+        );
+
+        // Act
+        var result = await Sut.ExecuteAsync(
+            new InvalidateLibraryComparisonJobsCommand([ownedLibrary.Id]),
+            CancellationToken
+        );
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result
+            .Errors.Single()
+            .ShouldBeOfType<ExceptionalError>()
+            .Exception.Message.ShouldContain("Late scope deletion failure");
+        using var after = IDbContext;
+        var retainedHit = await after.PlexMovieComparisons.SingleAsync(CancellationToken);
+        (retainedHit.Id, retainedHit.RemotePlexMediaId, retainedHit.OwnedPlexMediaId, retainedHit.ComparedAt).ShouldBe(
+            (hit.Id, remoteMovie.Id, ownedMovie.Id, hit.ComparedAt)
+        );
+        var retainedScope = await after.PlexComparisonScopes.SingleAsync(CancellationToken);
+        (
+            retainedScope.Id,
+            retainedScope.RemotePlexLibraryId,
+            retainedScope.OwnedPlexLibraryId,
+            retainedScope.CompletedAt
+        ).ShouldBe((scope.Id, remoteLibrary.Id, ownedLibrary.Id, scope.CompletedAt));
+        scheduler.Verify();
+        scheduler.Verify(x => x.Interrupt(jobKey, CancellationToken), Times.Never());
     }
 
     [Test]

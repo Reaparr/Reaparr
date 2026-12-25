@@ -137,8 +137,8 @@ public class ScheduleAffectedLibraryComparisonJobsCommandHandler
             executeAt
         );
 
-        if (schedulingResult.IsFailed)
-            return schedulingResult.ToResult().LogError();
+        if (schedulingResult.IsCancelledOrFailed)
+            return schedulingResult.LogIfFailed();
 
         _log.Here()
             .Debug(

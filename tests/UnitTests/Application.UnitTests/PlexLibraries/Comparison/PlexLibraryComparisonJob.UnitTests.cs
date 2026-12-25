@@ -162,6 +162,7 @@ public class PlexLibraryComparisonJobUnitTests : BaseUnitTest<PlexLibraryCompari
     [Test]
     [Arguments(PlexMediaType.Movie, JobStatus.Completed)]
     [Arguments(PlexMediaType.TvShow, JobStatus.Completed)]
+    [Arguments(PlexMediaType.TvShow, JobStatus.Failed)]
     [Arguments(PlexMediaType.TvShow, JobStatus.Cancelled)]
     [Arguments(PlexMediaType.MusicArtist, JobStatus.Completed)]
     [Arguments(PlexMediaType.Movie, JobStatus.Failed)]
@@ -219,16 +220,18 @@ public class PlexLibraryComparisonJobUnitTests : BaseUnitTest<PlexLibraryCompari
             JobStatus.Cancelled => ResultExtensions.TaskIsCancelled("Comparison writer"),
             _ => Result.Ok(),
         };
+        var staleMusic = mediaType == PlexMediaType.MusicArtist && outcome == JobStatus.Cancelled;
+        ICommand<Result> expectedCommand = mediaType switch
+        {
+            PlexMediaType.Movie => new CompareMoviePlexLibraryCommand(owned.Id, remote.Id),
+            PlexMediaType.TvShow => new CompareTvShowPlexLibraryCommand(owned.Id, remote.Id),
+            _ => new CompareMusicPlexLibraryCommand(owned.Id, remote.Id),
+        };
         var executor = Mock.Mock<ICommandExecutor>();
         executor
-            .Setup(x => x.Send(It.IsAny<CompareMoviePlexLibraryCommand>(), context.Object.CancellationToken))
-            .ReturnsAsync(writerResult);
-        executor
-            .Setup(x => x.Send(It.IsAny<CompareTvShowPlexLibraryCommand>(), context.Object.CancellationToken))
-            .ReturnsAsync(writerResult);
-        executor
-            .Setup(x => x.Send(It.IsAny<CompareMusicPlexLibraryCommand>(), context.Object.CancellationToken))
-            .ReturnsAsync(writerResult);
+            .Setup(x => x.Send(expectedCommand, CancellationToken))
+            .ReturnsAsync(writerResult)
+            .Verifiable(staleMusic ? Times.Never() : Times.Once());
         var updates = new List<JobStatusUpdate<string>>();
         Mock.Mock<IProgressHubService>()
             .Setup(x => x.SendJobStatusUpdateAsync(It.IsAny<JobStatusUpdate<string>>()))
@@ -243,17 +246,35 @@ public class PlexLibraryComparisonJobUnitTests : BaseUnitTest<PlexLibraryCompari
 
         // Assert
         updates.Select(x => x.Status).ShouldBe([JobStatus.Started, outcome]);
-        if (outcome == JobStatus.Cancelled)
-            Mock.Mock<ITelemetry>()
-                .Verify(
-                    x => x.CaptureErrors(It.IsAny<ResultBase>(), TelemetryActivity.LibraryComparison),
-                    Times.Never()
-                );
-        if (mediaType == PlexMediaType.MusicArtist && outcome == JobStatus.Cancelled)
-            executor.Verify(
-                x => x.Send(It.IsAny<CompareMusicPlexLibraryCommand>(), It.IsAny<CancellationToken>()),
-                Times.Never()
-            );
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+        var terminal = context.Object.Result.ShouldBeOfType<BackgroundJobResult>();
+        terminal.Status.ShouldBe(outcome);
+        var expectedResult = staleMusic
+            ? ResultExtensions.TaskIsCancelled("Music library sync is no longer current")
+            : writerResult;
+        terminal.ErrorSummary.ShouldBe(expectedResult.Errors.SingleOrDefault()?.Message);
+        var telemetry = Mock.Mock<ITelemetry>();
+        telemetry.Verify(
+            x =>
+                x.LibraryComparisonFinished(
+                    owned.Id,
+                    remote.Id,
+                    mediaType,
+                    It.Is<ResultBase>(r =>
+                        staleMusic
+                            ? r.Errors.Count == 1
+                                && r.Errors.OfType<ExceptionalError>()
+                                    .Any(e => e.Exception is OperationCanceledException)
+                            : r == writerResult
+                    )
+                ),
+            Times.Once()
+        );
+        telemetry.Verify(
+            x => x.CaptureErrors(It.IsAny<ResultBase>(), TelemetryActivity.LibraryComparison),
+            outcome == JobStatus.Failed ? Times.Once() : Times.Never()
+        );
         var wire = updates[1].ToDTO();
         wire.JobType.ShouldBe(JobTypes.LibraryComparisonJob);
         if (outcome == JobStatus.Completed)
