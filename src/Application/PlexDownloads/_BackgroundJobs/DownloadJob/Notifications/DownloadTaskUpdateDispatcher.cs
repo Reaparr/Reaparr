@@ -177,6 +177,18 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
     public Task<(bool Committed, Result Outcome)> QueuePausedPartAsync(DownloadTaskKey key, long revision) =>
         ApplyStatusAsync(key, DownloadStatus.Queued, null, CancellationToken.None, pausedPartRevision: revision);
 
+    public async Task<Result> RestoreQueuedTaskAsync(DownloadTaskKey key, DownloadStatus previousStatus)
+    {
+        var (_, outcome) = await ApplyStatusAsync(
+            key,
+            previousStatus,
+            null,
+            CancellationToken.None,
+            expectedStatus: DownloadStatus.Queued
+        );
+        return outcome;
+    }
+
     public Task<(bool Committed, Result Outcome)> OnFileMovedAsync(
         DownloadTaskKey key,
         string filePath,
@@ -196,7 +208,8 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
         Result? errorResult,
         CancellationToken cancellationToken,
         MovedDownloadFile? output = null,
-        long? pausedPartRevision = null
+        long? pausedPartRevision = null,
+        DownloadStatus? expectedStatus = null
     )
     {
         var committed = false;
@@ -246,7 +259,7 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                 )
                     return Result.Ok();
 
-                var expectedStatus =
+                expectedStatus ??=
                     output is not null ? DownloadStatus.MoveFinished
                     : pausedPartRevision is not null ? DownloadStatus.Paused
                     : pausing ? currentStatus

@@ -65,6 +65,54 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
     }
 
     [Test]
+    [Arguments(DownloadStatus.Paused)]
+    [Arguments(DownloadStatus.AutoPaused)]
+    [Arguments(DownloadStatus.Stopped)]
+    public async Task ShouldRejectLateCompletion_WhenProvisionalQueueEntryIsRestored(DownloadStatus previous)
+    {
+        // Arrange
+        await SetupDatabase(84358, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        file.DownloadStatus = previous;
+        file.DataTotal = 1000;
+        file.DataReceived = previous == DownloadStatus.Stopped ? 0 : 250;
+        file.Percentage = file.DataReceived / 10m;
+        await db.SaveChangesAsync(CancellationToken);
+        using var dispatcher = Sut;
+        await dispatcher.OnStatusChangedAsync(key, DownloadStatus.Queued, CancellationToken);
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.Queued);
+        var queuedRevision = dispatcher.GetLifecycleRevision(key.Id);
+        var completion = new DownloadTaskProgress
+        {
+            DataReceived = 1000,
+            DataTotal = 1000,
+            Percentage = 100,
+            TimeRemaining = 0,
+            DownloadSpeed = 0,
+        };
+
+        // Act
+        var rollback = await dispatcher.RestoreQueuedTaskAsync(key, previous);
+        var late = await dispatcher.PersistProgressAsync(key, completion, cancellationToken: CancellationToken);
+
+        // Assert
+        rollback.IsSuccess.ShouldBeTrue();
+        rollback.Errors.ShouldBeEmpty();
+        late.IsSuccess.ShouldBeTrue();
+        late.Errors.ShouldBeEmpty();
+        dispatcher.GetLifecycleRevision(key.Id).ShouldBe(queuedRevision + 1);
+        var saved = await db.DownloadTaskMovieFile.AsNoTracking().SingleAsync(CancellationToken);
+        (saved.ToKey(), saved.DownloadStatus, saved.DataReceived, saved.DataTotal, saved.Percentage).ShouldBe(
+            (key, previous, file.DataReceived, 1000L, file.Percentage)
+        );
+        var parent = await db.DownloadTaskMovie.AsNoTracking().SingleAsync(CancellationToken);
+        (parent.Id, parent.DownloadStatus).ShouldBe((file.ParentId, previous));
+        Mock.Mock<IDownloadHubService>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldIgnoreStalePausedPartResume_WhenSecondPauseSupersedesPendingResume()
     {
         // Arrange

@@ -41,6 +41,11 @@ public interface IDownloadTaskUpdateDispatcher
     Task<(bool Committed, Result Outcome)> QueuePausedPartAsync(DownloadTaskKey key, long revision);
 
     /// <summary>
+    /// Rolls back a provisional queue entry only while the file is still queued.
+    /// </summary>
+    Task<Result> RestoreQueuedTaskAsync(DownloadTaskKey key, DownloadStatus previousStatus);
+
+    /// <summary>
     /// Records a verified move and reports the committed transition separately from follow-up failures.
     /// </summary>
     Task<(bool Committed, Result Outcome)> OnFileMovedAsync(DownloadTaskKey key, string filePath, long finalBytes);
