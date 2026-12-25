@@ -37,6 +37,13 @@ public class NotificationHubService : INotificationHubService
     }
 
     /// <inheritdoc/>
+    public async Task SendPlexServerDiscoveryFailedAsync(int plexAccountId)
+    {
+        var result = await Result.Try(async Task () => await _hub.Clients.All.PlexServerDiscoveryFailed(plexAccountId));
+        result.LogIfFailed();
+    }
+
+    /// <inheritdoc/>
     public async Task SendRefreshNotificationAsync(RefreshDataType dataType)
     {
         var result = await Result.Try(async Task () => await _hub.Clients.All.RefreshNotification(dataType));

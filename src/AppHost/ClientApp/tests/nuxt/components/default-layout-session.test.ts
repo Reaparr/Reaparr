@@ -5,7 +5,7 @@ import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-tes
 import { useAuthenticationStore, useBackgroundJobsStore, useDialogStore, useGlobalStore, useHelpStore, useIntegrationStore, useServerConnectionStore, useServerStore, useSettingsStore, useSignalrStore } from '@store';
 import { generateFailedResultDTO, generateJobStatusUpdate, generatePlexServer, generatePlexServerConnection, generateResultDTO, generateSettingsModel } from '@mock';
 import { AuthenticationPaths, SettingsPaths } from '@api-urls';
-import { IntegrationProvisioningState, IntegrationSetupProgressStage, IntegrationType, JobStatus, JobTypes, TestConnectionStatus } from '@dto';
+import { IntegrationProvisioningState, IntegrationSetupProgressStage, IntegrationType, JobStatus, JobTypes, MessageTypes, TestConnectionStatus } from '@dto';
 import { createI18n } from 'vue-i18n';
 import { flushPromises } from '@vue/test-utils';
 import messages from '@/lang/en-US.json';
@@ -99,14 +99,17 @@ describe('Default layout session callbacks', () => {
 		await expect.poll(() => document.body.textContent).toContain('Help still available');
 	});
 
-	test('Should show an empty discovery that arrived before the account dialog opened only in the creating session', async () => {
+	test.each([
+		[MessageTypes.NoAccessiblePlexServers, 'no accessible servers'],
+		[MessageTypes.PlexServerDiscoveryFailed, 'couldn’t retrieve its Plex servers'],
+	] as const)('Should show early %s only in the creating session', async (outcome, message) => {
 		useAuthenticationStore().isLoggedIn = true;
 		await renderLayout(true);
 		const signalr = useSignalrStore();
-		signalr.accountsWithoutServers.add(17);
+		signalr.accountDiscoveryResults.set(17, outcome);
 		useDialogStore().openCheckServerConnectionsDialog({ accountId: 17 });
 		const result = '[data-cy="check-server-connection-dialog-result"]';
-		await expect.poll(() => document.querySelector(result)?.textContent).toContain('no accessible servers');
+		await expect.poll(() => document.querySelector(result)?.textContent).toContain(message);
 		expect(document.querySelector('[data-cy="check-server-connection-dialog-progress"]')).toBeNull();
 
 		await useGlobalStore().resetSession();

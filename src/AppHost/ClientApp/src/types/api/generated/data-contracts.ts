@@ -251,7 +251,6 @@ export interface CreatePlexServerConnectionEndpointRequest {
   port: number;
   /** @minLength 1 */
   protocol: string;
-  /** @minLength 1 */
   url: string;
 }
 
@@ -1102,6 +1101,7 @@ export enum MessageTypes {
   LogEvent = "LogEvent",
   IntegrationSetupProgress = "IntegrationSetupProgress",
   NoAccessiblePlexServers = "NoAccessiblePlexServers",
+  PlexServerDiscoveryFailed = "PlexServerDiscoveryFailed",
 }
 
 export interface MoveDownloadFileJobUpdateDTO {
@@ -2710,7 +2710,6 @@ export interface UpdatePlexServerConnectionEndpointRequest {
   port: number;
   /** @minLength 1 */
   protocol: string;
-  /** @minLength 1 */
   url: string;
 }
 

@@ -209,6 +209,7 @@
             "completed": "Zakończono inspekcję {length} serwerów Plex!",
             "fetching-servers": "Pobieranie dostępnych serwerów dla konta Plex {displayName}",
             "no-accessible-servers": "To konto Plex nie ma dostępu do żadnych serwerów.",
+            "discovery-failed": "Konto zostało zapisane, ale Reaparr nie mógł pobrać listy serwerów Plex.",
             "no-connections": "Nie znaleziono połączeń dla tego serwera Plex!",
             "check-failed": "Nie udało się sprawdzić wybranych połączeń.",
             "no-progress-yet": "Brak postępu"

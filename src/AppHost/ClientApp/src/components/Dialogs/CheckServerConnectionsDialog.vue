@@ -146,7 +146,7 @@
 
 <script setup lang="ts">
 import { get, set } from '@vueuse/core';
-import type { CheckAllConnectionStatusUpdateDTO, ServerConnectionCheckStatusProgressDTO, PlexConnectionTypes } from '@dto';
+import { MessageTypes, type CheckAllConnectionStatusUpdateDTO, type ServerConnectionCheckStatusProgressDTO, type PlexConnectionTypes } from '@dto';
 import { DialogType } from '@enums';
 import { clamp } from 'lodash-es';
 import { type ConnectionCheckScope, useAccountStore, useBackgroundJobsStore, useServerConnectionStore, useServerStore, useSignalrStore } from '@store';
@@ -217,10 +217,13 @@ const connectionProgress = computed(() => signalrStore.serverConnectionCheckStat
 }));
 const terminalMessage = computed(() => {
 	const data = get(scope);
-	if (data && 'accountId' in data && signalrStore.accountsWithoutServers.has(data.accountId)) {
-		return t('components.check-server-connections-dialog.no-accessible-servers');
+	if (data && 'accountId' in data) {
+		const outcome = signalrStore.accountDiscoveryResults.get(data.accountId);
+		if (outcome === MessageTypes.PlexServerDiscoveryFailed) return t('components.check-server-connections-dialog.discovery-failed');
+		if (outcome === MessageTypes.NoAccessiblePlexServers) return t('components.check-server-connections-dialog.no-accessible-servers');
+		return '';
 	}
-	if (!data || !('failed' in data) || !data.failed || get(hasAnyProgress)) return '';
+	if (!data?.failed || get(hasAnyProgress)) return '';
 	return Object.values(data.plexServersWithConnectionIds).some((ids) => ids.length)
 		? t('components.check-server-connections-dialog.check-failed')
 		: t('components.check-server-connections-dialog.no-connections');

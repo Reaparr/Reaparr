@@ -12,6 +12,8 @@ public class MockNotificationHubService : INotificationHubService
 
     public BlockingCollection<int> AccountsWithoutServers { get; } = new();
 
+    public BlockingCollection<int> FailedServerDiscoveries { get; } = new();
+
     public MockNotificationHubService(ILogger log)
     {
         _log = log.ForContext<MockNotificationHubService>();
@@ -27,6 +29,12 @@ public class MockNotificationHubService : INotificationHubService
     public Task SendNoAccessiblePlexServersAsync(int plexAccountId)
     {
         AccountsWithoutServers.Add(plexAccountId);
+        return Task.CompletedTask;
+    }
+
+    public Task SendPlexServerDiscoveryFailedAsync(int plexAccountId)
+    {
+        FailedServerDiscoveries.Add(plexAccountId);
         return Task.CompletedTask;
     }
 
