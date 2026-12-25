@@ -479,6 +479,79 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
     }
 
     [Test]
+    [Arguments(VideoQuality.SubSD_144p, true)]
+    [Arguments(VideoQuality.SubSD_CIF, true)]
+    [Arguments(VideoQuality.nHD, true)]
+    [Arguments(VideoQuality.SubSD_144p, false)]
+    [Arguments(VideoQuality.SubSD_CIF, false)]
+    [Arguments(VideoQuality.nHD, false)]
+    public async Task ShouldSeparateLowResolutionReleasesFromHd_WhenFilteringMixedFeed(VideoQuality low, bool requestSd)
+    {
+        // Arrange
+        await SetupDatabase(7654, config =>
+        {
+            ConfigureMovieFeed(config);
+            config.PlexTvShowLibraryCount = 1;
+            config.TvShowCount = 1;
+            config.TvShowSeasonCount = 1;
+            config.TvShowEpisodeCount = 2;
+        });
+        using var db = IDbContext;
+        var movieId = await db.PlexMovieData.MinAsync(x => x.Id, CancellationToken);
+        var episodeId = await db.PlexTvShowEpisodeData.MinAsync(x => x.Id, CancellationToken);
+        var movies = await db.PlexMovieData.ExecuteUpdateAsync(
+            setters =>
+                setters
+                    .SetProperty(x => x.Source, ReleaseSource.None)
+                    .SetProperty(x => x.VideoQuality, x => x.Id == movieId ? low : VideoQuality.HD)
+                    .SetProperty(x => x.GeneratedFilename, x => x.Id == movieId ? "sd-movie.mkv" : "hd-movie.mkv"),
+            CancellationToken
+        );
+        var episodes = await db.PlexTvShowEpisodeData.ExecuteUpdateAsync(
+            setters =>
+                setters
+                    .SetProperty(x => x.Source, ReleaseSource.None)
+                    .SetProperty(x => x.VideoQuality, x => x.Id == episodeId ? low : VideoQuality.HD)
+                    .SetProperty(
+                        x => x.GeneratedFilename,
+                        x => x.Id == episodeId ? "sd-episode.mkv" : "hd-episode.mkv"
+                    ),
+            CancellationToken
+        );
+        movies.ShouldBe(2);
+        episodes.ShouldBe(2);
+        var movieCategory = requestSd ? TorznabCategoryId.Movies_SD : TorznabCategoryId.Movies_HD;
+        var episodeCategory = requestSd ? TorznabCategoryId.TV_SD : TorznabCategoryId.TV_HD;
+        var command = (await CreateMovieFeedCommand()) with
+        {
+            IncludeEpisodes = true,
+            Categories = [(int)movieCategory, (int)episodeCategory],
+        };
+
+        // Act
+        var result = await TestHandlerExecuteAsync<TorznabMediaSearchResponseDTO>(command);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var channel = result.Value.Channel;
+        channel.Response.Total.ShouldBe(2);
+        channel.Response.Offset.ShouldBe(0);
+        channel.Items.Count.ShouldBe(2);
+        var quality = requestSd ? "sd" : "hd";
+        var movie = channel.Items.Single(x => x.Title == $"{quality}-movie.mkv");
+        var episode = channel.Items.Single(x => x.Title == $"{quality}-episode.mkv");
+        movie
+            .Attributes.Where(x => x.Name == "category")
+            .Select(x => x.Value)
+            .ShouldBe([((int)TorznabCategoryId.Movies).ToString(), ((int)movieCategory).ToString()]);
+        episode
+            .Attributes.Where(x => x.Name == "category")
+            .Select(x => x.Value)
+            .ShouldBe([((int)TorznabCategoryId.TV).ToString(), ((int)episodeCategory).ToString()]);
+    }
+
+    [Test]
     public async Task ShouldUseKnownCategory_WhenKnownAndUnknownCategoriesAreRequested()
     {
         // Arrange
@@ -491,7 +564,16 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             config.RadarrIntegrationCount = 1;
         });
         var integration = (await IDbContext.RadarrIntegrations.SingleAsync(CancellationToken)).Id.ToRadarrIdentity();
-        var category = GetMovieQualityCategory(await IDbContext.PlexMovieData.FirstAsync(CancellationToken));
+        var targetId = await IDbContext.PlexMovieData.MinAsync(x => x.Id, CancellationToken);
+        await IDbContext.PlexMovieData.ExecuteUpdateAsync(
+            setters =>
+                setters
+                    .SetProperty(x => x.Source, ReleaseSource.None)
+                    .SetProperty(x => x.VideoQuality, x => x.Id == targetId ? VideoQuality.SD : VideoQuality.HD)
+                    .SetProperty(x => x.GeneratedFilename, x => x.Id == targetId ? "selected.mkv" : "excluded.mkv"),
+            CancellationToken
+        );
+        const int category = (int)TorznabCategoryId.Movies_SD;
         var command = new GetTorznabRssFeedCommand
         {
             Integration = integration,
@@ -510,10 +592,12 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        result.Value.Channel.Items.ShouldNotBeEmpty();
-        result
-            .Value.Channel.Items.All(x => x.Attributes.Any(a => a.Name == "category" && a.Value == category.ToString()))
-            .ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.Value.Channel.Response.Total.ShouldBe(1);
+        result.Value.Channel.Response.Offset.ShouldBe(0);
+        var item = result.Value.Channel.Items.Single();
+        item.Title.ShouldBe("selected.mkv");
+        item.Attributes.ShouldContain(a => a.Name == "category" && a.Value == category.ToString());
     }
 
     [Test]
@@ -637,18 +721,22 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             config.RadarrIntegrationCount = 1;
         });
         var integration = (await IDbContext.RadarrIntegrations.SingleAsync(CancellationToken)).Id.ToRadarrIdentity();
-        var category = GetMovieQualityCategory(await IDbContext.PlexMovieData.FirstAsync(CancellationToken));
-        var expectedTotal = (await IDbContext.PlexMovieData.ToListAsync(CancellationToken)).Count(x =>
-            GetMovieQualityCategory(x) == category
+        var dvdId = await IDbContext.PlexMovieData.MinAsync(x => x.Id, CancellationToken);
+        await IDbContext.PlexMovieData.ExecuteUpdateAsync(
+            setters =>
+                setters
+                    .SetProperty(x => x.Source, x => x.Id == dvdId ? ReleaseSource.DVD : ReleaseSource.None)
+                    .SetProperty(x => x.VideoQuality, VideoQuality.FullHD),
+            CancellationToken
         );
         var command = new GetTorznabRssFeedCommand
         {
             Integration = integration,
-            Categories = [category],
+            Categories = [(int)TorznabCategoryId.Movies_HD],
             IncludeMovies = true,
             IncludeEpisodes = false,
             Limit = 1,
-            Offset = expectedTotal + 1,
+            Offset = 4,
             TorznabApiKey = "rss-key",
             Attributes = [],
             IncludeAllAttributes = true,
@@ -659,8 +747,10 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
         result.Value.Channel.Items.ShouldBeEmpty();
-        result.Value.Channel.Response.Total.ShouldBe(expectedTotal);
+        result.Value.Channel.Response.Total.ShouldBe(3);
+        result.Value.Channel.Response.Offset.ShouldBe(4);
     }
 
     [Test]
@@ -1115,16 +1205,6 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
         episodeItem.Attributes.ShouldNotContain(x =>
             x.Name == "category" && x.Value == ((int)TorznabCategoryId.Movies_Foreign).ToString()
         );
-    }
-
-    private static int GetMovieQualityCategory(PlexMovieMediaData mediaData)
-    {
-        if (mediaData.Source == ReleaseSource.DVD || mediaData.VideoQuality is VideoQuality.SD or VideoQuality.DVD)
-            return (int)TorznabCategoryId.Movies_SD;
-
-        return mediaData.VideoQuality is VideoQuality.UHD_4K or VideoQuality.UHD_8K
-            ? (int)TorznabCategoryId.Movies_UHD
-            : (int)TorznabCategoryId.Movies_HD;
     }
 
     [Test]
