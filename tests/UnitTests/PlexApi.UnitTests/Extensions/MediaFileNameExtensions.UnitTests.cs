@@ -111,6 +111,14 @@ public class MediaFileNameExtensionsUnitTests : BaseUnitTest
     [Arguments("The Hunger Games Mockingjay - Part 2 (2015) Bluray-1080p.mkv", true)]
     [Arguments("Rambo First Blood Part II (1985) Bluray-2160p.mkv", true)]
     [Arguments("A Quiet Place Part II (2021) Remux-2160p Proper.mkv", true)]
+    [Arguments("Movie.Name.1920x1080.mkv", false)]
+    [Arguments("Movie.Name.1280x720.mkv", false)]
+    [Arguments("Movie.Name.3840x2160.mkv", false)]
+    [Arguments("Movie.Name.640x480.mkv", false)]
+    [Arguments("Movie.Name.2024.WEB-DL.4320p.mkv", true)]
+    [Arguments("Movie.Name.2024.WEB-DL.14320p.mkv", false)]
+    [Arguments("The Party.avi", false)]
+    [Arguments("1234.mkv", false)]
     public void ShouldReturnExpectedResult_WhenValidatingMovieFileName(string fileName, bool expected)
     {
         // Act
@@ -135,6 +143,15 @@ public class MediaFileNameExtensionsUnitTests : BaseUnitTest
     [Arguments("The.X-Files.S05E14.The.Red.And.The.Black.x265.HEVC-Qman[UTR].mkv", true)]
     [Arguments("Spartacus - S01E02 - Sacramentum Gladiatorum.mkv", true)]
     [Arguments("Spartacus - S02E07 - Sacramentum.mkv", true)]
+    [Arguments("Show.1x02.mkv", true)]
+    [Arguments("Show_12X103_Title.mkv", true)]
+    [Arguments("Show.0x01.mkv", true)]
+    [Arguments("Show.12x1030.mkv", false)]
+    [Arguments("Show.123x103.mkv", false)]
+    [Arguments("Show.S1E2.mkv", true)]
+    [Arguments("show.s01e02.mkv", true)]
+    [Arguments("Show.2010.01.02.mkv", true)]
+    [Arguments("Show.2010-01-02.mkv", true)]
     public void ShouldReturnExpectedResult_WhenValidatingTvEpisodeFileName(string fileName, bool expected)
     {
         // Act
@@ -142,6 +159,19 @@ public class MediaFileNameExtensionsUnitTests : BaseUnitTest
 
         // Assert
         result.ShouldBe(expected);
+    }
+
+    [Test]
+    [Arguments(null)]
+    [Arguments("")]
+    [Arguments("   ")]
+    public void ShouldReturnFalse_WhenFileNameIsNullOrWhitespace(string? fileName)
+    {
+        // Act
+        var result = fileName.IsValidMediaFileName();
+
+        // Assert
+        result.ShouldBeFalse();
     }
 
     [Test]

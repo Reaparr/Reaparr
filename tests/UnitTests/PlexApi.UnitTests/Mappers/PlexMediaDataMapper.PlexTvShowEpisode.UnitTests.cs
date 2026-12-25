@@ -3,6 +3,27 @@ namespace Reaparr.PlexApi.UnitTests;
 public class PlexMediaDataMapperPlexTvShowEpisodeUnitTests : BaseUnitTest
 {
     [Test]
+    [Arguments("Show_12x103_Title.mkv", false)]
+    [Arguments("Show.1280x720.mkv", true)]
+    public void ShouldUseOnlyTheEpisodeBasename_WhenParentContainsEpisodeNumber(string name, bool needsGeneratedName)
+    {
+        // Arrange
+        var source = FakeData.GetLibraryMediaItemDTO(new Seed(628104), mediaType: PlexMediaType.Episode).Generate();
+        var parts = source.Media.ShouldHaveSingleItem().Parts;
+        var part = parts.ShouldHaveSingleItem();
+        parts[0] = part with { File = $@"\\server\series\Show.S01E02\{name}" };
+
+        // Act
+        var episode = source.ToPlexTvShowEpisode();
+
+        // Assert
+        var mapped = episode.MediaDataList.ShouldHaveSingleItem();
+        (mapped.PlexApiPartId, mapped.OriginalFilename, mapped.NeedsGeneratedName).ShouldBe(
+            (part.Id, name, needsGeneratedName)
+        );
+    }
+
+    [Test]
     public void ShouldMapEveryEpisodeInSourceOrder_WhenSourceContainsMultipleEpisodes()
     {
         // Arrange
