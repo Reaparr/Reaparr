@@ -88,6 +88,12 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 		refreshPlexServers() {
 			return fetchAndSetPlexServers().pipe(map(() => [...state.servers]));
 		},
+		getServerLocation(serverId: number) {
+			return plexServerApi.getPlexServerLocationEndpoint(serverId, { handleErrorsLocally: true });
+		},
+		getServerCapabilities(serverId: number, cachedOnly = false) {
+			return plexServerApi.getPlexServerCapabilitiesEndpoint(serverId, { cachedOnly }, { handleErrorsLocally: true });
+		},
 		refreshDeletions() {
 			const changed = new Set<number>();
 			changedDuringSnapshot = changed;
