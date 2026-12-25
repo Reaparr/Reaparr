@@ -133,4 +133,63 @@ public class QuartzBatchDeletionUnitTests : BaseUnitTest
         if (!checkingAbsence)
             scheduler.Verify(x => x.Exists(It.IsAny<JobKey>(), It.IsAny<CancellationToken>()), Times.Never());
     }
+
+    [Test]
+    public async Task ShouldSucceedWithoutCheckingDeletedKeys_WhenDeletionIsPartiallyCompleteAndRemainingJobsAreAbsent()
+    {
+        // Arrange
+        var deletedKey = new JobKey("deleted", "comparison");
+        var absentKey = new JobKey("absent", "comparison");
+        var keys = new[] { deletedKey, absentKey };
+        var scheduler = Mock.Mock<IScheduler>();
+        scheduler
+            .Setup(x =>
+                x.DeleteJobs(It.Is<IReadOnlyCollection<JobKey>>(value => value.SequenceEqual(keys)), CancellationToken)
+            )
+            .ReturnsAsync([deletedKey])
+            .Verifiable(Times.Once());
+        scheduler.Setup(x => x.Exists(absentKey, CancellationToken)).ReturnsAsync(false).Verifiable(Times.Once());
+        scheduler.Setup(x => x.Exists(deletedKey, CancellationToken)).ReturnsAsync(false).Verifiable(Times.Never());
+
+        // Act
+        var result = await scheduler.Object.DeleteBatchJobs(keys, CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        scheduler.Verify();
+    }
+
+    [Test]
+    public async Task ShouldReturnCancellation_WhenTheCallerCancelsDuringDeletion()
+    {
+        // Arrange
+        var key = new JobKey("requested", "comparison");
+        using var caller = new CancellationTokenSource();
+        await caller.CancelAsync();
+        var callerToken = caller.Token;
+        var scheduler = Mock.Mock<IScheduler>();
+        scheduler
+            .Setup(x =>
+                x.DeleteJobs(
+                    It.Is<IReadOnlyCollection<JobKey>>(value => value.Count == 1 && value.Contains(key)),
+                    callerToken
+                )
+            )
+            .ThrowsAsync(new OperationCanceledException(callerToken))
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await scheduler.Object.DeleteBatchJobs([key], callerToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        result
+            .Errors.Single()
+            .ShouldBeOfType<ExceptionalError>()
+            .Exception.ShouldBeOfType<OperationCanceledException>();
+        scheduler.Verify();
+    }
 }
