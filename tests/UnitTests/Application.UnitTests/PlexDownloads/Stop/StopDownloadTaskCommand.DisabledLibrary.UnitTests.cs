@@ -3,6 +3,87 @@ namespace Reaparr.Application.UnitTests;
 public class StopDownloadTaskCommandDisabledLibraryUnitTests : BaseCommandUnitTest<StopDownloadTaskCommand>
 {
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldPublishStoppedOnceAndContinueMoveQueue_WhenDisabledLibrarySourceWasRemoved(bool stageLocked)
+    {
+        await SetupDatabase(33007, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var task = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+        task.DownloadStatus = DownloadStatus.MovePaused;
+        task.DataReceived = task.DataTotal = 4;
+        task.FileDataTransferred = task.CurrentFileTransferBytesOffset = 2;
+        await db.SaveChangesAsync(CancellationToken);
+        var key = task.ToKey();
+        (
+            await db
+                .PlexLibraries.Where(x => x.Id == key.PlexLibraryId)
+                .ExecuteUpdateAsync(p => p.SetProperty(x => x.IsEnabled, false), CancellationToken)
+        ).ShouldBe(1);
+        (await db.GetDownloadTaskFilesAsync([key], CancellationToken)).ShouldBeEmpty();
+        var source = task.DownloadFilePath;
+        var stage = Path.Combine(task.DestinationDirectory, $".{key.Id:N}.reaptemp");
+        var file = Mock.Mock<IFile>();
+        file.Setup(x => x.Exists(source)).Returns(true);
+        file.Setup(x => x.Exists(source.RemoveReapTempSuffix())).Returns(false);
+        file.Setup(x => x.Exists(stage)).Returns(true);
+        file.Setup(x => x.Delete(source)).Verifiable(Times.Once());
+        if (stageLocked)
+            file.Setup(x => x.Delete(stage)).Throws(new IOException("Stage locked")).Verifiable(Times.Once());
+        else
+            file.Setup(x => x.Delete(stage)).Verifiable(Times.Once());
+        Mock.Mock<IPath>()
+            .Setup(x => x.GetFullPath(It.IsAny<string>()))
+            .Returns((string path) => Path.GetFullPath(path));
+        Mock.Mock<IDirectory>().Setup(x => x.Exists(task.DownloadDirectory)).Returns(false);
+        Mock.Mock<IDownloadTaskScheduler>().Setup(x => x.IsDownloading(key, CancellationToken)).ReturnsAsync(false);
+        Mock.Mock<IMoveDownloadFileScheduler>()
+            .Setup(x => x.IsDownloadFileMoving(key, CancellationToken))
+            .ReturnsAsync(false);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<DeleteDownloadTaskFilesCommand>(c => c.Keys.SequenceEqual(new[] { key })),
+                    CancellationToken
+                )
+            )
+            .Returns(
+                (DeleteDownloadTaskFilesCommand command, CancellationToken ct) =>
+                    Mock.Create<DeleteDownloadTaskFilesCommandHandler>().ExecuteAsync(command, ct)
+            )
+            .Verifiable(Times.Once());
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher
+            .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Stopped, CancellationToken.None))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        Mock.Mock<IMoveDownloadFileQueue>()
+            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+
+        var result = await TestHandlerExecuteAsync(new StopDownloadTaskCommand(key));
+
+        result.IsFailed.ShouldBe(stageLocked);
+        result.Errors.Count.ShouldBe(stageLocked ? 2 : 0);
+        if (stageLocked)
+            result.HasException<IOException>().ShouldBeTrue();
+        var saved = await db.DownloadTaskMovieFile.AsNoTracking().SingleAsync(CancellationToken);
+        (
+            saved.ToKey(),
+            saved.DownloadStatus,
+            saved.DataReceived,
+            saved.FileDataTransferred,
+            saved.CurrentFileTransferBytesOffset
+        ).ShouldBe((key, DownloadStatus.Stopped, 0L, 0L, 0L));
+        file.Verify();
+        Mock.Mock<ICommandExecutor>().Verify();
+        dispatcher.Verify();
+        dispatcher.VerifyNoOtherCalls();
+        Mock.Mock<IMoveDownloadFileQueue>().Verify();
+    }
+
+    [Test]
     [Arguments(false, false)]
     [Arguments(false, true)]
     [Arguments(true, false)]

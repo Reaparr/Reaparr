@@ -106,6 +106,106 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldOnlyDiscardResumeDataAfterSourceDeletion_WhenMoveCleanupFails(bool sourceLocked)
+    {
+        await SetupDatabase(84021, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var task = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+        task.DownloadStatus = DownloadStatus.AutoMovePaused;
+        task.DataReceived = task.DataTotal = 4;
+        task.FileDataTransferred = task.CurrentFileTransferBytesOffset = 2;
+        await db.SaveChangesAsync(CancellationToken);
+        var key = task.ToKey();
+        var source = task.DownloadFilePath;
+        var stage = Path.Combine(task.DestinationDirectory, $".{task.Id:N}.reaptemp");
+        var locked = sourceLocked ? source : stage;
+        var file = Mock.Mock<IFile>();
+        file.Setup(x => x.Exists(source)).Returns(true);
+        file.Setup(x => x.Exists(source.RemoveReapTempSuffix())).Returns(false);
+        file.Setup(x => x.Exists(stage)).Returns(true);
+        if (!sourceLocked)
+            file.Setup(x => x.Delete(source)).Verifiable(Times.Once());
+        file.Setup(x => x.Delete(locked)).Throws(new IOException("File in use")).Verifiable(Times.Once());
+        Mock.Mock<IPath>()
+            .Setup(x => x.GetFullPath(It.IsAny<string>()))
+            .Returns((string path) => Path.GetFullPath(path));
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher
+            .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Stopped, CancellationToken.None))
+            .Returns(Task.CompletedTask)
+            .Verifiable(sourceLocked ? Times.Never() : Times.Once());
+
+        var result = await TestHandlerExecuteAsync(new DeleteDownloadTaskFilesCommand([key]));
+
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(2);
+        result.HasException<IOException>().ShouldBeTrue();
+        result.Errors[1].Message.ShouldContain(locked);
+        file.Verify();
+        file.Verify(x => x.Delete(stage), sourceLocked ? Times.Never() : Times.Once());
+        file.Verify(x => x.Delete(task.DestinationFilePath), Times.Never());
+        var saved = await db.DownloadTaskMovieFile.AsNoTracking().SingleAsync(CancellationToken);
+        (
+            saved.ToKey(),
+            saved.DownloadStatus,
+            saved.DataReceived,
+            saved.FileDataTransferred,
+            saved.CurrentFileTransferBytesOffset
+        ).ShouldBe(
+            sourceLocked ? (key, DownloadStatus.AutoMovePaused, 4L, 2L, 2L) : (key, DownloadStatus.Stopped, 0L, 0L, 0L)
+        );
+        dispatcher.Verify();
+        dispatcher.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldIgnoreMismatchedOwner_WhenDeletingDisabledLibraryFiles(bool wrongServer)
+    {
+        await SetupDatabase(84022, config => config.MovieDownloadTasksCount = 2);
+        var db = IDbContext;
+        var files = await db.DownloadTaskMovieFile.OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+        var target = files[0];
+        var other = files[1];
+        other.PlexLibraryId.ShouldBe(target.PlexLibraryId);
+        var key = other.ToKey();
+        var stale = wrongServer
+            ? key with
+            {
+                PlexServerId = key.PlexServerId + 1,
+            }
+            : key with
+            {
+                PlexLibraryId = key.PlexLibraryId + 1,
+            };
+        (
+            await db
+                .PlexLibraries.Where(x => x.Id == target.PlexLibraryId)
+                .ExecuteUpdateAsync(p => p.SetProperty(x => x.IsEnabled, false), CancellationToken)
+        ).ShouldBe(1);
+        (await db.GetDownloadTaskFilesAsync([target.ToKey(), key], CancellationToken)).ShouldBeEmpty();
+        byte[] bytes = [17, 18, 19];
+        SetupFileSystem(fs =>
+        {
+            fs.AddFile(target.DownloadFilePath, new MockFileData(bytes));
+            fs.AddFile(other.DownloadFilePath, new MockFileData(bytes));
+        });
+
+        var result = await TestHandlerExecuteAsync(new DeleteDownloadTaskFilesCommand([target.ToKey(), stale]));
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var file = Mock.Container.Resolve<IFile>();
+        file.Exists(target.DownloadFilePath).ShouldBeFalse();
+        (await file.ReadAllBytesAsync(other.DownloadFilePath, CancellationToken)).ShouldBe(bytes);
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(other.DownloadStatus);
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldSucceed_WhenFileIsNotPresentOnDisk()
     {
         // Arrange — no files on disk; handler should succeed gracefully.
@@ -641,6 +741,96 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldKeepPausedOwnersBytes_WhenDifferentPhotoNamesShareAClampedPath(bool deleteLongName)
+    {
+        await SetupDatabase(88119, config =>
+        {
+            config.PlexPhotoLibraryCount = 1;
+            config.PhotoFolderDownloadTasksCount = 1;
+            config.PhotoImageDownloadTasksCount = 2;
+        });
+        var db = IDbContext;
+        var photos = await db
+            .DownloadTaskPhotoImageFiles.AsTracking()
+            .OrderBy(x => x.Id)
+            .ToArrayAsync(CancellationToken);
+        var original = photos[0];
+        var shortened = photos[1];
+        original.FileName = new string('あ', 82) + ".jpg";
+        shortened.FileName = Path.GetFileName(original.DownloadFilePath.RemoveReapTempSuffix());
+        shortened.FileName.ShouldNotBe(original.FileName);
+        var target = deleteLongName ? original : shortened;
+        var owner = deleteLongName ? shortened : original;
+        target.DownloadStatus = owner.DownloadStatus = DownloadStatus.Paused;
+        target.DataReceived = 0;
+        owner.DataReceived = 3;
+        await db.SaveChangesAsync(CancellationToken);
+        target.DownloadFilePath.ShouldBe(owner.DownloadFilePath);
+        var plain = target.DownloadFilePath.RemoveReapTempSuffix();
+        byte[] bytes = [11, 12, 13];
+        SetupFileSystem(fs =>
+        {
+            fs.AddFile(owner.DownloadFilePath, new MockFileData(bytes));
+            fs.AddFile(plain, new MockFileData(new byte[] { 31 }));
+        });
+
+        var result = await TestHandlerExecuteAsync(new DeleteDownloadTaskFilesCommand([target.ToKey()]));
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var file = Mock.Container.Resolve<IFile>();
+        file.Exists(plain).ShouldBeFalse();
+        (await file.ReadAllBytesAsync(owner.DownloadFilePath, CancellationToken)).ShouldBe(bytes);
+        var after = await IDbContext.DownloadTaskPhotoImageFiles.ToDictionaryAsync(x => x.Id, CancellationToken);
+        (after[owner.Id].DownloadStatus, after[owner.Id].DataReceived).ShouldBe((DownloadStatus.Paused, 3L));
+        (after[target.Id].DownloadStatus, after[target.Id].DataReceived).ShouldBe((DownloadStatus.Paused, 0L));
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments("Trips/Day1/.", true)]
+    [Arguments("Trips/.", false)]
+    public async Task ShouldStopPruningAtActivePhotoDirectory_WhenRemovingLastFile(string activeFolder, bool keepDay)
+    {
+        await SetupDatabase(88120, config =>
+        {
+            config.PlexPhotoLibraryCount = 1;
+            config.PhotoFolderDownloadTasksCount = 1;
+            config.PhotoImageDownloadTasksCount = 2;
+        });
+        var db = IDbContext;
+        var photos = await db.DownloadTaskPhotoImageFiles.OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+        var target = photos[0];
+        var active = photos[1];
+        target.DirectoryMeta.PhotoFolder = "Trips/Day1";
+        target.DownloadStatus = DownloadStatus.Queued;
+        active.DirectoryMeta.PhotoFolder = activeFolder;
+        active.DownloadStatus = DownloadStatus.Downloading;
+        active.FileName = "active.jpg";
+        db.Entry(target).State = EntityState.Modified;
+        db.Entry(active).State = EntityState.Modified;
+        await db.SaveChangesAsync(CancellationToken);
+        var trips = Path.GetDirectoryName(target.DownloadDirectory)!;
+        Path.GetFullPath(active.DownloadDirectory)
+            .TrimEnd(Path.DirectorySeparatorChar)
+            .ShouldBe(keepDay ? target.DownloadDirectory : trips);
+        SetupFileSystem(fs => fs.AddFile(target.DownloadFilePath, new MockFileData(new byte[] { 1, 2 })));
+
+        var result = await TestHandlerExecuteAsync(new DeleteDownloadTaskFilesCommand([target.ToKey()]));
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var fs = Mock.Container.Resolve<IFileSystem>();
+        fs.File.Exists(target.DownloadFilePath).ShouldBeFalse();
+        fs.Directory.Exists(target.DownloadDirectory).ShouldBe(keepDay);
+        fs.Directory.Exists(trips).ShouldBeTrue();
+        (await db.GetDownloadStatusAsync(active.ToKey())).ShouldBe(DownloadStatus.Downloading);
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldDiscardMoveOffsets_WhenOnlyAnotherOwnersPartialRemains()
     {
         await SetupDatabase(88117, config =>
@@ -698,7 +888,7 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task ShouldResetPausedPhotoAfterDeletingStaging_EvenWhenSourceDeletionFails(bool locked)
+    public async Task ShouldResetPausedPhotoOnlyWhenStagingIsDeleted(bool locked)
     {
         await SetupDatabase(88118, config =>
         {
@@ -729,7 +919,6 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
         {
             var failingFile = new Mock<IFile>(MockBehavior.Strict);
             failingFile.Setup(x => x.Exists(It.IsAny<string>())).Returns<string>(path => file.Exists(path));
-            failingFile.Setup(x => x.Delete(staging)).Callback(() => file.Delete(staging));
             failingFile.Setup(x => x.Delete(photo.DownloadFilePath)).Throws(new IOException("Source locked"));
             SetupDependencies(builder => builder.RegisterInstance(failingFile.Object).As<IFile>());
         }
@@ -737,13 +926,19 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
         dispatcher
             .Setup(x => x.OnStatusChangedAsync(photo.ToKey(), DownloadStatus.Stopped, CancellationToken.None))
             .Returns(Task.CompletedTask)
-            .Verifiable(Times.Once());
+            .Verifiable(locked ? Times.Never() : Times.Once());
 
         var result = await TestHandlerExecuteAsync(new DeleteDownloadTaskFilesCommand([photo.ToKey()]));
 
         result.IsSuccess.ShouldBe(!locked);
         result.Errors.Count.ShouldBe(locked ? 2 : 0);
-        file.Exists(staging).ShouldBeFalse();
+        if (locked)
+        {
+            result.HasException<IOException>().ShouldBeTrue();
+            (await file.ReadAllBytesAsync(staging, CancellationToken)).ShouldBe(new byte[] { 1, 2 });
+        }
+        else
+            file.Exists(staging).ShouldBeFalse();
         file.Exists(photo.DownloadFilePath).ShouldBe(locked);
         (await file.ReadAllBytesAsync(photo.DestinationFilePath, CancellationToken)).ShouldBe(new byte[] { 9 });
         var after = await db.DownloadTaskPhotoImageFiles.AsNoTracking().SingleAsync(CancellationToken);
@@ -752,7 +947,9 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
             after.DataReceived,
             after.FileDataTransferred,
             after.CurrentFileTransferBytesOffset
-        ).ShouldBe((DownloadStatus.Stopped, 0L, 0L, 0L));
+        ).ShouldBe(
+            locked ? (DownloadStatus.MovePaused, photo.DataTotal, 2L, 0L) : (DownloadStatus.Stopped, 0L, 0L, 0L)
+        );
         dispatcher.Verify();
         dispatcher.VerifyNoOtherCalls();
     }

@@ -122,8 +122,20 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
                     new DeleteDownloadTaskFilesCommand([downloadTaskKey]),
                     cancellationToken
                 );
-                if (deleteFilesResult.IsFailed)
+                // Cleanup reconciles lost resume data even if a later unlink fails.
+                var reconciled =
+                    (
+                        status is DownloadStatus.Paused or DownloadStatus.AutoPaused
+                        || status.Value.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer
+                    )
+                    && await _dbContext.GetDownloadStatusAsync(downloadTaskKey) == DownloadStatus.Stopped;
+                if (reconciled)
+                    continueMoveQueue |=
+                        isMoving || status.Value.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer;
+                if (deleteFilesResult.IsCancelledOrFailed)
                     return await FinishAsync(deleteFilesResult.LogIfFailed());
+                if (reconciled)
+                    continue;
             }
 
             _log.Here()
