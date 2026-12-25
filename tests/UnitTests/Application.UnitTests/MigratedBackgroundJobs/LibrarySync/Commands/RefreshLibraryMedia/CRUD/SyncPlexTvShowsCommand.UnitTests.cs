@@ -236,6 +236,31 @@ public class SyncPlexTvShowsCommandUnitTests : BaseCommandUnitTest<SyncPlexTvSho
     }
 
     [Test]
+    public async Task ShouldResetAcrossEpisodeBatchBoundary()
+    {
+        await SetupDatabase(11867, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexTvShowLibraryCount = 1;
+            config.TvShowCount = 1;
+            config.TvShowSeasonCount = 1;
+            config.TvShowEpisodeCount = 801;
+        });
+        var library = await IDbContext.PlexLibraries.SingleAsync(CancellationToken);
+        var handler = Mock.Create<SyncPlexTvShowsCommandHandler>();
+        var request = new SyncPlexTvShowsCommand(
+            new InsertMediaMetaDataCommandResponse(library),
+            ForceMediaRefresh: true
+        );
+        var result = await handler.ExecuteAsync(request, CancellationToken);
+        result.IsSuccess.ShouldBeTrue();
+        result.Value.DeletedTvShows.ShouldBe(1);
+        result.Value.DeletedSeasons.ShouldBe(1);
+        result.Value.DeletedEpisodes.ShouldBe(801);
+        (await IDbContext.PlexTvShowEpisodeData.AnyAsync(CancellationToken)).ShouldBeFalse();
+    }
+
+    [Test]
     public async Task ShouldDeleteAllTvMedia_WhenSuccessfulResultIsEmpty()
     {
         // Arrange
@@ -411,7 +436,9 @@ public class SyncPlexTvShowsCommandUnitTests : BaseCommandUnitTest<SyncPlexTvSho
     }
 
     [Test]
-    public async Task ShouldNotDeleteTvMediaFromOtherLibraries_WhenTargetResultIsEmpty()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldNotDeleteTvMediaFromOtherLibraries_WhenTargetResultIsEmpty(bool force)
     {
         // Arrange
         await SetupDatabase(11870, config =>
@@ -491,7 +518,7 @@ public class SyncPlexTvShowsCommandUnitTests : BaseCommandUnitTest<SyncPlexTvSho
 
         // Act
         var result = await TestHandlerExecuteAsync<BulkInsertTvShowsRapport>(
-            new SyncPlexTvShowsCommand(new InsertMediaMetaDataCommandResponse(target))
+            new SyncPlexTvShowsCommand(new InsertMediaMetaDataCommandResponse(target), ForceMediaRefresh: force)
         );
 
         result.IsSuccess.ShouldBeTrue();
