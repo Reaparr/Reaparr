@@ -221,11 +221,15 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
 
     private async Task<Result> DeletePausedPartials(List<DownloadTaskKey> selectedFiles, CancellationToken ct)
     {
-        var candidates = await _dbContext.GetDownloadTaskKeysByStatusAsync(
-            selectedFiles,
-            [DownloadStatus.Paused, DownloadStatus.AutoPaused],
-            ct
-        );
+        DownloadStatus[] statuses =
+        [
+            DownloadStatus.Paused,
+            DownloadStatus.AutoPaused,
+            DownloadStatus.MovePaused,
+            DownloadStatus.AutoMovePaused,
+            DownloadStatus.Stopped,
+        ];
+        var candidates = await _dbContext.GetDownloadTaskKeysByStatusAsync(selectedFiles, statuses, ct);
         if (candidates.Count == 0)
             return Result.Ok();
 
@@ -240,32 +244,58 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
                 foreach (var file in files)
                 {
                     if (
-                        file.DownloadStatus is not (DownloadStatus.Paused or DownloadStatus.AutoPaused)
+                        !statuses.Contains(file.DownloadStatus)
                         || !Path.IsPathFullyQualified(file.DirectoryMeta.DownloadRootPath)
                         || string.IsNullOrEmpty(file.DownloadDirectory)
                         || string.IsNullOrWhiteSpace(file.FileName)
                         || Path.GetFileName(file.FileName) != file.FileName
                     )
                         continue;
-                    var category = Path.GetFullPath(
-                        file.DirectoryMeta.GetDownloadCategoryDirectory(file.DownloadTaskType)
-                    );
-                    var current = Path.GetFullPath(file.DownloadFilePath);
-                    var legacy = Path.GetFullPath(file.GetLegacyPartialPath());
-                    var saved = file.DirectDownloadSnapshot is { Chunks.Count: > 0 } snapshot
-                        ? Path.GetFullPath(snapshot.FileName + snapshot.DownloadingFileExtension)
-                        : null;
-                    AddCandidate(current);
-                    if (legacy != current)
-                        AddCandidate(legacy);
+                    if (file.DownloadStatus != DownloadStatus.Stopped)
+                    {
+                        var category = Path.GetFullPath(
+                            file.DirectoryMeta.GetDownloadCategoryDirectory(file.DownloadTaskType)
+                        );
+                        var current = Path.GetFullPath(file.DownloadFilePath);
+                        var legacy = Path.GetFullPath(file.GetLegacyPartialPath());
+                        var saved = file.DirectDownloadSnapshot is { Chunks.Count: > 0 } snapshot
+                            ? Path.GetFullPath(snapshot.FileName + snapshot.DownloadingFileExtension)
+                            : null;
+                        AddSource(current);
+                        if (legacy != current)
+                            AddSource(legacy);
+
+                        void AddSource(string path)
+                        {
+                            if (
+                                path.StartsWith(category + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                                && (saved is null || saved == path)
+                            )
+                                AddCandidate(path);
+                        }
+                    }
+
+                    // If unlinking staging failed after removing the source, a retry sees a stopped row.
+                    if (
+                        file.DownloadStatus
+                            is DownloadStatus.MovePaused
+                                or DownloadStatus.AutoMovePaused
+                                or DownloadStatus.Stopped
+                        && Path.IsPathFullyQualified(file.DirectoryMeta.DestinationRootPath)
+                    )
+                    {
+                        var root = Path.GetFullPath(file.DirectoryMeta.DestinationRootPath);
+                        if (!Path.EndsInDirectorySeparator(root))
+                            root += Path.DirectorySeparatorChar;
+                        var stage = Path.GetFullPath(
+                            MoveFileWithResumeCommandHandler.GetStagingPath(file.DestinationFilePath, file.Id)
+                        );
+                        if (stage.StartsWith(root, StringComparison.Ordinal))
+                            AddCandidate(stage);
+                    }
 
                     void AddCandidate(string path)
                     {
-                        if (
-                            !path.StartsWith(category + Path.DirectorySeparatorChar, StringComparison.Ordinal)
-                            || (saved is not null && saved != path)
-                        )
-                            return;
                         if (!unique.TryAdd(path, file))
                             shared.Add(path);
                     }
@@ -278,6 +308,7 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
                 await ProtectOwners(db.DownloadTaskMovieFile, DownloadTaskType.MovieData);
                 await ProtectOwners(db.DownloadTaskOtherVideoFiles, DownloadTaskType.OtherVideoData);
                 await ProtectOwners(db.DownloadTaskPhotoImageFiles, DownloadTaskType.PhotoAsset);
+                var reset = new HashSet<Guid>();
                 foreach (var (path, file) in unique)
                 {
                     if (shared.Contains(path))
@@ -285,7 +316,8 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
                     using var reservation = _outputs.TryReservePartial(path);
                     if (reservation is null || !_file.Exists(path))
                         continue;
-                    await db.ResetDownloadTaskProgress(file.ToKey(), DownloadStatus.Stopped, token);
+                    if (file.DownloadStatus != DownloadStatus.Stopped && reset.Add(file.Id))
+                        await db.ResetDownloadTaskProgress(file.ToKey(), DownloadStatus.Stopped, token);
                     _file.Delete(path);
                     removed.Add((file, path));
                 }
@@ -372,6 +404,7 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
                             current.DownloadStatus != original.DownloadStatus
                             || current.DownloadFilePath != original.DownloadFilePath
                             || current.GetLegacyPartialPath() != original.GetLegacyPartialPath()
+                            || current.DestinationDirectory != original.DestinationDirectory
                             || current.DataReceived != original.DataReceived
                             || current.PlexApiPartId != original.PlexApiPartId
                             || previous[key].All(item => _file.Exists(item.Path))

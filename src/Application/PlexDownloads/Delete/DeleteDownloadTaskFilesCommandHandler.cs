@@ -40,48 +40,55 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
 
     public async Task<Result> ExecuteAsync(DeleteDownloadTaskFilesCommand command, CancellationToken cancellationToken)
     {
-        var keys = command.Keys;
-        var allFileTasks = await _dbContext.GetDownloadTaskFilesAsync(keys, cancellationToken);
-        var deleting = allFileTasks.Select(x => x.ToKey()).ToHashSet();
+        var deleting = command.Keys.ToHashSet();
+        var allFileTasks = await _dbContext.GetDownloadTaskFilesAsync(
+            command.Keys,
+            includeDisabledLibraries: true,
+            cancellationToken
+        );
+        allFileTasks.RemoveAll(task => !deleting.Contains(task.ToKey()));
 
         var protectedPaths = await GetOtherPhotoPathsAsync(allFileTasks, cancellationToken);
-        var removed = protectedPaths is null
-            ? null
-            : new HashSet<string>(PhotoDownloadSelector.DestinationPathComparer);
-        var deleteFileResult = Result.Ok();
-        foreach (var task in allFileTasks)
+        var removed = allFileTasks.Exists(HasResumeState)
+            ? new HashSet<string>(PhotoDownloadSelector.DestinationPathComparer)
+            : null;
+        var deleteFileResult = await Result.Try(async Task<Result> () =>
         {
-            if (string.IsNullOrEmpty(task.DownloadDirectory))
-                continue;
-            using var reservation = await _outputs.TryReserveAsync(_dbContext, task, cancellationToken, deleting);
-            if (reservation is null)
-                continue;
-            deleteFileResult = DeleteFileIfPresent(task, protectedPaths, removed);
-            if (deleteFileResult.IsFailed)
-                break;
-        }
+            foreach (var task in allFileTasks)
+            {
+                if (string.IsNullOrEmpty(task.DownloadDirectory))
+                    continue;
+                using var reservation = await _outputs.TryReserveAsync(_dbContext, task, cancellationToken, deleting);
+                if (reservation is null)
+                    continue;
+                var result = DeleteFileIfPresent(task, protectedPaths, removed);
+                if (result.IsCancelledOrFailed)
+                    return result;
+            }
+            return Result.Ok();
+        });
 
         // A later file or directory can fail. Only invalidate offsets whose backing bytes were removed.
         if (removed is { Count: > 0 })
         {
-            foreach (var photo in allFileTasks.OfType<DownloadTaskPhotoImageFile>())
+            foreach (var task in allFileTasks)
             {
-                if (photo.DownloadStatus is not (DownloadStatus.Paused or DownloadStatus.MovePaused))
+                if (!HasResumeState(task) || string.IsNullOrEmpty(task.DownloadDirectory))
                     continue;
-                var partial = _path.GetFullPath(photo.DownloadFilePath);
-                var staging = GetStagingPath(photo);
+                var partial = _path.GetFullPath(task.DownloadFilePath);
+                var staging = GetStagingPath(task);
                 var lostMoveSource =
-                    photo.DownloadStatus == DownloadStatus.MovePaused
+                    task.DownloadTaskPhase == DownloadTaskPhase.FileTransfer
                     && removed.Contains(partial.RemoveReapTempSuffix())
-                    && (protectedPaths!.Contains(partial) || !_file.Exists(partial));
+                    && (protectedPaths?.Contains(partial) == true || !_file.Exists(partial));
                 if (
                     !removed.Contains(partial)
-                    && !removed.Contains(_path.GetFullPath(photo.GetLegacyPartialPath()))
+                    && !removed.Contains(_path.GetFullPath(task.GetLegacyPartialPath()))
                     && (staging is null || !removed.Contains(_path.GetFullPath(staging)))
                     && !lostMoveSource
                 )
                     continue;
-                var key = photo.ToKey();
+                var key = task.ToKey();
                 var reset = await _dbContext.ResetDownloadTaskProgress(
                     key,
                     DownloadStatus.Stopped,
@@ -92,46 +99,42 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
                 await _dispatcher.OnStatusChangedAsync(key, DownloadStatus.Stopped, CancellationToken.None);
             }
         }
-        if (deleteFileResult.IsFailed)
-            return deleteFileResult;
+        if (deleteFileResult.IsCancelledOrFailed)
+            return deleteFileResult.LogIfFailed();
 
-        // After deleting files, clean up any empty directories left behind.
-        // Build a deduplicated map of download directory → stop root so recursion is
-        // strictly bounded and can never delete the category folder or anything above it.
-        var directoryToStopRoot = allFileTasks
-            .Where(t => !string.IsNullOrEmpty(t.DownloadDirectory))
-            .GroupBy(t => t.DownloadDirectory, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(
-                g => g.Key,
-                g =>
-                {
-                    var task = g.First();
-                    var downloadRoot = task.DirectoryMeta.DownloadRootPath;
-                    if (string.IsNullOrEmpty(downloadRoot))
-                        return _path.GetPathRoot(_path.GetFullPath(g.Key)) ?? string.Empty;
-
-                    return task.DirectoryMeta.GetDownloadCategoryDirectory(task.DownloadTaskType);
-                },
-                StringComparer.OrdinalIgnoreCase
-            );
-
-        var activeDirectories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (allFileTasks.Count > 0)
+        var directoryToStopRoot = new Dictionary<string, string>(PhotoDownloadSelector.DestinationPathComparer);
+        foreach (var task in allFileTasks)
         {
-            activeDirectories = await _dbContext.GetActiveDownloadDirectoriesAsync(deleting, cancellationToken);
+            var directory = task.DownloadDirectory;
+            if (!string.IsNullOrEmpty(directory))
+                directoryToStopRoot.TryAdd(
+                    NormalizeDirectory(directory),
+                    NormalizeDirectory(task.DirectoryMeta.GetDownloadCategoryDirectory(task.DownloadTaskType))
+                );
         }
+        if (directoryToStopRoot.Count == 0)
+            return Result.Ok();
 
+        var active = await _dbContext.GetActiveDownloadDirectoriesAsync(deleting, cancellationToken);
+        var activeDirectories = active.Select(NormalizeDirectory).ToHashSet(active.Comparer);
         foreach (var (directory, stopRoot) in directoryToStopRoot)
         {
-            if (activeDirectories.Contains(directory))
-                continue;
-            var deleteDirectoryResult = DeleteDirectoryIfEmpty(directory, stopRoot);
+            var deleteDirectoryResult = DeleteDirectoryIfEmpty(directory, stopRoot, activeDirectories);
             if (deleteDirectoryResult.IsFailed)
                 return deleteDirectoryResult;
         }
 
         return Result.Ok();
     }
+
+    private static bool HasResumeState(DownloadTaskFileBase task) =>
+        task.DownloadStatus
+            is DownloadStatus.Paused
+                or DownloadStatus.AutoPaused
+                or DownloadStatus.MovePaused
+                or DownloadStatus.AutoMovePaused
+                or DownloadStatus.MoveError
+                or DownloadStatus.DownloadFinished;
 
     private async Task<HashSet<string>?> GetOtherPhotoPathsAsync(
         List<DownloadTaskFileBase> files,
@@ -155,13 +158,17 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
                     {
                         x.FileName,
                         x.FileName.RemoveReapTempSuffix(),
+                        x.FileName.ClampDownloadFileName(),
                         x.FileName.AddReaparrTempSuffixToFileName(),
                         x.FileName + FilePathExtensions.TempDownloadFileSuffix,
                     }
                 )
                 .Distinct()
                 .ToArray();
-            owners = owners.Where(x => names.Contains(x.FileName));
+            // A longer original can also clamp to the selected name. SQLite counts code points,
+            // so only rule out names that fit even at four UTF-8 bytes per code point.
+            var alwaysFits = FilePathExtensions.MaxDownloadFileNameLength / 4;
+            owners = owners.Where(x => names.Contains(x.FileName) || x.FileName.Length > alwaysFits);
         }
 
         var paths = new HashSet<string>(PhotoDownloadSelector.DestinationPathComparer);
@@ -230,7 +237,7 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         HashSet<string>? removed
     )
     {
-        // DownloadFilePath includes the .reaptemp suffix — check it first.
+        // Keep the staged prefix resumable if the source cannot be deleted.
         var reapTempPath = task.DownloadFilePath;
         var plainPath = reapTempPath.RemoveReapTempSuffix();
         var deletedAny = false;
@@ -240,10 +247,10 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         foreach (
             var candidate in new[]
             {
-                stagingPath,
                 reapTempPath,
                 plainPath,
                 legacyPartial == reapTempPath ? null : legacyPartial,
+                stagingPath,
             }
         )
         {
@@ -258,12 +265,10 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
             var deleteResult = Result.Try(() => _file.Delete(candidate));
             if (deleteResult.IsFailed)
             {
-                deleteResult.LogIfFailed();
                 return deleteResult.WithError($"Failed to delete download file '{candidate}' for '{task.FullTitle}'");
             }
 
-            if (task is DownloadTaskPhotoImageFile)
-                removed?.Add(_path.GetFullPath(candidate));
+            removed?.Add(_path.GetFullPath(candidate));
             deletedAny = true;
         }
 
@@ -281,29 +286,18 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         return Result.Ok();
     }
 
-    /// <summary>
-    /// Recursively deletes a directory and its parents as long as each one is empty.
-    /// Stops before reaching or exceeding <paramref name="stopRoot"/>.
-    /// </summary>
-    private Result DeleteDirectoryIfEmpty(string directory, string stopRoot)
-    {
-        if (string.IsNullOrEmpty(directory) || !_directory.Exists(directory))
-            return Result.Ok();
+    private string NormalizeDirectory(string directory) =>
+        _path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
-        // Never delete at or above the stop root (category folder) — checked on every call,
-        // including the very first, so the stopRoot itself can never be accidentally deleted.
-        var normalizedDir = _path
-            .GetFullPath(directory)
-            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var normalizedStop = _path
-            .GetFullPath(stopRoot)
-            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+    private Result DeleteDirectoryIfEmpty(string directory, string stopRoot, IReadOnlySet<string> activeDirectories)
+    {
         if (
-            string.Equals(normalizedDir, normalizedStop, StringComparison.OrdinalIgnoreCase)
-            || !normalizedDir.StartsWith(
-                normalizedStop + Path.DirectorySeparatorChar,
-                StringComparison.OrdinalIgnoreCase
+            !directory.StartsWith(
+                stopRoot + Path.DirectorySeparatorChar,
+                PhotoDownloadSelector.DestinationPathComparison
             )
+            || activeDirectories.Contains(directory)
+            || !_directory.Exists(directory)
         )
             return Result.Ok();
 
@@ -335,7 +329,7 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         }
 
         if (!string.IsNullOrEmpty(parent.Value))
-            return DeleteDirectoryIfEmpty(parent.Value, stopRoot);
+            return DeleteDirectoryIfEmpty(parent.Value, stopRoot, activeDirectories);
 
         return Result.Ok();
     }

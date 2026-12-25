@@ -7,6 +7,8 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
     [Arguments(DownloadTaskType.Season, DownloadStatus.AutoPaused)]
     [Arguments(DownloadTaskType.MusicArtist, DownloadStatus.AutoPaused)]
     [Arguments(DownloadTaskType.MusicAlbum, DownloadStatus.Paused)]
+    [Arguments(DownloadTaskType.TvShow, DownloadStatus.MovePaused)]
+    [Arguments(DownloadTaskType.MusicAlbum, DownloadStatus.AutoMovePaused)]
     [Arguments(DownloadTaskType.TvShow, DownloadStatus.Paused, true)]
     public async Task ShouldRemoveOnlyOwnedPartial_WhenDeletingPausedParent(
         DownloadTaskType type,
@@ -105,6 +107,15 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         };
         if (!legacy)
             pathsToWrite.Add(partialPath);
+        var interrupted = status is DownloadStatus.MovePaused or DownloadStatus.AutoMovePaused;
+        var stage = Path.Combine(partial.DestinationDirectory, $".{partial.Id:N}.reaptemp");
+        var outsideStage = Path.Combine(outside.DestinationDirectory, $".{outside.Id:N}.reaptemp");
+        if (interrupted)
+        {
+            pathsToWrite.Add(stage);
+            pathsToWrite.Add(outsideStage);
+            pathsToWrite.Add(partial.DestinationFilePath);
+        }
         foreach (var path in pathsToWrite)
             await fs.File.WriteAllBytesAsync(path, bytes, CancellationToken);
         using var client = container.GetApiClient();
@@ -129,6 +140,12 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         }
         else
             fs.File.Exists(partialPath).ShouldBeFalse();
+        if (interrupted)
+        {
+            fs.File.Exists(stage).ShouldBeFalse();
+            (await fs.File.ReadAllBytesAsync(outsideStage, CancellationToken)).ShouldBe(bytes);
+            (await fs.File.ReadAllBytesAsync(partial.DestinationFilePath, CancellationToken)).ShouldBe(bytes);
+        }
         foreach (
             var path in new[]
             {
@@ -244,6 +261,74 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         attempted.Count.ShouldBe(databaseFailure ? 2 : 3);
         attempted[^1].ShouldBe(untouched.DownloadFilePath);
         fs.File.Exists(untouched.DownloadFilePath).ShouldBeFalse();
+        (await db.DownloadTaskTvShowEpisodeFile.CountAsync(CancellationToken)).ShouldBe(0);
+        (await db.DownloadTaskTvShow.CountAsync(CancellationToken)).ShouldBe(0);
+    }
+
+    [Test]
+    public async Task ShouldRetryOnlyStaging_WhenParentDeleteLostSourceBeforeStageFailed()
+    {
+        var file = new Mock<IFile>();
+        using var container = await CreateContainer(45222, config =>
+        {
+            config.DatabaseOptions = options =>
+            {
+                options.PlexTvShowLibraryCount = 1;
+                options.TvShowDownloadTasksCount = 1;
+                options.TvShowSeasonDownloadTasksCount = 1;
+                options.TvShowEpisodeDownloadTasksCount = 1;
+            };
+            config.OverrideServices = builder => builder.RegisterInstance(file.Object).As<IFile>();
+        });
+        using var db = container.DbContext;
+        var show = await db.DownloadTaskTvShow.SingleAsync(CancellationToken);
+        var task = await db.DownloadTaskTvShowEpisodeFile.AsTracking().SingleAsync(CancellationToken);
+        task.DirectoryMeta.DownloadRootPath = container.PathProvider.DefaultDownloadsDestinationFolder;
+        task.DirectoryMeta.DestinationRootPath = container.PathProvider.DefaultTvShowsDestinationFolder;
+        task.DataReceived = task.DataTotal = 4;
+        task.FileDataTransferred = task.CurrentFileTransferBytesOffset = 2;
+        task.DownloadStatus = DownloadStatus.MovePaused;
+        task.DirectDownloadSnapshot = null;
+        db.Entry(task).State = EntityState.Modified;
+        await db.SaveChangesAsync(CancellationToken);
+        var fs = container.Resolve<IFileSystem>();
+        var source = task.DownloadFilePath;
+        var stage = Path.Combine(task.DestinationDirectory, $".{task.Id:N}.reaptemp");
+        fs.Directory.CreateDirectory(task.DownloadDirectory);
+        fs.Directory.CreateDirectory(task.DestinationDirectory);
+        await fs.File.WriteAllBytesAsync(source, [1, 2, 3, 4], CancellationToken);
+        await fs.File.WriteAllBytesAsync(stage, [1, 2], CancellationToken);
+        await fs.File.WriteAllBytesAsync(task.DestinationFilePath, [9], CancellationToken);
+        file.Setup(x => x.Exists(It.IsAny<string>())).Returns((string path) => fs.File.Exists(path));
+        file.Setup(x => x.Delete(source)).Callback(() => fs.File.Delete(source));
+        file.Setup(x => x.Delete(stage)).Throws(new IOException("Stage locked"));
+        using var client = container.GetApiClient();
+        await client.SignIn();
+
+        var failed = await DeleteAsync(client, [show.Id]);
+
+        failed.IsSuccess.ShouldBeFalse();
+        failed.Errors.Count.ShouldBe(1);
+        fs.File.Exists(source).ShouldBeFalse();
+        (await fs.File.ReadAllBytesAsync(stage, CancellationToken)).ShouldBe(new byte[] { 1, 2 });
+        var retained = await db.DownloadTaskTvShowEpisodeFile.AsNoTracking().SingleAsync(CancellationToken);
+        (
+            retained.ToKey(),
+            retained.DownloadStatus,
+            retained.DataReceived,
+            retained.FileDataTransferred,
+            retained.CurrentFileTransferBytesOffset
+        ).ShouldBe((task.ToKey(), DownloadStatus.Stopped, 0L, 0L, 0L));
+        file.Setup(x => x.Delete(stage)).Callback(() => fs.File.Delete(stage));
+        await fs.File.WriteAllBytesAsync(source, [8], CancellationToken);
+        var retry = await DeleteAsync(client, [show.Id]);
+        retry.IsSuccess.ShouldBeTrue();
+        retry.Errors.ShouldBeEmpty();
+        fs.File.Exists(stage).ShouldBeFalse();
+        (await fs.File.ReadAllBytesAsync(source, CancellationToken)).ShouldBe(new byte[] { 8 });
+        (await fs.File.ReadAllBytesAsync(task.DestinationFilePath, CancellationToken)).ShouldBe(new byte[] { 9 });
+        file.Verify(x => x.Delete(source), Times.Once());
+        file.Verify(x => x.Delete(stage), Times.Exactly(2));
         (await db.DownloadTaskTvShowEpisodeFile.CountAsync(CancellationToken)).ShouldBe(0);
         (await db.DownloadTaskTvShow.CountAsync(CancellationToken)).ShouldBe(0);
     }
