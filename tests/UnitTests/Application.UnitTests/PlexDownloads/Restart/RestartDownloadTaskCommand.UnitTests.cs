@@ -116,11 +116,11 @@ public class RestartDownloadTaskCommandUnitTests : BaseCommandUnitTest<RestartDo
         var persisted = await db.DownloadTaskMovieFile.ToDictionaryAsync(x => x.Id, CancellationToken);
         persisted.Keys.Order().ShouldBe(expected.Keys.Order());
         var logs = await db
-            .DownloadTaskMovieFileLogs.Where(x =>
-                x.LogLevel == NotificationLevel.Information && x.Status == DownloadStatus.Queued
-            )
+            .DownloadTaskMovieFileLogs.Where(x => x.Status == DownloadStatus.Queued)
             .ToListAsync(CancellationToken);
-        logs.Select(x => x.DownloadTaskFileId).Order().ShouldBe(expected.Keys.Order());
+        logs.Where(x => x.LogLevel == NotificationLevel.Debug).ShouldBeEmpty();
+        var infoLogs = logs.Where(x => x.LogLevel == NotificationLevel.Information).ToList();
+        infoLogs.Select(x => x.DownloadTaskFileId).Distinct().Order().ShouldBe(expected.Keys.Order());
         foreach (var (id, part) in expected)
         {
             var saved = persisted[id];
@@ -131,9 +131,13 @@ public class RestartDownloadTaskCommandUnitTests : BaseCommandUnitTest<RestartDo
             (saved.DataReceived, saved.DataTotal, saved.DownloadStatus).ShouldBe(
                 (0L, part.Size, DownloadStatus.Queued)
             );
-            var log = logs.Single(x => x.DownloadTaskFileId == id);
-            log.DownloadTaskMovieId.ShouldBe(movie.Id);
-            log.Message.ShouldContain(part.GetFileName);
+            var fileLogs = infoLogs.Where(x => x.DownloadTaskFileId == id).ToList();
+            fileLogs.Count.ShouldBe(2);
+            fileLogs.All(x => x.DownloadTaskMovieId == movie.Id).ShouldBeTrue();
+            fileLogs.ShouldContain(x =>
+                x.Message.Contains(part.GetFileName) && x.Message.Contains("transitioned to status: Queued")
+            );
+            fileLogs.ShouldContain(x => x.Message.Contains(part.GetFileName) && x.Message.Contains("queued again."));
         }
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
@@ -587,6 +591,127 @@ public class RestartDownloadTaskCommandUnitTests : BaseCommandUnitTest<RestartDo
         );
         dispatcher.VerifyNoOtherCalls();
         Mock.Mock<INotificationHubService>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldEmitImmediateQueuedPatchAndAdvanceRevision_WhenRestartingSinglePartWithPausedSibling()
+    {
+        // Arrange
+        await SetupDatabase(72162, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 1;
+            config.MovieDownloadTasksCount = 1;
+            config.IncludeMultiPartMovies = true;
+        });
+        var db = IDbContext;
+        var movie = await db.DownloadTaskMovie.AsTracking().Include(x => x.Children).SingleAsync(CancellationToken);
+        var source = await db.PlexMovies.AsTracking().Include(x => x.MediaDataList).SingleAsync(CancellationToken);
+        var parts = source.MediaDataList.OrderBy(x => x.Id).ToArray();
+        var children = movie.Children.OrderBy(x => x.Id).ToArray();
+        parts.Length.ShouldBe(2);
+        children.Length.ShouldBe(2);
+        var target = children[0];
+        var sibling = children[1];
+        movie.DownloadStatus = DownloadStatus.Paused;
+        db.Entry(parts[0])
+            .CurrentValues.SetValues(
+                new
+                {
+                    PlexApiMediaId = 9001L,
+                    PlexApiPartId = 9101L,
+                    GeneratedFilename = "Movie.part1.mkv",
+                    Key = "/library/parts/9101/file.mkv",
+                    Size = 4096L,
+                }
+            );
+        db.Entry(target)
+            .CurrentValues.SetValues(
+                new
+                {
+                    source.PlexApiRatingKey,
+                    PlexApiMediaId = 9001L,
+                    PlexApiPartId = 9101L,
+                    Title = "Movie.part1.mkv",
+                    FileName = "Movie.part1.mkv",
+                    DownloadStatus = DownloadStatus.Stopped,
+                }
+            );
+        db.Entry(sibling).CurrentValues.SetValues(new { DownloadStatus = DownloadStatus.Paused, DataReceived = 256L });
+        await db.SaveChangesAsync(CancellationToken);
+        db.ClearChangeTracker();
+
+        SetupDependencies(b =>
+            b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>().AsSelf().SingleInstance()
+        );
+        var queuedPatchObserved = new TaskCompletionSource<List<DownloadPatchDTO>>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        Mock.Mock<IDownloadHubService>()
+            .Setup(x =>
+                x.SendDownloadPatchAsync(
+                    movie.PlexServerId,
+                    It.IsAny<long>(),
+                    It.IsAny<IReadOnlyCollection<DownloadPatchDTO>>(),
+                    null,
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .Callback<int, long, IReadOnlyCollection<DownloadPatchDTO>, IReadOnlyCollection<Guid>?, CancellationToken>(
+                (_, _, upserts, _, _) =>
+                {
+                    if (upserts.Any(u => u.Id == target.Id && u.Status == DownloadStatus.Queued))
+                        queuedPatchObserved.TrySetResult(upserts.ToList());
+                }
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.AtLeastOnce());
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(new StopDownloadTaskCommand(target.ToKey()), CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        Mock.Mock<IEventPublisher>()
+            .Setup(x =>
+                x.PublishAsync(
+                    It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { movie.PlexServerId })),
+                    CancellationToken
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        var dispatcher = Mock.Container.Resolve<DownloadTaskUpdateDispatcher>();
+        await dispatcher.StartAsync(CancellationToken);
+        try
+        {
+            // Act
+            var result = await TestHandlerExecuteAsync(new RestartDownloadTaskCommand(target.Id));
+            var patchUpserts = await queuedPatchObserved.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+
+            // Assert
+            result.IsSuccess.ShouldBeTrue();
+            result.Errors.Count.ShouldBe(0);
+            dispatcher.GetLifecycleRevision(target.Id).ShouldBe(2);
+            (await db.GetDownloadStatusAsync(target.ToKey())).ShouldBe(DownloadStatus.Queued);
+            (await db.GetDownloadStatusAsync(sibling.ToKey())).ShouldBe(DownloadStatus.Paused);
+            (await db.GetDownloadStatusAsync(movie.ToKey())).ShouldBe(DownloadStatus.Paused);
+            patchUpserts.Single(x => x.Id == target.Id).Status.ShouldBe(DownloadStatus.Queued);
+            patchUpserts.Single(x => x.Id == movie.Id).Status.ShouldBe(DownloadStatus.Paused);
+            var debugLogs = await db
+                .DownloadTaskMovieFileLogs.Where(x =>
+                    x.DownloadTaskFileId == target.Id && x.LogLevel == NotificationLevel.Debug
+                )
+                .ToListAsync(CancellationToken);
+            debugLogs.ShouldBeEmpty();
+            Mock.Mock<ICommandExecutor>().Verify();
+            Mock.Mock<IEventPublisher>().Verify();
+            Mock.Mock<IDownloadHubService>().Verify();
+        }
+        finally
+        {
+            await dispatcher.StopAsync(CancellationToken.None);
+        }
     }
 
     private static DirectDownloadSnapshot InterruptedDownload() =>
