@@ -154,6 +154,11 @@ public class RestartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<Rest
             )
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
+        if (!(selectFile && sourceMissing))
+            Mock.Mock<INotificationHubService>()
+                .Setup(x => x.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks))
+                .Returns(Task.CompletedTask)
+                .Verifiable(Times.Once());
 
         // Act
         var result = await TestHandlerExecuteAsync(new RestartDownloadTaskCommand(selectFile ? target.Id : nested.Id));
@@ -233,6 +238,11 @@ public class RestartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<Rest
         ).DownloadStatus.ShouldBe(after.DownloadStatus);
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<IEventPublisher>().Verify();
+        Mock.Mock<INotificationHubService>()
+            .Verify(
+                x => x.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks),
+                selectFile && sourceMissing ? Times.Never() : Times.Once()
+            );
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x =>
@@ -291,7 +301,7 @@ public class RestartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<Rest
         result.IsCancelled.ShouldBeTrue();
         result.Errors.Count.ShouldBe(1);
         var after = await dbContext.DownloadTaskPhotoImageFiles.SingleAsync(CancellationToken);
-        after.DownloadStatus.ShouldBe(DownloadStatus.Restarting);
+        after.DownloadStatus.ShouldBe(DownloadStatus.Completed);
         after.DataReceived.ShouldBe(128);
         after.FileDataTransferred.ShouldBe(64);
         after.CurrentFileTransferBytesOffset.ShouldBe(32);
@@ -352,7 +362,7 @@ public class RestartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<Rest
         result.IsCancelled.ShouldBeFalse();
         result.Errors.Count.ShouldBe(1);
         var after = await dbContext.DownloadTaskPhotoImageFiles.SingleAsync(CancellationToken);
-        after.DownloadStatus.ShouldBe(DownloadStatus.Restarting);
+        after.DownloadStatus.ShouldBe(DownloadStatus.Completed);
         after.DataReceived.ShouldBe(256);
         after.FileName.ShouldNotBe("new.jpg");
         Mock.Mock<ICommandExecutor>().Verify();

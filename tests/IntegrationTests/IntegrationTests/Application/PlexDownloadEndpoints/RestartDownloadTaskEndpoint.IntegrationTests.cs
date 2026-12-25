@@ -18,86 +18,131 @@ public class RestartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
             {
                 x.PlexAccountCount = 1;
                 x.PlexServerCount = 1;
-                x.PlexMovieLibraryCount = 2;
-                x.MovieCount = 10;
+                x.PlexMovieLibraryCount = 1;
+                x.MovieCount = 1;
                 x.MovieDownloadTasksCount = 1;
                 x.DownloadFileSizeInMb = 1;
             };
         });
 
-        var downloadTaskToRestart = await container
-            .DbContext.DownloadTaskMovieFile.AsNoTracking()
-            .OrderBy(x => x.Id)
-            .FirstAsync(CancellationToken);
-
-        var seededMovieData = await container
-            .DbContext.PlexMovieData.AsNoTracking()
-            .Where(x => x.PlexLibraryId == downloadTaskToRestart.PlexLibraryId)
-            .OrderBy(x => x.Id)
-            .FirstOrDefaultAsync(CancellationToken);
-        seededMovieData.ShouldNotBeNull();
-
-        var seededDownloadTask = await container
-            .DbContext.DownloadTaskMovieFile.AsTracking()
-            .OrderBy(x => x.Id)
-            .FirstOrDefaultAsync(CancellationToken);
-        seededDownloadTask.ShouldNotBeNull();
-
-        await container
-            .DbContext.DownloadTaskMovieFile.Where(x => x.Id == seededDownloadTask.Id)
-            .ExecuteUpdateAsync(
-                x =>
-                    x.SetProperty(y => y.PlexApiRatingKey, _ => seededMovieData.PlexApiRatingKey)
-                        .SetProperty(y => y.PlexApiMediaId, _ => seededMovieData.PlexApiMediaId)
-                        .SetProperty(y => y.PlexApiPartId, _ => seededMovieData.PlexApiPartId)
-                        .SetProperty(y => y.FileLocationUrl, _ => seededMovieData.Key),
-                CancellationToken
+        using var db = container.DbContext;
+        var source = await db.PlexMovieData.Include(x => x.PlexMovie).SingleAsync(CancellationToken);
+        var movie = source.PlexMovie.ShouldNotBeNull();
+        var file = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        (key.PlexServerId, key.PlexLibraryId).ShouldBe((movie.PlexServerId, movie.PlexLibraryId));
+        db.Entry(file)
+            .CurrentValues.SetValues(
+                new
+                {
+                    movie.PlexApiRatingKey,
+                    source.PlexApiMediaId,
+                    source.PlexApiPartId,
+                    FileLocationUrl = "/old/part",
+                }
             );
-
-        var downloadTasks = await container.DbContext.GetAllDownloadTasksByServerAsync(
-            cancellationToken: CancellationToken
+        file.Title = "previous.mkv";
+        source.GetFileName.ShouldNotBe(file.Title);
+        file.FileName = "previous.mkv";
+        file.DownloadStatus = DownloadStatus.Completed;
+        file.DataReceived = file.DataTotal;
+        await db.SaveChangesAsync(CancellationToken);
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.Completed);
+        var destination = Path.Combine(
+            file.DirectoryMeta.DestinationRootPath,
+            movie.Title.SanitizeFolderName(),
+            source.GetFileName
         );
-        downloadTasks.Count.ShouldBe(1);
-        var downloadTask = downloadTasks[0].Children[0];
-
-        await container.DbContext.SetDownloadStatus(downloadTask.ToKey(), DownloadStatus.Completed);
+        var fileSystem = container.Resolve<IFileSystem>();
+        var previous = file.DownloadFilePath.RemoveReapTempSuffix();
+        byte[] completedBytes = [1, 4, 7];
+        fileSystem.Directory.CreateDirectory(file.DownloadDirectory);
+        await fileSystem.File.WriteAllBytesAsync(previous, completedBytes, CancellationToken);
+        fileSystem.File.Exists(destination).ShouldBeFalse();
+        var jobs = container.MockProgressHubService.JobStatusUpdateList;
+        using var client = container.GetApiClient();
+        await client.SignIn();
+        jobs.Where(x => x.JobType is JobTypes.DownloadJob or JobTypes.MoveDownloadFileJob).ShouldBeEmpty();
+        var refreshes = (
+            (MockNotificationHubService)container.Resolve<INotificationHubService>()
+        ).RefreshNotificationList;
+        var beforeRefresh = refreshes.Count(x => x == RefreshDataType.DownloadTasks);
 
         // Act
-        var client = container.GetApiClient();
-        await client.SignIn();
         var testResult = await client.PUTAsync<
             RestartDownloadTaskEndpoint,
             RestartDownloadTaskEndpointRequest,
             BaseResultDTO
-        >(new RestartDownloadTaskEndpointRequest { DownloadTaskGuid = downloadTask.Id });
-        testResult.Response.IsSuccessStatusCode.ShouldBeTrue(
-            await testResult.Response.Content.ReadAsStringAsync(CancellationToken)
-        );
-
-        var downloadTaskDb = await container.DbContext.GetDownloadTaskAsync(
-            downloadTask.Id,
-            cancellationToken: CancellationToken
-        );
-        downloadTaskDb.ShouldNotBeNull();
-        downloadTaskDb.DownloadStatus.ShouldBeOneOf(
-            DownloadStatus.Queued,
-            DownloadStatus.Downloading,
-            DownloadStatus.DownloadFinished,
-            DownloadStatus.Moving,
-            DownloadStatus.Completed
-        );
-
-        await WaitForDownloadStatusAsync(container, downloadTask.ToKey(), DownloadStatus.Completed, CancellationToken);
+        >(new RestartDownloadTaskEndpointRequest { DownloadTaskGuid = key.Id });
 
         // Assert
-        var result = testResult.Result;
-        result.IsSuccess.ShouldBeTrue();
-
-        downloadTaskDb = await container.DbContext.GetDownloadTaskAsync(
-            downloadTask.Id,
-            cancellationToken: CancellationToken
+        testResult.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        testResult.Result.IsSuccess.ShouldBeTrue();
+        testResult.Result.StatusCode.ShouldBe(200);
+        testResult.Result.Errors.ShouldBeEmpty();
+        refreshes.Count(x => x == RefreshDataType.DownloadTasks).ShouldBe(beforeRefresh + 1);
+        var patches = container.MockDownloadHubService.DownloadPatchList;
+        await WaitForDatabaseConditionAsync(
+            () =>
+                jobs.Any(x => x.JobType == JobTypes.DownloadJob && x.Status == JobStatus.Completed)
+                && jobs.Any(x => x.JobType == JobTypes.MoveDownloadFileJob && x.Status == JobStatus.Completed)
+                && patches.Any(p => p.Upserts.Any(x => x.Id == key.Id && x.Status == DownloadStatus.Completed)),
+            maxRetries: 40
         );
-        downloadTaskDb.ShouldNotBeNull();
-        downloadTaskDb.DownloadStatus.ShouldBe(DownloadStatus.Completed);
+        foreach (var type in new[] { JobTypes.DownloadJob, JobTypes.MoveDownloadFileJob })
+        {
+            var updates = jobs.Where(x => x.JobType == type).ToList();
+            updates.Select(x => x.Status).ShouldBe([JobStatus.Started, JobStatus.Completed]);
+            updates[1].Id.ShouldBe(updates[0].Id);
+            foreach (var update in updates)
+            {
+                var options = DefaultJsonSerializerOptions.ConfigStandard;
+                var payloadKey =
+                    type == JobTypes.DownloadJob
+                        ? System
+                            .Text.Json.JsonSerializer.Deserialize<DownloadJobPayload>(update.JsonString, options)
+                            ?.DownloadTaskKey
+                        : System
+                            .Text.Json.JsonSerializer.Deserialize<MoveDownloadFileJobPayload>(
+                                update.JsonString,
+                                options
+                            )
+                            ?.DownloadTaskKey;
+                payloadKey.ShouldBe(key);
+            }
+        }
+
+        using var after = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+        var saved = await after.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        (saved.ToKey(), saved.ParentId, saved.DownloadStatus).ShouldBe((key, file.ParentId, DownloadStatus.Completed));
+        saved.Title.ShouldBe(source.GetFileName);
+        var snapshot = await container.Resolve<IDownloadTaskUpdateDispatcher>().GetSnapshotAsync(CancellationToken);
+        var root = snapshot.Downloads.Single(x => x.Id == key.PlexServerId).Downloads.Single();
+        root.Id.ShouldBe(file.ParentId);
+        var leaf = root.Children.Single();
+        (leaf.Id, leaf.Title, leaf.Status).ShouldBe((key.Id, source.GetFileName, DownloadStatus.Completed));
+        (await after.DownloadTaskMovie.SingleAsync(CancellationToken)).DownloadStatus.ShouldBe(
+            DownloadStatus.Completed
+        );
+        (saved.FileName, saved.FileLocationUrl, saved.DestinationFilePath).ShouldBe(
+            (source.GetFileName, source.Key, destination)
+        );
+        const long size = 1024 * 1024;
+        (saved.DataTotal, saved.DataReceived, saved.FileDataTransferred, saved.CurrentFileTransferBytesOffset).ShouldBe(
+            (size, size, size, size)
+        );
+        saved.Percentage.ShouldBe(100);
+        fileSystem.FileInfo.New(destination).Length.ShouldBe(size);
+        (await fileSystem.File.ReadAllBytesAsync(previous, CancellationToken)).ShouldBe(completedBytes);
+        fileSystem.File.Exists(saved.DownloadFilePath).ShouldBeFalse();
+        fileSystem.File.Exists(saved.DownloadFilePath.RemoveReapTempSuffix()).ShouldBeFalse();
+        var last = patches
+            .Where(p => p.ServerId == key.PlexServerId)
+            .SelectMany(p => p.Upserts)
+            .Last(x => x.Id == key.Id);
+        (last.ParentId, last.Status, last.DataReceived, last.DataTotal, last.Percentage).ShouldBe(
+            (file.ParentId, DownloadStatus.Completed, size, size, 100m)
+        );
+        patches.SelectMany(p => p.DeletedIds).ShouldNotContain(key.Id);
     }
 }
