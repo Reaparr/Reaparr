@@ -30,6 +30,7 @@ public static partial class FakeData
     internal static Faker<DownloadTaskOtherVideo> GetDownloadTaskOtherVideo(Seed seed, FakeDataConfig config)
     {
         return _downloadTaskOtherVideoFaker
+            .Clone() // Isolate per-call child rules and random seed across parallel tests.
             .RuleFor(
                 x => x.Children,
                 _ =>

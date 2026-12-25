@@ -38,6 +38,7 @@ public static partial class FakeData
     internal static Faker<DownloadTaskTvShow> GetDownloadTaskTvShow(Seed seed, FakeDataConfig config)
     {
         return _downloadTaskTvShowFaker
+            .Clone() // Isolate per-call child rules and random seed across parallel tests.
             .UseSeed(seed.Next())
             .RuleFor(
                 x => x.DataTotal,
