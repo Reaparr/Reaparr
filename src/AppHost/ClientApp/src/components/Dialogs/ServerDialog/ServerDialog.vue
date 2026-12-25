@@ -3,7 +3,6 @@
 		class="server-dialog"
 		:name="DialogType.ServerSettingsDialog"
 		content-height="80"
-		:loading="loading"
 		cy="server-dialog-cy"
 		@opened="open"
 		@closed="close">
@@ -11,12 +10,8 @@
 			<EditableText
 				size="h5"
 				bold="medium"
-				:display-text="
-					$t('components.server-dialog.header', {
-						serverName: serverStore.getServerName(plexServer?.id ?? 0) ?? $t('general.error.unknown'),
-					})
-				"
-				:model-value="serverStore.getServerName(plexServerId)"
+				:display-text="$t('components.server-dialog.header', { serverName })"
+				:model-value="serverName"
 				:disabled="settingsStore.shouldMaskServerNames"
 				@update:model-value="onServerAliasSave" />
 		</template>
@@ -92,8 +87,10 @@
 							name="server-data"
 							data-cy="server-dialog-tab-content-1">
 							<ServerDataTabContent
-								:plex-server="plexServer"
-								:is-visible="isVisible" />
+								v-if="plexServer"
+								:key="`${plexServer.id}:${plexServer.publicAddress}:${plexServer.isEnabled}:${settingsStore.shouldMaskServerNames}`"
+								:plex-server="plexServer" />
+							<span v-else>{{ $t('general.error.invalid-server') }}</span>
 						</q-tab-panel>
 
 						<!-- Server Connections Tab Content	-->
@@ -168,7 +165,7 @@
 
 <script setup lang="ts">
 import { get, set } from '@vueuse/core';
-import type { PlexServerDTO } from '@dto';
+import { useSubscription } from '@vueuse/rxjs';
 import { DialogType } from '@enums';
 import { useServerStore, useLibraryStore, useDialogStore, useSettingsStore } from '@store';
 
@@ -181,9 +178,7 @@ const tabPositions: Record<string, number> = {
 	'server-stats': 5,
 };
 
-const loading = ref(false);
 const tabIndex = ref<string>('server-data');
-const plexServer = ref<PlexServerDTO | null>(null);
 const plexServerId = ref<number>(0);
 
 const serverStore = useServerStore();
@@ -194,7 +189,9 @@ const dialogStore = useDialogStore();
 const telemetry = useTelemetry();
 const statsActions = useTemplateRef<HTMLElement>('statsActions');
 
-const isVisible = computed((): boolean => plexServerId.value > 0);
+const plexServer = computed(() => serverStore.getServer(get(plexServerId)));
+const serverName = computed(() => serverStore.getServerName(get(plexServerId)));
+const isVisible = computed((): boolean => get(plexServerId) > 0);
 const selectedTab = computed({
 	get: () => get(tabIndex),
 	set: (value: string) => {
@@ -210,10 +207,6 @@ function open(event: unknown): void {
 		telemetry.serverOpened(newPlexServerId);
 	}
 	set(plexServerId, newPlexServerId);
-	set(loading, true);
-
-	set(plexServer, serverStore.getServer(newPlexServerId));
-	set(loading, false);
 }
 function close(): void {
 	dialogStore.closeDialog(DialogType.ServerSettingsDialog);

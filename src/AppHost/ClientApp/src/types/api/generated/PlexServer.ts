@@ -15,8 +15,10 @@ import { ContentType } from "./http-client";
 
 import type {
   BaseResultDTO,
+  PlexServerCapabilitiesDTO,
   PlexServerDTO,
   PlexServerDeletionDTO,
+  PlexServerLocationDTO,
   RefreshPlexAccountAccessRapportDTO,
   SetServerAliasRequest,
   SetServerEnabledRequest,
@@ -140,6 +142,29 @@ export class PlexServer {
   /**
    * No description
    * * @tags Plexserver
+   * @name GetPlexServerCapabilitiesEndpoint
+   * @request GET:/api/PlexServer/{plexServerId}/capabilities
+   * @secure
+   */
+  getPlexServerCapabilitiesEndpoint = (
+    plexServerId: number,
+    query?: {
+      cachedOnly?: boolean;
+    },
+    params: RequestParams = {},
+  ) =>
+    axiosObservable<PlexServerCapabilitiesDTO>({
+      url: `/api/PlexServer/${plexServerId}/capabilities`,
+      method: "GET",
+      params: query,
+      secure: true,
+      responseType: "json",
+      ...params,
+    }).pipe(apiCheckPipe<PlexServerCapabilitiesDTO>);
+
+  /**
+   * No description
+   * * @tags Plexserver
    * @name QueueInspectPlexServerJobEndpoint
    * @request GET:/api/PlexServer/{plexServerId}/inspect
    * @secure
@@ -155,6 +180,25 @@ export class PlexServer {
       responseType: "json",
       ...params,
     }).pipe(apiCheckPipe<BaseResultDTO>);
+
+  /**
+   * No description
+   * * @tags Plexserver
+   * @name GetPlexServerLocationEndpoint
+   * @request GET:/api/PlexServer/{plexServerId}/location
+   * @secure
+   */
+  getPlexServerLocationEndpoint = (
+    plexServerId: number,
+    params: RequestParams = {},
+  ) =>
+    axiosObservable<PlexServerLocationDTO>({
+      url: `/api/PlexServer/${plexServerId}/location`,
+      method: "GET",
+      secure: true,
+      responseType: "json",
+      ...params,
+    }).pipe(apiCheckPipe<PlexServerLocationDTO>);
 
   /**
    * No description
@@ -324,9 +368,25 @@ export class PlexServerPaths {
   static getPlexServerByIdEndpoint = (plexServerId: number) =>
     queryString.stringifyUrl({ url: `/api/PlexServer/${plexServerId}` });
 
+  static getPlexServerCapabilitiesEndpoint = (
+    plexServerId: number,
+    query?: {
+      cachedOnly?: boolean;
+    },
+  ) =>
+    queryString.stringifyUrl({
+      url: `/api/PlexServer/${plexServerId}/capabilities`,
+      query,
+    });
+
   static queueInspectPlexServerJobEndpoint = (plexServerId: number) =>
     queryString.stringifyUrl({
       url: `/api/PlexServer/${plexServerId}/inspect`,
+    });
+
+  static getPlexServerLocationEndpoint = (plexServerId: number) =>
+    queryString.stringifyUrl({
+      url: `/api/PlexServer/${plexServerId}/location`,
     });
 
   static setPreferredPlexServerConnectionEndpoint = (
