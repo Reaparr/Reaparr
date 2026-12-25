@@ -1,0 +1,80 @@
+namespace Reaparr.Application.UnitTests;
+
+public class SendNotificationResultHandlerUnitTests : BaseUnitTest<SendNotificationResultHandler>
+{
+    [Test]
+    public async Task ShouldCommitTheEntireBatchBeforeFirstDelivery_WhenTwoErrorsHaveTheSameMessage()
+    {
+        // Arrange
+        await SetupDatabase(53112);
+        var notification = new SendNotificationResult(Result.Fail("Move failed").WithError("Move failed"));
+        using var db = IDbContext;
+        (await db.Notifications.AnyAsync(CancellationToken)).ShouldBeFalse();
+        var delivered = new List<int>();
+        var hub = Mock.Mock<INotificationHubService>();
+        hub.Setup(x => x.SendNotificationAsync(It.Is<Notification>(n => n.Message == "Move failed" && n.Id > 0)))
+            .Returns<Notification>(async item =>
+            {
+                using var observed = IDbContext;
+                var committed = await observed.Notifications.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+                committed.Select(x => x.Message).ShouldBe(["Move failed", "Move failed"]);
+                var row = committed.Single(x => x.Id == item.Id);
+                (row.Level, row.Hidden, row.CreatedAt).ShouldBe((NotificationLevel.Error, false, item.CreatedAt));
+                delivered.Add(item.Id);
+            })
+            .Verifiable(Times.Exactly(2));
+
+        // Act
+        await Sut.HandleAsync(notification, CancellationToken);
+
+        // Assert
+        var ids = await db.Notifications.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken);
+        delivered.Order().ShouldBe(ids);
+        hub.Verify();
+    }
+
+    [Test]
+    public async Task ShouldNotPersistOrDeliverErrors_WhenCancelledBeforeSaving()
+    {
+        // Arrange
+        await SetupDatabase(53113);
+        using var db = IDbContext;
+        db.Notifications.Add(
+            new Notification
+            {
+                Id = 9010,
+                Message = "Existing",
+                Hidden = true,
+            }
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        var notification = new SendNotificationResult(Result.Fail("First").WithError("Second"));
+        var cancelled = new CancellationToken(true);
+        var handler = Sut;
+
+        // Act
+        await Should.ThrowAsync<OperationCanceledException>(() => handler.HandleAsync(notification, cancelled));
+
+        // Assert
+        using var after = IDbContext;
+        (
+            await after
+                .Notifications.Select(x => new
+                {
+                    x.Id,
+                    x.Message,
+                    x.Hidden,
+                })
+                .SingleAsync(CancellationToken)
+        ).ShouldBe(
+            new
+            {
+                Id = 9010,
+                Message = "Existing",
+                Hidden = true,
+            }
+        );
+        Mock.Mock<INotificationHubService>()
+            .Verify(x => x.SendNotificationAsync(It.IsAny<Notification>()), Times.Never());
+    }
+}
