@@ -104,6 +104,115 @@ public class GetAllDownloadTasksEndpointIntegrationTests : BaseIntegrationTests
     }
 
     [Test]
+    public async Task ShouldLinkOnlyUniqueLocalSources_WhenServersShareAMovieRatingKey()
+    {
+        // Arrange
+        using var container = await CreateContainer(45485868, config =>
+        {
+            config.DatabaseOptions = options =>
+            {
+                options.PlexServerCount = 2;
+                options.PlexMovieLibraryCount = 2;
+                options.MovieCount = 2;
+                options.MovieDownloadTasksCount = 3;
+                options.IncludeMultiPartMovies = true;
+            };
+        });
+        using var db = container.DbContext;
+        var tasks = await db
+            .DownloadTaskMovie.AsTracking()
+            .Include(x => x.Children)
+            .OrderBy(x => x.PlexApiRatingKey)
+            .ToArrayAsync(CancellationToken);
+        var linked = tasks[0];
+        var ambiguous = tasks[1];
+        var missing = tasks[2];
+        var movies = await db.PlexMovies.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var local = movies.First(x => x.PlexLibraryId == linked.PlexLibraryId);
+        var remote = movies.First(x => x.PlexServerId != linked.PlexServerId);
+        var otherLibrary = movies.First(x =>
+            x.PlexServerId == linked.PlexServerId && x.PlexLibraryId != linked.PlexLibraryId
+        );
+        ambiguous.PlexServerId = remote.PlexServerId;
+        ambiguous.PlexLibraryId = remote.PlexLibraryId;
+        missing.PlexLibraryId = otherLibrary.PlexLibraryId;
+        foreach (var task in tasks)
+        {
+            task.DownloadStatus = DownloadStatus.MovePaused;
+            task.Children.Count.ShouldBe(2);
+            foreach (var part in task.Children)
+            {
+                part.PlexServerId = task.PlexServerId;
+                part.PlexLibraryId = task.PlexLibraryId;
+                part.DownloadStatus = DownloadStatus.MovePaused;
+                part.DataTotal = part.DataReceived = 100;
+                part.FileDataTransferred = 25;
+                part.TimeRemaining = 12;
+            }
+        }
+        await db.SaveChangesAsync(CancellationToken);
+        var ratingKey = local.PlexApiRatingKey;
+        (
+            await db.DownloadTaskMovie.ExecuteUpdateAsync(
+                setters => setters.SetProperty(x => x.PlexApiRatingKey, ratingKey),
+                CancellationToken
+            )
+        ).ShouldBe(3);
+        (
+            await db
+                .PlexMovies.Where(x => x.PlexLibraryId == remote.PlexLibraryId)
+                .ExecuteUpdateAsync(
+                    setters => setters.SetProperty(x => x.PlexApiRatingKey, ratingKey),
+                    CancellationToken
+                )
+        ).ShouldBe(2);
+        var matches = await db
+            .PlexMovies.Where(x => x.PlexApiRatingKey == ratingKey)
+            .Select(x => x.PlexLibraryId)
+            .ToListAsync(CancellationToken);
+        matches.Order().ShouldBe(new[] { local.PlexLibraryId, remote.PlexLibraryId, remote.PlexLibraryId }.Order());
+        using var client = container.GetApiClient();
+        await client.SignIn();
+
+        // Act
+        var response = await client.GETAsync<GetAllDownloadTasksEndpoint, ResultDTO<DownloadSnapshotDTO>>();
+
+        // Assert
+        response.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (response.Result.IsSuccess, response.Result.Errors.Count).ShouldBe((true, 0));
+        var snapshot = response.Result.Value.ShouldNotBeNull();
+        snapshot.PatchSequenceByServer.ShouldBeEmpty();
+        var servers = snapshot.Downloads.ToDictionary(x => x.Id);
+        servers.Count.ShouldBe(2);
+        servers[linked.PlexServerId].DownloadableTasksCount.ShouldBe(4);
+        servers[ambiguous.PlexServerId].DownloadableTasksCount.ShouldBe(2);
+        foreach (var task in tasks)
+        {
+            var root = servers[task.PlexServerId].Downloads.Single(x => x.Id == task.Id);
+            root.Children.Select(x => x.Id).Order().ShouldBe(task.Children.Select(x => x.Id).Order());
+            (root.DataReceived, root.DataTotal).ShouldBe((200L, 200L));
+            foreach (var row in root.Children.Prepend(root))
+            {
+                row.MediaId.ShouldBe(task.Id == linked.Id ? local.Id : null);
+                row.PlexLibraryId.ShouldBe(task.Id == linked.Id ? local.PlexLibraryId : null);
+                (row.Status, row.Percentage, row.DownloadSpeed, row.TimeRemaining).ShouldBe(
+                    (DownloadStatus.MovePaused, 25m, 0L, 0)
+                );
+            }
+        }
+        using var after = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+        var files = await after.DownloadTaskMovieFile.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        files
+            .Select(x => (x.Id, x.ParentId, x.PlexServerId, x.PlexLibraryId, x.FileDataTransferred, x.TimeRemaining))
+            .ShouldBe(
+                tasks
+                    .SelectMany(x => x.Children)
+                    .OrderBy(x => x.Id)
+                    .Select(x => (x.Id, x.ParentId, x.PlexServerId, x.PlexLibraryId, 25L, 12))
+            );
+    }
+
+    [Test]
     public async Task ShouldReturnEmptySnapshotWithoutMutatingPersistence_WhenNoTasksAreAvailable()
     {
         // Arrange

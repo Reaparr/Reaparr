@@ -989,53 +989,54 @@ public class DbContextExtensionsDownloadTasksUnitTests : BaseUnitTest
             config.PlexAccountCount = 1;
         });
         var db = IDbContext;
-        var server = await db.PlexServers.FirstAsync(CancellationToken);
+        var server = await db.PlexServers.SingleAsync(CancellationToken);
+        (await db.PlexServerConnections.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await db.PlexAccountServers.SingleAsync(CancellationToken)).PlexServerId.ShouldBe(server.Id);
 
         // Act
         var result = await db.GetDownloadUrl(server.Id, "/file", CancellationToken);
 
         // Assert
         result.IsFailed.ShouldBeTrue();
+        result.Errors.Single().Message.ShouldContain("no connections available");
+        result.HasStatusCode().ShouldBeFalse();
     }
 
     [Test]
     public async Task ShouldFail_GetDownloadUrl_WhenNoTokenAvailable()
     {
         // Arrange
-        var seed = await SetupDatabase(335522, config =>
+        await SetupDatabase(335522, config =>
         {
-            config.PlexServerCount = 1;
-            config.PlexServerConnectionPerServerCount = 0;
-            config.PlexAccountCount = 0;
+            config.PlexServerCount = 2;
+            config.PlexServerConnectionPerServerCount = 1;
+            config.PlexAccountCount = 1;
         });
-
         var db = IDbContext;
-        var server = await db.PlexServers.FirstAsync(CancellationToken);
-        var conn = FakeData.GetPlexServerConnections(seed).Generate();
-        conn = new PlexServerConnection
-        {
-            Protocol = "http",
-            Address = conn.Address,
-            Port = conn.Port,
-            Url = $"http://{conn.Address}:{conn.Port}",
-            Local = false,
-            Relay = false,
-            IPv4 = true,
-            IPv6 = false,
-            IsCustom = false,
-            PlexServerId = server.Id,
-        };
-        conn.LatestConnectionStatus = FakeData.GetPlexServerStatus(seed).Generate();
-        conn.LatestConnectionStatus.PlexServerId = server.Id;
-        conn.LatestConnectionStatus.PlexServerConnectionId = conn.Id;
-        db.PlexServerConnections.Add(conn);
+        var access = await db.PlexAccountServers.OrderBy(x => x.PlexServerId).ToArrayAsync(CancellationToken);
+        access.Length.ShouldBe(2);
+        var target = access[0];
+        var control = access[1];
+        target.PlexServerId.ShouldNotBe(control.PlexServerId);
+        db.PlexAccountServers.Remove(target);
         await db.SaveChangesAsync(CancellationToken);
+        var connection = await db
+            .PlexServerConnections.Include(x => x.LatestConnectionStatus)
+            .SingleAsync(x => x.PlexServerId == target.PlexServerId, CancellationToken);
+        connection.IsOnline.ShouldBeTrue();
 
         // Act
-        var result = await db.GetDownloadUrl(server.Id, "/file", CancellationToken);
+        var result = await db.GetDownloadUrl(target.PlexServerId, "/file", CancellationToken);
 
         // Assert
         result.IsFailed.ShouldBeTrue();
+        result.Errors.Single().Message.ShouldContain("authenticationToken");
+        result.HasPlex401UnauthorizedError().ShouldBeTrue();
+        result.Has401UnauthorizedError().ShouldBeFalse();
+        var remaining = await db.PlexAccountServers.SingleAsync(CancellationToken);
+        (remaining.PlexServerId, remaining.PlexAccountId, remaining.AuthToken).ShouldBe(
+            (control.PlexServerId, control.PlexAccountId, control.AuthToken)
+        );
     }
 
     [Test]
