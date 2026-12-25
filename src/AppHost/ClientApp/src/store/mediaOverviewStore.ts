@@ -628,6 +628,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 			}
 		},
 		changeAllMediaOverviewType(mediaType: PlexMediaType) {
+			const previousType = settingsStore.displaySettings.allOverviewViewMode;
 			settingsStore.displaySettings.allOverviewViewMode = mediaType;
 			if (mediaType === PlexMediaType.PhotoAlbum) {
 				actions.clearLibraryMediaData(0);
@@ -637,6 +638,10 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 				normalizeUnsupportedSort();
 				set(sortQuery, undefined);
 				return;
+			}
+			// Music and video genre IDs come from different catalogs.
+			if ((previousType === PlexMediaType.MusicArtist) !== (mediaType === PlexMediaType.MusicArtist)) {
+				set(genreIdQuery, undefined);
 			}
 			useSubscription(actions.initializeLibrary(0).subscribe());
 		},

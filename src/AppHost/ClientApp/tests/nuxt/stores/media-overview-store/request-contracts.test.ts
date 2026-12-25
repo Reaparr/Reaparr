@@ -258,6 +258,40 @@ describe('MediaOverviewStore - Request Contracts', () => {
 		expect(get(sortQuery)).toBe(`${SortType.AudioQuality}:asc`);
 	});
 
+	test.each([
+		{ from: PlexMediaType.Movie, to: PlexMediaType.MusicArtist, genreId: undefined },
+		{ from: PlexMediaType.MusicArtist, to: PlexMediaType.OtherVideos, genreId: undefined },
+		{ from: PlexMediaType.Movie, to: PlexMediaType.TvShow, genreId: 31 },
+	])('Should restore only compatible filters on the first request from $from to $to', async ({ from, to, genreId }) => {
+		// Arrange
+		useSettingsStore().displaySettings.allOverviewViewMode = from;
+		set(useRouteQuery('q', ''), '9');
+		set(useRouteQuery('audioLanguage', ''), 'eng');
+		const store = setSortMetadata(from);
+		mockMediaResponse();
+		await subscribeSpyTo(store.setGenreFilter(31)).onComplete();
+		expect(lastMediaRequest().params.genreId).toBe(31);
+		expect(get(useRouteQuery('genreId', 0))).toBe(31);
+		mock.onGet('/api/PlexLibrary/0/metadata').reply(200, generateResultDTO({
+			...store.metadataList, genres: [{ id: 31, name: 'Destination genre' }], genreCount: 1, supportedSorts: generateSupportedSorts(to),
+		}));
+		mock.onGet('/api/PlexLibrary/0/metadata-filter').reply(200, generateResultDTO({
+			countries: [], genres: [31], roles: [], qualities: [], audioLanguages: ['eng'], subtitleLanguages: [],
+		}));
+
+		// Act
+		store.changeAllMediaOverviewType(to);
+		await flushPromises();
+
+		// Assert
+		const requests = mock.history.get.filter((request) => request.url === '/api/PlexMedia');
+		expect(requests).toHaveLength(2);
+		expect(lastMediaRequest().params).toMatchObject({ mediaType: to, q: '9', audioLanguage: 'eng' });
+		expect(lastMediaRequest().params.genreId).toBe(genreId);
+		expect(store.metadata.genreId).toBe(genreId ?? 0);
+		expect(get(useRouteQuery('genreId', 0))).toBe(genreId ?? 0);
+	});
+
 	test('Should preserve supported audio sorting and reset it after switching to a family without audio capability', async () => {
 		// Arrange
 		const settingsStore = useSettingsStore();

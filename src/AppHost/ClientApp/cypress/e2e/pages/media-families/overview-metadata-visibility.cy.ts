@@ -28,6 +28,7 @@ function setupVisibilityFixture(roles = [{ id: 11, name: 'Ada' }, { id: 33, name
 				settings.generalSettings.hideMediaFromOfflineServers = false;
 				settings.displaySettings.allOverviewViewMode = PlexMediaType.Movie;
 				settings.displaySettings.movieViewMode = ViewMode.Table;
+				settings.displaySettings.musicArtistViewMode = ViewMode.Table;
 				return settings;
 			},
 		},
@@ -54,7 +55,9 @@ function setupVisibilityFixture(roles = [{ id: 11, name: 'Ada' }, { id: 33, name
 		cy.intercept({ method: 'GET', pathname: '/api/PlexLibrary/0/metadata' }, (request) => {
 			const deferred = request.query.excludeRoles === 'true';
 			request.alias = deferred ? `scopeMetadata-${request.query.filterOwnedMedia}-${request.query.filterOfflineMedia}` : 'roles';
-			const available = visibleGenres(request.query);
+			const available = request.query.mediaType === PlexMediaType.MusicArtist
+				? [{ id: 11, name: 'Jazz' }, { id: 22, name: 'Rock' }]
+				: visibleGenres(request.query);
 			const metadata: PlexMediaMetadataDTO = {
 				mediaCount: available.length, genres: available, genreCount: available.length,
 				countries: [{ id: 11, name: 'France' }, { id: 33, name: 'Poland' }], countryCount: 2,
@@ -71,6 +74,14 @@ function setupVisibilityFixture(roles = [{ id: 11, name: 'Ada' }, { id: 33, name
 		});
 		cy.intercept({ method: 'GET', pathname: '/api/PlexMedia' }, (request) => {
 			request.alias = `scopeMedia-${request.query.filterOwnedMedia}-${request.query.filterOfflineMedia}`;
+			if (request.query.mediaType === PlexMediaType.MusicArtist) {
+				const artists = movies.slice(0, 2).map((item, index) => ({
+					...item, type: PlexMediaType.MusicArtist, title: index === 0 ? 'Jazz artist' : 'Rock artist',
+				}));
+				const matches = artists.filter((item) => !request.query.genreId || item.id === Number(request.query.genreId));
+				request.reply({ statusCode: 200, body: generateResultDTO(generatePlexMediaStatisticsDTO(matches)), ...headers });
+				return;
+			}
 			const availableIds = visibleGenres(request.query).map((genre) => genre.id);
 			const { audioLanguage, subtitleLanguage } = request.query;
 			const selectedMovies = movies.filter((movie) => availableIds.includes(movie.id)
@@ -298,6 +309,23 @@ describe('All-media metadata visibility', () => {
 		cy.getCy('media-filter-favorite-roles-1000').should('have.attr', 'aria-pressed', 'false');
 		cy.getCy('media-filter-roles-1').click();
 		cy.wait('@scopeMedia-false-false').its('request.query').should('include', { roleId: '1' });
+	});
+
+	it('drops a movie genre before requesting music even when the genre ID exists in both catalogs', () => {
+		setupVisibilityFixture();
+		cy.visit(route('/?genreId=11'));
+		cy.wait('@scopeMedia-false-false').its('request.query').should('include', { mediaType: PlexMediaType.Movie, genreId: '11' });
+		cy.getCy('media-filter-chip-genreId').filter(':visible').should('contain.text', genres[0]!.name);
+		cy.getCy('media-overview-bar-header').find('.media-overview-bar-header__item').click();
+		cy.getCy(`media-overview-type-${PlexMediaType.MusicArtist}`).click();
+		cy.wait('@scopeMedia-false-false').its('request.query').should('include', { mediaType: PlexMediaType.MusicArtist }).and('not.have.property', 'genreId');
+		cy.location('search').should('not.include', 'genreId');
+		cy.getCy('media-filter-chip-genreId').should('not.exist');
+		cy.contains('Rock artist').should('be.visible');
+		cy.wait('@scopeSettings-false-false').its('request.body.displaySettings.allOverviewViewMode').should('eq', PlexMediaType.MusicArtist);
+		cy.reload();
+		cy.wait('@scopeMedia-false-false').its('request.query').should('include', { mediaType: PlexMediaType.MusicArtist }).and('not.have.property', 'genreId');
+		cy.contains('Rock artist').should('be.visible');
 	});
 
 	it('filters by audio and subtitle languages and removes the audio chip', () => {
