@@ -5,6 +5,14 @@ namespace Reaparr.Application;
 /// </summary>
 public record RecoverInterruptedDownloadsCommand : ICommand<Result>;
 
+public class RecoverInterruptedDownloadsCommandValidator : AbstractValidator<RecoverInterruptedDownloadsCommand>
+{
+    public RecoverInterruptedDownloadsCommandValidator()
+    {
+        RuleFor(x => x).NotNull();
+    }
+}
+
 public class RecoverInterruptedDownloadsCommandHandler : ICommandHandler<RecoverInterruptedDownloadsCommand, Result>
 {
     private readonly ILogger _log;
@@ -62,6 +70,9 @@ public class RecoverInterruptedDownloadsCommandHandler : ICommandHandler<Recover
                 );
             var key = zombie.ToKey();
             await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(key, resetStatus, cancellationToken);
+            if (cancellationToken.IsCancellationRequested)
+                return ResultExtensions.TaskIsCancelled(nameof(RecoverInterruptedDownloadsCommand));
+
             attempted.Add(key);
         }
 

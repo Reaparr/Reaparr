@@ -162,4 +162,106 @@ public class RecoverInterruptedDownloadsCommandMovieUnitTests : BaseUnitTest<Rec
         dispatcher.Verify();
         dispatcher.VerifyNoOtherCalls();
     }
+
+    [Test]
+    [Arguments(1)]
+    [Arguments(2)]
+    public async Task ShouldStopRecoveryAndReportCancellation_WhenCancelledDuringDispatch(int fileCount)
+    {
+        // Arrange
+        await SetupDatabase(68134, config => config.MovieDownloadTasksCount = fileCount);
+        var db = IDbContext;
+        var files = await db.DownloadTaskMovieFile.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        files.Count.ShouldBe(fileCount);
+        var keys = files.Select(file => file.ToKey()).ToArray();
+        foreach (var key in keys)
+            (await db.SetDownloadStatus(key, DownloadStatus.Downloading)).ShouldBe(1);
+
+        using var cts = new CancellationTokenSource();
+        var token = cts.Token;
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher
+            .Setup(x =>
+                x.OnStatusChangedAsync(
+                    It.Is<DownloadTaskKey>(key => keys.Contains(key)),
+                    DownloadStatus.AutoPaused,
+                    token
+                )
+            )
+            .Callback(cts.Cancel)
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.ExecuteAsync(new RecoverInterruptedDownloadsCommand(), token);
+
+        // Assert
+        result.IsCancelled.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        dispatcher.Verify();
+        dispatcher.VerifyNoOtherCalls();
+        foreach (var key in keys)
+            (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.Downloading);
+    }
+
+    [Test]
+    [Arguments(DownloadStatus.DownloadFinished)]
+    [Arguments(DownloadStatus.MovePaused)]
+    [Arguments(DownloadStatus.MoveError)]
+    [Arguments(DownloadStatus.Completed)]
+    public async Task ShouldPreserveSiblingStatusAndProgress_WhenRecoveringMovingMoviePart(DownloadStatus siblingStatus)
+    {
+        // Arrange
+        await SetupDatabase(68120, config =>
+        {
+            config.MovieDownloadTasksCount = 1;
+            config.IncludeMultiPartMovies = true;
+        });
+        var db = IDbContext;
+        var movie = await db.DownloadTaskMovie.AsTracking().IncludeAll().SingleAsync(CancellationToken);
+        var files = movie.Children.OrderBy(x => x.Id).ToArray();
+        files.Length.ShouldBe(2);
+        files[0].DownloadStatus = siblingStatus;
+        files[0].DataReceived = 777;
+        files[0].FileDataTransferred = 555;
+        files[0].CurrentFileTransferBytesOffset = 333;
+        files[1].DownloadStatus = DownloadStatus.Moving;
+        files[1].DataReceived = 444;
+        files[1].FileDataTransferred = 222;
+        files[1].CurrentFileTransferBytesOffset = 111;
+        await db.SaveChangesAsync(CancellationToken);
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
+        var notifications = Mock.Mock<INotificationIntegration>();
+        notifications
+            .Setup(x =>
+                x.TrackDownloadPausedAsync(files[1].Id, DownloadTaskType.MovieData, DownloadStatus.AutoMovePaused)
+            )
+            .ReturnsAsync(true)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.ExecuteAsync(new RecoverInterruptedDownloadsCommand(), CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var after = await db.DownloadTaskMovieFile.AsNoTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        after
+            .Select(x =>
+                (
+                    x.Id,
+                    x.ParentId,
+                    x.DownloadStatus,
+                    x.DataReceived,
+                    x.FileDataTransferred,
+                    x.CurrentFileTransferBytesOffset
+                )
+            )
+            .ShouldBe([
+                (files[0].Id, movie.Id, siblingStatus, 777L, 555L, 333L),
+                (files[1].Id, movie.Id, DownloadStatus.AutoMovePaused, 444L, 222L, 111L),
+            ]);
+        notifications.Verify();
+        notifications.VerifyNoOtherCalls();
+    }
 }
