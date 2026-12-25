@@ -988,6 +988,10 @@ public class SearchTvShowCommandUnitTests : BaseCommandUnitTest<SearchTvShowComm
 
     private async Task<Result<TorznabMediaSearchResponseDTO>> ExecuteCommandAsync(SearchTvShowCommand command)
     {
+        await IDbContext.PlexServers.ExecuteUpdateAsync(
+            x => x.SetProperty(s => s.OwnedOverride, false),
+            CancellationToken
+        );
         var networkSettings = Mock.Mock<INetworkSettings>();
         networkSettings.SetupGet(x => x.Url).Returns("http://localhost").Verifiable(Times.AtMostOnce());
 
