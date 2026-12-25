@@ -521,6 +521,22 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
         updatedQueueItem.IsServerOffline.ShouldBeFalse();
         Mock.Mock<IScheduler>().Verify(x => x.Interrupt(jobKey, It.IsAny<CancellationToken>()), Times.Exactly(2));
         Mock.Mock<IScheduler>().Verify();
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x =>
+                    x.LibrarySyncCancellationProcessed(
+                        It.Is<LibrarySyncJobQueue>(q =>
+                            q.PlexServerId == library.PlexServerId
+                            && q.PlexLibraryId == library.Id
+                            && q.CreatedAt == createdAt
+                        ),
+                        It.Is<ResultBase>(r => r.IsSuccess && r.Errors.Count == 0),
+                        true,
+                        LibrarySyncJobStatus.Cancelled,
+                        false
+                    ),
+                Times.Once()
+            );
         Mock.Mock<INotificationHubService>().Verify();
         Mock.Mock<ICommandExecutor>().Verify();
     }
@@ -615,5 +631,188 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
         Mock.Mock<IScheduler>().Verify();
         Mock.Mock<INotificationHubService>().Verify();
         Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldPreserveNewerTerminalHistory_WhenSuccessorCompletesDuringCancellation()
+    {
+        // Arrange
+        await SetupDatabase(3108, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+        });
+        var dbContext = IDbContext;
+        var library = dbContext.PlexLibraries.Single();
+        var createdAt = new DateTime(2026, 10, 3, 12, 0, 0, DateTimeKind.Utc);
+        var successorCreatedAt = createdAt.AddMinutes(2);
+        var successorStartedAt = successorCreatedAt.AddSeconds(1);
+        var successorCompletedAt = successorCreatedAt.AddMinutes(1);
+        await dbContext.LibrarySyncJobQueues.AddAsync(
+            new LibrarySyncJobQueue
+            {
+                PlexServerId = library.PlexServerId,
+                PlexLibraryId = library.Id,
+                Priority = 1,
+                Status = LibrarySyncJobStatus.Queued,
+                CreatedAt = createdAt,
+            },
+            CancellationToken
+        );
+        await dbContext.SaveChangesAsync(CancellationToken);
+        var before = await dbContext.LibrarySyncJobQueues.AsNoTracking().SingleAsync(CancellationToken);
+        before.CreatedAt.ShouldBe(createdAt);
+        before.Status.ShouldBe(LibrarySyncJobStatus.Queued);
+        var jobKey = LibrarySyncJob.GetJobKey(library.PlexServerId, library.Id);
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync("test-scheduler")
+            .Verifiable(Times.Once());
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.Interrupt(jobKey, CancellationToken))
+            .ReturnsAsync(false)
+            .Verifiable(Times.Exactly(2));
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.DeleteJob(jobKey, CancellationToken))
+            .ReturnsAsync(false)
+            .Verifiable(Times.Once());
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), It.IsAny<CancellationToken>()))
+            .Returns(
+                async (FireInstanceQuery _, CancellationToken token) =>
+                {
+                    waiting.TrySetResult();
+                    await resume.Task.WaitAsync(token);
+                    return new PagedResult<FireInstance>([], false);
+                }
+            )
+            .Verifiable(Times.Once());
+
+        // Act
+        var cancel = TestHandlerExecuteAsync(new CancelLibrarySyncJobCommand(library.Id));
+        try
+        {
+            await Task.WhenAny(waiting.Task, cancel).WaitAsync(CancellationToken);
+            waiting.Task.IsCompletedSuccessfully.ShouldBeTrue();
+            await dbContext.LibrarySyncJobQueues.ExecuteUpdateAsync(
+                s =>
+                    s.SetProperty(x => x.CreatedAt, successorCreatedAt)
+                        .SetProperty(x => x.Status, LibrarySyncJobStatus.Completed)
+                        .SetProperty(x => x.StartedAt, successorStartedAt)
+                        .SetProperty(x => x.CompletedAt, successorCompletedAt),
+                CancellationToken
+            );
+        }
+        finally
+        {
+            resume.TrySetResult();
+        }
+        var result = await cancel;
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var retainedHistory = await dbContext.LibrarySyncJobQueues.AsNoTracking().SingleAsync(CancellationToken);
+        retainedHistory.PlexServerId.ShouldBe(library.PlexServerId);
+        retainedHistory.PlexLibraryId.ShouldBe(library.Id);
+        retainedHistory.Status.ShouldBe(LibrarySyncJobStatus.Completed);
+        retainedHistory.CreatedAt.ShouldBe(successorCreatedAt);
+        retainedHistory.CompletedAt.ShouldBe(successorCompletedAt);
+        retainedHistory.StartedAt.ShouldBe(successorStartedAt);
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x =>
+                    x.LibrarySyncCancellationProcessed(
+                        It.Is<LibrarySyncJobQueue>(q => q.PlexLibraryId == library.Id && q.CreatedAt == createdAt),
+                        It.Is<ResultBase>(r => r.IsSuccess && r.Errors.Count == 0),
+                        false,
+                        LibrarySyncJobStatus.Completed,
+                        true
+                    ),
+                Times.Once()
+            );
+        Mock.Mock<IScheduler>().Verify();
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ShouldReturnWaitFailure_WhenCompletionWaitThrowsNonCancellation()
+    {
+        // Arrange
+        await SetupDatabase(3109, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+        });
+        var dbContext = IDbContext;
+        var library = dbContext.PlexLibraries.Single();
+        var createdAt = new DateTime(2026, 10, 3, 12, 0, 0, DateTimeKind.Utc);
+        var startedAt = createdAt.AddMinutes(1);
+        await dbContext.LibrarySyncJobQueues.AddAsync(
+            new LibrarySyncJobQueue
+            {
+                PlexServerId = library.PlexServerId,
+                PlexLibraryId = library.Id,
+                Priority = 1,
+                Status = LibrarySyncJobStatus.Processing,
+                CreatedAt = createdAt,
+                StartedAt = startedAt,
+            },
+            CancellationToken
+        );
+        await dbContext.SaveChangesAsync(CancellationToken);
+        var jobKey = LibrarySyncJob.GetJobKey(library.PlexServerId, library.Id);
+
+        var before = await dbContext.LibrarySyncJobQueues.AsNoTracking().SingleAsync(CancellationToken);
+        before.Status.ShouldBe(LibrarySyncJobStatus.Processing);
+        before.StartedAt.ShouldBe(startedAt);
+        var failure = new InvalidOperationException("Scheduler firing query failed");
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync("test-scheduler")
+            .Verifiable(Times.Once());
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.Interrupt(jobKey, CancellationToken))
+            .ReturnsAsync(true)
+            .Verifiable(Times.Once());
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), It.IsAny<CancellationToken>()))
+            .Returns(() => ValueTask.FromException<PagedResult<FireInstance>>(failure))
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new CancelLibrarySyncJobCommand(library.Id));
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.Count.ShouldBe(1);
+        result.Errors.Single().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(failure);
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x =>
+                    x.LibrarySyncCancellationProcessed(
+                        It.Is<LibrarySyncJobQueue>(q => q.PlexLibraryId == library.Id && q.CreatedAt == createdAt),
+                        result,
+                        true,
+                        null,
+                        false
+                    ),
+                Times.Once()
+            );
+        var retainedQueueItem = await dbContext.LibrarySyncJobQueues.AsNoTracking().SingleAsync(CancellationToken);
+        retainedQueueItem.PlexServerId.ShouldBe(library.PlexServerId);
+        retainedQueueItem.PlexLibraryId.ShouldBe(library.Id);
+        retainedQueueItem.Status.ShouldBe(LibrarySyncJobStatus.Processing);
+        retainedQueueItem.CreatedAt.ShouldBe(createdAt);
+        retainedQueueItem.StartedAt.ShouldBe(startedAt);
+        retainedQueueItem.CompletedAt.ShouldBeNull();
+        Mock.Mock<IScheduler>().Verify();
+        Mock.Mock<IScheduler>().Verify(x => x.DeleteJob(jobKey, It.IsAny<CancellationToken>()), Times.Never());
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
     }
 }
