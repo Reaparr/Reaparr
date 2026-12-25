@@ -7,8 +7,15 @@
 		@opened="onOpened"
 		@closed="onClosed">
 		<template #top-row>
-			<!-- The total progress -->
+			<div
+				v-if="terminalMessage"
+				role="status"
+				class="q-ma-md"
+				data-cy="check-server-connection-dialog-result">
+				{{ terminalMessage }}
+			</div>
 			<ProgressComponent
+				v-else
 				class="q-ma-md"
 				circular-mode
 				data-cy="check-server-connection-dialog-progress"
@@ -21,7 +28,7 @@
 		<template #default>
 			<div>
 				<q-tree
-					v-if="plexServerNodes.length > 0"
+					v-if="!terminalMessage && plexServerNodes.length > 0"
 					v-model:expanded="expanded"
 					:nodes="plexServerNodes"
 					node-key="index"
@@ -208,6 +215,13 @@ const connectionProgress = computed(() => signalrStore.serverConnectionCheckStat
 	const ids = get(selectedConnections)?.[progress.plexServerId];
 	return get(activeServerIds).includes(progress.plexServerId) && (!ids?.length || ids.includes(progress.plexServerConnectionId));
 }));
+const terminalMessage = computed(() => {
+	const data = get(scope);
+	if (!data || !('failed' in data) || !data.failed || get(hasAnyProgress)) return '';
+	return Object.values(data.plexServersWithConnectionIds).some((ids) => ids.length)
+		? t('components.check-server-connections-dialog.check-failed')
+		: t('components.check-server-connections-dialog.no-connections');
+});
 const getProgressText = computed(() => {
 	if (get(plexServers).length === 0) {
 		return t('components.check-server-connections-dialog.fetching-servers', {

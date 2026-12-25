@@ -1,6 +1,6 @@
 import { headers } from '@fixtures';
 import { PlexServerConnectionPaths } from '@api-urls';
-import { generateResultDTO } from '@mock';
+import { generateFailedResultDTO, generateResultDTO } from '@mock';
 import type { PlexServerStatusDTO } from '@dto';
 
 describe('First manual server connection check', () => {
@@ -57,6 +57,39 @@ describe('First manual server connection check', () => {
 		});
 	});
 
+	it('shows a terminal result when a connection disappeared or the server has no connections', () => {
+		cy.basePageSetup({
+			seed: 80770, plexAccountCount: 1, plexServerCount: 2, maxServerConnections: 1,
+			override: { plexServerConnections: (connections) => connections.slice(0, 1) },
+		}).then(({ plexServers, plexServerConnections }) => {
+			const connection = plexServerConnections[0]!;
+			const emptyServer = plexServers.find((server) => server.id !== connection.plexServerId)!;
+			cy.intercept('GET', PlexServerConnectionPaths.checkConnectionStatusByIdEndpoint(connection.id), {
+				statusCode: 404, body: generateFailedResultDTO({ statusCode: 404 }), ...headers,
+			}).as('missingConnection');
+			cy.intercept('GET', PlexServerConnectionPaths.checkAllConnectionsStatusByPlexServerEndpoint(emptyServer.id), {
+				statusCode: 400, body: generateFailedResultDTO({ statusCode: 400 }), ...headers,
+			}).as('emptyServer');
+			cy.visitEmptyPage();
+			cy.getCy(`server-drawer-item-${connection.plexServerId}`).filter(':visible').first()
+				.closest('.q-item').find('[data-cy^="server-dialog-"]').click();
+			cy.getCy('server-dialog-tab-2').click();
+			cy.getCy(`check-connection-btn-${connection.id}`).click();
+			cy.wait('@missingConnection');
+			cy.getCy('check-server-connection-dialog-result').should('be.visible').and('contain.text', 'Could not check');
+			cy.getCy('check-server-connection-dialog-progress').should('not.exist');
+			cy.getCy('check-server-connection-dialog-hide-btn').click();
+			cy.getCy('server-dialog-close-btn').click();
+			cy.getCy(`server-drawer-item-${emptyServer.id}`).filter(':visible').first()
+				.closest('.q-item').find('[data-cy^="server-dialog-"]').click();
+			cy.getCy('server-dialog-tab-2').click();
+			cy.getCy('check-all-connections-btn').click();
+			cy.wait('@emptyServer');
+			cy.getCy('check-server-connection-dialog-result').should('be.visible').and('contain.text', 'No Connections');
+			cy.getCy('check-server-connection-dialog-progress').should('not.exist');
+		});
+	});
+
 	it('updates an unchecked row immediately and displays a later failure without refreshing the connection list', () => {
 		// Arrange
 		cy.viewport(1280, 800);
@@ -97,6 +130,7 @@ describe('First manual server connection check', () => {
 			// Act
 			cy.getCy(button).click();
 			cy.wait('@manualCheck').its('response.body.value.isSuccessful').should('eq', true);
+			cy.getCy('check-server-connection-dialog-progress').should('have.attr', 'data-completed', 'false');
 			cy.getCy('check-server-connection-dialog-hide-btn').click();
 			cy.getCy('check-server-connection-dialog').should('not.exist');
 

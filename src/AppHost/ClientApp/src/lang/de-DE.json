@@ -209,6 +209,7 @@
             "completed": "Inspektion von {length} Plex-Servern abgeschlossen!",
             "fetching-servers": "Abrufen zugänglicher Server für das Plex-Konto {displayName}",
             "no-connections": "Für diesen Plex-Server wurden keine Verbindungen gefunden!",
+            "check-failed": "Die ausgewählten Verbindungen konnten nicht überprüft werden.",
             "no-progress-yet": "Noch keine Fortschritte"
         },
         "account-verification-code-dialog": {

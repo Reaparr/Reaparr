@@ -13,7 +13,7 @@ import type {
 } from '@dto';
 import { cloneDeep } from 'lodash-es';
 
-export type ConnectionCheckScope = (CheckAllConnectionStatusUpdateDTO & { pendingJobIds?: string[] }) | { accountId: number };
+export type ConnectionCheckScope = (CheckAllConnectionStatusUpdateDTO & { pendingJobIds?: string[]; failed?: boolean }) | { accountId: number };
 
 interface IDialogStoreState {
 	dialogUpdate: Subject<IDialogState>;
