@@ -24,8 +24,16 @@ public class LifecycleCommandOwnershipUnitTests : BaseUnitTest
     public async Task ShouldDisposeDirectContexts_WhenBootDispatchesThroughTheRealCommandExecutor()
     {
         // Arrange
-        await SetupDatabase(71601);
+        await SetupDatabase(71601, config => config.MovieDownloadTasksCount = 1);
         SetAppRuntimeInfo(runtime => runtime.IsIntegrationTestMode = false);
+        var db = IDbContext;
+        var key = (await db.DownloadTaskMovieFile.SingleAsync(CancellationToken)).ToKey();
+        (await db.SetDownloadStatus(key, DownloadStatus.Moving)).ShouldBe(1);
+        var dispatcher = new Mock<IDownloadTaskUpdateDispatcher>(MockBehavior.Strict);
+        dispatcher
+            .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.AutoMovePaused, CancellationToken.None))
+            .Returns(() => db.SetDownloadStatus(key, DownloadStatus.AutoMovePaused, DownloadStatus.Moving))
+            .Verifiable(Times.Once());
         var probe = new ContextProbe();
         var applicationLifetime = new Mock<IHostApplicationLifetime>();
         applicationLifetime.SetupGet(x => x.ApplicationStopping).Returns(CancellationToken.None);
@@ -109,6 +117,7 @@ public class LifecycleCommandOwnershipUnitTests : BaseUnitTest
                 builder.RegisterInstance(roleService.Object).As<IRoleService>();
                 builder.RegisterInstance(authenticationSettings).As<IAuthenticationSettings>();
                 builder.RegisterInstance(downloadQueue.Object).As<IDownloadQueue>();
+                builder.RegisterInstance(dispatcher.Object).As<IDownloadTaskUpdateDispatcher>();
                 builder.RegisterInstance(backgroundJobs.Object).As<IBackgroundJobsSetup>();
                 builder.RegisterInstance(telemetry.Object).As<ITelemetry>();
                 builder.RegisterInstance(moveQueue.Object).As<IMoveDownloadFileQueue>();
@@ -121,6 +130,10 @@ public class LifecycleCommandOwnershipUnitTests : BaseUnitTest
         await Mock.Container.Resolve<Boot>().StartAsync(CancellationToken.None);
 
         // Assert
+        dispatcher.Verify();
+        dispatcher.VerifyNoOtherCalls();
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.AutoMovePaused);
+        applicationLifetime.Verify(x => x.StopApplication(), Times.Never());
         probe.MiddlewareCalls.ShouldBe(2);
         probe.Contexts.Count.ShouldBe(2);
         foreach (var context in probe.Contexts)

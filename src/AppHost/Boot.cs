@@ -97,7 +97,12 @@ public class Boot : IHostedService
         }
 
         var recoverResult = await _commandExecutor.Send(new RecoverInterruptedDownloadsCommand(), cancellationToken);
-        recoverResult.LogIfFailed();
+        if (recoverResult.IsCancelledOrFailed)
+        {
+            recoverResult.LogIfFailed();
+            TerminateApplication();
+            return;
+        }
 
         var cleanupLibrarySyncJobQueueResult = await _commandExecutor.Send(
             new CleanupLibrarySyncJobQueueCommand(),

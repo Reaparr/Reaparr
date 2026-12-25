@@ -14,27 +14,47 @@ public class AutoPauseActiveDownloadsCommandUnitTests : BaseUnitTest<AutoPauseAc
             config.MovieDownloadTasksCount = 2;
         });
 
-        var serverIds = await IDbContext.PlexServers.AsNoTracking().Select(x => x.Id).ToListAsync(CancellationToken);
-        serverIds.Count.ShouldBe(2);
-
-        var fileTasks = await IDbContext.DownloadTaskMovieFile.AsNoTracking().ToListAsync(CancellationToken);
+        var db = IDbContext;
+        var libraries = await db
+            .PlexLibraries.Where(x => x.Type == PlexMediaType.Movie)
+            .OrderBy(x => x.PlexServerId)
+            .ToListAsync(CancellationToken);
+        libraries.Count.ShouldBe(2);
+        var movies = await db
+            .DownloadTaskMovie.AsTracking()
+            .IncludeAll()
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        movies.Count.ShouldBe(2);
+        for (var i = 0; i < movies.Count; i++)
+            new[] { movies[i] }.SetRelationshipIds(libraries[i].PlexServerId, libraries[i].Id);
+        await db.SaveChangesAsync(CancellationToken);
+        var fileTasks = await db
+            .DownloadTaskMovieFile.AsNoTracking()
+            .OrderBy(x => x.PlexServerId)
+            .ToListAsync(CancellationToken);
+        fileTasks
+            .Select(x => (x.PlexServerId, x.PlexLibraryId))
+            .ShouldBe(libraries.Select(x => (x.PlexServerId, x.Id)));
         var keyA = fileTasks[0].ToKey();
         var keyB = fileTasks[1].ToKey();
+        keyA.PlexServerId.ShouldNotBe(keyB.PlexServerId);
 
         Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(serverIds[0]))
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(keyA.PlexServerId))
             .ReturnsAsync([keyA, keyA])
             .Verifiable(Times.Exactly(2));
 
         Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(serverIds[1]))
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(keyB.PlexServerId))
             .ReturnsAsync([keyB])
             .Verifiable(Times.Exactly(2));
 
-        Mock.Mock<IMoveDownloadFileScheduler>()
-            .Setup(x => x.GetCurrentlyMovingKeysByServer(It.IsAny<int>()))
-            .ReturnsAsync([])
-            .Verifiable(Times.Exactly(4));
+        foreach (var key in new[] { keyA, keyB })
+            Mock.Mock<IMoveDownloadFileScheduler>()
+                .Setup(x => x.GetCurrentlyMovingKeysByServer(key.PlexServerId))
+                .ReturnsAsync([])
+                .Verifiable(Times.Exactly(2));
 
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
@@ -267,6 +287,69 @@ public class AutoPauseActiveDownloadsCommandUnitTests : BaseUnitTest<AutoPauseAc
     }
 
     [Test]
+    public async Task ShouldPauseRemainingTargetsAndReturnFailedResult_WhenOnePauseFails()
+    {
+        // Arrange
+        await SetupDatabase(68205, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 2;
+            config.MovieDownloadTasksCount = 2;
+        });
+
+        var db = IDbContext;
+        var serverId = await db.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
+        var fileTasks = await db.DownloadTaskMovieFile.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        fileTasks.Count.ShouldBe(2);
+        fileTasks.ShouldAllBe(x => x.PlexServerId == serverId);
+        var failingKey = fileTasks[0].ToKey();
+        var succeedingKey = fileTasks[1].ToKey();
+
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(serverId))
+            .ReturnsAsync([failingKey])
+            .Verifiable(Times.Exactly(2));
+
+        Mock.Mock<IMoveDownloadFileScheduler>()
+            .Setup(x => x.GetCurrentlyMovingKeysByServer(serverId))
+            .ReturnsAsync([succeedingKey])
+            .Verifiable(Times.Exactly(2));
+
+        var failures = new Queue<Result>([Result.Fail("first failure"), Result.Fail("second failure")]);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<PauseDownloadTaskCommand>(c => c.DownloadTaskGuid == failingKey.Id && c.AutoPause),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(() => failures.Dequeue())
+            .Verifiable(Times.Exactly(2));
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<PauseDownloadTaskCommand>(c => c.DownloadTaskGuid == succeedingKey.Id && c.AutoPause),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Exactly(2));
+
+        // Act
+        var result = await Sut.ExecuteAsync(new AutoPauseActiveDownloadsCommand(), CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.Select(x => x.Message).ShouldBe(["first failure", "second failure"]);
+        Mock.Mock<IDownloadTaskScheduler>().Verify();
+        Mock.Mock<IMoveDownloadFileScheduler>().Verify();
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldPauseEachUniqueMusicAndOtherDownloadOrMoveOnBothPasses_WhenAutoPausing()
     {
         // Arrange
@@ -383,5 +466,69 @@ public class AutoPauseActiveDownloadsCommandUnitTests : BaseUnitTest<AutoPauseAc
         Mock.Mock<IDownloadTaskScheduler>().Verify();
         Mock.Mock<IMoveDownloadFileScheduler>().Verify();
         Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldStopAutoPausingWithoutSnapshottingRemainingServers_WhenPauseIsCancelled()
+    {
+        // Arrange
+        await SetupDatabase(68206, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexMovieLibraryCount = 1;
+        });
+        var db = IDbContext;
+        var libraries = await db.PlexLibraries.Where(x => x.Type == PlexMediaType.Movie).ToListAsync(CancellationToken);
+        var seed = new Seed(68206);
+        foreach (var library in libraries)
+        {
+            var movie = FakeData.GetMovieDownloadTask(seed).Generate();
+            new[] { movie }.SetRelationshipIds(library.PlexServerId, library.Id);
+            db.DownloadTaskMovie.Add(movie);
+        }
+        await db.SaveChangesAsync(CancellationToken);
+        var keys = (await db.DownloadTaskMovieFile.AsNoTracking().ToListAsync(CancellationToken)).ToDictionary(
+            x => x.PlexServerId,
+            x => x.ToKey()
+        );
+        keys.Count.ShouldBe(2);
+        var cancelled = ResultExtensions.TaskIsCancelled(nameof(PauseDownloadTaskCommand));
+        DownloadTaskKey? selected = null;
+        var downloads = Mock.Mock<IDownloadTaskScheduler>();
+        downloads
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(It.Is<int>(id => keys.ContainsKey(id))))
+            .Callback<int>(id => selected = keys[id])
+            .ReturnsAsync(() => [selected!])
+            .Verifiable(Times.Once());
+        var moves = Mock.Mock<IMoveDownloadFileScheduler>();
+        moves
+            .Setup(x => x.GetCurrentlyMovingKeysByServer(It.Is<int>(id => id == selected!.PlexServerId)))
+            .ReturnsAsync([])
+            .Verifiable(Times.Once());
+        var commands = Mock.Mock<ICommandExecutor>();
+        commands
+            .Setup(x =>
+                x.Send(
+                    It.Is<PauseDownloadTaskCommand>(c => c.DownloadTaskGuid == selected!.Id && c.AutoPause),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(cancelled)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.ExecuteAsync(new AutoPauseActiveDownloadsCommand(), CancellationToken);
+
+        // Assert
+        result.ShouldBeSameAs(cancelled);
+        result.IsCancelled.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        var untouched = keys.Values.Single(key => key != selected);
+        downloads.Verify();
+        moves.Verify();
+        commands.Verify();
+        downloads.Verify(x => x.GetCurrentlyDownloadingKeysByServer(untouched.PlexServerId), Times.Never());
+        moves.Verify(x => x.GetCurrentlyMovingKeysByServer(untouched.PlexServerId), Times.Never());
+        commands.VerifyNoOtherCalls();
     }
 }
