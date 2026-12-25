@@ -137,7 +137,9 @@ gh pr view "$pr_number" --json comments,reviews --jq '
 '
 ```
 
-If review is in progress, wait for completion and fetch again. After a push, check CodeRabbit's status or submitted review for the **new head SHA**: an absent progress message or a review on the previous SHA is not proof of completion. Use a bounded GitHub event wait and re-read the head, review status, and paginated threads. If completion cannot be established, report the blocker instead of treating the queue as clear.
+Track CodeRabbit and individual CI jobs concurrently from the first head lookup and after every push. Follow `reaparr-autofix-pr` Phase 2 for job-level monitoring. A pending review must not delay an authorized CI repair. Without repair authorization, report failures promptly without editing for them.
+
+Use a bounded review event listener alongside the job watcher. Check CodeRabbit's status or submitted review for the **new head SHA**: an absent progress message or a review on the previous SHA is not proof of completion. Re-read the head, review status, and paginated threads after the event or timeout. If completion cannot be established, report the blocker instead of treating the queue as clear.
 
 If no current threads match, continue to Step 8 without an approval form.
 
@@ -180,7 +182,7 @@ For approved fixes only, load the relevant Reaparr skills, inspect the affected 
 - If a fix requires an unapproved design or expanded scope, leave it blocked and unresolved. Continue independent approved fixes without another question batch.
 - Load `reaparr-git-commit`. Before the first commit, confirm the branch and remote PR head still match the recorded starting SHA and no unrelated local commits would be pushed.
 - **Separate:** commit each implemented finding with its regression tests before editing the next finding, even when they touch the same file. **Grouped:** combine only related approved fixes in the same commit scope. For each commit, stage explicit paths or isolated hunks, check the staged scope, and record the SHA against its finding numbers.
-- Push the batch once without force. If there are no implemented fixes, skip delivery. If the branch diverged or the push is rejected, report the blocker without rewriting history or switching branches.
+- Push once without force. When pipeline repair is also authorized, include the approved review commits and verified CI repairs in the same push after the current run is terminal and all failures have been handled (`reaparr-autofix-pr` Phase 4). Do not push per job. If there are no implemented fixes, skip delivery. If the branch diverged or the push is rejected, report the blocker without rewriting history or switching branches.
 
 ### Step 7: Resolve Each Processed Thread
 
@@ -203,11 +205,11 @@ mutation($threadId: ID!) {
 
 Leave deferred, manual, blocked, unpushed, and partially implemented findings open. If a resolution mutation fails or permission is denied, record the exact blocker. Do not undo a push, bypass a denial, or post per-issue replies.
 
-### Step 8: Recheck Feedback and Hand Off to Pipeline Repair
+### Step 8: Recheck Feedback Alongside CI
 
 1. After each decision round, including denial-only rounds, repeat Step 3 for the latest head. Track decisions by thread ID and root comment ID, not path or line. Present newly arrived findings immediately in a fresh Steps 4–7 batch. Never reuse approval for a different finding or ask again about unchanged deferred or blocked items.
-2. If only unprocessed or blocked findings remain, list them and stop. Once review is clear, report CI status. Continue into `reaparr-autofix-pr` on this same PR only when the user also authorized pipeline repairs and delivery; approval of a review thread alone does not authorize unrelated CI fixes.
-3. When pipeline repair returns, recheck CodeRabbit on the final head, waiting for any review triggered by repair pushes. If new findings appeared, repeat the review loop. Reuse an already verified green pipeline only for the identical SHA. Stop on a genuine blocker or when both the latest review queue is clear and the current pipeline is green.
+2. Start authorized repairs on each failed job immediately, even while other checks or the review are pending. Keep new review findings subject to their own approval batch. Deferred or blocked threads do not prevent independent authorized repairs.
+3. After each combined push, restart both watchers for the new head. Reuse green results only for the identical SHA. Finish when review and CI are clear, or report remaining blockers, unapproved repairs and open threads.
 
 ### Step 9: Report Results
 
