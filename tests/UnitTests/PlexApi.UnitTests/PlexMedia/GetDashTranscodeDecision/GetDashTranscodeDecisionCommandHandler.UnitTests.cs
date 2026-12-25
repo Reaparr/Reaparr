@@ -62,6 +62,40 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
     }
 
     [Test]
+    public async Task ShouldRejectMetadataForAnotherItem_EvenWhenMediaAndPartIdsMatch()
+    {
+        await SetupDatabase(4113, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+        });
+        var server = await IDbContext.PlexServers.SingleAsync(CancellationToken);
+        var paths = new List<string>();
+        using var fixture = SetupFactory(
+            HttpStatusCode.OK,
+            new
+            {
+                MediaContainer = new
+                {
+                    Metadata = new[]
+                    {
+                        new { ratingKey = "56829", Media = new[] { new { id = 71, Part = new[] { new { id = 83 } } } } },
+                    },
+                },
+            },
+            request => paths.Add(request.RequestUri!.AbsolutePath),
+            failMetadata: true
+        );
+
+        var result = await Sut.ExecuteAsync(CreateCommand(server.Id), CancellationToken);
+
+        result.IsFailed.ShouldBeTrue();
+        result.Has404NotFoundError().ShouldBeTrue();
+        result.Errors.ShouldHaveSingleItem().Message.ShouldContain("56828/71/83");
+        paths.ShouldBe(["/library/metadata/56828"]);
+    }
+
+    [Test]
     public async Task ShouldReturnFailedResult_WhenPlexServerHasNoToken()
     {
         // Arrange

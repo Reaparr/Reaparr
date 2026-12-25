@@ -24,6 +24,10 @@ public class GetTranscodeUrlCommandHandlerUnitTests : BaseUnitTest<GetTranscodeU
     [Arguments(71L, 83L, false)]
     [Arguments(77L, 83L, false)]
     [Arguments(72L, 99L, false)]
+    [Arguments(0L, 88L, false)]
+    [Arguments(72L, 0L, false)]
+    [Arguments(73L, 87L, false)]
+    [Arguments(72L, 85L, false)]
     public async Task ShouldOnlyStartTheSelectedVersionAndPart_WhenPlexReordersMedia(
         long mediaId,
         long partId,
@@ -59,7 +63,15 @@ public class GetTranscodeUrlCommandHandlerUnitTests : BaseUnitTest<GetTranscodeU
                 }
                 var body =
                     uri.AbsolutePath == "/library/metadata/56828"
-                        ? """{"MediaContainer":{"Metadata":[{"ratingKey":"56828","Media":[{"id":71,"Part":[{"id":89}]},{"id":72,"Part":[{"id":85},{"id":84},{"id":83}]}]}]}}"""
+                        ? """
+                            {"MediaContainer":{"Metadata":[{"ratingKey":"56828","Media":[
+                              {"id":71,"Part":[{"id":89}]},
+                              {"id":72,"Part":[{"id":85},{"id":85},{"id":83},{"id":0}]},
+                              {"id":73,"Part":[{"id":87}]},
+                              {"id":73,"Part":[{"id":87}]},
+                              {"id":0,"Part":[{"id":88}]}
+                            ]}]}}
+                            """
                         : MANIFEST;
                 return Task.FromResult(
                     new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) }
