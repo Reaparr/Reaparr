@@ -328,6 +328,85 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
     }
 
     [Test]
+    public async Task ExecuteAsync_ResumeCancellationMidWrite_PreservesSourceAndWrittenPrefix()
+    {
+        const string sourcePath = "/test/source-resume-cancel.bin";
+        const string targetPath = "/test/target-resume-cancel.bin";
+        var content = CreateBytes(2_500_000);
+        const int offset = 1_000_000;
+
+        SetupFileSystem(fs =>
+        {
+            fs.AddFile(sourcePath, new MockFileData(content));
+            fs.AddFile(targetPath, new MockFileData(content[..offset]));
+        });
+
+        using var cts = new CancellationTokenSource();
+        Action cancel = cts.Cancel;
+        var transferred = new List<long>();
+
+        var command = new MoveFileWithResumeCommand
+        {
+            SourcePath = sourcePath,
+            TargetPath = targetPath,
+            CurrentOffset = offset,
+            DataTotal = content.LongLength,
+            Progress = progress =>
+            {
+                transferred.Add(progress.Transferred);
+                cancel();
+            },
+        };
+
+        var result = await Sut.ExecuteAsync(command, cts.Token);
+
+        result.IsCancelled.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        var written = transferred.ShouldHaveSingleItem();
+        written.ShouldBeGreaterThan(offset);
+        written.ShouldBeLessThan(content.LongLength);
+        var file = Mock.Container.Resolve<IFile>();
+        (await file.ReadAllBytesAsync(sourcePath, CancellationToken)).ShouldBe(content);
+        (await file.ReadAllBytesAsync(targetPath, CancellationToken)).ShouldBe(content[..(int)written]);
+    }
+
+    [Test]
+    public async Task ExecuteAsync_ResumeAtFullOffset_TruncatesStaleTailBeyondDataTotal()
+    {
+        const string sourcePath = "/test/source-full-offset.bin";
+        const string targetPath = "/test/target-full-offset.bin";
+        byte[] content = [1, 2, 3];
+        byte[] preExisting = [1, 2, 3, 4, 5];
+        var progress = new List<long>();
+
+        SetupFileSystem(fs =>
+        {
+            fs.AddDirectory("/test");
+            fs.AddFile(sourcePath, new MockFileData(content));
+            fs.AddFile(targetPath, new MockFileData(preExisting));
+        });
+
+        var command = new MoveFileWithResumeCommand
+        {
+            SourcePath = sourcePath,
+            TargetPath = targetPath,
+            CurrentOffset = content.LongLength,
+            DataTotal = content.LongLength,
+            Progress = p => progress.Add(p.Transferred),
+        };
+
+        var result = await Sut.ExecuteAsync(command, CancellationToken);
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        progress.ShouldBeEmpty();
+
+        var file = Mock.Container.Resolve<IFile>();
+        file.Exists(sourcePath).ShouldBeFalse();
+        (await file.ReadAllBytesAsync(targetPath, CancellationToken)).ShouldBe(content);
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task ShouldPreserveSourceAndExistingDestination_WhenDiskFillsDuringSecondWrite(bool overwrite)
