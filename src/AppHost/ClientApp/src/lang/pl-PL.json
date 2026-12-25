@@ -994,6 +994,7 @@
     },
     "confirmation": {
         "delete-integration": {
+            "unconfirmed": "Nie można potwierdzić usunięcia integracji „{name}”. Odśwież listę integracji przed ponowną próbą.",
             "text": "Usunąć tę integrację z Reaparr?",
             "title": "Usunąć {name}?",
             "warning": "Reaparr spróbuje usunąć z {type} zarządzane przez siebie zasoby indeksatora i klienta pobierania. Jeśli {type} jest offline lub czyszczenie się nie powiedzie, lokalna integracja i tak zostanie usunięta. Pozostałe zasoby musisz usunąć samodzielnie."

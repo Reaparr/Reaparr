@@ -994,6 +994,7 @@
     },
     "confirmation": {
         "delete-integration": {
+            "unconfirmed": "Das Löschen von „{name}“ konnte nicht bestätigt werden. Aktualisiere vor einem erneuten Versuch die Integrationsliste.",
             "text": "Diese Integration aus Reaparr löschen?",
             "title": "{name} löschen?",
             "warning": "Reaparr versucht, seine Indexer- und Download-Client-Ressourcen aus {type} zu entfernen. Wenn {type} offline ist oder die Bereinigung fehlschlägt, wird die lokale Integration trotzdem gelöscht. Verbleibende Ressourcen müssen Sie selbst entfernen."

@@ -999,6 +999,7 @@
 	},
 	"confirmation": {
 		"delete-integration": {
+			"unconfirmed": "Could not confirm deletion of “{name}”. Refresh the integration list before retrying.",
 			"text": "Delete this integration from Reaparr?",
 			"title": "Delete {name}?",
 			"warning": "Reaparr will attempt to remove its indexer and download client resources from {type}. If {type} is offline or cleanup fails, the local integration will still be deleted and you must remove any remaining resources yourself."

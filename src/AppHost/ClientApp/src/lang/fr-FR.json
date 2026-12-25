@@ -995,6 +995,7 @@
     },
     "confirmation": {
         "delete-integration": {
+            "unconfirmed": "Impossible de confirmer la suppression de « {name} ». Actualisez la liste des intégrations avant de réessayer.",
             "text": "Supprimer cette intégration de Reaparr ?",
             "title": "Supprimer {name} ?",
             "warning": "Reaparr tentera de supprimer de {type} les ressources d'indexeur et de client de téléchargement qu'il gère. Si {type} est hors ligne ou si le nettoyage échoue, l'intégration locale sera tout de même supprimée. Vous devrez supprimer vous-même les ressources restantes."
