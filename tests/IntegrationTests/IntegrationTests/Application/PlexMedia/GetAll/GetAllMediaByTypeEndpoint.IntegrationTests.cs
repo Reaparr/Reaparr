@@ -3,6 +3,12 @@ namespace Reaparr.IntegrationTests;
 public class GetAllMediaByTypeEndpointIntegrationTests : BaseIntegrationTests
 {
     [Test]
+    [Arguments(false, "9", new[] { 1 })]
+    [Arguments(true, "9", new[] { 1 })]
+    [Arguments(false, "8", new int[] { })]
+    [Arguments(true, "8", new int[] { })]
+    [Arguments(false, "Leon 9", new[] { 1 })]
+    [Arguments(true, "Leon 9", new[] { 1 })]
     [Arguments(false, "aæ 東京", new[] { 3 })]
     [Arguments(true, "aæe 東京", new[] { 3 })]
     [Arguments(false, "The LÉON: Professional Professional", new[] { 0 })]
@@ -36,8 +42,8 @@ public class GetAllMediaByTypeEndpointIntegrationTests : BaseIntegrationTests
             .ToArrayAsync(CancellationToken);
         libraryIds.Length.ShouldBe(2);
         var movies = await context.PlexMovies.AsNoTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
-        string[] titles = ["The Léon: Professional", "Leon Amateur", "Professional Practice", "AÆE 東京"];
-        string[] normalizedTitles = ["leon professional", "leon amateur", "professional practice", "aæe 東京"];
+        string[] titles = ["The Léon: Professional", "Leon Amateur 9", "Professional Practice", "AÆE 東京"];
+        string[] normalizedTitles = ["leon professional", "leon amateur 9", "professional practice", "aæe 東京"];
         foreach (var libraryId in libraryIds)
         {
             var libraryMovies = movies.Where(x => x.PlexLibraryId == libraryId).ToArray();

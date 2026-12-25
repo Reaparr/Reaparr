@@ -235,7 +235,6 @@ public class GetAllMediaByTypeEndpoint : Endpoint<GetAllMediaByTypeRequest, Plex
             : search
                 .ToSearchTitle()
                 .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Where(x => x.Length >= 2)
                 .Distinct()
                 .ToArray();
 
