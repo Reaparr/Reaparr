@@ -47,6 +47,10 @@ public class GenerateDownloadTaskTvShowSeasonsCommandHandler
         if (!plexSeasonList.Any())
             return ResultExtensions.IsEmpty(nameof(plexSeasonList)).LogWarning();
 
+        var scope = await TvDownloadScope.ValidateAsync(_dbContext, groupedList, cancellationToken);
+        if (scope.IsCancelledOrFailed)
+            return scope.LogIfFailed();
+
         _log.Here()
             .Debug(
                 "Creating {PlexTvShowIdsCount} season download tasks",
@@ -73,8 +77,9 @@ public class GenerateDownloadTaskTvShowSeasonsCommandHandler
             var plexServer = plexLibrary.PlexServer!;
 
             var plexTvShowSeasons = await _dbContext
-                .PlexTvShowSeason.IncludeAll()
-                .Where(x => downloadMediaDto.MediaIds.Contains(x.Id) && x.Episodes.Any())
+                .PlexTvShowSeason.Include(x => x.TvShow)
+                .Include(x => x.Episodes.Where(e => e.MediaDataList.Any()))
+                .Where(x => downloadMediaDto.MediaIds.Contains(x.Id) && x.Episodes.Any(e => e.MediaDataList.Any()))
                 .ToListAsync(cancellationToken);
 
             foreach (var season in plexTvShowSeasons)

@@ -50,9 +50,10 @@ public class GetMovieDownloadPreviewCommandUnitTests : BaseCommandUnitTest<GetMo
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ShouldPreviewExactlyTheQueuedVersionParts(bool explicitVersion)
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    public async Task ShouldPreviewExactlyTheQueuedVersionParts(bool explicitVersion, bool stale)
     {
         // Arrange: two parts in the original version, plus a higher-quality single-file version.
         await SetupDatabase(53419, config =>
@@ -65,14 +66,21 @@ public class GetMovieDownloadPreviewCommandUnitTests : BaseCommandUnitTest<GetMo
         var movie = await db.PlexMovies.Include(x => x.MediaDataList).SingleAsync(CancellationToken);
         var original = movie.MediaDataList.OrderBy(x => x.Id).ToArray();
         original.Length.ShouldBe(2);
-        var alternative = FakeData
-            .GetPlexMovieMediaData(new Seed(9021))
-            .RuleFor(x => x.PlexMovieId, movie.Id)
-            .RuleFor(x => x.PlexLibraryId, movie.PlexLibraryId)
-            .RuleFor(x => x.PlexServerId, movie.PlexServerId)
-            .RuleFor(x => x.VideoQuality, VideoQuality.UHD_4K)
-            .RuleFor(x => x.Size, 912345L)
-            .Generate();
+        original.Select(x => x.PlexApiMediaId).Distinct().Count().ShouldBe(1);
+        var alternative = FakeData.GetPlexMovieMediaData(new Seed(9021)).Generate();
+        db.Entry(alternative)
+            .CurrentValues.SetValues(
+                new
+                {
+                    PlexMovieId = movie.Id,
+                    movie.PlexLibraryId,
+                    movie.PlexServerId,
+                    movie.PlexApiRatingKey,
+                    VideoQuality = VideoQuality.UHD_4K,
+                    Size = 912345L,
+                }
+            );
+        alternative.PlexApiMediaId.ShouldNotBe(original[0].PlexApiMediaId);
         db.PlexMovieData.Add(alternative);
         await db.SaveChangesAsync(CancellationToken);
         var selection = new DownloadMediaDTO
@@ -82,18 +90,19 @@ public class GetMovieDownloadPreviewCommandUnitTests : BaseCommandUnitTest<GetMo
             MediaIds = [movie.Id],
             PlexServerId = movie.PlexServerId,
             PlexLibraryId = movie.PlexLibraryId,
-            Qualities = explicitVersion
-                ?
-                [
-                    new PlexMediaQualityDTO
-                    {
-                        MediaId = movie.Id,
-                        DataId = original[1].Id,
-                        MediaDataType = PlexMediaType.Movie,
-                        VideoQuality = original[1].VideoQuality,
-                    },
-                ]
-                : [],
+            Qualities =
+                explicitVersion || stale
+                    ?
+                    [
+                        new PlexMediaQualityDTO
+                        {
+                            MediaId = movie.Id,
+                            DataId = stale ? int.MaxValue : original[1].Id,
+                            MediaDataType = PlexMediaType.Movie,
+                            VideoQuality = original[1].VideoQuality,
+                        },
+                    ]
+                    : [],
         };
 
         // Act
@@ -105,10 +114,18 @@ public class GetMovieDownloadPreviewCommandUnitTests : BaseCommandUnitTest<GetMo
 
         // Assert
         created.IsSuccess.ShouldBeTrue();
+        created.Errors.ShouldBeEmpty();
+        created.Value.Total.ShouldBe(1);
         preview.IsSuccess.ShouldBeTrue();
+        preview.Errors.ShouldBeEmpty();
         var expected = explicitVersion ? original : [alternative];
         var files = await db.DownloadTaskMovieFile.OrderBy(x => x.PlexApiPartId).ToListAsync(CancellationToken);
-        files.Select(x => x.PlexApiPartId).ShouldBe(expected.Select(x => x.PlexApiPartId).Order());
+        var rootId = created.Value.RootTaskIds.Single();
+        files
+            .Select(x => (x.ParentId, x.PlexApiMediaId, x.PlexApiPartId, x.DataTotal))
+            .ShouldBe(
+                expected.OrderBy(x => x.PlexApiPartId).Select(x => (rootId, x.PlexApiMediaId, x.PlexApiPartId, x.Size))
+            );
         var shown = preview.Value.Single();
         shown.Size.ShouldBe(files.Sum(x => x.DataTotal));
         shown.Qualities.Select(x => x.DataId).Order().ShouldBe(expected.Select(x => x.Id).Order());
@@ -122,15 +139,18 @@ public class GetMovieDownloadPreviewCommandUnitTests : BaseCommandUnitTest<GetMo
         // Arrange
         var seed = new Seed(53420);
         var movie = FakeData.GetPlexMovies(seed).Generate();
-        var faker = FakeData.GetPlexMovieMediaData(seed).RuleFor(x => x.VideoQuality, VideoQuality.FullHD);
-        var single = faker.RuleFor(x => x.PlexApiMediaId, 1).Generate();
-        var multipart = faker.RuleFor(x => x.PlexApiMediaId, 2).Generate(2);
-        single.Id = 10;
-        multipart[0].Id = 11;
-        multipart[1].Id = 12;
-        PlexMovieMediaData[] parts = [single, multipart[0], multipart[1]];
+        var parts = FakeData.GetPlexMovieMediaData(seed).Generate(3);
+        for (var index = 0; index < parts.Count; index++)
+        {
+            var part = parts[index];
+            part.Id = 10 + index;
+            part.UpdateInitProperty(nameof(part.VideoQuality), VideoQuality.FullHD);
+            part.UpdateInitProperty(nameof(part.PlexApiMediaId), index == 0 ? 1L : 2L);
+        }
+        if (reverse)
+            parts.Reverse();
         movie.MediaDataList.Clear();
-        foreach (var part in reverse ? parts.AsEnumerable().Reverse() : parts)
+        foreach (var part in parts)
             movie.MediaDataList.Add(part);
 
         // Act
@@ -138,6 +158,8 @@ public class GetMovieDownloadPreviewCommandUnitTests : BaseCommandUnitTest<GetMo
 
         // Assert
         selected.Select(x => x.Id).Order().ShouldBe([11, 12]);
+        selected.ShouldAllBe(x => x.PlexApiMediaId == 2L);
+        selected.Select(x => x.PlexApiPartId).Distinct().Count().ShouldBe(2);
     }
 
     [Test]

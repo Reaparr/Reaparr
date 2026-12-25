@@ -63,7 +63,7 @@ public class GenerateDownloadTaskMoviesCommandHandler
                 plexMoviesList.SelectMany(x => x.MediaIds).ToList().Count
             );
 
-        var rootTasks = new List<DownloadTaskMovie>();
+        var rootTaskIds = new HashSet<Guid>();
         var allDownloadTasks = new List<DownloadTaskMovie>();
         foreach (var downloadMediaDto in plexMoviesList)
         {
@@ -107,15 +107,37 @@ public class GenerateDownloadTaskMoviesCommandHandler
             var existingMovieTasks = await _dbContext
                 .DownloadTaskMovie.WhereIntegrationOwnershipMatches(request.Integration)
                 .Where(x => x.PlexServerId == plexServer.Id && movieRatingKeys.Contains(x.PlexApiRatingKey))
+                .Select(task => new
+                {
+                    task.Id,
+                    task.PlexApiRatingKey,
+                    // A persisted part can distinguish two source movies sharing a rating key.
+                    SourceId = _dbContext
+                        .PlexMovieData.Where(part =>
+                            part.PlexLibraryId == plexLibrary.Id
+                            && part.PlexApiRatingKey == task.PlexApiRatingKey
+                            && task.Children.Any(file =>
+                                file.PlexApiMediaId == part.PlexApiMediaId && file.PlexApiPartId == part.PlexApiPartId
+                            )
+                        )
+                        .OrderBy(part => part.PlexMovieId)
+                        .Select(part => (int?)part.PlexMovieId)
+                        .FirstOrDefault(),
+                })
                 .ToListAsync(cancellationToken);
+            var existingRoots = new Dictionary<(int RatingKey, int? SourceId), Guid>(existingMovieTasks.Count);
+            foreach (var task in existingMovieTasks)
+                existingRoots.TryAdd((task.PlexApiRatingKey, task.SourceId), task.Id);
+
             foreach (var plexMovie in plexMovies)
             {
-                var existingMovieTask = existingMovieTasks.FirstOrDefault(x =>
-                    x.PlexApiRatingKey == plexMovie.PlexApiRatingKey
-                );
-                if (existingMovieTask is not null)
+                // Preserve rating-key deduplication when the original parts are no longer in the library.
+                if (
+                    existingRoots.TryGetValue((plexMovie.PlexApiRatingKey, plexMovie.Id), out var rootId)
+                    || existingRoots.TryGetValue((plexMovie.PlexApiRatingKey, null), out rootId)
+                )
                 {
-                    rootTasks.Add(existingMovieTask);
+                    rootTaskIds.Add(rootId);
                     _log.Here()
                         .Debug(
                             "Skipping duplicate movie download task for {MovieTitle} ({MovieKey})",
@@ -126,7 +148,6 @@ public class GenerateDownloadTaskMoviesCommandHandler
                 }
 
                 var movieDownloadTask = plexMovie.MapToDownloadTask(request.Integration);
-                rootTasks.Add(movieDownloadTask);
 
                 var requested = downloadMediaDto.Qualities.FirstOrDefault(x => x.MediaId == plexMovie.Id);
                 var allPartsForSelectedMedia = MovieDownloadParts.Select(plexMovie, requested?.DataId);
@@ -164,15 +185,14 @@ public class GenerateDownloadTaskMoviesCommandHandler
         }
 
         if (allDownloadTasks.Count == 0)
-            return Result.Ok(
-                new DownloadTaskCreationReport { Movies = 0, RootTaskIds = rootTasks.Select(x => x.Id).ToArray() }
-            );
+            return Result.Ok(new DownloadTaskCreationReport { RootTaskIds = rootTaskIds.ToArray() });
 
         _dbContext.DownloadTaskMovie.AddRange(allDownloadTasks);
 
         var logs = new List<DownloadTaskMovieFileLog>();
         foreach (var downloadTaskMovie in allDownloadTasks)
         {
+            rootTaskIds.Add(downloadTaskMovie.Id);
             logs.AddRange(
                 downloadTaskMovie.Children.Select(downloadTaskMovieFile => new DownloadTaskMovieFileLog
                 {
@@ -195,7 +215,7 @@ public class GenerateDownloadTaskMoviesCommandHandler
             new DownloadTaskCreationReport
             {
                 Movies = allDownloadTasks.Count(x => x.Children.Count > 0),
-                RootTaskIds = rootTasks.Select(x => x.Id).ToArray(),
+                RootTaskIds = rootTaskIds.ToArray(),
             }
         );
     }

@@ -66,7 +66,9 @@ public partial class GenerateDownloadTaskMusicAlbumsCommandUnitTests
     }
 
     [Test]
-    public async Task ShouldPreserveDirectTrackPlacement_WhenAlbumSelectionIsForwardedToRealTrackHandler()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldPreserveDirectTrackPlacement_WhenAlbumSelectionIsForwardedToRealTrackHandler(bool partial)
     {
         // Arrange
         await SetupDatabase(62619, config =>
@@ -130,7 +132,7 @@ public partial class GenerateDownloadTaskMusicAlbumsCommandUnitTests
             KeepCompletedInDownloadFolder = true,
         };
         var request = new CreateDownloadTasksRequest(
-            [albumSelection, targetSelection, siblingSelection],
+            partial ? [albumSelection] : [albumSelection, targetSelection, siblingSelection],
             destinationFolderPathId: 8,
             customDestinationFolderPath: "/albums"
         );
@@ -154,7 +156,19 @@ public partial class GenerateDownloadTaskMusicAlbumsCommandUnitTests
                     );
                 }
             )
-            .Verifiable(Times.Exactly(2));
+            .Verifiable(Times.Exactly(partial ? 3 : 2));
+        if (partial)
+        {
+            var initial = await executor.Object.Send(
+                new GenerateDownloadTaskMusicTracksCommand([targetSelection]),
+                CancellationToken
+            );
+            initial.IsSuccess.ShouldBeTrue();
+            initial.Errors.ShouldBeEmpty();
+            initial.Value.Total.ShouldBe(1);
+        }
+        var before = await dbContext.DownloadTaskTrackFileLogs.ToListAsync(CancellationToken);
+        before.Count.ShouldBe(partial ? 2 : 0);
 
         // Act
         var first = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
@@ -174,13 +188,16 @@ public partial class GenerateDownloadTaskMusicAlbumsCommandUnitTests
         // Assert
         first.IsSuccess.ShouldBeTrue();
         first.Errors.Count.ShouldBe(0);
-        first.Value.MusicAlbums.ShouldBe(1);
-        first.Value.MusicTracks.ShouldBe(2);
+        first.Value.MusicAlbums.ShouldBe(partial ? 0 : 1);
+        first.Value.MusicTracks.ShouldBe(partial ? 1 : 2);
+        first.Value.Total.ShouldBe(partial ? 1 : 3);
         repeated.IsSuccess.ShouldBeTrue();
         repeated.Errors.Count.ShouldBe(0);
         repeated.Value.ShouldBe(new DownloadTaskCreationReport());
-        (await dbContext.DownloadTaskMusicArtists.CountAsync(CancellationToken)).ShouldBe(1);
-        (await dbContext.DownloadTaskMusicAlbums.CountAsync(CancellationToken)).ShouldBe(1);
+        var artistTask = await dbContext.DownloadTaskMusicArtists.SingleAsync(CancellationToken);
+        first.Value.RootTaskIds.ShouldBe([artistTask.Id]);
+        var albumTask = await dbContext.DownloadTaskMusicAlbums.SingleAsync(CancellationToken);
+        albumTask.ParentId.ShouldBe(artistTask.Id);
 
         var files = await dbContext
             .DownloadTaskMusicTrackFiles.Include(x => x.Parent)
@@ -211,8 +228,31 @@ public partial class GenerateDownloadTaskMusicAlbumsCommandUnitTests
                     .OrderBy(x => x.Item1)
                     .ThenBy(x => x.Item3)
             );
-        files.Count.ShouldBe(3);
-        (await dbContext.DownloadTaskTrackFileLogs.CountAsync(CancellationToken)).ShouldBe(3);
+        files.Select(x => x.ParentId).Distinct().Count().ShouldBe(2);
+        files.ShouldAllBe(x => x.Parent!.ParentId == albumTask.Id);
+        var logs = await dbContext
+            .DownloadTaskTrackFileLogs.OrderBy(x => x.DownloadTaskFileId)
+            .ToListAsync(CancellationToken);
+        logs.Select(x =>
+                (x.DownloadTaskFileId, x.DownloadTaskTrackId, x.DownloadTaskAlbumId, x.DownloadTaskArtistId, x.Status)
+            )
+            .ShouldBe(
+                files
+                    .OrderBy(x => x.Id)
+                    .Select(x => (x.Id, x.ParentId, albumTask.Id, artistTask.Id, DownloadStatus.Queued))
+            );
+        if (partial)
+        {
+            var originalTrackId = files.First(x => x.PlexApiRatingKey == target.PlexApiRatingKey).ParentId;
+            before.ShouldAllBe(x => x.DownloadTaskAlbumId == albumTask.Id && x.DownloadTaskArtistId == artistTask.Id);
+            logs.Where(x => x.DownloadTaskTrackId == originalTrackId)
+                .Select(x => (x.DownloadTaskFileId, x.DownloadTaskTrackId, x.CreatedAt))
+                .ShouldBe(
+                    before
+                        .OrderBy(x => x.DownloadTaskFileId)
+                        .Select(x => (x.DownloadTaskFileId, x.DownloadTaskTrackId, x.CreatedAt))
+                );
+        }
         executor.Verify();
     }
 

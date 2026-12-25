@@ -47,6 +47,11 @@ public class GetMovieDownloadPreviewCommandHandler
                 )
                 .Include(x => x.MediaDataList)
                 .ToListAsync(cancellationToken);
+            if (movies.Count != selection.MediaIds.Count)
+                return ResultExtensions
+                    .Create400BadRequestResult("Every selected Movie must belong to the requested library and server.")
+                    .LogError();
+
             var requested = selection.Qualities.ToLookup(x => x.MediaId);
             foreach (var movie in movies)
                 previews.Add(

@@ -54,6 +54,7 @@ public class GenerateDownloadTaskOtherVideosCommandHandler
                 .LogError();
 
         _log.Here().Debug("Creating {MediaCount} Other Video download tasks", selections.Sum(x => x.MediaIds.Count));
+        var rootTaskIds = new HashSet<Guid>();
         var allDownloadTasks = new List<DownloadTaskOtherVideo>();
         foreach (var selection in selections)
         {
@@ -87,17 +88,25 @@ public class GenerateDownloadTaskOtherVideosCommandHandler
                     .LogError();
 
             var downloadRootPath = (await _dbContext.GetDownloadFolder(request.Integration)).DirectoryPath;
+
+            var videoRatingKeys = videos.Select(x => x.PlexApiRatingKey).ToArray();
+            var existingVideoTasks = await _dbContext
+                .DownloadTaskOtherVideos.WhereIntegrationOwnershipMatches(request.Integration)
+                .Where(x =>
+                    x.PlexServerId == library.PlexServerId
+                    && x.PlexLibraryId == library.Id
+                    && videoRatingKeys.Contains(x.PlexApiRatingKey)
+                )
+                .Select(x => new { x.Id, x.PlexApiRatingKey })
+                .ToListAsync(cancellationToken);
+            var existingRoots = existingVideoTasks.ToLookup(x => x.PlexApiRatingKey, x => x.Id);
+
             var downloadTasks = new List<DownloadTaskOtherVideo>();
             foreach (var video in videos)
             {
-                var exists = await _dbContext
-                    .DownloadTaskOtherVideos.WhereIntegrationOwnershipMatches(request.Integration)
-                    .AnyAsync(
-                        x => x.PlexServerId == video.PlexServerId && x.PlexApiRatingKey == video.PlexApiRatingKey,
-                        cancellationToken
-                    );
-                if (exists)
+                if (existingRoots.Contains(video.PlexApiRatingKey))
                 {
+                    rootTaskIds.UnionWith(existingRoots[video.PlexApiRatingKey]);
                     _log.Here()
                         .Debug(
                             "Skipping duplicate Other Video download task for {Title} ({RatingKey})",
@@ -108,18 +117,14 @@ public class GenerateDownloadTaskOtherVideosCommandHandler
                 }
 
                 var requestedQuality = selection.Qualities.FirstOrDefault(x => x.MediaId == video.Id);
-                var selectedData = requestedQuality is null
-                    ? null
-                    : video.MediaDataList.FirstOrDefault(x => x.Id == requestedQuality.DataId);
-                selectedData ??= video.MediaDataList.PickMediaQuality();
-                if (selectedData is null)
+                var parts = OtherVideoDownloadParts.Select(video, requestedQuality?.DataId);
+                if (parts.Count == 0)
                 {
                     _log.Here()
                         .Warning("Other Video {Title} (ID: {Id}) has no suitable media data", video.Title, video.Id);
                     continue;
                 }
 
-                var parts = video.MediaDataList.Where(x => x.PlexApiMediaId == selectedData.PlexApiMediaId).ToList();
                 if (parts.Any(x => x.PlexLibraryId != library.Id || x.PlexServerId != library.PlexServerId))
                     return ResultExtensions
                         .Create400BadRequestResult("The selected original ownership is invalid.")
@@ -140,7 +145,7 @@ public class GenerateDownloadTaskOtherVideosCommandHandler
         }
 
         if (allDownloadTasks.Count == 0)
-            return Result.Ok(new DownloadTaskCreationReport { OtherVideos = 0 });
+            return Result.Ok(new DownloadTaskCreationReport { RootTaskIds = rootTaskIds.ToArray() });
 
         _dbContext.DownloadTaskOtherVideos.AddRange(allDownloadTasks);
         await _dbContext.SaveChangesAsync(cancellationToken);
@@ -159,12 +164,10 @@ public class GenerateDownloadTaskOtherVideosCommandHandler
             .ToList();
         _dbContext.DownloadTaskOtherVideoFileLogs.AddRange(logs);
         await _dbContext.SaveChangesAsync(cancellationToken);
+        foreach (var downloadTask in allDownloadTasks)
+            rootTaskIds.Add(downloadTask.Id);
         return Result.Ok(
-            new DownloadTaskCreationReport
-            {
-                OtherVideos = allDownloadTasks.Count,
-                RootTaskIds = allDownloadTasks.Select(x => x.Id).ToArray(),
-            }
+            new DownloadTaskCreationReport { OtherVideos = allDownloadTasks.Count, RootTaskIds = rootTaskIds.ToArray() }
         );
     }
 }

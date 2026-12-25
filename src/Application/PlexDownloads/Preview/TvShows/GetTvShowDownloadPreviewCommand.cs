@@ -41,13 +41,21 @@ public class GetTvShowDownloadPreviewCommandHandler
             }
         );
 
-    private async Task<IEnumerable<DownloadPreview>> CreateTvShowPreviews(
+    private async Task<Result<IEnumerable<DownloadPreview>>> CreateTvShowPreviews(
         List<DownloadMediaDTO> downloadMedias,
         CancellationToken cancellationToken
     )
     {
         if (downloadMedias.Count == 0)
-            return [];
+            return Result.Ok<IEnumerable<DownloadPreview>>([]);
+
+        var scope = await TvDownloadScope.ValidateAsync(
+            _dbContext,
+            downloadMedias.MergeAndGroupList(),
+            cancellationToken
+        );
+        if (scope.IsCancelledOrFailed)
+            return scope.LogIfFailed();
 
         var showIds = downloadMedias.Where(x => x.Type == PlexMediaType.TvShow).SelectMany(x => x.MediaIds).ToHashSet();
         var seasonIds = downloadMedias
@@ -63,10 +71,11 @@ public class GetTvShowDownloadPreviewCommandHandler
             .PlexTvShowEpisodes.Where(x =>
                 showIds.Contains(x.TvShowId) || seasonIds.Contains(x.TvShowSeasonId) || episodeIds.Contains(x.Id)
             )
+            .Where(x => x.MediaDataList.Any())
             .Include(x => x.MediaDataList)
             .ToListAsync(cancellationToken);
         if (episodes.Count == 0)
-            return [];
+            return Result.Ok<IEnumerable<DownloadPreview>>([]);
 
         var previews = new List<DownloadPreview>(episodes.Count);
         var matchedShows = new HashSet<int>();
@@ -91,7 +100,7 @@ public class GetTvShowDownloadPreviewCommandHandler
             .ProjectToDownloadPreview()
             .ToListAsync(cancellationToken);
         BuildHierarchy(tvShows, seasons, previews);
-        return tvShows.OrderByNatural(x => x.Title);
+        return Result.Ok(tvShows.OrderByNatural(x => x.Title));
     }
 
     /// <summary>

@@ -933,6 +933,197 @@ public class GenerateDownloadTaskPhotoImagesCommandUnitTests
             );
     }
 
+    [Test]
+    public async Task ShouldQueueEveryLibraryCopy_WhenIdenticalPlexIdentityAppearsAcrossLibraries()
+    {
+        // Arrange
+        await SetupDatabase(62323, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexPhotoLibraryCount = 2;
+            config.PhotoCount = 1;
+        });
+        var dbContext = IDbContext;
+        var files = await dbContext.PlexPhotoMediaData.OrderBy(x => x.PlexLibraryId).ToListAsync(CancellationToken);
+        files.Count.ShouldBe(2);
+        // Force identical Plex wire identity (rating/media/part) across two libraries so only
+        // the library scope distinguishes them.
+        await dbContext
+            .PlexPhotoMediaData.Where(x => x.Id == files[1].Id)
+            .ExecuteUpdateAsync(
+                setters =>
+                    setters
+                        .SetProperty(x => x.PlexApiRatingKey, files[0].PlexApiRatingKey)
+                        .SetProperty(x => x.PlexApiMediaId, files[0].PlexApiMediaId)
+                        .SetProperty(x => x.PlexApiPartId, files[0].PlexApiPartId),
+                CancellationToken
+            );
+        var expectedIdentities = new[]
+        {
+            (files[0].PlexLibraryId, files[0].PlexApiRatingKey, files[0].PlexApiMediaId, files[0].PlexApiPartId),
+            (files[1].PlexLibraryId, files[0].PlexApiRatingKey, files[0].PlexApiMediaId, files[0].PlexApiPartId),
+        };
+        var selections = files
+            .Select(file => new DownloadMediaDTO
+            {
+                Type = PlexMediaType.PhotoImage,
+                SelectionKind = PhotoItemKind.Asset,
+                PlexServerId = file.PlexServerId,
+                PlexLibraryId = file.PlexLibraryId,
+                MediaIds = [file.Id],
+                Qualities = [],
+            })
+            .ToList();
+
+        // Act
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
+            new GenerateDownloadTaskPhotoImagesCommand(new CreateDownloadTasksRequest(selections))
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.Value.PhotoFolders.ShouldBe(2);
+        result.Value.PhotoImages.ShouldBe(2);
+        var roots = await dbContext
+            .DownloadTaskPhotoFolders.OrderBy(x => x.PlexLibraryId)
+            .ToListAsync(CancellationToken);
+        result.Value.RootTaskIds.Order().ShouldBe(roots.Select(x => x.Id).Order());
+        var queued = await dbContext
+            .DownloadTaskPhotoImageFiles.OrderBy(x => x.PlexLibraryId)
+            .ToListAsync(CancellationToken);
+        queued
+            .Select(x => (x.PlexLibraryId, x.PlexApiRatingKey, x.PlexApiMediaId, x.PlexApiPartId))
+            .ShouldBe(expectedIdentities);
+        queued.Select(x => (x.PlexLibraryId, x.ParentId)).ShouldBe(roots.Select(x => (x.PlexLibraryId, x.Id)));
+        (
+            await dbContext
+                .DownloadTaskPhotoImageFileLogs.Select(x => x.DownloadTaskFileId)
+                .ToListAsync(CancellationToken)
+        )
+            .Order()
+            .ShouldBe(queued.Select(x => x.Id).Order());
+    }
+
+    [Test]
+    public async Task ShouldPersistAcceptedPhotosAndSkipOnlyCollidingGroup_WhenSelectionsPartiallyCollide()
+    {
+        // Arrange
+        await SetupDatabase(62324, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexPhotoLibraryCount = 1;
+            config.PhotoCount = 3;
+        });
+        var dbContext = IDbContext;
+        var files = await dbContext.PlexPhotoMediaData.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        files.Count.ShouldBe(3);
+        await dbContext
+            .PlexPhotoMediaData.Where(x => x.Id == files[1].Id || x.Id == files[2].Id)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(x => x.OriginalFilename, "collide.jpg"),
+                CancellationToken
+            );
+        var selection = new DownloadMediaDTO
+        {
+            Type = PlexMediaType.PhotoImage,
+            SelectionKind = PhotoItemKind.Asset,
+            PlexServerId = files[0].PlexServerId,
+            PlexLibraryId = files[0].PlexLibraryId,
+            MediaIds = files.Select(x => x.Id).ToList(),
+            Qualities = [],
+        };
+
+        // Act
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
+            new GenerateDownloadTaskPhotoImagesCommand(
+                new CreateDownloadTasksRequest([selection], customDestinationFolderPath: "/partial-target")
+            )
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.Value.PhotoFolders.ShouldBe(1);
+        result.Value.PhotoImages.ShouldBe(1);
+        result.Value.RootTaskIds.ShouldBe([
+            (await dbContext.DownloadTaskPhotoFolders.SingleAsync(CancellationToken)).Id,
+        ]);
+        var queued = await dbContext.DownloadTaskPhotoImageFiles.SingleAsync(CancellationToken);
+        (queued.PlexApiPartId, queued.FileName, queued.ParentId).ShouldBe(
+            (files[0].PlexApiPartId, files[0].OriginalFilename, result.Value.RootTaskIds.Single())
+        );
+        var log = await dbContext.DownloadTaskPhotoImageFileLogs.SingleAsync(CancellationToken);
+        (log.DownloadTaskFileId, log.Status).ShouldBe((queued.Id, DownloadStatus.Queued));
+    }
+
+    [Test]
+    public async Task ShouldSkipAlreadyQueuedPhotoAndAdmitNewOne_WhenRequestPartiallyOverlapsExistingTask()
+    {
+        // Arrange
+        await SetupDatabase(62325, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexPhotoLibraryCount = 1;
+            config.PhotoCount = 2;
+        });
+        var dbContext = IDbContext;
+        var files = await dbContext.PlexPhotoMediaData.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        files.Count.ShouldBe(2);
+        Task<Result<DownloadTaskCreationReport>> Queue(List<int> mediaIds) =>
+            TestHandlerExecuteAsync<DownloadTaskCreationReport>(
+                new GenerateDownloadTaskPhotoImagesCommand(
+                    new CreateDownloadTasksRequest(
+                        [
+                            new DownloadMediaDTO
+                            {
+                                Type = PlexMediaType.PhotoImage,
+                                SelectionKind = PhotoItemKind.Asset,
+                                PlexServerId = files[0].PlexServerId,
+                                PlexLibraryId = files[0].PlexLibraryId,
+                                MediaIds = mediaIds,
+                                Qualities = [],
+                            },
+                        ],
+                        customDestinationFolderPath: "/replay-target"
+                    )
+                )
+            );
+        var first = await Queue([files[0].Id]);
+        first.IsSuccess.ShouldBeTrue();
+        first.Errors.ShouldBeEmpty();
+        first.Value.PhotoFolders.ShouldBe(1);
+        first.Value.PhotoImages.ShouldBe(1);
+        var original = await dbContext.DownloadTaskPhotoImageFiles.SingleAsync(CancellationToken);
+        original.PlexApiPartId.ShouldBe(files[0].PlexApiPartId);
+        first.Value.RootTaskIds.ShouldBe([original.ParentId]);
+        var originalLog = await dbContext.DownloadTaskPhotoImageFileLogs.SingleAsync(CancellationToken);
+        originalLog.DownloadTaskFileId.ShouldBe(original.Id);
+
+        // Act
+        var second = await Queue([files[0].Id, files[1].Id]);
+
+        // Assert
+        second.IsSuccess.ShouldBeTrue();
+        second.Errors.ShouldBeEmpty();
+        second.Value.PhotoFolders.ShouldBe(0);
+        second.Value.PhotoImages.ShouldBe(1);
+        second.Value.RootTaskIds.ShouldBe(first.Value.RootTaskIds);
+        var root = await dbContext.DownloadTaskPhotoFolders.SingleAsync(CancellationToken);
+        root.Id.ShouldBe(original.ParentId);
+        var queued = await dbContext.DownloadTaskPhotoImageFiles.ToListAsync(CancellationToken);
+        queued.Single(x => x.Id == original.Id).PlexApiPartId.ShouldBe(original.PlexApiPartId);
+        queued
+            .Select(x => (x.ParentId, x.PlexApiPartId, x.FileName, x.DataTotal))
+            .OrderBy(x => x.PlexApiPartId)
+            .ShouldBe(
+                files.Select(x => (root.Id, x.PlexApiPartId, x.OriginalFilename, x.Size)).OrderBy(x => x.PlexApiPartId)
+            );
+        var logs = await dbContext.DownloadTaskPhotoImageFileLogs.ToListAsync(CancellationToken);
+        logs.Single(x => x.Id == originalLog.Id).DownloadTaskFileId.ShouldBe(original.Id);
+        logs.Select(x => x.DownloadTaskFileId).Order().ShouldBe(queued.Select(x => x.Id).Order());
+    }
+
     private async Task<(
         PlexPhotoAlbum Album,
         PlexPhotoFolder Child,
