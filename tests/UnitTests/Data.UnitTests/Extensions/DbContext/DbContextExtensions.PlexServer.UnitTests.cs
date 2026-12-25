@@ -3,6 +3,27 @@ namespace Reaparr.Data.UnitTests;
 public class DbContextExtensionsPlexServerUnitTests : BaseUnitTest
 {
     [Test]
+    public async Task ShouldRespectAutomaticOwnershipAndOverrides_WhenSelectingAutomationServers()
+    {
+        await SetupDatabase(12011, cfg =>
+        {
+            cfg.PlexServerCount = 3;
+            cfg.PlexAccountCount = 1;
+        });
+        var db = IDbContext;
+        var ids = await db.PlexServers.OrderBy(s => s.Id).Select(s => s.Id).ToArrayAsync(CancellationToken);
+        await db.PlexAccountServers.ExecuteUpdateAsync(
+            x => x.SetProperty(a => a.IsServerOwned, a => a.PlexServerId != ids[2]),
+            CancellationToken
+        );
+        await db.PlexServers.ExecuteUpdateAsync(
+            x => x.SetProperty(s => s.OwnedOverride, s => s.Id == ids[0] ? null : s.Id == ids[2]),
+            CancellationToken
+        );
+        (await db.GetDownloadableServerIds()).ShouldBe([ids[1]]);
+    }
+
+    [Test]
     public async Task ShouldReturnServerName_WhenPlexServerExists()
     {
         // Arrange

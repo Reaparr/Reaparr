@@ -162,7 +162,7 @@ public class DownloadTorrentEndpoint : Endpoint<DownloadTorrentEndpointRequest>
             _ => Task.FromResult<MediaFileInfo?>(null),
         };
 
-    private static Task<MediaFileInfo?> GetFileInfoAsync<T>(
+    private Task<MediaFileInfo?> GetFileInfoAsync<T>(
         IQueryable<T> parts,
         TorrentMetadataDTO metadata,
         CancellationToken ct
@@ -174,6 +174,7 @@ public class DownloadTorrentEndpoint : Endpoint<DownloadTorrentEndpointRequest>
                 && p.PlexApiPartId == metadata.PlexApiPartId
                 && p.PlexLibraryId == metadata.LibraryId
                 && p.PlexServerId == metadata.ServerId
+                && _dbContext.PlexServers.WhereIsNotOwned().Any(server => server.Id == p.PlexServerId)
             )
             .Select(p => new MediaFileInfo { FileName = p.GetFileName, Size = p.Size })
             .SingleOrDefaultAsync(ct);

@@ -517,6 +517,53 @@ public class TorrentIdentityIntegrationTests : BaseIntegrationTests
         (await ReadFiles(after, PlexMediaType.Episode)).ShouldBeEmpty();
     }
 
+    [Test]
+    [Arguments(PlexMediaType.Movie)]
+    [Arguments(PlexMediaType.Episode)]
+    public async Task ShouldRejectCachedGrab_WhenServerBecomesOwned(PlexMediaType mediaType)
+    {
+        using var container = await CreatePausedContainer(1, 0);
+        var db = container.DbContext;
+        var (metadata, _) = await GetSource(db, mediaType);
+        var integration =
+            mediaType == PlexMediaType.Movie
+                ? await db
+                    .RadarrIntegrations.Select(x => new
+                    {
+                        x.Id,
+                        x.TorznabApiKey,
+                        x.QBittorrentApiKey,
+                    })
+                    .SingleAsync(CancellationToken)
+                : await db
+                    .SonarrIntegrations.Select(x => new
+                    {
+                        x.Id,
+                        x.TorznabApiKey,
+                        x.QBittorrentApiKey,
+                    })
+                    .SingleAsync(CancellationToken);
+        using var client = container.GetApiClient();
+        var url = BuildDownloadUrl(integration.Id, integration.TorznabApiKey, metadata);
+        var cached = await client.GetByteArrayAsync(url, CancellationToken);
+        await db.PlexServers.ExecuteUpdateAsync(x => x.SetProperty(s => s.OwnedOverride, true), CancellationToken);
+        using var generation = await client.GetAsync(url, CancellationToken);
+        generation.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        using var upload = new MultipartFormDataContent();
+        upload.Add(new ByteArrayContent(cached), "torrents", "cached.torrent");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            integration.QBittorrentApiKey
+        );
+        using var addition = await client.PostAsync(
+            $"/api/public/integrations/{integration.Id}/download-client/api/v2/torrents/add",
+            upload,
+            CancellationToken
+        );
+        addition.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await ReadFiles(db, mediaType)).ShouldBeEmpty();
+    }
+
     private async Task<BaseContainer> CreatePausedContainer(int movieCount, int existingTasks)
     {
         var container = await CreateContainer(new Seed(8682), config =>
