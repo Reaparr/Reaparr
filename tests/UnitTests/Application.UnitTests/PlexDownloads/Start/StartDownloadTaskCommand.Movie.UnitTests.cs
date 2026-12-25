@@ -391,7 +391,7 @@ public class StartDownloadTaskCommandMovieUnitTests : BaseUnitTest<StartDownload
     }
 
     [Test]
-    public async Task ShouldRestorePausedStatus_WhenStartDownloadTaskJobFails()
+    public async Task ShouldPreserveBothErrors_WhenRestoringRejectedMovieStartFails()
     {
         // Arrange
         await SetupDatabase(11108, config => config.MovieDownloadTasksCount = 1);
@@ -410,15 +410,10 @@ public class StartDownloadTaskCommandMovieUnitTests : BaseUnitTest<StartDownload
             )
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
+        var restoreError = new Error("Could not restore paused file");
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.Is<DownloadTaskKey>(key => key == fileTask.ToKey()),
-                    DownloadStatus.Paused,
-                    CancellationToken.None
-                )
-            )
-            .Returns(Task.CompletedTask)
+            .Setup(x => x.RestoreQueuedTaskAsync(fileTask.ToKey(), DownloadStatus.Paused))
+            .ReturnsAsync(Result.Fail(restoreError))
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskScheduler>()
             .Setup(x => x.IsDownloading(fileTask.ToKey(), CancellationToken))
@@ -434,7 +429,9 @@ public class StartDownloadTaskCommandMovieUnitTests : BaseUnitTest<StartDownload
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(1);
+        result.Errors.Count.ShouldBe(2);
+        result.Errors[0].Message.ShouldBe("Scheduler error");
+        result.Errors[1].ShouldBeSameAs(restoreError);
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
         Mock.Mock<IDownloadTaskScheduler>().Verify();
         Mock.VerifyEventPublished(It.IsAny<CheckDownloadQueueEvent>, Times.Never());

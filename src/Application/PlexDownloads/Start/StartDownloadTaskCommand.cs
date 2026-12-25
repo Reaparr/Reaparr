@@ -147,37 +147,21 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
                     );
                 }
 
-                var alreadyDownloading = await _downloadTaskScheduler.IsDownloading(
-                    nextDownloadTaskKey,
-                    cancellationToken
+                var activeResult = await Result.Try(() =>
+                    _downloadTaskScheduler.IsDownloading(nextDownloadTaskKey, cancellationToken)
                 );
+                var alreadyDownloading = activeResult.IsSuccess && activeResult.Value;
                 if (!alreadyDownloading)
                 {
-                    var startResult = await _downloadTaskScheduler.StartDownloadTaskJob(
-                        nextDownloadTaskKey,
-                        cancellationToken
-                    );
+                    var startResult = activeResult.IsCancelledOrFailed
+                        ? activeResult.ToResult()
+                        : await _downloadTaskScheduler.StartDownloadTaskJob(nextDownloadTaskKey, cancellationToken);
                     if (startResult.IsCancelledOrFailed)
                     {
-                        foreach (var (waitingTaskKey, waitingTaskStatus) in queuedWaitingTasks)
-                        {
-                            await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-                                waitingTaskKey,
-                                waitingTaskStatus,
-                                CancellationToken.None
-                            );
-                        }
-
                         if (wasPaused)
-                        {
-                            await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-                                nextDownloadTaskKey,
-                                downloadPreviousStatus,
-                                CancellationToken.None
-                            );
-                        }
+                            queuedWaitingTasks.Add((nextDownloadTaskKey, downloadPreviousStatus));
 
-                        return startResult.LogIfFailed();
+                        return (await RestoreQueuedTasks(queuedWaitingTasks, startResult)).LogIfFailed();
                     }
 
                     var handoffResult = await Result.Try(async Task<Result> () =>
@@ -269,6 +253,21 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
         return Result.Ok();
     }
 
+    private async Task<Result> RestoreQueuedTasks(
+        List<(DownloadTaskKey Key, DownloadStatus Status)> tasks,
+        Result result
+    )
+    {
+        foreach (var (key, status) in tasks)
+        {
+            var restore = await _downloadTaskUpdateDispatcher.RestoreQueuedTaskAsync(key, status);
+            if (restore.IsCancelledOrFailed)
+                result = Result.Merge(result, restore);
+        }
+
+        return result;
+    }
+
     private async Task<Result> UndoFailedHandoff(
         DownloadTaskKey startedKey,
         DownloadStatus previousStatus,
@@ -306,21 +305,8 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
                     );
                 }
             }
-
-            foreach (var (waitingKey, waitingStatus) in queuedWaitingTasks)
-            {
-                // A sibling may have completed or changed phase while the handoff was in flight.
-                if (await _dbContext.GetDownloadStatusAsync(waitingKey) == DownloadStatus.Queued)
-                {
-                    await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-                        waitingKey,
-                        waitingStatus,
-                        CancellationToken.None
-                    );
-                }
-            }
         });
 
-        return Result.Merge(stopResult, restoreResult);
+        return await RestoreQueuedTasks(queuedWaitingTasks, Result.Merge(stopResult, restoreResult));
     }
 }

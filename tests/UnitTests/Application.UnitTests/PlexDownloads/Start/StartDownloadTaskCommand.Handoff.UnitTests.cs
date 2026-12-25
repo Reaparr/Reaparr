@@ -184,6 +184,14 @@ public class StartDownloadTaskCommandHandoffUnitTests : BaseCommandUnitTest<Star
             .Returns<DownloadTaskKey, DownloadStatus, CancellationToken>(
                 (key, status, _) => db.SetDownloadStatus(key, status)
             );
+        dispatcher
+            .Setup(x => x.RestoreQueuedTaskAsync(sibling, DownloadStatus.Paused))
+            .Returns(async () =>
+            {
+                (await db.SetDownloadStatus(sibling, DownloadStatus.Paused, DownloadStatus.Queued)).ShouldBe(1);
+                return Result.Ok();
+            })
+            .Verifiable(failedAfterWrite ? Times.Once() : Times.Never());
         var failure = cancelled ? ResultExtensions.TaskIsCancelled("Queue part") : Result.Fail("Queue part failed");
         dispatcher
             .Setup(x => x.QueuePausedPartAsync(sibling, 7L))
@@ -375,6 +383,96 @@ public class StartDownloadTaskCommandHandoffUnitTests : BaseCommandUnitTest<Star
             Times.Once()
         );
         Mock.Mock<IEventPublisher>().Verify();
+    }
+
+    [Test]
+    [Arguments(true, false, DownloadStatus.Paused, DownloadStatus.Queued, DownloadStatus.Queued)]
+    [Arguments(true, true, DownloadStatus.Paused, DownloadStatus.Stopped, DownloadStatus.Downloading)]
+    [Arguments(false, true, DownloadStatus.Paused, DownloadStatus.Downloading, DownloadStatus.Stopped)]
+    [Arguments(false, false, DownloadStatus.Stopped, DownloadStatus.Completed, DownloadStatus.MovePaused)]
+    public async Task ShouldRestoreOnlyProvisionalQueueEntries_WhenAdmissionFails(
+        bool probeThrows,
+        bool cancelled,
+        DownloadStatus initial,
+        DownloadStatus selectedDuringAdmission,
+        DownloadStatus siblingDuringAdmission
+    )
+    {
+        // Arrange
+        await SetupDatabase(31835, config =>
+        {
+            config.TvShowDownloadTasksCount = 1;
+            config.TvShowSeasonDownloadTasksCount = 1;
+            config.TvShowEpisodeCount = 3;
+            config.TvShowEpisodeDownloadTasksCount = 3;
+        });
+        var db = IDbContext;
+        var root = (await db.DownloadTaskTvShow.SingleAsync(CancellationToken)).ToKey();
+        var keys = await db.GetDownloadableChildTaskKeys(root, CancellationToken);
+        keys.Count.ShouldBe(3);
+        var selected = keys[0];
+        var sibling = keys[1];
+        var waiting = keys[2];
+        var siblingInitial = initial == DownloadStatus.Stopped ? initial : DownloadStatus.AutoPaused;
+        await db.SetDownloadStatus(selected, initial);
+        await db.SetDownloadStatus(sibling, siblingInitial);
+        await db.SetDownloadStatus(waiting, initial);
+        var before = await db.GetDownloadableChildTasks(root, CancellationToken);
+        before
+            .Select(x => (x.ToKey(), x.DownloadStatus))
+            .ShouldBe([(selected, initial), (sibling, siblingInitial), (waiting, initial)]);
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
+        Exception failure = cancelled
+            ? new OperationCanceledException(new CancellationToken(true))
+            : new InvalidOperationException("Scheduler unavailable");
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler
+            .Setup(x => x.IsDownloading(selected, CancellationToken))
+            .Returns(async () =>
+            {
+                var queued = await db.GetDownloadableChildTasks(root, CancellationToken);
+                queued
+                    .Select(x => (x.ToKey(), x.DownloadStatus))
+                    .ShouldBe([
+                        (selected, DownloadStatus.Queued),
+                        (sibling, DownloadStatus.Queued),
+                        (waiting, DownloadStatus.Queued),
+                    ]);
+                await db.SetDownloadStatus(selected, selectedDuringAdmission);
+                await db.SetDownloadStatus(sibling, siblingDuringAdmission);
+                if (probeThrows)
+                    throw failure;
+                return false;
+            })
+            .Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.StartDownloadTaskJob(selected, CancellationToken))
+            .ReturnsAsync(Result.Fail(new ExceptionalError(failure)))
+            .Verifiable(probeThrows ? Times.Never() : Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new StartDownloadTaskCommand(root.Id));
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBe(cancelled);
+        result.Errors.ShouldHaveSingleItem().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(failure);
+        var after = await db.GetDownloadableChildTasks(root, CancellationToken);
+        after
+            .Select(x => (x.ToKey(), x.ParentId, x.DataReceived))
+            .ShouldBe(before.Select(x => (x.ToKey(), x.ParentId, x.DataReceived)));
+        after
+            .Select(x => x.DownloadStatus)
+            .ShouldBe([
+                selectedDuringAdmission == DownloadStatus.Queued ? initial : selectedDuringAdmission,
+                siblingDuringAdmission == DownloadStatus.Queued ? siblingInitial : siblingDuringAdmission,
+                initial,
+            ]);
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
+        Mock.VerifyEventPublished(It.IsAny<CheckDownloadQueueEvent>, Times.Never());
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<PauseDownloadTaskCommand>(), It.IsAny<CancellationToken>()), Times.Never());
     }
 
     [Test]
