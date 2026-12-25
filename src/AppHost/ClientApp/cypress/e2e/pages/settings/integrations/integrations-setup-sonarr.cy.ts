@@ -11,7 +11,7 @@ import {
 	type SonarrIntegrationDTO,
 	type UpdateSonarrIntegrationRequest,
 } from '@dto';
-import { generateResultDTO } from '@mock';
+import { generateFailedResultDTO, generateResultDTO } from '@mock';
 
 const validationError = 'Failed to validate download client; [ { "errorMessage": "Unable to connect to qBittorrent" } ]; Failed to validate indexer; [ { "errorMessage": "Unable to connect to indexer" } ]';
 
@@ -544,6 +544,7 @@ describe('Sonarr integrations', () => {
 
 		cy.basePageSetup({ plexAccountCount: 0, plexServerCount: 0 });
 		cy.intercept('GET', IntegrationPaths.getIntegrationsEndpoint(), (request) => {
+			if (isDeleted) request.alias = 'afterDelete';
 			request.reply({ statusCode: 200, body: generateResultDTO(isDeleted ? [] : [currentSummary]) });
 		}).as('getIntegrations');
 		cy.intercept('GET', IntegrationPaths.getSonarrIntegrationEndpoint(integrationId), {
@@ -579,7 +580,12 @@ describe('Sonarr integrations', () => {
 			currentDetail = configuredDetail;
 			request.reply({ statusCode: 200, body: generateResultDTO(configuredDetail) });
 		}).as('setupSonarr');
+		let deleteAttempts = 0;
 		cy.intercept('DELETE', IntegrationPaths.deleteSonarrIntegrationEndpoint(integrationId, { force: true }), (request) => {
+			if (++deleteAttempts === 1) {
+				request.reply({ statusCode: 503, body: generateFailedResultDTO({ statusCode: 503 }) });
+				return;
+			}
 			isDeleted = true;
 			request.reply({ delay: 1000, statusCode: 204 });
 		}).as('deleteSonarr');
@@ -745,6 +751,12 @@ describe('Sonarr integrations', () => {
 		cy.getCy('integration-delete').click();
 		cy.getCy('confirmation-dialog').should('be.visible');
 		cy.getCy('confirmation-dialog-confirmation-button').click();
+		cy.wait('@deleteSonarr').its('response.statusCode').should('eq', 503);
+		cy.contains('.q-notification', `Could not confirm deletion of “${updatedName}”. Refresh the integration list before retrying.`).should('be.visible');
+		cy.getCy('confirmation-dialog').should('be.visible').and('contain.text', updatedName);
+		cy.getCy('confirmation-dialog-cancel-button').should('not.be.disabled');
+		cy.get('@deleteSonarr.all').should('have.length', 1);
+		cy.getCy('confirmation-dialog-confirmation-button').should('not.be.disabled').click();
 		cy.getCy('confirmation-dialog').find('.q-spinner').should('exist');
 		cy.getCy('confirmation-dialog-cancel-button').should('be.disabled');
 		cy.wait('@deleteSonarr').then(({ request, response }) => {
@@ -754,7 +766,8 @@ describe('Sonarr integrations', () => {
 		});
 		cy.getCy('confirmation-dialog').should('not.exist');
 		cy.getCy('integration-dialog').should('not.exist');
-		cy.wait('@getIntegrations');
+		cy.wait('@afterDelete').its('response.body.value').should('deep.equal', []);
 		cy.getCy('integration-card').should('not.exist');
+		cy.get('@deleteSonarr.all').should('have.length', 2);
 	});
 });

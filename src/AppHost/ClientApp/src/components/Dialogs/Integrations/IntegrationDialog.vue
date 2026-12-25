@@ -425,7 +425,10 @@ function deleteIntegration() {
 	if (!integration) return;
 	telemetry.integrationDeleteRequested(integration);
 	useSubscription(store.delete().subscribe((result) => {
-		if (!result?.isSuccess) return;
+		if (!result?.isSuccess) {
+			showErrorNotification($t('confirmation.delete-integration.unconfirmed', { name: integration.name }), 5000);
+			return;
+		}
 		dialogStore.closeDialog(DialogType.IntegrationDeleteConfirmationDialog);
 		dialogStore.closeDialog(DialogType.IntegrationDialog);
 		useSubscription(store.refresh().subscribe());
