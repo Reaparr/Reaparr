@@ -169,24 +169,30 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
 
         return await Result.Try(async Task<Result> () =>
         {
-            var currentShows = await _dbContext
-                .PlexTvShows.Where(x => x.PlexLibraryId == plexLibraryId)
-                .Select(x => new CurrentShow(x.Id, x.PlexApiRatingKey, x.UpdatedAt))
-                .ToListAsync(cancellationToken);
-            var currentSeasons = await _dbContext
-                .PlexTvShowSeason.Where(x => x.PlexLibraryId == plexLibraryId)
-                .Select(x => new CurrentSeason(x.Id, x.PlexApiRatingKey, x.UpdatedAt))
-                .ToListAsync(cancellationToken);
-            var currentEpisodes = await _dbContext
-                .PlexTvShowEpisodes.Where(x => x.PlexLibraryId == plexLibraryId)
-                .Select(x => new CurrentEpisode(
-                    x.Id,
-                    x.PlexApiRatingKey,
-                    x.UpdatedAt,
-                    x.MediaSize,
-                    x.MediaDataList.Count
-                ))
-                .ToListAsync(cancellationToken);
+            var currentShows = forceMediaRefresh
+                ? []
+                : await _dbContext
+                    .PlexTvShows.Where(x => x.PlexLibraryId == plexLibraryId)
+                    .Select(x => new CurrentShow(x.Id, x.PlexApiRatingKey, x.UpdatedAt))
+                    .ToListAsync(cancellationToken);
+            var currentSeasons = forceMediaRefresh
+                ? []
+                : await _dbContext
+                    .PlexTvShowSeason.Where(x => x.PlexLibraryId == plexLibraryId)
+                    .Select(x => new CurrentSeason(x.Id, x.PlexApiRatingKey, x.UpdatedAt))
+                    .ToListAsync(cancellationToken);
+            var currentEpisodes = forceMediaRefresh
+                ? []
+                : await _dbContext
+                    .PlexTvShowEpisodes.Where(x => x.PlexLibraryId == plexLibraryId)
+                    .Select(x => new CurrentEpisode(
+                        x.Id,
+                        x.PlexApiRatingKey,
+                        x.UpdatedAt,
+                        x.MediaSize,
+                        x.MediaDataList.Count
+                    ))
+                    .ToListAsync(cancellationToken);
             Dictionary<int, CurrentEpisode>? currentEpisodeByKey = null;
 
             var createdShows = new List<PlexTvShow>();
@@ -195,11 +201,9 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
             var updatedSeasons = new List<PlexTvShowSeason>();
             var createdEpisodes = new List<PlexTvShowEpisode>();
             var updatedEpisodes = new List<PlexTvShowEpisode>();
-            var deletedShows = currentShows.Where(x => !incomingShowKeys.Contains(x.PlexApiRatingKey)).ToList();
-            var deletedSeasons = currentSeasons.Where(x => !incomingSeasonKeys.Contains(x.PlexApiRatingKey)).ToList();
-            var deletedEpisodes = currentEpisodes
-                .Where(x => !incomingEpisodeKeys.Contains(x.PlexApiRatingKey))
-                .ToList();
+            List<int> deletedShowIds = [];
+            List<int> deletedSeasonIds = [];
+            List<int> deletedEpisodeIds = [];
 
             if (
                 !forceMediaRefresh
@@ -223,12 +227,21 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
                 createdShows = incomingShows;
                 createdSeasons = incomingSeasons;
                 createdEpisodes = incomingEpisodes;
-                deletedShows = currentShows;
-                deletedSeasons = currentSeasons;
-                deletedEpisodes = currentEpisodes;
             }
             else
             {
+                deletedShowIds = currentShows
+                    .Where(x => !incomingShowKeys.Contains(x.PlexApiRatingKey))
+                    .Select(x => x.Id)
+                    .ToList();
+                deletedSeasonIds = currentSeasons
+                    .Where(x => !incomingSeasonKeys.Contains(x.PlexApiRatingKey))
+                    .Select(x => x.Id)
+                    .ToList();
+                deletedEpisodeIds = currentEpisodes
+                    .Where(x => !incomingEpisodeKeys.Contains(x.PlexApiRatingKey))
+                    .Select(x => x.Id)
+                    .ToList();
                 var currentShowByKey = currentShows.ToDictionary(x => x.PlexApiRatingKey);
                 var currentSeasonByKey = currentSeasons.ToDictionary(x => x.PlexApiRatingKey);
                 currentEpisodeByKey = currentEpisodes.ToDictionary(x => x.PlexApiRatingKey);
@@ -283,28 +296,27 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
 
             report.CreatedTvShows = createdShows.Count;
             report.UpdatedTvShows = updatedShows.Count;
-            report.DeletedTvShows = deletedShows.Count;
+            report.DeletedTvShows = deletedShowIds.Count;
             report.UnchangedTvShows = incomingShows.Count - createdShows.Count - updatedShows.Count;
             report.CreatedSeasons = createdSeasons.Count;
             report.UpdatedSeasons = updatedSeasons.Count;
-            report.DeletedSeasons = deletedSeasons.Count;
+            report.DeletedSeasons = deletedSeasonIds.Count;
             report.UnchangedSeasons = incomingSeasons.Count - createdSeasons.Count - updatedSeasons.Count;
             report.CreatedEpisodes = createdEpisodes.Count;
             report.UpdatedEpisodes = updatedEpisodes.Count;
-            report.DeletedEpisodes = deletedEpisodes.Count;
+            report.DeletedEpisodes = deletedEpisodeIds.Count;
             report.UnchangedEpisodes = incomingEpisodes.Count - createdEpisodes.Count - updatedEpisodes.Count;
 
-            var changedEpisodeKeys = createdEpisodes
-                .Concat(updatedEpisodes)
-                .Select(x => x.PlexApiRatingKey)
-                .ToHashSet();
+            var changedEpisodeKeys = forceMediaRefresh
+                ? null
+                : createdEpisodes.Concat(updatedEpisodes).Select(x => x.PlexApiRatingKey).ToHashSet();
             var mediaSize = 0L;
             var episodeMediaDataCount = 0;
             foreach (var episode in incomingEpisodes)
             {
-                if (currentEpisodeByKey is not null && !changedEpisodeKeys.Contains(episode.PlexApiRatingKey))
+                if (changedEpisodeKeys is not null && !changedEpisodeKeys.Contains(episode.PlexApiRatingKey))
                 {
-                    var current = currentEpisodeByKey[episode.PlexApiRatingKey];
+                    var current = currentEpisodeByKey![episode.PlexApiRatingKey];
                     mediaSize += current.MediaSize;
                     episodeMediaDataCount += current.MediaDataCount;
                     continue;
@@ -320,7 +332,19 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
             async Task PersistShowsAsync(IReaparrDbContext dbContext, CancellationToken ct)
             {
                 if (forceMediaRefresh)
-                    await dbContext.PlexTvShows.Where(x => x.PlexLibraryId == plexLibraryId).ExecuteDeleteAsync(ct);
+                {
+                    report.DeletedSeasons = await dbContext.PlexTvShowSeason.CountAsync(
+                        x => x.PlexLibraryId == plexLibraryId,
+                        ct
+                    );
+                    report.DeletedEpisodes = await dbContext.PlexTvShowEpisodes.CountAsync(
+                        x => x.PlexLibraryId == plexLibraryId,
+                        ct
+                    );
+                    report.DeletedTvShows = await dbContext
+                        .PlexTvShows.Where(x => x.PlexLibraryId == plexLibraryId)
+                        .ExecuteDeleteAsync(ct);
+                }
 
                 var changedSeasonIds = updatedSeasons.Select(x => x.Id).ToList();
                 await dbContext.BulkDeleteByIdsAsync(
@@ -343,15 +367,11 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
                     ct
                 );
 
-                var deletedEpisodeIds = deletedEpisodes.Select(x => x.Id).ToList();
                 await dbContext.BulkDeleteByIdsAsync(
                     deletedEpisodeIds,
                     (db, ids) => db.PlexTvShowEpisodes.Where(x => ids.Contains(x.Id)),
                     ct
                 );
-
-                var deletedSeasonIds = deletedSeasons.Select(x => x.Id).ToList();
-                var deletedShowIds = deletedShows.Select(x => x.Id).ToList();
 
                 if (updatedShows.Count > 0)
                     await dbContext.BulkUpdateAsync(updatedShows, BulkConfigPreset.Default, ct);
