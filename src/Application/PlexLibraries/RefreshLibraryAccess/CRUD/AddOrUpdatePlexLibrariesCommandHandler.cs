@@ -1,4 +1,4 @@
-﻿namespace Reaparr.Application;
+namespace Reaparr.Application;
 
 public record AddOrUpdatePlexLibrariesCommand : ICommand<Result<List<PlexLibraryAccessRapport>>>
 {
@@ -57,7 +57,7 @@ public class AddOrUpdatePlexLibrariesCommandHandler
         List<PlexLibrary> newPlexLibraries = [];
         HashSet<int> changedPlexLibraryIds = [];
         var refreshRunId = Guid.NewGuid();
-        List<IError> revocationErrors = [];
+        List<IError> syncErrors = [];
 
         var plexAccountId = command.PlexAccountId;
 
@@ -247,13 +247,13 @@ public class AddOrUpdatePlexLibrariesCommandHandler
                         cancellationToken
                     );
                     if (cancelResult.IsCancelledOrFailed)
-                        revocationErrors.AddRange(cancelResult.Errors);
+                        syncErrors.AddRange(cancelResult.Errors);
                 }
             }
         }
 
         // Cancellation failed after the access links were deleted. Finish the revocation bookkeeping before returning it.
-        using var cleanup = revocationErrors.Count > 0 ? new CancellationTokenSource(TimeSpan.FromSeconds(10)) : null;
+        using var cleanup = syncErrors.Count > 0 ? new CancellationTokenSource(TimeSpan.FromSeconds(10)) : null;
         var bookkeepingToken = cleanup?.Token ?? cancellationToken;
 
         await AddHistoryEventsAsync(rapportList, plexAccount, refreshRunId, bookkeepingToken);
@@ -267,7 +267,7 @@ public class AddOrUpdatePlexLibrariesCommandHandler
 
         var grantedIds = rapportList.SelectMany(x => x.GetGranted).Select(x => x.PlexLibraryId).ToHashSet();
         // Restored account access need not change Plex's content timestamp.
-        if (existingLibraries.Count > 0 && revocationErrors.Count == 0)
+        if (existingLibraries.Count > 0 && syncErrors.Count == 0)
         {
             var refreshedIds = rapportList
                 .SelectMany(x => x.Data)
@@ -289,15 +289,17 @@ public class AddOrUpdatePlexLibrariesCommandHandler
         }
 
         var libraryIdsToSync = newPlexLibraries.Select(x => x.Id).Concat(changedPlexLibraryIds).Distinct().ToList();
-
-        if (libraryIdsToSync.Count > 0 && revocationErrors.Count == 0)
+        if (libraryIdsToSync.Count > 0 && syncErrors.Count == 0)
         {
             var queueResult = await _commandExecutor.Send(
                 new QueueLibrarySyncJobCommand(libraryIdsToSync, CancelledLibraryIdsToResume: grantedIds),
                 cancellationToken
             );
-            if (queueResult.IsCancelledOrFailed)
+            if (queueResult.IsCancelled)
                 return queueResult.LogIfFailed().ToResult<List<PlexLibraryAccessRapport>>();
+            // Persisted grants and revocations still invalidate comparisons when sync admission fails.
+            if (queueResult.IsFailed)
+                syncErrors.AddRange(queueResult.Errors);
         }
 
         var newLibraryIds = newPlexLibraries.Select(x => x.Id).ToHashSet();
@@ -316,7 +318,7 @@ public class AddOrUpdatePlexLibrariesCommandHandler
             );
             if (invalidationResult.IsCancelledOrFailed)
                 return Result
-                    .Fail<List<PlexLibraryAccessRapport>>(revocationErrors.Concat(invalidationResult.Errors))
+                    .Fail<List<PlexLibraryAccessRapport>>(syncErrors.Concat(invalidationResult.Errors))
                     .LogIfFailed();
         }
 
@@ -328,12 +330,12 @@ public class AddOrUpdatePlexLibrariesCommandHandler
             );
             if (comparisonResult.IsCancelledOrFailed)
                 return Result
-                    .Fail<List<PlexLibraryAccessRapport>>(revocationErrors.Concat(comparisonResult.Errors))
+                    .Fail<List<PlexLibraryAccessRapport>>(syncErrors.Concat(comparisonResult.Errors))
                     .LogIfFailed();
         }
 
-        if (revocationErrors.Count > 0)
-            return Result.Fail<List<PlexLibraryAccessRapport>>(revocationErrors).LogIfFailed();
+        if (syncErrors.Count > 0)
+            return Result.Fail<List<PlexLibraryAccessRapport>>(syncErrors).LogIfFailed();
 
         return Result.Ok(rapportList);
     }

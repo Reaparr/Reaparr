@@ -43,8 +43,8 @@ public class RefreshLibraryMediaEndpointIntegrationTests : BaseIntegrationTests
             };
         });
 
-        var plexLibrary = await container.DbContext.PlexLibraries.FirstOrDefaultAsync(CancellationToken);
-        plexLibrary.ShouldNotBeNull();
+        var plexLibrary = await container.DbContext.PlexLibraries.SingleAsync(CancellationToken);
+        (await container.DbContext.LibrarySyncJobQueues.ToListAsync(CancellationToken)).ShouldBeEmpty();
         var radarrIntegration = await container.DbContext.RadarrIntegrations.SingleAsync(CancellationToken);
         var rssUrl =
             $"/api/public/integrations/{radarrIntegration.Id}/indexer/api?t=search&cat=2000&limit=100&offset=0&apikey={radarrIntegration.TorznabApiKey}";
@@ -68,15 +68,19 @@ public class RefreshLibraryMediaEndpointIntegrationTests : BaseIntegrationTests
         result.Value.PlexLibraryId.ShouldBe(plexLibrary.Id);
         result.Value.PlexServerId.ShouldBe(plexLibrary.PlexServerId);
         new[] { LibrarySyncJobStatus.Queued, LibrarySyncJobStatus.Processing }.ShouldContain(result.Value.Status);
-        testResult.Response.IsSuccessStatusCode.ShouldBeTrue();
+        result.Value.StartedAt.HasValue.ShouldBe(result.Value.Status == LibrarySyncJobStatus.Processing);
+        result.Value.CompletedAt.ShouldBeNull();
+        result.Value.ErrorMessage.ShouldBeNull();
+        result.Value.IsServerOffline.ShouldBeFalse();
+        testResult.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
 
         // AwaitScheduler can observe an idle scheduler before the queued library job starts.
         await WaitForDatabaseConditionAsync(
             async () =>
             {
                 using var context = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
-                return await context.PlexLibraries.AnyAsync(
-                    x => x.Id == plexLibrary.Id && x.SyncedAt != null && x.MovieCount == movieCount,
+                return await context.LibrarySyncJobQueues.AnyAsync(
+                    x => x.PlexLibraryId == plexLibrary.Id && x.Status == LibrarySyncJobStatus.Completed,
                     CancellationToken
                 );
             },
@@ -86,11 +90,24 @@ public class RefreshLibraryMediaEndpointIntegrationTests : BaseIntegrationTests
 
         // Verify the library was refreshed
         using var dbContext = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+        var completed = await dbContext.LibrarySyncJobQueues.SingleAsync(CancellationToken);
+        completed.PlexServerId.ShouldBe(plexLibrary.PlexServerId);
+        completed.PlexLibraryId.ShouldBe(plexLibrary.Id);
+        completed.CreatedAt.ShouldBe(result.Value.CreatedAt);
+        completed.Priority.ShouldBe(1);
+        result.Value.Priority.ShouldBe(completed.Priority);
+        completed.Status.ShouldBe(LibrarySyncJobStatus.Completed);
+        completed.StartedAt.ShouldNotBeNull();
+        completed.CompletedAt.ShouldNotBeNull();
+        completed.ErrorMessage.ShouldBeNull();
+        completed.IsServerOffline.ShouldBeFalse();
+        completed.ForceMediaRefresh.ShouldBeFalse();
         var refreshedLibrary = await dbContext
             .PlexLibraries.Include(x => x.Movies)
             .FirstOrDefaultAsync(x => x.Id == plexLibrary.Id, CancellationToken);
 
         refreshedLibrary.ShouldNotBeNull();
+        refreshedLibrary.MovieCount.ShouldBe(movieCount);
         refreshedLibrary.Movies.Count.ShouldBe(movieCount);
         refreshedLibrary.SyncedAt.ShouldNotBeNull();
         refreshedLibrary.ActorsCount.ShouldBeGreaterThan(0);
@@ -161,8 +178,8 @@ public class RefreshLibraryMediaEndpointIntegrationTests : BaseIntegrationTests
             };
         });
 
-        var plexLibrary = await container.DbContext.PlexLibraries.FirstOrDefaultAsync(CancellationToken);
-        plexLibrary.ShouldNotBeNull();
+        var plexLibrary = await container.DbContext.PlexLibraries.SingleAsync(CancellationToken);
+        (await container.DbContext.LibrarySyncJobQueues.ToListAsync(CancellationToken)).ShouldBeEmpty();
         var sonarrIntegration = await container.DbContext.SonarrIntegrations.SingleAsync(CancellationToken);
         var rssUrl =
             $"/api/public/integrations/{sonarrIntegration.Id}/indexer/api?t=tvsearch&cat=5000&limit=100&offset=0&apikey={sonarrIntegration.TorznabApiKey}";
@@ -186,19 +203,19 @@ public class RefreshLibraryMediaEndpointIntegrationTests : BaseIntegrationTests
         result.Value.PlexLibraryId.ShouldBe(plexLibrary.Id);
         result.Value.PlexServerId.ShouldBe(plexLibrary.PlexServerId);
         new[] { LibrarySyncJobStatus.Queued, LibrarySyncJobStatus.Processing }.ShouldContain(result.Value.Status);
-        testResult.Response.IsSuccessStatusCode.ShouldBeTrue();
+        result.Value.StartedAt.HasValue.ShouldBe(result.Value.Status == LibrarySyncJobStatus.Processing);
+        result.Value.CompletedAt.ShouldBeNull();
+        result.Value.ErrorMessage.ShouldBeNull();
+        result.Value.IsServerOffline.ShouldBeFalse();
+        testResult.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
 
         // AwaitScheduler can observe an idle scheduler before the queued library job starts.
         await WaitForDatabaseConditionAsync(
             async () =>
             {
                 using var context = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
-                return await context.PlexLibraries.AnyAsync(
-                    x =>
-                        x.Id == plexLibrary.Id
-                        && x.SyncedAt != null
-                        && x.TvShowCount == tvShowCount
-                        && x.EpisodeCount == totalEpisodeCount,
+                return await context.LibrarySyncJobQueues.AnyAsync(
+                    x => x.PlexLibraryId == plexLibrary.Id && x.Status == LibrarySyncJobStatus.Completed,
                     CancellationToken
                 );
             },
@@ -208,6 +225,18 @@ public class RefreshLibraryMediaEndpointIntegrationTests : BaseIntegrationTests
 
         // Verify the library was refreshed
         using var dbContext = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+        var completed = await dbContext.LibrarySyncJobQueues.SingleAsync(CancellationToken);
+        completed.PlexServerId.ShouldBe(plexLibrary.PlexServerId);
+        completed.PlexLibraryId.ShouldBe(plexLibrary.Id);
+        completed.CreatedAt.ShouldBe(result.Value.CreatedAt);
+        completed.Priority.ShouldBe(2);
+        result.Value.Priority.ShouldBe(completed.Priority);
+        completed.Status.ShouldBe(LibrarySyncJobStatus.Completed);
+        completed.StartedAt.ShouldNotBeNull();
+        completed.CompletedAt.ShouldNotBeNull();
+        completed.ErrorMessage.ShouldBeNull();
+        completed.IsServerOffline.ShouldBeFalse();
+        completed.ForceMediaRefresh.ShouldBeFalse();
         var refreshedLibrary = await dbContext
             .PlexLibraries.Include(x => x.TvShows)
                 .ThenInclude(x => x.Seasons)
@@ -215,6 +244,8 @@ public class RefreshLibraryMediaEndpointIntegrationTests : BaseIntegrationTests
             .FirstOrDefaultAsync(x => x.Id == plexLibrary.Id, CancellationToken);
 
         refreshedLibrary.ShouldNotBeNull();
+        refreshedLibrary.TvShowCount.ShouldBe(tvShowCount);
+        refreshedLibrary.EpisodeCount.ShouldBe(totalEpisodeCount);
         refreshedLibrary.TvShows.Count.ShouldBe(tvShowCount);
         refreshedLibrary.TvShows.Sum(x => x.Seasons.Count).ShouldBe(tvShowCount * seasonCount);
         refreshedLibrary.TvShows.Sum(x => x.Seasons.Sum(s => s.Episodes.Count)).ShouldBe(totalEpisodeCount);
@@ -223,18 +254,8 @@ public class RefreshLibraryMediaEndpointIntegrationTests : BaseIntegrationTests
         refreshedLibrary.GenresCount.ShouldBeGreaterThan(0);
         refreshedLibrary.CountriesCount.ShouldBeGreaterThan(0);
 
-        var actors = await dbContext.PlexTvShowActors.ToListAsync(CancellationToken);
-        actors.ShouldNotBeEmpty();
-
-        var genres = await dbContext.PlexTvShowGenres.ToListAsync(CancellationToken);
-        genres.ShouldNotBeEmpty();
-
-        var countries = await dbContext.PlexTvShowCountries.ToListAsync(CancellationToken);
-        countries.ShouldNotBeEmpty();
-
-        // Verify the library was refreshed
-        var movieActorCount = await dbContext.PlexTvShowActors.CountAsync(CancellationToken);
-        movieActorCount.ShouldBe(roleCount * tvShowCount);
+        var tvShowActorCount = await dbContext.PlexTvShowActors.CountAsync(CancellationToken);
+        tvShowActorCount.ShouldBe(roleCount * tvShowCount);
 
         var genreTvShowCount = await dbContext.PlexTvShowGenres.CountAsync(CancellationToken);
         genreTvShowCount.ShouldBe(genreCount * tvShowCount);

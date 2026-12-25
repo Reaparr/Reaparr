@@ -460,6 +460,138 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
     }
 
     [Test]
+    [Arguments(true, false, false)]
+    [Arguments(false, true, false)]
+    [Arguments(true, true, false)]
+    [Arguments(false, false, true)]
+    [Arguments(true, false, true)]
+    public async Task ShouldReconcileSyncAndComparisonsIndependently_WhenRestoringAndRevokingAccess(
+        bool syncFails,
+        bool invalidationFails,
+        bool schedulingFails
+    )
+    {
+        // Arrange
+        await SetupDatabase(62617, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 3;
+            config.PlexAccountCount = 1;
+        });
+        using var db = IDbContext;
+        var accountId = await db.PlexAccounts.Select(x => x.Id).SingleAsync(CancellationToken);
+        var serverId = await db.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
+        var libraries = await db.PlexLibraries.AsTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        libraries.Count.ShouldBe(3);
+        var retained = libraries[0];
+        var restored = libraries[1];
+        var revoked = libraries[2];
+        retained.SyncedContentChangedAt = retained.ContentChangedAt;
+        restored.SyncedContentChangedAt = restored.ContentChangedAt;
+        (
+            await db
+                .PlexAccountLibraries.Where(x => x.PlexLibraryId == restored.Id)
+                .ExecuteDeleteAsync(CancellationToken)
+        ).ShouldBe(1);
+        db.LibrarySyncJobQueues.Add(
+            new LibrarySyncJobQueue
+            {
+                PlexServerId = serverId,
+                PlexLibraryId = restored.Id,
+                Status = LibrarySyncJobStatus.Cancelled,
+                CreatedAt = DateTime.UnixEpoch,
+                Priority = 1,
+            }
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        var links = db.PlexAccountLibraries.OrderBy(x => x.PlexLibraryId);
+        (await links.Select(x => x.PlexLibraryId).ToListAsync(CancellationToken)).ShouldBe([retained.Id, revoked.Id]);
+        var request = new AddOrUpdatePlexLibrariesCommand
+        {
+            PlexAccountId = accountId,
+            SuccessfulServerLibraries = new Dictionary<int, List<PlexLibrary>>
+            {
+                [serverId] = new List<PlexLibrary> { retained, restored }.ToApiLibraries(DateTime.UnixEpoch),
+            },
+        };
+        var syncError = new Error("Sync admission failed");
+        var invalidationError = new Error("Comparison invalidation failed");
+        var schedulingError = new Error("Comparison scheduling failed");
+        var executor = Mock.Mock<ICommandExecutor>();
+        Mock.SetupCommand(() => new CancelLibrarySyncJobCommand(revoked.Id))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x =>
+                x.Send(
+                    It.Is<QueueLibrarySyncJobCommand>(c =>
+                        c.PlexLibraryIds.SequenceEqual(new[] { restored.Id })
+                        && c.CancelledLibraryIdsToResume != null
+                        && c.CancelledLibraryIdsToResume.SetEquals(new[] { restored.Id })
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(syncFails ? Result.Fail(syncError) : Result.Ok())
+            .Verifiable(Times.Once());
+        var affected = new[] { restored.Id, revoked.Id };
+        executor
+            .Setup(x =>
+                x.Send(
+                    It.Is<InvalidateLibraryComparisonJobsCommand>(c =>
+                        c.PlexLibraryIds.Order().SequenceEqual(affected)
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(invalidationFails ? Result.Fail(invalidationError) : Result.Ok())
+            .Verifiable(Times.Once());
+        foreach (var id in affected)
+            Mock.SetupCommand(() => new ScheduleAffectedLibraryComparisonJobsCommand(id))
+                .ReturnsAsync(schedulingFails && id == revoked.Id ? Result.Fail(schedulingError) : Result.Ok())
+                .Verifiable(invalidationFails ? Times.Never() : Times.Once());
+        var pipeline = new ValidationPipeline<AddOrUpdatePlexLibrariesCommand, Result<List<PlexLibraryAccessRapport>>>([
+            new AddOrUpdatePlexLibrariesValidator(),
+        ]);
+
+        // Act
+        var result = await pipeline.ExecuteAsync(
+            request,
+            () => Sut.ExecuteAsync(request, CancellationToken),
+            CancellationToken
+        );
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        var expectedErrors = new List<IError>();
+        if (syncFails)
+            expectedErrors.Add(syncError);
+        if (invalidationFails)
+            expectedErrors.Add(invalidationError);
+        if (schedulingFails)
+            expectedErrors.Add(schedulingError);
+        result.Errors.ShouldBe(expectedErrors);
+        var saved = await links.ToListAsync(CancellationToken);
+        saved
+            .Select(x => (x.PlexAccountId, x.PlexServerId, x.PlexLibraryId))
+            .ShouldBe([(accountId, serverId, retained.Id), (accountId, serverId, restored.Id)]);
+        var history = await db
+            .PlexLibraryAccessHistoryEvents.OrderBy(x => x.PlexLibraryId)
+            .ToListAsync(CancellationToken);
+        history.ShouldAllBe(x => x.PlexAccountId == accountId && x.PlexServerId == serverId);
+        history
+            .Select(x => (x.PlexLibraryId, x.State))
+            .ShouldBe([
+                (retained.Id, PlexAccessState.Granted),
+                (restored.Id, PlexAccessState.Granted),
+                (revoked.Id, PlexAccessState.Revoked),
+            ]);
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldAddAllPlexLibraries_WhenNoneExistInTheDatabase()
     {
         // Arrange

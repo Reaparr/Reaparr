@@ -365,6 +365,158 @@ public class CleanupLibrarySyncJobQueueCommandHandlerUnitTests : BaseCommandUnit
     }
 
     [Test]
+    public async Task ShouldReturnCancellationAndLeaveQueueUnchanged_WhenDeletingStaleJobsIsCancelled()
+    {
+        // Arrange
+        await SetupDatabase(2006, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+        });
+
+        var dbContext = IDbContext;
+        var server = await dbContext.PlexServers.SingleAsync(CancellationToken);
+        var library = await dbContext.PlexLibraries.SingleAsync(CancellationToken);
+        var createdAt = new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc);
+        var startedAt = createdAt.AddHours(1);
+
+        await dbContext.LibrarySyncJobQueues.AddRangeAsync(
+            [
+                new LibrarySyncJobQueue
+                {
+                    PlexServerId = server.Id,
+                    PlexLibraryId = library.Id,
+                    Priority = 1,
+                    Status = LibrarySyncJobStatus.Processing,
+                    CreatedAt = createdAt,
+                    StartedAt = startedAt,
+                },
+            ],
+            CancellationToken
+        );
+        await dbContext.SaveChangesAsync(CancellationToken);
+
+        var staleJobKey = LibrarySyncJob.GetJobKey(server.Id, library.Id);
+        var scheduler = Mock.Mock<IScheduler>();
+        scheduler
+            .Setup(x => x.QueryJobs(It.IsAny<JobQuery>(), CancellationToken))
+            .ReturnsAsync(
+                new PagedResult<JobHeader>(
+                    [new JobHeader(staleJobKey, null, typeof(LibrarySyncJob).FullName!, false, true, false, true)],
+                    false
+                )
+            )
+            .Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.DeleteJobs(It.IsAny<IReadOnlyCollection<JobKey>>(), CancellationToken))
+            .ThrowsAsync(new OperationCanceledException())
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new CleanupLibrarySyncJobQueueCommand());
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+
+        var retained = await dbContext.LibrarySyncJobQueues.AsNoTracking().SingleAsync(CancellationToken);
+        retained.Status.ShouldBe(LibrarySyncJobStatus.Processing);
+        retained.CreatedAt.ShouldBe(createdAt);
+        retained.StartedAt.ShouldBe(startedAt);
+        retained.CompletedAt.ShouldBeNull();
+
+        Mock.Mock<IScheduler>().Verify();
+        Mock.Mock<INotificationHubService>()
+            .Verify(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()), Times.Never());
+    }
+
+    [Test]
+    public async Task ShouldRequeueInterruptedProcessingRowButLeaveFailedRowDormant_WhenLibraryIsNotSyncable()
+    {
+        // Arrange
+        await SetupDatabase(2005, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 2;
+        });
+
+        var db = IDbContext;
+        var libraries = await db.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        await db.PlexAccountServers.ExecuteDeleteAsync(CancellationToken);
+
+        var createdAt = new DateTime(2026, 3, 1, 0, 0, 0, DateTimeKind.Utc);
+        var startedAt = createdAt.AddHours(1);
+        await db.LibrarySyncJobQueues.AddRangeAsync(
+            [
+                new LibrarySyncJobQueue
+                {
+                    PlexServerId = libraries[0].PlexServerId,
+                    PlexLibraryId = libraries[0].Id,
+                    Priority = 1,
+                    Status = LibrarySyncJobStatus.Failed,
+                    CreatedAt = createdAt,
+                    StartedAt = startedAt,
+                    ErrorMessage = "Previous failure",
+                    ForceMediaRefresh = true,
+                },
+                new LibrarySyncJobQueue
+                {
+                    PlexServerId = libraries[1].PlexServerId,
+                    PlexLibraryId = libraries[1].Id,
+                    Priority = 2,
+                    Status = LibrarySyncJobStatus.Processing,
+                    CreatedAt = createdAt,
+                    StartedAt = startedAt,
+                    IsServerOffline = true,
+                },
+            ],
+            CancellationToken
+        );
+        await db.SaveChangesAsync(CancellationToken);
+
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.QueryJobs(It.IsAny<JobQuery>(), CancellationToken))
+            .ReturnsAsync(new PagedResult<JobHeader>([], false));
+        Mock.Mock<INotificationHubService>()
+            .Setup(x =>
+                x.SendRefreshNotificationAsync(new List<RefreshDataType> { RefreshDataType.PlexLibrarySyncStatus })
+            )
+            .Returns(Task.CompletedTask);
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new CleanupLibrarySyncJobQueueCommand());
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+
+        var rows = await db
+            .LibrarySyncJobQueues.AsNoTracking()
+            .OrderBy(x => x.PlexLibraryId)
+            .ToListAsync(CancellationToken);
+        rows.Count.ShouldBe(2);
+
+        var dormantFailed = rows.Single(x => x.PlexLibraryId == libraries[0].Id);
+        dormantFailed.Status.ShouldBe(LibrarySyncJobStatus.Failed);
+        dormantFailed.Priority.ShouldBe(1);
+        dormantFailed.CreatedAt.ShouldBe(createdAt);
+        dormantFailed.StartedAt.ShouldBe(startedAt);
+        dormantFailed.ErrorMessage.ShouldBe("Previous failure");
+        dormantFailed.ForceMediaRefresh.ShouldBeTrue();
+
+        var requeuedProcessing = rows.Single(x => x.PlexLibraryId == libraries[1].Id);
+        requeuedProcessing.Status.ShouldBe(LibrarySyncJobStatus.Queued);
+        requeuedProcessing.Priority.ShouldBe(2);
+        requeuedProcessing.CreatedAt.ShouldBeGreaterThan(createdAt);
+        requeuedProcessing.StartedAt.ShouldBeNull();
+        requeuedProcessing.CompletedAt.ShouldBeNull();
+        requeuedProcessing.IsServerOffline.ShouldBeFalse();
+        requeuedProcessing.ErrorMessage.ShouldBeNull();
+        requeuedProcessing.ForceMediaRefresh.ShouldBeFalse();
+    }
+
+    [Test]
     public async Task ShouldLeaveFailedSyncDormantUntilAccessReturns_WhenRecoveringAtStartup()
     {
         await SetupDatabase(2004, config =>

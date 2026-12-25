@@ -432,6 +432,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
     [Test]
     [Arguments(false, false, false)]
     [Arguments(false, false, true)]
+    [Arguments(false, true, false)]
     [Arguments(true, false, false)]
     [Arguments(true, true, false)]
     public async Task ShouldRetrySchedulingFailureAndReleaseUnsuccessfulClaims(
@@ -449,6 +450,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         });
         var dbContext = IDbContext;
         var library = await dbContext.PlexLibraries.SingleAsync(CancellationToken);
+        var createdAt = new DateTime(2026, 10, 13, 12, 0, 0, DateTimeKind.Utc);
         dbContext.LibrarySyncJobQueues.Add(
             new LibrarySyncJobQueue
             {
@@ -456,7 +458,8 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
                 PlexLibraryId = library.Id,
                 Priority = 1,
                 Status = LibrarySyncJobStatus.Queued,
-                CreatedAt = DateTime.UtcNow,
+                CreatedAt = createdAt,
+                ForceMediaRefresh = true,
             }
         );
         await dbContext.SaveChangesAsync(CancellationToken);
@@ -500,7 +503,11 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
             Mock.Mock<IScheduler>()
                 .Setup(x =>
                     x.ScheduleJob(
-                        It.Is<IJobDetail>(job => job.Key.Equals(jobKey)),
+                        It.Is<IJobDetail>(job =>
+                            job.Key.Equals(jobKey)
+                            && job.JobDataMap.GetPayload<LibrarySyncJobPayload>()
+                                == new LibrarySyncJobPayload(library.PlexServerId, library.Id)
+                        ),
                         It.Is<ITrigger>(trigger => trigger.JobKey.Equals(jobKey)),
                         It.IsAny<ScheduleJobOptions>(),
                         CancellationToken
@@ -510,10 +517,12 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
                     ++scheduleCount == 2 && recovers
                         ? ValueTask.FromResult(DateTimeOffset.UtcNow)
                         : ValueTask.FromException<DateTimeOffset>(
-                            new InvalidOperationException("Scheduler unavailable")
+                            cancelled
+                                ? new OperationCanceledException()
+                                : new InvalidOperationException("Scheduler unavailable")
                         )
                 )
-                .Verifiable(Times.Exactly(2));
+                .Verifiable(Times.Exactly(cancelled ? 1 : 2));
 
         // Act
         var result = await TestHandlerExecuteAsync(new CheckQueuedPlexLibraryToSyncCommand());
@@ -523,6 +532,13 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         result.Errors.Count.ShouldBe(0);
         var after = await dbContext.LibrarySyncJobQueues.AsNoTracking().SingleAsync(CancellationToken);
         after.PlexLibraryId.ShouldBe(library.Id);
+        after.PlexServerId.ShouldBe(library.PlexServerId);
+        after.CreatedAt.ShouldBe(createdAt);
+        after.Priority.ShouldBe(1);
+        after.ForceMediaRefresh.ShouldBeTrue();
+        after.CompletedAt.ShouldBeNull();
+        after.ErrorMessage.ShouldBeNull();
+        after.IsServerOffline.ShouldBeFalse();
         after.Status.ShouldBe(recovers ? LibrarySyncJobStatus.Processing : before.Status);
         if (recovers)
             after.StartedAt.ShouldNotBeNull();
@@ -541,6 +557,132 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
                         ),
                     Times.Never()
                 );
+    }
+
+    [Test]
+    [Arguments("replaced-before-claim")]
+    [Arguments("replaced-after-claim")]
+    [Arguments("worker-started")]
+    [Arguments("cancelled")]
+    public async Task ShouldLeaveNewerStateUntouched_WhenQueueChangesDuringQuartzLookup(string change)
+    {
+        // Arrange
+        await SetupDatabase(55211, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
+        });
+        var dbContext = IDbContext;
+        var library = await dbContext.PlexLibraries.SingleAsync(CancellationToken);
+        var createdAt = new DateTime(2026, 10, 17, 12, 0, 0, DateTimeKind.Utc);
+        dbContext.LibrarySyncJobQueues.Add(
+            new LibrarySyncJobQueue
+            {
+                PlexServerId = library.PlexServerId,
+                PlexLibraryId = library.Id,
+                Priority = 1,
+                Status = LibrarySyncJobStatus.Queued,
+                CreatedAt = createdAt,
+            }
+        );
+        await dbContext.SaveChangesAsync(CancellationToken);
+        await dbContext.PlexServerStatuses.ExecuteUpdateAsync(
+            setters => setters.SetProperty(x => x.IsSuccessful, true),
+            CancellationToken
+        );
+        var queue = dbContext.LibrarySyncJobQueues.AsNoTracking();
+        var before = await queue.SingleAsync(CancellationToken);
+        before.PlexServerId.ShouldBe(library.PlexServerId);
+        before.PlexLibraryId.ShouldBe(library.Id);
+        before.Status.ShouldBe(LibrarySyncJobStatus.Queued);
+        before.CreatedAt.ShouldBe(createdAt);
+        before.StartedAt.ShouldBeNull();
+        var beforeClaim = change == "replaced-before-claim";
+        var expectedLookups = beforeClaim ? 1 : 2;
+        var lookupCount = 0;
+        var reachedLookup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resumeLookup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var jobKey = LibrarySyncJob.GetJobKey(library.PlexServerId, library.Id);
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.Exists(jobKey, CancellationToken))
+            .Returns(async () =>
+            {
+                if (++lookupCount != expectedLookups)
+                    return false;
+
+                reachedLookup.TrySetResult();
+                await resumeLookup.Task.WaitAsync(CancellationToken);
+                if (!beforeClaim)
+                    throw new InvalidOperationException("Scheduler unavailable");
+                return false;
+            })
+            .Verifiable(Times.Exactly(expectedLookups));
+
+        // Act
+        var dispatch = TestHandlerExecuteAsync(new CheckQueuedPlexLibraryToSyncCommand());
+        var replacement = change is "replaced-before-claim" or "replaced-after-claim";
+        var expectedCreatedAt = replacement ? createdAt.AddMinutes(1) : createdAt;
+        var expectedStatus = change switch
+        {
+            "replaced-before-claim" => LibrarySyncJobStatus.Queued,
+            "cancelled" => LibrarySyncJobStatus.Cancelled,
+            _ => LibrarySyncJobStatus.Processing,
+        };
+        DateTime? expectedStartedAt;
+        DateTime? completedAt = null;
+        try
+        {
+            await Task.WhenAny(reachedLookup.Task, dispatch).WaitAsync(CancellationToken);
+            reachedLookup.Task.IsCompletedSuccessfully.ShouldBeTrue();
+            var current = await queue.SingleAsync(CancellationToken);
+            current.Status.ShouldBe(beforeClaim ? LibrarySyncJobStatus.Queued : LibrarySyncJobStatus.Processing);
+            current.StartedAt.HasValue.ShouldBe(!beforeClaim);
+            expectedStartedAt = change == "worker-started" ? current.StartedAt?.AddSeconds(1) : current.StartedAt;
+            if (change == "cancelled")
+                completedAt = current.StartedAt?.AddSeconds(1);
+            await queue.ExecuteUpdateAsync(
+                s =>
+                    s.SetProperty(x => x.CreatedAt, expectedCreatedAt)
+                        .SetProperty(x => x.Status, expectedStatus)
+                        .SetProperty(x => x.StartedAt, expectedStartedAt)
+                        .SetProperty(x => x.CompletedAt, completedAt)
+                        .SetProperty(x => x.ForceMediaRefresh, replacement),
+                CancellationToken
+            );
+        }
+        finally
+        {
+            resumeLookup.TrySetResult();
+        }
+        var result = await dispatch;
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var after = await queue.SingleAsync(CancellationToken);
+        after.PlexServerId.ShouldBe(library.PlexServerId);
+        after.PlexLibraryId.ShouldBe(library.Id);
+        after.Priority.ShouldBe(1);
+        after.CreatedAt.ShouldBe(expectedCreatedAt);
+        after.Status.ShouldBe(expectedStatus);
+        after.StartedAt.ShouldBe(expectedStartedAt);
+        after.CompletedAt.ShouldBe(completedAt);
+        after.ForceMediaRefresh.ShouldBe(replacement);
+        after.IsServerOffline.ShouldBeFalse();
+        after.ErrorMessage.ShouldBeNull();
+        Mock.Mock<IScheduler>().Verify();
+        Mock.Mock<IScheduler>()
+            .Verify(
+                x =>
+                    x.ScheduleJob(
+                        It.IsAny<IJobDetail>(),
+                        It.IsAny<ITrigger>(),
+                        It.IsAny<ScheduleJobOptions>(),
+                        It.IsAny<CancellationToken>()
+                    ),
+                Times.Never()
+            );
     }
 
     [Test]

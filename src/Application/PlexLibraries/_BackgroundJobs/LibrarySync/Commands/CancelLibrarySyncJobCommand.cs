@@ -71,9 +71,8 @@ public class CancelLibrarySyncJobCommandHandler : ICommandHandler<CancelLibraryS
         var createdAt = queueItem.CreatedAt;
         var jobKey = LibrarySyncJob.GetJobKey(serverId, plexLibraryId);
 
-        var wasInterrupted = await _scheduler.Interrupt(jobKey, cancellationToken);
-        var canReconcileProcessing = queueItem.Status == LibrarySyncJobStatus.Processing || wasInterrupted;
-        if (wasInterrupted)
+        var interrupted = await _scheduler.Interrupt(jobKey, cancellationToken);
+        if (interrupted)
         {
             _log.Here()
                 .Information(
@@ -86,19 +85,19 @@ public class CancelLibrarySyncJobCommandHandler : ICommandHandler<CancelLibraryS
         {
             // Deleting a scheduled job does not interrupt an execution that started in the meantime.
             await _scheduler.DeleteJob(jobKey, cancellationToken);
-            var interruptedAfterDelete = await _scheduler.Interrupt(jobKey, cancellationToken);
-            canReconcileProcessing |= interruptedAfterDelete;
+            interrupted = await _scheduler.Interrupt(jobKey, cancellationToken);
         }
 
         var completionResult = await _scheduler.AwaitJobCompletion(jobKey, cancellationToken);
         if (completionResult.IsCancelledOrFailed)
         {
-            _telemetry.LibrarySyncCancellationProcessed(queueItem, completionResult, wasInterrupted);
+            _telemetry.LibrarySyncCancellationProcessed(queueItem, completionResult, interrupted);
             return completionResult.LogIfFailed();
         }
         // CreatedAt identifies this queue admission; do not cancel a newer request.
         // Only reconcile processing work that was already observed or successfully interrupted.
         // Cancellation has already been accepted; persist and inspect its outcome independently of the request token.
+        var canReconcileProcessing = queueItem.Status == LibrarySyncJobStatus.Processing || interrupted;
         var cancelled = await _dbContext
             .LibrarySyncJobQueues.Where(x =>
                 x.PlexServerId == serverId && x.PlexLibraryId == plexLibraryId && x.CreatedAt == createdAt
@@ -132,7 +131,7 @@ public class CancelLibrarySyncJobCommandHandler : ICommandHandler<CancelLibraryS
                 _telemetry.LibrarySyncCancellationProcessed(
                     queueItem,
                     Result.Ok(),
-                    wasInterrupted,
+                    interrupted,
                     currentStatus,
                     noOp: true
                 );
@@ -142,14 +141,14 @@ public class CancelLibrarySyncJobCommandHandler : ICommandHandler<CancelLibraryS
             var failure = Result
                 .Fail("Library sync job for library {PlexLibraryId} changed state while cancelling", plexLibraryId)
                 .LogError();
-            _telemetry.LibrarySyncCancellationProcessed(queueItem, failure, wasInterrupted, currentStatus);
+            _telemetry.LibrarySyncCancellationProcessed(queueItem, failure, interrupted, currentStatus);
             return failure;
         }
 
         _telemetry.LibrarySyncCancellationProcessed(
             queueItem,
             Result.Ok(),
-            wasInterrupted,
+            interrupted,
             LibrarySyncJobStatus.Cancelled
         );
 

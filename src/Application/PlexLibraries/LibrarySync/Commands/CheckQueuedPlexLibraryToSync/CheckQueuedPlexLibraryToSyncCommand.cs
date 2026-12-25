@@ -95,10 +95,10 @@ public class CheckQueuedPlexLibraryToSyncCommandHandler : ICommandHandler<CheckQ
 
             var nextLibrary = serverGroup.OrderBy(x => x.Priority).First();
 
-            if (await ScheduleLibrarySyncJob(serverId, nextLibrary.PlexLibraryId, cancellationToken))
+            if (await ScheduleLibrarySyncJob(nextLibrary, cancellationToken))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                await ScheduleLibrarySyncJob(serverId, nextLibrary.PlexLibraryId, cancellationToken);
+                await ScheduleLibrarySyncJob(nextLibrary, cancellationToken);
             }
         }
 
@@ -106,8 +106,10 @@ public class CheckQueuedPlexLibraryToSyncCommandHandler : ICommandHandler<CheckQ
     }
 
     // True means scheduling failed and the claim was released, so a fresh claim can be attempted.
-    private async Task<bool> ScheduleLibrarySyncJob(int serverId, int libraryId, CancellationToken cancellationToken)
+    private async Task<bool> ScheduleLibrarySyncJob(LibrarySyncJobQueue admission, CancellationToken cancellationToken)
     {
+        var serverId = admission.PlexServerId;
+        var libraryId = admission.PlexLibraryId;
         var jobKey = LibrarySyncJob.GetJobKey(serverId, libraryId);
 
         if (await _scheduler.IsQueued(jobKey, cancellationToken))
@@ -125,12 +127,14 @@ public class CheckQueuedPlexLibraryToSyncCommandHandler : ICommandHandler<CheckQ
             return false;
         }
 
-        var claimed = await _dbContext
-            .LibrarySyncJobQueues.WhereCanSync(_dbContext)
+        var request = _dbContext.LibrarySyncJobQueues.Where(x =>
+            x.PlexServerId == serverId && x.PlexLibraryId == libraryId && x.CreatedAt == admission.CreatedAt
+        );
+        var startedAt = DateTime.UtcNow;
+        var claimed = await request
+            .WhereCanSync(_dbContext)
             .Where(x =>
-                x.PlexServerId == serverId
-                && x.PlexLibraryId == libraryId
-                && x.Status == LibrarySyncJobStatus.Queued
+                x.Status == LibrarySyncJobStatus.Queued
                 && !_dbContext.LibrarySyncJobQueues.Any(other =>
                     other.PlexServerId == x.PlexServerId
                     && other.Status == LibrarySyncJobStatus.Processing
@@ -141,7 +145,7 @@ public class CheckQueuedPlexLibraryToSyncCommandHandler : ICommandHandler<CheckQ
             .ExecuteUpdateAsync(
                 s =>
                     s.SetProperty(x => x.Status, LibrarySyncJobStatus.Processing)
-                        .SetProperty(x => x.StartedAt, DateTime.UtcNow),
+                        .SetProperty(x => x.StartedAt, startedAt),
                 cancellationToken
             );
         if (claimed != 1)
@@ -158,12 +162,9 @@ public class CheckQueuedPlexLibraryToSyncCommandHandler : ICommandHandler<CheckQ
         // ExecuteJob also succeeds without scheduling when the job key already exists.
         if (scheduleResult.IsCancelledOrFailed || scheduleResult.Value == DateTimeOffset.MinValue)
         {
-            await _dbContext
-                .LibrarySyncJobQueues.Where(x =>
-                    x.PlexServerId == serverId
-                    && x.PlexLibraryId == libraryId
-                    && x.Status == LibrarySyncJobStatus.Processing
-                )
+            // A worker or another dispatcher may already own this admission.
+            var released = await request
+                .Where(x => x.Status == LibrarySyncJobStatus.Processing && x.StartedAt == startedAt)
                 .ExecuteUpdateAsync(
                     s =>
                         s.SetProperty(x => x.Status, LibrarySyncJobStatus.Queued)
@@ -171,7 +172,7 @@ public class CheckQueuedPlexLibraryToSyncCommandHandler : ICommandHandler<CheckQ
                     CancellationToken.None
                 );
             scheduleResult.LogIfFailed();
-            return scheduleResult.IsFailed && !scheduleResult.IsCancelled;
+            return released == 1 && scheduleResult.IsFailed && !scheduleResult.IsCancelled;
         }
 
         _log.Here()
