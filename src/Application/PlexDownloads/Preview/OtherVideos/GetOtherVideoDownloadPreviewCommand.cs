@@ -84,14 +84,16 @@ public class GetOtherVideoDownloadPreviewCommandHandler
         var previews = new List<DownloadPreview>();
         foreach (var video in videosById.Values)
         {
-            var data = video.MediaDataList;
-            var groups = data.GroupBy(x => x.PlexApiMediaId).ToList();
             var selector = sourceSelections[video.Id].Qualities.FirstOrDefault(x => x.MediaId == video.Id);
-            var selectedData = data.FirstOrDefault(x => x.Id == selector?.DataId);
-            if (selectedData is not null)
-                groups.RemoveAll(x => x.Key != selectedData.PlexApiMediaId);
+            var parts = OtherVideoDownloadParts.Select(video, selector?.DataId);
+            if (parts.Count == 0)
+                continue;
+            if (parts.Any(x => x.PlexLibraryId != video.PlexLibraryId || x.PlexServerId != video.PlexServerId))
+                return ResultExtensions
+                    .Create400BadRequestResult("The selected original ownership is invalid.")
+                    .LogError();
 
-            previews.Add(video.ProjectToDownloadPreviewMapper(groups));
+            previews.Add(video.ProjectToDownloadPreviewMapper(parts.GroupBy(x => x.PlexApiMediaId).ToList()));
         }
 
         return Result.Ok<IEnumerable<DownloadPreview>>(previews);

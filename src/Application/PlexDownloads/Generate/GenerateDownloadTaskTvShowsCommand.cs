@@ -58,6 +58,10 @@ public class GenerateDownloadTaskTvShowsCommandHandler
         if (!plexTvShowList.Any())
             return ResultExtensions.IsEmpty(nameof(plexTvShowList)).LogWarning();
 
+        var scope = await TvDownloadScope.ValidateAsync(_dbContext, groupedList, cancellationToken);
+        if (scope.IsCancelledOrFailed)
+            return scope.LogIfFailed();
+
         _log.Here()
             .Debug(
                 "Creating {PlexTvShowIdsCount} TvShow download tasks",
@@ -71,7 +75,7 @@ public class GenerateDownloadTaskTvShowsCommandHandler
         {
             var mediaIds = downloadMediaDto.MediaIds.Distinct().ToList();
             var plexTvShows = await _dbContext
-                .PlexTvShows.Include(x => x.Seasons.Where(season => season.Episodes.Any()))
+                .PlexTvShows.Include(x => x.Seasons.Where(season => season.Episodes.Any(e => e.MediaDataList.Any())))
                 .Where(x => mediaIds.Contains(x.Id))
                 .ToListAsync(cancellationToken);
             if (plexTvShows.Count == 0)

@@ -117,6 +117,7 @@ public class GenerateDownloadTaskOtherVideosCommandUnitTests
     [Arguments(0)]
     [Arguments(1)]
     [Arguments(2)]
+    [Arguments(3)]
     public async Task ShouldPersistAllPartsOfRequestedOrAutomaticOriginal_WhenMultipleVersionsExist(int selector)
     {
         // Arrange
@@ -128,6 +129,10 @@ public class GenerateDownloadTaskOtherVideosCommandUnitTests
         var dbContext = IDbContext;
         var source = await dbContext.PlexOtherVideos.Include(x => x.MediaDataList).SingleAsync(CancellationToken);
         var original = source.MediaDataList.Single();
+        await dbContext.PlexOtherVideoData.ExecuteUpdateAsync(
+            update => update.SetProperty(x => x.VideoQuality, VideoQuality.SD),
+            CancellationToken
+        );
         var parts = FakeData
             .GetPlexOtherVideoMediaData(new Seed(62541))
             .RuleFor(x => x.Id, _ => 0)
@@ -148,8 +153,8 @@ public class GenerateDownloadTaskOtherVideosCommandUnitTests
             .PlexOtherVideoData.Where(x => x.PlexOtherVideoId == source.Id)
             .ToListAsync(CancellationToken);
         available.Count.ShouldBe(3);
-        var expectedMediaId = selector == 1 ? parts[1].PlexApiMediaId : available.PickMediaQuality()!.PlexApiMediaId;
-        var expected = available.Where(x => x.PlexApiMediaId == expectedMediaId).OrderBy(x => x.PlexApiPartId).ToList();
+        available.Single(x => x.Id == original.Id).VideoQuality.ShouldBe(VideoQuality.SD);
+        var expected = selector == 3 ? available.Where(x => x.Id == original.Id).ToList() : parts;
         var selection = new DownloadMediaDTO
         {
             Type = PlexMediaType.OtherVideos,
@@ -165,20 +170,33 @@ public class GenerateDownloadTaskOtherVideosCommandUnitTests
                         new PlexMediaQualityDTO
                         {
                             MediaId = source.Id,
-                            DataId = selector == 1 ? parts[1].Id : int.MaxValue,
+                            DataId =
+                                selector == 1 ? parts[1].Id
+                                : selector == 3 ? original.Id
+                                : int.MaxValue,
                             MediaDataType = PlexMediaType.OtherVideos,
-                            VideoQuality = VideoQuality.UHD_4K,
+                            VideoQuality = selector == 3 ? VideoQuality.SD : VideoQuality.UHD_4K,
                         },
                     ],
         };
         (await dbContext.DownloadTaskOtherVideos.CountAsync(CancellationToken)).ShouldBe(0);
 
         // Act
+        var preview = await Mock.Create<GetOtherVideoDownloadPreviewCommandHandler>()
+            .ExecuteAsync(new GetOtherVideoDownloadPreviewCommand([selection]), CancellationToken);
         var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
             new GenerateDownloadTaskOtherVideosCommand([selection])
         );
 
         // Assert
+        preview.IsSuccess.ShouldBeTrue();
+        preview.Errors.ShouldBeEmpty();
+        var shown = preview.Value.Single();
+        (shown.Id, shown.ChildCount, shown.Size).ShouldBe((source.Id, expected.Count, expected.Sum(x => x.Size)));
+        var quality = shown.Qualities.Single();
+        (quality.MediaId, quality.DataId, quality.VideoQuality).ShouldBe(
+            (source.Id, expected.Min(x => x.Id), expected[0].VideoQuality)
+        );
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
         result.Value.OtherVideos.ShouldBe(1);
@@ -256,7 +274,7 @@ public class GenerateDownloadTaskOtherVideosCommandUnitTests
         var root = await dbContext.DownloadTaskOtherVideos.SingleAsync(CancellationToken);
         root.Id.ShouldBe(existing.Id);
         result.Value.OtherVideos.ShouldBe(0);
-        result.Value.RootTaskIds.ShouldBeEmpty();
+        result.Value.RootTaskIds.ShouldBe([existing.Id]);
         root.DownloadStatus.ShouldBe(DownloadStatus.Completed);
         (await dbContext.DownloadTaskOtherVideoFiles.CountAsync(CancellationToken)).ShouldBe(0);
         (await dbContext.DownloadTaskOtherVideoFileLogs.CountAsync(CancellationToken)).ShouldBe(0);
@@ -327,14 +345,20 @@ public class GenerateDownloadTaskOtherVideosCommandUnitTests
         };
 
         // Act
+        var preview = await Mock.Create<GetOtherVideoDownloadPreviewCommandHandler>()
+            .ExecuteAsync(new GetOtherVideoDownloadPreviewCommand([selection]), CancellationToken);
         var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
             new GenerateDownloadTaskOtherVideosCommand([selection])
         );
 
         // Assert
+        preview.IsFailed.ShouldBeTrue();
+        preview.Errors.Count.ShouldBe(1);
+        preview.ToResult().Has400BadRequestError().ShouldBeTrue();
         result.IsFailed.ShouldBeTrue();
         result.IsCancelled.ShouldBeFalse();
         result.Errors.Count.ShouldBe(1);
+        result.ToResult().Has400BadRequestError().ShouldBeTrue();
         (await dbContext.DownloadTaskOtherVideos.CountAsync(CancellationToken)).ShouldBe(0);
         (await dbContext.DownloadTaskOtherVideoFiles.CountAsync(CancellationToken)).ShouldBe(0);
         (await dbContext.DownloadTaskOtherVideoFileLogs.CountAsync(CancellationToken)).ShouldBe(0);
@@ -449,12 +473,18 @@ public class GenerateDownloadTaskOtherVideosCommandUnitTests
         };
 
         // Act
+        var preview = await Mock.Create<GetOtherVideoDownloadPreviewCommandHandler>()
+            .ExecuteAsync(new GetOtherVideoDownloadPreviewCommand([selection]), CancellationToken);
         var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
             new GenerateDownloadTaskOtherVideosCommand([selection])
         );
 
         // Assert
+        preview.IsSuccess.ShouldBeTrue();
+        preview.Errors.ShouldBeEmpty();
+        preview.Value.ShouldBeEmpty();
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
         result.Value.Total.ShouldBe(0);
         result.Value.RootTaskIds.ShouldBeEmpty();
         (await dbContext.DownloadTaskOtherVideos.CountAsync(CancellationToken)).ShouldBe(0);
@@ -560,5 +590,103 @@ public class GenerateDownloadTaskOtherVideosCommandUnitTests
         var log = await dbContext.DownloadTaskOtherVideoFileLogs.SingleAsync(CancellationToken);
         log.DownloadTaskOtherVideoId.ShouldBe(root.Id);
         log.DownloadTaskFileId.ShouldBe(root.Children.Single().Id);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldKeepDistinctSelectedVideosWithTheSameKey_WhenReplayingSelections(bool prequeueSibling)
+    {
+        // Arrange
+        await SetupDatabase(62549, config =>
+        {
+            config.PlexOtherVideoLibraryCount = 2;
+            config.OtherVideoCount = 1;
+        });
+        var dbContext = IDbContext;
+        var videos = await dbContext
+            .PlexOtherVideos.Include(x => x.MediaDataList)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        videos.Count.ShouldBe(2);
+        videos[0].PlexLibraryId.ShouldNotBe(videos[1].PlexLibraryId);
+        videos[0].PlexServerId.ShouldBe(videos[1].PlexServerId);
+        var sharedKey = videos[0].PlexApiRatingKey;
+        await dbContext.PlexOtherVideos.ExecuteUpdateAsync(
+            update => update.SetProperty(x => x.PlexApiRatingKey, sharedKey),
+            CancellationToken
+        );
+        await dbContext.PlexOtherVideoData.ExecuteUpdateAsync(
+            update => update.SetProperty(x => x.PlexApiRatingKey, sharedKey),
+            CancellationToken
+        );
+        var selected = await dbContext.PlexOtherVideos.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        selected.Select(x => x.Id).Distinct().Count().ShouldBe(2);
+        selected.ShouldAllBe(x => x.PlexApiRatingKey == sharedKey);
+        (await dbContext.DownloadTaskOtherVideos.CountAsync(CancellationToken)).ShouldBe(0);
+        var selections = videos
+            .Select(video => new DownloadMediaDTO
+            {
+                Type = PlexMediaType.OtherVideos,
+                SelectionKind = null,
+                PlexServerId = video.PlexServerId,
+                PlexLibraryId = video.PlexLibraryId,
+                MediaIds = [video.Id],
+                Qualities = [],
+            })
+            .ToList();
+        var sibling = new GenerateDownloadTaskOtherVideosCommand([selections[1]]);
+        if (prequeueSibling)
+        {
+            var initial = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(sibling);
+            initial.IsSuccess.ShouldBeTrue();
+            initial.Errors.ShouldBeEmpty();
+            initial.Value.OtherVideos.ShouldBe(1);
+        }
+        var command = new GenerateDownloadTaskOtherVideosCommand(selections);
+
+        // Act
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(command);
+        var parents = await dbContext.DownloadTaskOtherVideos.Include(x => x.Children).ToListAsync(CancellationToken);
+        var replay = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(command);
+        var siblingReplay = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(sibling);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.Value.OtherVideos.ShouldBe(prequeueSibling ? 1 : 2);
+        result.Value.Total.ShouldBe(result.Value.OtherVideos);
+        result.Value.RootTaskIds.Order().ShouldBe(parents.Select(x => x.Id).Order());
+        replay.IsSuccess.ShouldBeTrue();
+        replay.Errors.ShouldBeEmpty();
+        replay.Value.Total.ShouldBe(0);
+        replay.Value.RootTaskIds.Order().ShouldBe(parents.Select(x => x.Id).Order());
+        siblingReplay.IsSuccess.ShouldBeTrue();
+        siblingReplay.Errors.ShouldBeEmpty();
+        siblingReplay.Value.Total.ShouldBe(0);
+        siblingReplay.Value.RootTaskIds.ShouldBe([parents.Single(x => x.PlexLibraryId == videos[1].PlexLibraryId).Id]);
+        parents.Select(x => x.Id).Distinct().Count().ShouldBe(2);
+        parents.Select(x => x.Title).Order().ShouldBe(videos.Select(x => x.Title).Order());
+        parents.ShouldAllBe(x => x.DownloadStatus == DownloadStatus.Queued);
+        foreach (var video in videos)
+        {
+            var parent = parents.Single(x => x.PlexLibraryId == video.PlexLibraryId);
+            var file = parent.Children.Single();
+            var sourcePart = video.MediaDataList.Single();
+            (file.ParentId, file.PlexLibraryId, file.PlexApiMediaId, file.PlexApiPartId).ShouldBe(
+                (parent.Id, video.PlexLibraryId, sourcePart.PlexApiMediaId, sourcePart.PlexApiPartId)
+            );
+        }
+        var files = parents.Select(x => x.Children.Single().Id).Order().ToArray();
+        (await dbContext.DownloadTaskOtherVideoFiles.Select(x => x.Id).ToListAsync(CancellationToken))
+            .Order()
+            .ShouldBe(files);
+        (
+            await dbContext
+                .DownloadTaskOtherVideoFileLogs.Select(x => x.DownloadTaskFileId)
+                .ToListAsync(CancellationToken)
+        )
+            .Order()
+            .ShouldBe(files);
     }
 }

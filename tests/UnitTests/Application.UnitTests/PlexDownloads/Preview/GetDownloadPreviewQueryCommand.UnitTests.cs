@@ -3,6 +3,10 @@ namespace Reaparr.Application.UnitTests;
 public class GetDownloadPreviewQueryCommandUnitTests : BaseCommandUnitTest<GetDownloadPreviewQuery>
 {
     [Test]
+    [Arguments(PlexMediaType.Movie)]
+    [Arguments(PlexMediaType.TvShow)]
+    [Arguments(PlexMediaType.Season)]
+    [Arguments(PlexMediaType.Episode)]
     [Arguments(PlexMediaType.MusicTrack)]
     [Arguments(PlexMediaType.OtherVideos)]
     public async Task ShouldRejectWrongMediaScope_WhenNonPhotoSelectionUsesAnotherServer(PlexMediaType type)
@@ -11,6 +15,10 @@ public class GetDownloadPreviewQueryCommandUnitTests : BaseCommandUnitTest<GetDo
         await SetupDatabase(62830, config =>
         {
             config.PlexServerCount = 2;
+            config.MovieCount = type == PlexMediaType.Movie ? 1 : 0;
+            config.TvShowCount = type.IsTvType() ? 1 : 0;
+            config.TvShowSeasonCount = config.TvShowCount;
+            config.TvShowEpisodeCount = config.TvShowCount;
             config.PlexMusicLibraryCount = type == PlexMediaType.MusicTrack ? 1 : 0;
             config.MusicArtistCount = type == PlexMediaType.MusicTrack ? 1 : 0;
             config.MusicAlbumCount = type == PlexMediaType.MusicTrack ? 1 : 0;
@@ -19,11 +27,22 @@ public class GetDownloadPreviewQueryCommandUnitTests : BaseCommandUnitTest<GetDo
             config.OtherVideoCount = type == PlexMediaType.OtherVideos ? 2 : 0;
         });
         var dbContext = IDbContext;
-        List<BasePlexMedia> media =
-            type == PlexMediaType.MusicTrack
-                ? [.. await dbContext.PlexMusicTracks.OrderBy(x => x.Id).ToListAsync(CancellationToken)]
-                : [.. await dbContext.PlexOtherVideos.OrderBy(x => x.Id).ToListAsync(CancellationToken)];
-        var target = media[0];
+        BasePlexMedia target = type switch
+        {
+            PlexMediaType.Movie => await dbContext.PlexMovies.OrderBy(x => x.Id).FirstAsync(CancellationToken),
+            PlexMediaType.TvShow => await dbContext.PlexTvShows.OrderBy(x => x.Id).FirstAsync(CancellationToken),
+            PlexMediaType.Season => await dbContext.PlexTvShowSeason.OrderBy(x => x.Id).FirstAsync(CancellationToken),
+            PlexMediaType.Episode => await dbContext
+                .PlexTvShowEpisodes.OrderBy(x => x.Id)
+                .FirstAsync(CancellationToken),
+            PlexMediaType.MusicTrack => await dbContext
+                .PlexMusicTracks.OrderBy(x => x.Id)
+                .FirstAsync(CancellationToken),
+            PlexMediaType.OtherVideos => await dbContext
+                .PlexOtherVideos.OrderBy(x => x.Id)
+                .FirstAsync(CancellationToken),
+            _ => throw new ArgumentOutOfRangeException(nameof(type)),
+        };
         var foreignServerId = await dbContext
             .PlexServers.Where(x => x.Id != target.PlexServerId)
             .Select(x => x.Id)

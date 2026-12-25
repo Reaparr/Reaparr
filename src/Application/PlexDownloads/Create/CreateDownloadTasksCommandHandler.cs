@@ -82,10 +82,8 @@ public class CreateDownloadTasksCommandHandler
         if (report.Total > 0)
         {
             var servers = command.Request.DownloadMedias.Select(x => x.PlexServerId).Distinct().ToList();
-            await _eventPublisher.PublishAsync(
-                new CheckDownloadQueueEvent(servers),
-                cancellationToken.IsCancellationRequested ? CancellationToken.None : cancellationToken
-            );
+            // The queue may consume this event after the originating HTTP request is cancelled.
+            await _eventPublisher.PublishAsync(new CheckDownloadQueueEvent(servers), CancellationToken.None);
             await _notificationHubService.SendRefreshNotificationAsync([RefreshDataType.DownloadTasks]);
         }
 

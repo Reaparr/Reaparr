@@ -211,7 +211,9 @@ public class GenerateDownloadTaskMoviesOwnershipUnitTests : BaseCommandUnitTest<
     }
 
     [Test]
-    public async Task ShouldKeepDistinctSelectedMoviesWithTheSameKey_WhenNeitherHasAPersistedDownload()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldKeepDistinctSelectedMoviesWithTheSameKey_WhenReplayingSelections(bool prequeueSibling)
     {
         // Arrange
         await SetupDatabase(56170, config =>
@@ -236,30 +238,56 @@ public class GenerateDownloadTaskMoviesOwnershipUnitTests : BaseCommandUnitTest<
         selected.ShouldAllBe(x => x.PlexApiRatingKey == sharedKey);
         (await ReadParentRows(dbContext)).ShouldBeEmpty();
         (await ReadFileRows(dbContext)).ShouldBeEmpty();
-        var command = new GenerateDownloadTaskMoviesCommand(
-            new CreateDownloadTasksRequest([
-                new DownloadMediaDTO
-                {
-                    Type = PlexMediaType.Movie,
-                    SelectionKind = null,
-                    PlexServerId = movies[0].PlexServerId,
-                    PlexLibraryId = movies[0].PlexLibraryId,
-                    MediaIds = movies.Select(x => x.Id).ToList(),
-                    Qualities = [],
-                },
-            ])
-        );
+        var selection = new DownloadMediaDTO
+        {
+            Type = PlexMediaType.Movie,
+            SelectionKind = null,
+            PlexServerId = movies[0].PlexServerId,
+            PlexLibraryId = movies[0].PlexLibraryId,
+            MediaIds = movies.Select(x => x.Id).ToList(),
+            Qualities = [],
+        };
+        var sibling = new GenerateDownloadTaskMoviesCommand([selection with { MediaIds = [movies[1].Id] }]);
+        if (prequeueSibling)
+        {
+            var initial = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(sibling);
+            initial.IsSuccess.ShouldBeTrue();
+            initial.Errors.ShouldBeEmpty();
+            initial.Value.Total.ShouldBe(1);
+            (await ReadFileRows(dbContext))
+                .Single()
+                .PlexApiPartId.ShouldBe(movies[1].MediaDataList.Single().PlexApiPartId);
+        }
+        var command = new GenerateDownloadTaskMoviesCommand([selection]);
 
         // Act
         var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(command);
+        var parents = await ReadParentRows(dbContext);
+        var files = await ReadFileRows(dbContext);
+        var replay = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(command);
+        var siblingReplay = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(sibling);
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
-        result.Value.Movies.ShouldBe(2);
-        result.Value.Total.ShouldBe(2);
-        var parents = await ReadParentRows(dbContext);
-        var files = await ReadFileRows(dbContext);
+        result.Value.Movies.ShouldBe(prequeueSibling ? 1 : 2);
+        result.Value.Total.ShouldBe(result.Value.Movies);
+        result.Value.RootTaskIds.Order().ShouldBe(parents.Select(x => x.Id));
+        replay.IsSuccess.ShouldBeTrue();
+        replay.Errors.ShouldBeEmpty();
+        replay.Value.Total.ShouldBe(0);
+        replay.Value.RootTaskIds.Order().ShouldBe(parents.Select(x => x.Id));
+        siblingReplay.IsSuccess.ShouldBeTrue();
+        siblingReplay.Errors.ShouldBeEmpty();
+        siblingReplay.Value.Total.ShouldBe(0);
+        var siblingPartId = movies[1].MediaDataList.Single().PlexApiPartId;
+        siblingReplay.Value.RootTaskIds.ShouldBe([files.Single(x => x.PlexApiPartId == siblingPartId).ParentId]);
+        (await ReadParentRows(dbContext)).ShouldBe(parents);
+        (await ReadFileRows(dbContext)).ShouldBe(files);
+        var logs = await dbContext.DownloadTaskMovieFileLogs.ToListAsync(CancellationToken);
+        logs.Select(x => (x.DownloadTaskFileId, x.DownloadTaskMovieId, x.Status))
+            .Order()
+            .ShouldBe(files.Select(x => (x.Id, x.ParentId, DownloadStatus.Queued)).Order());
         parents.Select(x => x.Id).Distinct().Count().ShouldBe(2);
         parents.Select(x => x.Title).Order().ShouldBe(movies.Select(x => x.Title).Order());
         parents

@@ -64,7 +64,7 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
         _log.Here().Debug("Processing {PlexEpisodeIdsCount} episodes download tasks", episodeIds.Count);
 
         // Get all unique library IDs to optimize database queries
-        var libraryIds = groupedList.Select(x => x.PlexLibraryId).Distinct().ToList();
+        var libraryIds = downloadMediaList.Select(x => x.PlexLibraryId).Distinct().ToList();
 
         // The required server navigation must stay visible under its enabled-server query filter.
         var visibleLibraryIds = await _dbContext
@@ -78,6 +78,10 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
                 .Warning("Missing libraries with IDs: {MissingLibraryIds}", string.Join(", ", missingLibraryIds));
             return Result.Fail("Missing libraries with IDs: {Join}", string.Join(", ", missingLibraryIds)).LogError();
         }
+
+        var scope = await TvDownloadScope.ValidateAsync(_dbContext, downloadMediaList, ct);
+        if (scope.IsCancelledOrFailed)
+            return scope.LogIfFailed();
 
         var plexEpisodes = await _dbContext
             .PlexTvShowEpisodes.AsTracking()

@@ -986,8 +986,8 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
                 Type = PlexMediaType.Episode,
                 SelectionKind = null,
                 MediaIds = plexEpisodes.Select(x => x.Id).ToList(),
-                PlexServerId = 1,
-                PlexLibraryId = 1,
+                PlexServerId = plexTvShows.Single().PlexServerId,
+                PlexLibraryId = plexTvShows.Single().PlexLibraryId,
                 Qualities = [],
             },
             new()
@@ -995,8 +995,8 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
                 Type = PlexMediaType.Movie, // This should be ignored by the episode handler
                 SelectionKind = null,
                 MediaIds = plexMovies.Select(x => x.Id).ToList(),
-                PlexServerId = 1,
-                PlexLibraryId = 1,
+                PlexServerId = plexMovies[0].PlexServerId,
+                PlexLibraryId = plexMovies[0].PlexLibraryId,
                 Qualities = [],
             },
         };
