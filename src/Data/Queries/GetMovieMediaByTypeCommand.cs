@@ -66,7 +66,7 @@ public sealed class GetMovieMediaByTypeCommandHandler
             .PlexMovies.ApplyFilter(options)
             .WhereStreamLanguagesMatch(_dbContext, filter)
             .WhereSearchTitleContains(filter.SearchTerms);
-        var sortType = options.Sort.Count == 0 ? SortType.Title : options.Sort[0].Field.ToSortType();
+        var sortType = options.Sort[0].Field.ToSortType();
         if (options.Sort.Any(sort => sort.Field.ToSortType() == SortType.ComparisonState))
         {
             var candidatesResult = await LoadComparisonCandidatesAsync(

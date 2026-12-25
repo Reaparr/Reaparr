@@ -30,7 +30,7 @@ internal static class MediaQueryPreparation
         foreach (var sort in options.Sort)
             sort.Field = sort.Field.ToSortType().ToSortValue();
 
-        if (options.Sort.Count == 0 && filter.PlexLibraryId > 0)
+        if (options.Sort.Count == 0)
             options.Sort.Add(new SortNode { Field = SortType.Title.ToSortValue(), Descending = false });
 
         if (filter.PlexLibraryId == 0)

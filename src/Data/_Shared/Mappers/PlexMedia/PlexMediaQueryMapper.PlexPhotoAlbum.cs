@@ -10,9 +10,19 @@ public static partial class PlexMediaQueryMapper
             SearchTitle = x.SearchTitle,
             Year = null,
             QualityValue = null,
-            Duration = x.Memberships.Sum(edge => edge.PlexPhotoMediaData!.Duration ?? 0),
+            Duration = x
+                .Memberships.Where(edge =>
+                    edge.PlexPhotoMediaData!.PlexLibraryId == x.PlexLibraryId
+                    && edge.PlexPhotoMediaData.PlexServerId == x.PlexServerId
+                )
+                .Sum(edge => edge.PlexPhotoMediaData!.Duration ?? 0),
             AddedAt = x.AddedAt,
             UpdatedAt = x.UpdatedAt,
-            MediaSize = x.Memberships.Sum(edge => edge.PlexPhotoMediaData!.Size),
+            MediaSize = x
+                .Memberships.Where(edge =>
+                    edge.PlexPhotoMediaData!.PlexLibraryId == x.PlexLibraryId
+                    && edge.PlexPhotoMediaData.PlexServerId == x.PlexServerId
+                )
+                .Sum(edge => edge.PlexPhotoMediaData!.Size),
         });
 }

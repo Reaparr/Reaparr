@@ -211,6 +211,60 @@ public class GetPhotoAlbumMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetP
     }
 
     [Test]
+    public async Task ShouldPageByNormalizedAlbumTitleAcrossLibraries_WhenSortIsOmitted()
+    {
+        // Arrange
+        await SetupDatabase(73107, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexPhotoLibraryCount = 2;
+            config.PhotoAlbumCount = 1;
+            config.PhotoCount = 1;
+        });
+        var db = IDbContext;
+        var albums = await db
+            .PlexPhotoAlbums.OrderBy(x => x.Id)
+            .Select(x => new { x.Id, x.PlexLibraryId })
+            .ToListAsync(CancellationToken);
+        albums.Count.ShouldBe(2);
+        albums[0].PlexLibraryId.ShouldNotBe(albums[1].PlexLibraryId);
+        var firstId = albums[0].Id;
+        await db.PlexPhotoAlbums.ExecuteUpdateAsync(
+            update =>
+                update
+                    .SetProperty(x => x.Title, x => x.Id == firstId ? "Bravo" : "The Alpha")
+                    .SetProperty(x => x.SearchTitle, x => x.Id == firstId ? "bravo" : "alpha"),
+            CancellationToken
+        );
+        var command = new GetPhotoAlbumMediaByTypeCommand(
+            new MediaQueryFilter
+            {
+                MediaType = PlexMediaType.PhotoAlbum,
+                PlexLibraryId = 0,
+                FilterOfflineMedia = false,
+                FilterOwnedMedia = false,
+                Parameters = new FlexQueryParameters { Page = 1, PageSize = 1 },
+            }
+        );
+
+        // Act
+        var result = await TestHandlerExecuteAsync<PagedMediaQueryResult>(command);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        var page = result.Value;
+        (page.TotalCount, page.MediaCount).ShouldBe((2, 2));
+        var item = page.Items.ShouldHaveSingleItem();
+        (item.Id, item.PlexLibraryId, item.Title, item.SortIndex).ShouldBe(
+            (albums[1].Id, albums[1].PlexLibraryId, "The Alpha", 1)
+        );
+        page.NavigationIndexes.Select(x => (x.Label, x.Index)).ShouldBe([("A", 0), ("B", 1)]);
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<ApplyComparisonStateCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Test]
     public async Task ShouldCountSharedPhotoBytesOnce_WhenSeveralSelectedAlbumsContainTheSameFile()
     {
         // Arrange
@@ -288,5 +342,74 @@ public class GetPhotoAlbumMediaByTypeCommandUnitTests : BaseCommandUnitTest<GetP
             );
         Mock.Mock<ICommandExecutor>()
             .Verify(x => x.Send(It.IsAny<ApplyComparisonStateCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Test]
+    public async Task ShouldExcludeCrossLibraryFileFromAlbumTotals_WhenMembershipLinksOutOfScopeAsset()
+    {
+        // Arrange
+        await SetupDatabase(73105, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexPhotoLibraryCount = 2;
+        });
+        var dbContext = IDbContext;
+        var libraries = await dbContext.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        libraries.Count.ShouldBe(2);
+        var targetLibrary = libraries[0];
+        var otherLibrary = libraries[1];
+
+        var album = FakeData.GetPlexPhotoAlbums(new Seed(73106)).Generate();
+        album.PlexLibraryId = targetLibrary.Id;
+        album.PlexServerId = targetLibrary.PlexServerId;
+
+        var files = FakeData.GetPlexPhotoMediaData(new Seed(73107)).Generate(2);
+        files[0].PlexLibraryId = targetLibrary.Id;
+        files[0].PlexServerId = targetLibrary.PlexServerId;
+        files[0].UpdateInitProperty(nameof(PlexPhotoMediaData.Size), 100L);
+        files[1].PlexLibraryId = otherLibrary.Id;
+        files[1].PlexServerId = otherLibrary.PlexServerId;
+        files[1].UpdateInitProperty(nameof(PlexPhotoMediaData.Size), 5_000_000_000L);
+        files[0].UpdateInitProperty(nameof(PlexPhotoMediaData.Duration), 30);
+        files[1].UpdateInitProperty(nameof(PlexPhotoMediaData.Duration), 600);
+
+        dbContext.PlexPhotoAlbums.Add(album);
+        dbContext.PlexPhotoMediaData.AddRange(files);
+        await dbContext.SaveChangesAsync(CancellationToken);
+        dbContext.PlexPhotoAlbumMemberships.AddRange(
+            new PlexPhotoAlbumMembership { PlexPhotoAlbumId = album.Id, PlexPhotoMediaDataId = files[0].Id },
+            new PlexPhotoAlbumMembership { PlexPhotoAlbumId = album.Id, PlexPhotoMediaDataId = files[1].Id }
+        );
+        await dbContext.SaveChangesAsync(CancellationToken);
+
+        var request = new GetPhotoAlbumMediaByTypeCommand(
+            new MediaQueryFilter
+            {
+                PlexLibraryId = targetLibrary.Id,
+                MediaType = PlexMediaType.PhotoAlbum,
+                FilterOfflineMedia = false,
+                FilterOwnedMedia = false,
+                Parameters = new FlexQueryParameters
+                {
+                    Page = 1,
+                    PageSize = 100,
+                    Sort = "mediaSize:desc",
+                },
+            }
+        );
+
+        // Act
+        var result = await TestHandlerExecuteAsync<PagedMediaQueryResult>(request);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        (result.Value.TotalCount, result.Value.MediaSize, result.Value.TotalMediaSize).ShouldBe((1, 100L, 100L));
+        var item = result.Value.Items.Single();
+        item.Id.ShouldBe(album.Id);
+        item.ChildCount.ShouldBe(1);
+        item.MediaSize.ShouldBe(100L);
+        item.Duration.ShouldBe(30);
+        result.Value.NavigationIndexes.Select(x => (x.Label, x.Index)).ShouldBe(new[] { ("0–1 GB", 0) });
     }
 }
