@@ -23,6 +23,7 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             config.MovieCount = 5;
             config.RadarrIntegrationCount = 1;
         });
+        await SetOwnedOverrideAsync(1, false);
         var integration = (await IDbContext.RadarrIntegrations.SingleAsync(CancellationToken)).Id.ToRadarrIdentity();
         var expected = await IDbContext
             .PlexMovieData.OrderByDescending(x => x.PlexMovie!.AddedAt)
@@ -68,6 +69,7 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             config.MovieCount = 4;
             config.RadarrIntegrationCount = 1;
         });
+        await SetOwnedOverrideAsync(1, false);
         var dbContext = IDbContext;
         var expected = await dbContext
             .PlexMovieData.OrderByDescending(x => x.PlexMovie!.AddedAt)
@@ -115,6 +117,7 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             config.TvShowEpisodeCount = 2;
             config.SonarrIntegrationCount = 1;
         });
+        await SetOwnedOverrideAsync(1, false);
         var integration = (await IDbContext.SonarrIntegrations.SingleAsync(CancellationToken)).Id.ToSonarrIdentity();
         var command = new GetTorznabRssFeedCommand
         {
@@ -158,6 +161,7 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             config.TvShowEpisodeCount = 2;
             config.SonarrIntegrationCount = 1;
         });
+        await SetOwnedOverrideAsync(1, false);
         var dbContext = IDbContext;
         var episodeIds = await dbContext
             .PlexTvShowEpisodes.OrderBy(x => x.PlexLibraryId)
@@ -223,6 +227,7 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             config.MovieCount = 257;
             config.RadarrIntegrationCount = 1;
         });
+        await SetOwnedOverrideAsync(1, false);
         var dbContext = IDbContext;
 
         // With 257 parents, the oldest movie is excluded from the first 256-row parent batch.
@@ -290,6 +295,7 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             config.MovieCount = 2;
             config.RadarrIntegrationCount = 1;
         });
+        await SetOwnedOverrideAsync(1, false);
         var integration = (await IDbContext.RadarrIntegrations.SingleAsync(CancellationToken)).Id.ToRadarrIdentity();
         var command = new GetTorznabRssFeedCommand
         {
@@ -329,6 +335,7 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             config.TvShowEpisodeCount = 4;
             config.RadarrIntegrationCount = 1;
         });
+        await SetOwnedOverrideAsync(1, false);
         var tiedAddedAt = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         await IDbContext.PlexMovies.ExecuteUpdateAsync(
             setters => setters.SetProperty(x => x.AddedAt, tiedAddedAt),
@@ -565,6 +572,7 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             config.MovieCount = 2;
             config.RadarrIntegrationCount = 1;
         });
+        await SetOwnedOverrideAsync(1, false);
         var integration = (await IDbContext.RadarrIntegrations.SingleAsync(CancellationToken)).Id.ToRadarrIdentity();
         var targetId = await IDbContext.PlexMovieData.MinAsync(x => x.Id, CancellationToken);
         await IDbContext.PlexMovieData.ExecuteUpdateAsync(
@@ -614,6 +622,7 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             config.MovieCount = 3;
             config.RadarrIntegrationCount = 1;
         });
+        await SetOwnedOverrideAsync(1, false);
         var integration = (await IDbContext.RadarrIntegrations.SingleAsync(CancellationToken)).Id.ToRadarrIdentity();
         var totalParts = await IDbContext.PlexMovieData.CountAsync(CancellationToken);
         var command = new GetTorznabRssFeedCommand
@@ -650,6 +659,7 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             config.MovieCount = 2;
             config.RadarrIntegrationCount = 1;
         });
+        await SetOwnedOverrideAsync(1, false);
         var integration = (await IDbContext.RadarrIntegrations.SingleAsync(CancellationToken)).Id.ToRadarrIdentity();
         var command = new GetTorznabRssFeedCommand
         {
@@ -685,6 +695,7 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             config.MovieCount = 4;
             config.RadarrIntegrationCount = 1;
         });
+        await SetOwnedOverrideAsync(1, false);
         var expectedTotal = await IDbContext.PlexMovieData.CountAsync(CancellationToken);
         var integration = (await IDbContext.RadarrIntegrations.SingleAsync(CancellationToken)).Id.ToRadarrIdentity();
         var command = new GetTorznabRssFeedCommand
@@ -722,6 +733,7 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             config.MovieCount = 4;
             config.RadarrIntegrationCount = 1;
         });
+        await SetOwnedOverrideAsync(1, false);
         var integration = (await IDbContext.RadarrIntegrations.SingleAsync(CancellationToken)).Id.ToRadarrIdentity();
         var dvdId = await IDbContext.PlexMovieData.MinAsync(x => x.Id, CancellationToken);
         await IDbContext.PlexMovieData.ExecuteUpdateAsync(
@@ -769,6 +781,7 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             config.TvShowEpisodeCount = 2;
             config.SonarrIntegrationCount = 1;
         });
+        await SetOwnedOverrideAsync(1, false);
         var integration = (await IDbContext.SonarrIntegrations.SingleAsync(CancellationToken)).Id.ToSonarrIdentity();
         var command = new GetTorznabRssFeedCommand
         {
@@ -804,6 +817,7 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             config.MovieCount = 1;
             config.RadarrIntegrationCount = 1;
         });
+        await SetOwnedOverrideAsync(1, false);
         var integration = (await IDbContext.RadarrIntegrations.SingleAsync(CancellationToken)).Id.ToRadarrIdentity();
         var command = new GetTorznabRssFeedCommand
         {
@@ -845,6 +859,7 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             config.MovieCount = 1;
             config.RadarrIntegrationCount = 1;
         });
+        await SetOwnedOverrideAsync(1, false);
         var dbContext = IDbContext;
         var dataId = await dbContext.PlexMovieData.Select(x => x.Id).SingleAsync(CancellationToken);
         dbContext.PlexMovieDataStreams.Add(
@@ -1040,6 +1055,7 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             config.TvShowEpisodeCount = 1;
             config.SonarrIntegrationCount = 1;
         });
+        await SetOwnedOverrideAsync(1, false);
         using (var dbContext = IDbContext)
         {
             var tvShow = await dbContext.PlexTvShows.SingleAsync(CancellationToken);
@@ -1094,6 +1110,7 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             config.TvShowEpisodeCount = 1;
             config.SonarrIntegrationCount = 1;
         });
+        await SetOwnedOverrideAsync(1, false);
         using (var dbContext = IDbContext)
         {
             var tvShow = await dbContext.PlexTvShows.SingleAsync(CancellationToken);
@@ -1147,6 +1164,7 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             config.TvShowEpisodeCount = 1;
             config.RadarrIntegrationCount = 1;
         });
+        await SetOwnedOverrideAsync(1, false);
         using (var dbContext = IDbContext)
         {
             var movie = await dbContext.PlexMovies.SingleAsync(CancellationToken);
@@ -1288,8 +1306,10 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
         config.RadarrIntegrationCount = 1;
     }
 
-    private async Task<GetTorznabRssFeedCommand> CreateMovieFeedCommand() =>
-        new()
+    private async Task<GetTorznabRssFeedCommand> CreateMovieFeedCommand()
+    {
+        await SetOwnedOverrideAsync(1, false);
+        return new()
         {
             Integration = (await IDbContext.RadarrIntegrations.SingleAsync(CancellationToken)).Id.ToRadarrIdentity(),
             Categories = [(int)TorznabCategoryId.Movies],
@@ -1301,4 +1321,5 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
             Attributes = [],
             IncludeAllAttributes = true,
         };
+    }
 }

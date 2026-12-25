@@ -29,6 +29,10 @@ public class TorznabImdbIntegrationTests : BaseIntegrationTests
             };
         });
         var dbContext = container.DbContext;
+        await dbContext.PlexServers.ExecuteUpdateAsync(
+            x => x.SetProperty(s => s.OwnedOverride, false),
+            CancellationToken
+        );
         if (isMovie)
         {
             var targetId = await dbContext

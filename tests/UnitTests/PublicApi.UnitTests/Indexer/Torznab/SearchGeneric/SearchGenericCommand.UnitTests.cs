@@ -517,6 +517,11 @@ public class SearchGenericCommandUnitTests : BaseCommandUnitTest<SearchGenericCo
 
     private async Task<Result<TorznabMediaSearchResponseDTO>> ExecuteCommandAsync(SearchGenericCommand command)
     {
+        if (IsDatabaseSetup)
+            await IDbContext.PlexServers.ExecuteUpdateAsync(
+                x => x.SetProperty(s => s.OwnedOverride, false),
+                CancellationToken
+            );
         var networkSettings = Mock.Mock<INetworkSettings>();
         networkSettings.SetupGet(x => x.Url).Returns("http://localhost").Verifiable(Times.AtMostOnce());
 
