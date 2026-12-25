@@ -541,6 +541,9 @@
 			"title": "Plex.tv Authentication Token Validation"
 		},
 		"downloads-table": {
+			"action-unconfirmed": "Could not confirm the change to “{title}”. Check the queue before retrying.",
+			"start-paused": "Downloads are paused on {serverName}. Resume downloads on the server before starting this task.",
+			"clear-unconfirmed": "Could not confirm that completed downloads were cleared on {serverName}. Check the queue before retrying.",
 			"toggle-server": "{action} {serverName}",
 			"expand": "Expand",
 			"collapse": "Collapse",

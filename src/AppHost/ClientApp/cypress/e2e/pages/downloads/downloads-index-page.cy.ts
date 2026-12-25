@@ -127,6 +127,65 @@ describe('Downloads page', () => {
 		});
 	});
 
+	it('Should explain a rejected Start on mobile and allow a manual retry after Resume', () => {
+		cy.viewport(390, 844);
+		cy.basePageSetup({ seed: 47029, plexAccountCount: 1, plexServerCount: 1, movieDownloadTask: 1, tvShowDownloadTask: 0, isLoggedIn: true }).then((data) => {
+			const server = data.plexServers[0]!;
+			server.isDownloadsPausedByUser = true;
+			const task = data.serverDownloadProgress[0]!.downloads[0]!;
+			task.status = DownloadStatus.Paused;
+			cy.intercept('GET', PlexServerPaths.getAllPlexServersEndpoint(), { body: generateResultDTO([server]) }).as('pausedServer');
+			cy.intercept('GET', DownloadPaths.getAllDownloadTasksEndpoint(), {
+				body: generateResultDTO({ downloads: data.serverDownloadProgress, patchSequenceByServer: {} }),
+			}).as('pausedQueue');
+			cy.intercept('PUT', PlexServerPaths.resumePlexServerDownloadsEndpoint(server.id), (request) => {
+				server.isDownloadsPausedByUser = false;
+				request.reply({ body: generateResultDTO(null) });
+			}).as('resume');
+			cy.intercept('GET', PlexServerPaths.getPlexServerByIdEndpoint(server.id), (request) => {
+				request.reply({ body: generateResultDTO(server) });
+			}).as('resumedServer');
+			const held = Promise.withResolvers<undefined>();
+			cy.intercept('PUT', DownloadPaths.startDownloadTaskEndpoint(task.id), (request) => {
+				if (server.isDownloadsPausedByUser) {
+					return held.promise.then(() => {
+						request.reply({ statusCode: 400, body: generateFailedResultDTO({ statusCode: 400 }) });
+					});
+				}
+				request.reply({ body: generateResultDTO(null) });
+			}).as('start');
+
+			cy.visit(route('/downloads'));
+			cy.wait(['@pausedServer', '@pausedQueue']);
+			cy.getCy('download-mobile-list').should('be.visible');
+			cy.getCy(`column-status-${task.id}`).should('have.text', DownloadStatus.Paused);
+			const start = `column-actions-start-${task.id}`;
+			cy.getCy(start).should('be.visible').click();
+			cy.getCy(start).find('.q-spinner').should('exist');
+			cy.getCy(`column-actions-stop-${task.id}`).should('be.disabled');
+			cy.then(() => held.resolve(undefined));
+			cy.wait('@start').its('response.statusCode').should('eq', 400);
+			cy.contains('.q-notification', `Downloads are paused on ${server.name}. Resume downloads`).should('be.visible');
+			cy.getCy(start).find('.q-spinner').should('not.exist');
+			cy.getCy(`column-actions-stop-${task.id}`).should('not.be.disabled');
+			cy.getCy(`resume-server-${server.id}`).click();
+			cy.wait(['@resume', '@resumedServer']);
+			cy.getCy(`resume-server-${server.id}`).should('not.exist');
+			cy.getCy(`column-status-${task.id}`).should('have.text', DownloadStatus.Paused);
+			cy.get('@start.all').should('have.length', 1);
+			cy.getCy(start).click();
+			cy.wait('@start').its('response.statusCode').should('eq', 200);
+			cy.hubPublish('download', MessageTypes.DownloadPatch, toDownloadPatchMessagePackTuple({
+				serverId: server.id, sequence: 1, deletedIds: [], upserts: [{
+					id: task.id, parentId: '', status: DownloadStatus.Downloading, percentage: 20,
+					dataReceived: 20, dataTotal: 100, downloadSpeed: 10, timeRemaining: 8,
+				}],
+			}));
+			cy.getCy(`column-status-${task.id}`).should('have.text', DownloadStatus.Downloading);
+			cy.contains('.q-notification', 'Could not confirm the change').should('not.exist');
+		});
+	});
+
 	it('Should link a sourced download title to its exact library detail route', () => {
 		cy.basePageSetup({
 			seed: 47021,
@@ -675,6 +734,7 @@ describe('Downloads page', () => {
 			cy.getCy('clear-completed-by-server-button').first().scrollIntoView().should('be.visible').click();
 			cy.getCy('confirmation-dialog-confirmation-button').click();
 			cy.wait('@clear').its('response.statusCode').should('equal', 503);
+			cy.contains('.q-notification', `Could not confirm that completed downloads were cleared on ${data.plexServers[0]!.name}`).should('be.visible');
 			cy.getCy('alert-dialog').should('not.exist');
 			cy.getCy('confirmation-dialog').should('be.visible');
 			cy.getCy(`column-title-${completed.id}`).should('exist');
@@ -686,6 +746,7 @@ describe('Downloads page', () => {
 
 			cy.getCy(`column-actions-delete-${retained.id}`).first().scrollIntoView().should('be.visible').click();
 			cy.wait('@delete').its('response.statusCode').should('equal', 503);
+			cy.contains('.q-notification', `Could not confirm the change to “${retained.title}”`).should('be.visible');
 			cy.getCy('alert-dialog').should('not.exist');
 			cy.getCy(`column-title-${retained.id}`).first().scrollIntoView().should('be.visible').and('have.text', retained.title);
 			cy.getCy(`column-actions-delete-${retained.id}`).first().scrollIntoView().should('not.be.disabled').click();

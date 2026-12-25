@@ -225,6 +225,8 @@
 
 <script setup lang="ts">
 import { get, set } from '@vueuse/core';
+import { useSubscription } from '@vueuse/rxjs';
+import { finalize } from 'rxjs';
 import type { TreeNode } from 'primevue/treenode';
 import type { DownloadProgressDTO, PlexServerDTO } from '@dto';
 import { DownloadActions, DownloadStatus } from '@dto';
@@ -234,7 +236,7 @@ import type { QTreeTableColumn } from '@props';
 import { QTreeTableColumnType } from '@props';
 import { kebabCase } from 'lodash-es';
 import { useDownloadStore, useServerConnectionStore, useDialogStore, useServerStore, useAccountStore } from '@store';
-import { toDownloadActions, translateDownloadStatus } from '@composables';
+import { showErrorNotification, toDownloadActions, translateDownloadStatus } from '@composables';
 import Convert from '@class/Convert';
 import { useI18n } from '#imports';
 
@@ -554,9 +556,18 @@ function onTableAction({ action, data }: { action: DownloadActions; data: IDownl
 		}
 	};
 
-	useSubscription(downloadStore.executeDownloadCommand(action, ids, props.plexServer.id).subscribe({
-		next: clearLoading,
-		error: clearLoading,
+	const reportFailure = () => {
+		if (action === DownloadActions.Start && get(canResume)) {
+			showErrorNotification(t('components.downloads-table.start-paused', { serverName: props.plexServer.name }), 5000);
+			return;
+		}
+		showErrorNotification(t('components.downloads-table.action-unconfirmed', { title: data.title }), 5000);
+	};
+	useSubscription(downloadStore.executeDownloadCommand(action, ids, props.plexServer.id).pipe(finalize(clearLoading)).subscribe({
+		next: (result) => {
+			if (!result.isSuccess) reportFailure();
+		},
+		error: reportFailure,
 	}));
 }
 function toButtonIcon(action: DownloadActions): string {
@@ -609,20 +620,17 @@ function clearCompletedByServer() {
 	}
 
 	set(clearCompletedLoading, true);
+	const reportFailure = () => showErrorNotification(t('components.downloads-table.clear-unconfirmed', { serverName: props.plexServer.name }), 5000);
 	useSubscription(
-		downloadStore.executeDownloadCommand(DownloadActions.Clear, [], props.plexServer.id).subscribe({
-			next: (result) => {
-				if (result.isSuccess) {
-					closeClearCompletedDialog();
-				}
-			},
-			error: () => {
-				set(clearCompletedLoading, false);
-			},
-			complete: () => {
-				set(clearCompletedLoading, false);
-			},
-		}),
+		downloadStore.executeDownloadCommand(DownloadActions.Clear, [], props.plexServer.id)
+			.pipe(finalize(() => set(clearCompletedLoading, false)))
+			.subscribe({
+				next: (result) => {
+					if (result.isSuccess) closeClearCompletedDialog();
+					else reportFailure();
+				},
+				error: reportFailure,
+			}),
 	);
 }
 function containsCompletedTasks(downloadRows: DownloadProgressDTO[]): boolean {
