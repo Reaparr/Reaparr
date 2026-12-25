@@ -8,6 +8,42 @@ namespace Reaparr.IntegrationTests;
 public class TorznabEndpointIntegrationTests : BaseIntegrationTests
 {
     [Test]
+    public async Task ShouldCountOnlyRemoteMoviesBeforePaging_WhenOneServerIsOwned()
+    {
+        using var container = await CreateContainer(new Seed(8664), config =>
+            config.DatabaseOptions = x =>
+            {
+                x.PlexServerCount = 2;
+                x.PlexAccountCount = 1;
+                x.PlexMovieLibraryCount = 1;
+                x.MovieCount = 3;
+                x.RadarrIntegrationCount = 1;
+            }
+        );
+        var db = container.DbContext;
+        var integration = await db.RadarrIntegrations.SingleAsync(CancellationToken);
+        var owned = await db.PlexServers.MinAsync(s => s.Id, CancellationToken);
+        await db.PlexServers.ExecuteUpdateAsync(
+            x => x.SetProperty(s => s.OwnedOverride, s => s.Id == owned),
+            CancellationToken
+        );
+        var remote = await db.PlexMovieData.CountAsync(p => p.PlexServerId != owned, CancellationToken);
+        remote.ShouldBeGreaterThan(1);
+        using var client = container.GetApiClient();
+        var xml = await client.GetStringAsync(
+            $"/api/public/integrations/{integration.Id}/indexer/api?t=search&cat=2000&offset=1&limit=2&apikey={integration.TorznabApiKey}",
+            CancellationToken
+        );
+        var document = XDocument.Parse(xml);
+        document
+            .Descendants()
+            .Single(x => x.Name.LocalName == "response")
+            .Attribute("total")!
+            .Value.ShouldBe(remote.ToString());
+        document.Descendants("item").Count().ShouldBe(Math.Min(2, remote - 1));
+    }
+
+    [Test]
     public async Task ShouldReturnPagedStableRssXml_WhenRadarrPollsQuerylessSearch()
     {
         // Arrange
@@ -26,6 +62,10 @@ public class TorznabEndpointIntegrationTests : BaseIntegrationTests
         var integration = await container.DbContext.RadarrIntegrations.SingleAsync(CancellationToken);
         var route = $"/api/public/integrations/{integration.Id}/indexer/api";
         var url = $"{route}?t=search&cat=2000&limit=3&offset=1&apikey={integration.TorznabApiKey}";
+        await container.DbContext.PlexServers.ExecuteUpdateAsync(
+            x => x.SetProperty(s => s.OwnedOverride, false),
+            CancellationToken
+        );
         var client = container.GetApiClient();
 
         // Act
@@ -145,6 +185,10 @@ public class TorznabEndpointIntegrationTests : BaseIntegrationTests
         await db.SaveChangesAsync(CancellationToken);
         var url =
             $"/api/public/integrations/{integration.Id}/indexer/api?t=movie&apikey={integration.TorznabApiKey}{filter}";
+        await container.DbContext.PlexServers.ExecuteUpdateAsync(
+            x => x.SetProperty(s => s.OwnedOverride, false),
+            CancellationToken
+        );
         var client = container.GetApiClient();
 
         // Act
@@ -215,6 +259,10 @@ public class TorznabEndpointIntegrationTests : BaseIntegrationTests
         await db.SaveChangesAsync(CancellationToken);
         var url =
             $"/api/public/integrations/{integration.Id}/indexer/api?t=tvsearch&tvdbid={show.Guid_TVDB!.Value}&attrs=language&apikey={integration.TorznabApiKey}";
+        await container.DbContext.PlexServers.ExecuteUpdateAsync(
+            x => x.SetProperty(s => s.OwnedOverride, false),
+            CancellationToken
+        );
         var client = container.GetApiClient();
 
         // Act
@@ -251,6 +299,10 @@ public class TorznabEndpointIntegrationTests : BaseIntegrationTests
         var integration = await container.DbContext.SonarrIntegrations.SingleAsync(CancellationToken);
         var route = $"/api/public/integrations/{integration.Id}/indexer/api";
         var url = $"{route}?t=tvsearch&cat=5000&limit=2&offset=1&apikey={integration.TorznabApiKey}";
+        await container.DbContext.PlexServers.ExecuteUpdateAsync(
+            x => x.SetProperty(s => s.OwnedOverride, false),
+            CancellationToken
+        );
         var client = container.GetApiClient();
 
         // Act
@@ -310,6 +362,10 @@ public class TorznabEndpointIntegrationTests : BaseIntegrationTests
         var route = $"/api/public/integrations/{integration.Id}/indexer/api";
         var url = $"{route}?t={queryType}&limit=50&apikey={integration.TorznabApiKey}&{selectors}{showSelector}";
         var expected = expectedEpisodeSelectors.Split(',');
+        await container.DbContext.PlexServers.ExecuteUpdateAsync(
+            x => x.SetProperty(s => s.OwnedOverride, false),
+            CancellationToken
+        );
         var client = container.GetApiClient();
 
         // Act
@@ -390,6 +446,10 @@ public class TorznabEndpointIntegrationTests : BaseIntegrationTests
         var showSelector = searchByTitle ? $"q={Uri.EscapeDataString(show.Title)}" : $"tvdbid={show.Guid_TVDB!.Value}";
         var route = $"/api/public/integrations/{integration.Id}/indexer/api";
         var url = $"{route}?t=tvsearch&cat=5000&apikey={integration.TorznabApiKey}&{showSelector}";
+        await container.DbContext.PlexServers.ExecuteUpdateAsync(
+            x => x.SetProperty(s => s.OwnedOverride, false),
+            CancellationToken
+        );
         var client = container.GetApiClient();
 
         // Act
@@ -552,6 +612,10 @@ public class TorznabEndpointIntegrationTests : BaseIntegrationTests
         var integration = await container.DbContext.RadarrIntegrations.SingleAsync(CancellationToken);
         var route = $"/api/public/integrations/{integration.Id}/indexer/api";
         var url = $"{route}?t=search&cat=2000&limit=50&offset=0&apikey={integration.TorznabApiKey}";
+        await container.DbContext.PlexServers.ExecuteUpdateAsync(
+            x => x.SetProperty(s => s.OwnedOverride, false),
+            CancellationToken
+        );
         var client = container.GetApiClient();
         (await GetRssItems(client, url)).Count.ShouldBeGreaterThan(0);
         var library = await container.DbContext.PlexLibraries.SingleAsync(CancellationToken);
@@ -585,6 +649,10 @@ public class TorznabEndpointIntegrationTests : BaseIntegrationTests
         var integration = await container.DbContext.RadarrIntegrations.SingleAsync(CancellationToken);
         var route = $"/api/public/integrations/{integration.Id}";
         var rssUrl = $"{route}/indexer/api?t=search&cat=2000&limit=1&offset=0&apikey={integration.TorznabApiKey}";
+        await container.DbContext.PlexServers.ExecuteUpdateAsync(
+            x => x.SetProperty(s => s.OwnedOverride, false),
+            CancellationToken
+        );
         var client = container.GetApiClient();
 
         // Act
@@ -669,6 +737,10 @@ public class TorznabEndpointIntegrationTests : BaseIntegrationTests
         var route = $"/api/public/integrations/{integration.Id}/indexer/api";
         var separator = invalidQuery.StartsWith("t=", StringComparison.Ordinal) ? string.Empty : "t=search&";
         var url = $"{route}?{separator}{invalidQuery}&apikey={integration.TorznabApiKey}";
+        await container.DbContext.PlexServers.ExecuteUpdateAsync(
+            x => x.SetProperty(s => s.OwnedOverride, false),
+            CancellationToken
+        );
         var client = container.GetApiClient();
 
         // Act

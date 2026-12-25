@@ -382,7 +382,7 @@ public class AddTorrentEndpoint : Endpoint<AddTorrentEndpointRequest>
             || await _dbContext.PlexTvShowEpisodes.AnyAsync(p => p.Id == metadata.MediaId);
     }
 
-    private static Task<MediaSourceIdentity?> GetValidatedMediaSourceAsync<T>(
+    private Task<MediaSourceIdentity?> GetValidatedMediaSourceAsync<T>(
         IQueryable<T> parts,
         TorrentMetadataDTO metadata,
         CancellationToken ct
@@ -394,6 +394,7 @@ public class AddTorrentEndpoint : Endpoint<AddTorrentEndpointRequest>
                 && p.PlexApiPartId == metadata.PlexApiPartId
                 && p.PlexLibraryId == metadata.LibraryId
                 && p.PlexServerId == metadata.ServerId
+                && _dbContext.PlexServers.WhereIsNotOwned().Any(server => server.Id == p.PlexServerId)
             )
             .Select(p => new MediaSourceIdentity
             {

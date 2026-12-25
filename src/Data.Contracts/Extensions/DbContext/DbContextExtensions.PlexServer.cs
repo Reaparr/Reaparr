@@ -67,11 +67,12 @@ public static partial class DbContextExtensions
     public static async Task<List<int>> GetDownloadableServerIds(this IReaparrDbContext dbContext)
     {
         return await dbContext
-            .PlexServerStatuses.Where(x =>
-                x.IsSuccessful && x.PlexServer!.IsEnabled && !x.PlexServer.IsDownloadsPausedByUser
+            .PlexServers.WhereIsNotOwned()
+            .Where(x =>
+                !x.IsDownloadsPausedByUser
+                && dbContext.PlexServerStatuses.Any(s => s.PlexServerId == x.Id && s.IsSuccessful)
             )
-            .Select(x => x.PlexServerId)
-            .Distinct()
+            .Select(x => x.Id)
             .ToListAsync(CancellationToken.None);
     }
 
