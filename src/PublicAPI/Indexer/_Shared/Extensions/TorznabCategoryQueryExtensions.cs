@@ -23,8 +23,7 @@ public static class TorznabCategoryQueryExtensions
                 known.AsEnumerable().Contains((int)TorznabCategoryId.Movies_SD)
                 && (
                     x.Source == ReleaseSource.DVD
-                    || x.VideoQuality == VideoQuality.SD
-                    || x.VideoQuality == VideoQuality.DVD
+                    || (x.VideoQuality >= VideoQuality.SubSD_144p && x.VideoQuality <= VideoQuality.DVD)
                 )
             )
             || (
@@ -35,8 +34,7 @@ public static class TorznabCategoryQueryExtensions
             || (
                 known.AsEnumerable().Contains((int)TorznabCategoryId.Movies_HD)
                 && x.Source != ReleaseSource.DVD
-                && x.VideoQuality != VideoQuality.SD
-                && x.VideoQuality != VideoQuality.DVD
+                && (x.VideoQuality < VideoQuality.SubSD_144p || x.VideoQuality > VideoQuality.DVD)
                 && x.VideoQuality != VideoQuality.UHD_4K
                 && x.VideoQuality != VideoQuality.UHD_8K
             )
@@ -84,8 +82,7 @@ public static class TorznabCategoryQueryExtensions
                 known.AsEnumerable().Contains((int)TorznabCategoryId.TV_SD)
                 && (
                     x.Source == ReleaseSource.DVD
-                    || x.VideoQuality == VideoQuality.SD
-                    || x.VideoQuality == VideoQuality.DVD
+                    || (x.VideoQuality >= VideoQuality.SubSD_144p && x.VideoQuality <= VideoQuality.DVD)
                 )
             )
             || (
@@ -96,8 +93,7 @@ public static class TorznabCategoryQueryExtensions
             || (
                 known.AsEnumerable().Contains((int)TorznabCategoryId.TV_HD)
                 && x.Source != ReleaseSource.DVD
-                && x.VideoQuality != VideoQuality.SD
-                && x.VideoQuality != VideoQuality.DVD
+                && (x.VideoQuality < VideoQuality.SubSD_144p || x.VideoQuality > VideoQuality.DVD)
                 && x.VideoQuality != VideoQuality.UHD_4K
                 && x.VideoQuality != VideoQuality.UHD_8K
             )

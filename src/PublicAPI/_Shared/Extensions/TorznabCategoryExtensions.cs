@@ -4,7 +4,9 @@ public static class TorznabCategoryExtensions
 {
     public static IReadOnlyList<TorznabCategoryId> ToTorznabCategories(this TorznabFeedItemProjection item)
     {
-        var isSd = item.Source == ReleaseSource.DVD || item.VideoResolution is VideoQuality.SD or VideoQuality.DVD;
+        var isSd =
+            item.Source == ReleaseSource.DVD
+            || item.VideoResolution is >= VideoQuality.SubSD_144p and <= VideoQuality.DVD;
         var isUhd = !isSd && item.VideoResolution is VideoQuality.UHD_4K or VideoQuality.UHD_8K;
 
         if (item.MediaType == PlexMediaType.Movie)
