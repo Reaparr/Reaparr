@@ -182,7 +182,13 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 				: plexServerApi.resumePlexServerDownloadsEndpoint(serverId);
 
 			return request$.pipe(
-				switchMap((response) => response.isSuccess ? actions.refreshPlexServer(serverId) : of(response)),
+				switchMap((response) => {
+					if (response.isSuccess) return actions.refreshPlexServer(serverId);
+					if (paused) return of(response);
+
+					// Resume can commit before the queue wake-up fails. Keep the error but reconcile the flag.
+					return actions.refreshPlexServer(serverId).pipe(map(() => response));
+				}),
 			);
 		},
 		$reset() {

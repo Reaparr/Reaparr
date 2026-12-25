@@ -33,6 +33,7 @@ describe('ServerStore telemetry intents', () => {
 		vi.spyOn(plexServerApi, 'deletePlexServerEndpoint').mockImplementation(failed);
 		vi.spyOn(plexServerApi, 'pausePlexServerDownloadsEndpoint').mockImplementation(failed);
 		vi.spyOn(plexServerApi, 'resumePlexServerDownloadsEndpoint').mockImplementation(failed);
+		vi.spyOn(plexServerApi, 'getPlexServerByIdEndpoint').mockImplementation(failed);
 
 		// Act
 		await subscribeSpyTo(store.setServerAlias(7, 'private server')).onComplete();

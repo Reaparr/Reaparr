@@ -491,8 +491,9 @@
 			}
 		},
 		"server-download-status": {
-			"pause": "Pause",
-			"start": "Start"
+			"pause": "Paused",
+			"resume": "Resume",
+			"resume-failed": "Could not confirm that downloads resumed on {serverName}. Check the queue before retrying."
 		},
 		"q-tree-view-table-row": {
 			"invalid-node": "The node was undefined or null"

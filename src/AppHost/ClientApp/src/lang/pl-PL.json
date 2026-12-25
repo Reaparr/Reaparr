@@ -487,8 +487,9 @@
             }
         },
         "server-download-status": {
-            "pause": "Pauza",
-            "start": "Rozpocznij"
+            "pause": "Wstrzymano",
+            "resume": "Wznów",
+            "resume-failed": "Nie można potwierdzić wznowienia pobierania na serwerze {serverName}. Sprawdź kolejkę przed ponowną próbą."
         },
         "q-tree-view-table-row": {
             "invalid-node": "Węzeł był niezdefiniowany lub null"
