@@ -58,11 +58,23 @@ public class SyncPlexServerMediaEndpoint : Endpoint<SyncPlexServerMediaEndpointR
     {
         _log.Here().DebugApiCall(HttpContext, req);
 
-        if (await _dbContext.IsServerDisabled(req.PlexServerId))
+        var server = await _dbContext
+            .PlexServers.IgnoreIsEnabledFilter()
+            .Where(x => x.Id == req.PlexServerId)
+            .Select(x => new { x.Name, x.IsEnabled })
+            .SingleOrDefaultAsync(CancellationToken.None);
+        if (server is null)
         {
-            var serverName = await _dbContext.GetPlexServerNameById(req.PlexServerId);
+            var notFound = ResultExtensions.EntityNotFound(nameof(PlexServer), req.PlexServerId).LogWarning();
+            _telemetry.ServerMediaSyncRequested(ToTelemetryDTO(req), notFound);
+            await Send.FluentResult(notFound, ct);
+            return;
+        }
+
+        if (!server.IsEnabled)
+        {
             var warnResult = _log.Here()
-                .WarningResult("Plex server {Name} is disabled and cannot be synced", serverName)
+                .WarningResult("Plex server {Name} is disabled and cannot be synced", server.Name)
                 .Add400BadRequestError();
             _telemetry.ServerMediaSyncRequested(ToTelemetryDTO(req), warnResult);
             await Send.FluentResult(warnResult, ct);
@@ -76,9 +88,8 @@ public class SyncPlexServerMediaEndpoint : Endpoint<SyncPlexServerMediaEndpointR
 
         if (!libraryIds.Any())
         {
-            var name = await _dbContext.GetPlexServerNameById(req.PlexServerId);
             var warnResult = _log.Here()
-                .WarningResult("Plex server {Name} has no libraries available to sync", name)
+                .WarningResult("Plex server {Name} has no libraries available to sync", server.Name)
                 .Add400BadRequestError();
             _telemetry.ServerMediaSyncRequested(ToTelemetryDTO(req), warnResult);
             await Send.FluentResult(warnResult, ct);

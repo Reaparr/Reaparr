@@ -45,6 +45,22 @@ public class RefreshPlexServerConnectionsEndpoint : Endpoint<RefreshPlexServerCo
     public override async Task HandleAsync(RefreshPlexServerConnectionsEndpointRequest req, CancellationToken ct)
     {
         _log.Here().DebugApiCall(HttpContext, req);
+        if (
+            !await _dbContext
+                .PlexServers.IgnoreIsEnabledFilter()
+                .AnyAsync(x => x.Id == req.PlexServerId, CancellationToken.None)
+        )
+        {
+            var missing = ResultExtensions.EntityNotFound(nameof(PlexServer), req.PlexServerId).LogIfFailed();
+            _telemetry.PlexAccessRefreshRequested(
+                TelemetryScope.Account,
+                (ResultBase)missing,
+                serverId: req.PlexServerId
+            );
+            await Send.FluentResult(missing, ct);
+            return;
+        }
+
         // Pick an account that has access to the PlexServer to connect with
         var plexAccountResult = await _dbContext.ChoosePlexAccountToConnect(req.PlexServerId, ct);
         if (plexAccountResult.IsFailed)

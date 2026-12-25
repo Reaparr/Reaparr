@@ -69,23 +69,15 @@ public class SetPreferredPlexServerConnectionEndpoint
             return;
         }
 
-        var connectionIds = plexServer.PlexServerConnections.Select(x => x.Id).ToList();
-        if (!connectionIds.Contains(plexServerConnectionId))
+        var preferredConnection = plexServer.PlexServerConnections.FirstOrDefault(x => x.Id == plexServerConnectionId);
+        if (preferredConnection is null)
         {
             await Send.FluentResult(
-                Result
-                    .Fail(
-                        "PlexServer with id {PlexServerId} has no connections with id {PlexServerConnectionId} and can not set that as preferred",
-                        plexServerId,
-                        plexServerConnectionId
-                    )
-                    .LogError(),
+                ResultExtensions.EntityNotFound(nameof(PlexServerConnection), plexServerConnectionId).LogError(),
                 ct
             );
             return;
         }
-
-        var preferredConnection = plexServer.PlexServerConnections.First(x => x.Id == plexServerConnectionId);
 
         plexServer.PreferredConnectionId = plexServerConnectionId;
 

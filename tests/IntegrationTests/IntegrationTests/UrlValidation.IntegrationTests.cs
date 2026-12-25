@@ -302,6 +302,50 @@ public class UrlValidationIntegrationTests : BaseIntegrationTests
         );
     }
 
+    [Test]
+    [Arguments(SaveOperation.Create, "protocol")]
+    [Arguments(SaveOperation.Create, "address")]
+    [Arguments(SaveOperation.Create, "port")]
+    [Arguments(SaveOperation.Update, "protocol")]
+    [Arguments(SaveOperation.Update, "address")]
+    [Arguments(SaveOperation.Update, "port")]
+    public async Task ShouldRejectConnectionDetailsThatDisagreeWithUrl(SaveOperation operation, string field)
+    {
+        var scenario = _plexScenarios[operation];
+        using var container = await CreateUrlContainerAsync(UrlTarget.Plex, operation);
+        if (operation == SaveOperation.Update)
+            await AddCustomConnectionAsync(container);
+        var before = await ReadPlexSnapshotsAsync(container);
+        before.Count(x => x.IsCustom).ShouldBe(operation == SaveOperation.Update ? 1 : 0);
+        var id = operation == SaveOperation.Update ? before.Single(x => x.IsCustom).Id : 0;
+        var input = field switch
+        {
+            "protocol" => scenario.Valid with { Protocol = "http" },
+            "address" => scenario.Valid with { Address = "another.example.test" },
+            "port" => scenario.Valid with { Port = 443 },
+            _ => throw new ArgumentOutOfRangeException(nameof(field)),
+        };
+        using var request = BuildPlexRequest(scenario, input, id);
+        using var client = container.GetApiClient();
+        await client.SignIn();
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+        var result = document.RootElement;
+        result.GetProperty("isSuccess").GetBoolean().ShouldBeFalse();
+        var error = result.GetProperty("errors").EnumerateArray().Single();
+        error
+            .GetProperty("metadata")
+            .GetProperty(field)
+            .GetString()
+            .ShouldBe($"{char.ToUpperInvariant(field[0])}{field[1..]} must match the URL.");
+        result.GetProperty("successes").GetArrayLength().ShouldBe(0);
+        result.TryGetProperty("value", out _).ShouldBeFalse();
+        (await ReadPlexSnapshotsAsync(container)).ShouldBe(before);
+    }
+
     private Task<BaseContainer> CreateUrlContainerAsync(UrlTarget target, SaveOperation operation)
     {
         var seed = target == UrlTarget.Plex ? _plexScenarios[operation].Seed : _arrScenarios[(target, operation)].Seed;

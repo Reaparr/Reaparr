@@ -21,14 +21,10 @@ public class UpdatePlexServerConnectionEndpointRequestValidator : Validator<Upda
     {
         RuleFor(x => x.Id).GreaterThan(0);
         RuleFor(x => x.PlexServerId).GreaterThan(0);
-        RuleFor(x => x.Url)
-            .Cascade(CascadeMode.Stop)
-            .NotEmpty()
-            .Must(url => url is not null && url.Trim().IsValidHttpUrl())
-            .WithMessage("string is not a valid URL");
-        RuleFor(x => x.Protocol).NotEmpty();
-        RuleFor(x => x.Address).NotEmpty();
-        RuleFor(x => x.Port).GreaterThan(0);
+        RuleFor(x => x.Url).Custom(PlexConnectionUrl.Validate);
+        RuleFor(x => x.Protocol).NotEmpty().Custom(PlexConnectionUrl.ValidateProtocol);
+        RuleFor(x => x.Address).NotEmpty().Custom(PlexConnectionUrl.ValidateAddress);
+        RuleFor(x => x.Port).GreaterThan(0).Custom(PlexConnectionUrl.ValidatePort);
     }
 }
 
@@ -58,7 +54,15 @@ public class UpdatePlexServerConnectionEndpoint
 
     public override async Task HandleAsync(UpdatePlexServerConnectionEndpointRequest req, CancellationToken ct)
     {
-        var existing = await _dbContext.PlexServerConnections.GetAsync(req.Id, ct);
+        var existing = await _dbContext
+            .PlexServerConnections.Where(x => x.Id == req.Id && x.PlexServer!.IsEnabled)
+            .Select(x => new
+            {
+                x.Id,
+                x.PlexServerId,
+                x.IsCustom,
+            })
+            .SingleOrDefaultAsync(CancellationToken.None);
         if (existing is null)
         {
             await Send.FluentResult(ResultExtensions.EntityNotFound(nameof(PlexServerConnection), req.Id), ct);
@@ -87,7 +91,7 @@ public class UpdatePlexServerConnectionEndpoint
         var connection = new PlexServerConnection
         {
             Id = existing.Id,
-            Protocol = req.Protocol.ToLower(),
+            Protocol = req.Protocol.ToLowerInvariant(),
             Address = req.Address,
             Port = req.Port,
             Url = url,
@@ -98,20 +102,31 @@ public class UpdatePlexServerConnectionEndpoint
             PlexServerId = existing.PlexServerId,
             IsCustom = true,
         };
-        var saved = await _dbContext.ExecuteTransactionAsync(
+        var saved = await _dbContext.ExecuteTransactionAsync<(PlexServer? Server, bool Changed)>(
             async (db, token) =>
             {
-                var current = await db.PlexServerConnections.SingleOrDefaultAsync(x => x.Id == existing.Id, token);
+                var current = await db.PlexServerConnections.SingleOrDefaultAsync(
+                    x =>
+                        x.Id == existing.Id
+                        && x.IsCustom
+                        && x.PlexServerId == existing.PlexServerId
+                        && x.PlexServer!.IsEnabled,
+                    CancellationToken.None
+                );
                 if (current is null)
-                    return (bool?)null;
+                    return (null, false);
                 // Invalidate health atomically with the edit, including probes committed since validation.
                 if (current.Url != url)
                     await db
                         .PlexServerStatuses.Where(x => x.PlexServerConnectionId == current.Id)
                         .ExecuteDeleteAsync(token);
-                db.PlexServerConnections.Update(connection);
-                await db.SaveChangesAsync(token);
-                return !current.Equals(connection);
+                var changed = !current.Equals(connection);
+                if (changed)
+                {
+                    db.PlexServerConnections.Update(connection);
+                    await db.SaveChangesAsync(token);
+                }
+                return (await db.GetConnectionOwnerAsync(req.Id, token), changed);
             },
             ct
         );
@@ -120,23 +135,17 @@ public class UpdatePlexServerConnectionEndpoint
             await Send.FluentResult(saved.ToResult().LogIfFailed(), ct);
             return;
         }
-        if (saved.Value is not { } hasChanged)
+        if (saved.Value.Server is not { } server)
         {
             await Send.FluentResult(ResultExtensions.EntityNotFound(nameof(PlexServerConnection), req.Id), ct);
             return;
         }
 
-        var connectionDb = await _dbContext.PlexServerConnections.Include(x => x.PlexServer).GetAsync(req.Id, ct);
-        if (connectionDb is not null && hasChanged)
-        {
-            _telemetry.PlexConnectionChanged(
-                TelemetryAction.Update,
-                connectionDb,
-                connectionDb.PlexServer?.PreferredConnectionId
-            );
-        }
+        var updated = server.PlexServerConnections.Single(x => x.Id == req.Id);
+        if (saved.Value.Changed)
+            _telemetry.PlexConnectionChanged(TelemetryAction.Update, updated, server.PreferredConnectionId);
 
-        var result = ResultExtensions.Create200OkResult(connectionDb!.ToDTO());
+        var result = ResultExtensions.Create200OkResult(server.ToConnectionDTO(updated));
         await Send.FluentResult(result, ct);
     }
 }

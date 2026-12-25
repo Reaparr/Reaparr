@@ -144,9 +144,13 @@ public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<Refre
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ShouldRemoveOnlyTargetAccountAccess_WhenAllAccessibleServersAreRevoked(bool tokenMissing)
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task ShouldRemoveOnlyTargetAccountAccess_WhenAllAccessibleServersAreRevoked(
+        bool tokenMissing,
+        bool cancellationFails
+    )
     {
         // Arrange
         await SetupDatabase(66198, config =>
@@ -184,13 +188,18 @@ public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<Refre
                     )
                     .ExecuteUpdateAsync(p => p.SetProperty(x => x.AuthToken, string.Empty), CancellationToken)
             ).ShouldBe(1);
-        var cancelledIds = new List<int>();
+        var attemptedIds = new List<int>();
+        var failure = new Error("First sync did not stop");
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<CancelLibrarySyncJobCommand>(), CancellationToken.None))
-            .Callback<ICommand<Result>, CancellationToken>(
-                (cmd, _) => cancelledIds.Add(((CancelLibrarySyncJobCommand)cmd).PlexLibraryId)
+            .ReturnsAsync(
+                (ICommand<Result> cmd, CancellationToken _) =>
+                {
+                    attemptedIds.Add(((CancelLibrarySyncJobCommand)cmd).PlexLibraryId);
+                    return cancellationFails && attemptedIds.Count == 1 ? Result.Fail(failure) : Result.Ok();
+                }
             )
-            .ReturnsAsync(Result.Ok());
+            .Verifiable(Times.Exactly(tokenMissing ? 4 : 0));
 
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
@@ -211,9 +220,20 @@ public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<Refre
         );
 
         // Assert
-        result.IsSuccess.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(0);
-        result.Value.Access.Count.ShouldBe(2);
+        result.IsSuccess.ShouldBe(!cancellationFails);
+        result.IsCancelled.ShouldBeFalse();
+        if (cancellationFails)
+            result.Errors.Single().ShouldBeSameAs(failure);
+        else
+            result.Errors.ShouldBeEmpty();
+        var report = result.ValueOrDefault.ShouldNotBeNull();
+        (report.PlexAccountId, report.PlexAccountName).ShouldBe((revokedAccount.Id, revokedAccount.DisplayName));
+        report
+            .Access.Select(x => (x.PlexServerId, x.State))
+            .Order()
+            .ShouldBe(
+                target.Select(x => x.PlexServerId).Distinct().Order().Select(id => (id, PlexAccessState.Revoked))
+            );
         var history = await dbContext
             .PlexLibraryAccessHistoryEvents.Where(x => x.State == PlexAccessState.Revoked)
             .OrderBy(x => x.PlexLibraryId)
@@ -221,11 +241,11 @@ public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<Refre
         history
             .Select(x => (x.PlexAccountId, x.PlexServerId, x.PlexLibraryId))
             .ShouldBe(target.Select(x => (x.PlexAccountId, (int?)x.PlexServerId, (int?)x.PlexLibraryId)));
-        result
-            .Value.RevokedLibraryAccess.SelectMany(x => x.GetRevoked)
-            .Select(x => x.PlexLibraryId)
-            .Order()
-            .ShouldBe(target.Select(x => x.PlexLibraryId));
+        report
+            .RevokedLibraryAccess.SelectMany(x => x.Data)
+            .OrderBy(x => x.PlexLibraryId)
+            .Select(x => (x.PlexServerId, x.PlexLibraryId, x.State))
+            .ShouldBe(target.Select(x => (x.PlexServerId, x.PlexLibraryId, PlexAccessState.Revoked)));
         (await links.ToListAsync(CancellationToken)).ShouldBe(retained);
         (
             await dbContext.PlexAccountServers.AnyAsync(x => x.PlexAccountId == revokedAccount.Id, CancellationToken)
@@ -236,7 +256,7 @@ public class RefreshPlexServerAccessCommandUnitTests : BaseCommandUnitTest<Refre
         (
             await dbContext.PlexAccountServers.AnyAsync(x => x.PlexAccountId == retainedAccount.Id, CancellationToken)
         ).ShouldBeTrue();
-        cancelledIds
+        attemptedIds
             .Order()
             .ShouldBe(target.Where(x => tokenMissing && x.PlexServerId == affectedServer).Select(x => x.PlexLibraryId));
         Mock.Mock<ICommandExecutor>().Verify();

@@ -60,6 +60,38 @@ internal static class RevokeServerLibraryLinks
         );
     }
 
+    internal static async Task<Result> CancelSyncJobsWithoutEnabledAccessAsync(
+        IReaparrDbContext db,
+        ICommandExecutor executor,
+        IReadOnlyCollection<PlexLibraryAccessRapport> revoked,
+        CancellationToken cancellationToken
+    )
+    {
+        if (revoked.Count == 0)
+            return Result.Ok();
+
+        var affectedIds = revoked.SelectMany(x => x.Data).Select(x => x.PlexLibraryId).ToArray();
+        var retainedIds = await db
+            .PlexLibraries.WhereCanSync(db)
+            .Where(x => affectedIds.Contains(x.Id))
+            .Select(x => x.Id)
+            .ToListAsync(cancellationToken);
+
+        // The links are already gone. A later refresh won't rediscover these revocations.
+        var result = Result.Ok();
+        foreach (var libraryId in affectedIds.Except(retainedIds))
+        {
+            var cancellation = await executor.Send(new CancelLibrarySyncJobCommand(libraryId), cancellationToken);
+            if (cancellation.IsCancelledOrFailed)
+            {
+                result.WithErrors(cancellation.LogIfFailed().Errors);
+                if (cancellation.IsCancelled)
+                    break;
+            }
+        }
+        return result;
+    }
+
     private static async Task<List<PlexLibraryAccessRapport>> RemoveLibrariesAsync(
         IReaparrDbContext context,
         RefreshPlexServerAccessRapport account,

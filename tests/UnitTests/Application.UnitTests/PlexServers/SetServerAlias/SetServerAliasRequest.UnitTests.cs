@@ -5,136 +5,113 @@ namespace Reaparr.Application.UnitTests;
 public class SetServerAliasRequestUnitTests : BaseEndpointUnitTest<SetServerAlias, SetServerAliasRequest, BaseResultDTO>
 {
     [Test]
-    public async Task ShouldRejectEmptyAlias_WhenSettingServerAlias()
+    [Arguments(1, "", nameof(SetServerAliasRequest.ServerAlias))]
+    [Arguments(1, " \t ", nameof(SetServerAliasRequest.ServerAlias))]
+    [Arguments(0, "Alias", nameof(SetServerAliasRequest.PlexServerId))]
+    [Arguments(-1, "Alias", nameof(SetServerAliasRequest.PlexServerId))]
+    public async Task ShouldRejectInvalidAliasRequestWithoutChangingSettings(int serverId, string alias, string field)
     {
         // Arrange
-        var request = new SetServerAliasRequest { PlexServerId = 1, ServerAlias = string.Empty };
+        var request = new SetServerAliasRequest { PlexServerId = serverId, ServerAlias = alias };
+        var settings = PlexServerSettingsModule.Create();
 
         // Act
         var result = await TestEndpointHandleAsync(request, services =>
-            services.AddSingleton(_ => Mock.Mock<IServerSettingsModule>().Object)
+            services.AddSingleton<IServerSettingsModule>(settings)
         );
 
         // Assert
         result.IsValid.ShouldBeFalse();
         result.Response.ShouldBeNull();
-        result.ValidationResult.ShouldNotBeNull();
-        result.ValidationResult.Errors.ShouldContain(x => x.PropertyName == nameof(SetServerAliasRequest.ServerAlias));
+        result.ValidationErrors.Single().PropertyName.ShouldBe(field);
+        settings.Data.ShouldBeEmpty();
+        Mock.Mock<ITelemetry>().VerifyNoOtherCalls();
     }
 
     [Test]
-    public async Task ShouldRejectWhitespaceAlias_WhenSettingServerAlias()
+    [Arguments(true, "OldAlias")]
+    [Arguments(false, "OldAlias")]
+    [Arguments(true, "newAlias")]
+    [Arguments(true, "NewAlias")]
+    [Arguments(true, "")]
+    public async Task ShouldUpdateOnlyTargetSettingsAndReportActualAliasChanges(bool enabled, string previous)
     {
         // Arrange
-        var request = new SetServerAliasRequest { PlexServerId = 1, ServerAlias = "   " };
+        await SetupDatabase(91101, config => config.PlexServerCount = 2);
+        var db = IDbContext;
+        await db
+            .PlexServers.Where(x => x.Id == 2)
+            .ExecuteUpdateAsync(x => x.SetProperty(s => s.IsEnabled, enabled), CancellationToken);
+        var servers = await db.PlexServers.IgnoreIsEnabledFilter().OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+        servers.Select(x => (x.Id, x.IsEnabled)).ShouldBe([(1, true), (2, enabled)]);
+        var control = servers[0].MachineIdentifier;
+        var target = servers[1].MachineIdentifier;
+        var settings = PlexServerSettingsModule.Create();
+        settings.SetServerName(control, "Control");
+        if (previous != string.Empty)
+            settings.SetServerName(target, previous);
+        (settings.Data.SingleOrDefault(x => x.MachineIdentifier == target)?.PlexServerName).ShouldBe(
+            previous == string.Empty ? null : previous
+        );
+        var request = new SetServerAliasRequest { PlexServerId = 2, ServerAlias = "NewAlias" };
 
         // Act
         var result = await TestEndpointHandleAsync(request, services =>
-            services.AddSingleton(_ => Mock.Mock<IServerSettingsModule>().Object)
+            services.AddSingleton<IServerSettingsModule>(settings)
         );
 
         // Assert
-        result.IsValid.ShouldBeFalse();
-        result.Response.ShouldBeNull();
-        result.ValidationResult.ShouldNotBeNull();
-        result.ValidationResult.Errors.ShouldContain(x => x.PropertyName == nameof(SetServerAliasRequest.ServerAlias));
+        result.IsValid.ShouldBeTrue();
+        result.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        var response = result.Response.ShouldNotBeNull();
+        response.IsSuccess.ShouldBeTrue();
+        response.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        response.Errors.Count.ShouldBe(0);
+        settings
+            .Data.Select(x => (x.MachineIdentifier, x.PlexServerName))
+            .ShouldBe([(control, "Control"), (target, "NewAlias")]);
+        var telemetry = Mock.Mock<ITelemetry>();
+        telemetry.Verify(
+            x => x.PlexServerAliasChanged(2, target, "NewAlias"),
+            previous == "NewAlias" ? Times.Never() : Times.Once()
+        );
+        telemetry.VerifyNoOtherCalls();
     }
 
     [Test]
-    public async Task ShouldSetAliasAndReportTelemetry_WhenAliasChanges()
+    [Arguments(PlexServerDeletionState.Active, 9999)]
+    [Arguments(PlexServerDeletionState.Pending, 2)]
+    [Arguments(PlexServerDeletionState.Deleting, 2)]
+    [Arguments(PlexServerDeletionState.Failed, 2)]
+    public async Task ShouldLeaveSettingsUntouched_WhenServerIsMissingOrInDeletionState(
+        PlexServerDeletionState state,
+        int id
+    )
     {
         // Arrange
-        await SetupDatabase(91101, config => config.PlexServerCount = 1);
-        var server = await IDbContext.PlexServers.IgnoreIsEnabledFilter().SingleAsync(CancellationToken);
-        var machineIdentifier = server.MachineIdentifier;
-
-        string? currentAlias = null;
-        Mock.Mock<IServerSettingsModule>()
-            .Setup(x => x.GetServerNameAlias(machineIdentifier))
-            .Returns(() => currentAlias ?? "OldAlias")
-            .Verifiable(Times.Exactly(2));
-        Mock.Mock<IServerSettingsModule>()
-            .Setup(x => x.SetServerName(machineIdentifier, "NewAlias"))
-            .Callback<string, string>((_, alias) => currentAlias = alias)
-            .Verifiable(Times.Once());
-        Mock.Mock<ITelemetry>().Invocations.Clear();
-        Mock.Mock<ITelemetry>()
-            .Setup(x => x.PlexServerAliasChanged(server.Id, machineIdentifier, "NewAlias"))
-            .Verifiable(Times.Once());
+        await SetupDatabase(91105, config => config.PlexServerCount = 2);
+        var db = IDbContext;
+        (
+            await db
+                .PlexServers.Where(x => x.Id == 2)
+                .ExecuteUpdateAsync(x => x.SetProperty(s => s.DeletionState, state), CancellationToken)
+        ).ShouldBe(1);
+        var settings = PlexServerSettingsModule.Create();
+        var request = new SetServerAliasRequest { PlexServerId = id, ServerAlias = "Alias" };
 
         // Act
-        var endpointResult = await TestEndpointHandleAsync(
-            new SetServerAliasRequest { PlexServerId = server.Id, ServerAlias = "NewAlias" },
-            services => services.AddSingleton(_ => Mock.Mock<IServerSettingsModule>().Object)
+        var result = await TestEndpointHandleAsync(request, services =>
+            services.AddSingleton<IServerSettingsModule>(settings)
         );
 
         // Assert
-        endpointResult.IsValid.ShouldBeTrue();
-        endpointResult.Response.ShouldNotBeNull();
-        endpointResult.Response!.IsSuccess.ShouldBeTrue();
-        Mock.Mock<IServerSettingsModule>().Verify();
-        Mock.Mock<ITelemetry>().Verify();
-    }
-
-    [Test]
-    public async Task ShouldNotReportTelemetry_WhenAliasIsUnchanged()
-    {
-        // Arrange
-        await SetupDatabase(91102, config => config.PlexServerCount = 1);
-        var server = await IDbContext.PlexServers.IgnoreIsEnabledFilter().SingleAsync(CancellationToken);
-        var machineIdentifier = server.MachineIdentifier;
-
-        Mock.Mock<IServerSettingsModule>()
-            .Setup(x => x.GetServerNameAlias(machineIdentifier))
-            .Returns("SameAlias")
-            .Verifiable(Times.Exactly(2));
-        Mock.Mock<IServerSettingsModule>()
-            .Setup(x => x.SetServerName(machineIdentifier, "SameAlias"))
-            .Verifiable(Times.Once());
-        Mock.Mock<ITelemetry>().Invocations.Clear();
-
-        // Act
-        var endpointResult = await TestEndpointHandleAsync(
-            new SetServerAliasRequest { PlexServerId = server.Id, ServerAlias = "SameAlias" },
-            services => services.AddSingleton(_ => Mock.Mock<IServerSettingsModule>().Object)
-        );
-
-        // Assert
-        endpointResult.IsValid.ShouldBeTrue();
-        endpointResult.Response.ShouldNotBeNull();
-        endpointResult.Response!.IsSuccess.ShouldBeTrue();
-        Mock.Mock<IServerSettingsModule>().Verify();
-        Mock.Mock<ITelemetry>()
-            .Verify(
-                x => x.PlexServerAliasChanged(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>()),
-                Times.Never()
-            );
-    }
-
-    [Test]
-    public async Task ShouldReturnNotFound_WhenServerDoesNotExist()
-    {
-        // Arrange
-        await SetupDatabase(91103, config => config.PlexServerCount = 0);
-
-        // Act
-        var endpointResult = await TestEndpointHandleAsync(
-            new SetServerAliasRequest { PlexServerId = 9999, ServerAlias = "Alias" },
-            services => services.AddSingleton(_ => Mock.Mock<IServerSettingsModule>().Object)
-        );
-
-        // Assert
-        endpointResult.IsValid.ShouldBeTrue();
-        endpointResult.StatusCode.ShouldBe(StatusCodes.Status404NotFound);
-        endpointResult.Response.ShouldNotBeNull();
-        endpointResult.Response!.IsSuccess.ShouldBeFalse();
-        endpointResult.Response.Errors.Count.ShouldBe(1);
-        Mock.Mock<IServerSettingsModule>()
-            .Verify(x => x.SetServerName(It.IsAny<string>(), It.IsAny<string>()), Times.Never());
-        Mock.Mock<ITelemetry>()
-            .Verify(
-                x => x.PlexServerAliasChanged(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>()),
-                Times.Never()
-            );
+        result.IsValid.ShouldBeTrue();
+        result.StatusCode.ShouldBe(StatusCodes.Status404NotFound);
+        var response = result.Response.ShouldNotBeNull();
+        response.IsSuccess.ShouldBeFalse();
+        response.StatusCode.ShouldBe(StatusCodes.Status404NotFound);
+        response.Errors.Count.ShouldBe(1);
+        settings.Data.ShouldBeEmpty();
+        Mock.Mock<ITelemetry>().VerifyNoOtherCalls();
     }
 }
