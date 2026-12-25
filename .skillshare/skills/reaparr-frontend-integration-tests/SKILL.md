@@ -119,7 +119,7 @@ Read `.github/workflows/dev-test.yml` for the pinned Chrome build, action versio
 
 ## Failure diagnosis
 
-Fix the earliest real failure first.
+Apply root `AGENTS.md` **Verification scope** first. Diagnose only failures related to the requested work.
 
 ### App-side crash
 
@@ -144,21 +144,21 @@ For `ECONNREFUSED` or changing-port failures:
 
 Replace sleeps with a request alias or visible UI condition. If a hub message is queued, publish it and wait for the UI state it must produce before asserting dependent state.
 
-## Required verification
+## Selecting a check
 
-After editing Cypress files, keep verification targeted to the change:
+Follow **Verification scope** in root `AGENTS.md` before starting Cypress.
 
-1. Run each changed spec independently through `cypress:ci --spec <path>` or the matching CI job. Distinguish browser-specific results.
-2. Broaden to affected workflows for shared fixtures or support commands.
-3. Report unrelated pre-existing failures separately from failures caused by the change.
+1. For a minor correction, check only the affected scenario. If the runner cannot isolate it, use a focused browser check instead. If that is unavailable, report the gap. Never commit focused or skipped tests.
+2. Run an entire Cypress spec only when the user explicitly requests that scope. Editing a spec does not require running all its workflows. For an authorized spec run use `cypress:ci --spec <path>`, the equivalent against a valid existing build, or the matching CI job. Distinguish browser-specific results.
+3. Reuse `.output/public` when only Cypress files changed and the build matches the current app and environment. Serve it with the same settings as `static-server` without regenerating. Rebuild only if the authorized check needs it and app inputs changed or the build's origin is uncertain.
 
 General diagnostics and lint are owned by the `reaparr-frontend` umbrella skill; do not duplicate them here.
 
 ## Completion criteria
 
-A Cypress integration-test change is complete only when:
+For checks within the authorized scope, confirm the following and report what was not exercised:
 
-- the intended user workflows pass in isolation;
+- the affected scenario passes in isolation;
 - the workflow count remains focused rather than one-test-per-state;
 - validation, request/response, refresh, and final visible state are asserted where relevant;
 - SignalR updates are simulated through hub-publishing commands;
