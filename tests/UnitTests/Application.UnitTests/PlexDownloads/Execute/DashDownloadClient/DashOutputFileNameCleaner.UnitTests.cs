@@ -88,19 +88,23 @@ public class DashOutputFileNameCleanerUnitTests
         string expected
     )
     {
+        // Act
         var result = DashOutputFileNameCleaner.NormalizeForDashOutput(input, quality);
 
+        // Assert
         result.ShouldBe(expected);
     }
 
     [Test]
     public void ShouldUseProvidedQualityAndNotKeepOriginalQualityTokens_WhenOriginalContainsDifferentQuality()
     {
-        var result = DashOutputFileNameCleaner.NormalizeForDashOutput(
-            "All Quiet on the Western Front (2022) 4K.mkv",
-            VideoQuality.HD
-        );
+        // Arrange
+        const string input = "All Quiet on the Western Front (2022) 4K.mkv";
 
+        // Act
+        var result = DashOutputFileNameCleaner.NormalizeForDashOutput(input, VideoQuality.HD);
+
+        // Assert
         result.ShouldBe("All.Quiet.on.the.Western.Front.2022.WEB-DL.720p.mkv");
     }
 
@@ -118,8 +122,10 @@ public class DashOutputFileNameCleanerUnitTests
     [Arguments("Show.Name.2024.S01E01.1080p.WEB-DL.mkv", VideoQuality.Unknown, "Show.Name.2024.S01E01.WEB-DL.mkv")]
     public void ShouldOmitResolutionToken_WhenQualityIsUnknown(string input, VideoQuality quality, string expected)
     {
+        // Act
         var result = DashOutputFileNameCleaner.NormalizeForDashOutput(input, quality);
 
+        // Assert
         result.ShouldBe(expected);
     }
 
@@ -134,8 +140,10 @@ public class DashOutputFileNameCleanerUnitTests
         string expected
     )
     {
+        // Act
         var result = DashOutputFileNameCleaner.NormalizeForDashOutput(input, height);
 
+        // Assert
         result.ShouldBe(expected);
     }
 
@@ -149,29 +157,36 @@ public class DashOutputFileNameCleanerUnitTests
         string expected
     )
     {
+        // Act
         var result = DashOutputFileNameCleaner.NormalizeForDashOutput(input, height);
 
+        // Assert
         result.ShouldBe(expected);
     }
 
     [Test]
     public void ShouldNotDuplicateWebDlTokens_WhenNormalizingAnAlreadyNormalizedName()
     {
+        // Arrange
         var firstPass = DashOutputFileNameCleaner.NormalizeForDashOutput("AEGIS - 1x01 - Ep1.mov", VideoQuality.FullHD);
 
+        // Act
         var secondPass = DashOutputFileNameCleaner.NormalizeForDashOutput(firstPass, VideoQuality.FullHD);
 
+        // Assert
         secondPass.ShouldBe("AEGIS.1x01.Ep1.WEB-DL.1080p.mkv");
     }
 
     [Test]
     public void ShouldStripFilesystemInvalidCharacters_WhenNormalizingFileNameTokens()
     {
+        // Act
         var result = DashOutputFileNameCleaner.NormalizeForDashOutput(
             "Show: Name? * \"<test>|.mkv",
             VideoQuality.FullHD
         );
 
+        // Assert
         result.ShouldBe("Show.Name.test.WEB-DL.1080p.mkv");
     }
 
@@ -185,8 +200,10 @@ public class DashOutputFileNameCleanerUnitTests
         string expected
     )
     {
+        // Act
         var result = DashOutputFileNameCleaner.NormalizeForDashOutput(input, quality);
 
+        // Assert
         result.ShouldBe(expected);
     }
 
@@ -199,24 +216,98 @@ public class DashOutputFileNameCleanerUnitTests
         string expected
     )
     {
+        // Act
         var result = DashOutputFileNameCleaner.NormalizeForDashOutput(input, height);
 
+        // Assert
         result.ShouldBe(expected);
     }
 
     [Test]
     public void ShouldUseDefaultDownloadName_WhenInputIsNullAndHeightIsUnknown()
     {
+        // Act
         var result = DashOutputFileNameCleaner.NormalizeForDashOutput(null!, null);
 
+        // Assert
         result.ShouldBe("download.WEB-DL.mkv");
     }
 
     [Test]
     public void ShouldUseDefaultDownloadName_WhenInputIsNull()
     {
+        // Act
         var result = DashOutputFileNameCleaner.NormalizeForDashOutput(null!, VideoQuality.HD);
 
+        // Assert
         result.ShouldBe("download.WEB-DL.720p.mkv");
+    }
+
+    [Test]
+    public void ShouldProduceDistinctOutputNames_WhenSeasonEpisodeTokensDiffer()
+    {
+        // Arrange
+        const string first = "Show.2024.S01E01.1080p.WEB-DL.mkv";
+        const string second = "Show.2024.S01E02.1080p.WEB-DL.mkv";
+
+        // Act
+        var firstResult = DashOutputFileNameCleaner.NormalizeForDashOutput(first, VideoQuality.FullHD);
+        var secondResult = DashOutputFileNameCleaner.NormalizeForDashOutput(second, VideoQuality.FullHD);
+
+        // Assert
+        firstResult.ShouldBe("Show.2024.S01E01.WEB-DL.1080p.mkv");
+        secondResult.ShouldBe("Show.2024.S01E02.WEB-DL.1080p.mkv");
+    }
+
+    [Test]
+    public void ShouldProduceDistinctOutputNames_WhenMovieReleaseYearsDiffer()
+    {
+        // Arrange
+        const string first = "The Movie (2020).mkv";
+        const string second = "The Movie (2021).mkv";
+
+        // Act
+        var firstResult = DashOutputFileNameCleaner.NormalizeForDashOutput(first, VideoQuality.FullHD);
+        var secondResult = DashOutputFileNameCleaner.NormalizeForDashOutput(second, VideoQuality.FullHD);
+
+        // Assert
+        firstResult.ShouldBe("The.Movie.2020.WEB-DL.1080p.mkv");
+        secondResult.ShouldBe("The.Movie.2021.WEB-DL.1080p.mkv");
+    }
+
+    [Test]
+    [Arguments("The Movie (2020) [tmdb-100].mkv", "The.Movie.2020.tmdb-100.WEB-DL.1080p.mkv")]
+    [Arguments("The Movie (2020) [tmdb-200].mkv", "The.Movie.2020.tmdb-200.WEB-DL.1080p.mkv")]
+    [Arguments("The Movie (2020) tmdb:100.mkv", "The.Movie.2020.tmdb-100.WEB-DL.1080p.mkv")]
+    public void ShouldAppendDatabaseIdsToDisambiguateSameTitleAndYear_WhenIdsArePresent(string input, string expected)
+    {
+        // Act
+        var result = DashOutputFileNameCleaner.NormalizeForDashOutput(input, VideoQuality.FullHD);
+
+        // Assert
+        result.ShouldBe(expected);
+    }
+
+    [Test]
+    public void ShouldPreserveContiguousMultiEpisodeToken_WhenSingleFileCoversMultipleEpisodes()
+    {
+        // Act
+        var result = DashOutputFileNameCleaner.NormalizeForDashOutput(
+            "Show.2024.S01E01E02.1080p.mkv",
+            VideoQuality.FullHD
+        );
+
+        // Assert
+        result.ShouldBe("Show.2024.S01E01E02.WEB-DL.1080p.mkv");
+    }
+
+    [Test]
+    public void ShouldFallBackToDownloadName_WhenEveryTokenIsReleaseNoise()
+    {
+        // Act
+        var result = DashOutputFileNameCleaner.NormalizeForDashOutput("1080p.WEB-DL.x264.mkv", VideoQuality.FullHD);
+
+        // Assert
+        result.ShouldBe("download.WEB-DL.1080p.mkv");
     }
 }
