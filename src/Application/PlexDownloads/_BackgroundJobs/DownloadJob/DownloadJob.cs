@@ -341,54 +341,10 @@ public class DownloadJob : IJob
             downloadTask.DirectoryMeta.DestinationRootPath = destinationFolder.DirectoryPath;
         }
 
-        switch (downloadTask.DownloadTaskType)
-        {
-            case DownloadTaskType.MovieData:
-                await _dbContext
-                    .DownloadTaskMovieFile.Where(x => x.Id == downloadTask.Id)
-                    .ExecuteUpdateAsync(
-                        p => p.SetProperty(x => x.DirectoryMeta, downloadTask.DirectoryMeta),
-                        cancellationToken
-                    );
-                break;
-            case DownloadTaskType.EpisodeData:
-                await _dbContext
-                    .DownloadTaskTvShowEpisodeFile.Where(x => x.Id == downloadTask.Id)
-                    .ExecuteUpdateAsync(
-                        p => p.SetProperty(x => x.DirectoryMeta, downloadTask.DirectoryMeta),
-                        cancellationToken
-                    );
-                break;
-            case DownloadTaskType.PhotoAsset:
-                await _dbContext
-                    .DownloadTaskPhotoImageFiles.Where(x => x.Id == downloadTask.Id)
-                    .ExecuteUpdateAsync(
-                        p => p.SetProperty(x => x.DirectoryMeta, downloadTask.DirectoryMeta),
-                        cancellationToken
-                    );
-                break;
-            case DownloadTaskType.MusicTrackData:
-                await _dbContext
-                    .DownloadTaskMusicTrackFiles.Where(x => x.Id == downloadTask.Id)
-                    .ExecuteUpdateAsync(
-                        p => p.SetProperty(x => x.DirectoryMeta, downloadTask.DirectoryMeta),
-                        cancellationToken
-                    );
-                break;
-            case DownloadTaskType.OtherVideoData:
-                await _dbContext
-                    .DownloadTaskOtherVideoFiles.Where(x => x.Id == downloadTask.Id)
-                    .ExecuteUpdateAsync(
-                        p => p.SetProperty(x => x.DirectoryMeta, downloadTask.DirectoryMeta),
-                        cancellationToken
-                    );
-                break;
-            default:
-                return Result.Fail(
-                    "DownloadTaskType {DownloadTaskType} is not supported",
-                    downloadTask.DownloadTaskType
-                );
-        }
+        // A new download can reuse a stopped task's ID, but not the previous move's publication decision.
+        downloadTask.DirectoryMeta.MoveDestinationWasAbsent = false;
+        if (await _dbContext.UpdateDownloadTaskDirectoryAsync(downloadTask, cancellationToken) == 0)
+            return ResultExtensions.TaskIsCancelled(nameof(DownloadJob)).LogWarning();
 
         return Result.Ok(downloadTask);
     }

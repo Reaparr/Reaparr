@@ -67,7 +67,8 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
             {
                 if (string.IsNullOrEmpty(task.DownloadDirectory))
                     continue;
-                var stagingPath = GetStagingPath(task);
+                var stagingPath = GetStagingPath(task, overwrite: true);
+                var firstCopy = GetStagingPath(task, overwrite: false);
                 var (lease, busy) = await _outputs.TryReserveCleanupAsync(
                     _dbContext,
                     task,
@@ -78,8 +79,16 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
                 );
                 if (busy)
                     return Result.Fail("Another operation owns the download files for {DownloadTaskId}", task.Id);
+                // A sibling can own the source without owning this task's first copy.
+                var hasSourceReservation = lease is not null;
                 if (lease is null)
-                    continue;
+                {
+                    if (firstCopy is null || !_file.Exists(firstCopy))
+                        continue;
+                    lease = _outputs.TryReservePartial(firstCopy);
+                    if (lease is null)
+                        return Result.Fail("Another operation owns the download files for {DownloadTaskId}", task.Id);
+                }
                 reservations.Add(lease);
                 // A move can publish the only completed copy after the caller selected this partial.
                 if (
@@ -93,6 +102,8 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
                 var result = DeleteFileIfPresent(
                     task,
                     stagingPath,
+                    firstCopy,
+                    hasSourceReservation,
                     ownedPartials,
                     protectedPaths,
                     removed,
@@ -112,7 +123,8 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
                 if (!HasResumeState(task) || string.IsNullOrEmpty(task.DownloadDirectory))
                     continue;
                 var partial = _path.GetFullPath(task.DownloadFilePath);
-                var staging = GetStagingPath(task);
+                var staging = GetStagingPath(task, overwrite: true);
+                var firstCopy = GetStagingPath(task, overwrite: false);
                 var lostMoveSource =
                     task.DownloadTaskPhase == DownloadTaskPhase.FileTransfer
                     && removed.Contains(partial.RemoveReapTempSuffix())
@@ -121,7 +133,17 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
                     !removed.Contains(partial)
                     && !removed.Contains(_path.GetFullPath(task.GetLegacyPartialPath()))
                     && (staging is null || !removed.Contains(_path.GetFullPath(staging)))
+                    && (firstCopy is null || !removed.Contains(_path.GetFullPath(firstCopy)))
                     && !lostMoveSource
+                )
+                    continue;
+                // A failed unlink can leave the complete move source available for a second removal attempt.
+                if (
+                    deleteFileResult.IsFailed
+                    && firstCopy is not null
+                    && removed.Contains(_path.GetFullPath(firstCopy))
+                    && !removed.Contains(partial)
+                    && _file.Exists(partial)
                 )
                     continue;
                 var key = task.ToKey();
@@ -268,10 +290,10 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         }
     }
 
-    private static string? GetStagingPath(DownloadTaskFileBase task) =>
+    private static string? GetStagingPath(DownloadTaskFileBase task, bool overwrite) =>
         string.IsNullOrEmpty(task.DestinationDirectory)
             ? null
-            : MoveFileWithResumeCommandHandler.GetStagingPath(task.DestinationFilePath, task.Id);
+            : DownloadOutputPaths.GetMoveStagingPath(task.DestinationDirectory, task.Id, overwrite);
 
     /// <summary>
     /// Deletes the source file for the given task from the download directory.
@@ -281,13 +303,15 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
     private Result DeleteFileIfPresent(
         DownloadTaskFileBase task,
         string? stagingPath,
+        string? firstCopy,
+        bool hasSourceReservation,
         Dictionary<string, DownloadTaskFileBase>? ownedPartials,
         HashSet<string>? protectedPaths,
         HashSet<string>? removed,
         bool preservePlainFile
     )
     {
-        // Keep the staged prefix resumable if the source cannot be deleted.
+        // Preserve the replacement prefix on source failure; a first copy has a durable no-overwrite marker.
         var reapTempPath = task.DownloadFilePath;
         var plainPath = reapTempPath.RemoveReapTempSuffix();
         var deletedAny = false;
@@ -296,6 +320,7 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         foreach (
             var candidate in new[]
             {
+                firstCopy,
                 reapTempPath,
                 ownedPartials is null && !preservePlainFile ? plainPath : null,
                 legacyPartial == reapTempPath ? null : legacyPartial,
@@ -303,7 +328,7 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
             }
         )
         {
-            if (string.IsNullOrEmpty(candidate))
+            if (string.IsNullOrEmpty(candidate) || (!hasSourceReservation && candidate != firstCopy))
                 continue;
             if (
                 ownedPartials is not null

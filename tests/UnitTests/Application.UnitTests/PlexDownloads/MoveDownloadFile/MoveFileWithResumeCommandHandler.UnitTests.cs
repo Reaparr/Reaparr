@@ -321,10 +321,11 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
         transferred.ShouldBe([1_048_576L]);
         var file = Mock.Container.Resolve<IFile>();
         (await file.ReadAllBytesAsync(sourcePath, CancellationToken)).ShouldBe(content);
-        (await file.ReadAllBytesAsync(targetPath, CancellationToken)).ShouldBe(
-            overwrite ? original : content[..1_048_576]
-        );
-        file.FileSystem.Directory.GetFiles("/test").Order().ShouldBe(new[] { sourcePath, targetPath }.Order());
+        if (overwrite)
+            (await file.ReadAllBytesAsync(targetPath, CancellationToken)).ShouldBe(original);
+        else
+            file.Exists(targetPath).ShouldBeFalse();
+        file.FileSystem.Directory.GetFiles("/test").Length.ShouldBe(overwrite ? 2 : 1);
     }
 
     [Test]
@@ -423,6 +424,7 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
     {
         const string source = "/test/source.bin";
         const string target = "/test/target.bin";
+        const string stage = "/test/.first.new.reaptemp";
         var content = CreateBytes(1_048_579);
         byte[] original = [12, 34, 56];
         var fs = new MockFileSystem();
@@ -433,6 +435,7 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
         var file = Mock.Mock<IFile>();
         file.SetupGet(x => x.FileSystem).Returns(fs);
         file.Setup(x => x.Exists(target)).Returns(overwrite);
+        file.Setup(x => x.Exists(stage)).Returns(() => fs.File.Exists(stage));
         file.Setup(x => x.Open(source, FileMode.Open, FileAccess.Read, FileShare.Read))
             .Returns(() => fs.File.OpenRead(source));
         file.Setup(x => x.Open(It.IsAny<string>(), FileMode.CreateNew, FileAccess.Write, FileShare.Read))
@@ -453,6 +456,7 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
         {
             SourcePath = source,
             TargetPath = target,
+            StagingPath = overwrite ? null : stage,
             CurrentOffset = 0,
             DataTotal = content.Length,
             Progress = dto => progress.Add(dto.Transferred),
@@ -465,10 +469,11 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
         result.Errors.ShouldHaveSingleItem().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(failure);
         progress.ShouldBe([1_048_576L]);
         (await fs.File.ReadAllBytesAsync(source, CancellationToken)).ShouldBe(content);
-        (await fs.File.ReadAllBytesAsync(target, CancellationToken)).ShouldBe(
+        fs.File.Exists(target).ShouldBe(overwrite);
+        (await fs.File.ReadAllBytesAsync(overwrite ? target : stage, CancellationToken)).ShouldBe(
             overwrite ? original : content[..1_048_576]
         );
-        fs.Directory.GetFiles("/test").Order().ShouldBe(new[] { source, target }.Order());
+        fs.Directory.GetFiles("/test").Order().ShouldBe(new[] { source, overwrite ? target : stage }.Order());
         file.Verify(x => x.Move(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>()), Times.Never());
     }
 
@@ -543,6 +548,7 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
             SourcePath = source,
             TargetPath = target,
             StagingPath = taskOwnedStaging ? staging : null,
+            Overwrite = true,
             CurrentOffset = 0,
             DataTotal = content.Length,
             Progress = _ => { },
@@ -566,13 +572,14 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
     {
         var sourcePath = "/test/source-openfail.bin";
         var targetPath = "/test/target-openfail.bin";
+        const string stage = "/test/.blocked.new.reaptemp";
         var content = CreateBytes(1024);
 
         SetupFileSystem(fs =>
         {
             fs.AddDirectory("/test");
             fs.AddFile(sourcePath, new MockFileData(content));
-            fs.AddDirectory(targetPath);
+            fs.AddDirectory(stage);
         });
 
         MoveFileTransferProgressDTO? last = null;
@@ -580,6 +587,7 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
         {
             SourcePath = sourcePath,
             TargetPath = targetPath,
+            StagingPath = stage,
             CurrentOffset = 0,
             DataTotal = content.LongLength,
             Progress = p => last = p,
@@ -591,7 +599,8 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
         result.Errors.ShouldHaveSingleItem().ShouldBeOfType<ExceptionalError>();
         last.ShouldBeNull();
         var fs = Mock.Container.Resolve<IFileSystem>();
-        fs.Directory.Exists(targetPath).ShouldBeTrue();
+        fs.Directory.Exists(stage).ShouldBeTrue();
+        fs.File.Exists(targetPath).ShouldBeFalse();
         (await fs.File.ReadAllBytesAsync(sourcePath, CancellationToken)).ShouldBe(content);
     }
 
@@ -1072,7 +1081,8 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
         progress.ShouldBe([8L]);
         var file = Mock.Container.Resolve<IFile>();
         (await file.ReadAllBytesAsync(sourcePath, CancellationToken)).ShouldBe(changed);
-        (await file.ReadAllBytesAsync(targetPath, CancellationToken)).ShouldBe(content);
+        file.Exists(targetPath).ShouldBeFalse();
+        file.FileSystem.Directory.GetFiles("/test").ShouldBe([sourcePath]);
     }
 
     [Test]

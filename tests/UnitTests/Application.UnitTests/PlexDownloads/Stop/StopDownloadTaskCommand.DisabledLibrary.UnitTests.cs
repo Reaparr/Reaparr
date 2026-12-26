@@ -23,7 +23,9 @@ public class StopDownloadTaskCommandDisabledLibraryUnitTests : BaseCommandUnitTe
         (await db.GetDownloadTaskFilesAsync([key], CancellationToken)).ShouldBeEmpty();
         var source = task.DownloadFilePath;
         var stage = Path.Combine(task.DestinationDirectory, $".{key.Id:N}.reaptemp");
+        var firstCopy = Path.Combine(task.DestinationDirectory, $".{key.Id:N}.new.reaptemp");
         var file = Mock.Mock<IFile>();
+        file.Setup(x => x.Exists(firstCopy)).Returns(false).Verifiable(Times.Once());
         file.Setup(x => x.Exists(source)).Returns(true);
         file.Setup(x => x.Exists(source.RemoveReapTempSuffix())).Returns(false);
         file.Setup(x => x.Exists(stage)).Returns(true);

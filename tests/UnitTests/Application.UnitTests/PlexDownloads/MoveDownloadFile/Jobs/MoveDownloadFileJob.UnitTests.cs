@@ -418,8 +418,13 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
         persisted.CurrentFileTransferBytesOffset.ShouldBe(target.DataTotal);
         persisted.Percentage.ShouldBe(100);
         persisted.TimeRemaining.ShouldBe(0);
-        persisted.DirectoryMeta.ShouldBe(target.DirectoryMeta);
         persisted.FileTransferSpeed.ShouldBe(0);
+        persisted.DirectoryMeta.ShouldBe(
+            target.DirectoryMeta with
+            {
+                MoveDestinationWasAbsent = scenario is not ("keep" or "already-moved"),
+            }
+        );
         (await fs.File.ReadAllBytesAsync(finalPath, CancellationToken)).ShouldBe(bytes);
         fs.Path.GetFileName(finalPath).ShouldBe(target.FileName);
         fs.File.Exists(target.DownloadFilePath).ShouldBeFalse();
@@ -688,7 +693,7 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
         persisted.DownloadStatus.ShouldBe(
             scenario == "cancelled" ? DownloadStatus.MovePaused : DownloadStatus.MoveError
         );
-        persisted.CurrentFileTransferBytesOffset.ShouldBe(scenario == "cancelled" ? 1024 * 1024 : 0);
+        persisted.CurrentFileTransferBytesOffset.ShouldBe(0);
         persisted.FileDataTransferred.ShouldBe(scenario == "cancelled" ? 1024 * 1024 : 0);
         if (scenario == "missing")
         {
@@ -700,9 +705,9 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
             (await fs.File.ReadAllBytesAsync(target.DownloadFilePath, CancellationToken)).ShouldBe(bytes);
             if (scenario == "cancelled")
             {
-                (await fs.File.ReadAllBytesAsync(target.DestinationFilePath, CancellationToken)).ShouldBe(
-                    bytes.Take(1024 * 1024).ToArray()
-                );
+                fs.File.Exists(target.DestinationFilePath).ShouldBeFalse();
+                var stage = Path.Combine(target.DestinationDirectory, $".{key.Id:N}.new.reaptemp");
+                (await fs.File.ReadAllBytesAsync(stage, CancellationToken)).ShouldBe(bytes[..(1024 * 1024)]);
             }
             else
             {

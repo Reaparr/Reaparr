@@ -162,8 +162,9 @@ public class MoveDownloadFileSchedulerIntegrationTests : BaseIntegrationTests
     public async Task ShouldKeepResumablePrefixWithoutRetry_WhenCopyIsCancelled()
     {
         // Arrange: stop at a known write boundary rather than racing a timer against Quartz.
-        byte[] content = [1, 3, 5, 7, 9, 11, 13, 15];
-        var prefix = content[..3];
+        var content = new byte[1024 * 1024 + 3];
+        new Random(235693).NextBytes(content);
+        var prefix = content[..(1024 * 1024)];
         using var container = await CreateContainer(235693, config =>
         {
             config.DatabaseOptions = x =>
@@ -177,20 +178,26 @@ public class MoveDownloadFileSchedulerIntegrationTests : BaseIntegrationTests
                 builder
                     .Register(ctx =>
                     {
-                        var file = ctx.Resolve<IFile>();
+                        var handler = new MoveFileWithResumeCommandHandler(
+                            ctx.Resolve<ILogger>(),
+                            ctx.Resolve<IFile>()
+                        );
                         return new FakeCommandExecutor().Intercept<MoveFileWithResumeCommand, Result>(
                             async (move, ct) =>
                             {
-                                await file.WriteAllBytesAsync(move.TargetPath, prefix, ct);
-                                move.Progress(
-                                    new MoveFileTransferProgressDTO
+                                using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                                Action cancel = cancellation.Cancel;
+                                return await handler.ExecuteAsync(
+                                    move with
                                     {
-                                        Transferred = prefix.Length,
-                                        DataTotal = move.DataTotal,
-                                        FileTransferSpeed = 1,
-                                    }
+                                        Progress = progress =>
+                                        {
+                                            move.Progress(progress);
+                                            cancel();
+                                        },
+                                    },
+                                    cancellation.Token
                                 );
-                                return ResultExtensions.TaskIsCancelled(nameof(MoveFileWithResumeCommand));
                             }
                         );
                     })
@@ -227,15 +234,36 @@ public class MoveDownloadFileSchedulerIntegrationTests : BaseIntegrationTests
         var persisted = await db.DownloadTaskMovieFile.AsNoTracking().SingleAsync(CancellationToken);
         persisted.Id.ShouldBe(key.Id);
         persisted.DownloadStatus.ShouldBe(DownloadStatus.MovePaused);
-        persisted.CurrentFileTransferBytesOffset.ShouldBe(prefix.Length);
+        persisted.CurrentFileTransferBytesOffset.ShouldBe(0);
         persisted.FileDataTransferred.ShouldBe(prefix.Length);
         (await fs.File.ReadAllBytesAsync(fileTask.DownloadFilePath, CancellationToken)).ShouldBe(content);
-        (await fs.File.ReadAllBytesAsync(fileTask.DestinationFilePath, CancellationToken)).ShouldBe(prefix);
+        fs.File.Exists(fileTask.DestinationFilePath).ShouldBeFalse();
+        var stage = Path.Combine(fileTask.DestinationDirectory, $".{key.Id:N}.new.reaptemp");
+        (await fs.File.ReadAllBytesAsync(stage, CancellationToken)).ShouldBe(prefix);
         var triggers = await container.BackgroundJobScheduler.GetTriggersOfJob(
             MoveDownloadFileJob.GetJobKey(key.Id),
             CancellationToken
         );
         triggers.ShouldNotContain(x => x.JobDataMap.ContainsKey("MoveRetryCount"));
+
+        var retained = fileTask.DownloadFilePath.RemoveReapTempSuffix();
+        await fs.File.WriteAllBytesAsync(retained, [31, 32], CancellationToken);
+        using var client = container.GetApiClient();
+        await client.SignIn();
+        using var request = new HttpRequestMessage(HttpMethod.Delete, ApiRoutes.DownloadController + "/delete")
+        {
+            Content = JsonContent.Create(new[] { movie.Id }),
+        };
+        using var response = await client.SendAsync(request, CancellationToken);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var removed = (await response.Content.ReadFromJsonAsync<BaseResultDTO>(CancellationToken)).ShouldNotBeNull();
+        (removed.IsSuccess, removed.Errors.Count).ShouldBe((true, 0));
+        (await db.DownloadTaskMovieFile.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await db.DownloadTaskMovie.AnyAsync(CancellationToken)).ShouldBeFalse();
+        fs.File.Exists(stage).ShouldBeFalse();
+        fs.File.Exists(fileTask.DownloadFilePath).ShouldBeFalse();
+        fs.File.Exists(fileTask.DestinationFilePath).ShouldBeFalse();
+        (await fs.File.ReadAllBytesAsync(retained, CancellationToken)).ShouldBe(new byte[] { 31, 32 });
     }
 
     [Test]
@@ -413,24 +441,24 @@ public class MoveDownloadFileSchedulerIntegrationTests : BaseIntegrationTests
         fileSystem.Directory.CreateDirectory(downloadTask.DownloadDirectory);
         await fileSystem.File.WriteAllBytesAsync(sourcePath, content, CancellationToken);
         fileSystem.File.Exists(destinationPath).ShouldBeFalse();
+        var overwrite = strategy != "direct";
         var stage = Path.Combine(
             downloadTask.DestinationDirectory,
-            $".{downloadTask.Id:N}{FilePathExtensions.TempDownloadFileSuffix}"
+            overwrite ? $".{downloadTask.Id:N}.reaptemp" : $".{downloadTask.Id:N}.new.reaptemp"
         );
-        if (strategy != "direct")
+        if (overwrite)
         {
             fileSystem.Directory.CreateDirectory(downloadTask.DestinationDirectory);
             await fileSystem.File.WriteAllBytesAsync(destinationPath, [9, 8, 7], CancellationToken);
             if (strategy == "full-stage")
                 await fileSystem.File.WriteAllBytesAsync(stage, content, CancellationToken);
-            moveFile.Setup(x => x.Exists(stage)).Returns(() => fileSystem.File.Exists(stage));
-            moveFile
-                .Setup(x => x.Move(stage, destinationPath, true))
-                .Callback(() => fileSystem.File.Move(stage, destinationPath, true));
         }
         // Read-only files can still be unlinked on Unix. Fail only the final delete, after real sandbox I/O.
         moveFile.SetupGet(x => x.FileSystem).Returns(fileSystem);
-        moveFile.Setup(x => x.Exists(destinationPath)).Returns(() => fileSystem.File.Exists(destinationPath));
+        moveFile.Setup(x => x.Exists(stage)).Returns(() => fileSystem.File.Exists(stage));
+        moveFile
+            .Setup(x => x.Move(stage, destinationPath, overwrite))
+            .Callback(() => fileSystem.File.Move(stage, destinationPath, overwrite));
         moveFile
             .Setup(x => x.Open(It.IsAny<string>(), It.IsAny<FileMode>(), It.IsAny<FileAccess>(), It.IsAny<FileShare>()))
             .Returns(
@@ -516,7 +544,7 @@ public class MoveDownloadFileSchedulerIntegrationTests : BaseIntegrationTests
             .Select(x => x.Status)
             .ShouldBe([JobStatus.Started, JobStatus.Failed, JobStatus.Started, JobStatus.Completed]);
         offsets.ShouldBe([firstOffset, content.LongLength]);
-        moveFile.Verify(x => x.Move(stage, destinationPath, true), strategy == "direct" ? Times.Never() : Times.Once());
+        moveFile.Verify(x => x.Move(stage, destinationPath, overwrite), Times.Once());
         moveFile.Verify(x => x.Delete(sourcePath), Times.Exactly(2));
         fileSystem.File.Exists(sourcePath).ShouldBeFalse();
         fileSystem.Directory.GetFiles(downloadTask.DestinationDirectory).ShouldBe([destinationPath]);

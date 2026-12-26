@@ -502,6 +502,7 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
                         testDownloadTask.DirectoryMeta with
                         {
                             DownloadRootPath = string.Empty,
+                            MoveDestinationWasAbsent = true,
                         }
                     ),
                 CancellationToken
@@ -542,6 +543,7 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
 
         downloadTaskResult.DirectoryMeta.DownloadRootPath.ShouldBe(downloadFolder.DirectoryPath);
         downloadTaskResult.DirectoryMeta.DestinationRootPath.ShouldBe(expectedDestinationRootPath);
+        downloadTaskResult.DirectoryMeta.MoveDestinationWasAbsent.ShouldBeFalse();
         downloadTaskResult.DownloadDirectory.ShouldContain(expectedDownloadRootPath);
         downloadTaskResult.DestinationDirectory.ShouldContain(downloadTaskResult.DirectoryMeta.MovieFolder);
         Mock.Mock<ICommandExecutor>()

@@ -655,7 +655,9 @@ public class DeleteDownloadTaskEndpointUnitTests
         await db.SaveChangesAsync(CancellationToken);
         var partial = Path.GetFullPath(target.DownloadFilePath);
         var stage = Path.GetFullPath(Path.Combine(target.DestinationDirectory, $".{target.Id:N}.reaptemp"));
+        var firstCopy = Path.GetFullPath(Path.Combine(target.DestinationDirectory, $".{target.Id:N}.new.reaptemp"));
         var file = Mock.Mock<IFile>();
+        file.Setup(x => x.Exists(firstCopy)).Returns(false).Verifiable(Times.Once());
         file.Setup(x => x.Exists(partial)).Returns(true).Verifiable(Times.Once());
         file.Setup(x => x.Delete(partial)).Verifiable(Times.Once());
         file.Setup(x => x.Exists(stage)).Returns(true).Verifiable(Times.Once());
