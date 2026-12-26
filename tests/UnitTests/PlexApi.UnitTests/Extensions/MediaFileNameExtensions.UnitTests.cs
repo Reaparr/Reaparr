@@ -162,6 +162,33 @@ public class MediaFileNameExtensionsUnitTests : BaseUnitTest
     }
 
     [Test]
+    public void ShouldContinueClassifyingNames_WhenTechnicalMatchTimesOut()
+    {
+        var names = new[] { "Movie.2024.WEB-DL.1080p.mkv", "Example.S01E02.mkv", "Example.CD1.mkv" };
+        var attempts = 0;
+        bool Timeout(string _)
+        {
+            attempts++;
+            throw new System.Text.RegularExpressions.RegexMatchTimeoutException();
+        }
+
+        var decisions = names.Select(name => MediaFileNameExtensions.IsValidMediaFileName(name, Timeout)).ToArray();
+        attempts.ShouldBe(1);
+
+        decisions.ShouldBe([false, true, true]);
+    }
+
+    [Test]
+    public void ShouldPropagateUnexpectedClassifierFailures()
+    {
+        Should.Throw<InvalidOperationException>(() =>
+            MediaFileNameExtensions.IsValidMediaFileName("Movie.2024.WEB-DL.1080p.mkv", _ =>
+                throw new InvalidOperationException()
+            )
+        );
+    }
+
+    [Test]
     [Arguments(null)]
     [Arguments("")]
     [Arguments("   ")]
