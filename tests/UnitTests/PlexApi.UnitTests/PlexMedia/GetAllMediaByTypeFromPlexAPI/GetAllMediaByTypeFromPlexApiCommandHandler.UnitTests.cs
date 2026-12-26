@@ -380,6 +380,64 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
     }
 
     [Test]
+    public async Task ShouldProjectUniqueEpisodesBeforeRequestingTheNextPage_WhenPlexCapsAndOverlapsPages()
+    {
+        // Arrange
+        var library = FakeData.GetPlexLibrary(new Seed(628201), PlexMediaType.TvShow).Generate();
+        var inventory = new GetAllMediaByTypeFromPlexApiCommand(library, PlexMediaType.Episode);
+        var projected = new List<int>();
+        var requests = new List<(int Start, int Size, int Projected)>();
+        var rows = new[] { 5, 2, 2, 7, 3 };
+        var transport = PlexApiHttpClientFixture.CreateStrictHandler(
+            (request, _) =>
+            {
+                var query = request.ParseQueryToDictionary();
+                var start = int.Parse(query["X-Plex-Container-Start"]);
+                var size = int.Parse(query["X-Plex-Container-Size"]);
+                requests.Add((start, size, projected.Count));
+                var page = rows.Skip(start).Take(Math.Min(size, 2)).Select(key => CreateItem(key, "episode")).ToArray();
+                return Task.FromResult(
+                    CreateResponse(rows.Length, start, page)
+                        .MediaContainerWithMetadata.ToJsonHttpResponse(request, HttpStatusCode.OK)
+                );
+            }
+        );
+        SetupFactory(library, transport.Object);
+        var progress = Mock.Mock<ILibrarySyncProgressStore>();
+        progress
+            .Setup(x =>
+                x.UpdateItemAsync(
+                    library.Id,
+                    It.Is<LibraryProgressItem>(p => p.MediaType == PlexMediaType.Episode && p.Total == 5)
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Exactly(3));
+        var paging = new LibraryPaging(inventory, Log, progress.Object);
+
+        // Act
+        var result = await paging.ReadAsync(
+            Mock.Mock<IPlexApiClientFactory>().Object,
+            item =>
+            {
+                projected.Add(item.RatingKey);
+                return item.ToPlexTvShowEpisode();
+            },
+            CancellationToken
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.Count.ShouldBe(0);
+        requests.ShouldBe([(0, 0, 0), (0, 5, 0), (2, 3, 2), (4, 1, 3)]);
+        projected.ShouldBe([5, 2, 7, 3]);
+        result.Value.Select(x => x.PlexApiRatingKey).ShouldBe(projected);
+        Mock.Mock<IPlexApiClientFactory>().Verify();
+        progress.Verify();
+        progress.VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldAcceptServerCappedPages_WhenTotalStaysUnchanged()
     {
         // Arrange

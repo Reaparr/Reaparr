@@ -31,22 +31,55 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
         _plexApiClientFactory = plexApiClientFactory;
     }
 
-    public async Task<Result<List<LibraryMediaItemDTO>>> ExecuteAsync(
+    public Task<Result<List<LibraryMediaItemDTO>>> ExecuteAsync(
         GetAllMediaByTypeFromPlexApiCommand command,
+        CancellationToken ct
+    ) =>
+        new LibraryPaging(command, _log, _librarySyncProgressStore).ReadAsync(
+            _plexApiClientFactory,
+            static item => item,
+            ct
+        );
+}
+
+internal sealed class LibraryPaging
+{
+    private readonly GetAllMediaByTypeFromPlexApiCommand _command;
+    private readonly ILogger _log;
+    private readonly ILibrarySyncProgressStore _librarySyncProgressStore;
+    private int _batchSize;
+    private int _pageSize;
+    private int _offset;
+
+    public LibraryPaging(
+        GetAllMediaByTypeFromPlexApiCommand command,
+        ILogger log,
+        ILibrarySyncProgressStore librarySyncProgressStore
+    )
+    {
+        _command = command;
+        _log = log;
+        _librarySyncProgressStore = librarySyncProgressStore;
+        _batchSize = command.BatchSize;
+    }
+
+    /// <summary>Project each unique row as it arrives, but publish the inventory only after paging completes.</summary>
+    public async Task<Result<List<T>>> ReadAsync<T>(
+        IPlexApiClientFactory clientFactory,
+        Func<LibraryMediaItemDTO, T> project,
         CancellationToken ct
     )
     {
-        var plexLibrary = command.PlexLibrary;
-        var mediaType = command.MediaType;
-        var paging = new LibraryPaging(command, _log);
-        var clientResult = await _plexApiClientFactory.CreateClientAsync(
+        var plexLibrary = _command.PlexLibrary;
+        var mediaType = _command.MediaType;
+        var clientResult = await clientFactory.CreateClientAsync(
             plexLibrary.PlexServerId,
             new PlexApiClientOptions
             {
                 PlexLibraryId = plexLibrary.Id,
                 Timeout = 30,
                 RetryCount = 3,
-                OnTimeoutRetry = paging.ReducePageSize,
+                OnTimeoutRetry = ReducePageSize,
             },
             cancellationToken: ct
         );
@@ -54,7 +87,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
             return clientResult.ToResult().LogIfFailed();
 
         using var client = clientResult.Value;
-        var mediaList = new List<LibraryMediaItemDTO>();
+        var mediaList = new List<T>();
         var libraryKey = int.Parse(plexLibrary.Key);
 
         var includeStreams =
@@ -88,7 +121,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
         }
 
         if (totalResponse.Value.MediaContainer?.TotalSize is not (>= 0 and var totalSize))
-            return Result.Fail<List<LibraryMediaItemDTO>>("Plex returned no valid library media total").LogIfFailed();
+            return Result.Fail<List<T>>("Plex returned no valid library media total").LogIfFailed();
 
         if (totalSize == 0)
         {
@@ -105,16 +138,15 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
         var ratingKeys = new HashSet<int>(initialCapacity);
 
         // Plex offsets count returned rows, including duplicates when the library changes.
-        var nextOffset = 0;
-        while (nextOffset < totalSize)
+        while (_offset < totalSize)
         {
-            paging.StartPage(nextOffset, totalSize);
+            _pageSize = Math.Min(_batchSize, totalSize - _offset);
             var pageResponse = await client
                 .Content.ListContentAsync(
                     libraryKey,
                     xPlexPmsApiVersion: includeStreams ? "1.0" : default(Option<string>),
-                    xPlexContainerStart: paging.Offset,
-                    xPlexContainerSize: paging.Size,
+                    xPlexContainerStart: _offset,
+                    xPlexContainerSize: _pageSize,
                     type: (MediaType)mediaType.ToPlexMetadataTypeId(),
                     sort: "titleSort:asc",
                     includeMeta: BoolInt.True,
@@ -134,8 +166,8 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
                             "Plex library {PlexLibraryId} timed out fetching {MediaType} page at offset {Offset} with size {PageSize}",
                             plexLibrary.Id,
                             mediaType,
-                            paging.Offset,
-                            paging.Size
+                            _offset,
+                            _pageSize
                         );
                 return pageResponse.ToResult().LogIfFailed();
             }
@@ -143,46 +175,39 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
             var page = pageResponse.Value.MediaContainer;
             if (
                 page is null
-                || (page.Offset is { } offset && offset != nextOffset)
-                || (nextOffset > 0 && page.Offset is null)
+                || (page.Offset is { } offset && offset != _offset)
+                || (_offset > 0 && page.Offset is null)
             )
-                return Result.Fail<List<LibraryMediaItemDTO>>("Plex returned no usable library media").LogIfFailed();
+                return Result.Fail<List<T>>("Plex returned no usable library media").LogIfFailed();
 
             if (page.Metadata is not { Count: > 0 } items)
             {
                 // Valid live deletion can shrink the library right to the already-read boundary on the final tail page.
-                if (nextOffset > 0 && page.TotalSize == nextOffset && mediaList.Count >= nextOffset)
+                if (_offset > 0 && page.TotalSize == _offset && mediaList.Count >= _offset)
                 {
-                    totalSize = nextOffset;
+                    totalSize = _offset;
                     break;
                 }
 
-                return Result.Fail<List<LibraryMediaItemDTO>>("Plex returned no usable library media").LogIfFailed();
+                return Result.Fail<List<T>>("Plex returned no usable library media").LogIfFailed();
             }
 
-            var addedCount = 0;
+            var previousCount = mediaList.Count;
             foreach (var metadata in items)
             {
                 var item = metadata.ToMediaItemDTO();
                 if (ratingKeys.Add(item.RatingKey))
-                {
-                    mediaList.Add(item);
-                    addedCount++;
-                }
+                    mediaList.Add(project(item));
             }
 
-            if (addedCount == 0)
-                return Result
-                    .Fail<List<LibraryMediaItemDTO>>("Plex repeated an already-retrieved library page")
-                    .LogIfFailed();
+            if (mediaList.Count == previousCount)
+                return Result.Fail<List<T>>("Plex repeated an already-retrieved library page").LogIfFailed();
 
-            nextOffset += items.Count;
+            _offset += items.Count;
             if (page.TotalSize is { } updatedTotal)
             {
-                if (updatedTotal < nextOffset)
-                    return Result
-                        .Fail<List<LibraryMediaItemDTO>>("Plex reported an inconsistent library media total")
-                        .LogIfFailed();
+                if (updatedTotal < _offset)
+                    return Result.Fail<List<T>>("Plex reported an inconsistent library media total").LogIfFailed();
 
                 totalSize = updatedTotal;
             }
@@ -221,48 +246,25 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
         return Result.Ok(mediaList);
     }
 
-    private sealed class LibraryPaging
+    private void ReducePageSize(HttpRequestMessage request)
     {
-        private readonly GetAllMediaByTypeFromPlexApiCommand _command;
-        private readonly ILogger _log;
-        private int _batchSize;
+        // The count request uses size zero. A single item cannot be split further.
+        if (_pageSize <= 1)
+            return;
 
-        public LibraryPaging(GetAllMediaByTypeFromPlexApiCommand command, ILogger log)
-        {
-            _command = command;
-            _log = log;
-            _batchSize = command.BatchSize;
-        }
-
-        public int Offset { get; private set; }
-        public int Size { get; private set; }
-
-        public void StartPage(int offset, int totalSize)
-        {
-            Offset = offset;
-            Size = Math.Min(_batchSize, totalSize - offset);
-        }
-
-        public void ReducePageSize(HttpRequestMessage request)
-        {
-            // The count request uses size zero. A single item cannot be split further.
-            if (Size <= 1)
-                return;
-
-            var previousSize = Size;
-            Size /= 2;
-            _batchSize = Size;
-            request.RequestUri = new Url(request.RequestUri!).SetQueryParam("X-Plex-Container-Size", Size).ToUri();
-            _log.Here()
-                .Warning(
-                    "Plex library {PlexLibraryId} timed out fetching {MediaType} at offset {Offset}; reducing page size from {PreviousSize} to {PageSize}",
-                    _command.PlexLibrary.Id,
-                    _command.MediaType,
-                    Offset,
-                    previousSize,
-                    Size
-                );
-        }
+        var previousSize = _pageSize;
+        _pageSize /= 2;
+        _batchSize = _pageSize;
+        request.RequestUri = new Url(request.RequestUri!).SetQueryParam("X-Plex-Container-Size", _pageSize).ToUri();
+        _log.Here()
+            .Warning(
+                "Plex library {PlexLibraryId} timed out fetching {MediaType} at offset {Offset}; reducing page size from {PreviousSize} to {PageSize}",
+                _command.PlexLibrary.Id,
+                _command.MediaType,
+                _offset,
+                previousSize,
+                _pageSize
+            );
     }
 
     private async Task SendProgress(
