@@ -71,7 +71,9 @@ public static partial class Startup
             options.AddPolicy(CorsConfiguration, builder =>
             {
                 builder
-                    .SetIsOriginAllowed(origin => new Uri(origin).Host == "localhost")
+                    .SetIsOriginAllowed(origin =>
+                        Uri.TryCreate(origin, UriKind.Absolute, out var uri) && uri.Host == "localhost"
+                    )
                     .AllowAnyHeader()
                     .AllowAnyMethod()
                     .AllowCredentials()
