@@ -28,8 +28,13 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
 
         var clientResult = await _plexApiClientFactory.CreateClientAsync(
             library.PlexServerId,
-            timeout: 30,
-            cancellationToken: ct
+            new PlexApiClientOptions
+            {
+                PlexLibraryId = library.Id,
+                Timeout = 30,
+                RetryCount = 1,
+            },
+            ct
         );
         if (clientResult.IsCancelledOrFailed)
             return clientResult.LogIfFailed().ToResult<LibraryMetadata>();
@@ -275,7 +280,12 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
 
         var scoped = await _plexApiClientFactory.CreateClientAsync(
             state.Library.PlexServerId,
-            new PlexApiClientOptions { Timeout = 30, AdditionalQuery = additionalQuery },
+            new PlexApiClientOptions
+            {
+                PlexLibraryId = state.Library.Id,
+                Timeout = 30,
+                AdditionalQuery = additionalQuery,
+            },
             ct
         );
         if (scoped.IsCancelledOrFailed)

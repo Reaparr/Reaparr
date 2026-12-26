@@ -5,6 +5,8 @@ public record AddOrUpdatePlexLibrariesCommand : ICommand<Result<List<PlexLibrary
     public required int PlexAccountId { get; init; }
 
     public required Dictionary<int, List<PlexLibrary>> SuccessfulServerLibraries { get; init; }
+
+    public bool DeferLibrarySync { get; init; }
 }
 
 public class AddOrUpdatePlexLibrariesValidator : AbstractValidator<AddOrUpdatePlexLibrariesCommand>
@@ -114,7 +116,7 @@ public class AddOrUpdatePlexLibrariesCommandHandler
                     var contentChangedAfterLastSync =
                         incomingPlexLibrary.ContentChangedAt != plexLibraryDb.SyncedContentChangedAt;
                     plexLibraryDb.Outdated |= contentChangedAfterLastSync;
-                    if (contentChangedAfterLastSync)
+                    if (contentChangedAfterLastSync && !command.DeferLibrarySync)
                         changedPlexLibraryIds.Add(plexLibraryDb.Id);
                 }
             }
@@ -265,44 +267,41 @@ public class AddOrUpdatePlexLibrariesCommandHandler
             // ReSharper disable once TemplateIsNotCompileTimeConstantProblem
             _log.Here().InformationMsg(rapport.ToString());
 
-        var grantedIds = rapportList.SelectMany(x => x.GetGranted).Select(x => x.PlexLibraryId).ToHashSet();
-        // Restored account access need not change Plex's content timestamp.
-        if (existingLibraries.Count > 0 && syncErrors.Count == 0)
-        {
-            var refreshedIds = rapportList
-                .SelectMany(x => x.Data)
-                .Where(x => x.State != PlexAccessState.Revoked)
-                .Select(x => x.PlexLibraryId)
-                .ToList();
-            var pending = await _dbContext
-                .LibrarySyncJobQueues.Where(x =>
-                    refreshedIds.Contains(x.PlexLibraryId)
-                    && (
-                        x.Status == LibrarySyncJobStatus.Failed
-                        || x.Status == LibrarySyncJobStatus.Queued
-                        || (x.Status == LibrarySyncJobStatus.Cancelled && grantedIds.Contains(x.PlexLibraryId))
-                    )
-                )
-                .Select(x => x.PlexLibraryId)
-                .ToListAsync(cancellationToken);
-            changedPlexLibraryIds.UnionWith(pending);
-        }
-
-        var libraryIdsToSync = newPlexLibraries.Select(x => x.Id).Concat(changedPlexLibraryIds).Distinct().ToList();
-        if (libraryIdsToSync.Count > 0 && syncErrors.Count == 0)
-        {
-            var queueResult = await _commandExecutor.Send(
-                new QueueLibrarySyncJobCommand(libraryIdsToSync, CancelledLibraryIdsToResume: grantedIds),
-                cancellationToken
-            );
-            if (queueResult.IsCancelled)
-                return queueResult.LogIfFailed().ToResult<List<PlexLibraryAccessRapport>>();
-            // Persisted grants and revocations still invalidate comparisons when sync admission fails.
-            if (queueResult.IsFailed)
-                syncErrors.AddRange(queueResult.Errors);
-        }
-
         var newLibraryIds = newPlexLibraries.Select(x => x.Id).ToHashSet();
+        if (!command.DeferLibrarySync && syncErrors.Count == 0)
+        {
+            var grantedIds = rapportList.SelectMany(x => x.GetGranted).Select(x => x.PlexLibraryId).ToHashSet();
+            if (existingLibraries.Count > 0)
+            {
+                var refreshedIds = rapportList
+                    .SelectMany(x => x.Data)
+                    .Where(x => x.State != PlexAccessState.Revoked)
+                    .Select(x => x.PlexLibraryId)
+                    .ToList();
+                var pending = await _dbContext
+                    .LibrarySyncJobQueues.WherePendingSync(grantedIds)
+                    .Where(x => refreshedIds.Contains(x.PlexLibraryId))
+                    .Select(x => x.PlexLibraryId)
+                    .ToListAsync(cancellationToken);
+                changedPlexLibraryIds.UnionWith(pending);
+            }
+
+            if (newLibraryIds.Count > 0 || changedPlexLibraryIds.Count > 0)
+            {
+                var queueResult = await _commandExecutor.Send(
+                    new QueueLibrarySyncJobCommand(
+                        [.. newLibraryIds, .. changedPlexLibraryIds],
+                        CancelledLibraryIdsToResume: grantedIds
+                    ),
+                    cancellationToken
+                );
+                if (queueResult.IsCancelled)
+                    return queueResult.LogIfFailed().ToResult<List<PlexLibraryAccessRapport>>();
+                // Persisted grants and revocations still invalidate comparisons when sync admission fails.
+                if (queueResult.IsFailed)
+                    syncErrors.AddRange(queueResult.Errors);
+            }
+        }
         var affectedLibraryIds = rapportList
             .SelectMany(x => x.Data)
             .Where(x => x.State is PlexAccessState.Granted or PlexAccessState.Revoked)

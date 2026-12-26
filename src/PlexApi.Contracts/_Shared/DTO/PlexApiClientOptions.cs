@@ -6,6 +6,9 @@ public record PlexApiClientOptions
 
     public string? ClientId { get; init; }
 
+    /// <summary>Restrict automatic server authentication to accounts with access to this library.</summary>
+    public int? PlexLibraryId { get; init; }
+
     /// <summary>
     /// Request timeout in seconds.
     /// </summary>

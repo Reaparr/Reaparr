@@ -158,7 +158,9 @@ public class PlexApiClientFactory : IPlexApiClientFactory
     )
     {
         using var dbContext = await _dbContextFactory.CreateAsync();
-        var token = await dbContext.GetPlexServerTokenAsync(plexServerId, cancellationToken);
+        var token = options.PlexLibraryId is { } libraryId
+            ? await dbContext.GetPlexLibraryTokenAsync(plexServerId, libraryId, cancellationToken)
+            : await dbContext.GetPlexServerTokenAsync(plexServerId, cancellationToken);
         if (token.IsCancelledOrFailed)
             return token.ToResult().LogIfFailed();
 

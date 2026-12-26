@@ -216,6 +216,9 @@ public class CheckPlexLibrariesForUpdatesJobUnitTests : BaseUnitTest<CheckPlexLi
         await dbContext.SaveChangesAsync(CancellationToken);
         dbContext.ClearChangeTracker();
 
+        var report = new PlexLibraryAccessRapport("account", serverId, "server");
+        foreach (var library in libraries)
+            report.AddUpdated(library.Id, library.Title);
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
                 x.Send(
@@ -225,7 +228,7 @@ public class CheckPlexLibrariesForUpdatesJobUnitTests : BaseUnitTest<CheckPlexLi
                     It.IsAny<CancellationToken>()
                 )
             )
-            .ReturnsAsync(Result.Ok(new PlexLibraryAccessRefreshResponse { Reports = [], OfflineServers = [] }))
+            .ReturnsAsync(Result.Ok(new PlexLibraryAccessRefreshResponse { Reports = [report], OfflineServers = [] }))
             .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
@@ -248,6 +251,218 @@ public class CheckPlexLibrariesForUpdatesJobUnitTests : BaseUnitTest<CheckPlexLi
         // Assert
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<ITelemetry>().Verify();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldQueueChangedSectionsOnceAcrossEligibleAccounts_WhenVisibilityDiffers(bool firstFails)
+    {
+        // Arrange: A and B are private, C is shared. Only B and C changed on Plex.
+        await SetupDatabase(4506, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 5;
+            config.PlexMovieLibraryCount = 3;
+        });
+        using var db = IDbContext;
+        var accounts = await db.PlexAccounts.OrderBy(x => x.Id).Select(x => x.Id).ToArrayAsync(CancellationToken);
+        var serverId = await db.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
+        await db
+            .PlexAccounts.Where(x => x.Id == accounts[2])
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsEnabled, false), CancellationToken);
+        await db
+            .PlexAccounts.Where(x => x.Id == accounts[3])
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsValidated, false), CancellationToken);
+        await db
+            .PlexAccountServers.Where(x => x.PlexAccountId == accounts[4])
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.AuthToken, "  "), CancellationToken);
+        var lastSync = DateTime.UtcNow.AddDays(-1);
+        await db.PlexLibraries.ExecuteUpdateAsync(
+            s =>
+                s.SetProperty(x => x.SyncedAt, lastSync)
+                    .SetProperty(x => x.ContentChangedAt, 10L)
+                    .SetProperty(x => x.SyncedContentChangedAt, 10L)
+                    .SetProperty(x => x.Outdated, false),
+            CancellationToken
+        );
+        var libraries = await db.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var a = libraries[0];
+        var b = libraries[1];
+        var shared = libraries[2];
+        await db
+            .PlexAccountLibraries.Where(x =>
+                (x.PlexAccountId == accounts[0] && x.PlexLibraryId == b.Id)
+                || (x.PlexAccountId == accounts[1] && x.PlexLibraryId == a.Id)
+            )
+            .ExecuteDeleteAsync(CancellationToken);
+        if (firstFails)
+            await db
+                .PlexLibraries.Where(x => x.Id == a.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Outdated, true), CancellationToken);
+
+        var firstSections = new List<PlexLibrary> { a, shared }.ToApiLibraries(lastSync.AddHours(1));
+        firstSections[1].ContentChangedAt = 11;
+        var secondSections = new List<PlexLibrary> { b, shared }.ToApiLibraries(lastSync.AddHours(1), 11);
+        var executor = Mock.Mock<ICommandExecutor>();
+        var refresh = Mock.Create<RefreshLibraryAccessHandler>();
+        var reconcile = Mock.Create<AddOrUpdatePlexLibrariesCommandHandler>();
+        var queue = Mock.Create<QueueLibrarySyncJobCommandHandler>();
+        executor
+            .Setup(x => x.Send(It.IsAny<RefreshLibraryAccessCommand>(), CancellationToken))
+            .Returns(
+                (ICommand<Result<PlexLibraryAccessRefreshResponse>> request, CancellationToken ct) =>
+                    refresh.ExecuteAsync((RefreshLibraryAccessCommand)request, ct)
+            )
+            .Verifiable(Times.Exactly(2));
+        executor
+            .Setup(x => x.Send(new GetLibrarySectionsCommand(serverId, accounts[0]), CancellationToken))
+            .ReturnsAsync(
+                firstFails ? Result.Fail<List<PlexLibrary>>("First account unavailable") : Result.Ok(firstSections)
+            )
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x => x.Send(new GetLibrarySectionsCommand(serverId, accounts[1]), CancellationToken))
+            .ReturnsAsync(Result.Ok(secondSections))
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x => x.Send(It.IsAny<AddOrUpdatePlexLibrariesCommand>(), CancellationToken))
+            .Returns(
+                (ICommand<Result<List<PlexLibraryAccessRapport>>> request, CancellationToken ct) =>
+                    reconcile.ExecuteAsync((AddOrUpdatePlexLibrariesCommand)request, ct)
+            );
+        executor
+            .Setup(x => x.Send(It.IsAny<QueueLibrarySyncJobCommand>(), CancellationToken))
+            .Returns(
+                (ICommand<Result> request, CancellationToken ct) =>
+                    queue.ExecuteAsync((QueueLibrarySyncJobCommand)request, ct)
+            )
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x => x.Send(It.IsAny<CheckQueuedPlexLibraryToSyncCommand>(), CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        SetupBeginJob();
+        var context = SetupJobContext(CancellationToken);
+
+        // Act
+        await Sut.Execute(context, CancellationToken);
+
+        // Assert
+        context.Result.ShouldBeOfType<BackgroundJobResult>().Status.ShouldBe(JobStatus.Completed);
+        var jobs = await db.LibrarySyncJobQueues.OrderBy(x => x.PlexLibraryId).ToListAsync(CancellationToken);
+        jobs.Select(x => (x.PlexLibraryId, x.Status))
+            .ShouldBe([(b.Id, LibrarySyncJobStatus.Queued), (shared.Id, LibrarySyncJobStatus.Queued)]);
+        (
+            await db.PlexLibraries.OrderBy(x => x.Id).Select(x => x.ContentChangedAt).ToArrayAsync(CancellationToken)
+        ).ShouldBe([10L, 11L, 11L]);
+        executor.Verify();
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.CaptureErrors(It.IsAny<ResultBase>(), TelemetryActivity.LibraryUpdateCheck),
+                firstFails ? Times.Once() : Times.Never()
+            );
+    }
+
+    [Test]
+    public async Task ShouldResumePendingAndRestoredLibrariesWithoutReactivatingUserCancellations()
+    {
+        // Arrange
+        await SetupDatabase(4507, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 5;
+        });
+        using var db = IDbContext;
+        await db.PlexLibraries.ExecuteUpdateAsync(
+            s => s.SetProperty(x => x.Outdated, false).SetProperty(x => x.SyncedAt, (DateTime?)null),
+            CancellationToken
+        );
+        var libraries = await db.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var report = new PlexLibraryAccessRapport("account", libraries[0].PlexServerId, "server");
+        LibrarySyncJobStatus[] statuses =
+        [
+            LibrarySyncJobStatus.Queued,
+            LibrarySyncJobStatus.Failed,
+            LibrarySyncJobStatus.Cancelled,
+            LibrarySyncJobStatus.Cancelled,
+        ];
+        for (var i = 0; i < statuses.Length; i++)
+        {
+            var library = libraries[i];
+            db.LibrarySyncJobQueues.Add(
+                new LibrarySyncJobQueue
+                {
+                    PlexServerId = library.PlexServerId,
+                    PlexLibraryId = library.Id,
+                    CreatedAt = DateTime.UtcNow,
+                    Priority = 1,
+                    Status = statuses[i],
+                }
+            );
+            if (i == 2)
+                report.AddGranted(library.Id, library.Title);
+            else
+                report.AddUpdated(library.Id, library.Title);
+        }
+        report.AddGranted(libraries[4].Id, libraries[4].Title);
+        await db.SaveChangesAsync(CancellationToken);
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(It.IsAny<RefreshLibraryAccessCommand>(), CancellationToken))
+            .ReturnsAsync(Result.Ok(new PlexLibraryAccessRefreshResponse { Reports = [report], OfflineServers = [] }));
+        QueueLibrarySyncJobCommand? submitted = null;
+        executor
+            .Setup(x => x.Send(It.IsAny<QueueLibrarySyncJobCommand>(), CancellationToken))
+            .Callback<ICommand<Result>, CancellationToken>(
+                (request, _) => submitted = (QueueLibrarySyncJobCommand)request
+            )
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        SetupBeginJob();
+        var context = SetupJobContext(CancellationToken);
+
+        // Act
+        await Sut.Execute(context, CancellationToken);
+
+        // Assert
+        context.Result.ShouldBeOfType<BackgroundJobResult>().Status.ShouldBe(JobStatus.Completed);
+        submitted
+            .ShouldNotBeNull()
+            .PlexLibraryIds.Order()
+            .ShouldBe([libraries[0].Id, libraries[1].Id, libraries[2].Id, libraries[4].Id]);
+        submitted.CancelledLibraryIdsToResume.ShouldNotBeNull().Order().ShouldBe([libraries[2].Id, libraries[4].Id]);
+        executor.Verify();
+    }
+
+    [Test]
+    public async Task ShouldStopBeforeNextAccountAndQueue_WhenAccessRefreshIsCancelled()
+    {
+        // Arrange
+        await SetupDatabase(4508, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 2;
+        });
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(It.IsAny<RefreshLibraryAccessCommand>(), CancellationToken))
+            .ReturnsAsync(ResultExtensions.TaskIsCancelled("Refresh").ToResult<PlexLibraryAccessRefreshResponse>())
+            .Verifiable(Times.Once());
+        SetupBeginJob();
+        var context = SetupJobContext(CancellationToken);
+
+        // Act
+        await Sut.Execute(context, CancellationToken);
+
+        // Assert
+        context.Result.ShouldBeOfType<BackgroundJobResult>().Status.ShouldBe(JobStatus.Cancelled);
+        executor.Verify();
+        executor.Verify(
+            x => x.Send(It.IsAny<QueueLibrarySyncJobCommand>(), It.IsAny<CancellationToken>()),
+            Times.Never()
+        );
     }
 
     [Test]

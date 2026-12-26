@@ -16,6 +16,17 @@ public static class DbSetExtensionsLibrarySyncJobQueue
         );
     }
 
+    // Restored account access need not change Plex's content timestamp.
+    public static IQueryable<LibrarySyncJobQueue> WherePendingSync(
+        this IQueryable<LibrarySyncJobQueue> query,
+        IReadOnlySet<int> grantedIds
+    ) =>
+        query.Where(x =>
+            x.Status == LibrarySyncJobStatus.Failed
+            || x.Status == LibrarySyncJobStatus.Queued
+            || (x.Status == LibrarySyncJobStatus.Cancelled && grantedIds.Contains(x.PlexLibraryId))
+        );
+
     /// <summary>
     /// Resets completed, failed, or cancelled library sync jobs to queued for the specified library IDs.
     /// </summary>

@@ -64,7 +64,10 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
             return ResultExtensions.TaskIsCancelled(nameof(GetLibraryMediaFromPlexApiCommand)).LogIfFailed();
 
         // Retrieve an updated version of the PlexLibrary
-        var sectionsResult = await _commandExecutor.Send(new GetLibrarySectionsCommand(original.PlexServerId), ct);
+        var sectionsResult = await _commandExecutor.Send(
+            new GetLibrarySectionsCommand(original.PlexServerId) { PlexLibraryId = original.Id },
+            ct
+        );
         if (sectionsResult.IsCancelledOrFailed)
             return sectionsResult.ToResult();
 

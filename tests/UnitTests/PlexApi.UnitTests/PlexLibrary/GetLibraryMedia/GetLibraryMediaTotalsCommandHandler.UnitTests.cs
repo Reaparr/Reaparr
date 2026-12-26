@@ -1,23 +1,20 @@
 using System.Net;
 using LukeHagar.PlexAPI.SDK.Models.Components;
 using Moq.Protected;
-using Reaparr.Application.Contracts;
 using Reaparr.PlexApi.Contracts;
 
 namespace Reaparr.PlexApi.UnitTests;
 
 public class GetLibraryMediaTotalsCommandUnitTests : BaseUnitTest<GetLibraryMediaTotalsCommandHandler>
 {
-    private void SetupFactory(int serverId, HttpMessageHandler transport)
+    private void SetupFactory(PlexLibrary library, HttpMessageHandler transport)
     {
         var factory = PlexApiHttpClientFixture.CreateDirectFactory(transport);
         Mock.Mock<IPlexApiClientFactory>()
             .Setup(x =>
                 x.CreateClientAsync(
-                    serverId,
-                    It.IsAny<int>(),
-                    It.IsAny<int>(),
-                    It.IsAny<Action<HttpRequestRetryProgress>?>(),
+                    library.PlexServerId,
+                    It.Is<PlexApiClientOptions>(options => options.PlexLibraryId == library.Id),
                     It.IsAny<CancellationToken>()
                 )
             )
@@ -84,7 +81,7 @@ public class GetLibraryMediaTotalsCommandUnitTests : BaseUnitTest<GetLibraryMedi
                     return CreateResponse(total).ToJsonHttpResponse(request, HttpStatusCode.OK);
                 }
             );
-        SetupFactory(library.PlexServerId, transport.Object);
+        SetupFactory(library, transport.Object);
 
         // Act
         var result = await Sut.ExecuteAsync(new GetLibraryMediaTotalsCommand(library), CancellationToken);
@@ -127,7 +124,7 @@ public class GetLibraryMediaTotalsCommandUnitTests : BaseUnitTest<GetLibraryMedi
                 }
             )
             .Verifiable(Times.Exactly(3));
-        SetupFactory(library.PlexServerId, transport.Object);
+        SetupFactory(library, transport.Object);
 
         // Act
         var result = await Sut.ExecuteAsync(new GetLibraryMediaTotalsCommand(library), CancellationToken);
@@ -165,7 +162,7 @@ public class GetLibraryMediaTotalsCommandUnitTests : BaseUnitTest<GetLibraryMedi
             )
             .Returns(CancelOnSend(cancellation))
             .Verifiable(Times.Once());
-        SetupFactory(library.PlexServerId, transport.Object);
+        SetupFactory(library, transport.Object);
 
         // Act
         var result = await Sut.ExecuteAsync(new GetLibraryMediaTotalsCommand(library), cancellation.Token);

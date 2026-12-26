@@ -132,6 +132,7 @@ public class RefreshLibraryAccessHandler
             {
                 PlexAccountId = plexAccountId,
                 SuccessfulServerLibraries = successfulServerLibraries,
+                DeferLibrarySync = command.DeferLibrarySync,
             },
             cancellationToken
         );

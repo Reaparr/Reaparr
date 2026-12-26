@@ -11,16 +11,14 @@ namespace Reaparr.PlexApi.UnitTests;
 
 public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseCommandUnitTest<GetLibraryMediaFromPlexApiCommand>
 {
-    private void SetupPhotoFactory(int serverId, HttpMessageHandler transport)
+    private void SetupPhotoFactory(PlexLibrary library, HttpMessageHandler transport)
     {
         var factory = PlexApiHttpClientFixture.CreateDirectFactory(transport);
         Mock.Mock<IPlexApiClientFactory>()
             .Setup(x =>
                 x.CreateClientAsync(
-                    serverId,
-                    It.IsAny<int>(),
-                    It.IsAny<int>(),
-                    It.IsAny<Action<HttpRequestRetryProgress>?>(),
+                    library.PlexServerId,
+                    It.Is<PlexApiClientOptions>(o => o.PlexLibraryId == library.Id && o.AdditionalQuery == null),
                     It.IsAny<CancellationToken>()
                 )
             )
@@ -31,7 +29,13 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseCommandUnitTest<Get
             )
             .Verifiable(Times.Once());
         Mock.Mock<IPlexApiClientFactory>()
-            .Setup(x => x.CreateClientAsync(serverId, It.IsAny<PlexApiClientOptions>(), It.IsAny<CancellationToken>()))
+            .Setup(x =>
+                x.CreateClientAsync(
+                    library.PlexServerId,
+                    It.Is<PlexApiClientOptions>(o => o.PlexLibraryId == library.Id && o.AdditionalQuery != null),
+                    It.IsAny<CancellationToken>()
+                )
+            )
             .Returns(
                 (int _, PlexApiClientOptions options, CancellationToken _) =>
                     Task.FromResult(
@@ -102,7 +106,7 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseCommandUnitTest<Get
                     CreateResponse(request, original.Key, mode, requests, preservedQueries)
             )
             .Verifiable(Times.Exactly(expectedRequestCount));
-        SetupPhotoFactory(original.PlexServerId, transport.Object);
+        SetupPhotoFactory(original, transport.Object);
 
         // Act
         var result = await TestHandlerExecuteAsync<LibraryMetadata>(new GetLibraryMediaFromPlexApiCommand(original));
@@ -321,7 +325,7 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseCommandUnitTest<Get
                     CreateHistoricalResponse(request, original.Key, mode, requests)
             )
             .Verifiable(Times.Exactly(expectedRequestCount));
-        SetupPhotoFactory(original.PlexServerId, transport.Object);
+        SetupPhotoFactory(original, transport.Object);
 
         // Act
         var result = await TestHandlerExecuteAsync<LibraryMetadata>(new GetLibraryMediaFromPlexApiCommand(original));
@@ -391,7 +395,7 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseCommandUnitTest<Get
                 (HttpRequestMessage request, CancellationToken _) =>
                     CreateResponse(request, original.Key, mode, requests)
             );
-        SetupPhotoFactory(original.PlexServerId, transport.Object);
+        SetupPhotoFactory(original, transport.Object);
 
         // Act
         var result = await TestHandlerExecuteAsync<LibraryMetadata>(new GetLibraryMediaFromPlexApiCommand(original));
@@ -531,7 +535,7 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseCommandUnitTest<Get
                     CreateResponse(request, original.Key, mode, requests)
             )
             .Verifiable(Times.Exactly(expectedRequestCount));
-        SetupPhotoFactory(original.PlexServerId, transport.Object);
+        SetupPhotoFactory(original, transport.Object);
 
         // Act
         var result = await TestHandlerExecuteAsync<LibraryMetadata>(new GetLibraryMediaFromPlexApiCommand(original));
@@ -568,7 +572,7 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseCommandUnitTest<Get
                 x =>
                     x.CreateClientAsync(
                         It.IsAny<int>(),
-                        It.IsAny<PlexApiClientOptions>(),
+                        It.Is<PlexApiClientOptions>(o => o.AdditionalQuery != null),
                         It.IsAny<CancellationToken>()
                     ),
                 Times.Never()
