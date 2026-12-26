@@ -153,6 +153,37 @@ public class DbContextExtensionsPlexMediaUnitTests : BaseUnitTest
     }
 
     [Test]
+    public async Task ShouldResolveExistingMetadataWithoutAcquiringAWriter_WhenLibraryIsResynced()
+    {
+        await SetupDatabase(62539);
+        await using var db = (ReaparrDbContext)IDbContext;
+        var actor = new PlexActor { Name = "Actor", Key = "actor" };
+        var country = new PlexCountry { Name = "Country", Key = "country" };
+        var video = new PlexGenreVideo
+        {
+            Name = "Drama",
+            Key = "drama",
+            Type = PlexGenreType.Drama,
+        };
+        var audio = new PlexGenreAudio { Name = "Rock", Key = "rock" };
+        db.AddRange(actor, country, video, audio);
+        await db.SaveChangesAsync(CancellationToken);
+        await db.Database.OpenConnectionAsync(CancellationToken);
+        await db.ExecuteSqlInterpolatedAsync($"PRAGMA query_only = ON", CancellationToken);
+        try
+        {
+            (await db.InsertOrIgnorePlexActorsAsync([actor], CancellationToken))[actor.Key].ShouldBe(actor.Id);
+            (await db.InsertOrIgnorePlexCountriesAsync([country], CancellationToken))[country.Key].ShouldBe(country.Id);
+            (await db.InsertOrIgnorePlexGenresVideoAsync([video], CancellationToken))[video.Key].ShouldBe(video.Id);
+            (await db.InsertOrIgnorePlexGenresAudioAsync([audio], CancellationToken))[audio.Key].ShouldBe(audio.Id);
+        }
+        finally
+        {
+            await db.ExecuteSqlInterpolatedAsync($"PRAGMA query_only = OFF", CancellationToken.None);
+        }
+    }
+
+    [Test]
     public async Task ShouldInsertVideoGenresIntoMappedTableAndReturnExistingIds_WhenKeysDuplicate()
     {
         // Arrange
