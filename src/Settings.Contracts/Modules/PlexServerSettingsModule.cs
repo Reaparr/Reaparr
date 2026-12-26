@@ -24,6 +24,9 @@ public record PlexServerSettingsModule
             .DistinctUntilChanged();
     }
 
+    public ServerDownloadSchedule? GetDownloadSchedule(string machineIdentifier) =>
+        Data.Find(x => x.MachineIdentifier == machineIdentifier)?.DownloadSchedule;
+
     public int GetDownloadSpeedLimit(string machineIdentifier) =>
         FindOrAddServerSettingsModel(machineIdentifier)?.DownloadSpeedLimit ?? 0;
 

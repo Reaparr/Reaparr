@@ -8,10 +8,20 @@ public class GetAllPlexServersEndpoint : EndpointWithoutRequest<List<PlexServerD
     private readonly ILogger _log;
     private readonly IReaparrDbContext _dbContext;
 
-    public GetAllPlexServersEndpoint(ILogger log, IReaparrDbContext dbContext)
+    private readonly IServerSettingsModule _settings;
+    private readonly TimeProvider _clock;
+
+    public GetAllPlexServersEndpoint(
+        ILogger log,
+        IReaparrDbContext dbContext,
+        IServerSettingsModule settings,
+        TimeProvider clock
+    )
     {
         _log = log.ForContext<GetAllPlexServersEndpoint>();
         _dbContext = dbContext;
+        _settings = settings;
+        _clock = clock;
     }
 
     public override void Configure()
@@ -38,6 +48,10 @@ public class GetAllPlexServersEndpoint : EndpointWithoutRequest<List<PlexServerD
             .Include(x => x.PlexAccountServers)
             .ToListAsync(ct);
 
-        await Send.FluentResult(Result.Ok(plexServers), x => x.ToDTO(), ct);
+        await Send.FluentResult(
+            Result.Ok(plexServers),
+            servers => servers.ConvertAll(x => x.ToServerDTO(_settings, _clock)),
+            ct
+        );
     }
 }

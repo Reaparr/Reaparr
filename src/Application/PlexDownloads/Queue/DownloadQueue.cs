@@ -36,6 +36,8 @@ public class DownloadQueue : IDownloadQueue
     private readonly ILogger _log;
     private readonly IReaparrDbContextFactory _dbContextFactory;
     private readonly IDownloadTaskScheduler _downloadTaskScheduler;
+    private readonly IServerSettingsModule _serverSettings;
+    private readonly ICommandExecutor _commandExecutor;
     private readonly TimeProvider _timeProvider;
     private readonly ITelemetry _telemetry;
     private Task? _workerTask;
@@ -44,7 +46,7 @@ public class DownloadQueue : IDownloadQueue
 
     private readonly Channel<ServerCheck> _plexServersToCheckChannel = Channel.CreateUnbounded<ServerCheck>();
     private readonly ConcurrentDictionary<Guid, DateTimeOffset> _retryCooldownUntil = new();
-    private readonly Dictionary<int, DateTimeOffset> _retryChecksAt = new();
+    private readonly Dictionary<int, DateTimeOffset> _serverChecksAt = new();
     private readonly ConcurrentDictionary<Guid, (int ServerId, long DataReceived, TimeSpan Delay)> _retryBackoff =
         new();
 
@@ -52,6 +54,8 @@ public class DownloadQueue : IDownloadQueue
         ILogger log,
         IReaparrDbContextFactory dbContextFactory,
         IDownloadTaskScheduler downloadTaskScheduler,
+        IServerSettingsModule serverSettings,
+        ICommandExecutor commandExecutor,
         TimeProvider timeProvider,
         ITelemetry telemetry
     )
@@ -59,6 +63,8 @@ public class DownloadQueue : IDownloadQueue
         _log = log.ForContext<DownloadQueue>();
         _dbContextFactory = dbContextFactory;
         _downloadTaskScheduler = downloadTaskScheduler;
+        _serverSettings = serverSettings;
+        _commandExecutor = commandExecutor;
         _timeProvider = timeProvider;
         _telemetry = telemetry;
     }
@@ -115,11 +121,11 @@ public class DownloadQueue : IDownloadQueue
         {
             var now = _timeProvider.GetUtcNow();
             DateTimeOffset? nextRetryAt = null;
-            foreach (var (serverId, retryAt) in _retryChecksAt)
+            foreach (var (serverId, retryAt) in _serverChecksAt)
             {
                 if (retryAt <= now)
                 {
-                    _retryChecksAt.Remove(serverId);
+                    _serverChecksAt.Remove(serverId);
                     _plexServersToCheckChannel.Writer.TryWrite(new ServerCheck(serverId, default, null));
                 }
                 else if (nextRetryAt is null || retryAt < nextRetryAt)
@@ -199,29 +205,43 @@ public class DownloadQueue : IDownloadQueue
         if (plexServerId <= 0)
             return ResultExtensions.IsInvalidId(nameof(plexServerId), plexServerId);
 
+        _serverChecksAt.Remove(plexServerId, out var previousCheck);
+
         // Create a new DbContext for this operation to avoid threading issues
         using var dbContext = await _dbContextFactory.CreateAsync();
 
-        var plexServerName = await dbContext.GetPlexServerNameById(plexServerId);
-
-        if (await dbContext.IsDownloadsPausedByUser(plexServerId))
-        {
-            _log.Here()
-                .Verbose(
-                    "Skipping download queue check because PlexServer {PlexServerName} is paused by user",
-                    plexServerName
-                );
+        var server = await dbContext
+            .PlexServers.Where(x => x.Id == plexServerId)
+            .Select(x => new
+            {
+                x.Name,
+                x.IsDownloadsPausedByUser,
+                x.MachineIdentifier,
+                x.LocationTimeZone,
+            })
+            .SingleOrDefaultAsync(CancellationToken.None);
+        if (server is null || server.IsDownloadsPausedByUser)
             return Result.Ok();
-        }
 
-        if (await dbContext.IsServerDisabled(plexServerId))
+        var plexServerName = server.Name;
+        var schedule = ServerDownloadCalendar.GetStatus(
+            _serverSettings,
+            _timeProvider,
+            server.MachineIdentifier,
+            server.LocationTimeZone
+        );
+        // Arm both edges, including when a job is already running or there is nothing to download.
+        if (schedule?.NextChangeAt is { } transition)
+            _serverChecksAt[plexServerId] = transition;
+        if (schedule is { IsAllowed: false })
         {
-            _log.Here()
-                .Verbose(
-                    "Skipping download queue check because PlexServer {PlexServerName} is disabled",
-                    plexServerName
-                );
-            return Result.Ok();
+            var paused = await PausePlexServerDownloadsCommandHandler.PauseActiveDownloadsAsync(
+                plexServerId,
+                _downloadTaskScheduler,
+                _commandExecutor,
+                cancellationToken
+            );
+            return paused.ToResult<DownloadTaskGeneric?>();
         }
 
         // Check if the server is online
@@ -234,12 +254,11 @@ public class DownloadQueue : IDownloadQueue
         }
 
         var activeDownloadTaskKeys = await _downloadTaskScheduler.GetCurrentlyDownloadingKeysByServer(plexServerId);
-        if (await DeferForActiveDownloadAsync(dbContext, plexServerId, activeDownloadTaskKeys, cancellationToken))
+        if (await DeferForActiveDownloadAsync(dbContext, plexServerId, activeDownloadTaskKeys, previousCheck, cancellationToken))
         {
             return Result.Fail("Cannot select the next download task because server is already downloading one");
         }
 
-        _retryChecksAt.Remove(plexServerId);
         _log.Here()
             .Verbose(
                 "Checking {NameOfPlexServer}: {PlexServerName} for the next download to start",
@@ -258,8 +277,8 @@ public class DownloadQueue : IDownloadQueue
 
         if (nextDownloadTaskResult.Value is not { } nextTask)
         {
-            if (nextRetryAt is not null)
-                _retryChecksAt[plexServerId] = nextRetryAt.Value;
+            if (nextRetryAt is { } retry && (schedule?.NextChangeAt is not { } edge || retry < edge))
+                _serverChecksAt[plexServerId] = retry;
 
             _log.Here().Verbose("No available download tasks for {PlexServerName}", plexServerName);
             return Result.Ok<DownloadTaskGeneric?>(null);
@@ -274,6 +293,9 @@ public class DownloadQueue : IDownloadQueue
             return Result.Ok();
         if (!online.Value)
             return Result.Fail("PlexServer {PlexServerName} is offline; cannot start the download", plexServerName);
+
+        if (await ServerDownloadCalendar.IsHeldAsync(dbContext, _serverSettings, _timeProvider, plexServerId))
+            return Result.Ok();
 
         return await ScheduleDownloadWithCooldownAsync(nextTask, cancellationToken);
     }
@@ -306,6 +328,7 @@ public class DownloadQueue : IDownloadQueue
         IReaparrDbContext dbContext,
         int serverId,
         IReadOnlyList<DownloadTaskKey> activeKeys,
+        DateTimeOffset previousCheck,
         CancellationToken cancellationToken
     )
     {
@@ -332,9 +355,11 @@ public class DownloadQueue : IDownloadQueue
         // The listener can request the last queue check before Quartz releases the failed job.
         // Recheck the scheduler, not the download itself: file cooldowns still apply.
         var retryAt = _timeProvider.GetUtcNow() + _jobReleaseCheckDelay;
-        if (!_retryChecksAt.TryGetValue(serverId, out var pending) || retryAt < pending)
+        if (previousCheck != default && previousCheck < retryAt)
+            retryAt = previousCheck;
+        if (!_serverChecksAt.TryGetValue(serverId, out var pending) || retryAt < pending)
         {
-            _retryChecksAt[serverId] = retryAt;
+            _serverChecksAt[serverId] = retryAt;
             _log.Here()
                 .Debug(
                     "Rechecking download queue for server {PlexServerId} at {RetryAt} after active jobs {ActiveKeys}",
@@ -448,12 +473,18 @@ public class DownloadQueue : IDownloadQueue
                 downloadTasks,
                 status,
                 ref nextRetryAt,
-                status != DownloadStatus.Downloading
+                status is not (DownloadStatus.Downloading or DownloadStatus.AutoPaused)
             );
-            if (task is not null)
-                return status == DownloadStatus.Downloading
-                    ? Result.Fail<DownloadTaskGeneric?>("There is already a downloadTask downloading")
-                    : Result.Ok<DownloadTaskGeneric?>(task);
+            if (task is null)
+                continue;
+            if (status == DownloadStatus.Downloading)
+                return Result.Fail<DownloadTaskGeneric?>("There is already a downloadTask downloading");
+
+            // Keep the interrupted file first, even if a short server pause ends during its cooldown.
+            if (status == DownloadStatus.AutoPaused && IsInRetryCooldown(task, ref nextRetryAt))
+                return Result.Ok<DownloadTaskGeneric?>(null);
+
+            return Result.Ok<DownloadTaskGeneric?>(task);
         }
 
         return Result.Ok<DownloadTaskGeneric?>(null);
