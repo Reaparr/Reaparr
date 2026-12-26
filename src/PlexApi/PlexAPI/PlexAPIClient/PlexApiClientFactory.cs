@@ -103,6 +103,7 @@ public class PlexApiClientFactory : IPlexApiClientFactory
             )
         );
         options.Converters.Insert(0, new PlexServerResourcesConverter());
+        options.Converters.Insert(0, new PlexUserProfileConverter());
         return new JsonSerializerOptionsProvider(options);
     }
 
@@ -376,6 +377,39 @@ public class PlexApiClientFactory : IPlexApiClientFactory
         }
 
         public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) =>
+            _inner.Write(writer, value, options);
+    }
+
+    private sealed class PlexUserProfileConverter : JsonConverter<UserProfile>
+    {
+        private readonly UserProfileJsonConverter _inner = new();
+
+        public override UserProfile Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            var profile = reader;
+            try
+            {
+                return _inner.Read(ref reader, typeToConvert, options);
+            }
+            catch (JsonException) when (reader.TokenType == JsonTokenType.String)
+            {
+                // Plex.tv can send a single review language instead of the SDK's list.
+                if (
+                    JsonNode.Parse(ref profile) is not JsonObject obj
+                    || obj["mediaReviewsLanguages"] is not JsonValue value
+                    || !value.TryGetValue<string>(out var language)
+                )
+                    throw;
+
+                obj["mediaReviewsLanguages"] = new JsonArray(language);
+                var normalized = new Utf8JsonReader(JsonSerializer.SerializeToUtf8Bytes(obj));
+                normalized.Read();
+                reader = profile;
+                return _inner.Read(ref normalized, typeToConvert, options);
+            }
+        }
+
+        public override void Write(Utf8JsonWriter writer, UserProfile value, JsonSerializerOptions options) =>
             _inner.Write(writer, value, options);
     }
 
