@@ -17,11 +17,15 @@ public sealed class DesktopSingleInstanceCoordinator : IDesktopSingleInstanceCoo
 
     private readonly Serilog.ILogger _log;
     private readonly string _instanceName;
+    private readonly string _pipeName;
+    private static readonly PipeOptions _pipeOptions = OperatingSystem.IsWindows()
+        ? PipeOptions.Asynchronous
+        : PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly;
     private readonly SemaphoreSlim _listenerStartLock = new(1, 1);
 
     private Mutex? _primaryMarker;
     private CancellationTokenSource? _listenerCancellationTokenSource;
-    private Task? _listenerTask;
+    private NamedPipeServerStream? _listener;
 
     /// <summary>Initializes a new instance of <see cref="DesktopSingleInstanceCoordinator"/>.</summary>
     public DesktopSingleInstanceCoordinator(
@@ -36,6 +40,13 @@ public sealed class DesktopSingleInstanceCoordinator : IDesktopSingleInstanceCoo
         var appImagePathAccessor1 = appImagePathAccessor ?? (() => appRuntimeInfo.AppImage);
         var appBaseDirectoryAccessor1 = appBaseDirectoryAccessor ?? (() => AppContext.BaseDirectory);
         _instanceName = BuildScopedInstanceName(instanceName, appImagePathAccessor1(), appBaseDirectoryAccessor1());
+        // An absolute path bypasses the runtime's TMPDIR prefix, which can exceed the Unix socket byte limit.
+        _pipeName = OperatingSystem.IsWindows()
+            ? _instanceName
+            : "/tmp/reaparr-"
+                + Convert.ToHexString(
+                    SHA256.HashData(Encoding.UTF8.GetBytes($"{System.Environment.UserName}\0{_instanceName}"))
+                );
     }
 
     /// <inheritdoc />
@@ -58,12 +69,7 @@ public sealed class DesktopSingleInstanceCoordinator : IDesktopSingleInstanceCoo
     {
         return await Result.Try(async Task<Result> () =>
         {
-            await using var client = new NamedPipeClientStream(
-                ".",
-                _instanceName,
-                PipeDirection.Out,
-                PipeOptions.Asynchronous
-            );
+            await using var client = new NamedPipeClientStream(".", _pipeName, PipeDirection.Out, _pipeOptions);
             var connectResult = await ConnectToPrimaryInstanceAsync(client, cancellationToken);
             if (connectResult.IsFailed)
                 return connectResult.LogIfFailed();
@@ -80,14 +86,24 @@ public sealed class DesktopSingleInstanceCoordinator : IDesktopSingleInstanceCoo
         _listenerStartLock.Wait(cancellationToken);
         try
         {
-            if (_listenerTask is not null)
+            if (_listener is not null)
                 return Result.Ok();
 
-            _listenerCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            _listenerTask = Task.Run(
-                () => ListenAsync(onSignal, _listenerCancellationTokenSource.Token),
-                CancellationToken.None
+            var listener = Result.Try(() =>
+                new NamedPipeServerStream(
+                    _pipeName,
+                    PipeDirection.In,
+                    maxNumberOfServerInstances: 1,
+                    PipeTransmissionMode.Byte,
+                    _pipeOptions
+                )
             );
+            if (listener.IsFailed)
+                return listener.ToResult();
+
+            _listener = listener.Value;
+            _listenerCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            _ = ListenAsync(_listener, onSignal, _listenerCancellationTokenSource.Token);
             return Result.Ok();
         }
         finally
@@ -100,6 +116,7 @@ public sealed class DesktopSingleInstanceCoordinator : IDesktopSingleInstanceCoo
     public void Dispose()
     {
         _listenerCancellationTokenSource?.Cancel();
+        _listener?.Dispose();
         _listenerCancellationTokenSource?.Dispose();
         _listenerStartLock.Dispose();
         _primaryMarker?.Dispose();
@@ -165,39 +182,33 @@ public sealed class DesktopSingleInstanceCoordinator : IDesktopSingleInstanceCoo
         return bytesRead == buffer.Length && Encoding.UTF8.GetString(buffer) == SIGNAL_MESSAGE;
     }
 
-    private async Task ListenAsync(Func<CancellationToken, Task<Result>> onSignal, CancellationToken cancellationToken)
+    private async Task ListenAsync(
+        NamedPipeServerStream server,
+        Func<CancellationToken, Task<Result>> onSignal,
+        CancellationToken cancellationToken
+    )
     {
-        while (!cancellationToken.IsCancellationRequested)
+        var listenerResult = await Result.Try(async Task () =>
         {
-            try
+            while (!cancellationToken.IsCancellationRequested)
             {
-                await using var server = new NamedPipeServerStream(
-                    _instanceName,
-                    PipeDirection.In,
-                    maxNumberOfServerInstances: 1,
-                    PipeTransmissionMode.Byte,
-                    PipeOptions.Asynchronous
-                );
-
                 await server.WaitForConnectionAsync(cancellationToken);
-                if (!await IsRelaunchSignalAsync(server, cancellationToken))
+                var signalResult = await Result.Try(async Task<Result> () =>
                 {
-                    _log.Here().Warning("Received unknown or incomplete desktop relaunch signal");
-                    continue;
-                }
+                    if (await IsRelaunchSignalAsync(server, cancellationToken))
+                        return await onSignal(cancellationToken);
 
-                var result = await onSignal(cancellationToken);
-                if (result.IsFailed)
-                    result.LogError();
+                    _log.Here().Warning("Received unknown or incomplete desktop relaunch signal");
+                    return Result.Ok();
+                });
+                if (cancellationToken.IsCancellationRequested)
+                    return;
+
+                signalResult.LogIfFailed();
+                server.Disconnect();
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception e)
-            {
-                Result.Fail(new ExceptionalError(e)).LogError();
-            }
-        }
+        });
+        if (!cancellationToken.IsCancellationRequested)
+            listenerResult.LogIfFailed();
     }
 }
