@@ -1,31 +1,35 @@
 namespace Reaparr.PlexApi;
 
+public class GetAllMediaEpisodesCommandValidator : Validator<GetAllMediaEpisodesCommand>
+{
+    public GetAllMediaEpisodesCommandValidator()
+    {
+        RuleFor(x => x.PlexLibrary).NotNull();
+    }
+}
+
 public class GetAllMediaEpisodesCommandHandler
     : ICommandHandler<GetAllMediaEpisodesCommand, Result<List<PlexTvShowEpisode>>>
 {
-    private readonly ICommandExecutor _commandExecutor;
+    private readonly ILogger _log;
+    private readonly ILibrarySyncProgressStore _librarySyncProgressStore;
+    private readonly IPlexApiClientFactory _plexApiClientFactory;
 
-    public GetAllMediaEpisodesCommandHandler(ICommandExecutor commandExecutor)
-    {
-        _commandExecutor = commandExecutor;
-    }
-
-    public async Task<Result<List<PlexTvShowEpisode>>> ExecuteAsync(
-        GetAllMediaEpisodesCommand command,
-        CancellationToken ct
+    public GetAllMediaEpisodesCommandHandler(
+        ILogger log,
+        ILibrarySyncProgressStore librarySyncProgressStore,
+        IPlexApiClientFactory plexApiClientFactory
     )
     {
-        var plexLibrary = command.PlexLibrary;
+        _log = log.ForContext<GetAllMediaEpisodesCommandHandler>();
+        _librarySyncProgressStore = librarySyncProgressStore;
+        _plexApiClientFactory = plexApiClientFactory;
+    }
 
-        var mediaListResult = await _commandExecutor.Send(
-            new GetAllMediaByTypeFromPlexApiCommand(plexLibrary, PlexMediaType.Episode),
-            ct
-        );
-
-        if (mediaListResult.IsFailed)
-            return mediaListResult.ToResult().LogIfFailed();
-
-        var mediaList = mediaListResult.Value.ConsumePlexTvShowEpisodes();
-        return Result.Ok(mediaList);
+    public Task<Result<List<PlexTvShowEpisode>>> ExecuteAsync(GetAllMediaEpisodesCommand command, CancellationToken ct)
+    {
+        var inventory = new GetAllMediaByTypeFromPlexApiCommand(command.PlexLibrary, PlexMediaType.Episode);
+        var paging = new LibraryPaging(inventory, _log, _librarySyncProgressStore);
+        return paging.ReadAsync(_plexApiClientFactory, static item => item.ToPlexTvShowEpisode(), ct);
     }
 }
