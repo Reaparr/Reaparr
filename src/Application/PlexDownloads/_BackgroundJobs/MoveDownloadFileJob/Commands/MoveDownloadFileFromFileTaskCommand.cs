@@ -358,36 +358,30 @@ public class MoveDownloadFileFromFileTaskCommandHandler
             }
             else if (isResumingMove)
             {
-                if (destinationAlreadyExists)
-                {
-                    var destinationSizeResult = GetFileLength(destinationPath);
-                    if (destinationSizeResult.IsFailed)
-                        return await ErrorDownloadTask(key, destinationSizeResult.ToResult());
-
-                    if (
-                        downloadTask.CurrentFileTransferBytesOffset < 0
-                        || destinationSizeResult.Value < downloadTask.CurrentFileTransferBytesOffset
-                        || destinationSizeResult.Value > downloadTask.DataTotal
-                    )
-                    {
-                        var result = Result.Fail(
-                            "Paused move cannot resume because destination length {ActualBytes} is outside the saved range {Offset} to {Total} at '{Path}'",
-                            destinationSizeResult.Value,
-                            downloadTask.CurrentFileTransferBytesOffset,
-                            downloadTask.DataTotal,
-                            destinationPath
-                        );
-                        return await ErrorDownloadTask(key, result);
-                    }
-                    // Writes may be ahead of the checkpoint. Verify the entire prefix before advancing durable progress.
-                    startingOffset = destinationSizeResult.Value;
-                }
-                else
+                if (!destinationAlreadyExists)
                 {
                     var result = Result.Fail(
                         "Paused move cannot resume because destination '{Path}' is missing for stored offset {ExpectedBytes}",
                         destinationPath,
                         downloadTask.CurrentFileTransferBytesOffset
+                    );
+                    return await ErrorDownloadTask(key, result);
+                }
+
+                var length = GetFileLength(destinationPath);
+                if (length.IsFailed)
+                    return await ErrorDownloadTask(key, length.ToResult());
+
+                // Progress is persisted periodically. Only the copy handler can verify bytes beyond the checkpoint.
+                startingOffset = downloadTask.CurrentFileTransferBytesOffset;
+                if (startingOffset < 0 || length.Value < startingOffset || length.Value > downloadTask.DataTotal)
+                {
+                    var result = Result.Fail(
+                        "Paused move cannot resume because destination length {ActualBytes} is outside the range from stored offset {ExpectedBytes} to total {TotalBytes} at '{Path}'",
+                        length.Value,
+                        downloadTask.CurrentFileTransferBytesOffset,
+                        downloadTask.DataTotal,
+                        destinationPath
                     );
                     return await ErrorDownloadTask(key, result);
                 }

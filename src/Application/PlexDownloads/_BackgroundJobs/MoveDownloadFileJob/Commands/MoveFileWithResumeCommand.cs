@@ -123,7 +123,6 @@ public class MoveFileWithResumeCommandHandler : ICommandHandler<MoveFileWithResu
         var sourcePath = command.SourcePath;
         var currentOffset = command.CurrentOffset;
         var dataTotal = command.DataTotal;
-        var moveDownloadFileProgres = command.Progress;
 
         var inputStreamResult = Result.Try(() =>
             _file.Open(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read)
@@ -155,28 +154,31 @@ public class MoveFileWithResumeCommandHandler : ICommandHandler<MoveFileWithResu
                 return writeStreamResult.ToResult().LogIfFailed();
 
             await using Stream writeStream = writeStreamResult.Value;
-            if (currentOffset == 0 && writeStream.Length != 0)
-                return CreateByteCountMismatchFailure(0, writeStream.Length, sourcePath, targetPath);
+            var targetLength = writeStream.Length;
+            if (currentOffset == 0 && targetLength != 0)
+                return CreateByteCountMismatchFailure(0, targetLength, sourcePath, targetPath);
+            if (targetLength > dataTotal)
+                return CreateByteCountMismatchFailure(dataTotal, targetLength, sourcePath, targetPath);
 
             var buffer = ArrayPool<byte>.Shared.Rent(BUFFER_SIZE);
             try
             {
                 if (currentOffset > 0)
                 {
-                    if (writeStream.Length < currentOffset)
+                    if (targetLength < currentOffset)
                         return Result
                             .Fail(
                                 "Resume offset {CurrentOffset} exceeds on-disk file length {WriteStreamLength} for '{TargetPath}'; cannot resume safely",
                                 currentOffset,
-                                writeStream.Length,
+                                targetLength,
                                 targetPath
                             )
                             .LogError();
 
-                    // Compare before truncation, even when the entire file is reported as transferred.
+                    // Verify the whole open destination, leaving both streams positioned at the first missing byte.
                     var prefix = await Result.Try(async Task<bool> () =>
                     {
-                        for (var remaining = command.CurrentOffset; remaining > 0; )
+                        for (var remaining = targetLength; remaining > 0; )
                         {
                             var count = (int)Math.Min(remaining, BUFFER_SIZE / 2);
                             var source = buffer.AsMemory(0, count);
@@ -198,11 +200,17 @@ public class MoveFileWithResumeCommandHandler : ICommandHandler<MoveFileWithResu
                             .Fail("Resume prefix does not match the source for '{TargetPath}'", targetPath)
                             .LogError();
 
-                    if (writeStream.Length > currentOffset)
+                    if (targetLength > currentOffset)
                     {
-                        var truncate = Result.Try(() => writeStreamResult.Value.SetLength(command.CurrentOffset));
-                        if (truncate.IsFailed)
-                            return truncate.LogIfFailed();
+                        currentOffset = targetLength;
+                        command.Progress(
+                            new MoveFileTransferProgressDTO
+                            {
+                                Transferred = currentOffset,
+                                DataTotal = dataTotal,
+                                FileTransferSpeed = 0,
+                            }
+                        );
                     }
                 }
 
@@ -256,7 +264,7 @@ public class MoveFileWithResumeCommandHandler : ICommandHandler<MoveFileWithResu
                     currentOffset += bytesRead;
                     previousDataTransferred += bytesRead;
 
-                    moveDownloadFileProgres(
+                    command.Progress(
                         new MoveFileTransferProgressDTO
                         {
                             Transferred = currentOffset,

@@ -128,17 +128,15 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
     }
 
     [Test]
-    public async Task ExecuteAsync_ResumeTruncatesStaleTail_WhenTargetLongerThanSource()
+    [Arguments(2)]
+    [Arguments(4)]
+    public async Task ShouldPreserveBothFiles_WhenResumedDestinationExceedsSourceLength(int offset)
     {
-        // The stale destination must be longer than the ENTIRE source: otherwise writing the
-        // remainder would overwrite the stale tail anyway and truncation would be unobservable.
-        var sourcePath = "/test/source-resume-truncate.bin";
-        var targetPath = "/test/target-resume-truncate.bin";
-        var content = CreateBytes(1_500_000); // 1.5 MB source
-        var offset = 1_000_000; // 1 MB already transferred
-
-        var staleTail = CreateBytes(2_000_000); // 2 MB stale tail > source length
-        var preExisting = content.Take(offset).Concat(staleTail).ToArray();
+        const string sourcePath = "/test/source-resume.bin";
+        const string targetPath = "/test/target-resume.bin";
+        byte[] content = [1, 2, 3, 4];
+        byte[] preExisting = [1, 2, 3, 4, 5];
+        var progress = new List<long>();
 
         SetupFileSystem(fs =>
         {
@@ -153,20 +151,18 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
             TargetPath = targetPath,
             CurrentOffset = offset,
             DataTotal = content.LongLength,
-            Progress = _ => { },
+            Progress = p => progress.Add(p.Transferred),
         };
 
-        var result = await Sut.ExecuteAsync(command, CancellationToken.None);
-        result.IsSuccess.ShouldBeTrue();
+        var result = await Sut.ExecuteAsync(command, CancellationToken);
 
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.ShouldHaveSingleItem().Message.ShouldContain(targetPath);
+        progress.ShouldBeEmpty();
         var file = Mock.Container.Resolve<IFile>();
-        await using var targetStream = file.Open(targetPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        var readBack = new byte[targetStream.Length];
-        _ = await targetStream.ReadAsync(readBack, 0, readBack.Length, CancellationToken.None);
-
-        // Destination must be exactly the source content — the stale tail is discarded.
-        readBack.Length.ShouldBe(content.Length);
-        readBack.ShouldBe(content);
+        (await file.ReadAllBytesAsync(sourcePath, CancellationToken)).ShouldBe(content);
+        (await file.ReadAllBytesAsync(targetPath, CancellationToken)).ShouldBe(preExisting);
     }
 
     [Test]
@@ -210,12 +206,14 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
     }
 
     [Test]
-    public async Task ExecuteAsync_ResumeReportsCumulativeProgressAboveOffset()
+    [Arguments(1_000_000)]
+    [Arguments(3)]
+    public async Task ExecuteAsync_ResumeReportsCumulativeProgressAboveOffset(int checkpoint)
     {
         var sourcePath = "/test/source-resume-progress.bin";
         var targetPath = "/test/target-resume-progress.bin";
         var content = CreateBytes(2_500_000); // multiple iterations
-        var offset = 1_000_000;
+        const int offset = 1_000_000;
 
         SetupFileSystem(fs =>
         {
@@ -229,7 +227,7 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
         {
             SourcePath = sourcePath,
             TargetPath = targetPath,
-            CurrentOffset = offset,
+            CurrentOffset = checkpoint,
             DataTotal = content.LongLength,
             Progress = p => transferred.Add(p.Transferred),
         };
@@ -238,7 +236,9 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
         result.IsSuccess.ShouldBeTrue();
 
         result.Errors.ShouldBeEmpty();
-        transferred.ShouldBe([2_048_576L, 2_500_000L]);
+        transferred.ShouldBe(
+            checkpoint == offset ? new long[] { 2_048_576, 2_500_000 } : [offset, 2_048_576, 2_500_000]
+        );
         var file = Mock.Container.Resolve<IFile>();
         file.Exists(sourcePath).ShouldBeFalse();
         (await file.ReadAllBytesAsync(targetPath, CancellationToken)).ShouldBe(content);
@@ -371,13 +371,17 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
     }
 
     [Test]
-    public async Task ExecuteAsync_ResumeAtFullOffset_TruncatesStaleTailBeyondDataTotal()
+    [Arguments(524289)]
+    [Arguments(524291)]
+    public async Task ShouldKeepSourceAndReportVerifiedProgress_WhenCancelledBeforeAppending(int length)
     {
-        const string sourcePath = "/test/source-full-offset.bin";
-        const string targetPath = "/test/target-full-offset.bin";
-        byte[] content = [1, 2, 3];
-        byte[] preExisting = [1, 2, 3, 4, 5];
-        var progress = new List<long>();
+        const string sourcePath = "/test/source-ahead.bin";
+        const string targetPath = "/test/target-ahead.bin";
+        var content = CreateBytes(524291);
+        var preExisting = content[..length];
+        var progress = new List<MoveFileTransferProgressDTO>();
+        using var cts = new CancellationTokenSource();
+        Action cancel = cts.Cancel;
 
         SetupFileSystem(fs =>
         {
@@ -390,20 +394,26 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
         {
             SourcePath = sourcePath,
             TargetPath = targetPath,
-            CurrentOffset = content.LongLength,
+            CurrentOffset = 3,
             DataTotal = content.LongLength,
-            Progress = p => progress.Add(p.Transferred),
+            Progress = p =>
+            {
+                progress.Add(p);
+                cancel();
+            },
         };
 
-        var result = await Sut.ExecuteAsync(command, CancellationToken);
+        var result = await Sut.ExecuteAsync(command, cts.Token);
 
-        result.IsSuccess.ShouldBeTrue();
-        result.Errors.ShouldBeEmpty();
-        progress.ShouldBeEmpty();
-
+        result.IsCancelled.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        var verified = progress.ShouldHaveSingleItem();
+        verified.Transferred.ShouldBe(length);
+        verified.DataTotal.ShouldBe(content.Length);
+        verified.FileTransferSpeed.ShouldBe(0);
         var file = Mock.Container.Resolve<IFile>();
-        file.Exists(sourcePath).ShouldBeFalse();
-        (await file.ReadAllBytesAsync(targetPath, CancellationToken)).ShouldBe(content);
+        (await file.ReadAllBytesAsync(sourcePath, CancellationToken)).ShouldBe(content);
+        (await file.ReadAllBytesAsync(targetPath, CancellationToken)).ShouldBe(preExisting);
     }
 
     [Test]
@@ -991,9 +1001,12 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
     [Test]
     [Arguments(3, 3, 0)]
     [Arguments(3, 10, 2)]
+    [Arguments(3, 10, 3)]
+    [Arguments(3, 524289, 524288)]
+    [Arguments(3, 524291, 524290)]
     [Arguments(524289, 524289, 524288)]
     [Arguments(524291, 524291, 524290)]
-    public async Task ShouldRejectStaleResumePrefixBeforeTruncation(int offset, int targetLength, int mismatch)
+    public async Task ShouldPreserveBothFiles_WhenResumePrefixDiffers(int offset, int targetLength, int mismatch)
     {
         const string sourcePath = "/test/source-prefix.bin";
         const string targetPath = "/test/target-prefix.bin";
