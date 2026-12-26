@@ -171,7 +171,10 @@ public class PlexApiClientFactory : IPlexApiClientFactory
         var effectiveOptions = options with
         {
             ConnectionUrl = connection.Value.Url,
-            ClientId = string.IsNullOrEmpty(options.ClientId) ? token.Value.ClientId : options.ClientId,
+            ClientId =
+                options.PlexLibraryId.HasValue || string.IsNullOrEmpty(options.ClientId)
+                    ? token.Value.ClientId
+                    : options.ClientId,
         };
         return Result.Ok(CreateClient(token.Value.AuthToken, effectiveOptions));
     }

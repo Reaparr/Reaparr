@@ -1,4 +1,5 @@
 using System.Xml.Linq;
+using Moq.Contrib.HttpClient;
 
 namespace Reaparr.IntegrationTests;
 
@@ -43,6 +44,15 @@ public class RefreshLibraryMediaEndpointIntegrationTests : BaseIntegrationTests
             };
         });
 
+        // The only account must be able to sync shared media that the indexer can offer.
+        await container.DbContext.PlexAccountServers.ExecuteUpdateAsync(
+            update => update.SetProperty(x => x.IsServerOwned, false),
+            CancellationToken
+        );
+        await container.DbContext.PlexAccountLibraries.ExecuteUpdateAsync(
+            update => update.SetProperty(x => x.IsLibraryOwned, false),
+            CancellationToken
+        );
         var plexLibrary = await container.DbContext.PlexLibraries.SingleAsync(CancellationToken);
         (await container.DbContext.LibrarySyncJobQueues.ToListAsync(CancellationToken)).ShouldBeEmpty();
         var radarrIntegration = await container.DbContext.RadarrIntegrations.SingleAsync(CancellationToken);
@@ -178,6 +188,15 @@ public class RefreshLibraryMediaEndpointIntegrationTests : BaseIntegrationTests
             };
         });
 
+        // The only account must be able to sync shared media that the indexer can offer.
+        await container.DbContext.PlexAccountServers.ExecuteUpdateAsync(
+            update => update.SetProperty(x => x.IsServerOwned, false),
+            CancellationToken
+        );
+        await container.DbContext.PlexAccountLibraries.ExecuteUpdateAsync(
+            update => update.SetProperty(x => x.IsLibraryOwned, false),
+            CancellationToken
+        );
         var plexLibrary = await container.DbContext.PlexLibraries.SingleAsync(CancellationToken);
         (await container.DbContext.LibrarySyncJobQueues.ToListAsync(CancellationToken)).ShouldBeEmpty();
         var sonarrIntegration = await container.DbContext.SonarrIntegrations.SingleAsync(CancellationToken);
@@ -271,6 +290,199 @@ public class RefreshLibraryMediaEndpointIntegrationTests : BaseIntegrationTests
         var mediaList = episodes.SelectMany(x => x.MediaDataList).ToList();
         mediaList.Count.ShouldBeGreaterThanOrEqualTo(totalEpisodeCount);
         (await GetRssTotal(client, rssUrl)).ShouldBe(mediaList.Count);
+    }
+
+    [Test]
+    [Arguments("owner-only")]
+    [Arguments("shared")]
+    [Arguments("revoked")]
+    [Arguments("disabled")]
+    public async Task ShouldUseCurrentLibraryGrantsAcrossTheEntireTvRefresh(string scenario)
+    {
+        // Arrange
+        var seed = new Seed(8933);
+        using var container = await CreateContainer(seed, config =>
+        {
+            config.HttpClientOptions = (http, _) => http.SetupIdentityRequest(seed);
+            config.DatabaseOptions = database =>
+            {
+                database.PlexAccountCount = 2;
+                database.PlexServerCount = 1;
+                database.PlexTvShowLibraryCount = 1;
+                database.PlexMovieLibraryCount = 1;
+                database.TvShowCount = 1;
+                database.TvShowSeasonCount = 1;
+                database.TvShowEpisodeCount = 1;
+            };
+        });
+        var contexts = container.Resolve<IReaparrDbContextFactory>();
+        using var db = await contexts.CreateAsync();
+        var accounts = await db.PlexAccounts.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var owner = accounts[0];
+        var secondary = accounts[1];
+        var libraries = await db.PlexLibraries.ToListAsync(CancellationToken);
+        var library = libraries.Single(x => x.Type == PlexMediaType.TvShow);
+        var section = library.ToPlexApiDTO();
+        var previousEpisode = await db.PlexTvShowEpisodes.SingleAsync(CancellationToken);
+        await db
+            .PlexAccounts.Where(x => x.Id == secondary.Id)
+            .ExecuteUpdateAsync(update => update.SetProperty(x => x.IsMain, false), CancellationToken);
+        await db.PlexAccountServers.ExecuteUpdateAsync(
+            update =>
+                update
+                    .SetProperty(x => x.AuthToken, x => x.PlexAccountId == owner.Id ? "owner" : "secondary")
+                    .SetProperty(x => x.IsServerOwned, x => x.PlexAccountId == owner.Id),
+            CancellationToken
+        );
+        await db
+            .PlexAccountLibraries.Where(x => x.PlexAccountId == secondary.Id)
+            .ExecuteUpdateAsync(update => update.SetProperty(x => x.IsLibraryOwned, false), CancellationToken);
+        if (scenario != "shared")
+        {
+            var removed = await db
+                .PlexAccountLibraries.Where(x => x.PlexAccountId == secondary.Id && x.PlexLibraryId == library.Id)
+                .ExecuteDeleteAsync(CancellationToken);
+            removed.ShouldBe(1);
+        }
+
+        var show = FakePlexApiData.GetMediaMetaDataMetadata(seed, PlexMediaType.TvShow).Generate();
+        var season = FakePlexApiData.GetMediaMetaDataMetadata(seed, PlexMediaType.Season).Generate();
+        season.SetParentValues(show);
+        var episode = FakePlexApiData.GetMediaMetaDataMetadata(seed, PlexMediaType.Episode).Generate();
+        episode.SetParentValues(season);
+        episode.SetGrandparentValues(show);
+        var requests = new List<(string Token, string Type, bool Count)>();
+        var http = container.Resolve<Mock<HttpMessageHandler>>();
+        http.SetupRequest(HttpMethod.Get, request => request.RequestUri!.AbsolutePath == "/library/sections/all")
+            .Returns(
+                async (HttpRequestMessage request, CancellationToken ct) =>
+                {
+                    var token = request.Headers.GetValues("X-Plex-Token").Single();
+                    requests.Add((token, "sections", false));
+                    var response = FakePlexApiData.GetAllLibrariesResponse(HttpStatusCode.OK, seed, request).Object!;
+                    var visible = libraries
+                        .Where(x => token == "owner" || scenario == "shared" || x.Id != library.Id)
+                        .ToList();
+                    response.MediaContainer!.Directory = visible.ToPlexApiDTO();
+                    response.MediaContainer.Size = response.MediaContainer.TotalSize = visible.Count;
+                    if (scenario is "revoked" or "disabled")
+                    {
+                        using var updateDb = await contexts.CreateAsync();
+                        if (scenario == "revoked")
+                            await updateDb
+                                .PlexAccountLibraries.Where(x => x.PlexLibraryId == library.Id)
+                                .ExecuteDeleteAsync(ct);
+                        else
+                            await updateDb
+                                .PlexAccounts.Where(x => x.Id == owner.Id)
+                                .ExecuteUpdateAsync(update => update.SetProperty(x => x.IsEnabled, false), ct);
+                    }
+                    return response.ToJsonHttpResponse(request, HttpStatusCode.OK);
+                }
+            );
+        http.SetupRequest(HttpMethod.Get, request =>
+                request.RequestUri!.AbsolutePath == $"/library/sections/{library.Key}/all"
+            )
+            .ReturnsAsync(
+                (HttpRequestMessage request, CancellationToken _) =>
+                {
+                    var query = request.ParseQueryToDictionary();
+                    var type = query["type"];
+                    var count = query["X-Plex-Container-Size"] == "0";
+                    requests.Add((request.Headers.GetValues("X-Plex-Token").Single(), type, count));
+                    var response = FakePlexApiData.GetLibrarySectionsAllResponseBody(seed, section);
+                    var item = type switch
+                    {
+                        "2" => show,
+                        "3" => season,
+                        "4" => episode,
+                        _ => throw new InvalidOperationException(type),
+                    };
+                    response.MediaContainer!.Metadata = count ? [] : [item];
+                    response.MediaContainer.Offset = 0;
+                    response.MediaContainer.Size = count ? 0 : 1;
+                    response.MediaContainer.TotalSize = 1;
+                    return response.ToJsonHttpResponse(request, HttpStatusCode.OK);
+                }
+            );
+        var client = container.GetApiClient();
+        await client.SignIn();
+
+        // Act
+        var refresh = await client.POSTAsync<
+            RefreshLibraryMediaEndpoint,
+            RefreshLibraryMediaEndpointRequest,
+            ResultDTO<LibrarySyncJobQueueDTO>
+        >(
+            new RefreshLibraryMediaEndpointRequest
+            {
+                PlexLibraryId = library.Id,
+                ForceLibrarySync = true,
+                ForceMediaRefresh = true,
+            }
+        );
+
+        // Assert
+        refresh.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        refresh.Result.IsSuccess.ShouldBeTrue();
+        refresh.Result.Errors.ShouldBeEmpty();
+        refresh.Result.Value!.PlexLibraryId.ShouldBe(library.Id);
+        refresh.Result.Value.PlexServerId.ShouldBe(library.PlexServerId);
+        await WaitForDatabaseConditionAsync(
+            async () =>
+            {
+                using var context = await contexts.CreateAsync();
+                return await context.LibrarySyncJobQueues.AnyAsync(
+                    x => x.PlexLibraryId == library.Id && x.CompletedAt != null,
+                    CancellationToken
+                );
+            },
+            maxRetries: 60,
+            delayMs: 200
+        );
+        using var after = await contexts.CreateAsync();
+        var queue = await after.LibrarySyncJobQueues.SingleAsync(CancellationToken);
+        var catalog = await after
+            .PlexLibraries.Include(x => x.TvShows)
+                .ThenInclude(x => x.Seasons)
+                    .ThenInclude(x => x.Episodes)
+            .SingleAsync(x => x.Id == library.Id, CancellationToken);
+        var expectedToken = scenario == "shared" ? "secondary" : "owner";
+        requests.ShouldNotBeEmpty(queue.ErrorMessage);
+        requests[0].ShouldBe((expectedToken, "sections", false));
+        if (scenario is "revoked" or "disabled")
+        {
+            requests.Count.ShouldBe(1);
+            queue.Status.ShouldBe(LibrarySyncJobStatus.Failed);
+            queue.ErrorMessage!.ShouldContain("No authorized Plex account");
+            catalog.SyncedAt.ShouldBe(library.SyncedAt);
+            catalog.TvShows.Single().Seasons.Single().Episodes.Single().Id.ShouldBe(previousEpisode.Id);
+            return;
+        }
+
+        queue.Status.ShouldBe(LibrarySyncJobStatus.Completed, queue.ErrorMessage);
+        queue.ForceMediaRefresh.ShouldBeFalse();
+        requests.ShouldAllBe(x => x.Token == expectedToken);
+        requests
+            .Skip(1)
+            .Select(x => (x.Type, x.Count))
+            .Order()
+            .ShouldBe([
+                ("2", false),
+                ("2", true),
+                ("2", true),
+                ("3", false),
+                ("3", true),
+                ("3", true),
+                ("4", false),
+                ("4", true),
+                ("4", true),
+            ]);
+        var storedShow = catalog.TvShows.Single();
+        storedShow.PlexApiRatingKey.ShouldBe(int.Parse(show.RatingKey!));
+        var storedSeason = storedShow.Seasons.Single();
+        storedSeason.PlexApiRatingKey.ShouldBe(int.Parse(season.RatingKey!));
+        storedSeason.Episodes.Single().PlexApiRatingKey.ShouldBe(int.Parse(episode.RatingKey!));
     }
 
     private async Task<int> GetRssTotal(HttpClient client, string url)

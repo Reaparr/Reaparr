@@ -18,7 +18,7 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseCommandUnitTest<Get
             .Setup(x =>
                 x.CreateClientAsync(
                     library.PlexServerId,
-                    It.Is<PlexApiClientOptions>(o => o.PlexLibraryId == library.Id && o.AdditionalQuery == null),
+                    new PlexApiClientOptions { PlexLibraryId = library.Id, Timeout = 30, RetryCount = 1 },
                     It.IsAny<CancellationToken>()
                 )
             )
@@ -572,7 +572,7 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseCommandUnitTest<Get
                 x =>
                     x.CreateClientAsync(
                         It.IsAny<int>(),
-                        It.Is<PlexApiClientOptions>(o => o.AdditionalQuery != null),
+                        It.Is<PlexApiClientOptions>(options => options.AdditionalQuery != null),
                         It.IsAny<CancellationToken>()
                     ),
                 Times.Never()
