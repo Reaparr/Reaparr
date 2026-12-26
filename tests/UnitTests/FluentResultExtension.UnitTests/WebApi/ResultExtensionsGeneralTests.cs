@@ -244,12 +244,87 @@ public class ResultExtensionsGeneralTests
     {
         // Arrange
         var result = Result.Fail("failed").AddStatusCode(statusCode);
+        var transfer = Result.Fail(new ExceptionalError(new HttpRequestException("failed", null, statusCode)));
 
         // Act
         var isServerUnreachable = result.IsServerUnreachable();
+        var isTransferUnavailable = transfer.IsServerUnreachable();
 
         // Assert
         isServerUnreachable.ShouldBeTrue();
+        isTransferUnavailable.ShouldBeTrue();
+    }
+
+    [Test]
+    [Arguments(HttpRequestError.NameResolutionError, true)]
+    [Arguments(HttpRequestError.ConnectionError, true)]
+    [Arguments(HttpRequestError.SecureConnectionError, true)]
+    [Arguments(HttpRequestError.ProxyTunnelError, true)]
+    [Arguments(HttpRequestError.ResponseEnded, true)]
+    [Arguments(HttpRequestError.Unknown, false)]
+    [Arguments(HttpRequestError.InvalidResponse, false)]
+    public void ShouldDistinguishTransportFailuresFromOtherRequestErrors(HttpRequestError kind, bool expected)
+    {
+        // Arrange
+        var cause = new HttpRequestException(kind, "Request failed");
+        var result = Result.Fail<string>(new Error("Probe failed").CausedBy(cause));
+
+        // Act
+        var unreachable = result.IsServerUnreachable();
+
+        // Assert
+        unreachable.ShouldBe(expected);
+    }
+
+    [Test]
+    [Arguments(HttpStatusCode.Unauthorized)]
+    [Arguments(HttpStatusCode.Forbidden)]
+    [Arguments(HttpStatusCode.NotFound)]
+    public void ShouldRespectHttpRejection_WhenRequestAlsoHasASocketCause(HttpStatusCode statusCode)
+    {
+        // Arrange
+        var socket = new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionReset);
+        var result = Result.Fail(new ExceptionalError(new HttpRequestException("Rejected", socket, statusCode)));
+
+        // Act
+        var unreachable = result.IsServerUnreachable();
+
+        // Assert
+        unreachable.ShouldBeFalse();
+    }
+
+    [Test]
+    [Arguments(HttpRequestError.ResponseEnded, true)]
+    [Arguments(HttpRequestError.InvalidResponse, false)]
+    [Arguments(HttpRequestError.Unknown, false)]
+    public void ShouldOnlyTreatPrematureHttpReadsAsUnreachable_WhenTransferFails(HttpRequestError error, bool expected)
+    {
+        // Arrange
+        var result = Result.Fail(new Error("Transfer failed").CausedBy(new HttpIOException(error, "Read failed")));
+
+        // Act
+        var unreachable = result.IsServerUnreachable();
+
+        // Assert
+        unreachable.ShouldBe(expected);
+    }
+
+    [Test]
+    [Arguments("Network Timeout", true)]
+    [Arguments("Request TIMED OUT", true)]
+    [Arguments("Invalid response", false)]
+    public void ShouldRecognizeTimeoutMetadataOnLaterErrors(string message, bool expected)
+    {
+        // Arrange
+        var result = Result
+            .Fail("Probe failed")
+            .WithError(new Error("Request failed").WithMetadata(ResultExtensions.ErrorMessageName, message));
+
+        // Act
+        var unreachable = result.IsServerUnreachable();
+
+        // Assert
+        unreachable.ShouldBe(expected);
     }
 
     [Test]

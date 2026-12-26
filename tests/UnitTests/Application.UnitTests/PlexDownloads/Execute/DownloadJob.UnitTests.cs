@@ -69,32 +69,50 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
     }
 
     [Test]
-    public async Task ShouldMarkSourceUnavailable_WhenClientSelectionReturns404NotFound()
+    [Arguments(404, DownloadStatus.SourceUnavailable)]
+    [Arguments(400, DownloadStatus.SourceUnavailable)]
+    [Arguments(408, DownloadStatus.ServerUnreachable)]
+    [Arguments(502, DownloadStatus.ServerUnreachable)]
+    [Arguments(503, DownloadStatus.ServerUnreachable)]
+    [Arguments(HttpCodes.Status601PlexAuthenticationFailed, DownloadStatus.AuthError)]
+    [Arguments(403, DownloadStatus.DownloadClientError)]
+    public async Task ShouldSetExpectedStatus_WhenPlexClientSelectionFails(
+        int statusCode,
+        DownloadStatus expectedStatus
+    )
     {
         // Arrange
         await SetupDatabase(39402, config => config.MovieDownloadTasksCount = 1);
         var key = (await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken)).ToKey();
         var context = SetupJobContext(key);
-        var notFound = Result.Fail<PlexDownloadClientType>("Plex media item not found").Add404NotFoundError();
+        var failure = Result
+            .Fail<PlexDownloadClientType>("Plex decision failed")
+            .AddStatusCode((System.Net.HttpStatusCode)statusCode);
+        var errors = failure.Errors;
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
                 x.Send(It.Is<DeterminePlexDownloadClientCommand>(c => c.DownloadTaskKey == key), CancellationToken.None)
             )
-            .ReturnsAsync(notFound)
+            .ReturnsAsync(failure)
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
                 x.OnStatusChangedAsync(
                     key,
-                    DownloadStatus.SourceUnavailable,
-                    It.Is<Result>(r => r.Has404NotFoundError()),
+                    expectedStatus,
+                    It.Is<Result>(r => r.Errors.SequenceEqual(errors) && r.HasStatusCode(statusCode)),
                     CancellationToken.None
                 )
             )
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
         Mock.Mock<IEventPublisher>()
-            .Setup(x => x.PublishAsync(It.IsAny<SendNotificationResult>(), CancellationToken.None))
+            .Setup(x =>
+                x.PublishAsync(
+                    It.Is<SendNotificationResult>(n => n.Result.Errors.SequenceEqual(errors)),
+                    CancellationToken.None
+                )
+            )
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
 
@@ -104,10 +122,43 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
         // Assert
         var job = context.Result.ShouldBeOfType<BackgroundJobResult>();
         job.Status.ShouldBe(JobStatus.Failed);
-        job.ErrorSummary.ShouldBe(notFound.Errors[0].Message);
+        job.ErrorSummary.ShouldBe(errors[0].Message);
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
         Mock.Mock<IEventPublisher>().Verify();
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ShouldNotReportConnectionFailure_WhenPlexClientSelectionIsCancelled()
+    {
+        // Arrange
+        await SetupDatabase(39403, config => config.MovieDownloadTasksCount = 1);
+        var file = await IDbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        file.DownloadStatus.ShouldBe(DownloadStatus.Queued);
+        var key = file.ToKey();
+        var context = SetupJobContext(key);
+        var cancelled = Result.Fail<PlexDownloadClientType>(new ExceptionalError(new TaskCanceledException()));
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(It.Is<DeterminePlexDownloadClientCommand>(c => c.DownloadTaskKey == key), CancellationToken.None)
+            )
+            .ReturnsAsync(cancelled)
+            .Verifiable(Times.Once());
+        var clients = new Mock<IIndex<PlexDownloadClientType, IPlexDownloadClient>>(MockBehavior.Strict);
+        var sut = Mock.Create<DownloadJob>(new NamedParameter("plexDownloadClientFactory", clients.Object));
+
+        // Act
+        await sut.Execute(context);
+
+        // Assert
+        context.Result.ShouldBeOfType<BackgroundJobResult>().Status.ShouldBe(JobStatus.Cancelled);
+        (await IDbContext.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.Queued);
+        Mock.Mock<ICommandExecutor>().Verify();
+        clients.VerifyNoOtherCalls();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
     }
 
     [Test]
@@ -887,7 +938,9 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
     [Arguments("dashTimeout", DownloadStatus.ServerUnreachable)]
     [Arguments("direct400", DownloadStatus.DownloadClientError)]
     [Arguments("generic", DownloadStatus.DownloadClientError)]
-    [Arguments("http", DownloadStatus.DownloadClientError)]
+    [Arguments("http", DownloadStatus.ServerUnreachable)]
+    [Arguments("transfer503", DownloadStatus.ServerUnreachable)]
+    [Arguments("connection", DownloadStatus.ServerUnreachable)]
     [Arguments("disk", DownloadStatus.StorageError)]
     [Arguments("permission", DownloadStatus.Paused)]
     [Arguments("directory", DownloadStatus.Paused)]
@@ -929,6 +982,14 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
                 new ExceptionalError(
                     new HttpIOException(HttpRequestError.ResponseEnded, "The response ended prematurely.")
                 )
+            ),
+            "transfer503" => Result.Fail(
+                new ExceptionalError(
+                    new HttpRequestException("Unavailable", null, System.Net.HttpStatusCode.ServiceUnavailable)
+                )
+            ),
+            "connection" => Result.Fail(
+                new ExceptionalError(new HttpRequestException(HttpRequestError.ConnectionError, "Connection failed"))
             ),
             "probe401" => Result.Fail("Unauthorized").Add401UnauthorizedError(),
             "pass" => Result.Fail(new PlexPassRequiredError()).Add403ForbiddenError(),

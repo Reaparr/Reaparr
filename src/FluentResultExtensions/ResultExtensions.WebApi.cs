@@ -116,24 +116,59 @@ public static partial class ResultExtensions
         return 0;
     }
 
-    public static bool IsServerUnreachable(this Result result) =>
-        result.Has408RequestTimeout()
-        || result.Has500InternalServerError()
-        || result.Has502BadGatewayError()
-        || result.Has503ServiceUnavailableError()
-        || result.Has504GatewayTimeoutError()
-        || result.Errors.Any(error =>
-            error.Message.Contains(NETWORK_TIMEOUT_TOKEN, StringComparison.OrdinalIgnoreCase)
-            || error.Message.Contains(TIMED_OUT_TOKEN, StringComparison.OrdinalIgnoreCase)
-            || (
-                error.Metadata.TryGetValue(ErrorMessageName, out var meta)
-                && meta is string metaStr
+    public static bool IsServerUnreachable(this Result result)
+    {
+        static bool IsUnavailableStatus(HttpStatusCode status) =>
+            status
+                is HttpStatusCode.RequestTimeout
+                    or HttpStatusCode.InternalServerError
+                    or HttpStatusCode.BadGateway
+                    or HttpStatusCode.ServiceUnavailable
+                    or HttpStatusCode.GatewayTimeout;
+
+        static bool IsTimeoutMessage(string message) =>
+            message.Contains(NETWORK_TIMEOUT_TOKEN, StringComparison.OrdinalIgnoreCase)
+            || message.Contains(TIMED_OUT_TOKEN, StringComparison.OrdinalIgnoreCase);
+
+        foreach (var reason in result.Reasons)
+        {
+            if (
+                reason.Metadata.TryGetValue(StatusCodeName, out var status)
+                && status is int code
+                && IsUnavailableStatus((HttpStatusCode)code)
+            )
+                return true;
+
+            if (
+                reason is IError error
                 && (
-                    metaStr.Contains(NETWORK_TIMEOUT_TOKEN, StringComparison.OrdinalIgnoreCase)
-                    || metaStr.Contains(TIMED_OUT_TOKEN, StringComparison.OrdinalIgnoreCase)
+                    IsTimeoutMessage(error.Message)
+                    || error.Metadata.TryGetValue(ErrorMessageName, out var value)
+                        && value is string message
+                        && IsTimeoutMessage(message)
                 )
             )
+                return true;
+        }
+
+        // The downloader can return the transport exception without HTTP status metadata.
+        return result.HasException<Exception>(static exception =>
+            exception switch
+            {
+                TimeoutException or TaskCanceledException => true,
+                HttpRequestException { StatusCode: { } status } => IsUnavailableStatus(status),
+                HttpRequestException request => request.InnerException is System.Net.Sockets.SocketException
+                    || request.HttpRequestError
+                        is HttpRequestError.NameResolutionError
+                            or HttpRequestError.ConnectionError
+                            or HttpRequestError.SecureConnectionError
+                            or HttpRequestError.ProxyTunnelError
+                            or HttpRequestError.ResponseEnded,
+                HttpIOException { HttpRequestError: HttpRequestError.ResponseEnded } => true,
+                _ => false,
+            }
         );
+    }
 
     public static bool IsServerUnreachable<T>(this Result<T> result) => result.ToResult().IsServerUnreachable();
 

@@ -152,9 +152,11 @@ public class DownloadJob : IJob
             {
                 var failure = clientTypeResult.ToResult();
                 var status =
-                    failure.Has404NotFoundError() || DashPlexDownloadClient.IsStreamRejected(failure)
+                    failure.HasPlex401UnauthorizedError() ? DownloadStatus.AuthError
+                    : failure.Has404NotFoundError() || DashPlexDownloadClient.IsStreamRejected(failure)
                         ? DownloadStatus.SourceUnavailable
-                        : DownloadStatus.DownloadClientError;
+                    : failure.IsServerUnreachable() ? DownloadStatus.ServerUnreachable
+                    : DownloadStatus.DownloadClientError;
                 await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
                     downloadTask.ToKey(),
                     status,
