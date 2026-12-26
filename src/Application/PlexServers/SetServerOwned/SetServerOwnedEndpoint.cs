@@ -22,11 +22,15 @@ public class SetServerOwnedEndpoint : Endpoint<SetServerOwnedRequest, ResultDTO<
     private readonly IReaparrDbContext _dbContext;
     private readonly ICommandExecutor _commandExecutor;
     private readonly ITelemetry _telemetry;
+    private readonly IServerSettingsModule _settings;
+    private readonly TimeProvider _clock;
 
     public SetServerOwnedEndpoint(
         ILogger log,
         IReaparrDbContext dbContext,
         ICommandExecutor commandExecutor,
+        IServerSettingsModule settings,
+        TimeProvider clock,
         ITelemetry telemetry
     )
     {
@@ -34,6 +38,8 @@ public class SetServerOwnedEndpoint : Endpoint<SetServerOwnedRequest, ResultDTO<
         _dbContext = dbContext;
         _commandExecutor = commandExecutor;
         _telemetry = telemetry;
+        _settings = settings;
+        _clock = clock;
     }
 
     public override void Configure()
@@ -89,7 +95,7 @@ public class SetServerOwnedEndpoint : Endpoint<SetServerOwnedRequest, ResultDTO<
             .ToListAsync(ct);
         if (libraries.Count == 0)
         {
-            await Send.FluentResult(Result.Ok(plexServer), x => x.ToDTO(), ct);
+            await Send.FluentResult(Result.Ok(plexServer), x => x.ToServerDTO(_settings, _clock), ct);
             return;
         }
 
@@ -121,6 +127,6 @@ public class SetServerOwnedEndpoint : Endpoint<SetServerOwnedRequest, ResultDTO<
             return;
         }
 
-        await Send.FluentResult(Result.Ok(plexServer), x => x.ToDTO(), ct);
+        await Send.FluentResult(Result.Ok(plexServer), x => x.ToServerDTO(_settings, _clock), ct);
     }
 }

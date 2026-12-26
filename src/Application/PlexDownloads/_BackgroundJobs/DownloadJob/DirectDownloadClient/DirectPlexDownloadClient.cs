@@ -382,6 +382,8 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                         if (completionSource.Task.IsCompleted)
                         {
                             var completionArgs = await completionSource.Task;
+                            if (completionArgs.Cancelled && token.IsCancellationRequested)
+                                return ResultExtensions.TaskIsCancelled(nameof(Start));
                             latestCallbackSnapshot =
                                 completionArgs.Error is TaskCanceledException
                                     ? (completionArgs.UserState as DownloadPackage)?.ToSnapshot()

@@ -22,11 +22,17 @@ public class SetServerEnabledEndpoint : Endpoint<SetServerEnabledRequest, Result
     private readonly IReaparrDbContext _dbContext;
     private readonly ICommandExecutor _commandExecutor;
     private readonly ITelemetry _telemetry;
+    private readonly IServerSettingsModule _settings;
+    private readonly TimeProvider _clock;
+    private readonly IDownloadQueue _downloadQueue;
 
     public SetServerEnabledEndpoint(
         ILogger log,
         IReaparrDbContext dbContext,
         ICommandExecutor commandExecutor,
+        IServerSettingsModule settings,
+        TimeProvider clock,
+        IDownloadQueue downloadQueue,
         ITelemetry telemetry
     )
     {
@@ -34,6 +40,9 @@ public class SetServerEnabledEndpoint : Endpoint<SetServerEnabledRequest, Result
         _dbContext = dbContext;
         _commandExecutor = commandExecutor;
         _telemetry = telemetry;
+        _settings = settings;
+        _clock = clock;
+        _downloadQueue = downloadQueue;
     }
 
     public override void Configure()
@@ -126,6 +135,9 @@ public class SetServerEnabledEndpoint : Endpoint<SetServerEnabledRequest, Result
 
         if (updateCount > 0 && previousIsEnabled != req.IsEnabled)
         {
+            if (req.IsEnabled && _settings.GetDownloadSchedule(machineIdentifier) is { Enabled: true })
+                (await _downloadQueue.CheckDownloadQueue([plexServer.Id], CancellationToken.None)).LogIfFailed();
+
             _telemetry.PlexServerChanged(
                 req.IsEnabled ? TelemetryAction.Enabled : TelemetryAction.Disabled,
                 plexServer.Id,
@@ -140,6 +152,6 @@ public class SetServerEnabledEndpoint : Endpoint<SetServerEnabledRequest, Result
             return;
         }
 
-        await Send.FluentResult(Result.Ok(plexServer), x => x.ToDTO(), ct);
+        await Send.FluentResult(Result.Ok(plexServer), x => x.ToServerDTO(_settings, _clock), ct);
     }
 }

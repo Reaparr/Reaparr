@@ -1015,6 +1015,7 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
 
     [Test]
     [Arguments(false, DownloadStatus.Queued)]
+    [Arguments(true, DownloadStatus.Queued)]
     [Arguments(true, DownloadStatus.AutoPaused)]
     public async Task ShouldKeepFileEligibleWithoutStartingClient_WhenServerPauseWins(
         bool duringSelection,

@@ -52,21 +52,13 @@ public class PausePlexServerDownloadsCommandHandler : ICommandHandler<PausePlexS
         if (updated == 0)
             return ResultExtensions.EntityNotFound(nameof(PlexServer), command.PlexServerId).LogError();
 
-        var result = Result.Ok();
-        var downloadingKeys = await _downloadTaskScheduler.GetCurrentlyDownloadingKeysByServer(command.PlexServerId);
-        foreach (var downloadKey in downloadingKeys)
-        {
-            var pauseResult = await _commandExecutor.Send(
-                new PauseDownloadTaskCommand(downloadKey.Id),
-                cancellationToken
-            );
-            if (pauseResult.IsCancelledOrFailed)
-            {
-                result.WithErrors(pauseResult.Errors);
-                if (pauseResult.IsCancelled)
-                    break;
-            }
-        }
+        // The hold is committed. A disconnected browser must not leave the active transfer running.
+        var result = await PauseActiveDownloadsAsync(
+            command.PlexServerId,
+            _downloadTaskScheduler,
+            _commandExecutor,
+            CancellationToken.None
+        );
 
         // Keep the server paused so a failed stop cannot admit more downloads.
         if (result.IsCancelledOrFailed)
@@ -79,6 +71,31 @@ public class PausePlexServerDownloadsCommandHandler : ICommandHandler<PausePlexS
                 plexServer.Name,
                 command.PlexServerId
             );
+
+        return result;
+    }
+
+    internal static async Task<Result> PauseActiveDownloadsAsync(
+        int serverId,
+        IDownloadTaskScheduler scheduler,
+        ICommandExecutor commands,
+        CancellationToken cancellationToken
+    )
+    {
+        var result = Result.Ok();
+        foreach (var key in await scheduler.GetCurrentlyDownloadingKeysByServer(serverId))
+        {
+            var pause = await commands.Send(
+                new PauseDownloadTaskCommand(key.Id, AutoPause: true) { DownloadOnly = true },
+                cancellationToken
+            );
+            if (!pause.IsCancelledOrFailed)
+                continue;
+
+            result.WithErrors(pause.Errors);
+            if (pause.IsCancelled)
+                break;
+        }
 
         return result;
     }

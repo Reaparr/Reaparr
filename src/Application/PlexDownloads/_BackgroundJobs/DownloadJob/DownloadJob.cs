@@ -1,4 +1,4 @@
-﻿using Autofac.Features.Indexed;
+using Autofac.Features.Indexed;
 using Microsoft.Extensions.Hosting;
 
 namespace Reaparr.Application;
@@ -22,6 +22,8 @@ public class DownloadJob : IJob
     private readonly IIndex<PlexDownloadClientType, IPlexDownloadClient> _plexDownloadClientFactory;
     private readonly ITelemetry _telemetry;
     private readonly IHostApplicationLifetime _appLifetime;
+    private readonly IServerSettingsModule _serverSettings;
+    private readonly TimeProvider _timeProvider;
 
     public DownloadJob(
         ILogger log,
@@ -31,6 +33,8 @@ public class DownloadJob : IJob
         IEventPublisher eventPublisher,
         IIndex<PlexDownloadClientType, IPlexDownloadClient> plexDownloadClientFactory,
         IHostApplicationLifetime appLifetime,
+        IServerSettingsModule serverSettings,
+        TimeProvider timeProvider,
         ITelemetry telemetry
     )
     {
@@ -41,6 +45,8 @@ public class DownloadJob : IJob
         _eventPublisher = eventPublisher;
         _plexDownloadClientFactory = plexDownloadClientFactory;
         _appLifetime = appLifetime;
+        _serverSettings = serverSettings;
+        _timeProvider = timeProvider;
         _telemetry = telemetry;
     }
 
@@ -78,7 +84,14 @@ public class DownloadJob : IJob
                 return ResultExtensions.EntityNotFound(nameof(DownloadTaskFileBase), downloadTaskKey.Id).LogError();
             }
 
-            if (downloadTask.PlexServer!.IsDownloadsPausedByUser)
+            if (
+                await ServerDownloadCalendar.IsHeldAsync(
+                    _dbContext,
+                    _serverSettings,
+                    _timeProvider,
+                    downloadTaskKey.PlexServerId
+                )
+            )
                 return ResultExtensions.TaskIsCancelled(nameof(DownloadJob));
 
             if (!downloadTask.IsDownloadable || !CanStartDownload(downloadTask.DownloadStatus))
@@ -129,8 +142,16 @@ public class DownloadJob : IJob
                 return clientTypeResult.ToResult();
             }
 
-            // Client selection can outlive a pause or stop, including when Plex returns an error.
-            if (await _dbContext.IsDownloadsPausedByUser(downloadTask.PlexServerId))
+            // Client selection can outlive a pause, stop or window change, even when Plex returns an error.
+            if (
+                cancellationToken.IsCancellationRequested
+                || await ServerDownloadCalendar.IsHeldAsync(
+                    _dbContext,
+                    _serverSettings,
+                    _timeProvider,
+                    downloadTask.PlexServerId
+                )
+            )
                 return ResultExtensions.TaskIsCancelled(nameof(DownloadJob));
 
             var currentStatus = await _dbContext.GetDownloadTaskStatusAsync(downloadTaskKey, cancellationToken);
@@ -187,15 +208,22 @@ public class DownloadJob : IJob
                         nameof(downloadTaskKey),
                         downloadTaskKey
                     );
-                await plexDownloadClient.StopAsync();
+                // Quartz interruption is owned by the pause/stop/restart command. The cancelled
+                // client has already unwound; a second stop could overwrite its terminal state.
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    var stopped = await plexDownloadClient.StopAsync();
+                    if (stopped.IsCancelledOrFailed)
+                        return stopped.LogIfFailed();
 
-                await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-                    downloadTaskKey,
-                    _appLifetime.ApplicationStopping.IsCancellationRequested
-                        ? DownloadStatus.AutoPaused
-                        : DownloadStatus.Paused,
-                    CancellationToken.None
-                );
+                    await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
+                        downloadTaskKey,
+                        _appLifetime.ApplicationStopping.IsCancellationRequested
+                            ? DownloadStatus.AutoPaused
+                            : DownloadStatus.Paused,
+                        CancellationToken.None
+                    );
+                }
             }
             else if (startResult.IsFailed)
             {

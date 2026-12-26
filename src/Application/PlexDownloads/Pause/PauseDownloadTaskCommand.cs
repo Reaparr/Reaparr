@@ -8,6 +8,9 @@ namespace Reaparr.Application;
 public record PauseDownloadTaskCommand(Guid DownloadTaskGuid, bool AutoPause = false) : ICommand<Result>
 {
     internal IReadOnlySet<Guid>? SelectedDescendantIds { get; init; }
+
+    // Server holds stop Plex traffic, not a local move that won the race with cancellation.
+    internal bool DownloadOnly { get; init; }
 }
 
 public class PauseDownloadTaskCommandValidator : AbstractValidator<PauseDownloadTaskCommand>
@@ -175,6 +178,9 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
                     return await FinishAsync(continueMoveQueue);
             }
         }
+
+        if (command.DownloadOnly)
+            return await FinishAsync(false);
 
         // Interrupting a move runs its queue continuation. Pause waiting siblings before releasing that worker.
         while (fileTransferTasks.Count != 0 || activeMoves.Count != 0)

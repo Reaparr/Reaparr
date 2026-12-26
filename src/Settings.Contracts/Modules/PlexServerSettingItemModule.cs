@@ -26,6 +26,8 @@ public record PlexServerSettingItemModule : BaseSettingsModule<PlexServerSetting
         set => SetProperty(ref field, value);
     }
 
+    public ServerDownloadSchedule? DownloadSchedule { get; init; }
+
     public required bool AllowStreamDownloader
     {
         get;
