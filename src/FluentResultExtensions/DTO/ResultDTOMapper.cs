@@ -106,6 +106,10 @@ public static class ResultDTOMapper
         if (result.Has503ServiceUnavailableError())
             return StatusCodes.Status503ServiceUnavailable;
 
+        // An outbound request timed out, not the client sending its request to Reaparr.
+        if (result.HasStatusCode(StatusCodes.Status408RequestTimeout))
+            return StatusCodes.Status504GatewayTimeout;
+
         // Status Code 500 Internal Server Error
         return StatusCodes.Status500InternalServerError;
     }

@@ -1,6 +1,6 @@
 import { defineStore, acceptHMRUpdate } from 'pinia';
 import { reactive, computed, toRefs } from 'vue';
-import { defer, merge, type Observable, of, type Subscription } from 'rxjs';
+import { defer, merge, type Observable, of, type Subscription, throwError } from 'rxjs';
 import { catchError, finalize, map, startWith, switchMap, tap } from 'rxjs/operators';
 import type { DeletePlexServerJobUpdateDTO, PlexServerDTO, PlexServerDeletionDTO } from '@dto';
 import { StoreNames, type ISetupResult } from '@interfaces';
@@ -37,6 +37,8 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 	let listRevision = 0;
 	let appliedListRevision = 0;
 	let changedDuringSnapshot: Set<number> | undefined;
+	const scheduleTransitionTimers = new Map<number, ReturnType<typeof setTimeout>>();
+	const maxTimeoutDelay = 2_147_483_647;
 
 	// Actions
 	const telemetry = useTelemetry();
@@ -77,6 +79,7 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 						const i = state.servers.findIndex((x) => x.id === serverId);
 						if (i > -1) {
 							state.servers.splice(i, 1, result.value);
+							scheduleTransitionCheck(result.value);
 						}
 					}
 				}),
@@ -87,6 +90,12 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
      */
 		refreshPlexServers() {
 			return fetchAndSetPlexServers().pipe(map(() => [...state.servers]));
+		},
+		getServerLocation(serverId: number) {
+			return plexServerApi.getPlexServerLocationEndpoint(serverId, { handleErrorsLocally: true });
+		},
+		getServerCapabilities(serverId: number, cachedOnly = false) {
+			return plexServerApi.getPlexServerCapabilitiesEndpoint(serverId, { cachedOnly }, { handleErrorsLocally: true });
 		},
 		refreshDeletions() {
 			const changed = new Set<number>();
@@ -131,6 +140,7 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 							const i = state.servers.findIndex((x) => x.id === serverId);
 							if (i > -1) {
 								state.servers.splice(i, 1, response.value);
+								scheduleTransitionCheck(response.value);
 							}
 						}
 					}),
@@ -148,6 +158,7 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 							const i = state.servers.findIndex((x) => x.id === serverId);
 							if (i > -1) {
 								state.servers.splice(i, 1, response.value);
+								scheduleTransitionCheck(response.value);
 							}
 						}
 					}),
@@ -182,7 +193,18 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 				: plexServerApi.resumePlexServerDownloadsEndpoint(serverId);
 
 			return request$.pipe(
-				switchMap((response) => response.isSuccess ? actions.refreshPlexServer(serverId) : of(response)),
+				catchError((error) =>
+					actions.refreshPlexServer(serverId).pipe(
+						catchError(() => of(null)),
+						switchMap(() => throwError(() => error)),
+					),
+				),
+				switchMap((response) =>
+					actions.refreshPlexServer(serverId).pipe(
+						catchError(() => of(null)),
+						map(() => response),
+					),
+				),
 			);
 		},
 		$reset() {
@@ -193,6 +215,7 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 			deletedServers.clear();
 			missingServers.clear();
 			pendingDeletes.clear();
+			clearScheduleTransitionTimers();
 			appliedListRevision = ++listRevision;
 			changedDuringSnapshot = undefined;
 			Object.assign(state, cloneDeep(defaultState));
@@ -221,6 +244,7 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 						evictServerData(server.id);
 					}
 					state.servers = servers;
+					syncScheduleTransitionTimers(servers);
 
 					// Another client's scheduling attempt may have rolled back after the last list.
 					let restored = false;
@@ -258,6 +282,7 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 	}
 
 	function removeDeletedServer(serverId: number) {
+		clearScheduleTransitionTimer(serverId);
 		if (deletedServers.has(serverId)) return;
 		deletedServers.add(serverId);
 		pendingDeletes.delete(serverId);
@@ -268,10 +293,51 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 	}
 
 	function evictServerData(serverId: number) {
+		clearScheduleTransitionTimer(serverId);
 		useLibraryStore().removeServerLibraries(serverId);
 		useAccountStore().removeDeletedAccess();
 		serverConnectionStore.removeServerConnections(serverId);
 		useDownloadStore().removeServerDownloads(serverId);
+	}
+
+	function clearScheduleTransitionTimer(serverId: number) {
+		clearTimeout(scheduleTransitionTimers.get(serverId));
+		scheduleTransitionTimers.delete(serverId);
+	}
+
+	function clearScheduleTransitionTimers() {
+		for (const serverId of [...scheduleTransitionTimers.keys()]) clearScheduleTransitionTimer(serverId);
+	}
+
+	function syncScheduleTransitionTimers(servers: PlexServerDTO[]) {
+		const present = new Set(servers.map((server) => server.id));
+		for (const serverId of [...scheduleTransitionTimers.keys()]) {
+			if (!present.has(serverId)) clearScheduleTransitionTimer(serverId);
+		}
+		for (const server of servers) scheduleTransitionCheck(server);
+	}
+
+	function scheduleTransitionCheck(server: PlexServerDTO) {
+		clearScheduleTransitionTimer(server.id);
+		const nextChangeAt = server.downloadScheduleStatus?.nextChangeAt;
+		if (!nextChangeAt) return;
+		const target = Date.parse(nextChangeAt);
+		if (!Number.isFinite(target) || target <= Date.now()) return;
+
+		const arm = () => {
+			const remaining = target - Date.now();
+			if (remaining > maxTimeoutDelay) {
+				scheduleTransitionTimers.set(server.id, setTimeout(arm, maxTimeoutDelay));
+				return;
+			}
+			scheduleTransitionTimers.set(server.id, setTimeout(() => {
+				scheduleTransitionTimers.delete(server.id);
+				actions.refreshPlexServer(server.id).subscribe({
+					error: () => clearScheduleTransitionTimer(server.id),
+				});
+			}, Math.max(0, remaining)));
+		};
+		arm();
 	}
 
 	// Getters

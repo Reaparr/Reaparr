@@ -15,6 +15,156 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
         SetupDependencies(builder => builder.RegisterInstance(_clock).As<TimeProvider>());
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldReconcileBothWindowEdgesWithoutOtherEvents_AndRespectManualPauses(bool manuallyPaused)
+    {
+        await SetupDatabase(77901, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 2;
+            config.MovieDownloadTasksCount = 2;
+        });
+        var db = IDbContext;
+        var server = await db.PlexServers.SingleAsync(CancellationToken);
+        var files = await db.DownloadTaskMovieFile.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var active = files[0].ToKey();
+        var individual = files[1].ToKey();
+        await db.SetDownloadStatus(active, DownloadStatus.Downloading);
+        await db.SetDownloadStatus(individual, DownloadStatus.Paused);
+        // Unix epoch is Thursday. The current window closes at 00:01, then reopens at 00:03.
+        Mock.Mock<IServerSettingsModule>()
+            .Setup(x => x.GetDownloadSchedule(server.MachineIdentifier))
+            .Returns(
+                new ServerDownloadSchedule
+                {
+                    Enabled = true,
+                    TimeZone = "UTC",
+                    Windows =
+                    [
+                        new()
+                        {
+                            Days = [4],
+                            FromMinute = 0,
+                            UntilMinute = 1,
+                        },
+                        new()
+                        {
+                            Days = [4],
+                            FromMinute = 3,
+                            UntilMinute = 4,
+                        },
+                    ],
+                }
+            );
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler
+            .SetupSequence(x => x.GetCurrentlyDownloadingKeysByServer(server.Id))
+            .ReturnsAsync([active])
+            .ReturnsAsync([active])
+            .ReturnsAsync([]);
+        scheduler.Setup(x => x.StartDownloadTaskJob(active, It.IsAny<CancellationToken>())).ReturnOk();
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    new PauseDownloadTaskCommand(active.Id, true) { DownloadOnly = true },
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .Returns(async () =>
+            {
+                await db.SetDownloadStatus(active, DownloadStatus.AutoPaused);
+                return Result.Ok();
+            })
+            .Verifiable(Times.Once());
+        using var cancellation = new CancellationTokenSource();
+        var queue = Sut;
+        await queue.CheckDownloadQueueForAllServers(CancellationToken);
+        queue.Setup(cancellation.Token);
+        try
+        {
+            var close = await _clock.NextTimerAsync();
+            close.DueTime.ShouldBe(TimeSpan.FromMinutes(1));
+            _clock.Advance(close.DueTime);
+            close.Fire();
+            var open = await _clock.NextTimerAsync();
+            open.DueTime.ShouldBe(TimeSpan.FromMinutes(2));
+            Mock.Mock<ICommandExecutor>().Verify();
+            (await db.GetDownloadStatusAsync(active)).ShouldBe(DownloadStatus.AutoPaused);
+            scheduler.Verify(
+                x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
+                Times.Never()
+            );
+            if (manuallyPaused)
+                await db.PlexServers.ExecuteUpdateAsync(
+                    p => p.SetProperty(x => x.IsDownloadsPausedByUser, true),
+                    CancellationToken
+                );
+
+            _clock.DrainTimeReads();
+            _clock.Advance(open.DueTime);
+            open.Fire();
+            if (manuallyPaused)
+            {
+                // The worker reads the clock when the timer expires and again after processing the server.
+                await _clock.NextTimeReadAsync();
+                await _clock.NextTimeReadAsync();
+            }
+            else
+                (await _clock.NextTimerAsync()).DueTime.ShouldBe(TimeSpan.FromMinutes(1));
+        }
+        finally
+        {
+            await StopQueueAsync(queue, cancellation);
+        }
+        scheduler.Verify(
+            x => x.StartDownloadTaskJob(active, It.IsAny<CancellationToken>()),
+            manuallyPaused ? Times.Never() : Times.Once()
+        );
+        scheduler.Verify(x => x.StartDownloadTaskJob(individual, It.IsAny<CancellationToken>()), Times.Never());
+        (await db.GetDownloadStatusAsync(individual)).ShouldBe(DownloadStatus.Paused);
+        (await db.PlexServers.AsNoTracking().SingleAsync(CancellationToken)).IsDownloadsPausedByUser.ShouldBe(
+            manuallyPaused
+        );
+    }
+
+    [Test]
+    public async Task ShouldKeepInterruptedFileAheadOfQueuedWork_WhenServerResumesDuringCooldown()
+    {
+        await SetupDatabase(77902, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 2;
+            config.MovieDownloadTasksCount = 2;
+        });
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler.Setup(x => x.GetCurrentlyDownloadingKeysByServer(1)).ReturnsAsync([]);
+        scheduler
+            .Setup(x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
+            .ReturnOk();
+        var queue = Sut;
+        var interrupted = (await queue.CheckDownloadQueueServer(1, CancellationToken)).Value.ShouldNotBeNull();
+        await IDbContext.SetDownloadStatus(interrupted.ToKey(), DownloadStatus.AutoPaused);
+
+        _clock.Advance(TimeSpan.FromSeconds(59));
+        (await queue.CheckDownloadQueueServer(1, CancellationToken)).Value.ShouldBeNull();
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        (await queue.CheckDownloadQueueServer(1, CancellationToken))
+            .Value.ShouldNotBeNull()
+            .Id.ShouldBe(interrupted.Id);
+        scheduler.Verify(
+            x => x.StartDownloadTaskJob(interrupted.ToKey(), It.IsAny<CancellationToken>()),
+            Times.Exactly(2)
+        );
+        scheduler.Verify(
+            x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
+            Times.Exactly(2)
+        );
+    }
+
+    [Test]
     public async Task ShouldSkipRecentlyAttemptedQueuedTask_AndPickAnotherInsteadOnRapidReentry()
     {
         // Arrange
@@ -488,6 +638,8 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
             Log,
             Mock.Container.Resolve<IReaparrDbContextFactory>(),
             scheduler.Object,
+            Mock.Container.Resolve<IServerSettingsModule>(),
+            Mock.Container.Resolve<ICommandExecutor>(),
             _clock,
             telemetry
         );

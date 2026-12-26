@@ -11,8 +11,8 @@ using Reaparr.Data;
 namespace Reaparr.Data.Migrations;
 
 [DbContext(typeof(ReaparrDbContext))]
-[Migration("20261223225136_AddPlexServerDeletionState")]
-partial class _20261223225136_AddPlexServerDeletionState
+[Migration("20261225115646_AddPlexServerStateAndSnapshotsAndAccountSubscriptions")]
+partial class _20261225115646_AddPlexServerStateAndSnapshotsAndAccountSubscriptions
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -3833,6 +3833,14 @@ partial class _20261223225136_AddPlexServerDeletionState
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(0);
 
+                b.Property<string>("CapabilitiesJson")
+                    .HasColumnType("TEXT")
+                    .HasColumnOrder(26);
+
+                b.Property<DateTimeOffset?>("CapabilitiesUpdatedAt")
+                    .HasColumnType("TEXT")
+                    .HasColumnOrder(27);
+
                 b.Property<DateTime>("CreatedAt")
                     .HasColumnType("TEXT")
                     .HasColumnOrder(10);
@@ -3870,6 +3878,22 @@ partial class _20261223225136_AddPlexServerDeletionState
                 b.Property<DateTime>("LastSeenAt")
                     .HasColumnType("TEXT")
                     .HasColumnOrder(11);
+
+                b.Property<string>("LocationCity")
+                    .HasColumnType("TEXT")
+                    .HasColumnOrder(30);
+
+                b.Property<string>("LocationCountryCode")
+                    .HasColumnType("TEXT")
+                    .HasColumnOrder(29);
+
+                b.Property<string>("LocationPublicAddress")
+                    .HasColumnType("TEXT")
+                    .HasColumnOrder(28);
+
+                b.Property<string>("LocationTimeZone")
+                    .HasColumnType("TEXT")
+                    .HasColumnOrder(31);
 
                 b.Property<string>("MachineIdentifier")
                     .IsRequired()

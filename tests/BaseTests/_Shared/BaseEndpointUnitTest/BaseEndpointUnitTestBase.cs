@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Reaparr.PublicAPI;
+using Reaparr.Settings.Contracts;
 
 namespace Reaparr.BaseTests;
 
@@ -154,6 +155,9 @@ public abstract class BaseEndpointUnitTestBase<TEndpoint, TResponse> : BaseUnitT
                 s.AddSingleton(_ => Mock.Mock<IDownloadHubService>().Object);
                 s.AddSingleton(_ => Mock.Mock<INotificationHubService>().Object);
                 s.AddSingleton(_ => Mock.Mock<IDownloadTaskScheduler>().Object);
+                s.AddSingleton(_ => Mock.Mock<IDownloadQueue>().Object);
+                s.AddSingleton(_ => Mock.Mock<IServerSettingsModule>().Object);
+                s.AddSingleton(TimeProvider.System);
                 s.AddSingleton(_ => Mock.Container.Resolve<IPathProvider>());
                 s.AddSingleton(_ => Mock.Container.Resolve<IAppBuildInfo>());
                 s.AddSingleton(_ => Mock.Mock<IHostApplicationLifetime>().Object);

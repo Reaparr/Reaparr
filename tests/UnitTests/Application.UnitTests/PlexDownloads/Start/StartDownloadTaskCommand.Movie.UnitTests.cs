@@ -17,6 +17,46 @@ public class StartDownloadTaskCommandMovieUnitTests : BaseUnitTest<StartDownload
     }
 
     [Test]
+    public async Task ShouldKeepIndividualPause_WhenUserStartsOutsideAllowedWindow()
+    {
+        await SetupDatabase(77903, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.FirstAsync(CancellationToken);
+        await db.SetDownloadStatus(file.ToKey(), DownloadStatus.Paused);
+        var clock = new Mock<TimeProvider>();
+        clock.Setup(x => x.GetUtcNow()).Returns(DateTimeOffset.UnixEpoch);
+        Mock.Mock<IServerSettingsModule>()
+            .Setup(x => x.GetDownloadSchedule(It.IsAny<string>()))
+            .Returns(
+                new ServerDownloadSchedule
+                {
+                    Enabled = true,
+                    TimeZone = "Europe/Amsterdam",
+                    Windows =
+                    [
+                        new()
+                        {
+                            Days = [4],
+                            FromMinute = 120,
+                            UntilMinute = 180,
+                        },
+                    ],
+                }
+            );
+        var handler = Mock.Create<StartDownloadTaskCommandHandler>(new NamedParameter("timeProvider", clock.Object));
+
+        var result = await handler.ExecuteAsync(new StartDownloadTaskCommand(file.Id), CancellationToken);
+
+        result.IsFailed.ShouldBeTrue();
+        (await db.GetDownloadStatusAsync(file.ToKey())).ShouldBe(DownloadStatus.Paused);
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Verify(
+                x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
+                Times.Never()
+            );
+    }
+
+    [Test]
     public async Task ShouldHaveFailedResult_WhenServerIsPausedByUser()
     {
         // Arrange

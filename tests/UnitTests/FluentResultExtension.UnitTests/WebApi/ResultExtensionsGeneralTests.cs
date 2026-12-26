@@ -285,6 +285,29 @@ public class ResultExtensionsGeneralTests
     }
 
     [Test]
+    public void ShouldReturnGatewayTimeoutAndKeepUpstreamStatus_WhenConvertingRequestTimeoutToDto()
+    {
+        // Arrange
+        var timeout = ResultExtensions.Create408RequestTimeoutError("Plex request timed out");
+        var typed = timeout.ToResult<string>();
+
+        // Act
+        var plain = timeout.ToResultDTO();
+        var generic = typed.ToResultDTO();
+        var mapped = typed.ToResultDTO(value => value.Length);
+
+        // Assert
+        foreach (var dto in new[] { plain, generic, mapped })
+        {
+            dto.IsSuccess.ShouldBeFalse();
+            dto.StatusCode.ShouldBe(HttpCodes.Status504GatewayTimeout);
+            var error = dto.Errors.Single();
+            error.Message.ShouldBe("Plex request timed out");
+            error.Metadata[ResultExtensions.StatusCodeName].ShouldBe(HttpCodes.Status408RequestTimeout);
+        }
+    }
+
+    [Test]
     [Arguments(HttpCodes.Status401Unauthorized)]
     [Arguments(HttpCodes.Status601PlexAuthenticationFailed)]
     [Arguments((int)HttpStatusCode.Conflict)]

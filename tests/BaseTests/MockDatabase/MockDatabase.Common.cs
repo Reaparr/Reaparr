@@ -404,8 +404,39 @@ public static partial class MockDatabase
                     $"ALTER TABLE PlexServers ADD COLUMN DeletionState TEXT NOT NULL DEFAULT 'Active'"
                 );
 
+            var seedBeforeSnapshots =
+                targetMigration is not null
+                && config.ShouldHavePlexServer
+                && !await reaparrContext
+                    .Database.SqlQuery<int>(
+                        $"SELECT 1 AS Value FROM pragma_table_info('PlexServers') WHERE name = 'CapabilitiesJson'"
+                    )
+                    .AnyAsync();
+            if (seedBeforeSnapshots)
+                await reaparrContext.Database.ExecuteSqlAsync(
+                    $"""
+                    ALTER TABLE PlexServers ADD COLUMN CapabilitiesJson TEXT;
+                    ALTER TABLE PlexServers ADD COLUMN CapabilitiesUpdatedAt TEXT;
+                    ALTER TABLE PlexServers ADD COLUMN LocationPublicAddress TEXT;
+                    ALTER TABLE PlexServers ADD COLUMN LocationCountryCode TEXT;
+                    ALTER TABLE PlexServers ADD COLUMN LocationCity TEXT;
+                    ALTER TABLE PlexServers ADD COLUMN LocationTimeZone TEXT;
+                    """
+                );
+
             reaparrContext = await SeedDatabaseAsync(reaparrContext, seed, pathProvider, appRuntimeInfo, config);
 
+            if (seedBeforeSnapshots)
+                await reaparrContext.Database.ExecuteSqlAsync(
+                    $"""
+                    ALTER TABLE PlexServers DROP COLUMN CapabilitiesJson;
+                    ALTER TABLE PlexServers DROP COLUMN CapabilitiesUpdatedAt;
+                    ALTER TABLE PlexServers DROP COLUMN LocationPublicAddress;
+                    ALTER TABLE PlexServers DROP COLUMN LocationCountryCode;
+                    ALTER TABLE PlexServers DROP COLUMN LocationCity;
+                    ALTER TABLE PlexServers DROP COLUMN LocationTimeZone;
+                    """
+                );
             if (seedLegacyServers)
                 await reaparrContext.Database.ExecuteSqlAsync($"ALTER TABLE PlexServers DROP COLUMN DeletionState");
         }

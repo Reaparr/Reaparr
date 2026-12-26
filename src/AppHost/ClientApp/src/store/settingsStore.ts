@@ -1,10 +1,10 @@
 import Log from 'consola';
 import { defineStore, acceptHMRUpdate } from 'pinia';
-import { defer, of, Subject, type Observable, type Subscription } from 'rxjs';
+import { defer, from, of, Subject, type Observable, type Subscription } from 'rxjs';
 import { debounceTime, finalize, switchMap, tap, map, catchError } from 'rxjs/operators';
 import { reactive, computed, ref, toRefs } from 'vue';
 import { get, set } from '@vueuse/core';
-import { JobTypes, PlexMediaType, type PlexServerSettingItemModule, type SettingsModelDTO, ViewMode } from '@dto';
+import { JobTypes, PlexMediaType, type PlexServerSettingItemModule, type ServerDownloadSchedule, type SettingsModelDTO, ViewMode } from '@dto';
 import { useBackgroundJobsStore } from '@store';
 import { StoreNames, type ISetupResult } from '@interfaces';
 import { settingsApi } from '@api';
@@ -104,6 +104,7 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 	let refreshSubscription: Subscription | undefined;
 	let applyingSnapshot = false;
 	let confirmedSettings: SettingsModelDTO | undefined;
+	let pendingSettingsWrite: Promise<void> = Promise.resolve();
 	let refreshId = 0;
 	let appliedRefreshId = 0;
 	type SavedChanges = { before: SettingsModelDTO; saved: SettingsModelDTO };
@@ -144,11 +145,27 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 				);
 			});
 		},
-		saveSettings: (): Observable<SettingsModelDTO | null> => settingsApi.updateUserSettingsEndpoint(state).pipe(switchMap((settingsResult) => of(settingsResult?.value ?? null)), tap((settings) => {
+		saveSettings: (): Observable<SettingsModelDTO | null> => serializeSettingsWrite(() => settingsApi.updateUserSettingsEndpoint(state).pipe(switchMap((settingsResult) => of(settingsResult?.value ?? null)), tap((settings) => {
 			if (settings) {
 				actions.setSettingsState(settings);
 			}
-		})),
+		}))),
+		saveServerDownloadSchedule(machineIdentifier: string, schedule: ServerDownloadSchedule): Observable<boolean> {
+			return serializeSettingsWrite(() => {
+				const submitted = cloneDeep(state);
+				const beforeSave = confirmedSettings ?? cloneDeep(state);
+				mergeServerSettings(submitted, machineIdentifier, { downloadSchedule: cloneDeep(schedule) });
+				return settingsApi.updateUserSettingsEndpoint(submitted).pipe(
+					tap((result) => {
+						if (!result.isSuccess) return;
+						confirmSettingsSave(beforeSave, submitted);
+						applyServerScheduleToState(machineIdentifier, schedule);
+					}),
+					map((result) => result.isSuccess),
+					catchError(() => of(false)),
+				);
+			});
+		},
 		setSettingsState(settings: SettingsModelDTO) {
 			// Special handling to preserve reactivity of nested objects and arrays
 			Object.assign(state.generalSettings, settings.generalSettings);
@@ -276,16 +293,65 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 			const id = server.machineIdentifier;
 			if (before[id] && after[id]) mergeFields(server, before[id], after[id]);
 		}
+		const existing = new Set(target.serverSettings.data.map((server) => server.machineIdentifier));
+		for (const server of current.serverSettings.data) {
+			const id = server.machineIdentifier;
+			if (!before[id] && !existing.has(id)) {
+				target.serverSettings.data.push(cloneDeep(server));
+				existing.add(id);
+			}
+		}
 	}
 
-	function updateServerSettings(machineIdentifier: string, changes: Partial<Pick<PlexServerSettingItemModule, 'downloadSpeedLimit' | 'allowStreamDownloader'>>) {
-		const servers = state.serverSettings.data;
+	type ServerSettingsChanges = Partial<Pick<PlexServerSettingItemModule, 'downloadSpeedLimit' | 'allowStreamDownloader' | 'downloadSchedule'>>;
+	function mergeServerSettings(settings: SettingsModelDTO, machineIdentifier: string, changes: ServerSettingsChanges) {
+		const servers = settings.serverSettings.data;
 		const index = servers.findIndex((server) => server.machineIdentifier === machineIdentifier);
 		if (index === -1) {
 			servers.push({ machineIdentifier, plexServerName: '', downloadSpeedLimit: 0, allowStreamDownloader: false, ...changes });
 		} else {
 			servers.splice(index, 1, { ...servers[index]!, ...changes });
 		}
+	}
+
+	function updateServerSettings(machineIdentifier: string, changes: ServerSettingsChanges) {
+		mergeServerSettings(state, machineIdentifier, changes);
+	}
+
+	function applyServerScheduleToState(machineIdentifier: string, schedule: ServerDownloadSchedule) {
+		const existing = state.serverSettings.data.find((server) => server.machineIdentifier === machineIdentifier);
+		if (existing && isEqual(existing.downloadSchedule, schedule)) return;
+		applyingSnapshot = true;
+		try {
+			mergeServerSettings(state, machineIdentifier, { downloadSchedule: cloneDeep(schedule) });
+		} finally {
+			applyingSnapshot = false;
+		}
+	}
+
+	function confirmSettingsSave(beforeSave: SettingsModelDTO | undefined, submitted: SettingsModelDTO) {
+		if (beforeSave) {
+			for (const saves of pendingRefreshes) saves.push({ before: beforeSave, saved: submitted });
+		}
+		if (beforeSave && confirmedSettings && beforeSave !== confirmedSettings) {
+			const merged = cloneDeep(confirmedSettings);
+			preserveChanges(merged, beforeSave, submitted);
+			confirmedSettings = merged;
+		} else {
+			confirmedSettings = submitted;
+		}
+	}
+
+	function serializeSettingsWrite<T>(operationFactory: () => Observable<T>): Observable<T> {
+		return defer(() => {
+			const previous = pendingSettingsWrite;
+			const { promise: completed, resolve: release } = Promise.withResolvers<undefined>();
+			pendingSettingsWrite = previous.then(() => completed);
+			return from(previous).pipe(
+				switchMap(() => defer(operationFactory)),
+				finalize(() => release(undefined)),
+			);
+		});
 	}
 
 	function initializeAutoSave() {
@@ -296,25 +362,16 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 		settingsUpdatedSubscription = settingsUpdated.pipe(
 			debounceTime(500),
 			tap((settings) => Log.debug('Settings updated', settings)),
-			switchMap((settings) => {
+			switchMap(() => serializeSettingsWrite(() => {
 				const beforeSave = confirmedSettings;
-				const submitted = cloneDeep(settings);
+				const submitted = cloneDeep(state);
 				return settingsApi.updateUserSettingsEndpoint(submitted).pipe(
 					tap((result) => {
 						if (!result.isSuccess) return;
-						if (beforeSave) {
-							for (const saves of pendingRefreshes) saves.push({ before: beforeSave, saved: submitted });
-						}
-						if (beforeSave && confirmedSettings && beforeSave !== confirmedSettings) {
-							const merged = cloneDeep(confirmedSettings);
-							preserveChanges(merged, beforeSave, submitted);
-							confirmedSettings = merged;
-						} else {
-							confirmedSettings = submitted;
-						}
+						confirmSettingsSave(beforeSave, submitted);
 					}),
 				);
-			}),
+			})),
 		)
 			.subscribe();
 

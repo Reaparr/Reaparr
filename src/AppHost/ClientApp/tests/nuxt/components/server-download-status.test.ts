@@ -1,0 +1,87 @@
+import { useNuxtApp } from '#app';
+import { fireEvent, waitFor } from '@testing-library/dom';
+import { h, nextTick, render } from 'vue';
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { baseSetup, baseVars, getAxiosMock } from '@services-test-base';
+import { generatePlexServers, generateResultDTO } from '@mock';
+import { PlexServerPaths } from '@api-urls';
+import { useServerStore } from '@store';
+import ServerDownloadStatus from '@/components/Views/Downloads/ServerDownloadStatus.vue';
+
+describe('ServerDownloadStatus', () => {
+	let container: HTMLElement | undefined;
+	let { mock } = baseVars();
+
+	beforeAll(() => baseSetup());
+	beforeEach(() => {
+		mock = getAxiosMock();
+		useNuxtApp().vueApp.runWithContext(() => useServerStore()).$reset();
+	});
+	afterEach(() => {
+		if (container) {
+			render(null, container);
+			container.remove();
+			container = undefined;
+		}
+		useNuxtApp().vueApp.runWithContext(() => useServerStore()).$reset();
+		mock.restore();
+		vi.restoreAllMocks();
+	});
+
+	function getControl<T extends Element = HTMLElement>(selector: string): T {
+		if (!container) throw new Error('Component is not mounted');
+		const element = container.querySelector<T>(selector);
+		if (!element) throw new Error(`Missing element: ${selector}`);
+		return element;
+	}
+
+	test('Should show mixed pause reasons and server-local next start, then resume with busy protection', async () => {
+		// Arrange
+		const server = generatePlexServers({ config: { seed: 77920, plexServerCount: 1 } })[0]!;
+		const pending = Promise.withResolvers<[number, unknown]>();
+		mock.onPut(PlexServerPaths.resumePlexServerDownloadsEndpoint(server.id)).reply(() => pending.promise);
+		mock.onGet(PlexServerPaths.getPlexServerByIdEndpoint(server.id)).reply(200, generateResultDTO(server));
+		const appContext = useNuxtApp().vueApp._context;
+		container = document.createElement('div');
+		document.body.append(container);
+		const vnode = h(ServerDownloadStatus, {
+			plexServerId: server.id,
+			isDownloadsPausedByUser: true,
+			downloadScheduleStatus: {
+				timeZone: 'America/New_York',
+				isAllowed: false,
+				nextChangeAt: '2026-12-27T07:30:00.000Z',
+			},
+		});
+		vnode.appContext = appContext;
+		render(vnode, container);
+		await nextTick();
+
+		// Assert: both holds are reported and the next start uses the server time zone, not the browser time zone.
+		expect(getControl('[data-cy="server-download-status-paused-manually"]').textContent).toContain('Paused manually');
+		expect(getControl('[data-cy="server-download-status-outside-window"]').textContent).toContain(
+			'Outside allowed download windows',
+		);
+		const nextChange = getControl('[data-cy="server-download-status-next-change"]').textContent ?? '';
+		expect(nextChange).toContain('2:30');
+		expect(nextChange).toContain('America/New_York');
+		expect(nextChange).not.toContain('7:30');
+		const button = getControl<HTMLButtonElement>('[data-cy="server-download-status-toggle"]');
+		expect(button.textContent).toContain('Resume');
+
+		// Act: resume once, then ignore repeat clicks while the request is pending.
+		fireEvent.click(button);
+		await nextTick();
+		expect(button.disabled).toBe(true);
+		fireEvent.click(button);
+		await nextTick();
+		expect(mock.history.put.map((request) => request.url)).toEqual([
+			PlexServerPaths.resumePlexServerDownloadsEndpoint(server.id),
+		]);
+		pending.resolve([200, generateResultDTO({})]);
+		await waitFor(() => expect(button.disabled).toBe(false));
+		expect(mock.history.get.map((request) => request.url)).toContain(
+			PlexServerPaths.getPlexServerByIdEndpoint(server.id),
+		);
+	});
+});

@@ -47,6 +47,26 @@
 				@update:model-value="onAllowStreamDownloaderChanged" />
 		</HelpRow>
 
+		<!-- Pause / Resume Downloads -->
+		<HelpRow
+			class="server-config-row"
+			:label="$t('components.server-download-status.settings-label')"
+			:title="$t('components.server-download-status.settings-title')"
+			:text="$t('components.server-download-status.settings-text')">
+			<ServerDownloadStatus
+				:plex-server-id="plexServer.id"
+				:is-downloads-paused-by-user="plexServer.isDownloadsPausedByUser"
+				:download-schedule-status="plexServer.downloadScheduleStatus" />
+		</HelpRow>
+
+		<!-- Download Schedule -->
+		<div class="server-config-row q-mt-md">
+			<ServerDownloadScheduleEditor
+				:key="plexServer.machineIdentifier"
+				:plex-server="plexServer"
+				@saved="onScheduleSaved" />
+		</div>
+
 		<!-- Download Speed Limit -->
 		<HelpRow
 			class="server-config-row"
@@ -133,6 +153,10 @@ function onServerOwnedChanged(value: boolean) {
 	useSubscription(serverStore.setServerOwned(props.plexServer.id, value)
 		.pipe(finalize(() => set(savingOwned, false)))
 		.subscribe());
+}
+function onScheduleSaved() {
+	if (!props.plexServer) return;
+	useSubscription(serverStore.refreshPlexServer(props.plexServer.id).subscribe());
 }
 </script>
 

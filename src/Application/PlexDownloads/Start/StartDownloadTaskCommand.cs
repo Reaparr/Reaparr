@@ -21,6 +21,8 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
     ];
 
     private readonly IReaparrDbContext _dbContext;
+    private readonly IServerSettingsModule _serverSettings;
+    private readonly TimeProvider _timeProvider;
     private readonly ICommandExecutor _commandExecutor;
     private readonly IDownloadTaskUpdateDispatcher _downloadTaskUpdateDispatcher;
     private readonly IEventPublisher _eventPublisher;
@@ -29,6 +31,8 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
 
     public StartDownloadTaskCommandHandler(
         IReaparrDbContext dbContext,
+        IServerSettingsModule serverSettings,
+        TimeProvider timeProvider,
         ICommandExecutor commandExecutor,
         IDownloadTaskUpdateDispatcher downloadTaskUpdateDispatcher,
         IEventPublisher eventPublisher,
@@ -37,6 +41,8 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
     )
     {
         _dbContext = dbContext;
+        _serverSettings = serverSettings;
+        _timeProvider = timeProvider;
         _commandExecutor = commandExecutor;
         _downloadTaskUpdateDispatcher = downloadTaskUpdateDispatcher;
         _eventPublisher = eventPublisher;
@@ -82,9 +88,17 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
             }
         }
 
-        if (await _dbContext.IsDownloadsPausedByUser(nextDownloadTaskKey.PlexServerId))
+        if (
+            nextDownloadTask.DownloadTaskPhase is DownloadTaskPhase.None or DownloadTaskPhase.Downloading
+            && await ServerDownloadCalendar.IsHeldAsync(
+                _dbContext,
+                _serverSettings,
+                _timeProvider,
+                nextDownloadTaskKey.PlexServerId
+            )
+        )
         {
-            return Result.Fail("Download tasks cannot be started while the server is paused by the user").LogWarning();
+            return Result.Fail("Downloads are paused for this server or outside its allowed windows").LogWarning();
         }
 
         await _dbContext.CreateDownloadClientLog(
