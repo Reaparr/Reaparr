@@ -3,6 +3,98 @@ namespace Reaparr.Application.UnitTests;
 public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<DeleteDownloadTaskFilesCommand>
 {
     [Test]
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task ShouldOnlyDiscardOwnedBytes_WhenRemovingMovieFromQueue(bool started, bool shared)
+    {
+        await SetupDatabase(84033, config => config.MovieDownloadTasksCount = 2);
+        var db = IDbContext;
+        var movies = await db.DownloadTaskMovieFile.AsTracking().OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+        var target = movies[0];
+        var other = movies[1];
+        target.DownloadStatus = started ? DownloadStatus.Paused : DownloadStatus.Queued;
+        target.DataReceived = started ? 2 : 0;
+        other.DownloadStatus = DownloadStatus.Paused;
+        other.DataReceived = 2;
+        other.DirectoryMeta.DownloadRootPath = target.DirectoryMeta.DownloadRootPath;
+        other.DirectoryMeta.MovieFolder = target.DirectoryMeta.MovieFolder;
+        other.FileName = shared ? target.FileName : "other.mkv";
+        db.Entry(other).State = EntityState.Modified;
+        await db.SaveChangesAsync(CancellationToken);
+        (other.DownloadFilePath == target.DownloadFilePath).ShouldBe(shared);
+        var plain = target.DownloadFilePath.RemoveReapTempSuffix();
+        byte[] retained = [11, 12, 13];
+        byte[] bytes = [23, 24];
+        SetupFileSystem(fs =>
+        {
+            fs.AddFile(plain, new MockFileData(retained));
+            fs.AddFile(target.DownloadFilePath, new MockFileData(bytes));
+            if (!shared)
+                fs.AddFile(other.DownloadFilePath, new MockFileData(bytes));
+        });
+
+        var result = await TestHandlerExecuteAsync(
+            new DeleteDownloadTaskFilesCommand([target.ToKey()]) { PartialsOnly = true }
+        );
+
+        (result.IsSuccess, result.Errors.Count).ShouldBe((true, 0));
+        var file = Mock.Container.Resolve<IFile>();
+        (await file.ReadAllBytesAsync(plain, CancellationToken)).ShouldBe(retained);
+        (await file.ReadAllBytesAsync(other.DownloadFilePath, CancellationToken)).ShouldBe(bytes);
+        if (started && !shared)
+            file.Exists(target.DownloadFilePath).ShouldBeFalse();
+        else
+            (await file.ReadAllBytesAsync(target.DownloadFilePath, CancellationToken)).ShouldBe(bytes);
+        var owner = (await db.GetDownloadTaskFileAsync(other.ToKey(), CancellationToken)).ShouldNotBeNull();
+        (owner.DownloadStatus, owner.DataReceived).ShouldBe((DownloadStatus.Paused, 2L));
+    }
+
+    [Test]
+    public async Task ShouldNotUseAnotherSelectedPhotosProgressToDeleteAnUnstartedPartial()
+    {
+        await SetupDatabase(88119, config =>
+        {
+            config.PlexPhotoLibraryCount = 1;
+            config.PhotoFolderDownloadTasksCount = 1;
+            config.PhotoImageDownloadTasksCount = 2;
+        });
+        var db = IDbContext;
+        var photos = await db.DownloadTaskPhotoImageFiles.AsTracking().OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+        var started = photos[0];
+        var unstarted = photos[1];
+        started.DownloadDirectory.ShouldBe(unstarted.DownloadDirectory);
+        started.FileName = "Trip.jpg";
+        unstarted.FileName = OperatingSystem.IsWindows() ? "Other.jpg" : "trip.jpg";
+        started.DownloadStatus = unstarted.DownloadStatus = DownloadStatus.Paused;
+        started.DataReceived = 2;
+        unstarted.DataReceived = 0;
+        await db.SaveChangesAsync(CancellationToken);
+        byte[] retained = [8, 9];
+        SetupFileSystem(fs =>
+        {
+            fs.AddFile(started.DownloadFilePath, new MockFileData(new byte[] { 1, 2 }));
+            fs.AddFile(unstarted.DownloadFilePath, new MockFileData(retained));
+        });
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Setup(x => x.OnStatusChangedAsync(started.ToKey(), DownloadStatus.Stopped, CancellationToken.None))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        var result = await TestHandlerExecuteAsync(
+            new DeleteDownloadTaskFilesCommand([started.ToKey(), unstarted.ToKey()]) { PartialsOnly = true }
+        );
+
+        (result.IsSuccess, result.Errors.Count).ShouldBe((true, 0));
+        var file = Mock.Container.Resolve<IFile>();
+        file.Exists(started.DownloadFilePath).ShouldBeFalse();
+        (await file.ReadAllBytesAsync(unstarted.DownloadFilePath, CancellationToken)).ShouldBe(retained);
+        (await db.GetDownloadStatusAsync(started.ToKey())).ShouldBe(DownloadStatus.Stopped);
+        (await db.GetDownloadStatusAsync(unstarted.ToKey())).ShouldBe(DownloadStatus.Paused);
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+    }
+
+    [Test]
     public async Task ShouldDeletePlainFileFromDownloadDirectory_WhenTaskIsCompleted()
     {
         // Arrange
@@ -1075,7 +1167,7 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
                 .Verifiable(Times.Once());
 
         // Act
-        var result = await TestHandlerExecuteAsync(new DeleteDownloadTaskFilesCommand(keys) { PartialOnly = true });
+        var result = await TestHandlerExecuteAsync(new DeleteDownloadTaskFilesCommand(keys) { SkipCompletedFiles = true });
 
         // Assert
         result.IsSuccess.ShouldBeTrue(result.ToString());
@@ -1210,7 +1302,7 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
 
         // Act
         var result = await TestHandlerExecuteAsync(
-            new DeleteDownloadTaskFilesCommand([key]) { PartialOnly = partialOnly }
+            new DeleteDownloadTaskFilesCommand([key]) { SkipCompletedFiles = partialOnly }
         );
 
         // Assert

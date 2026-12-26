@@ -40,7 +40,7 @@ public class DeleteDownloadTaskEndpointUnitTests
             .Verifiable(Times.Once());
 
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(new StopDownloadTaskCommand(episodeFile), CancellationToken))
+            .Setup(x => x.Send(new StopDownloadTaskCommand(episodeFile) { PartialsOnly = true }, CancellationToken))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
@@ -558,6 +558,7 @@ public class DeleteDownloadTaskEndpointUnitTests
         var show = await db.DownloadTaskTvShow.SingleAsync(CancellationToken);
         var target = await db.DownloadTaskTvShowEpisodeFile.AsTracking().SingleAsync(CancellationToken);
         target.DownloadStatus = DownloadStatus.Paused;
+        target.DataReceived = 3;
         target.DirectoryMeta.DownloadRootPath = Mock
             .Container.Resolve<IPathProvider>()
             .DefaultDownloadsDestinationFolder;

@@ -89,7 +89,7 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
         var photoIds = selectedFiles.Where(x => x.Type == DownloadTaskType.PhotoAsset).Select(x => x.Id).ToHashSet();
         foreach (var key in keys)
         {
-            // A second Stop on an explicitly selected child would also remove its plain file.
+            // The parent already covers explicitly selected children.
             if (descendants.Contains(key.Id))
                 continue;
             var photo = key.Type is DownloadTaskType.PhotoFolder or DownloadTaskType.PhotoAsset;
@@ -108,6 +108,7 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
                 : await _commandExecutor.Send(
                     new StopDownloadTaskCommand(key)
                     {
+                        PartialsOnly = true,
                         SelectedDescendantIds = expanded.Contains(key.Id) ? descendants : null,
                     },
                     ct
@@ -163,7 +164,7 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
             if (cleanup.Count > 0)
             {
                 var cleanupResult = await _commandExecutor.Send(
-                    new DeleteDownloadTaskFilesCommand(cleanup) { PartialOnly = true },
+                    new DeleteDownloadTaskFilesCommand(cleanup) { PartialsOnly = true },
                     ct
                 );
                 if (cleanupResult.IsCancelledOrFailed)
@@ -242,80 +243,11 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
             async (db, token) =>
             {
                 var files = await db.GetDownloadTaskFilesAsync(candidates, includeDisabledLibraries: true, token);
-                var unique = new Dictionary<string, DownloadTaskFileBase>(StringComparer.OrdinalIgnoreCase);
-                var shared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var file in files)
-                {
-                    if (
-                        !statuses.Contains(file.DownloadStatus)
-                        || !Path.IsPathFullyQualified(file.DirectoryMeta.DownloadRootPath)
-                        || string.IsNullOrEmpty(file.DownloadDirectory)
-                        || string.IsNullOrWhiteSpace(file.FileName)
-                        || Path.GetFileName(file.FileName) != file.FileName
-                    )
-                        continue;
-                    if (file.DownloadStatus != DownloadStatus.Stopped)
-                    {
-                        var category = Path.GetFullPath(
-                            file.DirectoryMeta.GetDownloadCategoryDirectory(file.DownloadTaskType)
-                        );
-                        var current = Path.GetFullPath(file.DownloadFilePath);
-                        var legacy = Path.GetFullPath(file.GetLegacyPartialPath());
-                        var saved = file.DirectDownloadSnapshot is { Chunks.Count: > 0 } snapshot
-                            ? Path.GetFullPath(snapshot.FileName + snapshot.DownloadingFileExtension)
-                            : null;
-                        AddSource(current);
-                        if (legacy != current)
-                            AddSource(legacy);
-
-                        void AddSource(string path)
-                        {
-                            if (
-                                path.StartsWith(category + Path.DirectorySeparatorChar, StringComparison.Ordinal)
-                                && (saved is null || saved == path)
-                            )
-                                AddCandidate(path);
-                        }
-                    }
-
-                    // If unlinking staging failed after removing the source, a retry sees a stopped row.
-                    if (
-                        file.DownloadStatus
-                            is DownloadStatus.MovePaused
-                                or DownloadStatus.AutoMovePaused
-                                or DownloadStatus.Stopped
-                        && Path.IsPathFullyQualified(file.DirectoryMeta.DestinationRootPath)
-                    )
-                    {
-                        var root = Path.GetFullPath(file.DirectoryMeta.DestinationRootPath);
-                        if (!Path.EndsInDirectorySeparator(root))
-                            root += Path.DirectorySeparatorChar;
-                        var stage = Path.GetFullPath(
-                            MoveFileWithResumeCommandHandler.GetStagingPath(file.DestinationFilePath, file.Id)
-                        );
-                        if (stage.StartsWith(root, StringComparison.Ordinal))
-                            AddCandidate(stage);
-                    }
-
-                    void AddCandidate(string path)
-                    {
-                        if (!unique.TryAdd(path, file))
-                            shared.Add(path);
-                    }
-                }
-                if (unique.Count == 0)
-                    return;
-
-                await ProtectOwners(db.DownloadTaskTvShowEpisodeFile, DownloadTaskType.EpisodeData);
-                await ProtectOwners(db.DownloadTaskMusicTrackFiles, DownloadTaskType.MusicTrackData);
-                await ProtectOwners(db.DownloadTaskMovieFile, DownloadTaskType.MovieData);
-                await ProtectOwners(db.DownloadTaskOtherVideoFiles, DownloadTaskType.OtherVideoData);
-                await ProtectOwners(db.DownloadTaskPhotoImageFiles, DownloadTaskType.PhotoAsset);
+                files.RemoveAll(x => !statuses.Contains(x.DownloadStatus));
+                var partials = await _outputs.GetOwnedPartialsAsync(db, files, token);
                 var reset = new HashSet<Guid>();
-                foreach (var (path, file) in unique)
+                foreach (var (path, file) in partials)
                 {
-                    if (shared.Contains(path))
-                        continue;
                     using var reservation = _outputs.TryReservePartial(path);
                     if (reservation is null || !_file.Exists(path))
                         continue;
@@ -323,66 +255,6 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
                         await db.ResetDownloadTaskProgress(file.ToKey(), DownloadStatus.Stopped, token);
                     _file.Delete(path);
                     removed.Add((file, path));
-                }
-
-                async Task ProtectOwners<T>(IQueryable<T> query, DownloadTaskType type)
-                    where T : DownloadTaskFileBase
-                {
-                    var owners = await query
-                        .IgnoreQueryFilters()
-                        .Select(x => new
-                        {
-                            x.Id,
-                            x.DirectoryMeta,
-                            x.FileName,
-                            x.DirectDownloadSnapshot,
-                        })
-                        .ToListAsync(token);
-                    foreach (var owner in owners)
-                    {
-                        var directory = owner.DirectoryMeta.GetDownloadDirectory(type);
-                        if (!string.IsNullOrEmpty(directory))
-                        {
-                            Protect(Path.Combine(directory, owner.FileName));
-                            if (owner.FileName.TryClampDownloadFileName(directory) is { } name)
-                            {
-                                var plain = Path.Combine(directory, name);
-                                Protect(plain);
-                                var partial = Path.GetFullPath(plain + FilePathExtensions.TempDownloadFileSuffix);
-                                if (unique.TryGetValue(partial, out var currentOwner) && currentOwner.Id != owner.Id)
-                                    shared.Add(partial);
-                            }
-                            var legacy = Path.GetFullPath(
-                                Path.Combine(
-                                    directory,
-                                    Path.GetFileName(owner.FileName) + FilePathExtensions.TempDownloadFileSuffix
-                                )
-                            );
-                            if (unique.TryGetValue(legacy, out var selected) && selected.Id != owner.Id)
-                                shared.Add(legacy);
-                        }
-                        var destination = owner.DirectoryMeta.GetDestinationDirectory(type);
-                        if (!string.IsNullOrEmpty(destination))
-                        {
-                            Protect(Path.Combine(destination, owner.FileName));
-                            if (owner.FileName.TryClampDownloadFileName(destination) is { } destinationName)
-                                Protect(Path.Combine(destination, destinationName));
-                        }
-                        if (owner.DirectDownloadSnapshot is { } snapshot && !string.IsNullOrEmpty(snapshot.FileName))
-                        {
-                            Protect(snapshot.FileName);
-                            var saved = Path.GetFullPath(snapshot.FileName + snapshot.DownloadingFileExtension);
-                            if (unique.TryGetValue(saved, out var selected) && selected.Id != owner.Id)
-                                shared.Add(saved);
-                        }
-                    }
-                }
-
-                void Protect(string path)
-                {
-                    var normalized = Path.GetFullPath(path);
-                    if (unique.ContainsKey(normalized))
-                        shared.Add(normalized);
                 }
             },
             CancellationToken.None

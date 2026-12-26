@@ -3,6 +3,128 @@ namespace Reaparr.IntegrationTests;
 public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
 {
     [Test]
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task ShouldKeepOriginalMovie_WhenRemovingRepeatAfterClearingHistory(bool started, bool stopFirst)
+    {
+        using var container = await CreateContainer(231162, config =>
+        {
+            config.DatabaseOptions = options =>
+            {
+                options.PlexAccountCount = 1;
+                options.PlexServerCount = 1;
+                options.PlexMovieLibraryCount = 1;
+                options.MovieCount = 1;
+                options.DownloadFileSizeInMb = 1;
+            };
+            config.HttpClientOptions = (handler, _) => handler.SetupIdentityRequest(new Seed(231162));
+        });
+        using var db = container.DbContext;
+        var movie = await db.PlexMovies.SingleAsync(CancellationToken);
+        await db.PlexServers.ExecuteUpdateAsync(
+            p => p.SetProperty(x => x.IsDownloadsPausedByUser, true),
+            CancellationToken
+        );
+        using var client = container.GetApiClient();
+        await client.SignIn();
+        var selection = new DownloadMediaDTO
+        {
+            MediaIds = [movie.Id],
+            Qualities = [],
+            PlexServerId = movie.PlexServerId,
+            PlexLibraryId = movie.PlexLibraryId,
+            Type = PlexMediaType.Movie,
+            SelectionKind = null,
+            KeepCompletedInDownloadFolder = true,
+        };
+        static async Task<DownloadTaskMovieFile> QueueAsync(
+            IReaparrDbContext db,
+            HttpClient client,
+            DownloadMediaDTO selection
+        )
+        {
+            var created = await client.POSTAsync<
+                CreateDownloadTasksEndpoint,
+                CreateDownloadTasksEndpointRequest,
+                ResultDTO<DownloadTaskCreationReportDTO>
+            >(new CreateDownloadTasksEndpointRequest { Request = new CreateDownloadTasksRequest([selection]) });
+            created.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            (created.Result.IsSuccess, created.Result.Errors.Count).ShouldBe((true, 0));
+            created.Result.Value.ShouldNotBeNull().Movies.ShouldBe(1);
+            var file = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+            (file.DownloadStatus, file.DataReceived, file.DirectoryMeta.KeepCompletedInDownloadFolder).ShouldBe(
+                (DownloadStatus.Queued, 0L, true)
+            );
+            return file;
+        }
+
+        var original = await QueueAsync(db, client, selection);
+        var fs = container.Resolve<IFileSystem>();
+        fs.Directory.CreateDirectory(original.DownloadDirectory);
+        var plain = original.DownloadFilePath.RemoveReapTempSuffix();
+        var unrelated = Path.Combine(original.DownloadDirectory, "another.mkv");
+        var content = new byte[original.DataTotal];
+        content[0] = 37;
+        content[^1] = 71;
+        await fs.File.WriteAllBytesAsync(plain, content, CancellationToken);
+        await fs.File.WriteAllBytesAsync(unrelated, [13], CancellationToken);
+        await db.DownloadTaskMovieFile.ExecuteUpdateAsync(
+            p =>
+                p.SetProperty(x => x.DownloadStatus, DownloadStatus.Completed)
+                    .SetProperty(x => x.DataReceived, x => x.DataTotal),
+            CancellationToken
+        );
+        await db.DownloadTaskMovie.ExecuteUpdateAsync(
+            p => p.SetProperty(x => x.DownloadStatus, DownloadStatus.Completed),
+            CancellationToken
+        );
+        using var cleared = await client.DeleteAsync(
+            $"{ApiRoutes.DownloadController}/clear/{movie.PlexServerId}",
+            CancellationToken
+        );
+        cleared.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var report = await cleared.Deserialize<CountResponseDTO>();
+        (report.IsSuccess, report.Errors.Count, report.Value?.Count).ShouldBe((true, 0, (int?)1));
+        (await db.DownloadTaskMovieFile.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await fs.File.ReadAllBytesAsync(plain, CancellationToken)).ShouldBe(content);
+        var repeat = await QueueAsync(db, client, selection);
+        repeat.Id.ShouldNotBe(original.Id);
+        repeat.ParentId.ShouldNotBe(original.ParentId);
+        repeat.DownloadFilePath.ShouldBe(original.DownloadFilePath);
+        if (started)
+        {
+            await db.DownloadTaskMovieFile.ExecuteUpdateAsync(
+                p => p.SetProperty(x => x.DownloadStatus, DownloadStatus.Paused).SetProperty(x => x.DataReceived, 2L),
+                CancellationToken
+            );
+            await fs.File.WriteAllBytesAsync(repeat.DownloadFilePath, [1, 2], CancellationToken);
+        }
+        if (stopFirst)
+        {
+            using var stopped = await client.PutAsync(
+                $"{ApiRoutes.DownloadController}/stop/{repeat.Id}",
+                null,
+                CancellationToken
+            );
+            stopped.StatusCode.ShouldBe(HttpStatusCode.OK);
+            (await db.GetDownloadStatusAsync(repeat.ToKey())).ShouldBe(DownloadStatus.Stopped);
+            fs.File.Exists(repeat.DownloadFilePath).ShouldBeFalse();
+            (await fs.File.ReadAllBytesAsync(plain, CancellationToken)).ShouldBe(content);
+        }
+
+        var removed = await DeleteAsync(client, [repeat.ParentId]);
+
+        (removed.IsSuccess, removed.Errors.Count).ShouldBe((true, 0));
+        using var after = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+        (await after.DownloadTaskMovieFile.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await after.DownloadTaskMovie.AnyAsync(CancellationToken)).ShouldBeFalse();
+        fs.File.Exists(repeat.DownloadFilePath).ShouldBeFalse();
+        (await fs.File.ReadAllBytesAsync(plain, CancellationToken)).ShouldBe(content);
+        (await fs.File.ReadAllBytesAsync(unrelated, CancellationToken)).ShouldBe(new byte[] { 13 });
+    }
+
+    [Test]
     [Arguments(DownloadTaskType.TvShow, DownloadStatus.Paused)]
     [Arguments(DownloadTaskType.Season, DownloadStatus.AutoPaused)]
     [Arguments(DownloadTaskType.MusicArtist, DownloadStatus.AutoPaused)]
@@ -177,7 +299,7 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
                 options.PlexTvShowLibraryCount = 1;
                 options.TvShowDownloadTasksCount = 1;
                 options.TvShowSeasonDownloadTasksCount = 1;
-                options.TvShowEpisodeDownloadTasksCount = 2;
+                options.TvShowEpisodeDownloadTasksCount = 4;
             };
             config.OverrideServices = builder => builder.RegisterInstance(file.Object).As<IFile>();
         });
@@ -191,13 +313,14 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         var fs = container.Resolve<IFileSystem>();
         var attempted = new List<string>();
         byte[] bytes = [2, 5, 9];
+        var shared = files.Take(2).ToList();
         foreach (var item in files)
         {
             item.DirectoryMeta.DownloadRootPath = container.PathProvider.DefaultDownloadsDestinationFolder;
             item.DownloadStatus = DownloadStatus.Paused;
             item.DataReceived = bytes.Length;
             item.Percentage = 30;
-            item.FileName = $"{item.Id}.bin";
+            item.FileName = shared.Contains(item) ? "shared.bin" : $"{item.Id}.bin";
             item.DirectDownloadSnapshot = new DirectDownloadSnapshot
             {
                 FileName = item.DownloadFilePath.RemoveReapTempSuffix(),
@@ -243,8 +366,14 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         attempted.Count.ShouldBe(databaseFailure ? 1 : 2);
         (await db.DownloadTaskTvShow.SingleAsync(CancellationToken)).Id.ShouldBe(show.Id);
         var retained = await db.DownloadTaskTvShowEpisodeFile.AsNoTracking().ToListAsync(CancellationToken);
+        var sharedPath = shared.Select(x => x.DownloadFilePath).Distinct().Single();
+        attempted.ShouldNotContain(sharedPath);
+        var sharedOwners = retained.Where(x => x.DownloadFilePath == sharedPath).ToList();
+        sharedOwners.Count.ShouldBe(2);
+        sharedOwners.ShouldAllBe(x => x.DownloadStatus == DownloadStatus.Paused && x.DataReceived == 3);
+        (await fs.File.ReadAllBytesAsync(sharedPath, CancellationToken)).ShouldBe(bytes);
         var lost = retained.Single(x => x.DownloadFilePath == attempted[0]);
-        var untouched = retained.Single(x => x.Id != lost.Id);
+        var untouched = retained.Single(x => x.Id != lost.Id && x.DownloadFilePath != sharedPath);
         fs.File.Exists(attempted[0]).ShouldBeFalse();
         (lost.DownloadStatus, lost.DataReceived, lost.Percentage).ShouldBe((DownloadStatus.Stopped, 0L, 0m));
         lost.DirectDownloadSnapshot.ShouldBeNull();
@@ -261,6 +390,7 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         attempted.Count.ShouldBe(databaseFailure ? 2 : 3);
         attempted[^1].ShouldBe(untouched.DownloadFilePath);
         fs.File.Exists(untouched.DownloadFilePath).ShouldBeFalse();
+        (await fs.File.ReadAllBytesAsync(sharedPath, CancellationToken)).ShouldBe(bytes);
         (await db.DownloadTaskTvShowEpisodeFile.CountAsync(CancellationToken)).ShouldBe(0);
         (await db.DownloadTaskTvShow.CountAsync(CancellationToken)).ShouldBe(0);
     }
@@ -418,6 +548,9 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         );
         (await fileSystem.File.ReadAllBytesAsync(target.DestinationFilePath, CancellationToken)).ShouldBe(content);
         (await fileSystem.File.ReadAllBytesAsync(plain, CancellationToken)).ShouldBe(retainedBytes);
-        fileSystem.File.Exists(target.DownloadFilePath).ShouldBeFalse();
+        if (status == DownloadStatus.Completed)
+            fileSystem.File.Exists(target.DownloadFilePath).ShouldBeFalse();
+        else
+            (await fileSystem.File.ReadAllBytesAsync(target.DownloadFilePath, CancellationToken)).ShouldBe(new byte[] { 5 });
     }
 }

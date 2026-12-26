@@ -127,7 +127,8 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
                 var deleteFilesResult = await _commandExecutor.Send(
                     new DeleteDownloadTaskFilesCommand([downloadTaskKey])
                     {
-                        PartialOnly = !command.DeleteCompletedFile,
+                        PartialsOnly = command.PartialsOnly,
+                        SkipCompletedFiles = !command.DeleteCompletedFile,
                         // A previous Stop resets completion evidence, even if a subsequent restart lost its source.
                         PreservePlainFile =
                             !command.DeleteCompletedFile

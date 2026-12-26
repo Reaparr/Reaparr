@@ -12,6 +12,9 @@ namespace Reaparr.Application.Contracts;
 /// </summary>
 public record DeleteDownloadTaskFilesCommand(List<DownloadTaskKey> Keys) : ICommand<Result>
 {
-    public bool PartialOnly { get; init; }
+    /// <summary>Ordinary queue cleanup does not authorize removal of published files.</summary>
+    public bool PartialsOnly { get; init; }
+
+    public bool SkipCompletedFiles { get; init; }
     public bool PreservePlainFile { get; init; }
 }

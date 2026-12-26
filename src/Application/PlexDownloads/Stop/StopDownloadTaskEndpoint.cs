@@ -43,7 +43,10 @@ public class StopDownloadTaskEndpoint : Endpoint<StopDownloadTaskEndpointRequest
 
     public override async Task HandleAsync(StopDownloadTaskEndpointRequest req, CancellationToken ct)
     {
-        var stopResult = await _commandExecutor.Send(new StopDownloadTaskCommand(req.DownloadTaskGuid), ct);
+        var stopResult = await _commandExecutor.Send(
+            new StopDownloadTaskCommand(req.DownloadTaskGuid) { PartialsOnly = true },
+            ct
+        );
 
         _telemetry.DownloadControlProcessed(TelemetryAction.Stop, req.DownloadTaskGuid, stopResult, deleteFiles: true);
 

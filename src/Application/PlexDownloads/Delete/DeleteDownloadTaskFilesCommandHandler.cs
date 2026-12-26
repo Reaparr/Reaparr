@@ -48,7 +48,12 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         );
         allFileTasks.RemoveAll(task => !deleting.Contains(task.ToKey()));
 
-        var protectedPaths = await GetOtherDownloadPathsAsync(allFileTasks, cancellationToken);
+        var ownedPartials = command.PartialsOnly
+            ? await _outputs.GetOwnedPartialsAsync(_dbContext, allFileTasks, cancellationToken)
+            : null;
+        var protectedPaths = command.PartialsOnly
+            ? null
+            : await GetOtherDownloadPathsAsync(allFileTasks, cancellationToken);
         var removed = allFileTasks.Exists(HasResumeState)
             ? new HashSet<string>(PhotoDownloadSelector.DestinationPathComparer)
             : null;
@@ -78,14 +83,21 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
                 reservations.Add(lease);
                 // A move can publish the only completed copy after the caller selected this partial.
                 if (
-                    command.PartialOnly
+                    (command.PartialsOnly || command.SkipCompletedFiles)
                     && await _dbContext.GetDownloadStatusAsync(task.ToKey())
                         is null
                             or DownloadStatus.Completed
                             or DownloadStatus.MoveFinished
                 )
                     continue;
-                var result = DeleteFileIfPresent(task, stagingPath, protectedPaths, removed, command.PreservePlainFile);
+                var result = DeleteFileIfPresent(
+                    task,
+                    stagingPath,
+                    ownedPartials,
+                    protectedPaths,
+                    removed,
+                    command.PreservePlainFile
+                );
                 if (result.IsCancelledOrFailed)
                     return result;
             }
@@ -269,6 +281,7 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
     private Result DeleteFileIfPresent(
         DownloadTaskFileBase task,
         string? stagingPath,
+        Dictionary<string, DownloadTaskFileBase>? ownedPartials,
         HashSet<string>? protectedPaths,
         HashSet<string>? removed,
         bool preservePlainFile
@@ -284,13 +297,20 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
             var candidate in new[]
             {
                 reapTempPath,
-                preservePlainFile ? null : plainPath,
+                ownedPartials is null && !preservePlainFile ? plainPath : null,
                 legacyPartial == reapTempPath ? null : legacyPartial,
                 stagingPath,
             }
         )
         {
-            if (string.IsNullOrEmpty(candidate) || !_file.Exists(candidate))
+            if (string.IsNullOrEmpty(candidate))
+                continue;
+            if (
+                ownedPartials is not null
+                && (!ownedPartials.TryGetValue(_path.GetFullPath(candidate), out var owner) || owner.Id != task.Id)
+            )
+                continue;
+            if (!_file.Exists(candidate))
                 continue;
             if (protectedPaths?.Contains(_path.GetFullPath(candidate)) == true)
                 continue;
