@@ -8,6 +8,8 @@ public record GenerateDownloadTaskMusicTracksCommand : ICommand<Result<DownloadT
         Request = new CreateDownloadTasksRequest(downloadMediaDtos);
 
     public CreateDownloadTasksRequest Request { get; }
+
+    internal PlexMediaType SelectionType { get; init; } = PlexMediaType.MusicTrack;
 }
 
 public class GenerateDownloadTaskMusicTracksCommandValidator : AbstractValidator<GenerateDownloadTaskMusicTracksCommand>
@@ -58,7 +60,8 @@ public class GenerateDownloadTaskMusicTracksCommandHandler
         var createdTrackIds = new HashSet<int>();
         var artistTasks = new Dictionary<(int ServerId, int LibraryId, int RatingKey), DownloadTaskMusicArtist>();
         var createdFiles = new List<DownloadTaskMusicTrackFile>();
-        var touchedArtistTasks = new HashSet<DownloadTaskMusicArtist>();
+        var createdArtists = 0;
+        var createdAlbums = 0;
         foreach (var selection in trackSelections)
         {
             var library = await _dbContext.PlexLibraries.GetAsync(selection.PlexLibraryId, cancellationToken);
@@ -100,6 +103,30 @@ public class GenerateDownloadTaskMusicTracksCommandHandler
                     )
                     .LogError();
 
+            var artistKeys = tracks
+                .Where(x => x.MediaDataList.Count > 0)
+                .Select(x => x.PlexAlbum!.PlexArtist!.PlexApiRatingKey)
+                .Distinct()
+                .Where(key => !artistTasks.ContainsKey((selection.PlexServerId, selection.PlexLibraryId, key)))
+                .ToArray();
+            if (artistKeys.Length > 0)
+            {
+                var existing = await _dbContext
+                    .DownloadTaskMusicArtists.AsTracking()
+                    .WhereIntegrationOwnershipMatches(null)
+                    .Where(x =>
+                        x.PlexServerId == selection.PlexServerId
+                        && x.PlexLibraryId == selection.PlexLibraryId
+                        && artistKeys.Contains(x.PlexApiRatingKey)
+                    )
+                    .Include(x => x.Children)
+                        .ThenInclude(x => x.Children)
+                            .ThenInclude(x => x.Children)
+                    .ToListAsync(cancellationToken);
+                foreach (var task in existing)
+                    artistTasks.Add((task.PlexServerId, task.PlexLibraryId, task.PlexApiRatingKey), task);
+            }
+
             foreach (var track in tracks)
             {
                 var selectedQuality = selection.Qualities.FirstOrDefault(x => x.MediaId == track.Id);
@@ -117,33 +144,18 @@ public class GenerateDownloadTaskMusicTracksCommandHandler
                 var artistKey = (artist.PlexServerId, artist.PlexLibraryId, artist.PlexApiRatingKey);
                 if (!artistTasks.TryGetValue(artistKey, out var artistTask))
                 {
-                    artistTask = await _dbContext
-                        .DownloadTaskMusicArtists.AsTracking()
-                        .WhereIntegrationOwnershipMatches(null)
-                        .Include(x => x.Children)
-                            .ThenInclude(x => x.Children)
-                                .ThenInclude(x => x.Children)
-                        .SingleOrDefaultAsync(
-                            x =>
-                                x.PlexServerId == artist.PlexServerId
-                                && x.PlexLibraryId == artist.PlexLibraryId
-                                && x.PlexApiRatingKey == artist.PlexApiRatingKey,
-                            cancellationToken
-                        );
-                    if (artistTask is null)
-                    {
-                        artistTask = artist.MapToDownloadTask(null);
-                        _dbContext.DownloadTaskMusicArtists.Add(artistTask);
-                    }
+                    artistTask = artist.MapToDownloadTask(null);
+                    _dbContext.DownloadTaskMusicArtists.Add(artistTask);
                     artistTasks.Add(artistKey, artistTask);
+                    createdArtists++;
                 }
-                touchedArtistTasks.Add(artistTask);
                 var albumTask = artistTask.Children.SingleOrDefault(x => x.PlexApiRatingKey == album.PlexApiRatingKey);
                 if (albumTask is null)
                 {
                     albumTask = album.MapToDownloadTask(artistTask, null);
                     artistTask.Children.Add(albumTask);
                     _dbContext.DownloadTaskMusicAlbums.Add(albumTask);
+                    createdAlbums++;
                 }
 
                 var trackTask = albumTask.Children.SingleOrDefault(x => x.PlexApiRatingKey == track.PlexApiRatingKey);
@@ -165,6 +177,10 @@ public class GenerateDownloadTaskMusicTracksCommandHandler
 
                     var file = mediaData.MapToDownloadTask(
                         trackTask,
+                        mediaData.GetDownloadFileName(
+                            selectedParts,
+                            albumTask.Children.SelectMany(x => x.Children).Select(x => x.FileName)
+                        ),
                         track,
                         album,
                         artist,
@@ -194,9 +210,16 @@ public class GenerateDownloadTaskMusicTracksCommandHandler
         }
 
         if (createdFiles.Count == 0)
-            return Result.Ok(new DownloadTaskCreationReport());
+            return Result.Ok(
+                new DownloadTaskCreationReport
+                {
+                    RootTaskIds =
+                        command.SelectionType == PlexMediaType.MusicTrack
+                            ? []
+                            : artistTasks.Values.Select(x => x.Id).ToArray(),
+                }
+            );
 
-        await _dbContext.SaveChangesAsync(cancellationToken);
         var logs = createdFiles
             .Select(file => new DownloadTaskTrackFileLog
             {
@@ -211,13 +234,17 @@ public class GenerateDownloadTaskMusicTracksCommandHandler
             })
             .ToList();
         _dbContext.DownloadTaskTrackFileLogs.AddRange(logs);
-        await _dbContext.SaveChangesAsync(cancellationToken);
+        var saved = await Result.Try(() => _dbContext.SaveChangesAsync(cancellationToken));
+        if (saved.IsCancelledOrFailed)
+            return saved.LogIfFailed().ToResult();
 
         return Result.Ok(
             new DownloadTaskCreationReport
             {
+                MusicArtists = command.SelectionType == PlexMediaType.MusicArtist ? createdArtists : 0,
+                MusicAlbums = command.SelectionType == PlexMediaType.MusicTrack ? 0 : createdAlbums,
                 MusicTracks = createdTrackIds.Count,
-                RootTaskIds = touchedArtistTasks.Select(x => x.Id).ToArray(),
+                RootTaskIds = artistTasks.Values.Select(x => x.Id).ToArray(),
             }
         );
     }

@@ -21,7 +21,6 @@ public class GetDownloadTaskByGuidRequestValidator : Validator<GetDownloadTaskBy
     public GetDownloadTaskByGuidRequestValidator()
     {
         RuleFor(x => x.DownloadTaskGuid).NotEmpty();
-        RuleFor(x => x.DownloadTaskGuid).NotEqual(Guid.Empty);
     }
 }
 

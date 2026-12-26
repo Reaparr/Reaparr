@@ -60,6 +60,12 @@ public class DeleteDownloadTasksByKeyCommandHandler : ICommandHandler<DeleteDown
         // Group by type so each delete targets its own task table.
         var direct = pruneOnly is null ? keys : keys.FindAll(x => !pruneOnly.Contains(x.Id));
         var byType = direct.ToLookup(k => k.Type, k => k.Id);
+        var affectedParents = new HashSet<Guid>();
+        await CaptureFileParentsAsync(db.DownloadTaskMovieFile, DownloadTaskType.MovieData);
+        await CaptureFileParentsAsync(db.DownloadTaskTvShowEpisodeFile, DownloadTaskType.EpisodeData);
+        await CaptureFileParentsAsync(db.DownloadTaskPhotoImageFiles, DownloadTaskType.PhotoAsset);
+        await CaptureFileParentsAsync(db.DownloadTaskMusicTrackFiles, DownloadTaskType.MusicTrackData);
+        await CaptureFileParentsAsync(db.DownloadTaskOtherVideoFiles, DownloadTaskType.OtherVideoData);
 
         await DeleteAsync(db.DownloadTaskMovie, DownloadTaskType.Movie);
         await DeleteAsync(db.DownloadTaskMovieFile, DownloadTaskType.MovieData);
@@ -88,16 +94,42 @@ public class DeleteDownloadTasksByKeyCommandHandler : ICommandHandler<DeleteDown
         var orphanRootIds = affectedRootIds.Where(id => !directlyDeletedRootIds.Contains(id)).ToList();
         await db.DeleteOrphanedParentTasksByRootIdsAsync(orphanRootIds, ct);
 
-        var orphanDeletedParentKeys = await GetDeletedParentKeysAsync(db, orphanParentCandidates, ct);
+        var orphanDeletedParentKeys = await GetDeletedParentKeysAsync(db, orphanParentCandidates.Keys, ct);
+        // A pruned episode, track or folder can leave its own parent behind. Start at the
+        // surviving boundary, not at every sibling under the affected roots.
+        foreach (var removed in orphanDeletedParentKeys)
+        {
+            if (orphanParentCandidates.Remove(removed, out var parentId) && parentId.HasValue)
+                affectedParents.Add(parentId.Value);
+        }
+        foreach (var parent in orphanParentCandidates.Keys)
+            if (affectedParents.Contains(parent.Id))
+                await db.DetermineDownloadStatus(parent, ct);
 
         return direct.Union(orphanDeletedParentKeys).ToList();
+
+        async Task CaptureFileParentsAsync<T>(IQueryable<T> files, DownloadTaskType type)
+            where T : DownloadTaskFileBase
+        {
+            if (!byType.Contains(type))
+                return;
+
+            var ids = byType[type].ToArray();
+            affectedParents.UnionWith(
+                await files
+                    .Where(x => EF.Parameter(ids).Contains(x.Id))
+                    .Select(x => EF.Property<Guid>(x, "ParentId"))
+                    .Distinct()
+                    .ToListAsync(ct)
+            );
+        }
 
         Task DeleteAsync<T>(IQueryable<T> tasks, DownloadTaskType type)
             where T : DownloadTaskBase =>
             db.BulkDeleteByIdsAsync(byType[type], (_, ids) => tasks.Where(x => ids.Contains(x.Id)), ct);
     }
 
-    private static async Task<List<DownloadTaskKey>> GetOrphanParentCandidatesAsync(
+    private static async Task<Dictionary<DownloadTaskKey, Guid?>> GetOrphanParentCandidatesAsync(
         IReaparrDbContext db,
         IReadOnlyCollection<Guid> rootIds,
         CancellationToken ct
@@ -106,26 +138,48 @@ public class DeleteDownloadTasksByKeyCommandHandler : ICommandHandler<DeleteDown
         if (rootIds.Count == 0)
             return [];
 
-        var candidates = new List<DownloadTaskKey>();
-        await AddCandidatesAsync(db.DownloadTaskMovie.Where(x => rootIds.Contains(x.Id)).ProjectToKey());
-        await AddCandidatesAsync(db.DownloadTaskTvShow.Where(x => rootIds.Contains(x.Id)).ProjectToKey());
-        await AddCandidatesAsync(db.DownloadTaskTvShowSeason.Where(x => rootIds.Contains(x.ParentId)).ProjectToKey());
+        var candidates = new Dictionary<DownloadTaskKey, Guid?>();
+        await AddCandidatesAsync(db.DownloadTaskMovie.Where(x => rootIds.Contains(x.Id)));
+        await AddCandidatesAsync(db.DownloadTaskTvShow.Where(x => rootIds.Contains(x.Id)));
+        await AddCandidatesAsync(db.DownloadTaskTvShowSeason.Where(x => rootIds.Contains(x.ParentId)), hasParent: true);
         await AddCandidatesAsync(
-            db.DownloadTaskTvShowEpisode.Where(x => rootIds.Contains(x.Parent!.ParentId)).ProjectToKey()
+            db.DownloadTaskTvShowEpisode.Where(x => rootIds.Contains(x.Parent!.ParentId)),
+            hasParent: true
         );
         var photoFolderIds = await db.GetPhotoFolderDescendantIdsAsync(rootIds, ct);
-        await AddCandidatesAsync(db.DownloadTaskPhotoFolders.Where(x => photoFolderIds.Contains(x.Id)).ProjectToKey());
-        await AddCandidatesAsync(db.DownloadTaskMusicArtists.Where(x => rootIds.Contains(x.Id)).ProjectToKey());
-        await AddCandidatesAsync(db.DownloadTaskMusicAlbums.Where(x => rootIds.Contains(x.ParentId)).ProjectToKey());
         await AddCandidatesAsync(
-            db.DownloadTaskMusicTracks.Where(x => rootIds.Contains(x.Parent!.ParentId)).ProjectToKey()
+            db.DownloadTaskPhotoFolders.Where(x => photoFolderIds.Contains(x.Id)),
+            hasParent: true
         );
-        await AddCandidatesAsync(db.DownloadTaskOtherVideos.Where(x => rootIds.Contains(x.Id)).ProjectToKey());
+        await AddCandidatesAsync(db.DownloadTaskMusicArtists.Where(x => rootIds.Contains(x.Id)));
+        await AddCandidatesAsync(db.DownloadTaskMusicAlbums.Where(x => rootIds.Contains(x.ParentId)), hasParent: true);
+        await AddCandidatesAsync(
+            db.DownloadTaskMusicTracks.Where(x => rootIds.Contains(x.Parent!.ParentId)),
+            hasParent: true
+        );
+        await AddCandidatesAsync(db.DownloadTaskOtherVideos.Where(x => rootIds.Contains(x.Id)));
 
-        return candidates.DistinctBy(x => (x.Id, x.Type, x.PlexServerId, x.PlexLibraryId)).ToList();
+        return candidates;
 
-        async Task AddCandidatesAsync(IQueryable<DownloadTaskKey> query) =>
-            candidates.AddRange(await query.ToListAsync(ct));
+        async Task AddCandidatesAsync<T>(IQueryable<T> query, bool hasParent = false)
+            where T : DownloadTaskParentBase
+        {
+            var rows = await query
+                .Select(x => new
+                {
+                    Key = new DownloadTaskKey
+                    {
+                        Id = x.Id,
+                        Type = x.DownloadTaskType,
+                        PlexServerId = x.PlexServerId,
+                        PlexLibraryId = x.PlexLibraryId,
+                    },
+                    ParentId = hasParent ? EF.Property<Guid?>(x, "ParentId") : null,
+                })
+                .ToListAsync(ct);
+            foreach (var row in rows)
+                candidates.Add(row.Key, row.ParentId);
+        }
     }
 
     private static async Task<List<DownloadTaskKey>> GetDeletedParentKeysAsync(

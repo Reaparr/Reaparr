@@ -1,10 +1,21 @@
 namespace Reaparr.PlexApi.Contracts;
 
 public record GetDashTranscodeDecisionCommand(int PlexServerId, TranscodeDecisionRequest DecisionRequest)
-    : ICommand<Result<GetDashTranscodeDecisionResult>>;
+    : ICommand<Result<GetDashTranscodeDecisionResult>>
+{
+    public string ClientIdentifier { get; } = Guid.NewGuid().ToString("N")[..25];
+
+    public string PlexSessionId { get; } = Guid.NewGuid().ToString("N")[..24];
+
+    public string TranscodeSessionId { get; } = Guid.NewGuid().ToString("N")[..24];
+}
 
 public record GetDashTranscodeDecisionResult
 {
+    public required int MediaIndex { get; init; }
+
+    public required int PartIndex { get; init; }
+
     public required string GeneralDecisionCode { get; init; }
 
     public required string GeneralDecisionText { get; init; }

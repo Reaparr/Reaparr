@@ -60,7 +60,8 @@ public class AddTorrentEndpointUnitTests : BaseEndpointUnitTest<AddTorrentEndpoi
                             && cmd.Request.DownloadMedias[0].Type == validMetadata.Type
                             && cmd.Request.DownloadMedias[0].PlexServerId == validMetadata.ServerId
                             && cmd.Request.DownloadMedias[0].PlexLibraryId == validMetadata.LibraryId
-                            && cmd.Request.DownloadMedias[0].MediaIds.Contains(validMetadata.MediaId)
+                            && cmd.Request.DownloadMedias[0].MediaIds.SequenceEqual(new[] { validMetadata.MediaId })
+                            && cmd.Request.TorrentPartId == movieData.PlexApiPartId
                             && cmd.Request.DownloadMedias[0].Qualities.Count == 1
                             && cmd.Request.DownloadMedias[0].Qualities[0].MediaDataType == validMetadata.Type
                             && cmd.Request.DownloadMedias[0].Qualities[0].VideoQuality == validMetadata.VideoQuality

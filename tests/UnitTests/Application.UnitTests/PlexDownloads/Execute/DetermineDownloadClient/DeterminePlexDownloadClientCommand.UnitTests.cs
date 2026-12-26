@@ -21,11 +21,7 @@ public class DeterminePlexDownloadClientCommandUnitTests : BaseCommandUnitTest<D
 
         // Act
         var result = await TestHandlerExecuteAsync<PlexDownloadClientType>(
-            new DeterminePlexDownloadClientCommand(
-                downloadTask.PlexServerId,
-                downloadTask.ToKey(),
-                $"/library/metadata/{downloadTask.PlexApiRatingKey}"
-            )
+            new DeterminePlexDownloadClientCommand(downloadTask.ToKey(), new TranscodeDecisionRequest(downloadTask))
         );
 
         // Assert
@@ -51,7 +47,7 @@ public class DeterminePlexDownloadClientCommandUnitTests : BaseCommandUnitTest<D
         });
 
         var downloadTask = IDbContext.DownloadTaskMovieFile.First();
-        var expectedPath = $"/library/metadata/{downloadTask.PlexApiRatingKey}";
+        var selection = new TranscodeDecisionRequest(downloadTask);
 
         Mock.Mock<IServerSettingsModule>()
             .Setup(x => x.GetAllowStreamDownloader(It.IsAny<string>()))
@@ -62,7 +58,7 @@ public class DeterminePlexDownloadClientCommandUnitTests : BaseCommandUnitTest<D
             .Setup(x =>
                 x.Send(
                     It.Is<GetDashTranscodeDecisionCommand>(c =>
-                        c.PlexServerId == downloadTask.PlexServerId && c.DecisionRequest.MetaDataPath == expectedPath
+                        c.PlexServerId == downloadTask.PlexServerId && c.DecisionRequest == selection
                     ),
                     It.IsAny<CancellationToken>()
                 )
@@ -71,6 +67,8 @@ public class DeterminePlexDownloadClientCommandUnitTests : BaseCommandUnitTest<D
                 Result.Ok(
                     new GetDashTranscodeDecisionResult
                     {
+                        MediaIndex = 1,
+                        PartIndex = 2,
                         GeneralDecisionCode = "1000",
                         GeneralDecisionText = "Direct play",
                         TranscodeDecisionCode = "1000",
@@ -87,7 +85,7 @@ public class DeterminePlexDownloadClientCommandUnitTests : BaseCommandUnitTest<D
 
         // Act
         var result = await TestHandlerExecuteAsync<PlexDownloadClientType>(
-            new DeterminePlexDownloadClientCommand(downloadTask.PlexServerId, downloadTask.ToKey(), expectedPath)
+            new DeterminePlexDownloadClientCommand(downloadTask.ToKey(), selection)
         );
 
         // Assert
@@ -109,7 +107,7 @@ public class DeterminePlexDownloadClientCommandUnitTests : BaseCommandUnitTest<D
         });
 
         var downloadTask = IDbContext.DownloadTaskMovieFile.First();
-        var expectedPath = $"/library/metadata/{downloadTask.PlexApiRatingKey}";
+        var selection = new TranscodeDecisionRequest(downloadTask);
 
         Mock.Mock<IServerSettingsModule>()
             .Setup(x => x.GetAllowStreamDownloader(It.IsAny<string>()))
@@ -120,7 +118,7 @@ public class DeterminePlexDownloadClientCommandUnitTests : BaseCommandUnitTest<D
             .Setup(x =>
                 x.Send(
                     It.Is<GetDashTranscodeDecisionCommand>(c =>
-                        c.PlexServerId == downloadTask.PlexServerId && c.DecisionRequest.MetaDataPath == expectedPath
+                        c.PlexServerId == downloadTask.PlexServerId && c.DecisionRequest == selection
                     ),
                     It.IsAny<CancellationToken>()
                 )
@@ -129,6 +127,8 @@ public class DeterminePlexDownloadClientCommandUnitTests : BaseCommandUnitTest<D
                 Result.Ok(
                     new GetDashTranscodeDecisionResult
                     {
+                        MediaIndex = 1,
+                        PartIndex = 2,
                         GeneralDecisionCode = "1000",
                         GeneralDecisionText = "Transcode",
                         TranscodeDecisionCode = "1001",
@@ -145,7 +145,7 @@ public class DeterminePlexDownloadClientCommandUnitTests : BaseCommandUnitTest<D
 
         // Act
         var result = await TestHandlerExecuteAsync<PlexDownloadClientType>(
-            new DeterminePlexDownloadClientCommand(downloadTask.PlexServerId, downloadTask.ToKey(), expectedPath)
+            new DeterminePlexDownloadClientCommand(downloadTask.ToKey(), selection)
         );
 
         // Assert
@@ -167,7 +167,7 @@ public class DeterminePlexDownloadClientCommandUnitTests : BaseCommandUnitTest<D
         });
 
         var downloadTask = IDbContext.DownloadTaskMovieFile.First();
-        var expectedPath = $"/library/metadata/{downloadTask.PlexApiRatingKey}";
+        var selection = new TranscodeDecisionRequest(downloadTask);
 
         Mock.Mock<IServerSettingsModule>()
             .Setup(x => x.GetAllowStreamDownloader(It.IsAny<string>()))
@@ -178,7 +178,7 @@ public class DeterminePlexDownloadClientCommandUnitTests : BaseCommandUnitTest<D
             .Setup(x =>
                 x.Send(
                     It.Is<GetDashTranscodeDecisionCommand>(c =>
-                        c.PlexServerId == downloadTask.PlexServerId && c.DecisionRequest.MetaDataPath == expectedPath
+                        c.PlexServerId == downloadTask.PlexServerId && c.DecisionRequest == selection
                     ),
                     It.IsAny<CancellationToken>()
                 )
@@ -188,7 +188,7 @@ public class DeterminePlexDownloadClientCommandUnitTests : BaseCommandUnitTest<D
 
         // Act
         var result = await TestHandlerExecuteAsync<PlexDownloadClientType>(
-            new DeterminePlexDownloadClientCommand(downloadTask.PlexServerId, downloadTask.ToKey(), expectedPath)
+            new DeterminePlexDownloadClientCommand(downloadTask.ToKey(), selection)
         );
 
         // Assert

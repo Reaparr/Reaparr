@@ -14,6 +14,7 @@ public class CreateDownloadTasksEndpointRequestValidator : Validator<CreateDownl
             .NotNull()
             .DependentRules(() =>
             {
+                RuleFor(x => x.Request.DownloadMedias).NotEmpty();
                 RuleForEach(x => x.Request.DownloadMedias).NotNull().SetValidator(new DownloadMediaDTOValidator());
             });
     }

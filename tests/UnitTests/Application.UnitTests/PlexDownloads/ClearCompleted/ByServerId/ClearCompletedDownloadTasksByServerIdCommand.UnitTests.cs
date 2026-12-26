@@ -87,6 +87,119 @@ public class ClearCompletedDownloadTasksByServerIdCommandUnitTests
     }
 
     [Test]
+    public async Task ShouldPreserveQueuedNestedPhotoAndLog_WhenClearingStaleCompletedRoot()
+    {
+        // Arrange
+        await SetupDatabase(88120, c =>
+        {
+            c.PlexServerCount = 2;
+            c.PlexPhotoLibraryCount = 1;
+        });
+        using var db = IDbContext;
+        var libraries = await db.PlexLibraries.OrderBy(x => x.PlexServerId).ToListAsync(CancellationToken);
+        var target = libraries[0];
+        var other = libraries[1];
+        target.PlexServerId.ShouldNotBe(other.PlexServerId);
+        var root = FakeData.GetDownloadTaskPhotoFolder(new Seed(88121)).Generate();
+        var nested = FakeData.GetDownloadTaskPhotoFolder(new Seed(88122)).Generate();
+        var foreign = FakeData.GetDownloadTaskPhotoFolder(new Seed(88123)).Generate();
+        nested.ParentId = root.Id;
+        nested.Parent = root;
+        nested.Title = "Trips";
+        nested.RelativePath = "Trips";
+        nested.FullTitle = $"{root.FullTitle}/Trips";
+        root.Children.Add(nested);
+        new[] { root }.SetRelationshipIds(target.PlexServerId, target.Id);
+        new[] { foreign }.SetRelationshipIds(other.PlexServerId, other.Id);
+        var completed = root.Files.Single();
+        var queued = nested.Files.Single();
+        var untouched = foreign.Files.Single();
+        queued.DirectoryMeta.PhotoFolder = "Trips";
+        root.DownloadStatus = completed.DownloadStatus = DownloadStatus.Completed;
+        nested.DownloadStatus = queued.DownloadStatus = DownloadStatus.Queued;
+        foreign.DownloadStatus = untouched.DownloadStatus = DownloadStatus.Completed;
+        db.DownloadTaskPhotoFolders.AddRange(root, foreign);
+        await db.SaveChangesAsync(CancellationToken);
+        await db.CreateDownloadClientLog(
+            queued.ToKey(),
+            NotificationLevel.Information,
+            DownloadStatus.Queued,
+            "Still queued"
+        );
+        var folders = await db
+            .DownloadTaskPhotoFolders.OrderBy(x => x.Id)
+            .Select(x => new
+            {
+                x.Id,
+                x.ParentId,
+                x.PlexServerId,
+                x.DownloadStatus,
+            })
+            .ToListAsync(CancellationToken);
+        folders.Count.ShouldBe(3);
+        folders.Single(x => x.Id == root.Id).DownloadStatus.ShouldBe(DownloadStatus.Completed);
+        folders.Single(x => x.Id == nested.Id).ParentId.ShouldBe(root.Id);
+        var files = await db
+            .DownloadTaskPhotoImageFiles.OrderBy(x => x.Id)
+            .Select(x => new
+            {
+                x.Id,
+                x.ParentId,
+                x.PlexServerId,
+                x.DownloadStatus,
+            })
+            .ToListAsync(CancellationToken);
+        files.Select(x => x.Id).ShouldBe(new[] { completed.Id, queued.Id, untouched.Id }.Order());
+        files.Single(x => x.Id == queued.Id).ParentId.ShouldBe(nested.Id);
+        var log = await db.DownloadTaskPhotoImageFileLogs.SingleAsync(CancellationToken);
+        log.DownloadTaskFileId.ShouldBe(queued.Id);
+
+        // Act
+        var result = await TestHandlerExecuteAsync<int>(
+            new ClearCompletedDownloadTasksByServerIdCommand(target.PlexServerId)
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        result.Value.ShouldBe(1);
+        using var after = IDbContext;
+        (
+            await after
+                .DownloadTaskPhotoFolders.OrderBy(x => x.Id)
+                .Select(x => new
+                {
+                    x.Id,
+                    x.ParentId,
+                    x.PlexServerId,
+                    x.DownloadStatus,
+                })
+                .ToListAsync(CancellationToken)
+        ).ShouldBe(folders);
+        (
+            await after
+                .DownloadTaskPhotoImageFiles.OrderBy(x => x.Id)
+                .Select(x => new
+                {
+                    x.Id,
+                    x.ParentId,
+                    x.PlexServerId,
+                    x.DownloadStatus,
+                })
+                .ToListAsync(CancellationToken)
+        ).ShouldBe(files.Where(x => x.Id != completed.Id));
+        var retained = await after.DownloadTaskPhotoImageFileLogs.SingleAsync(CancellationToken);
+        (retained.Id, retained.DownloadTaskFileId, retained.Message).ShouldBe((log.Id, queued.Id, "Still queued"));
+        var snapshot = (await after.GetDownloadSnapshotByServerAsync(target.PlexServerId, CancellationToken)).Single();
+        snapshot.DownloadableTasksCount.ShouldBe(1);
+        var album = snapshot.Downloads.Single();
+        (album.Id, album.Status).ShouldBe((root.Id, DownloadStatus.Queued));
+        var trips = album.Children.Single();
+        (trips.Id, trips.Status).ShouldBe((nested.Id, DownloadStatus.Queued));
+        trips.Children.Single().Id.ShouldBe(queued.Id);
+    }
+
+    [Test]
     public async Task ShouldClearOnlyCompletedPhotosOnRequestedServer_WhenClearingServer()
     {
         // Arrange

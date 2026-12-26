@@ -1,3 +1,5 @@
+using PlexMediaExtensions = Reaparr.Application.Contracts.PlexMediaExtensions;
+
 namespace Reaparr.Application;
 
 /// <summary>
@@ -45,6 +47,8 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
             return ResultExtensions.EntityNotFound(nameof(DownloadTaskGeneric), command.DownloadTaskGuid).LogWarning();
 
         var childKeys = await _dbContext.GetDownloadableChildTaskKeys(downloadTaskKey, cancellationToken);
+        if (childKeys.Count == 0)
+            return ResultExtensions.EntityNotFound(nameof(DownloadTaskGeneric), command.DownloadTaskGuid).LogWarning();
 
         // Stop needs the original file status to protect completed outputs and reconcile partial cleanup.
         if (!downloadTaskKey.Type.IsDownloadable())
@@ -87,6 +91,7 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
         CancellationToken cancellationToken
     )
     {
+        var foundChild = false;
         foreach (var childKey in childKeys)
         {
             var downloadTask = await _dbContext.GetDownloadTaskAsync(childKey, cancellationToken);
@@ -96,6 +101,7 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
                 continue;
             }
 
+            foundChild = true;
             var stopResult = await _commandExecutor.Send(new StopDownloadTaskCommand(childKey), cancellationToken);
 
             if (stopResult.IsCancelledOrFailed)
@@ -118,7 +124,11 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
             {
                 DownloadTaskType.MovieData => await RefreshMovieDownloadTask(childKey, cancellationToken),
                 DownloadTaskType.EpisodeData => await RefreshEpisodeMovieDownloadTask(childKey, cancellationToken),
-                DownloadTaskType.PhotoAsset => await RefreshPhotoDownloadTask(childKey, cancellationToken),
+                DownloadTaskType.PhotoAsset => await RefreshPhotoDownloadTask(
+                    childKey,
+                    requestSnapshotRefresh,
+                    cancellationToken
+                ),
                 DownloadTaskType.MusicTrackData => await RefreshMusicDownloadTask(
                     childKey,
                     requestSnapshotRefresh,
@@ -151,6 +161,9 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
             );
         }
 
+        if (!foundChild)
+            return ResultExtensions.EntityNotFound(nameof(DownloadTaskGeneric), downloadTaskKey.Id).LogWarning();
+
         await _eventPublisher.PublishAsync(
             new CheckDownloadQueueEvent(downloadTaskKey.PlexServerId),
             cancellationToken
@@ -171,61 +184,31 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
         if (downloadTask is null)
             return ResultExtensions.EntityNotFound(nameof(DownloadTaskGeneric), downloadTaskKey.Id).LogError();
 
-        var newDownloadTask = await _dbContext
-            .PlexMovieData.Include(x => x.PlexMovie)
-            .Where(x =>
+        var source = await _dbContext
+            .PlexMovieData.Where(x =>
                 x.PlexApiMediaId == downloadTask.PlexApiMediaId
                 && x.PlexApiPartId == downloadTask.PlexApiPartId
                 && x.PlexMovie!.PlexServerId == downloadTask.PlexServerId
                 && x.PlexMovie.PlexLibraryId == downloadTask.PlexLibraryId
                 && x.PlexMovie.PlexApiRatingKey == downloadTask.PlexApiRatingKey
             )
-            .Select(x => new DownloadTaskMovieFile
+            .Select(x => new
             {
-                Id = downloadTask.Id,
-                Parent = downloadTask.Parent,
-                ParentId = downloadTask.ParentId,
-                Title = x.GetFileName,
-                DownloadStatus = DownloadStatus.Restarting,
-                CreatedAt = DateTime.UtcNow,
-                FullTitle = $"{x.PlexMovie!.FullTitle}/{x.GetFileName}",
-                DataTotal = x.Size,
-                PlexServerId = downloadTask.PlexServerId,
-                PlexLibraryId = downloadTask.PlexLibraryId,
-                PlexApiRatingKey = downloadTask.PlexApiRatingKey,
-                PlexApiMediaId = downloadTask.PlexApiMediaId,
-                PlexApiPartId = downloadTask.PlexApiPartId,
+                x.PlexMovie!.Title,
+                x.PlexMovie.FullTitle,
+                x.Size,
+                x.Key,
+                x.VideoQuality,
                 FileName = x.GetFileName,
-                FileLocationUrl = x.Key,
-                HashId = downloadTask.HashId,
-                VideoQuality = x.VideoQuality,
-                DirectoryMeta = new DownloadTaskDirectory
-                {
-                    DownloadRootPath = downloadTask.DirectoryMeta.DownloadRootPath,
-                    DestinationRootPath = downloadTask.DirectoryMeta.DestinationRootPath,
-                    MovieFolder = x.PlexMovie.Title.SanitizeFolderName(),
-                    TvShowFolder = string.Empty,
-                    SeasonFolder = string.Empty,
-                    MusicArtistFolder = string.Empty,
-                    MusicAlbumFolder = string.Empty,
-                    PhotoFolder = string.Empty,
-                    OtherVideoFolder = string.Empty,
-                    KeepCompletedInDownloadFolder = downloadTask.DirectoryMeta.KeepCompletedInDownloadFolder,
-                },
-                DataReceived = 0,
-                DownloadSpeed = 0,
-                DirectDownloadSnapshot = null,
-                DownloadClientType = downloadTask.DownloadClientType,
-                FileTransferSpeed = 0,
-                FileDataTransferred = 0,
-                TimeRemaining = 0,
-                DestinationFolderPathId = downloadTask.DestinationFolderPathId,
-                SonarrIntegrationId = downloadTask.SonarrIntegrationId,
-                RadarrIntegrationId = downloadTask.RadarrIntegrationId,
+                Siblings = x
+                    .PlexMovie.MediaDataList.Where(p =>
+                        p.PlexApiMediaId == x.PlexApiMediaId && p.PlexApiPartId != x.PlexApiPartId
+                    )
+                    .Select(p => p.GetFileName)
+                    .ToList(),
             })
             .FirstOrDefaultAsync(cancellationToken);
-
-        if (newDownloadTask is null)
+        if (source is null)
         {
             await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
                 downloadTask.ToKey(),
@@ -246,6 +229,59 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
                 downloadTask.FullTitle
             );
         }
+
+        var reserved = await _dbContext
+            .DownloadTaskMovieFile.Where(x => x.ParentId == downloadTask.ParentId && x.Id != downloadTask.Id)
+            .Select(x => x.FileName)
+            .ToListAsync(cancellationToken);
+        var fileName = PlexMediaExtensions.GetDownloadFileName(
+            source.FileName,
+            downloadTask.PlexApiPartId,
+            source.Siblings.Concat(reserved)
+        );
+        var newDownloadTask = new DownloadTaskMovieFile
+        {
+            Id = downloadTask.Id,
+            Parent = downloadTask.Parent,
+            ParentId = downloadTask.ParentId,
+            Title = fileName,
+            DownloadStatus = DownloadStatus.Restarting,
+            CreatedAt = DateTime.UtcNow,
+            FullTitle = $"{source.FullTitle}/{fileName}",
+            DataTotal = source.Size,
+            PlexServerId = downloadTask.PlexServerId,
+            PlexLibraryId = downloadTask.PlexLibraryId,
+            PlexApiRatingKey = downloadTask.PlexApiRatingKey,
+            PlexApiMediaId = downloadTask.PlexApiMediaId,
+            PlexApiPartId = downloadTask.PlexApiPartId,
+            FileName = fileName,
+            FileLocationUrl = source.Key,
+            HashId = downloadTask.HashId,
+            VideoQuality = source.VideoQuality,
+            DirectoryMeta = new DownloadTaskDirectory
+            {
+                DownloadRootPath = downloadTask.DirectoryMeta.DownloadRootPath,
+                DestinationRootPath = downloadTask.DirectoryMeta.DestinationRootPath,
+                MovieFolder = source.Title.SanitizeFolderName(),
+                TvShowFolder = string.Empty,
+                SeasonFolder = string.Empty,
+                MusicArtistFolder = string.Empty,
+                MusicAlbumFolder = string.Empty,
+                PhotoFolder = string.Empty,
+                OtherVideoFolder = string.Empty,
+                KeepCompletedInDownloadFolder = downloadTask.DirectoryMeta.KeepCompletedInDownloadFolder,
+            },
+            DataReceived = 0,
+            DownloadSpeed = 0,
+            DirectDownloadSnapshot = null,
+            DownloadClientType = downloadTask.DownloadClientType,
+            FileTransferSpeed = 0,
+            FileDataTransferred = 0,
+            TimeRemaining = 0,
+            DestinationFolderPathId = downloadTask.DestinationFolderPathId,
+            SonarrIntegrationId = downloadTask.SonarrIntegrationId,
+            RadarrIntegrationId = downloadTask.RadarrIntegrationId,
+        };
 
         return await Result.Try(async Task<string> () =>
         {
@@ -281,7 +317,15 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
         var x = episode?.MediaDataList.FirstOrDefault(x =>
             x.PlexApiMediaId == downloadTask.PlexApiMediaId && x.PlexApiPartId == downloadTask.PlexApiPartId
         );
-        var fileName = x?.GetEpisodeDownloadFileName(episode!.MediaDataList);
+        var fileName = x?.GetDownloadFileName(
+            episode!.MediaDataList,
+            await _dbContext
+                .DownloadTaskTvShowEpisodeFile.Where(file =>
+                    file.ParentId == downloadTask.ParentId && file.Id != downloadTask.Id
+                )
+                .Select(file => file.FileName)
+                .ToListAsync(cancellationToken)
+        );
         var newDownloadTask = x is null
             ? null
             : new DownloadTaskTvShowEpisodeFile
@@ -360,15 +404,17 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
 
     private async Task<Result<string>> RefreshPhotoDownloadTask(
         DownloadTaskKey downloadTaskKey,
+        Action requestSnapshotRefresh,
         CancellationToken cancellationToken
     )
     {
-        var downloadTask = await _dbContext.DownloadTaskPhotoImageFiles.FirstOrDefaultAsync(
-            x => x.Id == downloadTaskKey.Id,
-            cancellationToken
-        );
-        if (downloadTask is null)
+        var queued = await _dbContext
+            .DownloadTaskPhotoImageFiles.Where(x => x.Id == downloadTaskKey.Id)
+            .Select(x => new { File = x, FolderTitle = x.Parent!.FullTitle })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (queued is null)
             return ResultExtensions.EntityNotFound(nameof(DownloadTaskPhotoImageFile), downloadTaskKey.Id).LogError();
+        var downloadTask = queued.File;
 
         var source = await _dbContext
             .PlexPhotoMediaData.Where(x =>
@@ -381,7 +427,6 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
             .Select(x => new
             {
                 FileName = x.OriginalFilename.GetFileName(),
-                FullTitle = x.Title,
                 x.Key,
                 x.Size,
             })
@@ -402,6 +447,32 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
             return Result.Fail("Could not find the original source media").LogError();
         }
 
+        if (
+            !await PhotoDownloadSelector.CanRefreshDestinationAsync(
+                _dbContext,
+                downloadTask,
+                source.FileName,
+                cancellationToken
+            )
+        )
+        {
+            await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
+                downloadTaskKey,
+                DownloadStatus.SourceUnavailable,
+                cancellationToken
+            );
+            const string message = "The refreshed photo destination is invalid or belongs to another photo.";
+            await _dbContext.CreateDownloadClientLog(
+                downloadTaskKey,
+                NotificationLevel.Information,
+                DownloadStatus.SourceUnavailable,
+                message
+            );
+            return Result.Fail(message).LogError();
+        }
+
+        var fullTitle = $"{queued.FolderTitle}/{source.FileName}";
+        var metadataChanged = downloadTask.FullTitle != fullTitle || downloadTask.FileLocationUrl != source.Key;
         var result = await Result.Try(async Task () =>
         {
             var entry = _dbContext.Entry(downloadTask);
@@ -410,7 +481,7 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
                 new
                 {
                     Title = source.FileName,
-                    FullTitle = $"{source.FullTitle}/{source.FileName}",
+                    FullTitle = fullTitle,
                     DownloadStatus = DownloadStatus.Restarting,
                     CreatedAt = DateTime.UtcNow,
                     DataTotal = source.Size,
@@ -431,6 +502,8 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
         });
         if (result.IsCancelledOrFailed)
             return result.LogIfFailed();
+        if (metadataChanged)
+            requestSnapshotRefresh();
         return Result.Ok(source.FileName);
     }
 
@@ -440,12 +513,13 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
         CancellationToken cancellationToken
     )
     {
-        var downloadTask = await _dbContext.DownloadTaskMusicTrackFiles.FirstOrDefaultAsync(
-            x => x.Id == downloadTaskKey.Id,
-            cancellationToken
-        );
-        if (downloadTask is null)
+        var queued = await _dbContext
+            .DownloadTaskMusicTrackFiles.Where(x => x.Id == downloadTaskKey.Id)
+            .Select(x => new { File = x, AlbumId = x.Parent!.ParentId })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (queued is null)
             return ResultExtensions.EntityNotFound(nameof(DownloadTaskMusicTrackFile), downloadTaskKey.Id).LogError();
+        var downloadTask = queued.File;
 
         var sources = _dbContext
             .PlexMusicTrackData.Where(x =>
@@ -467,6 +541,10 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
                 Artist = x.PlexTrack.PlexAlbum.PlexArtist!.Title,
                 AlbumKey = x.PlexTrack.PlexAlbum.PlexApiRatingKey,
                 ArtistKey = x.PlexTrack.PlexAlbum.PlexArtist.PlexApiRatingKey,
+                Siblings = x
+                    .PlexTrack.MediaDataList.Where(p => p.PlexApiMediaId == x.PlexApiMediaId && p.Id != x.Id)
+                    .Select(p => p.OriginalFilename)
+                    .ToList(),
             });
         var source = await sources.FirstOrDefaultAsync(
             x =>
@@ -507,7 +585,8 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
                     && x.Artist == artist.Title
                 );
             var matches = await candidates.Take(2).ToListAsync(cancellationToken);
-            if (matches.Count != 1)
+            // Quality is per part. One matching row need not be a complete replacement version.
+            if (matches.Count != 1 || matches[0].Siblings.Count != 0)
                 return await HandleUnavailableMusicSourceAsync(downloadTaskKey, downloadTask, cancellationToken);
 
             source = matches[0];
@@ -525,7 +604,15 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
             }
         }
 
-        var fileName = source.OriginalFilename.GetFileName();
+        var reserved = await _dbContext
+            .DownloadTaskMusicTrackFiles.Where(x => x.Parent!.ParentId == queued.AlbumId && x.Id != downloadTask.Id)
+            .Select(x => x.FileName)
+            .ToListAsync(cancellationToken);
+        var fileName = PlexMediaExtensions.GetDownloadFileName(
+            source.OriginalFilename,
+            source.PlexApiPartId,
+            source.Siblings.Concat(reserved)
+        );
         var oldPartId = downloadTask.PlexApiPartId;
 
         var result = await Result.Try(async Task () =>
@@ -629,6 +716,10 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
                 x.Size,
                 x.VideoQuality,
                 OtherVideoFolder = x.PlexOtherVideo.Title.SanitizeFolderName(),
+                Siblings = x
+                    .PlexOtherVideo.MediaDataList.Where(p => p.PlexApiMediaId == x.PlexApiMediaId && p.Id != x.Id)
+                    .Select(p => p.OriginalFilename)
+                    .ToList(),
             })
             .FirstOrDefaultAsync(cancellationToken);
         if (source is null)
@@ -647,6 +738,15 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
             return Result.Fail("Could not find the original source media").LogError();
         }
 
+        var reserved = await _dbContext
+            .DownloadTaskOtherVideoFiles.Where(x => x.ParentId == downloadTask.ParentId && x.Id != downloadTask.Id)
+            .Select(x => x.FileName)
+            .ToListAsync(cancellationToken);
+        var fileName = PlexMediaExtensions.GetDownloadFileName(
+            source.FileName,
+            downloadTask.PlexApiPartId,
+            source.Siblings.Concat(reserved)
+        );
         var result = await Result.Try(async Task () =>
         {
             var entry = _dbContext.Entry(downloadTask);
@@ -654,12 +754,12 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
             entry.CurrentValues.SetValues(
                 new
                 {
-                    Title = source.FileName,
-                    FullTitle = $"{source.FullTitle}/{source.FileName}",
+                    Title = fileName,
+                    FullTitle = $"{source.FullTitle}/{fileName}",
                     DownloadStatus = DownloadStatus.Restarting,
                     CreatedAt = DateTime.UtcNow,
                     DataTotal = source.Size,
-                    source.FileName,
+                    FileName = fileName,
                     FileLocationUrl = source.Key,
                     source.VideoQuality,
                     DataReceived = 0L,
@@ -683,6 +783,6 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
         });
         if (result.IsCancelledOrFailed)
             return result.LogIfFailed();
-        return Result.Ok(source.FileName);
+        return Result.Ok(fileName);
     }
 }

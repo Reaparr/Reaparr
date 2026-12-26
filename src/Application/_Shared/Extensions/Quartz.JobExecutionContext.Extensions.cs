@@ -76,13 +76,9 @@ public static partial class QuartzExtensions
         switch (context.GetJobType())
         {
             case JobTypes.DownloadJob:
-                return JsonSerializer.Serialize(
-                    context.MergedJobDataMap.GetPayload<DownloadJobPayload>(),
-                    DefaultJsonSerializerOptions.ConfigStandard
-                );
             case JobTypes.MoveDownloadFileJob:
                 return JsonSerializer.Serialize(
-                    context.MergedJobDataMap.GetPayload<MoveDownloadFileJobPayload>(),
+                    context.MergedJobDataMap.GetPayload<DownloadJobPayload>(),
                     DefaultJsonSerializerOptions.ConfigStandard
                 );
             case JobTypes.DeletePlexServerJob:

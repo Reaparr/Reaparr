@@ -34,6 +34,22 @@ public class TorrentHashFiltersIntegrationTests : BaseIntegrationTests
         var owners = integrations.Select(x => x.Id).ToArray();
         var files = await ArrangeMovieFilesAsync(db, owners);
         files.AddRange(await ArrangeEpisodeFilesAsync(db, owners));
+        var retained = files[0];
+        retained.FileName = new string('a', 246) + ".mkv";
+        db.Entry(retained)
+            .CurrentValues.SetValues(
+                new
+                {
+                    DirectoryMeta = retained.DirectoryMeta with
+                    {
+                        DownloadRootPath = container.PathProvider.DefaultDownloadsDestinationFolder,
+                        MovieFolder = "Film",
+                        KeepCompletedInDownloadFolder = true,
+                    },
+                }
+            );
+        var publishedPath = retained.DownloadFilePath.RemoveReapTempSuffix();
+        publishedPath.ShouldNotBe(Path.Combine(retained.DownloadDirectory, retained.FileName));
         await db.PlexServers.ExecuteUpdateAsync(
             x => x.SetProperty(y => y.IsEnabled, true).SetProperty(y => y.OwnedOverride, false),
             CancellationToken
@@ -100,6 +116,18 @@ public class TorrentHashFiltersIntegrationTests : BaseIntegrationTests
                     ),
                 ]);
         }
+        using var listing = await client.GetAsync(
+            $"/api/public/integrations/{integrations[0].Id}/download-client/api/v2/torrents/files?hash={MOVIE_HASH}",
+            CancellationToken
+        );
+        listing.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var entries = JsonDocument.Parse(await listing.Content.ReadAsStringAsync(CancellationToken));
+        entries
+            .RootElement.EnumerateArray()
+            .Select(x => x.GetProperty("name").GetString())
+            .ShouldBe([
+                Path.GetRelativePath(retained.DirectoryMeta.DownloadRootPath, publishedPath).Replace('\\', '/'),
+            ]);
         using var afterContext = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
         var movies = await afterContext.DownloadTaskMovieFile.ToListAsync(CancellationToken);
         var episodes = await afterContext.DownloadTaskTvShowEpisodeFile.ToListAsync(CancellationToken);
@@ -176,7 +204,7 @@ public class TorrentHashFiltersIntegrationTests : BaseIntegrationTests
             state,
             CATEGORY,
             file.DownloadDirectory,
-            Path.Combine(file.DownloadDirectory, file.FileName),
+            file.DownloadFilePath.RemoveReapTempSuffix(),
             file.FileName,
             file.DataTotal
         );

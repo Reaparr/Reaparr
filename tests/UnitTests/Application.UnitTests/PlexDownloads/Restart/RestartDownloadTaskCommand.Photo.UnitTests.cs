@@ -7,9 +7,16 @@ public class RestartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<Rest
     [Arguments(true, false)]
     [Arguments(false, true)]
     [Arguments(true, true)]
+    [Arguments(false, true, "title")]
+    [Arguments(false, true, "url")]
+    [Arguments(false, true, "unchanged")]
+    [Arguments(false, true, "collision")]
+    [Arguments(false, true, "invalid")]
+    [Arguments(false, true, "other-folder")]
     public async Task ShouldRefreshSelectedPhotoFilesOrMarkUnavailable_WhilePreservingCapturedPaths(
         bool sourceMissing,
-        bool selectFile
+        bool selectFile,
+        string change = "filename"
     )
     {
         // Arrange
@@ -30,6 +37,13 @@ public class RestartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<Rest
         new List<DownloadTaskPhotoFolder> { root }.SetRelationshipIds(library.PlexServerId, library.Id);
         var target = nested.Files.First();
         var sibling = nested.Files.Last();
+        var unavailable = sourceMissing || change is "collision" or "invalid";
+        if (change is "title" or "url" or "unchanged")
+        {
+            target.Title = target.FileName = "target-new.jpg";
+            target.FullTitle =
+                change == "title" ? "Old asset title/target-new.jpg" : $"{nested.FullTitle}/target-new.jpg";
+        }
         root.DownloadStatus = DownloadStatus.Completed;
         nested.DownloadStatus = DownloadStatus.Completed;
         root.Files.Single().DownloadStatus = DownloadStatus.Completed;
@@ -59,7 +73,9 @@ public class RestartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<Rest
         };
         sibling.DirectoryMeta.DownloadRootPath = "/captured/downloads";
         sibling.DirectoryMeta.DestinationRootPath = "/captured/photos";
-        sibling.DirectoryMeta.PhotoFolder = "Trips";
+        sibling.DirectoryMeta.PhotoFolder = change == "other-folder" ? "Elsewhere" : "Trips";
+        if (change is "collision" or "other-folder")
+            sibling.FileName = "target-new.jpg";
         dbContext.DownloadTaskPhotoFolders.Add(root);
         await dbContext.SaveChangesAsync(CancellationToken);
 
@@ -71,8 +87,11 @@ public class RestartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<Rest
             .RuleFor(x => x.PlexApiMediaId, _ => target.PlexApiMediaId)
             .RuleFor(x => x.PlexApiPartId, _ => target.PlexApiPartId)
             .RuleFor(x => x.Title, _ => "Refreshed target")
-            .RuleFor(x => x.OriginalFilename, _ => "/catalog/target-new.jpg")
-            .RuleFor(x => x.Key, _ => "/library/parts/target-new/file.jpg")
+            .RuleFor(x => x.OriginalFilename, _ => change == "invalid" ? "/catalog/CON.jpg" : "/catalog/target-new.jpg")
+            .RuleFor(
+                x => x.Key,
+                _ => change is "title" or "unchanged" ? target.FileLocationUrl : "/library/parts/target-new/file.jpg"
+            )
             .RuleFor(x => x.Size, _ => 9_876L)
             .Generate();
         var siblingSource = FakeData
@@ -112,6 +131,7 @@ public class RestartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<Rest
         var siblingBefore = new
         {
             sibling.FileName,
+            sibling.FullTitle,
             sibling.DataReceived,
             sibling.DownloadStatus,
             sibling.DirectoryMeta.DownloadRootPath,
@@ -154,7 +174,8 @@ public class RestartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<Rest
             )
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
-        if (!(selectFile && sourceMissing))
+        var expectRefresh = !selectFile || !unavailable && change != "unchanged";
+        if (expectRefresh)
             Mock.Mock<INotificationHubService>()
                 .Setup(x => x.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks))
                 .Returns(Task.CompletedTask)
@@ -171,25 +192,21 @@ public class RestartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<Rest
         after.PlexApiRatingKey.ShouldBe(target.PlexApiRatingKey);
         after.PlexApiMediaId.ShouldBe(target.PlexApiMediaId);
         after.PlexApiPartId.ShouldBe(target.PlexApiPartId);
-        after.DownloadStatus.ShouldBe(sourceMissing ? DownloadStatus.SourceUnavailable : DownloadStatus.Queued);
-        after.FileName.ShouldBe(sourceMissing ? targetBefore.FileName : targetSource.OriginalFilename.GetFileName());
-        after.Title.ShouldBe(sourceMissing ? targetBefore.Title : targetSource.OriginalFilename.GetFileName());
-        after.FullTitle.ShouldBe(
-            sourceMissing
-                ? targetBefore.FullTitle
-                : $"{targetSource.Title}/{targetSource.OriginalFilename.GetFileName()}"
-        );
-        after.FileLocationUrl.ShouldBe(sourceMissing ? targetBefore.FileLocationUrl : targetSource.Key);
-        after.DataTotal.ShouldBe(sourceMissing ? targetBefore.DataTotal : targetSource.Size);
-        after.DataReceived.ShouldBe(sourceMissing ? targetBefore.DataReceived : 0);
-        after.FileDataTransferred.ShouldBe(sourceMissing ? targetBefore.FileDataTransferred : 0);
-        after.CurrentFileTransferBytesOffset.ShouldBe(sourceMissing ? targetBefore.CurrentFileTransferBytesOffset : 0);
-        after.Percentage.ShouldBe(sourceMissing ? targetBefore.Percentage : 0);
-        after.DownloadSpeed.ShouldBe(sourceMissing ? targetBefore.DownloadSpeed : 0);
-        after.FileTransferSpeed.ShouldBe(sourceMissing ? targetBefore.FileTransferSpeed : 0);
-        after.TimeRemaining.ShouldBe(sourceMissing ? targetBefore.TimeRemaining : 0);
+        after.DownloadStatus.ShouldBe(unavailable ? DownloadStatus.SourceUnavailable : DownloadStatus.Queued);
+        after.FileName.ShouldBe(unavailable ? targetBefore.FileName : targetSource.OriginalFilename.GetFileName());
+        after.Title.ShouldBe(unavailable ? targetBefore.Title : targetSource.OriginalFilename.GetFileName());
+        after.FullTitle.ShouldBe(unavailable ? targetBefore.FullTitle : $"{nested.FullTitle}/target-new.jpg");
+        after.FileLocationUrl.ShouldBe(unavailable ? targetBefore.FileLocationUrl : targetSource.Key);
+        after.DataTotal.ShouldBe(unavailable ? targetBefore.DataTotal : targetSource.Size);
+        after.DataReceived.ShouldBe(unavailable ? targetBefore.DataReceived : 0);
+        after.FileDataTransferred.ShouldBe(unavailable ? targetBefore.FileDataTransferred : 0);
+        after.CurrentFileTransferBytesOffset.ShouldBe(unavailable ? targetBefore.CurrentFileTransferBytesOffset : 0);
+        after.Percentage.ShouldBe(unavailable ? targetBefore.Percentage : 0);
+        after.DownloadSpeed.ShouldBe(unavailable ? targetBefore.DownloadSpeed : 0);
+        after.FileTransferSpeed.ShouldBe(unavailable ? targetBefore.FileTransferSpeed : 0);
+        after.TimeRemaining.ShouldBe(unavailable ? targetBefore.TimeRemaining : 0);
         after.DownloadClientType.ShouldBe(PlexDownloadClientType.Direct);
-        if (sourceMissing)
+        if (unavailable)
         {
             after.DirectDownloadSnapshot.ShouldNotBeNull();
             after.DirectDownloadSnapshot!.SaveProgress.ShouldBe(100);
@@ -213,6 +230,7 @@ public class RestartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<Rest
         if (selectFile)
         {
             siblingAfter.FileName.ShouldBe(siblingBefore.FileName);
+            siblingAfter.FullTitle.ShouldBe(siblingBefore.FullTitle);
             siblingAfter.DataReceived.ShouldBe(siblingBefore.DataReceived);
             siblingAfter.DownloadStatus.ShouldBe(siblingBefore.DownloadStatus);
             siblingAfter.DirectoryMeta.DownloadRootPath.ShouldBe(siblingBefore.DownloadRootPath);
@@ -223,6 +241,7 @@ public class RestartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<Rest
         {
             siblingAfter.DownloadStatus.ShouldBe(DownloadStatus.Queued);
             siblingAfter.FileName.ShouldBe(siblingSource.OriginalFilename.GetFileName());
+            siblingAfter.FullTitle.ShouldBe($"{nested.FullTitle}/sibling-new.jpg");
             siblingAfter.FileLocationUrl.ShouldBe(siblingSource.Key);
             siblingAfter.DataTotal.ShouldBe(siblingSource.Size);
             siblingAfter.DataReceived.ShouldBe(0);
@@ -241,7 +260,7 @@ public class RestartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<Rest
         Mock.Mock<INotificationHubService>()
             .Verify(
                 x => x.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks),
-                selectFile && sourceMissing ? Times.Never() : Times.Once()
+                expectRefresh ? Times.Once() : Times.Never()
             );
         Mock.Mock<ICommandExecutor>()
             .Verify(

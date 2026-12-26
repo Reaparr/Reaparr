@@ -347,7 +347,7 @@ public class DeleteTorrentEndpointUnitTests : BaseEndpointUnitTest<DeleteTorrent
                 x =>
                     x.Send(
                         It.Is<StopDownloadTaskCommand>(cmd =>
-                            cmd.ResolvedKey == downloadingTask.ToKey() && cmd.DeleteFiles
+                            cmd.ResolvedKey == downloadingTask.ToKey() && cmd.DeleteFiles && cmd.DeleteCompletedFile
                         ),
                         CancellationToken
                     ),
@@ -469,7 +469,10 @@ public class DeleteTorrentEndpointUnitTests : BaseEndpointUnitTest<DeleteTorrent
     }
 
     [Test]
-    public async Task ShouldPassDeleteFilesFalseToStop_WhenHashesRawIsAll()
+    [Arguments(DownloadStatus.Downloading)]
+    [Arguments(DownloadStatus.DownloadFinished)]
+    [Arguments(DownloadStatus.MoveError)]
+    public async Task ShouldPassDeleteFilesFalseToStop_WhenHashesRawIsAll(DownloadStatus status)
     {
         // Arrange
         await SetupDatabase(9753, config =>
@@ -484,9 +487,7 @@ public class DeleteTorrentEndpointUnitTests : BaseEndpointUnitTest<DeleteTorrent
         await dbContext
             .DownloadTaskMovieFile.Where(x => x.Id == movieFile.Id)
             .ExecuteUpdateAsync(
-                x =>
-                    x.SetProperty(p => p.HashId, "hash-delete-files-false")
-                        .SetProperty(p => p.DownloadStatus, DownloadStatus.Downloading),
+                x => x.SetProperty(p => p.HashId, "hash-delete-files-false").SetProperty(p => p.DownloadStatus, status),
                 CancellationToken
             );
 
@@ -509,7 +510,9 @@ public class DeleteTorrentEndpointUnitTests : BaseEndpointUnitTest<DeleteTorrent
             .Verify(
                 x =>
                     x.Send(
-                        It.Is<StopDownloadTaskCommand>(cmd => cmd.ResolvedKey == movieFile.ToKey() && !cmd.DeleteFiles),
+                        It.Is<StopDownloadTaskCommand>(cmd =>
+                            cmd.ResolvedKey == movieFile.ToKey() && !cmd.DeleteFiles && !cmd.DeleteCompletedFile
+                        ),
                         CancellationToken
                     ),
                 Times.Once
@@ -863,7 +866,10 @@ public class DeleteTorrentEndpointUnitTests : BaseEndpointUnitTest<DeleteTorrent
     }
 
     [Test]
-    public async Task ShouldStopMovingTasks_WhenDeleteFilesTrue()
+    [Arguments(DownloadStatus.Moving)]
+    [Arguments(DownloadStatus.DownloadFinished)]
+    [Arguments(DownloadStatus.MoveError)]
+    public async Task ShouldStopMovingTasks_WhenDeleteFilesTrue(DownloadStatus status)
     {
         // Arrange
         await SetupDatabase(9807, config =>
@@ -879,9 +885,7 @@ public class DeleteTorrentEndpointUnitTests : BaseEndpointUnitTest<DeleteTorrent
         await dbContext
             .DownloadTaskMovieFile.Where(x => x.Id == movieFile.Id)
             .ExecuteUpdateAsync(
-                x =>
-                    x.SetProperty(p => p.HashId, "hash-moving")
-                        .SetProperty(p => p.DownloadStatus, DownloadStatus.Moving),
+                x => x.SetProperty(p => p.HashId, "hash-moving").SetProperty(p => p.DownloadStatus, status),
                 CancellationToken
             );
 
@@ -905,7 +909,9 @@ public class DeleteTorrentEndpointUnitTests : BaseEndpointUnitTest<DeleteTorrent
             .Verify(
                 x =>
                     x.Send(
-                        It.Is<StopDownloadTaskCommand>(cmd => cmd.DownloadTaskGuid == movieFile.Id && cmd.DeleteFiles),
+                        It.Is<StopDownloadTaskCommand>(cmd =>
+                            cmd.ResolvedKey == movieFile.ToKey() && cmd.DeleteFiles && cmd.DeleteCompletedFile
+                        ),
                         It.IsAny<CancellationToken>()
                     ),
                 Times.Once

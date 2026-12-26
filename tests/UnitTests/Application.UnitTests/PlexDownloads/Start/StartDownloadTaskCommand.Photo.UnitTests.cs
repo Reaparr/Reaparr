@@ -134,7 +134,7 @@ public class StartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<StartD
         new List<DownloadTaskPhotoFolder> { root }.SetRelationshipIds(library.PlexServerId, library.Id);
         root.DownloadStatus = DownloadStatus.Queued;
         nested.DownloadStatus = DownloadStatus.Queued;
-        root.Files.Single().DownloadStatus = DownloadStatus.Queued;
+        root.Files.Single().DownloadStatus = DownloadStatus.Paused;
         var allFiles = nested.Files.ToArray();
         for (var index = 0; index < allFiles.Length; index++)
             allFiles[index].FullTitle = $"{nested.FullTitle}/{index:D2}";
@@ -161,11 +161,7 @@ public class StartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<StartD
         var moveError = new Error("Move scheduler rejected the selected photo file");
         SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
         Mock.Mock<IMoveDownloadFileScheduler>()
-            .Setup(x => x.IsDownloadFileMoving(target.ToKey(), CancellationToken))
-            .ReturnsAsync(false)
-            .Verifiable(Times.Once());
-        Mock.Mock<IMoveDownloadFileScheduler>()
-            .Setup(x => x.StartMoveDownloadFileJob(target.ToKey(), CancellationToken))
+            .Setup(x => x.StartMoveDownloadFileJob(target.ToKey(), CancellationToken, 0L))
             .ReturnsAsync(failMove ? Result.Fail(moveError) : Result.Ok())
             .Verifiable(Times.Once());
         if (!failMove)
@@ -209,7 +205,7 @@ public class StartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<StartD
         after.ShouldAllBe(x => x.DataReceived == 512);
         (
             await dbContext.DownloadTaskPhotoImageFiles.SingleAsync(x => x.Id == directRootFile.Id, CancellationToken)
-        ).DownloadStatus.ShouldBe(DownloadStatus.Queued);
+        ).DownloadStatus.ShouldBe(DownloadStatus.Paused);
         Mock.Mock<IMoveDownloadFileScheduler>().Verify();
         Mock.Mock<IDownloadTaskScheduler>()
             .Verify(
@@ -226,7 +222,11 @@ public class StartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<StartD
     }
 
     [Test]
-    public async Task ShouldQueueNestedPhotoFileWithoutTouchingDirectRootFile_WhenStartingFile()
+    [Arguments(DownloadStatus.Queued)]
+    [Arguments(DownloadStatus.Paused)]
+    public async Task ShouldQueueNestedPhotoFileWithoutTouchingDirectRootFile_WhenStartingFile(
+        DownloadStatus directStatus
+    )
     {
         // Arrange
         await SetupDatabase(88021, c => c.PlexPhotoLibraryCount = 1);
@@ -243,7 +243,7 @@ public class StartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<StartD
         new List<DownloadTaskPhotoFolder> { root }.SetRelationshipIds(library.PlexServerId, library.Id);
         var directFile = root.Files.Single();
         var nestedFile = nested.Files.Single();
-        directFile.DownloadStatus = DownloadStatus.Queued;
+        directFile.DownloadStatus = directStatus;
         nestedFile.DownloadStatus = DownloadStatus.Paused;
         nestedFile.DataReceived = 64;
         root.DownloadStatus = DownloadStatus.Queued;
@@ -291,13 +291,13 @@ public class StartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<StartD
         persistedNestedFile.DataReceived.ShouldBe(64);
         (
             await dbContext.DownloadTaskPhotoImageFiles.SingleAsync(x => x.Id == directFile.Id, CancellationToken)
-        ).DownloadStatus.ShouldBe(DownloadStatus.Queued);
+        ).DownloadStatus.ShouldBe(directStatus);
         (
             await dbContext.DownloadTaskPhotoFolders.SingleAsync(x => x.Id == nested.Id, CancellationToken)
         ).DownloadStatus.ShouldBe(DownloadStatus.Queued);
         (
             await dbContext.DownloadTaskPhotoFolders.SingleAsync(x => x.Id == root.Id, CancellationToken)
-        ).DownloadStatus.ShouldBe(DownloadStatus.Queued);
+        ).DownloadStatus.ShouldBe(directStatus);
         Mock.Mock<IDownloadTaskScheduler>().Verify();
         Mock.Mock<IEventPublisher>().Verify();
         Mock.Mock<IDownloadTaskScheduler>()
@@ -307,6 +307,152 @@ public class StartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<StartD
                         It.Is<DownloadTaskKey>(key => key.Id == directFile.Id),
                         It.IsAny<CancellationToken>()
                     ),
+                Times.Never()
+            );
+    }
+
+    [Test]
+    public async Task ShouldStopStartedPhotoAndRestoreNestedResume_WhenPausingActiveDownloadFails()
+    {
+        // Arrange
+        await SetupDatabase(88029, c => c.PlexPhotoLibraryCount = 1);
+        var dbContext = IDbContext;
+        var library = await dbContext.PlexLibraries.SingleAsync(CancellationToken);
+        var root = FakeData.GetDownloadTaskPhotoFolder(new Seed(88030)).Generate();
+        var nested = FakeData
+            .GetDownloadTaskPhotoFolder(new Seed(88031))
+            .RuleFor(x => x.Files, _ => FakeData.GetDownloadTaskPhotoImageFile(new Seed(88032)).Generate(2))
+            .Generate();
+        nested.ParentId = root.Id;
+        nested.Parent = root;
+        nested.Title = "Trips";
+        nested.RelativePath = "Trips";
+        nested.FullTitle = $"{root.FullTitle}/Trips";
+        root.Children.Add(nested);
+        var otherRoot = FakeData.GetDownloadTaskPhotoFolder(new Seed(88033)).Generate();
+        otherRoot.DestinationRootPath = Path.Combine(root.DestinationRootPath, "Other");
+        otherRoot.Files.Single().DirectoryMeta.DestinationRootPath = otherRoot.DestinationRootPath;
+        new List<DownloadTaskPhotoFolder> { root, otherRoot }.SetRelationshipIds(library.PlexServerId, library.Id);
+        root.DownloadStatus = DownloadStatus.Paused;
+        nested.DownloadStatus = DownloadStatus.Paused;
+        otherRoot.DownloadStatus = DownloadStatus.Downloading;
+        var directRootFile = root.Files.Single();
+        directRootFile.DownloadStatus = DownloadStatus.Paused;
+        directRootFile.DataReceived = 32;
+        var nestedFiles = nested.Files.ToArray();
+        for (var index = 0; index < nestedFiles.Length; index++)
+        {
+            nestedFiles[index].FullTitle = $"{nested.FullTitle}/{index:D2}";
+            nestedFiles[index].DownloadStatus = DownloadStatus.Paused;
+            nestedFiles[index].DataReceived = 128;
+            nestedFiles[index].DirectoryMeta.PhotoFolder = "Trips";
+        }
+        var activeFile = otherRoot.Files.Single();
+        activeFile.DownloadStatus = DownloadStatus.Downloading;
+        activeFile.DataReceived = 512;
+        dbContext.DownloadTaskPhotoFolders.AddRange(root, otherRoot);
+        await dbContext.SaveChangesAsync(CancellationToken);
+
+        var selectedKeys = await dbContext.GetDownloadableChildTaskKeys(nested.ToKey(), CancellationToken);
+        selectedKeys
+            .Select(x => (x.Id, x.Type))
+            .ShouldBe(nestedFiles.Select(x => (x.Id, DownloadTaskType.PhotoAsset)).ToArray());
+        var before = await dbContext
+            .DownloadTaskPhotoImageFiles.OrderBy(x => x.Id)
+            .Select(x => new
+            {
+                x.Id,
+                x.ParentId,
+                x.DownloadStatus,
+                x.DataReceived,
+            })
+            .ToListAsync(CancellationToken);
+        var startedKey = nestedFiles[0].ToKey();
+        var waitingKey = nestedFiles[1].ToKey();
+        var activeKey = activeFile.ToKey();
+        var pauseError = new Error("Pause active photo failed");
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Setup(x => x.IsDownloading(startedKey, CancellationToken))
+            .ReturnsAsync(false)
+            .Verifiable(Times.Once());
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Setup(x => x.StartDownloadTaskJob(startedKey, CancellationToken))
+            .Returns(async () =>
+            {
+                (await dbContext.GetDownloadStatusAsync(startedKey)).ShouldBe(DownloadStatus.Queued);
+                (await dbContext.GetDownloadStatusAsync(waitingKey)).ShouldBe(DownloadStatus.Queued);
+                (await dbContext.GetDownloadStatusAsync(directRootFile.ToKey())).ShouldBe(DownloadStatus.Paused);
+                (await dbContext.GetDownloadStatusAsync(activeKey)).ShouldBe(DownloadStatus.Downloading);
+                return Result.Ok();
+            })
+            .Verifiable(Times.Once());
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(library.PlexServerId))
+            .ReturnsAsync([startedKey, activeKey])
+            .Verifiable(Times.Once());
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(new PauseDownloadTaskCommand(activeKey.Id), CancellationToken))
+            .ReturnsAsync(Result.Fail(pauseError))
+            .Verifiable(Times.Once());
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Setup(x =>
+                x.IsDownloading(
+                    startedKey,
+                    It.Is<CancellationToken>(token =>
+                        token != CancellationToken && token.CanBeCanceled && !token.IsCancellationRequested
+                    )
+                )
+            )
+            .ReturnsAsync(true)
+            .Verifiable(Times.Once());
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Setup(x =>
+                x.StopDownloadTaskJob(
+                    startedKey,
+                    It.Is<CancellationToken>(token =>
+                        token != CancellationToken && token.CanBeCanceled && !token.IsCancellationRequested
+                    ),
+                    true
+                )
+            )
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new StartDownloadTaskCommand(nested.Id));
+
+        dbContext.ClearChangeTracker();
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.Count.ShouldBe(1);
+        result.Errors.Single().ShouldBeSameAs(pauseError);
+        var after = await dbContext
+            .DownloadTaskPhotoImageFiles.OrderBy(x => x.Id)
+            .Select(x => new
+            {
+                x.Id,
+                x.ParentId,
+                x.DownloadStatus,
+                x.DataReceived,
+            })
+            .ToListAsync(CancellationToken);
+        after.ShouldBe(before);
+        (
+            await dbContext.DownloadTaskPhotoFolders.SingleAsync(x => x.Id == root.Id, CancellationToken)
+        ).DownloadStatus.ShouldBe(DownloadStatus.Paused);
+        (
+            await dbContext.DownloadTaskPhotoFolders.SingleAsync(x => x.Id == nested.Id, CancellationToken)
+        ).DownloadStatus.ShouldBe(DownloadStatus.Paused);
+        Mock.Mock<IDownloadTaskScheduler>().Verify();
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<PauseDownloadTaskCommand>(), It.IsAny<CancellationToken>()), Times.Once());
+        Mock.Mock<IDownloadTaskScheduler>().VerifyNoOtherCalls();
+        Mock.Mock<IEventPublisher>()
+            .Verify(
+                x => x.PublishAsync(It.IsAny<CheckDownloadQueueEvent>(), It.IsAny<CancellationToken>()),
                 Times.Never()
             );
     }
@@ -411,7 +557,12 @@ public class StartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<StartD
             );
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Verify(
-                x => x.StartMoveDownloadFileJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
+                x =>
+                    x.StartMoveDownloadFileJob(
+                        It.IsAny<DownloadTaskKey>(),
+                        It.IsAny<CancellationToken>(),
+                        It.IsAny<long?>()
+                    ),
                 Times.Never()
             );
         Mock.Mock<IEventPublisher>()

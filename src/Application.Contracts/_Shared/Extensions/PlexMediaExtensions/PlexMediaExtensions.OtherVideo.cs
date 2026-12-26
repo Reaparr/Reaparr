@@ -30,6 +30,7 @@ public static partial class PlexMediaExtensions
     public static DownloadTaskOtherVideoFile MapToDownloadTask(
         this PlexOtherVideoMediaData data,
         PlexOtherVideo video,
+        string fileName,
         CreateDownloadTasksRequest request,
         string downloadRootPath,
         bool keepCompletedInDownloadFolder
@@ -42,8 +43,8 @@ public static partial class PlexMediaExtensions
             PlexApiRatingKey = data.PlexApiRatingKey,
             PlexApiMediaId = data.PlexApiMediaId,
             PlexApiPartId = data.PlexApiPartId,
-            Title = data.GetFileName,
-            FullTitle = $"{video.Title}/{data.GetFileName}",
+            Title = fileName,
+            FullTitle = $"{video.Title}/{fileName}",
             PlexServerId = video.PlexServerId,
             PlexLibraryId = video.PlexLibraryId,
             CreatedAt = DateTime.UtcNow,
@@ -55,7 +56,7 @@ public static partial class PlexMediaExtensions
             FileDataTransferred = 0,
             TimeRemaining = 0,
             HashId = null,
-            FileName = data.GetFileName,
+            FileName = fileName,
             FileLocationUrl = data.Key,
             VideoQuality = data.VideoQuality,
             DirectoryMeta = new DownloadTaskDirectory

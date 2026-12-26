@@ -11,8 +11,9 @@ public class DownloadJobListenerUnitTests : BaseUnitTest<DownloadJobListener>
     {
         // Arrange
         await SetupDatabase(39397, config => config.MovieDownloadTasksCount = 1);
-        var downloadTask = IDbContext.DownloadTaskMovieFile.First();
+        var downloadTask = await IDbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
         await IDbContext.SetDownloadStatus(downloadTask.ToKey(), DownloadStatus.DownloadFinished);
+        (await IDbContext.GetDownloadStatusAsync(downloadTask.ToKey())).ShouldBe(DownloadStatus.DownloadFinished);
 
         var jobDetail = new Mock<IJobDetail>();
         jobDetail.SetupGet(x => x.Key).Returns(DownloadJob.GetJobKey(downloadTask.Id));
@@ -43,19 +44,79 @@ public class DownloadJobListenerUnitTests : BaseUnitTest<DownloadJobListener>
 
         // Assert
         Mock.Mock<IMoveDownloadFileQueue>().Verify();
+        Mock.Mock<IMoveDownloadFileQueue>().VerifyNoOtherCalls();
         Mock.Mock<IEventPublisher>().Verify();
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
+        (await IDbContext.GetDownloadStatusAsync(downloadTask.ToKey())).ShouldBe(DownloadStatus.DownloadFinished);
     }
 
     [Test]
-    [Arguments(DownloadStatus.DownloadFinished, JobStatus.Failed)]
-    [Arguments(DownloadStatus.DownloadFinished, JobStatus.Cancelled)]
-    [Arguments(DownloadStatus.Paused, JobStatus.Completed)]
-    [Arguments(DownloadStatus.StorageError, JobStatus.Completed)]
-    [Arguments(DownloadStatus.DownloadClientError, JobStatus.Completed)]
-    [Arguments(DownloadStatus.Completed, JobStatus.Completed)]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldOnlyStopQueueContinuationForListenerCancellation_WhenMoveCheckIsCancelled(
+        bool cancelListener
+    )
+    {
+        // Arrange
+        await SetupDatabase(39399, config => config.MovieDownloadTasksCount = 1);
+        var key = (await IDbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken)).ToKey();
+        await IDbContext.SetDownloadStatus(key, DownloadStatus.DownloadFinished);
+        (await IDbContext.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.DownloadFinished);
+        var context = new Mock<IJobExecutionContext>();
+        context.SetupGet(x => x.JobDetail.Key).Returns(DownloadJob.GetJobKey(key.Id));
+        context.SetupGet(x => x.MergedJobDataMap).Returns(new DownloadJobPayload(key).ToJobDataMap());
+        context.SetupGet(x => x.Result).Returns(new BackgroundJobResult(JobStatus.Completed));
+        using var listener = new CancellationTokenSource();
+        var token = listener.Token;
+        var moves = Mock.Mock<IMoveDownloadFileQueue>();
+        var check = moves.Setup(x => x.CheckMoveDownloadFileJobQueue(token));
+        if (cancelListener)
+            check.Callback(listener.Cancel);
+        check.ReturnsAsync(ResultExtensions.TaskIsCancelled("Move check")).Verifiable(Times.Once());
+        var publisher = Mock.Mock<IEventPublisher>();
+        if (!cancelListener)
+            publisher
+                .Setup(x =>
+                    x.PublishAsync(
+                        It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { key.PlexServerId })),
+                        token
+                    )
+                )
+                .Returns(Task.CompletedTask)
+                .Verifiable(Times.Once());
+
+        // Act
+        if (cancelListener)
+        {
+            var exception = await Should.ThrowAsync<OperationCanceledException>(() =>
+                Sut.JobWasExecuted(context.Object, null, token).AsTask()
+            );
+            exception.CancellationToken.ShouldBe(token);
+        }
+        else
+            await Sut.JobWasExecuted(context.Object, null, token);
+
+        // Assert
+        moves.Verify();
+        moves.VerifyNoOtherCalls();
+        publisher.Verify();
+        publisher.VerifyNoOtherCalls();
+        (await IDbContext.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.DownloadFinished);
+    }
+
+    [Test]
+    [Arguments(DownloadStatus.DownloadFinished, JobStatus.Failed, false)]
+    [Arguments(DownloadStatus.DownloadFinished, JobStatus.Cancelled, false)]
+    [Arguments(DownloadStatus.DownloadFinished, JobStatus.Failed, true)]
+    [Arguments(DownloadStatus.DownloadFinished, JobStatus.Cancelled, true)]
+    [Arguments(DownloadStatus.Paused, JobStatus.Completed, false)]
+    [Arguments(DownloadStatus.StorageError, JobStatus.Completed, false)]
+    [Arguments(DownloadStatus.DownloadClientError, JobStatus.Completed, false)]
+    [Arguments(DownloadStatus.Completed, JobStatus.Completed, false)]
     public async Task ShouldOnlyAdvanceDownloadQueue_WhenJobOrPersistedFileIsNotReadyToMove(
         DownloadStatus status,
-        JobStatus outcome
+        JobStatus outcome,
+        bool unhandled
     )
     {
         // Arrange
@@ -67,7 +128,13 @@ public class DownloadJobListenerUnitTests : BaseUnitTest<DownloadJobListener>
         var context = new Mock<IJobExecutionContext>();
         context.SetupGet(x => x.JobDetail.Key).Returns(DownloadJob.GetJobKey(task.Id));
         context.SetupGet(x => x.MergedJobDataMap).Returns(new DownloadJobPayload(key).ToJobDataMap());
-        context.SetupGet(x => x.Result).Returns(new BackgroundJobResult(outcome));
+        JobExecutionException? exception = null;
+        if (unhandled)
+            exception = new JobExecutionException(
+                outcome == JobStatus.Cancelled ? new OperationCanceledException() : new InvalidOperationException()
+            );
+        else
+            context.SetupGet(x => x.Result).Returns(new BackgroundJobResult(outcome));
         Mock.Mock<IEventPublisher>()
             .Setup(x =>
                 x.PublishAsync(
@@ -79,7 +146,7 @@ public class DownloadJobListenerUnitTests : BaseUnitTest<DownloadJobListener>
             .Verifiable(Times.Once());
 
         // Act
-        await Sut.JobWasExecuted(context.Object, null, CancellationToken);
+        await Sut.JobWasExecuted(context.Object, exception, CancellationToken);
 
         // Assert
         Mock.Mock<IMoveDownloadFileQueue>()

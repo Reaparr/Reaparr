@@ -46,9 +46,11 @@ public class PausePlexServerDownloadsCommandHandler : ICommandHandler<PausePlexS
                 command.PlexServerId
             );
 
-        await _dbContext
+        var updated = await _dbContext
             .PlexServers.Where(x => x.Id == command.PlexServerId)
             .ExecuteUpdateAsync(p => p.SetProperty(x => x.IsDownloadsPausedByUser, true), cancellationToken);
+        if (updated == 0)
+            return ResultExtensions.EntityNotFound(nameof(PlexServer), command.PlexServerId).LogError();
 
         var result = Result.Ok();
         var downloadingKeys = await _downloadTaskScheduler.GetCurrentlyDownloadingKeysByServer(command.PlexServerId);

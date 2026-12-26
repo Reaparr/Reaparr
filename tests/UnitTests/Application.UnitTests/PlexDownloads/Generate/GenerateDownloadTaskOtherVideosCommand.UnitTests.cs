@@ -1,3 +1,5 @@
+using Reaparr.Data;
+
 namespace Reaparr.Application.UnitTests;
 
 public class GenerateDownloadTaskOtherVideosCommandUnitTests
@@ -147,6 +149,11 @@ public class GenerateDownloadTaskOtherVideosCommandUnitTests
             .Generate(2);
         parts[0].UpdateInitProperty(nameof(BasePlexMediaData.PlexApiPartId), 71001L);
         parts[1].UpdateInitProperty(nameof(BasePlexMediaData.PlexApiPartId), 71002L);
+        if (selector == 1)
+        {
+            parts[0].UpdateInitProperty(nameof(BasePlexMediaData.OriginalFilename), "/first/clip.mp4");
+            parts[1].UpdateInitProperty(nameof(BasePlexMediaData.OriginalFilename), "/second/clip.mp4");
+        }
         dbContext.PlexOtherVideoData.AddRange(parts);
         await dbContext.SaveChangesAsync(CancellationToken);
         var available = await dbContext
@@ -218,7 +225,15 @@ public class GenerateDownloadTaskOtherVideosCommandUnitTests
             )
             .ShouldBe(
                 expected.Select(x =>
-                    (task.Id, x.PlexApiMediaId, x.PlexApiPartId, x.Size, x.GetFileName, x.Key, x.VideoQuality)
+                    (
+                        task.Id,
+                        x.PlexApiMediaId,
+                        x.PlexApiPartId,
+                        x.Size,
+                        selector == 1 ? $"clip.part{x.PlexApiPartId}.mp4" : x.GetFileName,
+                        x.Key,
+                        x.VideoQuality
+                    )
                 )
             );
         var logs = await dbContext
@@ -688,5 +703,121 @@ public class GenerateDownloadTaskOtherVideosCommandUnitTests
         )
             .Order()
             .ShouldBe(files);
+    }
+
+    [Test]
+    public async Task ShouldRejectWithoutPersistingStagedTasks_WhenLaterSelectionOwnershipFails()
+    {
+        // Arrange
+        await SetupDatabase(62551, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexOtherVideoLibraryCount = 1;
+            config.OtherVideoCount = 1;
+        });
+        var dbContext = IDbContext;
+        var videos = await dbContext.PlexOtherVideos.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        videos.Count.ShouldBe(2);
+        videos[0].PlexLibraryId.ShouldNotBe(videos[1].PlexLibraryId);
+        videos[0].PlexServerId.ShouldNotBe(videos[1].PlexServerId);
+        var command = new GenerateDownloadTaskOtherVideosCommand([
+            new DownloadMediaDTO
+            {
+                Type = PlexMediaType.OtherVideos,
+                SelectionKind = null,
+                PlexServerId = videos[0].PlexServerId,
+                PlexLibraryId = videos[0].PlexLibraryId,
+                MediaIds = [videos[0].Id],
+                Qualities = [],
+            },
+            new DownloadMediaDTO
+            {
+                Type = PlexMediaType.OtherVideos,
+                SelectionKind = null,
+                PlexServerId = videos[0].PlexServerId,
+                PlexLibraryId = videos[1].PlexLibraryId,
+                MediaIds = [videos[1].Id],
+                Qualities = [],
+            },
+        ]);
+        (await dbContext.DownloadTaskOtherVideos.CountAsync(CancellationToken)).ShouldBe(0);
+
+        // Act
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(command);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.Count.ShouldBe(1);
+        result.ToResult().Has400BadRequestError().ShouldBeTrue();
+        (await dbContext.DownloadTaskOtherVideos.CountAsync(CancellationToken)).ShouldBe(0);
+        (await dbContext.DownloadTaskOtherVideoFiles.CountAsync(CancellationToken)).ShouldBe(0);
+        (await dbContext.DownloadTaskOtherVideoFileLogs.CountAsync(CancellationToken)).ShouldBe(0);
+    }
+
+    [Test]
+    public async Task ShouldRollBackNewOtherVideoTasks_WhenQueueLogInsertFails()
+    {
+        // Arrange
+        await SetupDatabase(62552, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexOtherVideoLibraryCount = 1;
+            config.OtherVideoCount = 2;
+        });
+        var dbContext = IDbContext;
+        var videos = await dbContext.PlexOtherVideos.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var selection = new DownloadMediaDTO
+        {
+            Type = PlexMediaType.OtherVideos,
+            SelectionKind = null,
+            PlexServerId = videos[0].PlexServerId,
+            PlexLibraryId = videos[0].PlexLibraryId,
+            MediaIds = [videos[0].Id, videos[1].Id],
+            Qualities = [],
+        };
+        var initial = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
+            new GenerateDownloadTaskOtherVideosCommand([selection with { MediaIds = [videos[0].Id] }])
+        );
+        initial.IsSuccess.ShouldBeTrue();
+        initial.Errors.Count.ShouldBe(0);
+        initial.Value.OtherVideos.ShouldBe(1);
+        var existing = await dbContext.DownloadTaskOtherVideos.Include(x => x.Children).SingleAsync(CancellationToken);
+        var originalFile = existing.Children.Single();
+        var originalLog = await dbContext.DownloadTaskOtherVideoFileLogs.SingleAsync(CancellationToken);
+        initial.Value.RootTaskIds.ShouldBe([existing.Id]);
+        originalLog.DownloadTaskFileId.ShouldBe(originalFile.Id);
+        var database = (ReaparrDbContext)dbContext;
+        var table = database.Model.FindEntityType(typeof(DownloadTaskOtherVideoFileLog))!.GetTableName()!;
+        var sql =
+            $"CREATE TRIGGER RejectOtherVideoLog BEFORE INSERT ON \"{table}\" BEGIN SELECT RAISE(ABORT, 'other video log rejected'); END;";
+        await database.Database.ExecuteSqlRawAsync(sql, CancellationToken);
+
+        // Act
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
+            new GenerateDownloadTaskOtherVideosCommand([selection])
+        );
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result
+            .Errors.Single()
+            .ShouldBeOfType<ExceptionalError>()
+            .Exception.GetBaseException()
+            .Message.ShouldContain("other video log rejected");
+        using var fresh = IDbContext;
+        var parent = await fresh.DownloadTaskOtherVideos.SingleAsync(CancellationToken);
+        var file = await fresh.DownloadTaskOtherVideoFiles.SingleAsync(CancellationToken);
+        var log = await fresh.DownloadTaskOtherVideoFileLogs.SingleAsync(CancellationToken);
+        (parent.Id, parent.PlexApiRatingKey, parent.DownloadStatus).ShouldBe(
+            (existing.Id, videos[0].PlexApiRatingKey, existing.DownloadStatus)
+        );
+        (file.Id, file.ParentId, file.PlexApiPartId, file.DownloadStatus).ShouldBe(
+            (originalFile.Id, existing.Id, originalFile.PlexApiPartId, originalFile.DownloadStatus)
+        );
+        (log.Id, log.DownloadTaskFileId, log.DownloadTaskOtherVideoId, log.Message).ShouldBe(
+            (originalLog.Id, originalFile.Id, existing.Id, originalLog.Message)
+        );
     }
 }

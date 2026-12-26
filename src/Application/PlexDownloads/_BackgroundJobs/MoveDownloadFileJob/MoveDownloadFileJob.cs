@@ -1,6 +1,9 @@
 namespace Reaparr.Application;
 
-public sealed record MoveDownloadFileJobPayload(DownloadTaskKey DownloadTaskKey);
+public sealed record MoveDownloadFileJobPayload(
+    DownloadTaskKey DownloadTaskKey,
+    [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] long? ResumeRevision = null
+);
 
 [DisallowConcurrentExecution]
 public class MoveDownloadFileJob : IJob
@@ -51,27 +54,32 @@ public class MoveDownloadFileJob : IJob
             TelemetryActivity.MoveDownloadJob,
             context.GetTelemetryContext()
         );
+        var ct = cancellationToken;
         var payloadResult = context.GetRequiredPayload<MoveDownloadFileJobPayload>();
+        if (payloadResult.IsSuccess && payloadResult.Value.DownloadTaskKey is not { IsValid: true })
+            payloadResult.WithError("Missing or invalid move download task key");
         if (payloadResult.IsFailed)
         {
             context.SetResult(JobStatus.Failed, payloadResult);
             payloadResult.LogError();
+            await QueueNextAsync();
             return;
         }
 
         // Jobs should swallow exceptions as otherwise Quartz will keep re-executing it
         // https://www.quartz-scheduler.net/documentation/best-practices.html#throwing-exceptions
-        var ct = cancellationToken;
         var downloadTaskKey = payloadResult.Value.DownloadTaskKey;
-        _telemetry.SetMoveDownloadJobContext(downloadTaskKey, GetRetryCount(context));
+        var retryCount = GetRetryCount(context);
+        _telemetry.SetMoveDownloadJobContext(downloadTaskKey, retryCount);
         var captureTerminalException = true;
 
         async Task QueueNextAsync()
         {
             // An individual job cancellation must not cancel continuation of unrelated waiting moves.
             // The queue itself refuses new work once host shutdown begins.
-            var queueToken = ct.IsCancellationRequested ? CancellationToken.None : ct;
-            var queueResult = await Result.Try(() => _moveDownloadFileQueue.CheckMoveDownloadFileJobQueue(queueToken));
+            var queueResult = await Result.Try(() =>
+                _moveDownloadFileQueue.CheckMoveDownloadFileJobQueue(CancellationToken.None)
+            );
             queueResult.LogIfFailed();
         }
         var executionResult = await Result.Try(async Task<Result> () =>
@@ -92,16 +100,19 @@ public class MoveDownloadFileJob : IJob
                 return Result.Ok();
             }
 
-            if (
-                currentTask.DownloadStatus
-                is not (
-                    DownloadStatus.DownloadFinished
-                    or DownloadStatus.MovePaused
-                    or DownloadStatus.AutoMovePaused
-                    or DownloadStatus.MoveError
-                    or DownloadStatus.MoveFinished
-                )
-            )
+            // A pause can win after queue selection. Retries reuse the job payload, not the user's resume intent.
+            var canMove = currentTask.DownloadStatus switch
+            {
+                DownloadStatus.MovePaused => retryCount == 0
+                    && payloadResult.Value.ResumeRevision is { } revision
+                    && _downloadTaskUpdateDispatcher.GetLifecycleRevision(downloadTaskKey.Id) == revision,
+                DownloadStatus.DownloadFinished
+                or DownloadStatus.AutoMovePaused
+                or DownloadStatus.MoveError
+                or DownloadStatus.MoveFinished => true,
+                _ => false,
+            };
+            if (!canMove)
             {
                 _log.Here()
                     .Warning(
@@ -113,7 +124,17 @@ public class MoveDownloadFileJob : IJob
                 return Result.Ok();
             }
 
-            var moveResult = await _commandExecutor.Send(new MoveDownloadFileFromFileTaskCommand(downloadTaskKey), ct);
+            var moveResult = await _commandExecutor.Send(
+                new MoveDownloadFileFromFileTaskCommand(downloadTaskKey)
+                {
+                    ExpectedStatus = currentTask.DownloadStatus,
+                    ResumeRevision =
+                        currentTask.DownloadStatus == DownloadStatus.MovePaused
+                            ? payloadResult.Value.ResumeRevision
+                            : null,
+                },
+                ct
+            );
 
             if (moveResult.IsCancelled)
             {
@@ -140,7 +161,6 @@ public class MoveDownloadFileJob : IJob
             if (moveResult.IsFailed)
             {
                 _log.Here().Error("Failed to move all files for {DownloadTaskKey}", downloadTaskKey);
-                var retryCount = GetRetryCount(context);
                 if (retryCount >= MaxRetryCount)
                     return moveResult.ToResult();
 

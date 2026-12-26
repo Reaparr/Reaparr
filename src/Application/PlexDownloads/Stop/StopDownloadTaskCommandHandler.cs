@@ -113,13 +113,36 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
             var status = await _dbContext.GetDownloadStatusAsync(downloadTaskKey);
             if (status is null)
                 continue;
-            if (command.DeleteFiles && status is not (DownloadStatus.Completed or DownloadStatus.MoveFinished))
+            if (
+                command.DeleteFiles
+                && (
+                    command.DeleteCompletedFile
+                    || status is not (DownloadStatus.Completed or DownloadStatus.MoveFinished)
+                )
+            )
             {
                 _log.Here()
                     .Debug("Deleting partially downloaded files of {DownloadTaskFullTitle}", downloadTask.FullTitle);
 
                 var deleteFilesResult = await _commandExecutor.Send(
-                    new DeleteDownloadTaskFilesCommand([downloadTaskKey]),
+                    new DeleteDownloadTaskFilesCommand([downloadTaskKey])
+                    {
+                        PartialOnly = !command.DeleteCompletedFile,
+                        // A previous Stop resets completion evidence, even if a subsequent restart lost its source.
+                        PreservePlainFile =
+                            !command.DeleteCompletedFile
+                            && (
+                                status
+                                    is DownloadStatus.Stopped
+                                        or DownloadStatus.SourceUnavailable
+                                        or DownloadStatus.Restarting
+                                || (
+                                    downloadTask.DataReceived == 0
+                                    && (!isDownloading || status == DownloadStatus.Queued)
+                                    && status.Value.ToDownloadTaskPhase() != DownloadTaskPhase.FileTransfer
+                                )
+                            ),
+                    },
                     cancellationToken
                 );
                 // Cleanup reconciles lost resume data even if a later unlink fails.

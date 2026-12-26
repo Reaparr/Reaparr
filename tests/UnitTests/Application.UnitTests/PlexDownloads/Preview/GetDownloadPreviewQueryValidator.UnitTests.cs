@@ -36,6 +36,26 @@ public class GetDownloadPreviewQueryValidatorUnitTests : BaseUnitTest<GetDownloa
     }
 
     [Test]
+    [Arguments(true, "Request.DownloadMedias[1].Qualities")]
+    [Arguments(false, "Request.DownloadMedias[1].Qualities[1]")]
+    public async Task ShouldIdentifyMalformedQualityInMixedSelection(bool nullList, string property)
+    {
+        // Arrange
+        var movie = CreateSelection(PlexMediaType.Movie) with
+        {
+            Qualities = nullList ? null! : [CreateQuality(PlexMediaType.Movie), null!],
+        };
+        var query = CreateQuery([CreateSelection(PlexMediaType.PhotoAlbum), movie]);
+
+        // Act
+        var result = await Sut.ValidateAsync(query, CancellationToken);
+
+        // Assert
+        result.IsValid.ShouldBeFalse();
+        result.Errors.Single().PropertyName.ShouldBe(property);
+    }
+
+    [Test]
     public async Task ShouldStillAcceptMovieQualitySelector_WhenPhotoRuleDoesNotApply()
     {
         // Arrange

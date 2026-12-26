@@ -68,7 +68,12 @@ public class RecoverInterruptedDownloadsCommandTvShowUnitTests : BaseUnitTest<Re
             );
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Verify(
-                x => x.StartMoveDownloadFileJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
+                x =>
+                    x.StartMoveDownloadFileJob(
+                        It.IsAny<DownloadTaskKey>(),
+                        It.IsAny<CancellationToken>(),
+                        It.IsAny<long?>()
+                    ),
                 Times.Never()
             );
     }

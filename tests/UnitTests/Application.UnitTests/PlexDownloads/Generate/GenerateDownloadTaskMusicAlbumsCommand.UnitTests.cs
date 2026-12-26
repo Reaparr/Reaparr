@@ -4,7 +4,7 @@ public partial class GenerateDownloadTaskMusicAlbumsCommandUnitTests
     : BaseCommandUnitTest<GenerateDownloadTaskMusicAlbumsCommand>
 {
     [Test]
-    public async Task ShouldCreateMissingArtistAndAlbumAndForwardTracks_WhenAlbumIsSelected()
+    public async Task ShouldForwardTrackPlacementWithoutSavingParents_WhenTracksCreateNothing()
     {
         // Arrange
         await SetupDatabase(62603, config =>
@@ -18,13 +18,14 @@ public partial class GenerateDownloadTaskMusicAlbumsCommandUnitTests
             .PlexMusicAlbums.Include(x => x.PlexArtist)
             .Include(x => x.Tracks)
             .SingleAsync(CancellationToken);
+        var target = album.Tracks.OrderBy(x => x.Id).First();
         GenerateDownloadTaskMusicTracksCommand? forwarded = null;
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<GenerateDownloadTaskMusicTracksCommand>(), It.IsAny<CancellationToken>()))
             .Callback<ICommand<Result<DownloadTaskCreationReport>>, CancellationToken>(
                 (value, _) => forwarded = (GenerateDownloadTaskMusicTracksCommand)value
             )
-            .ReturnsAsync(Result.Ok(new DownloadTaskCreationReport { MusicTracks = 2 }))
+            .ReturnsAsync(Result.Ok(new DownloadTaskCreationReport()))
             .Verifiable(Times.Once());
         var selection = new DownloadMediaDTO
         {
@@ -36,24 +37,32 @@ public partial class GenerateDownloadTaskMusicAlbumsCommandUnitTests
             Qualities = [],
             KeepCompletedInDownloadFolder = true,
         };
+        var directTrack = new DownloadMediaDTO
+        {
+            Type = PlexMediaType.MusicTrack,
+            SelectionKind = null,
+            PlexServerId = target.PlexServerId,
+            PlexLibraryId = target.PlexLibraryId,
+            MediaIds = [target.Id],
+            Qualities = [],
+            KeepCompletedInDownloadFolder = false,
+        };
 
         // Act
         var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
-            new GenerateDownloadTaskMusicAlbumsCommand(new CreateDownloadTasksRequest([selection], 8, "/albums"))
+            new GenerateDownloadTaskMusicAlbumsCommand(
+                new CreateDownloadTasksRequest([selection, directTrack], 8, "/albums")
+            )
         );
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
-        result.Value.MusicAlbums.ShouldBe(1);
-        result.Value.MusicTracks.ShouldBe(2);
-        result.Value.Total.ShouldBe(3);
-        var artistTask = await IDbContext
-            .DownloadTaskMusicArtists.Include(x => x.Children)
-            .SingleAsync(CancellationToken);
-        result.Value.RootTaskIds.ShouldBe([artistTask.Id]);
-        artistTask.PlexApiRatingKey.ShouldBe(album.PlexArtist!.PlexApiRatingKey);
-        artistTask.Children.Single().PlexApiRatingKey.ShouldBe(album.PlexApiRatingKey);
+        result.Value.Total.ShouldBe(0);
+        result.Value.RootTaskIds.ShouldBeEmpty();
+        using var after = IDbContext;
+        (await after.DownloadTaskMusicArtists.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await after.DownloadTaskMusicAlbums.AnyAsync(CancellationToken)).ShouldBeFalse();
         forwarded.ShouldNotBeNull();
         forwarded.Request.DestinationFolderPathId.ShouldBe(8);
         forwarded.Request.CustomDestinationFolderPath.ShouldBe("/albums");
@@ -61,7 +70,12 @@ public partial class GenerateDownloadTaskMusicAlbumsCommandUnitTests
             .Request.DownloadMedias.SelectMany(x => x.MediaIds)
             .Order()
             .ShouldBe(album.Tracks.Select(x => x.Id).Order());
-        forwarded.Request.DownloadMedias.ShouldAllBe(x => x.KeepCompletedInDownloadFolder);
+        forwarded
+            .Request.DownloadMedias.Single(x => x.MediaIds.SequenceEqual([target.Id]))
+            .KeepCompletedInDownloadFolder.ShouldBeFalse();
+        forwarded
+            .Request.DownloadMedias.Where(x => !x.MediaIds.SequenceEqual([target.Id]))
+            .ShouldAllBe(x => x.KeepCompletedInDownloadFolder);
         Mock.Mock<ICommandExecutor>().Verify();
     }
 
@@ -273,7 +287,8 @@ public partial class GenerateDownloadTaskMusicAlbumsCommandUnitTests
             .Include(x => x.Tracks)
             .SingleAsync(CancellationToken);
         var artistTask = album.PlexArtist!.MapToDownloadTask(null);
-        artistTask.Children.Add(album.MapToDownloadTask(artistTask, null));
+        var albumTask = album.MapToDownloadTask(artistTask, null);
+        artistTask.Children.Add(albumTask);
         dbContext.DownloadTaskMusicArtists.Add(artistTask);
         await dbContext.SaveChangesAsync(CancellationToken);
         var selection = new DownloadMediaDTO
@@ -300,7 +315,11 @@ public partial class GenerateDownloadTaskMusicAlbumsCommandUnitTests
                     CancellationToken
                 )
             )
-            .ReturnsAsync(Result.Ok(new DownloadTaskCreationReport()))
+            .Returns(
+                (ICommand<Result<DownloadTaskCreationReport>> cmd, CancellationToken ct) =>
+                    Mock.Create<GenerateDownloadTaskMusicTracksCommandHandler>()
+                        .ExecuteAsync((GenerateDownloadTaskMusicTracksCommand)cmd, ct)
+            )
             .Verifiable(Times.Once());
 
         // Act
@@ -312,12 +331,13 @@ public partial class GenerateDownloadTaskMusicAlbumsCommandUnitTests
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
         result.Value.MusicAlbums.ShouldBe(0);
-        result.Value.MusicTracks.ShouldBe(0);
-        result.Value.RootTaskIds.ShouldBe([
-            await dbContext.DownloadTaskMusicArtists.Select(x => x.Id).SingleAsync(CancellationToken),
-        ]);
-        (await dbContext.DownloadTaskMusicArtists.CountAsync(CancellationToken)).ShouldBe(1);
-        (await dbContext.DownloadTaskMusicAlbums.CountAsync(CancellationToken)).ShouldBe(1);
+        (result.Value.MusicTracks, result.Value.Total).ShouldBe((1, 1));
+        result.Value.RootTaskIds.ShouldBe([artistTask.Id]);
+        using var after = IDbContext;
+        (await after.DownloadTaskMusicArtists.SingleAsync(CancellationToken)).Id.ShouldBe(artistTask.Id);
+        (await after.DownloadTaskMusicAlbums.SingleAsync(CancellationToken)).Id.ShouldBe(albumTask.Id);
+        var log = await after.DownloadTaskTrackFileLogs.SingleAsync(CancellationToken);
+        (log.DownloadTaskArtistId, log.DownloadTaskAlbumId).ShouldBe((artistTask.Id, albumTask.Id));
         Mock.Mock<ICommandExecutor>().Verify();
     }
 }
@@ -360,5 +380,62 @@ public partial class GenerateDownloadTaskMusicAlbumsCommandUnitTests
                 x => x.Send(It.IsAny<GenerateDownloadTaskMusicTracksCommand>(), It.IsAny<CancellationToken>()),
                 Times.Never()
             );
+    }
+
+    [Test]
+    [Arguments(PlexMediaType.MusicArtist)]
+    [Arguments(PlexMediaType.MusicTrack)]
+    public async Task ShouldRejectAlbumBeforeDispatch_WhenHierarchyBelongsToAnotherServer(PlexMediaType type)
+    {
+        // Arrange
+        await SetupDatabase(62641, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexMusicLibraryCount = 1;
+            config.MusicArtistCount = 1;
+            config.MusicAlbumCount = 1;
+            config.MusicTrackCount = 1;
+        });
+        using var db = IDbContext;
+        var album = await db
+            .PlexMusicAlbums.AsTracking()
+            .Include(x => x.PlexArtist)
+            .Include(x => x.Tracks)
+                .ThenInclude(x => x.MediaDataList)
+            .OrderBy(x => x.Id)
+            .FirstAsync(CancellationToken);
+        var track = album.Tracks.Single();
+        track.MediaDataList.Count.ShouldBe(1);
+        BasePlexMedia related = type == PlexMediaType.MusicArtist ? album.PlexArtist! : track;
+        var otherServerId = await db
+            .PlexServers.Where(x => x.Id != album.PlexServerId)
+            .Select(x => x.Id)
+            .SingleAsync(CancellationToken);
+        related.PlexServerId.ShouldBe(album.PlexServerId);
+        related.PlexServerId = otherServerId;
+        (await db.SaveChangesAsync(CancellationToken)).ShouldBe(1);
+        var selection = new DownloadMediaDTO
+        {
+            Type = PlexMediaType.MusicAlbum,
+            SelectionKind = null,
+            PlexServerId = album.PlexServerId,
+            PlexLibraryId = album.PlexLibraryId,
+            MediaIds = [album.Id],
+            Qualities = [],
+        };
+
+        // Act
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
+            new GenerateDownloadTaskMusicAlbumsCommand(new CreateDownloadTasksRequest([selection]))
+        );
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        result.ToResult().Has400BadRequestError().ShouldBeTrue();
+        using var after = IDbContext;
+        (await after.DownloadTaskMusicArtists.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await after.DownloadTaskMusicAlbums.AnyAsync(CancellationToken)).ShouldBeFalse();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
     }
 }

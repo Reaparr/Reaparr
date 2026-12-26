@@ -177,9 +177,10 @@ public sealed class TorrentsInfoEndpoint : Endpoint<TorrentsInfoEndpointRequest,
     private QBittorrentTorrentInfo MapToTorrentInfo(DownloadTaskFileBase file)
     {
         // Save path: prefer active download directory, else destination directory
-        var savePath = !string.IsNullOrWhiteSpace(file.DownloadDirectory)
-            ? file.DownloadDirectory
-            : (file.DestinationDirectory);
+        var directory = file.DownloadDirectory;
+        var hasDownloadDirectory = !string.IsNullOrWhiteSpace(directory);
+        var savePath = hasDownloadDirectory ? directory : file.DestinationDirectory;
+        var name = hasDownloadDirectory ? file.FileName.TryClampDownloadFileName(directory) : null;
 
         var category = ResolveCategory(file);
 
@@ -204,7 +205,7 @@ public sealed class TorrentsInfoEndpoint : Endpoint<TorrentsInfoEndpointRequest,
             Eta = file.TimeRemaining,
             State = MapStatusToQbittorrentState(file.DownloadStatus),
             SavePath = savePath,
-            ContentPath = Path.Combine(savePath, file.FileName),
+            ContentPath = Path.Combine(savePath, name ?? file.FileName),
             Category = category,
             Label = category,
             Ratio = 0,

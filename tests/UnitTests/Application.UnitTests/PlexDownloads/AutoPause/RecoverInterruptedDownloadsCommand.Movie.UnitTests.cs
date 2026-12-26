@@ -29,6 +29,10 @@ public class RecoverInterruptedDownloadsCommandMovieUnitTests : BaseUnitTest<Rec
         {
             files[index].DownloadStatus = statuses[index];
             files[index].DataReceived = 512 + index;
+            files[index].DownloadSpeed = 100 + index;
+            files[index].FileTransferSpeed = 200 + index;
+            files[index].TimeRemaining = 30 + index;
+            files[index].FileDataTransferred = 256 + index;
             files[index].CurrentFileTransferBytesOffset = 128 + index;
         }
         await db.SaveChangesAsync(CancellationToken);
@@ -56,8 +60,15 @@ public class RecoverInterruptedDownloadsCommandMovieUnitTests : BaseUnitTest<Rec
         result.Errors.Count.ShouldBe(0);
         var after = await db.DownloadTaskMovieFile.AsNoTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
         after
-            .Select(x => (x.Id, x.ParentId, x.DataReceived, x.CurrentFileTransferBytesOffset))
-            .ShouldBe(files.Select(x => (x.Id, x.ParentId, x.DataReceived, x.CurrentFileTransferBytesOffset)));
+            .Select(x => (x.Id, x.ParentId, x.DataReceived, x.FileDataTransferred, x.CurrentFileTransferBytesOffset))
+            .ShouldBe(
+                files.Select(x =>
+                    (x.Id, x.ParentId, x.DataReceived, x.FileDataTransferred, x.CurrentFileTransferBytesOffset)
+                )
+            );
+        after
+            .Select(x => (x.DownloadSpeed, x.FileTransferSpeed, x.TimeRemaining))
+            .ShouldBe([(0L, 0L, 0), (0L, 0L, 0), (0L, 0L, 0), (103L, 203L, 33)]);
         Mock.Mock<ICommandExecutor>().Verify();
         notifications.Verify();
         // Recovery has no verified moved output from which to publish a completion notification.

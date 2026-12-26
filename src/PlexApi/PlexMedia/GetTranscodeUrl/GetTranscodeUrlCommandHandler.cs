@@ -9,10 +9,7 @@ public class GetTranscodeUrlCommandValidator : AbstractValidator<GetTranscodeUrl
         RuleFor(x => x).NotNull();
         RuleFor(x => x.DownloadTaskKey).NotNull();
         RuleFor(x => x.DownloadTaskKey.IsValid).Equal(true);
-        RuleFor(x => x.MetaDataPath)
-            .NotEmpty()
-            .Must(path => path.Contains("/library/metadata/"))
-            .WithMessage("MetaDataPath must be in format '/library/metadata/{ratingKey}'");
+        RuleFor(x => x.DecisionRequest).NotNull();
     }
 }
 
@@ -59,24 +56,21 @@ public class GetTranscodeUrlCommandHandler : ICommandHandler<GetTranscodeUrlComm
 
         var token = tokenResult.Value.AuthToken;
 
-        var playbackSessionId = Guid.NewGuid().ToString();
-        var playbackId = Guid.NewGuid().ToString();
-
-        var decisionRequest = new TranscodeDecisionRequest(command.MetaDataPath);
-
-        var decisionResult = await _commandExecutor.Send(
-            new GetDashTranscodeDecisionCommand(plexServerId, decisionRequest),
-            cancellationToken
-        );
-
-        if (decisionResult.IsFailed)
+        var decision = new GetDashTranscodeDecisionCommand(plexServerId, command.DecisionRequest);
+        var decisionResult = await _commandExecutor.Send(decision, cancellationToken);
+        if (decisionResult.IsCancelledOrFailed)
             return decisionResult.ToResult();
 
         var decisionSummary = decisionResult.Value;
+        var playbackSessionId = Guid.NewGuid().ToString();
+        var playbackId = Guid.NewGuid().ToString();
 
         var downloadUrl = new Url(plexServerConnection.Url)
             .AppendPathSegment("video/:/transcode/universal/start.mpd")
-            .ApplyDashTranscodeQueryParams(decisionRequest.ToMakeDecisionRequest(), token)
+            .ApplyDashTranscodeQueryParams(
+                decision.ToMakeDecisionRequest(decisionSummary.MediaIndex, decisionSummary.PartIndex),
+                token
+            )
             .SetQueryParam("fastSeek", 1)
             .SetQueryParam("addDebugOverlay", 0)
             .SetQueryParam("Accept-Language", "en")

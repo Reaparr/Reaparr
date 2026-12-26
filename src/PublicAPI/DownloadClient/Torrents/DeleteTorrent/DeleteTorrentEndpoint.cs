@@ -95,7 +95,10 @@ public sealed class DeleteTorrentEndpoint : Endpoint<DeleteTorrentRequest>
 
         foreach (var key in activeKeys)
         {
-            var stopResult = await _commandExecutor.Send(new StopDownloadTaskCommand(key, report.DeleteFiles), ct);
+            var stopResult = await _commandExecutor.Send(
+                new StopDownloadTaskCommand(key, report.DeleteFiles) { DeleteCompletedFile = report.DeleteFiles },
+                ct
+            );
             if (stopResult.IsCancelledOrFailed)
             {
                 if (stopResult.IsCancelled)
@@ -284,7 +287,9 @@ public sealed class DeleteTorrentEndpoint : Endpoint<DeleteTorrentRequest>
             status
                 is DownloadStatus.Downloading
                     or DownloadStatus.Queued
+                    or DownloadStatus.DownloadFinished
                     or DownloadStatus.Moving
+                    or DownloadStatus.MoveError
                     or DownloadStatus.AutoMovePaused
                     or DownloadStatus.MovePaused
                     or DownloadStatus.AutoPaused

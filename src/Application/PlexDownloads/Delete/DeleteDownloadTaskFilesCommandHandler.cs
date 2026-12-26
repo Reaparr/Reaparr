@@ -48,20 +48,44 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         );
         allFileTasks.RemoveAll(task => !deleting.Contains(task.ToKey()));
 
-        var protectedPaths = await GetOtherPhotoPathsAsync(allFileTasks, cancellationToken);
+        var protectedPaths = await GetOtherDownloadPathsAsync(allFileTasks, cancellationToken);
         var removed = allFileTasks.Exists(HasResumeState)
             ? new HashSet<string>(PhotoDownloadSelector.DestinationPathComparer)
             : null;
+        // Do not admit a resumed move between unlinking its staged output and resetting its offsets.
+        using var reservations = new System.Reactive.Disposables.CompositeDisposable();
+        var reservedPaths =
+            allFileTasks.Count > 1 ? new HashSet<string>(PhotoDownloadSelector.DestinationPathComparer) : null;
         var deleteFileResult = await Result.Try(async Task<Result> () =>
         {
             foreach (var task in allFileTasks)
             {
                 if (string.IsNullOrEmpty(task.DownloadDirectory))
                     continue;
-                using var reservation = await _outputs.TryReserveAsync(_dbContext, task, cancellationToken, deleting);
-                if (reservation is null)
+                var stagingPath = GetStagingPath(task);
+                var (lease, busy) = await _outputs.TryReserveCleanupAsync(
+                    _dbContext,
+                    task,
+                    stagingPath,
+                    cancellationToken,
+                    deleting,
+                    reservedPaths
+                );
+                if (busy)
+                    return Result.Fail("Another operation owns the download files for {DownloadTaskId}", task.Id);
+                if (lease is null)
                     continue;
-                var result = DeleteFileIfPresent(task, protectedPaths, removed);
+                reservations.Add(lease);
+                // A move can publish the only completed copy after the caller selected this partial.
+                if (
+                    command.PartialOnly
+                    && await _dbContext.GetDownloadStatusAsync(task.ToKey())
+                        is null
+                            or DownloadStatus.Completed
+                            or DownloadStatus.MoveFinished
+                )
+                    continue;
+                var result = DeleteFileIfPresent(task, stagingPath, protectedPaths, removed, command.PreservePlainFile);
                 if (result.IsCancelledOrFailed)
                     return result;
             }
@@ -136,23 +160,20 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
                 or DownloadStatus.MoveError
                 or DownloadStatus.DownloadFinished;
 
-    private async Task<HashSet<string>?> GetOtherPhotoPathsAsync(
+    private async Task<HashSet<string>?> GetOtherDownloadPathsAsync(
         List<DownloadTaskFileBase> files,
         CancellationToken cancellationToken
     )
     {
-        if (!files.Exists(x => x is DownloadTaskPhotoImageFile))
+        if (files.Count == 0)
             return null;
 
-        var photos = files.OfType<DownloadTaskPhotoImageFile>().ToList();
-        var ids = photos.Select(x => x.Id).ToArray();
-        var owners = _dbContext
-            .DownloadTaskPhotoImageFiles.IgnoreQueryFilters(["IsEnabled"])
-            .Where(x => !ids.Contains(x.Id) && x.DownloadStatus != DownloadStatus.Deleted);
-        if (!OperatingSystem.IsWindows())
-        {
-            // A plain filename can itself end in .reaptemp and overlap another task's partial.
-            var names = photos
+        var ids = files.Select(x => x.Id).ToArray();
+        var paths = new HashSet<string>(PhotoDownloadSelector.DestinationPathComparer);
+        // A plain filename can itself end in .reaptemp and overlap another task's partial.
+        var names = OperatingSystem.IsWindows()
+            ? null
+            : files
                 .SelectMany(x =>
                     new[]
                     {
@@ -165,60 +186,74 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
                 )
                 .Distinct()
                 .ToArray();
-            // A longer original can also clamp to the selected name. SQLite counts code points,
-            // so only rule out names that fit even at four UTF-8 bytes per code point.
-            var alwaysFits = FilePathExtensions.MaxDownloadFileNameLength / 4;
-            owners = owners.Where(x => names.Contains(x.FileName) || x.FileName.Length > alwaysFits);
+        // A destination can point into a different family's download directory.
+        await AddOwnersAsync(_dbContext.DownloadTaskMovieFile, DownloadTaskType.MovieData);
+        await AddOwnersAsync(_dbContext.DownloadTaskTvShowEpisodeFile, DownloadTaskType.EpisodeData);
+        await AddOwnersAsync(_dbContext.DownloadTaskMusicTrackFiles, DownloadTaskType.MusicTrackData);
+        await AddOwnersAsync(_dbContext.DownloadTaskPhotoImageFiles, DownloadTaskType.PhotoAsset);
+        await AddOwnersAsync(_dbContext.DownloadTaskOtherVideoFiles, DownloadTaskType.OtherVideoData);
+        return paths;
+
+        async Task AddOwnersAsync<T>(IQueryable<T> query, DownloadTaskType type)
+            where T : DownloadTaskFileBase
+        {
+            var owners = query
+                .IgnoreQueryFilters(["IsEnabled"])
+                .Where(x => !ids.Contains(x.Id) && x.DownloadStatus != DownloadStatus.Deleted);
+            if (names is not null)
+            {
+                // A longer original can clamp to the selected name. SQLite counts code points, not UTF-8 bytes.
+                var alwaysFits = FilePathExtensions.MaxDownloadFileNameLength / 4;
+                owners = owners.Where(x => names.Contains(x.FileName) || x.FileName.Length > alwaysFits);
+            }
+
+            var matches = await owners
+                .Select(x => new
+                {
+                    x.DirectoryMeta,
+                    x.FileName,
+                    x.DownloadStatus,
+                })
+                .ToListAsync(cancellationToken);
+            foreach (var owner in matches)
+                AddPaths(owner.DirectoryMeta, type, owner.FileName, owner.DownloadStatus);
         }
 
-        var paths = new HashSet<string>(PhotoDownloadSelector.DestinationPathComparer);
-        var matches = await owners
-            .Select(x => new
-            {
-                x.DirectoryMeta,
-                x.FileName,
-                x.DownloadStatus,
-            })
-            .ToListAsync(cancellationToken);
-        foreach (var owner in matches)
+        void AddPaths(DownloadTaskDirectory meta, DownloadTaskType type, string fileName, DownloadStatus status)
         {
-            var directory = owner.DirectoryMeta.GetDownloadDirectory(DownloadTaskType.PhotoAsset);
-            var name = owner.FileName.TryClampDownloadFileName(directory);
+            var directory = meta.GetDownloadDirectory(type);
+            var name = fileName.TryClampDownloadFileName(directory);
             var plain = name is null ? null : _path.GetFullPath(_path.Combine(directory, name));
-            if (
-                owner.DownloadStatus
-                is not (DownloadStatus.Completed or DownloadStatus.MoveFinished or DownloadStatus.Stopped)
-            )
+            if (status is not (DownloadStatus.Completed or DownloadStatus.MoveFinished or DownloadStatus.Stopped))
             {
                 if (plain is not null)
                     paths.Add(plain + FilePathExtensions.TempDownloadFileSuffix);
                 paths.Add(
                     _path.GetFullPath(
-                        _path.Combine(
-                            directory,
-                            Path.GetFileName(owner.FileName) + FilePathExtensions.TempDownloadFileSuffix
-                        )
+                        _path.Combine(directory, Path.GetFileName(fileName) + FilePathExtensions.TempDownloadFileSuffix)
                     )
                 );
             }
 
             // Move recovery accepts the plain source, and global retention is not captured on the row.
             if (
-                owner.DownloadStatus is DownloadStatus.Completed or DownloadStatus.Stopped
-                || owner.DownloadStatus.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer
+                status
+                    is DownloadStatus.Completed
+                        or DownloadStatus.Stopped
+                        or DownloadStatus.SourceUnavailable
+                        or DownloadStatus.Restarting
+                || status.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer
             )
             {
                 if (plain is not null)
                     paths.Add(plain);
-                paths.Add(_path.GetFullPath(_path.Combine(directory, Path.GetFileName(owner.FileName))));
-                var destination = owner.DirectoryMeta.GetDestinationDirectory(DownloadTaskType.PhotoAsset);
-                paths.Add(_path.GetFullPath(_path.Combine(destination, Path.GetFileName(owner.FileName))));
-                if (owner.FileName.TryClampDownloadFileName(destination) is { } destinationName)
+                paths.Add(_path.GetFullPath(_path.Combine(directory, Path.GetFileName(fileName))));
+                var destination = meta.GetDestinationDirectory(type);
+                paths.Add(_path.GetFullPath(_path.Combine(destination, Path.GetFileName(fileName))));
+                if (fileName.TryClampDownloadFileName(destination) is { } destinationName)
                     paths.Add(_path.GetFullPath(_path.Combine(destination, destinationName)));
             }
         }
-
-        return paths;
     }
 
     private static string? GetStagingPath(DownloadTaskFileBase task) =>
@@ -233,8 +268,10 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
     /// </summary>
     private Result DeleteFileIfPresent(
         DownloadTaskFileBase task,
+        string? stagingPath,
         HashSet<string>? protectedPaths,
-        HashSet<string>? removed
+        HashSet<string>? removed,
+        bool preservePlainFile
     )
     {
         // Keep the staged prefix resumable if the source cannot be deleted.
@@ -243,12 +280,11 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         var deletedAny = false;
 
         var legacyPartial = task.GetLegacyPartialPath();
-        var stagingPath = GetStagingPath(task);
         foreach (
             var candidate in new[]
             {
                 reapTempPath,
-                plainPath,
+                preservePlainFile ? null : plainPath,
                 legacyPartial == reapTempPath ? null : legacyPartial,
                 stagingPath,
             }
@@ -256,7 +292,7 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         {
             if (string.IsNullOrEmpty(candidate) || !_file.Exists(candidate))
                 continue;
-            if (task is DownloadTaskPhotoImageFile && protectedPaths?.Contains(_path.GetFullPath(candidate)) == true)
+            if (protectedPaths?.Contains(_path.GetFullPath(candidate)) == true)
                 continue;
 
             _log.Here()

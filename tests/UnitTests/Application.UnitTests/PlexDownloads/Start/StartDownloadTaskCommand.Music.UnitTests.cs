@@ -105,7 +105,12 @@ public class StartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<StartD
         Mock.Mock<IEventPublisher>().Verify();
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Verify(
-                x => x.StartMoveDownloadFileJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
+                x =>
+                    x.StartMoveDownloadFileJob(
+                        It.IsAny<DownloadTaskKey>(),
+                        It.IsAny<CancellationToken>(),
+                        It.IsAny<long?>()
+                    ),
                 Times.Never()
             );
         Mock.Mock<ICommandExecutor>()
@@ -182,9 +187,15 @@ public class StartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<StartD
             Mock.Mock<IMoveDownloadFileScheduler>()
                 .Setup(x => x.IsDownloadFileMoving(move.ToKey(), CancellationToken))
                 .ReturnsAsync(false)
-                .Verifiable(Times.Once());
+                .Verifiable(move.DownloadStatus == DownloadStatus.MovePaused ? Times.Never() : Times.Once());
             Mock.Mock<IMoveDownloadFileScheduler>()
-                .Setup(x => x.StartMoveDownloadFileJob(move.ToKey(), CancellationToken))
+                .Setup(x =>
+                    x.StartMoveDownloadFileJob(
+                        move.ToKey(),
+                        CancellationToken,
+                        move.DownloadStatus == DownloadStatus.MovePaused ? 0L : null
+                    )
+                )
                 .ReturnsAsync(failMove ? Result.Fail(error) : Result.Ok())
                 .Verifiable(Times.Once());
         }
@@ -229,7 +240,8 @@ public class StartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<StartD
                 x =>
                     x.StartMoveDownloadFileJob(
                         It.Is<DownloadTaskKey>(k => k.Id != nextMove.Id),
-                        It.IsAny<CancellationToken>()
+                        It.IsAny<CancellationToken>(),
+                        It.IsAny<long?>()
                     ),
                 Times.Never()
             );

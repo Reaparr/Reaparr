@@ -82,6 +82,131 @@ public class UpdateScheduledDownloadLimitsCommandUnitTests : BaseCommandUnitTest
     }
 
     [Test]
+    public async Task ShouldRecomputeMultiServerSharesAndClearStaleGrants_WhenManualCapsAndActiveDownloadsChange()
+    {
+        // Arrange
+        await SetupDatabase(85335, config =>
+        {
+            config.PlexServerCount = 3;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieDownloadTasksCount = 0;
+        });
+        var dbContext = IDbContext;
+        var servers = (await dbContext.PlexServers.ToListAsync(CancellationToken))
+            .OrderBy(x => x.MachineIdentifier, StringComparer.Ordinal)
+            .ToList();
+        servers.Count.ShouldBe(3);
+        foreach (var server in servers)
+        {
+            var libraryId = await dbContext
+                .PlexLibraries.Where(x => x.PlexServerId == server.Id && x.Type == PlexMediaType.Movie)
+                .Select(x => x.Id)
+                .FirstAsync(CancellationToken);
+            var tasks = FakeData.GetMovieDownloadTask(new Seed(85350 + server.Id)).Generate(1);
+            tasks.SetRelationshipIds(server.Id, libraryId);
+            dbContext.DownloadTaskMovie.AddRange(tasks);
+        }
+
+        await dbContext.SaveChangesAsync(CancellationToken);
+        (
+            await dbContext.DownloadTaskMovieFile.ExecuteUpdateAsync(
+                x => x.SetProperty(p => p.DownloadStatus, DownloadStatus.Paused),
+                CancellationToken
+            )
+        ).ShouldBe(3);
+        var initiallyActiveServerIds = new[] { servers[0].Id, servers[1].Id };
+        (
+            await dbContext
+                .DownloadTaskMovieFile.Where(x => initiallyActiveServerIds.Contains(x.PlexServerId))
+                .ExecuteUpdateAsync(
+                    x => x.SetProperty(p => p.DownloadStatus, DownloadStatus.Downloading),
+                    CancellationToken
+                )
+        ).ShouldBe(2);
+
+        var settings = new UserSettings();
+        settings.DownloadManagerSettings.DownloadSchedule = new DownloadSchedule
+        {
+            Enabled = true,
+            Days = new Dictionary<string, Dictionary<string, int?>> { ["Monday"] = new() { ["00:00"] = 3_000 } },
+        };
+        SetupDependencies(builder =>
+        {
+            builder.RegisterInstance(settings).As<IUserSettings>();
+            builder.RegisterType<DownloadSpeedLimitProvider>().As<IDownloadSpeedLimitProvider>().SingleInstance();
+        });
+        var speedLimits = Mock.Container.Resolve<IDownloadSpeedLimitProvider>();
+        speedLimits.SetScheduledDownloadSpeedLimits(
+            new Dictionary<string, long>
+            {
+                [servers[0].MachineIdentifier] = 123,
+                [servers[1].MachineIdentifier] = 500_000,
+                [servers[2].MachineIdentifier] = 777_777,
+            }
+        );
+        var command = new UpdateScheduledDownloadLimitsCommand(DateTimeOffset.Parse("2026-10-05T12:00:00Z"));
+
+        // Act
+        var first = await TestHandlerExecuteAsync(command);
+
+        // Assert
+        first.IsSuccess.ShouldBeTrue();
+        first.Errors.Count.ShouldBe(0);
+        servers
+            .Select(x => speedLimits.GetEffectiveDownloadSpeedLimit(x.MachineIdentifier))
+            .ShouldBe([1536000L, 1536000L, 0L]);
+        settings.ServerSettings.Data.ShouldBeEmpty();
+        (
+            await dbContext
+                .DownloadTaskMovieFile.Where(x => x.PlexServerId == servers[2].Id)
+                .Select(x => x.DownloadStatus)
+                .SingleAsync(CancellationToken)
+        ).ShouldBe(DownloadStatus.Paused);
+
+        // Act
+        settings.ServerSettings.SetDownloadSpeedLimit(servers[1].MachineIdentifier, 100);
+        var second = await TestHandlerExecuteAsync(command);
+
+        // Assert
+        second.IsSuccess.ShouldBeTrue();
+        second.Errors.Count.ShouldBe(0);
+        servers
+            .Select(x => speedLimits.GetEffectiveDownloadSpeedLimit(x.MachineIdentifier))
+            .ShouldBe([2969600L, 102400L, 0L]);
+        settings.ServerSettings.Data.Count.ShouldBe(1);
+        settings.ServerSettings.Data.Single().MachineIdentifier.ShouldBe(servers[1].MachineIdentifier);
+        settings.ServerSettings.Data.Single().DownloadSpeedLimit.ShouldBe(100);
+
+        // Act
+        settings.ServerSettings.SetDownloadSpeedLimit(servers[1].MachineIdentifier);
+        (
+            await dbContext
+                .DownloadTaskMovieFile.Where(x =>
+                    x.PlexServerId == servers[2].Id && x.DownloadStatus == DownloadStatus.Paused
+                )
+                .ExecuteUpdateAsync(
+                    x => x.SetProperty(p => p.DownloadStatus, DownloadStatus.Downloading),
+                    CancellationToken
+                )
+        ).ShouldBe(1);
+        var third = await TestHandlerExecuteAsync(command);
+
+        // Assert
+        third.IsSuccess.ShouldBeTrue();
+        third.Errors.Count.ShouldBe(0);
+        servers
+            .Select(x => speedLimits.GetEffectiveDownloadSpeedLimit(x.MachineIdentifier))
+            .ShouldBe([1024000L, 1024000L, 1024000L]);
+        settings.ServerSettings.Data.Count.ShouldBe(1);
+        settings.ServerSettings.Data.Single().MachineIdentifier.ShouldBe(servers[1].MachineIdentifier);
+        settings.ServerSettings.Data.Single().DownloadSpeedLimit.ShouldBe(0);
+        var files = await dbContext.DownloadTaskMovieFile.OrderBy(x => x.PlexServerId).ToListAsync(CancellationToken);
+        files
+            .Select(x => (x.PlexServerId, x.DownloadStatus))
+            .ShouldBe(servers.OrderBy(x => x.Id).Select(x => (x.Id, DownloadStatus.Downloading)));
+    }
+
+    [Test]
     [Arguments(
         DownloadStatus.Downloading,
         DownloadStatus.Downloading,

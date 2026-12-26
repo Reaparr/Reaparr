@@ -25,8 +25,7 @@ public class QuartzRunningJobUpdatesUnitTests : BaseCommandUnitTest<GetRunningBa
         };
         object payload = jobType switch
         {
-            JobTypes.DownloadJob => new DownloadJobPayload(downloadKey),
-            JobTypes.MoveDownloadFileJob => new MoveDownloadFileJobPayload(downloadKey),
+            JobTypes.DownloadJob or JobTypes.MoveDownloadFileJob => new DownloadJobPayload(downloadKey),
             JobTypes.InspectPlexServerJob => new InspectPlexServerJobPayload([17, 23]),
             JobTypes.DeletePlexServerJob => new DeletePlexServerJobUpdateDTO(17),
             JobTypes.LibrarySyncJob => new LibrarySyncJobPayload(17, 41),
@@ -35,7 +34,10 @@ public class QuartzRunningJobUpdatesUnitTests : BaseCommandUnitTest<GetRunningBa
         };
         var key = new JobKey("stored-job-name", jobType.ToString());
         var firedAt = new DateTimeOffset(2026, 11, 18, 14, 31, 19, TimeSpan.FromHours(3));
-        var data = payload.ToJobDataMap();
+        var data =
+            jobType == JobTypes.MoveDownloadFileJob
+                ? new MoveDownloadFileJobPayload(downloadKey, ResumeRevision: 17).ToJobDataMap()
+                : payload.ToJobDataMap();
         data[TelemetryProtocol.TraceParentMetadata] = "not-payload";
         data[TelemetryProtocol.SessionIdMetadata] = "not-payload-session";
         data["QRTZ_RECOVERY_DATA"] = "not-payload-recovery";

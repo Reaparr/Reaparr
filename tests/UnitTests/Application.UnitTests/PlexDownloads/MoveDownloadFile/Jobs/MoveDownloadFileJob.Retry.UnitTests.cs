@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Hosting;
 using Quartz;
 
 namespace Reaparr.Application.UnitTests;
@@ -55,7 +56,7 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
             .ReturnsAsync(moveFailure)
             .Verifiable(Times.Exactly(MoveDownloadFileJob.MaxRetryCount + 1));
         Mock.Mock<IMoveDownloadFileQueue>()
-            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken))
+            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Exactly(MoveDownloadFileJob.MaxRetryCount + 1));
         scheduler
@@ -97,6 +98,7 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
         {
             var outcome = context.Object.Result.ShouldBeOfType<BackgroundJobResult>();
             outcome.Status.ShouldBe(JobStatus.Failed);
+            outcome.ErrorSummary.ShouldBe(moveException.Message);
         }
         Mock.Mock<ITelemetry>()
             .Verify(
@@ -140,7 +142,9 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
     }
 
     [Test]
-    public async Task ShouldCaptureSchedulingExceptionInsteadOfMoveFailure_WhenRetrySchedulingThrows()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldCaptureSchedulingExceptionInsteadOfMoveFailure_WhenRetrySchedulingThrows(bool lookupFails)
     {
         // Arrange
         await SetupDatabase(78184, config => config.MovieDownloadTasksCount = 1);
@@ -153,23 +157,34 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
         var schedulingException = new InvalidOperationException("retry scheduling failed");
         ResultBase? captured = null;
         var context = CreateContext(key, scheduler.Object, CancellationToken, "move-job-schedule-failure");
+        var jobKey = MoveDownloadFileJob.GetJobKey(key.Id);
+        var triggerKey = new TriggerKey($"{jobKey.Name}_Retry_{context.Object.FireInstanceId}", jobKey.Group);
 
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.Is<MoveDownloadFileFromFileTaskCommand>(c => c.Key == key), CancellationToken))
             .ReturnsAsync(Result.Fail<MovedDownloadFile>(new ExceptionalError(moveException)))
             .Verifiable(Times.Once());
         Mock.Mock<IMoveDownloadFileQueue>()
-            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken))
+            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
-        scheduler
-            .Setup(x => x.Exists(It.IsAny<TriggerKey>(), CancellationToken))
-            .ReturnsAsync(false)
-            .Verifiable(Times.Once());
-        scheduler
-            .Setup(x => x.ScheduleJob(It.IsAny<ITrigger>(), It.IsAny<ScheduleJobOptions>(), CancellationToken))
-            .ThrowsAsync(schedulingException)
-            .Verifiable(Times.Once());
+        var lookup = scheduler.Setup(x => x.Exists(triggerKey, CancellationToken));
+        if (lookupFails)
+            lookup.ThrowsAsync(schedulingException).Verifiable(Times.Once());
+        else
+        {
+            lookup.ReturnsAsync(false).Verifiable(Times.Once());
+            scheduler
+                .Setup(x =>
+                    x.ScheduleJob(
+                        It.Is<ITrigger>(t => Equals(t.Key, triggerKey) && Equals(t.JobKey, jobKey)),
+                        It.IsAny<ScheduleJobOptions>(),
+                        CancellationToken
+                    )
+                )
+                .ThrowsAsync(schedulingException)
+                .Verifiable(Times.Once());
+        }
         Mock.Mock<ITelemetry>()
             .Setup(x => x.CaptureErrors(It.IsAny<ResultBase>(), TelemetryActivity.MoveDownloadJob))
             .Callback<ResultBase, TelemetryActivity>((result, _) => captured = result)
@@ -179,7 +194,9 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
         await Sut.Execute(context.Object, context.Object.CancellationToken);
 
         // Assert
-        context.Object.Result.ShouldBeOfType<BackgroundJobResult>().Status.ShouldBe(JobStatus.Failed);
+        var outcome = context.Object.Result.ShouldBeOfType<BackgroundJobResult>();
+        outcome.Status.ShouldBe(JobStatus.Failed);
+        outcome.ErrorSummary.ShouldBe(moveException.Message);
         captured.ShouldNotBeNull();
         captured!.Errors.Count.ShouldBe(1);
         captured.Errors.Single().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(schedulingException);
@@ -188,47 +205,61 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
         Mock.Mock<IMoveDownloadFileQueue>().Verify();
         Mock.Mock<ITelemetry>().Verify();
         scheduler.Verify();
-        Mock.Mock<ICommandExecutor>()
-            .Verify(
-                x => x.Send(It.IsAny<CleanUpDownloadTaskFoldersCommand>(), It.IsAny<CancellationToken>()),
-                Times.Never()
-            );
+        scheduler.VerifyNoOtherCalls();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
+        Mock.Mock<IMoveDownloadFileQueue>().VerifyNoOtherCalls();
     }
 
     [Test]
     public async Task ShouldLeaveMoveErrorAndScheduleNothing_WhenRetryAllowanceIsExhausted()
     {
         // Arrange
-        await SetupDatabase(78182, config => config.MovieDownloadTasksCount = 1);
+        await SetupDatabase(78182, config =>
+        {
+            config.MovieDownloadTasksCount = 1;
+            config.TvShowDownloadTasksCount = 1;
+            config.TvShowSeasonDownloadTasksCount = 1;
+            config.TvShowEpisodeDownloadTasksCount = 1;
+        });
         var dbContext = IDbContext;
         var target = await dbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
-        await dbContext.SetDownloadStatus(target.ToKey(), DownloadStatus.MoveError);
+        var episode = await dbContext.DownloadTaskTvShowEpisodeFile.SingleAsync(CancellationToken);
         var key = target.ToKey();
+        var next = episode.ToKey();
+        await dbContext.SetDownloadStatus(key, DownloadStatus.MoveError);
+        await dbContext
+            .DownloadTaskTvShowEpisodeFile.Where(x => x.Id == next.Id)
+            .ExecuteUpdateAsync(
+                p =>
+                    p.SetProperty(x => x.DownloadStatus, DownloadStatus.DownloadFinished)
+                        .SetProperty(x => x.CreatedAt, target.CreatedAt.AddMinutes(1)),
+                CancellationToken
+            );
+        (await dbContext.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.MoveError);
+        (await dbContext.GetDownloadStatusAsync(next)).ShouldBe(DownloadStatus.DownloadFinished);
+        SetupDependencies(b => b.RegisterType<MoveDownloadFileJobQueue>().As<IMoveDownloadFileQueue>());
+        using var jobCancellation = new CancellationTokenSource();
+        var jobToken = jobCancellation.Token;
+        Mock.Mock<IHostApplicationLifetime>()
+            .SetupGet(x => x.ApplicationStopping)
+            .Callback(jobCancellation.Cancel)
+            .Returns(CancellationToken.None);
+        var moves = Mock.Mock<IMoveDownloadFileScheduler>();
+        moves.Setup(x => x.StartMoveDownloadFileJob(next, CancellationToken.None)).ReturnOk().Verifiable(Times.Once());
         var scheduler = Mock.Mock<IScheduler>();
         var context = CreateContext(
             key,
             scheduler.Object,
-            CancellationToken,
+            jobToken,
             "move-job-exhausted",
             MoveDownloadFileJob.MaxRetryCount
         );
 
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.Is<MoveDownloadFileFromFileTaskCommand>(c => c.Key == key), CancellationToken))
+            .Setup(x => x.Send(It.Is<MoveDownloadFileFromFileTaskCommand>(c => c.Key == key), jobToken))
             .ReturnsAsync(Result.Fail<MovedDownloadFile>("move failed after retries"))
             .Verifiable(Times.Once());
-        Mock.Mock<IMoveDownloadFileQueue>()
-            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken))
-            .ReturnsAsync(Result.Ok())
-            .Verifiable(Times.Once());
-        scheduler
-            .Setup(x => x.Exists(It.IsAny<TriggerKey>(), CancellationToken))
-            .ReturnsAsync(false)
-            .Verifiable(Times.Never());
-        scheduler
-            .Setup(x => x.ScheduleJob(It.IsAny<ITrigger>(), It.IsAny<ScheduleJobOptions>(), CancellationToken))
-            .Returns(new ValueTask<DateTimeOffset>(DateTimeOffset.UtcNow))
-            .Verifiable(Times.Never());
 
         // Act
         await Sut.Execute(context.Object, context.Object.CancellationToken);
@@ -236,15 +267,16 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
         // Assert
         var outcome = context.Object.Result.ShouldBeOfType<BackgroundJobResult>();
         outcome.Status.ShouldBe(JobStatus.Failed);
+        outcome.ErrorSummary.ShouldBe("move failed after retries");
+        jobCancellation.IsCancellationRequested.ShouldBeTrue();
         (await dbContext.GetDownloadTaskStatusAsync(key, CancellationToken)).ShouldBe(DownloadStatus.MoveError);
+        (await dbContext.GetDownloadStatusAsync(next)).ShouldBe(DownloadStatus.DownloadFinished);
         Mock.Mock<ICommandExecutor>().Verify();
-        Mock.Mock<IMoveDownloadFileQueue>().Verify();
-        scheduler.Verify();
-        Mock.Mock<ICommandExecutor>()
-            .Verify(
-                x => x.Send(It.IsAny<CleanUpDownloadTaskFoldersCommand>(), It.IsAny<CancellationToken>()),
-                Times.Never()
-            );
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
+        moves.Verify();
+        moves.VerifyNoOtherCalls();
+        scheduler.VerifyNoOtherCalls();
     }
 
     [Test]
@@ -265,7 +297,7 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
             .ReturnsAsync(Result.Fail<MovedDownloadFile>("move failed"))
             .Verifiable(Times.Exactly(2));
         Mock.Mock<IMoveDownloadFileQueue>()
-            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken))
+            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Exactly(2));
         scheduler

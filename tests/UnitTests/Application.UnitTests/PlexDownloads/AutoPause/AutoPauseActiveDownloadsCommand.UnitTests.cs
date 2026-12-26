@@ -287,6 +287,46 @@ public class AutoPauseActiveDownloadsCommandUnitTests : BaseUnitTest<AutoPauseAc
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldPauseKnownAndNewWork_WhenOneSchedulerSnapshotFails(bool downloadFails)
+    {
+        // Arrange
+        await SetupDatabase(68210, config => config.MovieDownloadTasksCount = 2);
+        var db = IDbContext;
+        var files = await db.DownloadTaskMovieFile.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        files.Count.ShouldBe(2);
+        var first = files[0].ToKey();
+        var second = files[1].ToKey();
+        second.PlexServerId.ShouldBe(first.PlexServerId);
+        var failure = new Quartz.SchedulerException("Snapshot unavailable");
+        var downloads = Mock.Mock<IDownloadTaskScheduler>();
+        var moves = Mock.Mock<IMoveDownloadFileScheduler>();
+        var downloadSequence = downloads.SetupSequence(x => x.GetCurrentlyDownloadingKeysByServer(first.PlexServerId));
+        var moveSequence = moves.SetupSequence(x => x.GetCurrentlyMovingKeysByServer(first.PlexServerId));
+        (downloadFails ? downloadSequence : moveSequence).ThrowsAsync(failure).ReturnsAsync([second]);
+        (downloadFails ? moveSequence : downloadSequence).ReturnsAsync([first]).ReturnsAsync([]);
+        var executor = Mock.Mock<ICommandExecutor>();
+        foreach (var key in new[] { first, second })
+            executor
+                .Setup(x => x.Send(new PauseDownloadTaskCommand(key.Id, AutoPause: true), CancellationToken))
+                .ReturnsAsync(Result.Ok())
+                .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.ExecuteAsync(new AutoPauseActiveDownloadsCommand(), CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.ShouldHaveSingleItem().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(failure);
+        downloads.Verify(x => x.GetCurrentlyDownloadingKeysByServer(first.PlexServerId), Times.Exactly(2));
+        moves.Verify(x => x.GetCurrentlyMovingKeysByServer(first.PlexServerId), Times.Exactly(2));
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldPauseRemainingTargetsAndReturnFailedResult_WhenOnePauseFails()
     {
         // Arrange
@@ -417,6 +457,108 @@ public class AutoPauseActiveDownloadsCommandUnitTests : BaseUnitTest<AutoPauseAc
                     ),
                 Times.Never()
             );
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldStopBeforeDispatch_WhenShutdownExpiresDuringSchedulerSnapshot(bool duringDownloadSnapshot)
+    {
+        await SetupDatabase(68207, config => config.MovieDownloadTasksCount = 1);
+        var key = (await IDbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken)).ToKey();
+        using var shutdown = new CancellationTokenSource();
+        var downloads = Mock.Mock<IDownloadTaskScheduler>();
+        var moves = Mock.Mock<IMoveDownloadFileScheduler>();
+        var snapshot = downloads.Setup(x => x.GetCurrentlyDownloadingKeysByServer(key.PlexServerId));
+        if (duringDownloadSnapshot)
+            snapshot.Callback(shutdown.Cancel);
+        snapshot.ReturnsAsync([key]);
+        moves.Setup(x => x.GetCurrentlyMovingKeysByServer(key.PlexServerId)).Callback(shutdown.Cancel).ReturnsAsync([]);
+
+        var result = await Sut.ExecuteAsync(new AutoPauseActiveDownloadsCommand(), shutdown.Token);
+
+        result.IsCancelled.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        downloads.Verify(x => x.GetCurrentlyDownloadingKeysByServer(key.PlexServerId), Times.Once());
+        moves.Verify(
+            x => x.GetCurrentlyMovingKeysByServer(key.PlexServerId),
+            duringDownloadSnapshot ? Times.Never() : Times.Once()
+        );
+        downloads.VerifyNoOtherCalls();
+        moves.VerifyNoOtherCalls();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldNotPauseRemainingKeysOrRescan_WhenShutdownExpiresDuringPause(bool pauseFailed)
+    {
+        await SetupDatabase(68208, config => config.MovieDownloadTasksCount = 2);
+        var files = await IDbContext.DownloadTaskMovieFile.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        files.Count.ShouldBe(2);
+        var download = files[0].ToKey();
+        var move = files[1].ToKey();
+        move.PlexServerId.ShouldBe(download.PlexServerId);
+        using var shutdown = new CancellationTokenSource();
+        var token = shutdown.Token;
+        var downloads = Mock.Mock<IDownloadTaskScheduler>();
+        var moves = Mock.Mock<IMoveDownloadFileScheduler>();
+        downloads.Setup(x => x.GetCurrentlyDownloadingKeysByServer(download.PlexServerId)).ReturnsAsync([download]);
+        moves.Setup(x => x.GetCurrentlyMovingKeysByServer(move.PlexServerId)).ReturnsAsync([move]);
+        var commands = Mock.Mock<ICommandExecutor>();
+        var error = new Error("Download stop failed");
+        commands
+            .Setup(x => x.Send(new PauseDownloadTaskCommand(download.Id, true), token))
+            .Callback(shutdown.Cancel)
+            .ReturnsAsync(pauseFailed ? Result.Fail(error) : Result.Ok())
+            .Verifiable(Times.Once());
+
+        var result = await Sut.ExecuteAsync(new AutoPauseActiveDownloadsCommand(), token);
+
+        result.IsCancelled.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(pauseFailed ? 2 : 1);
+        if (pauseFailed)
+            result.Errors.ShouldContain(error);
+        downloads.Verify(x => x.GetCurrentlyDownloadingKeysByServer(download.PlexServerId), Times.Once());
+        moves.Verify(x => x.GetCurrentlyMovingKeysByServer(move.PlexServerId), Times.Once());
+        commands.Verify();
+        commands.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ShouldPreserveEarlierFailure_WhenLaterMovePauseReturnsCancellation()
+    {
+        await SetupDatabase(68209, config => config.MovieDownloadTasksCount = 2);
+        var files = await IDbContext.DownloadTaskMovieFile.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        files.Count.ShouldBe(2);
+        var download = files[0].ToKey();
+        var move = files[1].ToKey();
+        move.PlexServerId.ShouldBe(download.PlexServerId);
+        var downloads = Mock.Mock<IDownloadTaskScheduler>();
+        var moves = Mock.Mock<IMoveDownloadFileScheduler>();
+        downloads.Setup(x => x.GetCurrentlyDownloadingKeysByServer(download.PlexServerId)).ReturnsAsync([download]);
+        moves.Setup(x => x.GetCurrentlyMovingKeysByServer(move.PlexServerId)).ReturnsAsync([move]);
+        var commands = Mock.Mock<ICommandExecutor>();
+        var failure = new Error("Download stop failed");
+        var cancellation = ResultExtensions.TaskIsCancelled(nameof(PauseDownloadTaskCommand));
+        commands
+            .Setup(x => x.Send(new PauseDownloadTaskCommand(download.Id, true), CancellationToken))
+            .ReturnsAsync(Result.Fail(failure))
+            .Verifiable(Times.Once());
+        commands
+            .Setup(x => x.Send(new PauseDownloadTaskCommand(move.Id, true), CancellationToken))
+            .ReturnsAsync(cancellation)
+            .Verifiable(Times.Once());
+
+        var result = await Sut.ExecuteAsync(new AutoPauseActiveDownloadsCommand(), CancellationToken);
+
+        result.IsCancelled.ShouldBeTrue();
+        result.Errors.ShouldBe([failure, cancellation.Errors.Single()]);
+        downloads.Verify(x => x.GetCurrentlyDownloadingKeysByServer(download.PlexServerId), Times.Once());
+        moves.Verify(x => x.GetCurrentlyMovingKeysByServer(move.PlexServerId), Times.Once());
+        commands.Verify();
+        commands.VerifyNoOtherCalls();
     }
 
     [Test]

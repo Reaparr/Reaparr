@@ -170,6 +170,48 @@ public class PausePlexServerDownloadsCommandUnitTests : BaseCommandUnitTest<Paus
     }
 
     [Test]
+    public async Task ShouldNotStopJobsOrReportSuccess_WhenPauseUpdatesNoServer()
+    {
+        // Arrange
+        await SetupDatabase(42219, config => config.PlexServerCount = 2);
+        using var db = IDbContext;
+        var servers = await db.PlexServers.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        servers.Select(x => x.IsDownloadsPausedByUser).ShouldBe([false, false]);
+        // Simulate the target no longer matching the enabled-server filter at write time.
+        await ((DbContext)db).Database.ExecuteSqlRawAsync(
+            """
+            CREATE TRIGGER SkipPause BEFORE UPDATE OF IsDownloadsPausedByUser ON PlexServers
+            WHEN OLD.Id = (SELECT MAX(Id) FROM PlexServers)
+            BEGIN SELECT RAISE(IGNORE); END;
+            """,
+            CancellationToken
+        );
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new PausePlexServerDownloadsCommand(servers[1].Id));
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.Count.ShouldBe(1);
+        result.Has404NotFoundError().ShouldBeTrue();
+        using var after = IDbContext;
+        var persisted = await after.PlexServers.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        persisted
+            .Select(x => (x.Id, x.IsDownloadsPausedByUser))
+            .ShouldBe([(servers[0].Id, false), (servers[1].Id, false)]);
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Verify(x => x.GetCurrentlyDownloadingKeysByServer(It.IsAny<int>()), Times.Never());
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<PauseDownloadTaskCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.ServerDownloadControlProcessed(It.IsAny<int>(), It.IsAny<TelemetryAction>(), It.IsAny<bool>()),
+                Times.Never()
+            );
+    }
+
+    [Test]
     public async Task ShouldPauseServerAndStopEveryDownloadingJob_WhenMultipleDownloadsAreActive()
     {
         // Arrange

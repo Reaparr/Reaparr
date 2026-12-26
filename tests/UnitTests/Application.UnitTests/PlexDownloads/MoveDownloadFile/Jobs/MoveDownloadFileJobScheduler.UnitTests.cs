@@ -272,7 +272,10 @@ public class MoveDownloadFileJobSchedulerUnitTests : BaseUnitTest<MoveDownloadFi
     }
 
     [Test]
-    public async Task ShouldReplaceInactiveJob_WhenStartingMove()
+    [Arguments(null)]
+    [Arguments(0L)]
+    [Arguments(long.MaxValue)]
+    public async Task ShouldReplaceInactiveJob_WhenStartingMove(long? resumeRevision)
     {
         // Arrange
         var key = new DownloadTaskKey
@@ -322,13 +325,17 @@ public class MoveDownloadFileJobSchedulerUnitTests : BaseUnitTest<MoveDownloadFi
             .Verifiable(Times.Once());
 
         // Act
-        var result = await Sut.StartMoveDownloadFileJob(key, CancellationToken);
+        var result = await Sut.StartMoveDownloadFileJob(key, CancellationToken, resumeRevision);
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
         Mock.Mock<IScheduler>().Verify();
         scheduledDetail.ShouldNotBeNull();
+        scheduledDetail.Key.ShouldBe(jobKey);
+        scheduledDetail
+            .JobDataMap.GetPayload<MoveDownloadFileJobPayload>()
+            .ShouldBe(new MoveDownloadFileJobPayload(key, resumeRevision));
         scheduledDetail.JobDataMap.ContainsKey(MoveDownloadFileJob.RetryCountKey).ShouldBeFalse();
     }
 
@@ -551,10 +558,13 @@ public class MoveDownloadFileJobSchedulerUnitTests : BaseUnitTest<MoveDownloadFi
     [Arguments(false, true, false)]
     [Arguments(true, true, true)]
     [Arguments(true, false, true)]
+    [Arguments(true, true, true, true)]
+    [Arguments(true, true, false, true)]
     public async Task ShouldOnlyAcceptDuplicateSchedule_WhenCompetingJobIsActive(
         bool duplicate,
         bool active,
-        bool skipped
+        bool skipped,
+        bool manual = false
     )
     {
         // Arrange — a competing request schedules the job after the guard but before the schedule call.
@@ -613,12 +623,36 @@ public class MoveDownloadFileJobSchedulerUnitTests : BaseUnitTest<MoveDownloadFi
             )
             .Throws(failure)
             .Verifiable(skipped ? Times.Never() : Times.Once());
+        var automatic = JobBuilder
+            .Create<MoveDownloadFileJob>()
+            .WithIdentity(jobKey)
+            .UsingJobData(new MoveDownloadFileJobPayload(key).ToJobDataMap())
+            .Build();
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.GetJobDetail(jobKey, CancellationToken))
+            .ReturnsAsync(automatic)
+            .Verifiable(manual ? Times.Once() : Times.Never());
+        ITrigger? resume = null;
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.ScheduleJob(It.IsAny<ITrigger>(), It.IsAny<ScheduleJobOptions>(), CancellationToken))
+            .Callback<ITrigger, ScheduleJobOptions, CancellationToken>((t, _, _) => resume = t)
+            .ReturnsAsync(DateTimeOffset.UtcNow)
+            .Verifiable(manual ? Times.Once() : Times.Never());
 
         // Act
-        var result = await Sut.StartMoveDownloadFileJob(key, CancellationToken);
+        var result = await Sut.StartMoveDownloadFileJob(key, CancellationToken, manual ? 17L : null);
 
         // Assert
         result.IsSuccess.ShouldBe(duplicate && active);
+        if (manual)
+        {
+            resume.ShouldNotBeNull();
+            resume.JobKey.ShouldBe(jobKey);
+            resume
+                .JobDataMap.GetPayload<MoveDownloadFileJobPayload>()
+                .ShouldBe(new MoveDownloadFileJobPayload(key, 17));
+            automatic.JobDataMap.GetPayload<MoveDownloadFileJobPayload>().ShouldBe(new MoveDownloadFileJobPayload(key));
+        }
         if (duplicate && active)
             result.Errors.ShouldBeEmpty();
         else if (skipped)

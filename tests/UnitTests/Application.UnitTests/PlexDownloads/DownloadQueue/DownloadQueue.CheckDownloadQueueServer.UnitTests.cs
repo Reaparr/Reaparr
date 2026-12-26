@@ -12,17 +12,14 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
         await SetupDatabase(54691);
 
         // Act
-        Sut.Setup();
-        var result = await Sut.CheckDownloadQueue([]);
+        var result = await Sut.CheckDownloadQueue([], CancellationToken);
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.Count.ShouldBeGreaterThan(0);
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Verify(
-                x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
-                Times.Never()
-            );
+        result.Has400BadRequestError().ShouldBeTrue();
+        result.Errors.ShouldHaveSingleItem().Message.ShouldContain("plexServerIds");
+        Sut.IsBusy.ShouldBeFalse();
+        Mock.Mock<IDownloadTaskScheduler>().VerifyNoOtherCalls();
     }
 
     [Test]
@@ -79,39 +76,53 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
     }
 
     [Test]
-    public async Task ShouldNotStartNextDownloadTask_WhenJobIsStillRunningBeforeDatabaseStatusIsDownloading()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldNotStartNextDownloadTask_WhenJobIsStillRunningBeforeDatabaseStatusIsDownloading(
+        bool priorJobStillRegistered
+    )
     {
         // Arrange
         await SetupDatabase(78971, config =>
         {
             config.PlexServerCount = 1;
             config.PlexMovieLibraryCount = 1;
-            config.MovieCount = 1;
-            config.MovieDownloadTasksCount = 1;
+            config.MovieCount = 3;
+            config.MovieDownloadTasksCount = 3;
         });
-
-        var downloadTasks = await IDbContext.GetAllDownloadTasksByServerAsync(cancellationToken: CancellationToken);
-        var activeTask = downloadTasks[0].Children[0];
-        activeTask.DownloadStatus.ShouldBe(DownloadStatus.Queued);
-
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(It.IsAny<int>()))
-            .ReturnsAsync([activeTask.ToKey()]);
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
-            .ReturnOk();
+        var db = IDbContext;
+        var files = await db.DownloadTaskMovieFile.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var prior = files[0].ToKey();
+        var active = files[1].ToKey();
+        (await db.SetDownloadStatus(prior, DownloadStatus.Moving, DownloadStatus.Queued)).ShouldBe(1);
+        files[1].DownloadStatus.ShouldBe(DownloadStatus.Queued);
+        files[2].DownloadStatus.ShouldBe(DownloadStatus.Queued);
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(active.PlexServerId))
+            .ReturnsAsync(priorJobStillRegistered ? [prior, active] : [active])
+            .Verifiable(Times.Once());
 
         // Act
-        var result = await Sut.CheckDownloadQueueServer(activeTask.PlexServerId);
+        var result = await Sut.CheckDownloadQueueServer(active.PlexServerId, CancellationToken);
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.Count.ShouldBeGreaterThan(0);
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Verify(
-                x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
-                Times.Never()
-            );
+        result.IsCancelled.ShouldBeFalse();
+        result.ValueOrDefault.ShouldBeNull();
+        result
+            .Errors.ShouldHaveSingleItem()
+            .Message.ShouldBe("Cannot select the next download task because server is already downloading one");
+        var remaining = await db.DownloadTaskMovieFile.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        remaining
+            .Select(x => (x.ToKey(), x.DownloadStatus))
+            .ShouldBe([
+                (prior, DownloadStatus.Moving),
+                (active, DownloadStatus.Queued),
+                (files[2].ToKey(), DownloadStatus.Queued),
+            ]);
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
     }
 
     [Test]
@@ -148,33 +159,28 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
         activeTask.DownloadStatus.ShouldBe(DownloadStatus.Queued);
         targetTask.DownloadStatus.ShouldBe(DownloadStatus.Queued);
 
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(It.IsAny<int>()))
-            .Returns(
-                (int serverId) =>
-                    Task.FromResult<List<DownloadTaskKey>>(serverId == activeServerId ? [activeTask.ToKey()] : [])
-            );
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
-            .ReturnOk();
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler.Setup(x => x.GetCurrentlyDownloadingKeysByServer(activeServerId)).ReturnsAsync([activeTask.ToKey()]);
+        scheduler
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(targetServerId))
+            .ReturnsAsync([])
+            .Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.StartDownloadTaskJob(targetTask.ToKey(), CancellationToken))
+            .ReturnOk()
+            .Verifiable(Times.Once());
 
         // Act
-        var result = await Sut.CheckDownloadQueueServer(targetServerId);
+        var result = await Sut.CheckDownloadQueueServer(targetServerId, CancellationToken);
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(0);
-        result.Value.ShouldNotBeNull();
-        result.Value.PlexServerId.ShouldBe(targetServerId);
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Verify(
-                x =>
-                    x.StartDownloadTaskJob(
-                        It.Is<DownloadTaskKey>(key => key.PlexServerId == targetServerId),
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.Once()
-            );
+        result.Errors.ShouldBeEmpty();
+        result.Value.ShouldNotBeNull().ToKey().ShouldBe(targetTask.ToKey());
+        (await dbContext.GetDownloadStatusAsync(activeTask.ToKey())).ShouldBe(DownloadStatus.Queued);
+        (await dbContext.GetDownloadStatusAsync(targetTask.ToKey())).ShouldBe(DownloadStatus.Queued);
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
     }
 
     [Test]
@@ -255,6 +261,60 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldSkipWithoutCooldown_WhenServerIsPausedOrDisabledDuringSchedulerLookup(bool pause)
+    {
+        // Arrange
+        await SetupDatabase(70116, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var key = (await db.DownloadTaskMovieFile.SingleAsync(CancellationToken)).ToKey();
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.Queued);
+        (await db.IsServerOnline(key.PlexServerId)).ShouldBeTrue();
+        var server = db.PlexServers.IgnoreIsEnabledFilter().Where(x => x.Id == key.PlexServerId);
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(key.PlexServerId))
+            .Returns(async () =>
+            {
+                await server.ExecuteUpdateAsync(
+                    p => p.SetProperty(x => x.IsDownloadsPausedByUser, pause).SetProperty(x => x.IsEnabled, pause),
+                    CancellationToken
+                );
+                return [];
+            })
+            .Verifiable(Times.Once());
+        var queue = Sut;
+
+        // Act
+        var blocked = await queue.CheckDownloadQueueServer(key.PlexServerId, CancellationToken);
+
+        // Assert
+        blocked.IsSuccess.ShouldBeTrue();
+        blocked.Errors.ShouldBeEmpty();
+        blocked.Value.ShouldBeNull();
+        (await db.IsDownloadsPausedByUser(key.PlexServerId)).ShouldBe(pause);
+        (await db.IsServerDisabled(key.PlexServerId)).ShouldBe(!pause);
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.Queued);
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
+
+        await server.ExecuteUpdateAsync(
+            p => p.SetProperty(x => x.IsDownloadsPausedByUser, false).SetProperty(x => x.IsEnabled, true),
+            CancellationToken
+        );
+        scheduler.Setup(x => x.GetCurrentlyDownloadingKeysByServer(key.PlexServerId)).ReturnsAsync([]);
+        scheduler.Setup(x => x.StartDownloadTaskJob(key, CancellationToken)).ReturnOk();
+        var resumed = await queue.CheckDownloadQueueServer(key.PlexServerId, CancellationToken);
+        resumed.IsSuccess.ShouldBeTrue();
+        resumed.Errors.ShouldBeEmpty();
+        resumed.Value.ShouldNotBeNull().ToKey().ShouldBe(key);
+        scheduler.Verify(x => x.GetCurrentlyDownloadingKeysByServer(key.PlexServerId), Times.Exactly(2));
+        scheduler.Verify(x => x.StartDownloadTaskJob(key, CancellationToken), Times.Once());
+        scheduler.VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldNotStartDownloads_WhenServerIsPausedByUser()
     {
         // Arrange
@@ -271,21 +331,16 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
         server.IsDownloadsPausedByUser = true;
         await dbContext.SaveChangesAsync(CancellationToken);
 
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
-            .ReturnOk();
+        (await dbContext.IsDownloadsPausedByUser(server.Id)).ShouldBeTrue();
 
         // Act
-        var result = await Sut.CheckDownloadQueueServer(server.Id);
+        var result = await Sut.CheckDownloadQueueServer(server.Id, CancellationToken);
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
         result.Value.ShouldBeNull();
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Verify(
-                x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
-                Times.Never
-            );
+        Mock.Mock<IDownloadTaskScheduler>().VerifyNoOtherCalls();
     }
 
     [Test]
@@ -308,23 +363,16 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
             .Where(x => x.Id == server.Id)
             .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsEnabled, false), CancellationToken);
 
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.IsServerDownloading(It.IsAny<int>()))
-            .ReturnsAsync(false)
-            .Verifiable(Times.Never());
-
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
-            .ReturnOk()
-            .Verifiable(Times.Never());
+        (await dbContext.IsServerDisabled(server.Id)).ShouldBeTrue();
 
         // Act
-        var result = await Sut.CheckDownloadQueueServer(server.Id);
+        var result = await Sut.CheckDownloadQueueServer(server.Id, CancellationToken);
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
         result.Value.ShouldBeNull();
-        Mock.Mock<IDownloadTaskScheduler>().Verify();
+        Mock.Mock<IDownloadTaskScheduler>().VerifyNoOtherCalls();
     }
 
     [Test]
@@ -362,31 +410,42 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
         {
             config.PlexServerCount = 1;
             config.PlexMovieLibraryCount = 1;
-            config.MovieCount = 10;
-            config.MovieDownloadTasksCount = 5;
+            config.MovieCount = 3;
+            config.MovieDownloadTasksCount = 3;
         });
-
-        var downloadTasks = await IDbContext.GetAllDownloadTasksByServerAsync(
-            asTracking: true,
-            cancellationToken: CancellationToken
-        );
-        downloadTasks[0].SetDownloadStatus(DownloadStatus.Completed);
-        await IDbContext.SaveChangesAsync(CancellationToken);
-
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
-            .ReturnOk();
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(It.IsAny<int>()))
-            .ReturnsAsync([]);
+        var db = IDbContext;
+        var movies = await db
+            .DownloadTaskMovie.AsTracking()
+            .IncludeAll()
+            .OrderBy(x => x.CreatedAt)
+            .ToListAsync(CancellationToken);
+        movies[0].SetDownloadStatus(DownloadStatus.Completed);
+        await db.SaveChangesAsync(CancellationToken);
+        var completed = movies[0].Children.Single().ToKey();
+        var next = movies[1].Children.Single().ToKey();
+        var later = movies[2].Children.Single().ToKey();
+        (await db.GetDownloadStatusAsync(completed)).ShouldBe(DownloadStatus.Completed);
+        (await db.GetDownloadStatusAsync(next)).ShouldBe(DownloadStatus.Queued);
+        (await db.GetDownloadStatusAsync(later)).ShouldBe(DownloadStatus.Queued);
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(next.PlexServerId))
+            .ReturnsAsync([])
+            .Verifiable(Times.Once());
+        scheduler.Setup(x => x.StartDownloadTaskJob(next, CancellationToken)).ReturnOk().Verifiable(Times.Once());
 
         // Act
-        var result = await Sut.CheckDownloadQueueServer(downloadTasks[0].PlexServerId);
+        var result = await Sut.CheckDownloadQueueServer(next.PlexServerId, CancellationToken);
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        downloadTasks[0].Children[0].DownloadTaskType.ShouldBe(DownloadTaskType.MovieData);
-        result.Value.ShouldNotBeNull().Id.ShouldBe(downloadTasks[0].Children[0].Id);
+        result.Errors.ShouldBeEmpty();
+        result.Value.ShouldNotBeNull().ToKey().ShouldBe(next);
+        (await db.GetDownloadStatusAsync(completed)).ShouldBe(DownloadStatus.Completed);
+        (await db.GetDownloadStatusAsync(next)).ShouldBe(DownloadStatus.Queued);
+        (await db.GetDownloadStatusAsync(later)).ShouldBe(DownloadStatus.Queued);
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
     }
 
     [Test]
@@ -396,37 +455,56 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
         await SetupDatabase(25225, config =>
         {
             config.PlexServerCount = 1;
-            config.PlexMovieLibraryCount = 1;
-            config.TvShowCount = 10;
+            config.PlexTvShowLibraryCount = 1;
+            config.TvShowCount = 2;
             config.TvShowDownloadTasksCount = 2;
             config.TvShowSeasonDownloadTasksCount = 2;
             config.TvShowEpisodeDownloadTasksCount = 2;
         });
-        var downloadTasks = await IDbContext.GetAllDownloadTasksByServerAsync(
-            asTracking: true,
-            cancellationToken: CancellationToken
-        );
-        downloadTasks[0].SetDownloadStatus(DownloadStatus.Completed);
-        await IDbContext.SaveChangesAsync(CancellationToken);
-
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
-            .ReturnOk();
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(It.IsAny<int>()))
-            .ReturnsAsync([]);
+        var db = IDbContext;
+        var shows = await db
+            .DownloadTaskTvShow.AsTracking()
+            .IncludeAll()
+            .OrderBy(x => x.CreatedAt)
+            .ToListAsync(CancellationToken);
+        shows[0].SetDownloadStatus(DownloadStatus.Completed);
+        var seasons = shows[1].Children.OrderBy(x => x.CreatedAt).ToArray();
+        seasons[0].SetDownloadStatus(DownloadStatus.Completed);
+        var episodes = seasons[1].Children.OrderBy(x => x.CreatedAt).ToArray();
+        episodes[0].Children.SetDownloadStatus(DownloadStatus.Completed);
+        await db.SaveChangesAsync(CancellationToken);
+        var next = episodes[1].Children.Single().ToKey();
+        var files = await db.DownloadTaskTvShowEpisodeFile.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        files.Count.ShouldBe(8);
+        files.Where(x => x.DownloadStatus == DownloadStatus.Queued).ShouldHaveSingleItem().ToKey().ShouldBe(next);
+        files.Where(x => x.Id != next.Id).ShouldAllBe(x => x.DownloadStatus == DownloadStatus.Completed);
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(next.PlexServerId))
+            .ReturnsAsync([])
+            .Verifiable(Times.Once());
+        scheduler.Setup(x => x.StartDownloadTaskJob(next, CancellationToken)).ReturnOk().Verifiable(Times.Once());
 
         // Act
-        var result = await Sut.CheckDownloadQueueServer(1);
+        var result = await Sut.CheckDownloadQueueServer(next.PlexServerId, CancellationToken);
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        result.Value.ShouldNotBeNull().Id.ShouldBe(downloadTasks[0].Children[0].Children[0].Children[0].Id);
+        result.Errors.ShouldBeEmpty();
+        result.Value.ShouldNotBeNull().ToKey().ShouldBe(next);
+        var remaining = await db.DownloadTaskTvShowEpisodeFile.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        remaining.Select(x => (x.ToKey(), x.DownloadStatus)).ShouldBe(files.Select(x => (x.ToKey(), x.DownloadStatus)));
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
     }
 
     [Test]
     [Arguments(DownloadStatus.DownloadFinished)]
     [Arguments(DownloadStatus.Moving)]
+    [Arguments(DownloadStatus.MovePaused)]
+    [Arguments(DownloadStatus.AutoMovePaused)]
+    [Arguments(DownloadStatus.MoveError)]
+    [Arguments(DownloadStatus.MoveFinished)]
     [Arguments(DownloadStatus.Completed)]
     public async Task ShouldStartNextDownloadTask_WhenPriorJobIsStillRegisteredAfterDownloadFinished(
         DownloadStatus status
@@ -441,44 +519,35 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
             config.MovieDownloadTasksCount = 3;
         });
 
-        var dbContext = IDbContext;
-        var downloadTasks = await dbContext
-            .DownloadTaskMovie.AsTracking()
-            .Where(x => x.PlexServerId == 1)
-            .IncludeAll()
-            .ToListAsync(CancellationToken);
-
-        // The active Quartz key refers to the file-level task.
-        var firstMovieDownloadTask = downloadTasks[0];
-        var firstFileTaskId = firstMovieDownloadTask.Children.First().Id;
-        await dbContext
-            .DownloadTaskMovieFile.Where(x => x.Id == firstFileTaskId)
-            .ExecuteUpdateAsync(p => p.SetProperty(x => x.DownloadStatus, status), CancellationToken);
-
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(It.IsAny<int>()))
-            .ReturnsAsync([firstMovieDownloadTask.Children.First().ToKey()]);
-
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
-            .ReturnOk();
+        var db = IDbContext;
+        var files = await db.DownloadTaskMovieFile.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var prior = files[0].ToKey();
+        var finished = files[1].ToKey();
+        var next = files[2].ToKey();
+        (await db.SetDownloadStatus(prior, status, DownloadStatus.Queued)).ShouldBe(1);
+        (await db.SetDownloadStatus(finished, DownloadStatus.Completed, DownloadStatus.Queued)).ShouldBe(1);
+        files[2].DownloadStatus.ShouldBe(DownloadStatus.Queued);
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(next.PlexServerId))
+            .ReturnsAsync([finished, prior])
+            .Verifiable(Times.Once());
+        scheduler.Setup(x => x.StartDownloadTaskJob(next, CancellationToken)).ReturnOk().Verifiable(Times.Once());
 
         // Act
-        var result = await Sut.CheckDownloadQueueServer(1);
+        var result = await Sut.CheckDownloadQueueServer(next.PlexServerId, CancellationToken);
 
         // Assert
-        // Should succeed and start the next queued task (any queued task that's not the finished one)
         result.IsSuccess.ShouldBeTrue();
-        result.Value.ShouldNotBeNull();
-        result.Value.Id.ShouldNotBe(firstFileTaskId);
+        result.Errors.ShouldBeEmpty();
+        result.Value.ShouldNotBeNull().ToKey().ShouldBe(next);
         result.Value.DownloadStatus.ShouldBe(DownloadStatus.Queued);
-
-        // Verify that StartDownloadTaskJob was called
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Verify(
-                x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
-                Times.Once
-            );
+        var remaining = await db.DownloadTaskMovieFile.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        remaining
+            .Select(x => (x.ToKey(), x.DownloadStatus))
+            .ShouldBe([(prior, status), (finished, DownloadStatus.Completed), (next, DownloadStatus.Queued)]);
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
     }
 
     [Test]

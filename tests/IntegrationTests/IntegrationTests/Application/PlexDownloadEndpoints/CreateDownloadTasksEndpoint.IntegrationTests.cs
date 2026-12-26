@@ -513,7 +513,8 @@ public class CreateDownloadTasksEndpointIntegrationTests : BaseIntegrationTests
     public async Task ShouldCreateAndTransferDeduplicatedPhotoFiles_WhenAlbumAndDirectSelectionsOverlap()
     {
         // Arrange
-        var expectedContent = FakeData.GetDownloadFile(1);
+        var expectedContent = new Dictionary<string, byte[]>();
+        var downloaded = new ConcurrentBag<string>();
         var seed = new Seed(231156);
         using var container = await CreateContainer(seed, config =>
         {
@@ -541,11 +542,13 @@ public class CreateDownloadTasksEndpointIntegrationTests : BaseIntegrationTests
                             )
                         )
                         .Returns<string, string, CancellationToken>(
-                            async (_, targetPath, cancellationToken) =>
+                            async (url, targetPath, cancellationToken) =>
                             {
+                                var key = new Uri(url).AbsolutePath;
+                                downloaded.Add(key);
                                 await file.WriteAllBytesAsync(
                                     targetPath.RemoveReapTempSuffix(),
-                                    expectedContent,
+                                    expectedContent[key],
                                     cancellationToken
                                 );
                                 mock.Raise(
@@ -571,13 +574,22 @@ public class CreateDownloadTasksEndpointIntegrationTests : BaseIntegrationTests
             .PlexPhotoMediaData.Where(x => x.PlexLibraryId == library.Id)
             .OrderBy(x => x.Id)
             .ToListAsync(CancellationToken);
+        assets.Select(x => x.AssetKind).Order().ShouldBe([PhotoAssetKind.Image, PhotoAssetKind.VideoClip]);
+        foreach (var asset in assets)
+            expectedContent.Add(
+                asset.Key,
+                Enumerable.Repeat((byte)(asset.AssetKind == PhotoAssetKind.Image ? 1 : 2), 1024 * 1024).ToArray()
+            );
         _ = container.Resolve<IHttpClientFactory>();
         container
             .Resolve<Mock<HttpMessageHandler>>()
             .SetupRequest(request => request.RequestUri!.AbsolutePath.StartsWith("/library/parts/"))
             .ReturnsAsync(
-                (HttpRequestMessage _, CancellationToken _) =>
-                    new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(expectedContent) }
+                (HttpRequestMessage request, CancellationToken _) =>
+                    new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent(expectedContent[request.RequestUri!.AbsolutePath]),
+                    }
             );
         var selection = CreatePhotoSelection(
             PlexMediaType.PhotoImage,
@@ -623,7 +635,11 @@ public class CreateDownloadTasksEndpointIntegrationTests : BaseIntegrationTests
             async () =>
             {
                 using var pollContext = await factory.CreateAsync();
-                return await pollContext.DownloadTaskPhotoImageFiles.CountAsync(
+                return await pollContext.DownloadTaskPhotoFolders.AnyAsync(
+                        x => x.PlexLibraryId == library.Id && x.DownloadStatus == DownloadStatus.Completed,
+                        CancellationToken
+                    )
+                    && await pollContext.DownloadTaskPhotoImageFiles.CountAsync(
                         x => x.PlexLibraryId == library.Id && x.DownloadStatus == DownloadStatus.Completed,
                         CancellationToken
                     ) == assets.Count;
@@ -645,27 +661,44 @@ public class CreateDownloadTasksEndpointIntegrationTests : BaseIntegrationTests
         folders[0].DownloadRootPath.ShouldContain("Downloads");
         folders[0].DestinationRootPath.ShouldBe(container.PathProvider.DefaultPhotosDestinationFolder);
 
-        var files = folders[0].Files.OrderBy(x => x.Id).ToList();
+        var files = folders[0].Files.OrderBy(x => x.PlexApiPartId).ToList();
+        folders[0].DownloadStatus.ShouldBe(DownloadStatus.Completed);
         files.Select(x => x.ParentId).ShouldAllBe(x => x == folders[0].Id);
-        files.Select(x => x.PlexApiPartId).Order().ShouldBe(assets.Select(x => x.PlexApiPartId).Order());
+        downloaded.Order().ShouldBe(expectedContent.Keys.Order());
+        files
+            .Select(x => (x.PlexApiPartId, x.AssetKind, x.FileLocationUrl, x.FileName))
+            .ShouldBe(
+                assets
+                    .OrderBy(x => x.PlexApiPartId)
+                    .Select(x => (x.PlexApiPartId, x.AssetKind, x.Key, x.OriginalFilename))
+            );
         files.ShouldAllBe(x => x.DownloadStatus == DownloadStatus.Completed);
+        files.ShouldAllBe(x =>
+            x.DataTotal == 1024 * 1024 && x.DataReceived == x.DataTotal && x.FileDataTransferred == x.DataTotal
+        );
         files.ShouldAllBe(x =>
             x.DirectoryMeta.DestinationRootPath == container.PathProvider.DefaultPhotosDestinationFolder
         );
         files.ShouldAllBe(x => x.DestinationFilePath.StartsWith(container.PathProvider.DefaultPhotosDestinationFolder));
         files.ShouldAllBe(x => !x.DestinationFilePath.Contains("/Photos/Photos", StringComparison.Ordinal));
         files.ShouldAllBe(x => fileSystem.File.Exists(x.DestinationFilePath));
-        files.ShouldAllBe(x => fileSystem.File.ReadAllBytes(x.DestinationFilePath).SequenceEqual(expectedContent));
         files.ShouldAllBe(x => !fileSystem.File.Exists(x.DownloadFilePath));
         files.ShouldAllBe(x => !fileSystem.File.Exists(x.DownloadFilePath.RemoveReapTempSuffix()));
-        (
-            await finalContext
-                .DownloadTaskPhotoImageFileLogs.Select(x => x.DownloadTaskFileId)
-                .ToListAsync(CancellationToken)
-        )
-            .Distinct()
-            .Order()
-            .ShouldBe(files.Select(x => x.Id).Order());
+        var logs = await finalContext.DownloadTaskPhotoImageFileLogs.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        logs.Select(x => x.DownloadTaskFileId).Distinct().Order().ShouldBe(files.Select(x => x.Id).Order());
+        logs.Where(x => x.LogLevel == NotificationLevel.Error || x.Status == DownloadStatus.MoveError).ShouldBeEmpty();
+        foreach (var file in files)
+        {
+            (await fileSystem.File.ReadAllBytesAsync(file.DestinationFilePath, CancellationToken)).ShouldBe(
+                expectedContent[file.FileLocationUrl]
+            );
+            logs.Where(x => x.DownloadTaskFileId == file.Id)
+                .Select(x => x.Status)
+                .Where(x =>
+                    x is DownloadStatus.DownloadFinished or DownloadStatus.MoveFinished or DownloadStatus.Completed
+                )
+                .ShouldBe([DownloadStatus.DownloadFinished, DownloadStatus.MoveFinished, DownloadStatus.Completed]);
+        }
 
         var folderDto = await client.GETAsync<
             GetDownloadTaskByGuidEndpoint,

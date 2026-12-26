@@ -64,7 +64,9 @@ public class GetTvShowDownloadPreviewCommandHandler
             .ToHashSet();
         var direct = downloadMedias.Where(x => x.Type == PlexMediaType.Episode).ToList();
         var episodeIds = direct.SelectMany(x => x.MediaIds).ToHashSet();
-        var requested = direct.SelectMany(x => x.Qualities).ToLookup(x => x.MediaId);
+        var requested = direct
+            .SelectMany(x => x.Qualities, (s, quality) => (s.PlexServerId, s.PlexLibraryId, Quality: quality))
+            .ToLookup(x => (x.PlexServerId, x.PlexLibraryId, x.Quality.MediaId), x => x.Quality);
 
         // The same episode can be selected directly and through either parent.
         var episodes = await _dbContext
@@ -83,7 +85,7 @@ public class GetTvShowDownloadPreviewCommandHandler
         foreach (var episode in episodes)
         {
             var requestedDataId = episodeIds.Contains(episode.Id)
-                ? requested[episode.Id].FirstOrDefault()?.DataId
+                ? requested[(episode.PlexServerId, episode.PlexLibraryId, episode.Id)].FirstOrDefault()?.DataId
                 : null;
             var parts = EpisodeDownloadParts.Select(episode, requestedDataId);
             previews.Add(episode.ToEpisodeDownloadPreview(parts));

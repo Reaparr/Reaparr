@@ -177,6 +177,120 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldReservePausedAlbumOutput_WhenRefreshingOneMusicFile(bool sameTrack)
+    {
+        // Arrange
+        await SetupDatabase(88364, c =>
+        {
+            c.PlexMusicLibraryCount = 1;
+            c.MusicArtistCount = 1;
+            c.MusicAlbumCount = 1;
+            c.MusicTrackCount = 1;
+            c.MusicArtistDownloadTasksCount = 1;
+            c.MusicAlbumDownloadTasksCount = 1;
+            c.MusicTrackDownloadTasksCount = sameTrack ? 1 : 2;
+            c.MusicTrackFileDownloadTasksCount = sameTrack ? 2 : 1;
+        });
+        using var db = IDbContext;
+        var source = await db
+            .PlexMusicTrackData.AsTracking()
+            .Include(x => x.PlexTrack)
+                .ThenInclude(x => x!.PlexAlbum)
+                    .ThenInclude(x => x!.PlexArtist)
+            .SingleAsync(CancellationToken);
+        db.Entry(source).CurrentValues.SetValues(new { OriginalFilename = "/new/song.flac" });
+        var album = source.PlexTrack!.PlexAlbum!;
+        var files = await db.DownloadTaskMusicTrackFiles.AsTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        files.Count.ShouldBe(2);
+        var target = files[0];
+        var sibling = files[1];
+        (target.ParentId == sibling.ParentId).ShouldBe(sameTrack);
+        db.Entry(target)
+            .CurrentValues.SetValues(
+                new
+                {
+                    source.PlexApiRatingKey,
+                    source.PlexApiMediaId,
+                    source.PlexApiPartId,
+                    FileName = "before.flac",
+                    Title = "before.flac",
+                    DownloadStatus = DownloadStatus.Stopped,
+                }
+            );
+        foreach (var file in files)
+        {
+            db.Entry(file)
+                .CurrentValues.SetValues(
+                    new
+                    {
+                        DirectoryMeta = file.DirectoryMeta with
+                        {
+                            DownloadRootPath = "/downloads",
+                            DestinationRootPath = "/music",
+                            MusicArtistFolder = album.PlexArtist!.Title.SanitizeFolderName(),
+                            MusicAlbumFolder = album.Title.SanitizeFolderName(),
+                        },
+                    }
+                );
+        }
+        sibling.FileName = "song.flac";
+        sibling.DownloadStatus = DownloadStatus.Paused;
+        sibling.DataReceived = 513;
+        await db.SaveChangesAsync(CancellationToken);
+        db.ClearChangeTracker();
+        var before = await db.DownloadTaskMusicTrackFiles.SingleAsync(x => x.Id == sibling.Id, CancellationToken);
+        (before.DownloadFilePath, before.DestinationFilePath).ShouldBe(
+            (sibling.DownloadFilePath, sibling.DestinationFilePath)
+        );
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(new StopDownloadTaskCommand(target.ToKey()), CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        Mock.Mock<IEventPublisher>()
+            .Setup(x =>
+                x.PublishAsync(
+                    It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { target.PlexServerId })),
+                    CancellationToken
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        Mock.Mock<INotificationHubService>()
+            .Setup(x => x.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new RestartDownloadTaskCommand(target.Id));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        var after = await db.DownloadTaskMusicTrackFiles.SingleAsync(x => x.Id == target.Id, CancellationToken);
+        var name = $"song.part{source.PlexApiPartId}.flac";
+        (after.Title, after.FileName, after.DownloadStatus).ShouldBe((name, name, DownloadStatus.Queued));
+        after.FullTitle.ShouldBe($"{album.PlexArtist!.Title}/{album.Title}/{source.PlexTrack.Title}/{name}");
+        (after.FileLocationUrl, after.DataTotal).ShouldBe((source.Key, source.Size));
+        var retained = await db.DownloadTaskMusicTrackFiles.SingleAsync(x => x.Id == sibling.Id, CancellationToken);
+        (retained.FileName, retained.DataReceived, retained.DownloadStatus).ShouldBe(
+            ("song.flac", 513L, DownloadStatus.Paused)
+        );
+        retained.DownloadFilePath.ShouldBe(before.DownloadFilePath);
+        retained.DestinationFilePath.ShouldBe(before.DestinationFilePath);
+        after.DownloadDirectory.ShouldBe(retained.DownloadDirectory);
+        after.DestinationDirectory.ShouldBe(retained.DestinationDirectory);
+        after.DownloadFilePath.ShouldNotBe(retained.DownloadFilePath);
+        after.DestinationFilePath.ShouldNotBe(retained.DestinationFilePath);
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<IEventPublisher>().Verify();
+        Mock.Mock<INotificationHubService>().Verify();
+    }
+
+    [Test]
     [Arguments("same-track", true)]
     [Arguments("reimport", true)]
     [Arguments("ambiguous", false)]
@@ -185,6 +299,7 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
     [Arguments("different-artist", false)]
     [Arguments("different-title", false)]
     [Arguments("multipart", false)]
+    [Arguments("multipart-replacement", false)]
     [Arguments("already-queued", false)]
     public async Task ShouldRecoverOnlyUniqueCompatibleMusicSources_WhenOriginalPartDisappears(
         string scenario,
@@ -228,6 +343,24 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
         var sourceAlbum = source.PlexTrack!.PlexAlbum!;
         var sourceArtist = sourceAlbum.PlexArtist!;
         var oldKey = scenario == "same-track" ? source.PlexApiRatingKey : -1;
+        if (scenario == "multipart-replacement")
+        {
+            var otherQuality =
+                source.AudioQuality == AudioQuality.MP3_128Kbps ? AudioQuality.None : AudioQuality.MP3_128Kbps;
+            var extra = FakeData
+                .GetPlexMusicTrackMediaData(new Seed(88365))
+                .RuleFor(x => x.Id, _ => 0)
+                .RuleFor(x => x.PlexTrackId, _ => source.PlexTrackId)
+                .RuleFor(x => x.PlexLibraryId, _ => source.PlexLibraryId)
+                .RuleFor(x => x.PlexServerId, _ => source.PlexServerId)
+                .RuleFor(x => x.PlexApiRatingKey, _ => source.PlexApiRatingKey)
+                .RuleFor(x => x.PlexApiMediaId, _ => source.PlexApiMediaId)
+                .RuleFor(x => x.PlexApiPartId, _ => source.PlexApiPartId + 1)
+                .RuleFor(x => x.PartIndex, _ => source.PartIndex + 1)
+                .RuleFor(x => x.AudioQuality, _ => otherQuality)
+                .Generate();
+            dbContext.PlexMusicTrackData.Add(extra);
+        }
         if (scenario == "already-queued")
             dbContext.Entry(files[1].Parent!).CurrentValues.SetValues(new { source.PlexApiRatingKey });
         dbContext
@@ -327,30 +460,37 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ShouldNotifyOnceForCommittedMusicReplacements_WhenLaterWorkFails(bool failPublication)
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    public async Task ShouldNotifyOnceForCommittedMusicReplacements_WhenLaterWorkFails(
+        bool failPublication,
+        bool cancelled
+    )
     {
+        // Arrange
         await SetupDatabase(88361, c =>
         {
             c.PlexMusicLibraryCount = 1;
             c.MusicArtistCount = 1;
             c.MusicAlbumCount = 1;
-            c.MusicTrackCount = 2;
+            c.MusicTrackCount = 3;
             c.MusicArtistDownloadTasksCount = 1;
             c.MusicAlbumDownloadTasksCount = 1;
-            c.MusicTrackDownloadTasksCount = 2;
+            c.MusicTrackDownloadTasksCount = 3;
             c.MusicTrackFileDownloadTasksCount = 1;
         });
         var db = IDbContext;
         var album = await db.DownloadTaskMusicAlbums.SingleAsync(CancellationToken);
         var keys = await db.GetDownloadableChildTaskKeys(album.ToKey(), CancellationToken);
-        keys.Count.ShouldBe(2);
+        keys.Count.ShouldBe(3);
         var sources = await db.PlexMusicTrackData.OrderBy(x => x.Id).ToListAsync(CancellationToken);
         var files = await db.DownloadTaskMusicTrackFiles.AsTracking().ToDictionaryAsync(x => x.Id, CancellationToken);
         for (var index = 0; index < keys.Count; index++)
         {
             var source = sources[index];
+            // A replacement needs a snapshot even when no filename changed before cancellation.
+            var name = cancelled ? source.OriginalFilename.GetFileName() : "old.flac";
             db.Entry(files[keys[index].Id])
                 .CurrentValues.SetValues(
                     new
@@ -359,25 +499,39 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
                         source.AudioQuality,
                         PlexApiMediaId = -1L,
                         PlexApiPartId = -1L,
-                        FileName = "old.flac",
+                        Title = name,
+                        FileName = name,
+                        FileLocationUrl = $"/old/{index}",
+                        DownloadStatus = DownloadStatus.Paused,
+                        DataReceived = 128L + index,
+                        FileDataTransferred = 64L + index,
+                        CurrentFileTransferBytesOffset = 32L + index,
                     }
                 );
         }
         await db.SaveChangesAsync(CancellationToken);
         db.ClearChangeTracker();
         SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
-        var stopFailure = Result.Fail("Second stop failed");
-        foreach (var key in keys)
-            Mock.Mock<ICommandExecutor>()
-                .Setup(x =>
-                    x.Send(It.Is<StopDownloadTaskCommand>(c => c.DownloadTaskGuid == key.Id), CancellationToken)
-                )
+        var stopFailure = cancelled
+            ? ResultExtensions.TaskIsCancelled(nameof(StopDownloadTaskCommand))
+            : Result.Fail("Second stop failed");
+        var executor = Mock.Mock<ICommandExecutor>();
+        foreach (var key in keys.Take(failPublication ? keys.Count : 2))
+            executor
+                .Setup(x => x.Send(new StopDownloadTaskCommand(key), CancellationToken))
                 .ReturnsAsync(!failPublication && key == keys[1] ? stopFailure : Result.Ok())
                 .Verifiable(Times.Once());
         var publicationFailure = new InvalidOperationException("Queue publication failed");
         if (failPublication)
             Mock.Mock<IEventPublisher>()
-                .Setup(x => x.PublishAsync(It.IsAny<CheckDownloadQueueEvent>(), CancellationToken))
+                .Setup(x =>
+                    x.PublishAsync(
+                        It.Is<CheckDownloadQueueEvent>(e =>
+                            e.PlexServerIds.SequenceEqual(new[] { album.PlexServerId })
+                        ),
+                        CancellationToken
+                    )
+                )
                 .ThrowsAsync(publicationFailure)
                 .Verifiable(Times.Once());
         Mock.Mock<INotificationHubService>()
@@ -385,6 +539,7 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
 
+        // Act & Assert
         var command = new RestartDownloadTaskCommand(album.Id);
         if (failPublication)
         {
@@ -395,15 +550,40 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
         {
             var result = await TestHandlerExecuteAsync(command);
             result.ShouldBeSameAs(stopFailure);
-            Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
+            result.IsCancelled.ShouldBe(cancelled);
+            result.Errors.Count.ShouldBe(1);
         }
 
-        var stored = await db.DownloadTaskMusicTrackFiles.ToDictionaryAsync(x => x.Id, CancellationToken);
-        stored[keys[0].Id].FileName.ShouldBe(sources[0].OriginalFilename.GetFileName());
-        stored[keys[1].Id].FileName.ShouldBe(failPublication ? sources[1].OriginalFilename.GetFileName() : "old.flac");
-        Mock.Mock<ICommandExecutor>().Verify();
+        var stored = await db
+            .DownloadTaskMusicTrackFiles.AsNoTracking()
+            .ToDictionaryAsync(x => x.Id, CancellationToken);
+        stored.Keys.Order().ShouldBe(keys.Select(x => x.Id).Order());
+        for (var index = 0; index < keys.Count; index++)
+        {
+            var saved = stored[keys[index].Id];
+            var before = files[saved.Id];
+            var source = sources[index];
+            var replaced = failPublication || index == 0;
+            saved.ParentId.ShouldBe(before.ParentId);
+            saved.PlexApiRatingKey.ShouldBe(source.PlexApiRatingKey);
+            saved.AudioQuality.ShouldBe(source.AudioQuality);
+            saved.DownloadStatus.ShouldBe(replaced ? DownloadStatus.Queued : DownloadStatus.Paused);
+            saved.PlexApiMediaId.ShouldBe(replaced ? source.PlexApiMediaId : before.PlexApiMediaId);
+            saved.PlexApiPartId.ShouldBe(replaced ? source.PlexApiPartId : before.PlexApiPartId);
+            saved.FileLocationUrl.ShouldBe(replaced ? source.Key : before.FileLocationUrl);
+            saved.FileName.ShouldBe(replaced ? source.OriginalFilename.GetFileName() : before.FileName);
+            saved.Title.ShouldBe(saved.FileName);
+            saved.DataTotal.ShouldBe(replaced ? source.Size : before.DataTotal);
+            saved.DataReceived.ShouldBe(replaced ? 0L : before.DataReceived);
+            saved.FileDataTransferred.ShouldBe(replaced ? 0L : before.FileDataTransferred);
+            saved.CurrentFileTransferBytesOffset.ShouldBe(replaced ? 0L : before.CurrentFileTransferBytesOffset);
+        }
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
         Mock.Mock<IEventPublisher>().Verify();
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
         Mock.Mock<INotificationHubService>().Verify();
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
     }
 
     [Test]

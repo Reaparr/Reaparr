@@ -68,7 +68,12 @@ public class StartDownloadTaskCommandOtherVideoUnitTests : BaseCommandUnitTest<S
         Mock.Mock<IEventPublisher>().Verify();
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Verify(
-                x => x.StartMoveDownloadFileJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
+                x =>
+                    x.StartMoveDownloadFileJob(
+                        It.IsAny<DownloadTaskKey>(),
+                        It.IsAny<CancellationToken>(),
+                        It.IsAny<long?>()
+                    ),
                 Times.Never()
             );
         Mock.Mock<ICommandExecutor>()
@@ -128,9 +133,15 @@ public class StartDownloadTaskCommandOtherVideoUnitTests : BaseCommandUnitTest<S
             Mock.Mock<IMoveDownloadFileScheduler>()
                 .Setup(x => x.IsDownloadFileMoving(move.ToKey(), CancellationToken))
                 .ReturnsAsync(false)
-                .Verifiable(Times.Once());
+                .Verifiable(move.DownloadStatus == DownloadStatus.MovePaused ? Times.Never() : Times.Once());
             Mock.Mock<IMoveDownloadFileScheduler>()
-                .Setup(x => x.StartMoveDownloadFileJob(move.ToKey(), CancellationToken))
+                .Setup(x =>
+                    x.StartMoveDownloadFileJob(
+                        move.ToKey(),
+                        CancellationToken,
+                        move.DownloadStatus == DownloadStatus.MovePaused ? 0L : null
+                    )
+                )
                 .ReturnsAsync(failMove ? Result.Fail(error) : Result.Ok())
                 .Verifiable(Times.Once());
         }
@@ -171,7 +182,10 @@ public class StartDownloadTaskCommandOtherVideoUnitTests : BaseCommandUnitTest<S
                 Times.Never()
             );
         Mock.Mock<IMoveDownloadFileScheduler>()
-            .Verify(x => x.StartMoveDownloadFileJob(files[3].ToKey(), It.IsAny<CancellationToken>()), Times.Never());
+            .Verify(
+                x => x.StartMoveDownloadFileJob(files[3].ToKey(), It.IsAny<CancellationToken>(), It.IsAny<long?>()),
+                Times.Never()
+            );
         if (failMove)
             Mock.VerifyEventPublished(It.IsAny<CheckDownloadQueueEvent>, Times.Never());
     }

@@ -23,4 +23,8 @@ public record CreateDownloadTasksRequest
     public required string CustomDestinationFolderPath { get; init; }
 
     public IntegrationIdentity? Integration { get; init; }
+
+    // A torrent describes one physical part, not the entire selected Plex version.
+    [JsonIgnore]
+    public long? TorrentPartId { get; init; }
 }

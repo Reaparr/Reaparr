@@ -93,11 +93,16 @@ public class DownloadTaskScheduler : IDownloadTaskScheduler
             .Select(x => x.JobKey!)
             .ToHashSet();
         var runningDetails = await _scheduler.GetJobDetails(runningJobKeys, CancellationToken.None);
+        // A job can disappear during the bulk read and be scheduled again before the stored job scan.
+        runningJobKeys.Clear();
         foreach (var detail in runningDetails)
         {
             var key = detail.JobDataMap.GetPayload<DownloadJobPayload>()?.DownloadTaskKey;
-            if (key is not null)
-                keysById[key.Id] = key;
+            if (key is null)
+                continue;
+
+            runningJobKeys.Add(detail.Key);
+            keysById[key.Id] = key;
         }
 
         var jobKeys = await _scheduler.GetJobKeys(JobTypes.DownloadJob, CancellationToken.None);

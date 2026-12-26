@@ -271,7 +271,9 @@ public class AddTorrentEndpoint : Endpoint<AddTorrentEndpointRequest>
         ];
 
         var createResult = await _commandExecutor.Send(
-            new CreateDownloadTasksCommand(new CreateDownloadTasksRequest(list, integration: identity)),
+            new CreateDownloadTasksCommand(
+                new CreateDownloadTasksRequest(list, integration: identity) { TorrentPartId = source.PlexApiPartId }
+            ),
             ct
         );
         if (createResult.IsCancelledOrFailed)

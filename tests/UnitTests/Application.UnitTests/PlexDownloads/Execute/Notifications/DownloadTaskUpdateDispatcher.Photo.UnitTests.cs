@@ -51,7 +51,11 @@ public class DownloadTaskUpdateDispatcherPhotoUnitTests : BaseUnitTest<DownloadT
             await dbContext
                 .DownloadTaskPhotoImageFiles.Where(x => x.Id == target.Id)
                 .ExecuteUpdateAsync(
-                    p => p.SetProperty(x => x.FileDataTransferred, 250).SetProperty(x => x.Percentage, 25),
+                    p =>
+                        p.SetProperty(x => x.DownloadStatus, DownloadStatus.Moving)
+                            .SetProperty(x => x.FileTransferSpeed, 128)
+                            .SetProperty(x => x.FileDataTransferred, 250)
+                            .SetProperty(x => x.Percentage, 25),
                     CancellationToken
                 );
         }
@@ -129,6 +133,7 @@ public class DownloadTaskUpdateDispatcherPhotoUnitTests : BaseUnitTest<DownloadT
         persisted.DataReceived.ShouldBe(expectedReceived);
         persisted.DataTotal.ShouldBe(1_000);
         persisted.FileDataTransferred.ShouldBe(status == DownloadStatus.MovePaused ? 250 : 0);
+        persisted.FileTransferSpeed.ShouldBe(0);
         persisted.DownloadSpeed.ShouldBe(progressOnly && status != DownloadStatus.Paused ? 100 : 0);
         (
             await dbContext.DownloadTaskPhotoImageFiles.SingleAsync(x => x.Id == sibling.Id, CancellationToken)

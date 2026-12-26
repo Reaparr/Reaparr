@@ -135,10 +135,11 @@ public static partial class DashOutputFileNameCleaner
                 break;
             }
 
-            if (lastEpisodeIndex >= 0)
-                return identity.Take(lastEpisodeIndex + 1).ToList();
-
-            return identity.Take(firstYearIndex + 1).ToList();
+            var end = Math.Max(firstYearIndex, lastEpisodeIndex) + 1;
+            for (var index = end; index < identity.Count; index++)
+                if (PartTokenRegex().IsMatch(identity[index]))
+                    identity[end++] = identity[index];
+            identity.RemoveRange(end, identity.Count - end);
         }
 
         return identity;
@@ -217,6 +218,9 @@ public static partial class DashOutputFileNameCleaner
         matchTimeoutMilliseconds: 1000
     )]
     private static partial Regex EpisodeTokenRegex();
+
+    [GeneratedRegex(@"^(?:part|cd|disc|disk|pt)\d+$", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex PartTokenRegex();
 
     [GeneratedRegex("[<>:\"/\\\\|?*]", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex InvalidFileNameCharsRegex();

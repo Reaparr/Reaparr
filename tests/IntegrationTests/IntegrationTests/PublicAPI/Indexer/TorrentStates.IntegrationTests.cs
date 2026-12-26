@@ -1,10 +1,139 @@
 using System.Net.Http.Headers;
 using System.Text.Json;
+using Reaparr.FileSystem.Contracts;
 
 namespace Reaparr.IntegrationTests;
 
 public class TorrentStatesIntegrationTests : BaseIntegrationTests
 {
+    [Test]
+    [Arguments(IntegrationType.Radarr, true)]
+    [Arguments(IntegrationType.Radarr, false)]
+    [Arguments(IntegrationType.Sonarr, true)]
+    [Arguments(IntegrationType.Sonarr, false)]
+    public async Task ShouldHonorDeleteFiles_WhenTheMovePublishesDuringTorrentRemoval(
+        IntegrationType type,
+        bool deleteFiles
+    )
+    {
+        // Arrange
+        var movie = type == IntegrationType.Radarr;
+        var moves = new Mock<IMoveDownloadFileScheduler>();
+        using var container = await CreateContainer(new Seed(8688), config =>
+        {
+            config.DatabaseOptions = x =>
+            {
+                x.PlexServerCount = 1;
+                x.MovieDownloadTasksCount = movie ? 2 : 0;
+                x.TvShowDownloadTasksCount = movie ? 0 : 2;
+                x.TvShowSeasonDownloadTasksCount = movie ? 0 : 1;
+                x.TvShowEpisodeDownloadTasksCount = movie ? 0 : 1;
+                x.RadarrIntegrationCount = movie ? 1 : 0;
+                x.SonarrIntegrationCount = movie ? 0 : 1;
+            };
+            config.OverrideServices = builder =>
+                builder.RegisterInstance(moves.Object).As<IMoveDownloadFileScheduler>();
+        });
+        using var db = container.DbContext;
+        var owner = movie
+            ? await db.RadarrIntegrations.Select(x => new { x.Id, x.QBittorrentApiKey }).SingleAsync(CancellationToken)
+            : await db.SonarrIntegrations.Select(x => new { x.Id, x.QBittorrentApiKey }).SingleAsync(CancellationToken);
+        await db.PlexServers.ExecuteUpdateAsync(
+            x => x.SetProperty(s => s.IsDownloadsPausedByUser, true),
+            CancellationToken
+        );
+        DownloadTaskFileBase[] files = movie
+            ? await db.DownloadTaskMovieFile.AsTracking().OrderBy(x => x.Id).ToArrayAsync(CancellationToken)
+            : await db.DownloadTaskTvShowEpisodeFile.AsTracking().OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+        files.Length.ShouldBe(2);
+        var target = files[0];
+        var sibling = files[1];
+        var fs = container.Resolve<IFileSystem>();
+        foreach (var file in files)
+        {
+            file.RadarrIntegrationId = movie ? owner.Id : null;
+            file.SonarrIntegrationId = movie ? null : owner.Id;
+            file.DownloadStatus = file == target ? DownloadStatus.Moving : DownloadStatus.Paused;
+            file.DataTotal = file.DataReceived = 4;
+            file.FileName = file == target ? "release.mkv" : "sibling.mkv";
+            db.Entry(file)
+                .CurrentValues.SetValues(
+                    new
+                    {
+                        HashId = file == target ? new string('a', 40) : new string('b', 40),
+                        DirectoryMeta = file.DirectoryMeta with
+                        {
+                            DownloadRootPath = container.PathProvider.DefaultDownloadsDestinationFolder,
+                            MovieFolder = "Film",
+                            TvShowFolder = "Series",
+                            SeasonFolder = "Season 1",
+                            KeepCompletedInDownloadFolder = true,
+                        },
+                    }
+                );
+        }
+        await db.SaveChangesAsync(CancellationToken);
+        sibling.DownloadDirectory.ShouldBe(target.DownloadDirectory);
+        fs.Directory.CreateDirectory(target.DownloadDirectory);
+        byte[] bytes = [1, 3, 5, 7];
+        byte[] untouched = [2, 4, 6, 8];
+        await fs.File.WriteAllBytesAsync(target.DownloadFilePath, bytes, CancellationToken);
+        await fs.File.WriteAllBytesAsync(sibling.DownloadFilePath, untouched, CancellationToken);
+        var published = target.DownloadFilePath.RemoveReapTempSuffix();
+        fs.File.Exists(published).ShouldBeFalse();
+        var key = target.ToKey();
+        var contextFactory = container.Resolve<IReaparrDbContextFactory>();
+        moves.Setup(x => x.IsDownloadFileMoving(key, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        moves
+            .Setup(x => x.StopMoveDownloadFileJob(key, It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                fs.File.Move(target.DownloadFilePath, published);
+                using var writer = await contextFactory.CreateAsync();
+                (await writer.SetDownloadStatus(key, DownloadStatus.MoveFinished, DownloadStatus.Moving)).ShouldBe(1);
+                return Result.Ok();
+            });
+        using var client = container.GetApiClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", owner.QBittorrentApiKey);
+        using var request = new FormUrlEncodedContent(
+            new Dictionary<string, string>
+            {
+                ["hashes"] = target.HashId!,
+                ["deleteFiles"] = deleteFiles ? "true" : "false",
+            }
+        );
+
+        // Act
+        using var response = await client.PostAsync(
+            $"/api/public/integrations/{owner.Id}/download-client/api/v2/torrents/delete",
+            request,
+            CancellationToken
+        );
+
+        // Assert
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await response.Content.ReadAsStringAsync(CancellationToken)).ShouldBe("Ok.");
+        moves.Verify(x => x.StopMoveDownloadFileJob(key, It.IsAny<CancellationToken>()), Times.Once());
+        moves.Verify(x => x.StopMoveDownloadFileJob(sibling.ToKey(), It.IsAny<CancellationToken>()), Times.Never());
+        fs.File.Exists(target.DownloadFilePath).ShouldBeFalse();
+        if (deleteFiles)
+            fs.File.Exists(published).ShouldBeFalse();
+        else
+            (await fs.File.ReadAllBytesAsync(published, CancellationToken)).ShouldBe(bytes);
+        (await fs.File.ReadAllBytesAsync(sibling.DownloadFilePath, CancellationToken)).ShouldBe(untouched);
+        using var after = container.DbContext;
+        DownloadTaskFileBase remaining = movie
+            ? await after.DownloadTaskMovieFile.SingleAsync(CancellationToken)
+            : await after.DownloadTaskTvShowEpisodeFile.SingleAsync(CancellationToken);
+        (
+            remaining.ToKey(),
+            remaining.ToParentKey(),
+            remaining.HashId,
+            remaining.DownloadStatus,
+            remaining.DataReceived
+        ).ShouldBe((sibling.ToKey(), sibling.ToParentKey(), sibling.HashId, DownloadStatus.Paused, 4L));
+    }
+
     [Test]
     [Arguments(IntegrationType.Radarr)]
     [Arguments(IntegrationType.Sonarr)]

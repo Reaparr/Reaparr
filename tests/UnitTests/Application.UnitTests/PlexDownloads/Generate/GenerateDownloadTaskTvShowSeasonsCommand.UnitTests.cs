@@ -54,7 +54,10 @@ public class GenerateDownloadTaskTvShowSeasonsCommandUnitTests
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.ShouldContain(x => x.Message.Contains("Episode task generation failed"));
+        result.Errors.Single().Message.ShouldBe("Episode task generation failed");
+        using var after = IDbContext;
+        (await after.DownloadTaskTvShow.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await after.DownloadTaskTvShowSeason.AnyAsync(CancellationToken)).ShouldBeFalse();
 
         Mock.Mock<ICommandExecutor>()
             .Verify(

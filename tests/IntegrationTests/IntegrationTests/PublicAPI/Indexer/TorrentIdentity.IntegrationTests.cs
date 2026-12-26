@@ -1,8 +1,10 @@
 using System.Net.Http.Headers;
 using System.Text.Json;
+using System.Xml.Linq;
 using BencodeNET.Objects;
 using BencodeNET.Parsing;
 using BencodeNET.Torrents;
+using Microsoft.AspNetCore.WebUtilities;
 using Reaparr.PublicAPI;
 
 namespace Reaparr.IntegrationTests;
@@ -118,6 +120,331 @@ public class TorrentIdentityIntegrationTests : BaseIntegrationTests
                 )
             )
             .ShouldBe([((string?)hash, (string?)"queuedDL", (string?)integration.Category)]);
+    }
+
+    [Test]
+    [Arguments(PlexMediaType.Movie)]
+    [Arguments(PlexMediaType.Episode)]
+    public async Task ShouldQueueOnlyTheAdvertisedPart_WhenGrabbingAndReplayingMultipartSearchResults(
+        PlexMediaType type
+    )
+    {
+        // Arrange: the other show has the same special; the target also has a regular S01E02.
+        var movie = type == PlexMediaType.Movie;
+        using var container = await CreateContainer(new Seed(8684), config =>
+            config.DatabaseOptions = x =>
+            {
+                x.PlexServerCount = 1;
+                x.PlexAccountCount = 1;
+                x.PlexMovieLibraryCount = movie ? 1 : 0;
+                x.MovieCount = movie ? 2 : 0;
+                x.RadarrIntegrationCount = movie ? 1 : 0;
+                x.PlexTvShowLibraryCount = movie ? 0 : 1;
+                x.TvShowCount = movie ? 0 : 2;
+                x.TvShowSeasonCount = 2;
+                x.TvShowEpisodeCount = 2;
+                x.SonarrIntegrationCount = movie ? 0 : 1;
+            }
+        );
+        using var db = container.DbContext;
+        await db.PlexServers.ExecuteUpdateAsync(
+            x =>
+                x.SetProperty(s => s.IsEnabled, true)
+                    .SetProperty(s => s.OwnedOverride, false)
+                    .SetProperty(s => s.IsDownloadsPausedByUser, false),
+            CancellationToken
+        );
+        var integration = movie
+            ? await db
+                .RadarrIntegrations.Select(x => new
+                {
+                    x.Id,
+                    x.TorznabApiKey,
+                    x.QBittorrentApiKey,
+                })
+                .SingleAsync(CancellationToken)
+            : await db
+                .SonarrIntegrations.Select(x => new
+                {
+                    x.Id,
+                    x.TorznabApiKey,
+                    x.QBittorrentApiKey,
+                })
+                .SingleAsync(CancellationToken);
+        BasePlexMediaData first;
+        BasePlexMediaData second;
+        int mediaId;
+        string selector;
+        if (movie)
+        {
+            var movies = await db.PlexMovies.OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+            movies.Select(x => x.Guid_TMDB).Distinct().Count().ShouldBe(2);
+            mediaId = movies[0].Id;
+            selector = $"t=movie&tmdbid={movies[0].Guid_TMDB!.Value}&cat=2000";
+            first = await db.PlexMovieData.SingleAsync(x => x.PlexMovieId == mediaId, CancellationToken);
+            var part = FakeData.GetPlexMovieMediaData(new Seed(8685)).Generate();
+            part.PlexMovieId = mediaId;
+            db.PlexMovieData.Add(part);
+            second = part;
+        }
+        else
+        {
+            var shows = await db.PlexTvShows.OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+            shows.Select(x => x.Guid_TVDB).Distinct().Count().ShouldBe(2);
+            (
+                await db.PlexTvShowSeason.ExecuteUpdateAsync(
+                    x => x.SetProperty(s => s.SeasonNumber, s => s.SeasonNumber - 1),
+                    CancellationToken
+                )
+            ).ShouldBe(4);
+            var episodes = await db
+                .PlexTvShowEpisodes.Where(x => x.EpisodeNumber == 2)
+                .Select(x => new
+                {
+                    x.Id,
+                    x.TvShowId,
+                    x.TvShowSeason!.SeasonNumber,
+                })
+                .ToArrayAsync(CancellationToken);
+            episodes.Length.ShouldBe(4);
+            mediaId = episodes.Single(x => x.TvShowId == shows[0].Id && x.SeasonNumber == 0).Id;
+            selector = $"t=tvsearch&tvdbid={shows[0].Guid_TVDB!.Value}&season=00&ep=2&cat=5000";
+            first = await db.PlexTvShowEpisodeData.SingleAsync(
+                x => x.PlexTvShowEpisodeId == mediaId,
+                CancellationToken
+            );
+            var part = FakeData.GetPlexTvShowEpisodeMediaData(new Seed(8686)).Generate();
+            part.PlexTvShowEpisodeId = mediaId;
+            db.PlexTvShowEpisodeData.Add(part);
+            second = part;
+        }
+        db.Entry(second)
+            .CurrentValues.SetValues(
+                new
+                {
+                    first.PlexApiRatingKey,
+                    first.PlexApiMediaId,
+                    first.PlexServerId,
+                    first.PlexLibraryId,
+                    first.VideoQuality,
+                    PlexApiPartId = first.PlexApiPartId + 1000000,
+                    Size = first.Size + 321,
+                    OriginalFilename = first.GetFileName,
+                    Key = "/library/parts/8686/file.mkv",
+                }
+            );
+        await db.SaveChangesAsync(CancellationToken);
+        var parts = new[] { first, second };
+        var route = $"/api/public/integrations/{integration.Id}";
+        using var indexer = container.GetApiClient();
+        using var client = container.GetApiClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            integration.QBittorrentApiKey
+        );
+
+        // Act: follow the actual advertised links, not URLs constructed from the expected database IDs.
+        using var search = await indexer.GetAsync(
+            $"{route}/indexer/api?{selector}&apikey={integration.TorznabApiKey}",
+            CancellationToken
+        );
+        search.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var channel = XDocument
+            .Parse(await search.Content.ReadAsStringAsync(CancellationToken))
+            .Root!.Element("channel")!;
+        channel.Elements().Single(x => x.Name.LocalName == "response").Attribute("total")!.Value.ShouldBe("2");
+        var items = channel.Elements("item").ToDictionary(item => long.Parse(item.Element("size")!.Value));
+        items.Keys.Order().ShouldBe(new[] { first.Size, second.Size });
+        var releases = new Dictionary<long, (byte[] Bytes, string Hash)>();
+        foreach (var part in parts)
+        {
+            var item = items[part.Size];
+            var link = item.Element("link")!.Value;
+            var enclosure = item.Element("enclosure")!;
+            enclosure.Attribute("url")!.Value.ShouldBe(link);
+            enclosure.Attribute("length")!.Value.ShouldBe(part.Size.ToString());
+            var query = QueryHelpers.ParseQuery(new Uri(link).Query);
+            var metadata = CreateMetadata(part, mediaId, type);
+            foreach (var field in metadata.Values)
+                query[field.Key].Single().ShouldBe(field.Value);
+            using var response = await indexer.GetAsync(link, CancellationToken);
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            response.Content.Headers.ContentType!.MediaType.ShouldBe("application/x-bittorrent");
+            var bytes = await response.Content.ReadAsByteArrayAsync(CancellationToken);
+            var torrent = new BencodeParser().Parse<Torrent>(new MemoryStream(bytes));
+            torrent.ExtraFields.ToTorrentMetadataDTO().ShouldBe(metadata);
+            (torrent.File.FileName, torrent.File.FileSize).ShouldBe(($"{part.GetFileName}.torrent", part.Size));
+            releases.Add(part.PlexApiPartId, (bytes, torrent.GetInfoHash()));
+        }
+        releases.Values.Select(x => x.Hash).Distinct().Count().ShouldBe(2);
+        (
+            await db.PlexServers.ExecuteUpdateAsync(
+                x => x.SetProperty(s => s.IsDownloadsPausedByUser, true),
+                CancellationToken
+            )
+        ).ShouldBe(1);
+        (await ReadFiles(db, type)).ShouldBeEmpty();
+
+        // Assert each boundary: first grab, identical replay, then the previously unselected sibling.
+        DownloadTaskFileBase? retained = null;
+        int? retainedLogId = null;
+        foreach (var part in new[] { second, second, first })
+        {
+            using var upload = new MultipartFormDataContent();
+            upload.Add(new ByteArrayContent(releases[part.PlexApiPartId].Bytes), "torrents", "release.torrent");
+            using var addition = await client.PostAsync(
+                $"{route}/download-client/api/v2/torrents/add",
+                upload,
+                CancellationToken
+            );
+            addition.StatusCode.ShouldBe(HttpStatusCode.OK);
+            (await addition.Content.ReadAsStringAsync(CancellationToken)).ShouldBe("Ok.");
+            using var after = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+            var files = await ReadFiles(after, type);
+            var expected = part == first ? parts : new[] { second };
+            files
+                .OrderBy(x => x.PlexApiPartId)
+                .Select(x => (x.PlexApiMediaId, x.PlexApiPartId, x.DataTotal, x.HashId, x.FileLocationUrl))
+                .ShouldBe(
+                    expected.Select(x =>
+                        (x.PlexApiMediaId, x.PlexApiPartId, x.Size, (string?)releases[x.PlexApiPartId].Hash, x.Key)
+                    )
+                );
+            var parentId = movie
+                ? await after.DownloadTaskMovie.Select(x => x.Id).SingleAsync(CancellationToken)
+                : await after.DownloadTaskTvShowEpisode.Select(x => x.Id).SingleAsync(CancellationToken);
+            foreach (var file in files)
+            {
+                GetParentId(file).ShouldBe(parentId);
+                file.DownloadStatus.ShouldBe(DownloadStatus.Queued);
+                file.DirectoryMeta.KeepCompletedInDownloadFolder.ShouldBeTrue();
+                file.RadarrIntegrationId.ShouldBe(movie ? integration.Id : null);
+                file.SonarrIntegrationId.ShouldBe(movie ? null : integration.Id);
+                file.FileName.ShouldBe(
+                    $"{Path.GetFileNameWithoutExtension(first.GetFileName)}.part{file.PlexApiPartId}{Path.GetExtension(first.GetFileName)}"
+                );
+            }
+            var logs = movie
+                ? await after
+                    .DownloadTaskMovieFileLogs.Select(x => new
+                    {
+                        x.Id,
+                        x.DownloadTaskFileId,
+                        Parent = x.DownloadTaskMovieId,
+                        x.Status,
+                    })
+                    .ToListAsync(CancellationToken)
+                : await after
+                    .DownloadTaskTvShowEpisodeFileLogs.Select(x => new
+                    {
+                        x.Id,
+                        x.DownloadTaskFileId,
+                        Parent = x.DownloadTaskTvShowEpisodeId,
+                        x.Status,
+                    })
+                    .ToListAsync(CancellationToken);
+            logs.Select(x => x.DownloadTaskFileId).Order().ShouldBe(files.Select(x => x.Id).Order());
+            logs.ShouldAllBe(x => x.Parent == parentId && x.Status == DownloadStatus.Queued);
+            var selected = files.Single(x => x.PlexApiPartId == second.PlexApiPartId);
+            retained ??= selected;
+            ToFileState(selected).ShouldBe(ToFileState(retained));
+            var logId = logs.Single(x => x.DownloadTaskFileId == selected.Id).Id;
+            retainedLogId ??= logId;
+            logId.ShouldBe(retainedLogId.Value);
+        }
+    }
+
+    [Test]
+    public async Task ShouldAssociateOnlyTheNewPart_WhenRadarrSubmitsAnotherPartOfTheSameMovie()
+    {
+        // Arrange
+        using var container = await CreatePausedContainer(1, 0);
+        var db = container.DbContext;
+        var integration = await db.RadarrIntegrations.SingleAsync(CancellationToken);
+        var original = await db.PlexMovieData.SingleAsync(CancellationToken);
+        using var client = container.GetApiClient();
+        var url = $"/api/public/integrations/{integration.Id}/download-client/api/v2/torrents/add";
+        var authorization = new AuthenticationHeaderValue("Bearer", integration.QBittorrentApiKey);
+        var originalBytes = CreateTorrentBytes(CreateMetadata(original, original.PlexMovieId, PlexMediaType.Movie));
+        var originalHash = new BencodeParser().Parse<Torrent>(new MemoryStream(originalBytes)).GetInfoHash();
+        using var first = new MultipartFormDataContent();
+        first.Add(new ByteArrayContent(originalBytes), "torrents", "original.torrent");
+        client.DefaultRequestHeaders.Authorization = authorization;
+        using var initial = await client.PostAsync(url, first, CancellationToken);
+        initial.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await initial.Content.ReadAsStringAsync(CancellationToken)).ShouldBe("Ok.");
+        var retained = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        (retained.PlexApiPartId, retained.HashId, retained.RadarrIntegrationId).ShouldBe(
+            (original.PlexApiPartId, originalHash, (Guid?)integration.Id)
+        );
+        var before = await db.DownloadTaskMovieFileLogs.SingleAsync(CancellationToken);
+        before.DownloadTaskFileId.ShouldBe(retained.Id);
+        var added = FakeData.GetPlexMovieMediaData(new Seed(8683)).Generate();
+        db.Entry(added)
+            .CurrentValues.SetValues(
+                new
+                {
+                    original.PlexMovieId,
+                    original.PlexLibraryId,
+                    original.PlexServerId,
+                    original.PlexApiRatingKey,
+                    original.PlexApiMediaId,
+                    original.VideoQuality,
+                    PlexApiPartId = original.PlexApiPartId + 1,
+                    OriginalFilename = "movie.cd2.mkv",
+                    Key = "/library/parts/8683/file.mkv",
+                }
+            );
+        db.PlexMovieData.Add(added);
+        await db.SaveChangesAsync(CancellationToken);
+        var metadata = CreateMetadata(added, added.PlexMovieId, PlexMediaType.Movie);
+        using var indexer = container.GetApiClient();
+        using var generation = await indexer.GetAsync(
+            BuildDownloadUrl(integration.Id, integration.TorznabApiKey, metadata),
+            CancellationToken
+        );
+        generation.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var bytes = await generation.Content.ReadAsByteArrayAsync(CancellationToken);
+        var hash = new BencodeParser().Parse<Torrent>(new MemoryStream(bytes)).GetInfoHash();
+        hash.ShouldNotBe(originalHash);
+        using var upload = new MultipartFormDataContent();
+        upload.Add(new ByteArrayContent(bytes), "torrents", "second.torrent");
+
+        // Act
+        using var addition = await client.PostAsync(url, upload, CancellationToken);
+
+        // Assert
+        addition.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await addition.Content.ReadAsStringAsync(CancellationToken)).ShouldBe("Ok.");
+        using var after = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+        var root = await after.DownloadTaskMovie.Include(x => x.Children).SingleAsync(CancellationToken);
+        (root.Id, root.RadarrIntegrationId, root.SonarrIntegrationId).ShouldBe(
+            (retained.ParentId, (Guid?)integration.Id, (Guid?)null)
+        );
+        ToFileState(root.Children.Single(x => x.Id == retained.Id)).ShouldBe(ToFileState(retained));
+        var restored = root.Children.Single(x => x.Id != retained.Id);
+        ToFileState(restored)
+            .ShouldBe(
+                (
+                    restored.Id,
+                    root.Id,
+                    (string?)hash,
+                    added.PlexApiRatingKey,
+                    added.PlexApiMediaId,
+                    added.PlexApiPartId,
+                    added.PlexLibraryId,
+                    added.PlexServerId,
+                    (Guid?)null,
+                    (Guid?)integration.Id
+                )
+            );
+        root.Children.ShouldAllBe(x =>
+            x.DownloadStatus == DownloadStatus.Queued && x.DirectoryMeta.KeepCompletedInDownloadFolder
+        );
+        var logs = await after.DownloadTaskMovieFileLogs.ToListAsync(CancellationToken);
+        logs.Single(x => x.DownloadTaskFileId == retained.Id).Id.ShouldBe(before.Id);
+        logs.Single(x => x.DownloadTaskFileId == restored.Id).DownloadTaskMovieId.ShouldBe(root.Id);
+        logs.Count.ShouldBe(2);
     }
 
     [Test]

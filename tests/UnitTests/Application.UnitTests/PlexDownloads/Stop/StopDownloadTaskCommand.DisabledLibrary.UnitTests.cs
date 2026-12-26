@@ -84,6 +84,85 @@ public class StopDownloadTaskCommandDisabledLibraryUnitTests : BaseCommandUnitTe
     }
 
     [Test]
+    [Arguments(DownloadStatus.Stopped)]
+    [Arguments(DownloadStatus.SourceUnavailable)]
+    [Arguments(DownloadStatus.Restarting)]
+    [Arguments(DownloadStatus.Queued)]
+    [Arguments(DownloadStatus.Queued, true)]
+    public async Task ShouldRemoveOnlyPartialBytes_WhenStoppingAgainAfterCompletion(
+        DownloadStatus nextStatus,
+        bool scheduled = false
+    )
+    {
+        await SetupDatabase(33009, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var task = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+        task.DownloadStatus = DownloadStatus.Completed;
+        task.DataReceived = task.DataTotal = 4;
+        await db.SaveChangesAsync(CancellationToken);
+        var key = task.ToKey();
+        var plain = task.DownloadFilePath.RemoveReapTempSuffix();
+        byte[] content = [31, 41, 59, 26];
+        SetupFileSystem(fs => fs.AddFile(plain, new MockFileData(content)));
+        var file = Mock.Container.Resolve<IFile>();
+        Mock.Mock<IDownloadTaskScheduler>().Setup(x => x.IsDownloading(key, CancellationToken)).ReturnsAsync(false);
+        Mock.Mock<IMoveDownloadFileScheduler>()
+            .Setup(x => x.IsDownloadFileMoving(key, CancellationToken))
+            .ReturnsAsync(false);
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher
+            .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Stopped, CancellationToken))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Exactly(2));
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x =>
+                x.Send(
+                    It.Is<DeleteDownloadTaskFilesCommand>(c => c.Keys.SequenceEqual(new[] { key })),
+                    CancellationToken
+                )
+            )
+            .Returns<DeleteDownloadTaskFilesCommand, CancellationToken>(
+                (c, ct) => Mock.Create<DeleteDownloadTaskFilesCommandHandler>().ExecuteAsync(c, ct)
+            )
+            .Verifiable(Times.Once());
+
+        var first = await TestHandlerExecuteAsync(new StopDownloadTaskCommand(key));
+        first.IsSuccess.ShouldBeTrue();
+        first.Errors.ShouldBeEmpty();
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.Stopped);
+        executor.VerifyNoOtherCalls();
+        (await file.ReadAllBytesAsync(plain, CancellationToken)).ShouldBe(content);
+        if (nextStatus != DownloadStatus.Stopped)
+            await db.SetDownloadStatus(key, nextStatus);
+        (
+            await db
+                .PlexLibraries.Where(x => x.Id == key.PlexLibraryId)
+                .ExecuteUpdateAsync(p => p.SetProperty(x => x.IsEnabled, false), CancellationToken)
+        ).ShouldBe(1);
+        await file.WriteAllBytesAsync(task.DownloadFilePath, [1, 2], CancellationToken);
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler.Setup(x => x.IsDownloading(key, CancellationToken)).ReturnsAsync(scheduled);
+        scheduler
+            .Setup(x => x.StopDownloadTaskJob(key, CancellationToken, true))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(scheduled ? Times.Once() : Times.Never());
+
+        var again = await TestHandlerExecuteAsync(new StopDownloadTaskCommand(key));
+
+        again.IsSuccess.ShouldBeTrue();
+        again.Errors.ShouldBeEmpty();
+        var saved = await db.DownloadTaskMovieFile.AsNoTracking().SingleAsync(CancellationToken);
+        (saved.ToKey(), saved.DownloadStatus, saved.DataReceived).ShouldBe((key, DownloadStatus.Stopped, 0L));
+        (await file.ReadAllBytesAsync(plain, CancellationToken)).ShouldBe(content);
+        file.Exists(task.DownloadFilePath).ShouldBeFalse();
+        scheduler.Verify();
+        dispatcher.Verify();
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+    }
+
+    [Test]
     [Arguments(false, false)]
     [Arguments(false, true)]
     [Arguments(true, false)]

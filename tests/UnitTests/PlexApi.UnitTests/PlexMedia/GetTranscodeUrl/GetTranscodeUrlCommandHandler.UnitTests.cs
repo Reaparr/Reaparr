@@ -20,6 +20,123 @@ public class GetTranscodeUrlCommandHandlerUnitTests : BaseUnitTest<GetTranscodeU
         """;
 
     [Test]
+    [Arguments(72L, 83L, true)]
+    [Arguments(71L, 83L, false)]
+    [Arguments(77L, 83L, false)]
+    [Arguments(72L, 99L, false)]
+    public async Task ShouldOnlyStartTheSelectedVersionAndPart_WhenPlexReordersMedia(
+        long mediaId,
+        long partId,
+        bool available
+    )
+    {
+        // Arrange
+        await SetupDatabase(4196, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+            config.MovieDownloadTasksCount = 1;
+        });
+        var file = await IDbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var command = new GetTranscodeUrlCommand
+        {
+            DownloadTaskKey = file.ToKey(),
+            DecisionRequest = new TranscodeDecisionRequest(56828, mediaId, partId),
+        };
+        var requests = new List<Uri>();
+        string? plexSessionId = null;
+        var transport = PlexApiHttpClientFixture.CreateStrictHandler(
+            (request, _) =>
+            {
+                var uri = request.RequestUri!;
+                requests.Add(uri);
+                if (uri.AbsolutePath == "/video/:/transcode/universal/decision")
+                {
+                    plexSessionId = request.Headers.GetValues("X-Plex-Session-Identifier").Single();
+                    return Task.FromResult(
+                        FakePlexApiData.GetMakeDecisionMediaContainer().ToJsonHttpResponse(request, HttpStatusCode.OK)
+                    );
+                }
+                var body =
+                    uri.AbsolutePath == "/library/metadata/56828"
+                        ? """{"MediaContainer":{"Metadata":[{"ratingKey":"56828","Media":[{"id":71,"Part":[{"id":89}]},{"id":72,"Part":[{"id":85},{"id":84},{"id":83}]}]}]}}"""
+                        : MANIFEST;
+                return Task.FromResult(
+                    new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) }
+                );
+            }
+        );
+        var factory = PlexApiHttpClientFixture.CreateDirectFactory(transport.Object);
+        Mock.Mock<IPlexApiClientFactory>()
+            .Setup(x => x.CreateClient(It.IsAny<string>(), It.IsAny<PlexApiClientOptions>()))
+            .Returns((string token, PlexApiClientOptions options) => factory.CreateClient(token, options))
+            .Verifiable(Times.Once());
+        var decision = Mock.Create<GetDashTranscodeDecisionCommandHandler>();
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x =>
+                x.Send(
+                    It.Is<GetDashTranscodeDecisionCommand>(c =>
+                        c.PlexServerId == file.PlexServerId && c.DecisionRequest == command.DecisionRequest
+                    ),
+                    CancellationToken
+                )
+            )
+            .Returns(
+                (GetDashTranscodeDecisionCommand request, CancellationToken ct) => decision.ExecuteAsync(request, ct)
+            )
+            .Verifiable(Times.Once());
+        var clients = Mock.Mock<IHttpClientFactory>();
+        if (available)
+            clients
+                .Setup(x => x.CreateClient(It.IsAny<string>()))
+                .Returns(() => new HttpClient(transport.Object, disposeHandler: false))
+                .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.ExecuteAsync(command, CancellationToken);
+
+        // Assert
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+        Mock.Mock<IPlexApiClientFactory>().Verify();
+        if (!available)
+        {
+            result.IsFailed.ShouldBeTrue();
+            result.Has404NotFoundError().ShouldBeTrue();
+            result.Errors.ShouldHaveSingleItem().Message.ShouldContain($"56828/{mediaId}/{partId}");
+            requests.Select(x => x.AbsolutePath).ShouldBe(["/library/metadata/56828"]);
+            clients.VerifyNoOtherCalls();
+            return;
+        }
+
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.ShouldBeEmpty();
+        requests
+            .Select(x => x.AbsolutePath)
+            .ShouldBe([
+                "/library/metadata/56828",
+                "/video/:/transcode/universal/decision",
+                "/video/:/transcode/universal/start.mpd",
+            ]);
+        var query = System.Web.HttpUtility.ParseQueryString(requests[1].Query);
+        query["path"].ShouldBe("/library/metadata/56828");
+        query["mediaIndex"].ShouldBe("1");
+        query["partIndex"].ShouldBe("2");
+        query["transcodeSessionId"].ShouldNotBeNullOrWhiteSpace();
+        plexSessionId.ShouldNotBeNullOrWhiteSpace();
+        var manifest = System.Web.HttpUtility.ParseQueryString(requests[2].Query);
+        foreach (var key in new[] { "path", "mediaIndex", "partIndex" })
+            manifest[key].ShouldBe(query[key]);
+        manifest["session"].ShouldBe(query["transcodeSessionId"]);
+        manifest["X-Plex-Session-Identifier"].ShouldBe(plexSessionId);
+        new Uri(result.Value.DownloadUrl).ShouldBe(requests[2]);
+        result.Value.Manifest.ShouldNotBeNull().Video.ShouldNotBeNull().Height.ShouldBe(2160);
+        clients.Verify();
+        clients.VerifyNoOtherCalls();
+    }
+
+    [Test]
     [Arguments(MANIFEST, HttpStatusCode.OK, true)]
     [Arguments("<MPD>", HttpStatusCode.OK, false)]
     [Arguments("<!DOCTYPE MPD [<!ENTITY x 'abc'>]><MPD>&x;</MPD>", HttpStatusCode.OK, false)]
@@ -41,14 +158,23 @@ public class GetTranscodeUrlCommandHandlerUnitTests : BaseUnitTest<GetTranscodeU
         var command = new GetTranscodeUrlCommand
         {
             DownloadTaskKey = file.ToKey(),
-            MetaDataPath = "/library/metadata/56828",
+            DecisionRequest = new TranscodeDecisionRequest(file),
         };
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<GetDashTranscodeDecisionCommand>(), It.IsAny<CancellationToken>()))
+            .Setup(x =>
+                x.Send(
+                    It.Is<GetDashTranscodeDecisionCommand>(c =>
+                        c.PlexServerId == file.PlexServerId && c.DecisionRequest == command.DecisionRequest
+                    ),
+                    CancellationToken
+                )
+            )
             .ReturnsAsync(
                 Result.Ok(
                     new GetDashTranscodeDecisionResult
                     {
+                        MediaIndex = 1,
+                        PartIndex = 2,
                         GeneralDecisionCode = "2013",
                         GeneralDecisionText = "Remote playback requires a pass",
                         TranscodeDecisionCode = "unknown",
@@ -91,6 +217,10 @@ public class GetTranscodeUrlCommandHandlerUnitTests : BaseUnitTest<GetTranscodeU
         result.Errors.ShouldBeEmpty();
         requested.ShouldBe(new Uri(result.Value.DownloadUrl));
         requested!.AbsolutePath.ShouldEndWith("/start.mpd");
+        var query = System.Web.HttpUtility.ParseQueryString(requested.Query);
+        query["path"].ShouldBe($"/library/metadata/{file.PlexApiRatingKey}");
+        query["mediaIndex"].ShouldBe("1");
+        query["partIndex"].ShouldBe("2");
         result.Value.VideoDecision.ShouldBe("unknown");
         result.Value.AudioDecision.ShouldBe("unknown");
         result.Value.TranscodedQuality.ShouldBe(available ? VideoQuality.UHD_4K : VideoQuality.None);

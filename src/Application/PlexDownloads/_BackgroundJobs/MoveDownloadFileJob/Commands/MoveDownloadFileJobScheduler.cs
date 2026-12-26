@@ -11,18 +11,17 @@ public class MoveDownloadFileJobScheduler : IMoveDownloadFileScheduler
         _scheduler = scheduler;
     }
 
-    /// <summary>
-    /// Should only be called by the <see cref="MoveDownloadFileJobQueue"/> to start a new <see cref="MoveDownloadFileJob"/>.
-    /// </summary>
     public async Task<Result> StartMoveDownloadFileJob(
         DownloadTaskKey downloadTaskKey,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        long? resumeRevision = null
     )
     {
         if (!downloadTaskKey.IsValid)
             return ResultExtensions.IsInvalidId(nameof(DownloadTaskKey), downloadTaskKey.Id).LogWarning();
 
         var jobKey = MoveDownloadFileJob.GetJobKey(downloadTaskKey.Id);
+        var payload = new MoveDownloadFileJobPayload(downloadTaskKey, resumeRevision);
         var existed = await _scheduler.Exists(jobKey, cancellationToken);
         if (await _scheduler.IsJobScheduledOrExecuting(jobKey, cancellationToken))
         {
@@ -32,7 +31,7 @@ public class MoveDownloadFileJobScheduler : IMoveDownloadFileScheduler
                     nameof(MoveDownloadFileJob),
                     jobKey
                 );
-            return Result.Ok();
+            return await ResumeExistingAsync();
         }
 
         if (existed)
@@ -44,7 +43,7 @@ public class MoveDownloadFileJobScheduler : IMoveDownloadFileScheduler
 
         var schedulingResult = await _scheduler.ExecuteJob<MoveDownloadFileJob, MoveDownloadFileJobPayload>(
             jobKey,
-            new MoveDownloadFileJobPayload(downloadTaskKey),
+            payload,
             cancellationToken: cancellationToken
         );
         var skipped = schedulingResult.IsSuccess && schedulingResult.Value == DateTimeOffset.MinValue;
@@ -61,11 +60,35 @@ public class MoveDownloadFileJobScheduler : IMoveDownloadFileScheduler
                     nameof(MoveDownloadFileJob),
                     jobKey
                 );
-            return Result.Ok();
+            return await ResumeExistingAsync();
         }
 
         schedulingResult.LogIfFailed();
         return schedulingResult.ToResult();
+
+        async Task<Result> ResumeExistingAsync()
+        {
+            if (resumeRevision is null)
+                return Result.Ok();
+
+            // A queued automatic firing cannot resume a manual pause. Authorize only this firing,
+            // with one trigger per pause so competing Starts cannot queue duplicate resumes.
+            var detail = await _scheduler.GetJobDetail(jobKey, cancellationToken);
+            if (detail?.JobDataMap.GetPayload<MoveDownloadFileJobPayload>() == payload)
+                return Result.Ok();
+            var trigger = TriggerBuilder
+                .Create()
+                .WithIdentity($"{jobKey.Name}_Resume_{resumeRevision}", jobKey.Group)
+                .ForJob(jobKey)
+                .UsingJobData(payload.ToJobDataMap())
+                .StartNow()
+                .Build();
+            var scheduled = await Result.Try(async Task () =>
+            {
+                await _scheduler.ScheduleJob(trigger, cancellationToken: cancellationToken);
+            });
+            return scheduled.HasException<ObjectAlreadyExistsException>() ? Result.Ok() : scheduled.LogIfFailed();
+        }
     }
 
     public async Task<Result> StopMoveDownloadFileJob(
@@ -113,11 +136,16 @@ public class MoveDownloadFileJobScheduler : IMoveDownloadFileScheduler
             .Select(x => x.JobKey!)
             .ToHashSet();
         var runningDetails = await _scheduler.GetJobDetails(runningJobKeys, CancellationToken.None);
+        // A job can disappear during the bulk read and be scheduled again before the stored job scan.
+        runningJobKeys.Clear();
         foreach (var detail in runningDetails)
         {
             var key = detail.JobDataMap.GetPayload<MoveDownloadFileJobPayload>()?.DownloadTaskKey;
-            if (key is not null)
-                keysById[key.Id] = key;
+            if (key is null)
+                continue;
+
+            runningJobKeys.Add(detail.Key);
+            keysById[key.Id] = key;
         }
 
         var jobKeys = await _scheduler.GetJobKeys(JobTypes.MoveDownloadFileJob, CancellationToken.None);

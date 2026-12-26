@@ -556,6 +556,42 @@ internal sealed class PhotoDownloadSelector
         return current;
     }
 
+    internal static async Task<bool> CanRefreshDestinationAsync(
+        IReaparrDbContext db,
+        DownloadTaskPhotoImageFile file,
+        string fileName,
+        CancellationToken cancellationToken
+    )
+    {
+        if (!TryGetDestinationPath(file.DirectoryMeta, fileName, out var path))
+            return false;
+
+        var others = db
+            .DownloadTaskPhotoImageFiles.IgnoreQueryFilters(["IsEnabled"])
+            .Where(x => x.Id != file.Id && x.DownloadStatus != DownloadStatus.Deleted);
+        if (!OperatingSystem.IsWindows())
+        {
+            // A longer basename can clamp to the same destination component.
+            var component = Path.GetFileName(path);
+            var alwaysFits = FilePathExtensions.MaxDownloadFileNameLength / 4;
+            others = others.Where(x => x.FileName == component || x.FileName.Length > alwaysFits);
+        }
+        var identity = GetIdentity(file);
+        var owners = await others
+            .Select(x => new
+            {
+                x.DirectoryMeta,
+                x.FileName,
+                Identity = GetIdentity(x),
+            })
+            .ToListAsync(cancellationToken);
+        return !owners.Exists(x =>
+            x.Identity != identity
+            && TryGetDestinationPath(x.DirectoryMeta, x.FileName, out var otherPath)
+            && DestinationPathComparer.Equals(path, otherPath)
+        );
+    }
+
     private static bool TryGetDestinationPath(DownloadTaskDirectory directory, string fileName, out string path)
     {
         path = string.Empty;

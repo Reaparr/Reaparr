@@ -4,7 +4,7 @@ public record GetTranscodeUrlCommand : ICommand<Result<GetTranscodeUrlResult>>
 {
     public required DownloadTaskKey DownloadTaskKey { get; init; }
 
-    public required string MetaDataPath { get; init; }
+    public required TranscodeDecisionRequest DecisionRequest { get; init; }
 }
 
 public sealed record DashRepresentation(int? Width, int? Height, string? Codec, int? Bandwidth);

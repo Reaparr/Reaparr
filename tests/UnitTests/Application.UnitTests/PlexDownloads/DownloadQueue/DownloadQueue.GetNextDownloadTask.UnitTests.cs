@@ -87,22 +87,24 @@ public class DownloadQueueGetNextDownloadTaskUnitTests : BaseUnitTest<DownloadQu
     public async Task ShouldSelectQueuedLeaf_WhenOnlyParentIsServerUnreachable()
     {
         // Arrange
-        await SetupDatabase(69598, config => config.TvShowDownloadTasksCount = 5);
-
-        var downloadTasks = await IDbContext.GetAllDownloadTasksByServerAsync(
-            asTracking: true,
-            cancellationToken: CancellationToken
-        );
-        downloadTasks[0].SetDownloadStatus(DownloadStatus.ServerUnreachable);
-        await IDbContext.SaveChangesAsync(CancellationToken);
+        await SetupDatabase(69598, config => config.TvShowDownloadTasksCount = 2);
+        var downloadTasks = await IDbContext.GetAllDownloadTasksByServerAsync(cancellationToken: CancellationToken);
+        downloadTasks[1].DownloadStatus = DownloadStatus.ServerUnreachable;
+        var expected = downloadTasks[0].Children[0].Children[0].Children[0].ToKey();
+        var leaves = downloadTasks.Flatten(x => x.Children).Where(x => x.IsDownloadable).ToArray();
+        leaves.ShouldAllBe(x => x.DownloadStatus == DownloadStatus.Queued);
 
         // Act
-        var nextDownloadTask = Sut.GetNextDownloadTask(downloadTasks, out _);
+        var nextDownloadTask = Sut.GetNextDownloadTask(downloadTasks, out var retryAt);
 
         // Assert
         nextDownloadTask.IsSuccess.ShouldBeTrue();
-        var nextDownloadTaskId = downloadTasks[0].Children[0].Children[0].Children[0].Id;
-        nextDownloadTask.Value.ShouldNotBeNull().Id.ShouldBe(nextDownloadTaskId);
+        nextDownloadTask.Errors.ShouldBeEmpty();
+        nextDownloadTask.Value.ShouldNotBeNull().ToKey().ShouldBe(expected);
+        nextDownloadTask.Value.DownloadStatus.ShouldBe(DownloadStatus.Queued);
+        retryAt.ShouldBeNull();
+        downloadTasks[1].DownloadStatus.ShouldBe(DownloadStatus.ServerUnreachable);
+        leaves.ShouldAllBe(x => x.DownloadStatus == DownloadStatus.Queued);
     }
 
     [Test]
@@ -192,57 +194,63 @@ public class DownloadQueueGetNextDownloadTaskUnitTests : BaseUnitTest<DownloadQu
 
     [Test]
     [Arguments(DownloadStatus.Paused)]
+    [Arguments(DownloadStatus.Stopped)]
+    [Arguments(DownloadStatus.AuthError)]
+    [Arguments(DownloadStatus.PlexPassRequired)]
+    [Arguments(DownloadStatus.IntegrityError)]
     [Arguments(DownloadStatus.SourceUnavailable)]
     public async Task ShouldReturnNoTask_WhenAllTasksRequireManualStart(DownloadStatus status)
     {
         // Arrange
         await SetupDatabase(61827, config => config.MovieDownloadTasksCount = 2);
 
-        var downloadTasks = await IDbContext.GetAllDownloadTasksByServerAsync(
-            asTracking: true,
-            cancellationToken: CancellationToken
-        );
+        var downloadTasks = await IDbContext.GetAllDownloadTasksByServerAsync(cancellationToken: CancellationToken);
+        downloadTasks.SetDownloadStatus(status);
+        var files = downloadTasks.Select(x => x.Children.Single()).ToArray();
+        files.Length.ShouldBe(2);
+        files.ShouldAllBe(x => x.DownloadStatus == status);
 
-        foreach (var downloadTask in downloadTasks)
-        {
-            downloadTask.SetDownloadStatus(status);
-            foreach (var child in downloadTask.Children)
-                child.SetDownloadStatus(status);
-        }
-
-        await IDbContext.SaveChangesAsync(CancellationToken);
-
-        var nextDownloadTask = Sut.GetNextDownloadTask(downloadTasks, out _);
+        // Act
+        var nextDownloadTask = Sut.GetNextDownloadTask(downloadTasks, out var retryAt);
 
         // Assert
         nextDownloadTask.IsSuccess.ShouldBeTrue();
-        nextDownloadTask.Errors.Count.ShouldBe(0);
+        nextDownloadTask.Errors.ShouldBeEmpty();
         nextDownloadTask.Value.ShouldBeNull();
+        retryAt.ShouldBeNull();
+        files.ShouldAllBe(x => x.DownloadStatus == status);
     }
 
     [Test]
     public async Task ShouldReturnNoTask_WhenTasksAreMovingOrFinished()
     {
         // Arrange
-        await SetupDatabase(61612, config => config.MovieDownloadTasksCount = 5);
+        DownloadStatus[] statuses =
+        [
+            DownloadStatus.DownloadFinished,
+            DownloadStatus.Moving,
+            DownloadStatus.MovePaused,
+            DownloadStatus.AutoMovePaused,
+            DownloadStatus.MoveError,
+            DownloadStatus.MoveFinished,
+            DownloadStatus.Completed,
+        ];
+        await SetupDatabase(61612, config => config.MovieDownloadTasksCount = statuses.Length);
+        var downloadTasks = await IDbContext.GetAllDownloadTasksByServerAsync(cancellationToken: CancellationToken);
+        var files = downloadTasks.Select(x => x.Children.Single()).ToArray();
+        for (var i = 0; i < statuses.Length; i++)
+            files[i].DownloadStatus = statuses[i];
+        downloadTasks.ShouldAllBe(x => x.DownloadStatus == DownloadStatus.Queued);
 
-        var downloadTasks = await IDbContext.GetAllDownloadTasksByServerAsync(
-            asTracking: true,
-            cancellationToken: CancellationToken
-        );
-        downloadTasks[0].SetDownloadStatus(DownloadStatus.Moving);
-        downloadTasks[1].SetDownloadStatus(DownloadStatus.DownloadFinished);
-        downloadTasks[2].SetDownloadStatus(DownloadStatus.DownloadFinished);
-        downloadTasks[3].SetDownloadStatus(DownloadStatus.DownloadFinished);
-        downloadTasks[4].SetDownloadStatus(DownloadStatus.DownloadFinished);
-        await IDbContext.SaveChangesAsync(CancellationToken);
-
-        var nextDownloadTask = Sut.GetNextDownloadTask(downloadTasks, out _);
+        // Act
+        var nextDownloadTask = Sut.GetNextDownloadTask(downloadTasks, out var retryAt);
 
         // Assert
         nextDownloadTask.IsSuccess.ShouldBeTrue();
-        nextDownloadTask.Errors.Count.ShouldBe(0);
+        nextDownloadTask.Errors.ShouldBeEmpty();
         nextDownloadTask.Value.ShouldBeNull();
+        retryAt.ShouldBeNull();
+        files.Select(x => x.DownloadStatus).ShouldBe(statuses);
     }
 
     [Test]
@@ -359,39 +367,42 @@ public class DownloadQueueGetNextDownloadTaskUnitTests : BaseUnitTest<DownloadQu
     }
 
     [Test]
-    public async Task ShouldHonorFullPriorityChain_ServerUnreachableOverDownloadClientErrorOverErrorOverQueued()
+    [Arguments(2, DownloadStatus.StorageError)]
+    [Arguments(3, DownloadStatus.Error)]
+    [Arguments(4, DownloadStatus.DownloadClientError)]
+    [Arguments(5, DownloadStatus.ServerUnreachable)]
+    [Arguments(6, DownloadStatus.AutoPaused)]
+    public async Task ShouldHonorFullPriorityChain_ServerUnreachableOverDownloadClientErrorOverErrorOverQueued(
+        int count,
+        DownloadStatus expectedStatus
+    )
     {
         // Arrange
-        await SetupDatabase(81904, config => config.MovieDownloadTasksCount = 4);
-
-        var downloadTasks = await IDbContext.GetAllDownloadTasksByServerAsync(
-            asTracking: true,
-            cancellationToken: CancellationToken
-        );
-
-        var queuedTask = downloadTasks[0].Children[0];
-        queuedTask.SetDownloadStatus(DownloadStatus.Queued);
-        downloadTasks[0].SetDownloadStatus(DownloadStatus.Queued);
-
-        var errorTask = downloadTasks[1].Children[0];
-        errorTask.SetDownloadStatus(DownloadStatus.Error);
-        downloadTasks[1].SetDownloadStatus(DownloadStatus.Error);
-
-        var downloadClientErrorTask = downloadTasks[2].Children[0];
-        downloadClientErrorTask.SetDownloadStatus(DownloadStatus.DownloadClientError);
-        downloadTasks[2].SetDownloadStatus(DownloadStatus.DownloadClientError);
-
-        var serverUnreachableTask = downloadTasks[3].Children[0];
-        serverUnreachableTask.SetDownloadStatus(DownloadStatus.ServerUnreachable);
-        downloadTasks[3].SetDownloadStatus(DownloadStatus.ServerUnreachable);
-
-        await IDbContext.SaveChangesAsync(CancellationToken);
+        DownloadStatus[] statuses =
+        [
+            DownloadStatus.Queued,
+            DownloadStatus.StorageError,
+            DownloadStatus.Error,
+            DownloadStatus.DownloadClientError,
+            DownloadStatus.ServerUnreachable,
+            DownloadStatus.AutoPaused,
+        ];
+        await SetupDatabase(81904, config => config.MovieDownloadTasksCount = count);
+        var downloadTasks = await IDbContext.GetAllDownloadTasksByServerAsync(cancellationToken: CancellationToken);
+        var files = downloadTasks.Select(x => x.Children.Single()).ToArray();
+        for (var i = 0; i < count; i++)
+            files[i].DownloadStatus = statuses[i];
+        var expected = files.Single(x => x.DownloadStatus == expectedStatus).ToKey();
 
         // Act
-        var nextDownloadTask = Sut.GetNextDownloadTask(downloadTasks, out _);
+        var nextDownloadTask = Sut.GetNextDownloadTask(downloadTasks, out var retryAt);
 
         // Assert
         nextDownloadTask.IsSuccess.ShouldBeTrue();
-        nextDownloadTask.Value.ShouldNotBeNull().Id.ShouldBe(serverUnreachableTask.Id);
+        nextDownloadTask.Errors.ShouldBeEmpty();
+        nextDownloadTask.Value.ShouldNotBeNull().ToKey().ShouldBe(expected);
+        nextDownloadTask.Value.DownloadStatus.ShouldBe(expectedStatus);
+        retryAt.ShouldBeNull();
+        files.Select(x => x.DownloadStatus).ShouldBe(statuses.Take(count));
     }
 }

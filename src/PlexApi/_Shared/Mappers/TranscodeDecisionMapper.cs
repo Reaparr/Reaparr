@@ -38,7 +38,11 @@ public sealed record MakeDecisionRequest
 
 public static class TranscodeDecisionMapper
 {
-    public static MakeDecisionRequest ToMakeDecisionRequest(this TranscodeDecisionRequest source) =>
+    public static MakeDecisionRequest ToMakeDecisionRequest(
+        this GetDashTranscodeDecisionCommand source,
+        int mediaIndex,
+        int partIndex
+    ) =>
         new()
         {
             ClientIdentifier = source.ClientIdentifier,
@@ -51,9 +55,9 @@ public static class TranscodeDecisionMapper
             DeviceName = "Chrome",
             TranscodeType = MakeDecisionTranscodeTypeParameter.Video,
             HasMde = BoolInt.True,
-            Path = source.MetaDataPath,
-            MediaIndex = 0,
-            PartIndex = 0,
+            Path = source.DecisionRequest.MetaDataPath,
+            MediaIndex = mediaIndex,
+            PartIndex = partIndex,
             Protocol = MakeDecisionProtocolParameter.Dash,
             DirectPlay = BoolInt.True,
             DirectStream = BoolInt.True,

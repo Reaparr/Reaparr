@@ -1124,6 +1124,129 @@ public class GenerateDownloadTaskPhotoImagesCommandUnitTests
         logs.Select(x => x.DownloadTaskFileId).Order().ShouldBe(queued.Select(x => x.Id).Order());
     }
 
+    [Test]
+    [Arguments(DownloadStatus.Completed, DownloadStatus.Queued)]
+    [Arguments(DownloadStatus.Paused, DownloadStatus.Paused)]
+    [Arguments(DownloadStatus.Downloading, DownloadStatus.Downloading)]
+    public async Task ShouldUpdateReusedFolderHierarchyWithoutLosingHigherPriorityStatus_WhenNewPhotoIsAdded(
+        DownloadStatus prior,
+        DownloadStatus expected
+    )
+    {
+        // Arrange
+        await SetupDatabase(62322, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexPhotoLibraryCount = 1;
+            config.PhotoCount = 2;
+        });
+        var dbContext = IDbContext;
+        var catalogRoot = await dbContext.PlexPhotoFolders.SingleAsync(x => x.ParentId == null, CancellationToken);
+        var catalogChild = new PlexPhotoFolder
+        {
+            PlexServerId = catalogRoot.PlexServerId,
+            PlexLibraryId = catalogRoot.PlexLibraryId,
+            ParentId = catalogRoot.Id,
+            RelativePath = "Trips",
+            Title = "Trips",
+        };
+        dbContext.PlexPhotoFolders.Add(catalogChild);
+        await dbContext.SaveChangesAsync(CancellationToken);
+        var catalogFiles = await dbContext
+            .PlexPhotoMediaData.AsTracking()
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        catalogFiles.ForEach(x => x.PlexPhotoFolderId = catalogChild.Id);
+        await dbContext.SaveChangesAsync(CancellationToken);
+
+        DownloadMediaDTO CreateSelection(PlexPhotoMediaData media) =>
+            new()
+            {
+                Type = PlexMediaType.PhotoImage,
+                SelectionKind = PhotoItemKind.Asset,
+                PlexServerId = media.PlexServerId,
+                PlexLibraryId = media.PlexLibraryId,
+                MediaIds = [media.Id],
+                Qualities = [],
+            };
+
+        var first = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
+            new GenerateDownloadTaskPhotoImagesCommand(
+                new CreateDownloadTasksRequest(
+                    [CreateSelection(catalogFiles[0])],
+                    customDestinationFolderPath: "/reuse-target"
+                )
+            )
+        );
+        first.IsSuccess.ShouldBeTrue();
+        first.Errors.ShouldBeEmpty();
+        (first.Value.PhotoFolders, first.Value.PhotoImages).ShouldBe((2, 1));
+        var taskRoot = await dbContext
+            .DownloadTaskPhotoFolders.AsTracking()
+            .SingleAsync(x => x.ParentId == null, CancellationToken);
+        var taskChild = await dbContext
+            .DownloadTaskPhotoFolders.AsTracking()
+            .SingleAsync(x => x.ParentId != null, CancellationToken);
+        var rootId = taskRoot.Id;
+        var childId = taskChild.Id;
+        var firstFile = await dbContext.DownloadTaskPhotoImageFiles.AsTracking().SingleAsync(CancellationToken);
+        first.Value.RootTaskIds.ShouldBe([rootId]);
+        (firstFile.ParentId, firstFile.PlexApiPartId).ShouldBe((childId, catalogFiles[0].PlexApiPartId));
+        taskRoot.DownloadStatus = prior;
+        taskChild.DownloadStatus = prior;
+        firstFile.DownloadStatus = prior;
+        await dbContext.SaveChangesAsync(CancellationToken);
+        (
+            await dbContext.DownloadTaskPhotoFolders.CountAsync(x => x.DownloadStatus == prior, CancellationToken)
+        ).ShouldBe(2);
+
+        // Act
+        var second = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
+            new GenerateDownloadTaskPhotoImagesCommand(
+                new CreateDownloadTasksRequest(
+                    [CreateSelection(catalogFiles[1])],
+                    customDestinationFolderPath: "/reuse-target"
+                )
+            )
+        );
+
+        // Assert
+        second.IsSuccess.ShouldBeTrue();
+        second.Errors.Count.ShouldBe(0);
+        second.Value.PhotoFolders.ShouldBe(0);
+        second.Value.PhotoImages.ShouldBe(1);
+        second.Value.RootTaskIds.ShouldBe([rootId]);
+        using var after = IDbContext;
+        var folders = await after.DownloadTaskPhotoFolders.Include(x => x.Files).ToListAsync(CancellationToken);
+        folders.Count.ShouldBe(2);
+        var root = folders.Single(x => x.ParentId is null);
+        var child = folders.Single(x => x.ParentId is not null);
+        root.Id.ShouldBe(rootId);
+        child.Id.ShouldBe(childId);
+        child.ParentId.ShouldBe(rootId);
+        root.Files.ShouldBeEmpty();
+        child.Files.Count.ShouldBe(2);
+        (root.DownloadStatus, child.DownloadStatus).ShouldBe((expected, expected));
+        child.Files.Single(x => x.Id == firstFile.Id).DownloadStatus.ShouldBe(prior);
+        var addedFile = child.Files.Single(x => x.Id != firstFile.Id);
+        (addedFile.PlexApiPartId, addedFile.DownloadStatus).ShouldBe(
+            (catalogFiles[1].PlexApiPartId, DownloadStatus.Queued)
+        );
+        var snapshot = await after.GetDownloadSnapshotByServerAsync(root.PlexServerId, CancellationToken);
+        var shown = snapshot.Single().Downloads.Single();
+        var total = catalogFiles.Sum(x => x.Size);
+        (shown.Id, shown.Status, shown.DataTotal).ShouldBe((rootId, expected, total));
+        var nested = shown.Children.Single();
+        (nested.Id, nested.Status, nested.DataTotal).ShouldBe((childId, expected, total));
+        var logs = await after.DownloadTaskPhotoImageFileLogs.ToListAsync(CancellationToken);
+        logs.Count.ShouldBe(2);
+        logs.Select(x => x.DownloadTaskFileId).Order().ShouldBe(child.Files.Select(x => x.Id).Order());
+        var addedLog = logs.Single(x => x.DownloadTaskFileId == addedFile.Id);
+        addedLog.Status.ShouldBe(DownloadStatus.Queued);
+        addedLog.LogLevel.ShouldBe(NotificationLevel.Information);
+        addedLog.Message.ShouldBe($"DownloadTask {addedFile.FileName} was queued for downloading");
+    }
+
     private async Task<(
         PlexPhotoAlbum Album,
         PlexPhotoFolder Child,

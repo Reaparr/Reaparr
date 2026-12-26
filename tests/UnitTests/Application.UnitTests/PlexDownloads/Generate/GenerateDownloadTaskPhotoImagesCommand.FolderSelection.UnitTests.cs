@@ -58,6 +58,7 @@ public class GenerateDownloadTaskPhotoImagesFolderSelectionUnitTests
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
         (await dbContext.DownloadTaskPhotoImageFiles.CountAsync(CancellationToken)).ShouldBe(2);
         result.Value.PhotoFolders.ShouldBe(3);
         result.Value.PhotoImages.ShouldBe(2);
@@ -67,9 +68,24 @@ public class GenerateDownloadTaskPhotoImagesFolderSelectionUnitTests
                 .Select(x => x.Id)
                 .ToArrayAsync(CancellationToken)
         );
-        (
-            await dbContext.DownloadTaskPhotoFolders.Select(x => x.RelativePath).ToListAsync(CancellationToken)
-        ).ShouldContain("Trips/Day 1");
+        var folders = await dbContext.DownloadTaskPhotoFolders.Include(x => x.Files).ToListAsync(CancellationToken);
+        folders.Count.ShouldBe(3);
+        var rootFolder = folders.Single(x => x.ParentId is null);
+        var trips = folders.Single(x => x.RelativePath == "Trips");
+        var day = folders.Single(x => x.RelativePath == "Trips/Day 1");
+        trips.ParentId.ShouldBe(rootFolder.Id);
+        day.ParentId.ShouldBe(trips.Id);
+        day.FullTitle.ShouldBe($"{rootFolder.FullTitle}/{trips.Title}/{day.Title}");
+        var originals = await dbContext.PlexPhotoMediaData.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        rootFolder.Files.ShouldBeEmpty();
+        trips.Files.Single().PlexApiPartId.ShouldBe(originals[0].PlexApiPartId);
+        day.Files.Single().PlexApiPartId.ShouldBe(originals[1].PlexApiPartId);
+        var expectedDestination = Path.TrimEndingDirectorySeparator(Path.GetFullPath("/folder-target"));
+        folders.SelectMany(x => x.Files).ShouldAllBe(x => x.DirectoryMeta.DestinationRootPath == expectedDestination);
+        var logs = await dbContext.DownloadTaskPhotoImageFileLogs.ToListAsync(CancellationToken);
+        logs.Select(x => x.DownloadTaskFileId)
+            .Order()
+            .ShouldBe(folders.SelectMany(x => x.Files).Select(x => x.Id).Order());
     }
 
     private async Task<List<DownloadMediaDTO>> CreateOverlappingFolderSelectionsAsync(bool includeDirectSelection)

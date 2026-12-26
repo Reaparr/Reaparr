@@ -17,9 +17,6 @@ public class CleanUpDownloadTaskFoldersCommandHandler : ICommandHandler<CleanUpD
     private readonly IPath _path;
     private readonly IDirectory _directory;
     private readonly ITelemetry _telemetry;
-    private static readonly StringComparer _pathComparer = OperatingSystem.IsWindows()
-        ? StringComparer.OrdinalIgnoreCase
-        : StringComparer.Ordinal;
     private static readonly StringComparison _pathComparison = OperatingSystem.IsWindows()
         ? StringComparison.OrdinalIgnoreCase
         : StringComparison.Ordinal;
@@ -55,25 +52,14 @@ public class CleanUpDownloadTaskFoldersCommandHandler : ICommandHandler<CleanUpD
         if (string.IsNullOrEmpty(filePath))
             return ResultExtensions.IsEmpty(nameof(filePath)).LogError();
 
-        HashSet<string>? activeDirectories = null;
-        bool hasOtherActiveTasksInDirectory;
-        if (downloadTask.DownloadTaskType is DownloadTaskType.PhotoAsset)
-        {
-            var rawActiveDirectories = await _dbContext.GetActiveDownloadDirectoriesAsync(
-                [downloadTask.ToKey()],
-                cancellationToken
-            );
-            activeDirectories = rawActiveDirectories.Select(NormalizeDirectory).ToHashSet(_pathComparer);
-            hasOtherActiveTasksInDirectory = activeDirectories.Contains(
-                NormalizeDirectory(downloadTask.DownloadDirectory)
-            );
-        }
-        else
-        {
-            hasOtherActiveTasksInDirectory = await HasOtherActiveTasksInDirectory(downloadTask, cancellationToken);
-        }
+        var activeDirectories = await _dbContext.GetActiveDownloadDirectoriesAsync(
+            [downloadTask.ToKey()],
+            cancellationToken
+        );
+        if (activeDirectories.Count > 0)
+            activeDirectories = activeDirectories.Select(NormalizeDirectory).ToHashSet(activeDirectories.Comparer);
 
-        if (hasOtherActiveTasksInDirectory)
+        if (activeDirectories.Contains(NormalizeDirectory(downloadTask.DownloadDirectory)))
         {
             _log.Here()
                 .Debug(
@@ -89,33 +75,21 @@ public class CleanUpDownloadTaskFoldersCommandHandler : ICommandHandler<CleanUpD
         );
 
         if (downloadTask.DownloadTaskType is DownloadTaskType.PhotoAsset)
-            return DeletePhotoDirectoriesFromFilePath(filePath, protectedCategoryDirectory, activeDirectories!);
+            return DeletePhotoDirectoriesFromFilePath(filePath, protectedCategoryDirectory, activeDirectories);
 
         // Remove empty media folders without crossing the category root or active sibling downloads.
-        var result = DeleteDirectoryFromFilePath(filePath, protectedCategoryDirectory);
+        var result = DeleteDirectoryFromFilePath(filePath, protectedCategoryDirectory, activeDirectories);
         if (result.IsFailed)
             return result;
 
         if (downloadTask.DownloadTaskType is DownloadTaskType.MovieData)
             return Result.Ok();
 
-        var deleteResult = DeleteDirectoryFromFilePath(downloadTask.DownloadDirectory, protectedCategoryDirectory);
-        if (deleteResult.IsFailed)
-            return deleteResult;
-
-        return Result.Ok();
-    }
-
-    private async Task<bool> HasOtherActiveTasksInDirectory(
-        DownloadTaskFileBase downloadTask,
-        CancellationToken cancellationToken
-    )
-    {
-        var activeDirectories = await _dbContext.GetActiveDownloadDirectoriesAsync(
-            [downloadTask.ToKey()],
-            cancellationToken
+        return DeleteDirectoryFromFilePath(
+            downloadTask.DownloadDirectory,
+            protectedCategoryDirectory,
+            activeDirectories
         );
-        return activeDirectories.Contains(downloadTask.DownloadDirectory);
     }
 
     private Result DeletePhotoDirectoriesFromFilePath(
@@ -156,7 +130,11 @@ public class CleanUpDownloadTaskFoldersCommandHandler : ICommandHandler<CleanUpD
         return Result.Ok();
     }
 
-    private Result DeleteDirectoryFromFilePath(string filePath, string protectedDirectory)
+    private Result DeleteDirectoryFromFilePath(
+        string filePath,
+        string protectedDirectory,
+        IReadOnlySet<string> activeDirectories
+    )
     {
         var directoryNameResult = Result.Try(() => _path.GetDirectoryName(filePath));
 
@@ -166,7 +144,7 @@ public class CleanUpDownloadTaskFoldersCommandHandler : ICommandHandler<CleanUpD
         if (string.IsNullOrEmpty(directoryNameResult.Value))
             return ResultExtensions.IsEmpty(nameof(directoryNameResult.Value)).LogError();
 
-        var deleteResult = DeleteDirectoryIfEmpty(directoryNameResult.Value, protectedDirectory);
+        var deleteResult = DeleteDirectoryIfEmpty(directoryNameResult.Value, protectedDirectory, activeDirectories);
         if (deleteResult.IsFailed)
             return Result.Fail(deleteResult.Errors).LogError();
 
@@ -176,7 +154,7 @@ public class CleanUpDownloadTaskFoldersCommandHandler : ICommandHandler<CleanUpD
     private Result<bool> DeleteDirectoryIfEmpty(
         string directory,
         string protectedDirectory,
-        IReadOnlySet<string>? activeDirectories = null
+        IReadOnlySet<string> activeDirectories
     )
     {
         if (string.IsNullOrEmpty(protectedDirectory))
@@ -187,8 +165,7 @@ public class CleanUpDownloadTaskFoldersCommandHandler : ICommandHandler<CleanUpD
             !normalizedDirectory.StartsWith(
                 NormalizeDirectory(protectedDirectory) + Path.DirectorySeparatorChar,
                 _pathComparison
-            )
-            || activeDirectories?.Contains(normalizedDirectory) == true
+            ) || activeDirectories.Contains(normalizedDirectory)
         )
             return Result.Ok(false);
 

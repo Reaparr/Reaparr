@@ -47,6 +47,67 @@ public class CleanUpDownloadTaskFoldersMusicUnitTests : BaseCommandUnitTest<Clea
     }
 
     [Test]
+    public async Task ShouldRemoveOnlyEmptyAlbum_WhenSiblingAlbumContainsRetainedCompletedTrack()
+    {
+        // Arrange
+        await SetupDatabase(65010, config =>
+        {
+            config.PlexMusicLibraryCount = 1;
+            config.MusicArtistDownloadTasksCount = 1;
+            config.MusicAlbumDownloadTasksCount = 2;
+            config.MusicTrackDownloadTasksCount = 1;
+            config.MusicTrackFileDownloadTasksCount = 1;
+        });
+        using var db = IDbContext;
+        var files = await db.DownloadTaskMusicTrackFiles.OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+        files.Length.ShouldBe(2);
+        var target = files[0];
+        var retained = files[1];
+        var root = Mock.Container.Resolve<IPathProvider>().DefaultDownloadsDestinationFolder;
+        foreach (var file in files)
+        {
+            file.DirectoryMeta.DownloadRootPath = root;
+            file.DirectoryMeta.MusicArtistFolder = "Artist";
+            file.DirectoryMeta.MusicAlbumFolder = file.Id == retained.Id ? "Retained" : "Moved";
+            file.DirectoryMeta.KeepCompletedInDownloadFolder = file.Id == retained.Id;
+            file.DownloadStatus = DownloadStatus.Completed;
+            db.Entry(file).State = EntityState.Modified;
+        }
+        await db.SaveChangesAsync(CancellationToken);
+        var artist = Path.GetDirectoryName(target.DownloadDirectory)!;
+        Path.GetDirectoryName(retained.DownloadDirectory).ShouldBe(artist);
+        retained.DownloadDirectory.ShouldNotBe(target.DownloadDirectory);
+        var retainedPath = retained.DownloadFilePath.RemoveReapTempSuffix();
+        byte[] bytes = [11, 0, 27, 255];
+        SetupFileSystem(fs =>
+        {
+            fs.AddDirectory(target.DownloadDirectory);
+            fs.AddFile(retainedPath, new MockFileData(bytes));
+        });
+        var fs = Mock.Container.Resolve<IFileSystem>();
+        fs.Directory.GetFileSystemEntries(target.DownloadDirectory).ShouldBeEmpty();
+        fs.Directory.GetFileSystemEntries(retained.DownloadDirectory).ShouldBe([retainedPath]);
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new CleanUpDownloadTaskFoldersCommand(target.ToKey()));
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        fs.Directory.Exists(target.DownloadDirectory).ShouldBeFalse();
+        fs.Directory.GetFileSystemEntries(artist).ShouldBe([retained.DownloadDirectory]);
+        fs.Directory.GetFileSystemEntries(retained.DownloadDirectory).ShouldBe([retainedPath]);
+        (await fs.File.ReadAllBytesAsync(retainedPath, CancellationToken)).ShouldBe(bytes);
+        var after = await db
+            .DownloadTaskMusicTrackFiles.AsNoTracking()
+            .OrderBy(x => x.Id)
+            .ToArrayAsync(CancellationToken);
+        after
+            .Select(x => (x.Id, x.DownloadStatus, x.DirectoryMeta.KeepCompletedInDownloadFolder))
+            .ShouldBe([(target.Id, DownloadStatus.Completed, false), (retained.Id, DownloadStatus.Completed, true)]);
+    }
+
+    [Test]
     [Arguments(DownloadStatus.Downloading)]
     [Arguments(DownloadStatus.Completed)]
     [Arguments(DownloadStatus.Deleted)]

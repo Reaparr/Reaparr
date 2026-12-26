@@ -133,7 +133,13 @@ public class GenerateDownloadTaskOtherVideosCommandHandler
                 var task = video.MapToDownloadTask(request.Integration);
                 task.Children.AddRange(
                     parts.Select(x =>
-                        x.MapToDownloadTask(video, request, downloadRootPath, selection.KeepCompletedInDownloadFolder)
+                        x.MapToDownloadTask(
+                            video,
+                            x.GetDownloadFileName(parts, []),
+                            request,
+                            downloadRootPath,
+                            selection.KeepCompletedInDownloadFolder
+                        )
                     )
                 );
                 task.Calculate();
@@ -148,7 +154,6 @@ public class GenerateDownloadTaskOtherVideosCommandHandler
             return Result.Ok(new DownloadTaskCreationReport { RootTaskIds = rootTaskIds.ToArray() });
 
         _dbContext.DownloadTaskOtherVideos.AddRange(allDownloadTasks);
-        await _dbContext.SaveChangesAsync(cancellationToken);
         var logs = allDownloadTasks
             .SelectMany(task =>
                 task.Children.Select(file => new DownloadTaskOtherVideoFileLog
@@ -163,7 +168,9 @@ public class GenerateDownloadTaskOtherVideosCommandHandler
             )
             .ToList();
         _dbContext.DownloadTaskOtherVideoFileLogs.AddRange(logs);
-        await _dbContext.SaveChangesAsync(cancellationToken);
+        var saved = await Result.Try(() => _dbContext.SaveChangesAsync(cancellationToken));
+        if (saved.IsCancelledOrFailed)
+            return saved.LogIfFailed().ToResult();
         foreach (var downloadTask in allDownloadTasks)
             rootTaskIds.Add(downloadTask.Id);
         return Result.Ok(

@@ -39,6 +39,7 @@ public class RecoverInterruptedDownloadsCommandRestartUnitTests
         {
             file.DownloadStatus = targetIds.Contains(file.Id) ? DownloadStatus.Restarting : DownloadStatus.Paused;
             file.DataReceived = 128;
+            file.TimeRemaining = 45;
             file.FileDataTransferred = 64;
             file.CurrentFileTransferBytesOffset = 32;
             dbContext.Entry(file).State = EntityState.Modified;
@@ -66,6 +67,8 @@ public class RecoverInterruptedDownloadsCommandRestartUnitTests
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
         var after = await dbContext.GetDownloadTaskFilesAsync(files.Select(x => x.ToKey()).ToList(), CancellationToken);
+        foreach (var file in after)
+            file.TimeRemaining.ShouldBe(targetIds.Contains(file.Id) ? 0 : 45);
         after
             .OrderBy(x => x.Id)
             .Select(x =>
@@ -116,7 +119,12 @@ public class RecoverInterruptedDownloadsCommandRestartUnitTests
             );
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Verify(
-                x => x.StartMoveDownloadFileJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
+                x =>
+                    x.StartMoveDownloadFileJob(
+                        It.IsAny<DownloadTaskKey>(),
+                        It.IsAny<CancellationToken>(),
+                        It.IsAny<long?>()
+                    ),
                 Times.Never()
             );
     }

@@ -7,7 +7,7 @@ public class DeleteDownloadTaskEndpointUnitTests
 {
     private void AddFileServices(IServiceCollection services)
     {
-        services.AddSingleton(Mock.Mock<IFile>().Object);
+        services.AddSingleton(Mock.Container.Resolve<IFile>());
         services.AddSingleton(Mock.Container.Resolve<DownloadOutputPaths>());
         services.AddSingleton(Mock.Mock<IDownloadTaskUpdateDispatcher>().Object);
     }
@@ -340,7 +340,9 @@ public class DeleteDownloadTaskEndpointUnitTests
     }
 
     [Test]
-    public async Task ShouldKeepCompletedFileAndDeleteRows_WhenPhotoCompletesDuringPause()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldKeepCompletedFileAndDeleteRows_WhenPhotoCompletesDuringPause(bool afterPause)
     {
         // Arrange — a photo finishes moving while its pause is in flight; deletion must drop
         // the DB rows without touching the file now living at its destination.
@@ -357,15 +359,41 @@ public class DeleteDownloadTaskEndpointUnitTests
         var folder = await db.DownloadTaskPhotoFolders.SingleAsync(x => x.Id == photoFolderId, CancellationToken);
         (await db.SetDownloadStatus(photo.ToKey(), DownloadStatus.Moving)).ShouldBe(1);
         var request = new DeleteDownloadTaskEndpointRequest { DownloadTaskIds = [photoId] };
-
+        byte[] content = [31, 41, 59, 26];
+        var plain = photo.DownloadFilePath.RemoveReapTempSuffix();
+        SetupFileSystem(fs => fs.AddFile(photo.DownloadFilePath, new MockFileData(content)));
+        var fs = Mock.Container.Resolve<IFileSystem>();
+        async Task CompleteAsync()
+        {
+            fs.File.Move(photo.DownloadFilePath, plain);
+            (await db.SetDownloadStatus(photo.ToKey(), DownloadStatus.Completed)).ShouldBe(1);
+        }
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(new PauseDownloadTaskCommand(photoId), CancellationToken))
             .Returns(async () =>
             {
-                await db.SetDownloadStatus(photo.ToKey(), DownloadStatus.Completed);
+                if (afterPause)
+                    await db.SetDownloadStatus(photo.ToKey(), DownloadStatus.MovePaused);
+                else
+                    await CompleteAsync();
                 return Result.Ok();
             })
             .Verifiable(Times.Once());
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<DeleteDownloadTaskFilesCommand>(c => c.Keys.SequenceEqual(new[] { photo.ToKey() })),
+                    CancellationToken
+                )
+            )
+            .Returns<DeleteDownloadTaskFilesCommand, CancellationToken>(
+                async (command, ct) =>
+                {
+                    await CompleteAsync();
+                    return await Mock.Create<DeleteDownloadTaskFilesCommandHandler>().ExecuteAsync(command, ct);
+                }
+            )
+            .Verifiable(afterPause ? Times.Once() : Times.Never());
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<DeleteDownloadTasksByKeyCommand>(), It.IsAny<CancellationToken>()))
             .Returns(
@@ -406,12 +434,8 @@ public class DeleteDownloadTaskEndpointUnitTests
         result.Response.Errors.Count.ShouldBe(0);
         (await db.DownloadTaskPhotoImageFiles.AnyAsync(x => x.Id == photoId, CancellationToken)).ShouldBeFalse();
         (await db.DownloadTaskPhotoFolders.AnyAsync(x => x.Id == photoFolderId, CancellationToken)).ShouldBeFalse();
-        Mock.Mock<ICommandExecutor>()
-            .Verify(
-                x => x.Send(It.IsAny<DeleteDownloadTaskFilesCommand>(), It.IsAny<CancellationToken>()),
-                Times.Never()
-            );
-        Mock.Mock<IFile>().Verify(x => x.Delete(It.IsAny<string>()), Times.Never());
+        fs.File.Exists(photo.DownloadFilePath).ShouldBeFalse();
+        (await fs.File.ReadAllBytesAsync(plain, CancellationToken)).ShouldBe(content);
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
         Mock.Mock<ITelemetry>().Verify();
@@ -727,5 +751,84 @@ public class DeleteDownloadTaskEndpointUnitTests
             tvShowEpisodeFileCountBefore
         );
         Mock.Mock<ITelemetry>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldKeepBothPhotosAndRows_WhenMultiSelectionCleanupFails()
+    {
+        // Arrange
+        await SetupDatabase(45222, config =>
+        {
+            config.PlexPhotoLibraryCount = 1;
+            config.PhotoFolderDownloadTasksCount = 1;
+            config.PhotoImageDownloadTasksCount = 2;
+        });
+        var db = IDbContext;
+        var folder = await db.DownloadTaskPhotoFolders.SingleAsync(CancellationToken);
+        var photos = await db
+            .DownloadTaskPhotoImageFiles.AsTracking()
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        photos.Count.ShouldBe(2);
+        foreach (var photo in photos)
+        {
+            photo.DownloadStatus = DownloadStatus.Paused;
+            photo.DataReceived = 7;
+        }
+        await db.SaveChangesAsync(CancellationToken);
+        var keys = photos.Select(x => x.ToKey()).ToList();
+        var failure = Result.Fail("Photo partial cleanup failed");
+        var executor = Mock.Mock<ICommandExecutor>();
+        foreach (var key in keys)
+        {
+            executor
+                .Setup(x => x.Send(new PauseDownloadTaskCommand(key.Id), CancellationToken))
+                .ReturnsAsync(Result.Ok())
+                .Verifiable(Times.Once());
+        }
+        executor
+            .Setup(x =>
+                x.Send(
+                    It.Is<DeleteDownloadTaskFilesCommand>(c => c.Keys.Count == 2 && c.Keys.ToHashSet().SetEquals(keys)),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(failure)
+            .Verifiable(Times.Once());
+        var request = new DeleteDownloadTaskEndpointRequest { DownloadTaskIds = [photos[1].Id, photos[0].Id] };
+        Mock.Mock<ITelemetry>()
+            .Setup(x =>
+                x.DownloadDeletionProcessed(
+                    request.DownloadTaskIds,
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(resolved =>
+                        resolved.Count == 2 && resolved.ToHashSet().SetEquals(keys)
+                    ),
+                    failure
+                )
+            )
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestEndpointHandleAsync(request, AddFileServices);
+
+        // Assert
+        result.Response.ShouldNotBeNull();
+        result.Response.IsSuccess.ShouldBeFalse();
+        result.Response.Errors.Single().Message.ShouldBe(failure.Errors.Single().Message);
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
+        Mock.Mock<ITelemetry>().Verify();
+        using var after = IDbContext;
+        (await after.DownloadTaskPhotoFolders.SingleAsync(CancellationToken)).ToKey().ShouldBe(folder.ToKey());
+        var retained = await after
+            .DownloadTaskPhotoImageFiles.AsNoTracking()
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        retained.Count.ShouldBe(2);
+        retained.Select(x => x.ToKey()).ShouldBe(keys);
+        retained.ShouldAllBe(x =>
+            x.ParentId == folder.Id && x.DownloadStatus == DownloadStatus.Paused && x.DataReceived == 7
+        );
     }
 }

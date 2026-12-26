@@ -54,10 +54,12 @@ public class CleanUpDownloadTaskFoldersEpisodeUnitTests : BaseCommandUnitTest<Cl
     }
 
     [Test]
-    [Arguments(DownloadStatus.Downloading)]
-    [Arguments(DownloadStatus.Completed)]
-    [Arguments(DownloadStatus.Deleted)]
-    public async Task ShouldRespectMovieSiblingStatusWhenCleaningEpisode(DownloadStatus siblingStatus)
+    [Arguments(DownloadStatus.Downloading, false)]
+    [Arguments(DownloadStatus.Completed, false)]
+    [Arguments(DownloadStatus.Deleted, false)]
+    [Arguments(DownloadStatus.Paused, true)]
+    [Arguments(DownloadStatus.Completed, true)]
+    public async Task ShouldRespectMovieSiblingStatusWhenCleaningEpisode(DownloadStatus siblingStatus, bool ownsParent)
     {
         // Arrange
         await SetupDatabase(62002, config =>
@@ -87,14 +89,17 @@ public class CleanUpDownloadTaskFoldersEpisodeUnitTests : BaseCommandUnitTest<Cl
         control.DirectoryMeta.SeasonFolder = "control";
         control.DownloadStatus = DownloadStatus.Downloading;
         sibling.DirectoryMeta.DownloadRootPath = Path.Combine(root, "TvShows");
-        sibling.DirectoryMeta.MovieFolder = "shared/file";
+        sibling.DirectoryMeta.MovieFolder = ownsParent ? "shared" : "shared/file";
         sibling.DownloadStatus = siblingStatus;
         foreach (var file in new DownloadTaskFileBase[] { target, control, sibling })
             dbContext.Entry(file).State = EntityState.Modified;
         await dbContext.SaveChangesAsync(CancellationToken);
-        target.DownloadDirectory.ShouldBe(sibling.DownloadDirectory);
+        var parent = Path.GetDirectoryName(target.DownloadDirectory)!;
+        sibling.DownloadDirectory.ShouldBe(ownsParent ? parent : target.DownloadDirectory);
         target.DownloadDirectory.ShouldNotBe(control.DownloadDirectory);
         SetupFileSystem(fs => fs.AddDirectory(target.DownloadDirectory));
+        var fs = Mock.Container.Resolve<IFileSystem>();
+        fs.Directory.Exists(target.DownloadDirectory).ShouldBeTrue();
 
         // Act
         var result = await TestHandlerExecuteAsync(new CleanUpDownloadTaskFoldersCommand(target.ToKey()));
@@ -102,17 +107,16 @@ public class CleanUpDownloadTaskFoldersEpisodeUnitTests : BaseCommandUnitTest<Cl
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
-        var fs = Mock.Container.Resolve<IFileSystem>();
         var active = siblingStatus is not (DownloadStatus.Completed or DownloadStatus.Deleted);
-        fs.Directory.Exists(target.DownloadDirectory).ShouldBe(active);
-        fs.Directory.Exists(Path.GetDirectoryName(target.DownloadDirectory)!).ShouldBe(active);
-        (
-            await dbContext
-                .DownloadTaskTvShowEpisodeFile.Select(x => x.Id)
-                .OrderBy(x => x)
-                .ToListAsync(CancellationToken)
-        ).ShouldBe(episodeFiles.Select(x => x.Id).Order());
-        (await dbContext.DownloadTaskMovieFile.Select(x => x.Id).SingleAsync(CancellationToken)).ShouldBe(sibling.Id);
+        fs.Directory.Exists(target.DownloadDirectory).ShouldBe(active && !ownsParent);
+        fs.Directory.Exists(parent).ShouldBe(active);
+        var persisted = await dbContext
+            .DownloadTaskTvShowEpisodeFile.AsNoTracking()
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        persisted.Select(x => (x.Id, x.DownloadStatus)).ShouldBe(episodeFiles.Select(x => (x.Id, x.DownloadStatus)));
+        var movie = await dbContext.DownloadTaskMovieFile.AsNoTracking().SingleAsync(CancellationToken);
+        (movie.Id, movie.DownloadStatus).ShouldBe((sibling.Id, siblingStatus));
     }
 
     [Test]

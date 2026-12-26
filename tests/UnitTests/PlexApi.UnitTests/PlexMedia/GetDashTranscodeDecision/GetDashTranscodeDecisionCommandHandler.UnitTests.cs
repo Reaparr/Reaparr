@@ -12,12 +12,13 @@ namespace Reaparr.PlexApi.UnitTests;
 public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetDashTranscodeDecisionCommandHandler>
 {
     private static GetDashTranscodeDecisionCommand CreateCommand(int plexServerId) =>
-        new(plexServerId, new TranscodeDecisionRequest("/library/metadata/56828"));
+        new(plexServerId, new TranscodeDecisionRequest(56828, 71, 83));
 
     private IDisposable SetupFactory(
         HttpStatusCode status,
         object? body = null,
-        Action<HttpRequestMessage>? inspect = null
+        Action<HttpRequestMessage>? inspect = null,
+        bool failMetadata = false
     )
     {
         var fixture = new PlexApiHttpClientFixture(Log);
@@ -32,6 +33,22 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
             .ReturnsAsync(
                 (HttpRequestMessage request, CancellationToken _) =>
                 {
+                    if (request.RequestUri!.AbsolutePath == "/library/metadata/56828" && !failMetadata)
+                        return new
+                        {
+                            MediaContainer = new
+                            {
+                                Metadata = new[]
+                                {
+                                    new
+                                    {
+                                        ratingKey = "56828",
+                                        Media = new[] { new { id = 71, Part = new[] { new { id = 83 } } } },
+                                    },
+                                },
+                            },
+                        }.ToJsonHttpResponse(request, HttpStatusCode.OK);
+
                     inspect?.Invoke(request);
                     return body.ToJsonHttpResponse(request, status);
                 }
@@ -78,7 +95,11 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
     }
 
     [Test]
-    public async Task ShouldPublishInvalidationForSelectedAccount_WhenDecisionRequestReturnsPlexUnauthorized()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldPublishInvalidationForSelectedAccount_WhenDecisionRequestReturnsPlexUnauthorized(
+        bool failMetadata
+    )
     {
         // Arrange
         await SetupDatabase(4103, config =>
@@ -122,8 +143,15 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
             })
             .ToListAsync(CancellationToken);
         string? actualToken = null;
-        using var fixture = SetupFactory(HttpStatusCode.Unauthorized, inspect: request =>
-            actualToken = request.Headers.GetValues("X-Plex-Token").Single()
+        var rejected = new List<string>();
+        using var fixture = SetupFactory(
+            HttpStatusCode.Unauthorized,
+            inspect: request =>
+            {
+                rejected.Add(request.RequestUri!.AbsolutePath);
+                actualToken = request.Headers.GetValues("X-Plex-Token").Single();
+            },
+            failMetadata: failMetadata
         );
         Mock.Mock<IEventPublisher>()
             .Setup(x =>
@@ -171,6 +199,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
                 Times.Never()
             );
         actualToken.ShouldBe(selectedAccountServer.AuthToken);
+        rejected.ShouldBe([failMetadata ? "/library/metadata/56828" : "/video/:/transcode/universal/decision"]);
     }
 
     [Test]
@@ -210,7 +239,9 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
     }
 
     [Test]
-    public async Task ShouldNotPublishInvalidation_WhenDecisionRequestIsCancelled()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldNotPublishInvalidation_WhenDecisionRequestIsCancelled(bool failMetadata)
     {
         // Arrange
         await SetupDatabase(4105, config =>
@@ -221,7 +252,11 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         var dbContext = IDbContext;
         var plexServer = await dbContext.PlexServers.SingleAsync(CancellationToken);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
-        using var fixture = SetupFactory(HttpStatusCode.OK, inspect: CancelOnInspect(cancellation));
+        using var fixture = SetupFactory(
+            HttpStatusCode.OK,
+            inspect: CancelOnInspect(cancellation),
+            failMetadata: failMetadata
+        );
 
         // Act
         var result = await Sut.ExecuteAsync(CreateCommand(plexServer.Id), cancellation.Token);
@@ -335,6 +370,8 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
             query["protocol"].ShouldBe("dash");
             query["directPlay"].ShouldBe("1");
             query["path"].ShouldBe("/library/metadata/56828");
+            query["mediaIndex"].ShouldBe("0");
+            query["partIndex"].ShouldBe("0");
         });
 
         var command = CreateCommand(plexServer.Id);

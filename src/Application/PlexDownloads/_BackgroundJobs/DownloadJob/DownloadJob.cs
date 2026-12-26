@@ -78,6 +78,9 @@ public class DownloadJob : IJob
                 return ResultExtensions.EntityNotFound(nameof(DownloadTaskFileBase), downloadTaskKey.Id).LogError();
             }
 
+            if (downloadTask.PlexServer!.IsDownloadsPausedByUser)
+                return ResultExtensions.TaskIsCancelled(nameof(DownloadJob));
+
             if (!downloadTask.IsDownloadable || !CanStartDownload(downloadTask.DownloadStatus))
             {
                 return Result
@@ -115,9 +118,8 @@ public class DownloadJob : IJob
 
             var clientTypeResult = await _commandExecutor.Send(
                 new DeterminePlexDownloadClientCommand(
-                    downloadTask.PlexServerId,
                     downloadTask.ToKey(),
-                    $"/library/metadata/{downloadTask.PlexApiRatingKey}"
+                    new TranscodeDecisionRequest(downloadTask)
                 ),
                 cancellationToken
             );
@@ -125,6 +127,25 @@ public class DownloadJob : IJob
             {
                 clientTypeResult.LogWarning();
                 return clientTypeResult.ToResult();
+            }
+
+            // Client selection can outlive a pause or stop, including when Plex returns an error.
+            if (await _dbContext.IsDownloadsPausedByUser(downloadTask.PlexServerId))
+                return ResultExtensions.TaskIsCancelled(nameof(DownloadJob));
+
+            var currentStatus = await _dbContext.GetDownloadTaskStatusAsync(downloadTaskKey, cancellationToken);
+            if (!CanStartDownload(currentStatus))
+            {
+                if (clientTypeResult.IsFailed)
+                    return clientTypeResult.ToResult();
+
+                return Result
+                    .Fail(
+                        "DownloadTask {DownloadTaskId} is not authorized to start from status {DownloadStatus}",
+                        downloadTaskKey,
+                        currentStatus
+                    )
+                    .LogWarning();
             }
 
             if (clientTypeResult.IsFailed)
@@ -152,18 +173,6 @@ public class DownloadJob : IJob
                     clientType,
                     downloadTask.FullTitle
                 );
-
-            var currentStatus = await _dbContext.GetDownloadTaskStatusAsync(downloadTaskKey, cancellationToken);
-            if (!CanStartDownload(currentStatus))
-            {
-                return Result
-                    .Fail(
-                        "DownloadTask {DownloadTaskId} is not authorized to start from status {DownloadStatus}",
-                        downloadTaskKey,
-                        currentStatus
-                    )
-                    .LogWarning();
-            }
 
             await using var plexDownloadClient = _plexDownloadClientFactory[clientType];
             var started = Stopwatch.GetTimestamp();
