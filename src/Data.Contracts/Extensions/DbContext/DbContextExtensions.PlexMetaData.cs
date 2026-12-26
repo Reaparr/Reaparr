@@ -24,10 +24,19 @@ public static partial class DbContextExtensions
 
         foreach (var chunk in entities.Chunk(CHUNK_SIZE))
         {
-            var arguments = new List<object>(chunk.Length * 2);
-            var values = new List<string>(chunk.Length);
+            var keys = chunk.Select(a => a.Key).ToList();
+            var lookup = dbContext.PlexActors.Where(a => keys.Contains(a.Key)).Select(a => new { a.Key, a.Id });
+            foreach (var actor in await lookup.ToListAsync(ct))
+                result[actor.Key] = actor.Id;
+            if (keys.RemoveAll(result.ContainsKey) == chunk.Length)
+                continue;
+
+            var arguments = new List<object>(keys.Count * 2);
+            var values = new List<string>(keys.Count);
             foreach (var actor in chunk)
             {
+                if (result.ContainsKey(actor.Key))
+                    continue;
                 values.Add($"({{{arguments.Count}}}, {{{arguments.Count + 1}}})");
                 arguments.Add(actor.Name);
                 arguments.Add(actor.Key);
@@ -40,12 +49,7 @@ public static partial class DbContextExtensions
 
             await dbContext.ExecuteSqlInterpolatedAsync(sql, ct);
 
-            var keys = chunk.Select(a => a.Key).ToList();
-            var found = await dbContext
-                .PlexActors.Where(a => keys.Contains(a.Key))
-                .Select(a => new { a.Key, a.Id })
-                .ToListAsync(ct);
-            foreach (var a in found)
+            foreach (var a in await lookup.ToListAsync(ct))
                 result[a.Key] = a.Id;
         }
 
@@ -65,10 +69,19 @@ public static partial class DbContextExtensions
 
         foreach (var chunk in entities.Chunk(CHUNK_SIZE))
         {
-            var arguments = new List<object>(chunk.Length * 3);
-            var values = new List<string>(chunk.Length);
+            var keys = chunk.Select(g => g.Key).ToList();
+            var lookup = dbContext.PlexGenresVideo.Where(g => keys.Contains(g.Key)).Select(g => new { g.Key, g.Id });
+            foreach (var genre in await lookup.ToListAsync(ct))
+                result[genre.Key] = genre.Id;
+            if (keys.RemoveAll(result.ContainsKey) == chunk.Length)
+                continue;
+
+            var arguments = new List<object>(keys.Count * 3);
+            var values = new List<string>(keys.Count);
             foreach (var genre in chunk)
             {
+                if (result.ContainsKey(genre.Key))
+                    continue;
                 values.Add($"({{{arguments.Count}}}, {{{arguments.Count + 1}}}, {{{arguments.Count + 2}}})");
                 arguments.Add(genre.Name);
                 arguments.Add(genre.Key);
@@ -81,12 +94,7 @@ public static partial class DbContextExtensions
             );
             await dbContext.ExecuteSqlInterpolatedAsync(sql, ct);
 
-            var keys = chunk.Select(g => g.Key).ToList();
-            var found = await dbContext
-                .PlexGenresVideo.Where(g => keys.Contains(g.Key))
-                .Select(g => new { g.Key, g.Id })
-                .ToListAsync(ct);
-            foreach (var genre in found)
+            foreach (var genre in await lookup.ToListAsync(ct))
                 result[genre.Key] = genre.Id;
         }
 
@@ -106,10 +114,19 @@ public static partial class DbContextExtensions
 
         foreach (var chunk in entities.Chunk(CHUNK_SIZE))
         {
-            var arguments = new List<object>(chunk.Length * 2);
-            var values = new List<string>(chunk.Length);
+            var keys = chunk.Select(g => g.Key).ToList();
+            var lookup = dbContext.PlexGenresAudio.Where(g => keys.Contains(g.Key)).Select(g => new { g.Key, g.Id });
+            foreach (var genre in await lookup.ToListAsync(ct))
+                result[genre.Key] = genre.Id;
+            if (keys.RemoveAll(result.ContainsKey) == chunk.Length)
+                continue;
+
+            var arguments = new List<object>(keys.Count * 2);
+            var values = new List<string>(keys.Count);
             foreach (var genre in chunk)
             {
+                if (result.ContainsKey(genre.Key))
+                    continue;
                 values.Add($"({{{arguments.Count}}}, {{{arguments.Count + 1}}})");
                 arguments.Add(genre.Name);
                 arguments.Add(genre.Key);
@@ -121,12 +138,7 @@ public static partial class DbContextExtensions
             );
             await dbContext.ExecuteSqlInterpolatedAsync(sql, ct);
 
-            var keys = chunk.Select(g => g.Key).ToList();
-            var found = await dbContext
-                .PlexGenresAudio.Where(g => keys.Contains(g.Key))
-                .Select(g => new { g.Key, g.Id })
-                .ToListAsync(ct);
-            foreach (var genre in found)
+            foreach (var genre in await lookup.ToListAsync(ct))
                 result[genre.Key] = genre.Id;
         }
 
@@ -150,10 +162,19 @@ public static partial class DbContextExtensions
 
         foreach (var chunk in entities.Chunk(CHUNK_SIZE))
         {
-            var arguments = new List<object>(chunk.Length * 2);
-            var values = new List<string>(chunk.Length);
+            var keys = chunk.Select(c => c.Key).ToList();
+            var lookup = dbContext.PlexCountries.Where(c => keys.Contains(c.Key)).Select(c => new { c.Key, c.Id });
+            foreach (var country in await lookup.ToListAsync(ct))
+                result[country.Key] = country.Id;
+            if (keys.RemoveAll(result.ContainsKey) == chunk.Length)
+                continue;
+
+            var arguments = new List<object>(keys.Count * 2);
+            var values = new List<string>(keys.Count);
             foreach (var country in chunk)
             {
+                if (result.ContainsKey(country.Key))
+                    continue;
                 values.Add($"({{{arguments.Count}}}, {{{arguments.Count + 1}}})");
                 arguments.Add(country.Name);
                 arguments.Add(country.Key);
@@ -165,12 +186,7 @@ public static partial class DbContextExtensions
             );
             await dbContext.ExecuteSqlInterpolatedAsync(sql, ct);
 
-            var keys = chunk.Select(c => c.Key).ToList();
-            var found = await dbContext
-                .PlexCountries.Where(c => keys.Contains(c.Key))
-                .Select(c => new { c.Key, c.Id })
-                .ToListAsync(ct);
-            foreach (var c in found)
+            foreach (var c in await lookup.ToListAsync(ct))
                 result[c.Key] = c.Id;
         }
 
