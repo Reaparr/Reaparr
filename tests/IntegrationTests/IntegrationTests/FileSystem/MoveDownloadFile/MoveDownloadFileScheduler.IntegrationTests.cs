@@ -88,6 +88,77 @@ public class MoveDownloadFileSchedulerIntegrationTests : BaseIntegrationTests
     }
 
     [Test]
+    [Arguments(5)]
+    [Arguments(8)]
+    public async Task ShouldCompleteRecoveredMove_WhenDestinationIsAheadOfSavedOffset(int length)
+    {
+        using var container = await CreateContainer(235694, config =>
+        {
+            config.DatabaseOptions = x =>
+            {
+                x.PlexServerCount = 1;
+                x.PlexMovieLibraryCount = 1;
+                x.MovieCount = 1;
+                x.MovieDownloadTasksCount = 1;
+            };
+        });
+        using var db = container.DbContext;
+        var movie = await db.DownloadTaskMovie.AsTracking().Include(x => x.Children).SingleAsync(CancellationToken);
+        var task = movie.Children.Single();
+        var key = task.ToKey();
+        byte[] content = [1, 3, 5, 7, 9, 11, 13, 15];
+        movie.DownloadStatus = task.DownloadStatus = DownloadStatus.Moving;
+        movie.DataTotal = task.DataTotal = task.DataReceived = content.Length;
+        task.CurrentFileTransferBytesOffset = task.FileDataTransferred = 3;
+        await db.SaveChangesAsync(CancellationToken);
+        var fs = container.Resolve<IFileSystem>();
+        fs.Directory.CreateDirectory(task.DownloadDirectory);
+        fs.Directory.CreateDirectory(task.DestinationDirectory);
+        await fs.File.WriteAllBytesAsync(task.DownloadFilePath, content, CancellationToken);
+        await fs.File.WriteAllBytesAsync(task.DestinationFilePath, content[..length], CancellationToken);
+
+        var recovery = await container
+            .Resolve<ICommandExecutor>()
+            .Send(new RecoverInterruptedDownloadsCommand(), CancellationToken);
+        recovery.IsSuccess.ShouldBeTrue();
+        recovery.Errors.ShouldBeEmpty();
+        var paused = (await db.GetDownloadTaskFileAsync(key, CancellationToken))!;
+        paused.DownloadStatus.ShouldBe(DownloadStatus.AutoMovePaused);
+        paused.CurrentFileTransferBytesOffset.ShouldBe(3);
+        var queued = await container.Resolve<IMoveDownloadFileQueue>().CheckMoveDownloadFileJobQueue(CancellationToken);
+        queued.IsSuccess.ShouldBeTrue();
+        queued.Errors.ShouldBeEmpty();
+
+        var updates = container.MockProgressHubService.JobStatusUpdateList;
+        await WaitForDatabaseConditionAsync(() =>
+            updates.Any(x => x.JobType == JobTypes.MoveDownloadFileJob && x.Status == JobStatus.Completed)
+        );
+        var moves = updates.Where(x => x.JobType == JobTypes.MoveDownloadFileJob).ToList();
+        moves.Select(x => x.Status).ShouldBe([JobStatus.Started, JobStatus.Completed]);
+        moves[1].Id.ShouldBe(moves[0].Id);
+        moves[1].JsonString.ShouldContain(key.Id.ToString());
+        using var verification = container.DbContext;
+        var saved = await verification.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        saved.Id.ShouldBe(key.Id);
+        saved.ParentId.ShouldBe(movie.Id);
+        saved.DownloadStatus.ShouldBe(DownloadStatus.Completed);
+        saved.CurrentFileTransferBytesOffset.ShouldBe(content.Length);
+        saved.FileDataTransferred.ShouldBe(content.Length);
+        saved.Percentage.ShouldBe(100);
+        (await verification.DownloadTaskMovie.SingleAsync(CancellationToken)).DownloadStatus.ShouldBe(
+            DownloadStatus.Completed
+        );
+        fs.File.Exists(task.DownloadFilePath).ShouldBeFalse();
+        (await fs.File.ReadAllBytesAsync(task.DestinationFilePath, CancellationToken)).ShouldBe(content);
+        fs.Directory.GetFiles(task.DestinationDirectory).ShouldBe([task.DestinationFilePath]);
+        var triggers = await container.BackgroundJobScheduler.GetTriggersOfJob(
+            MoveDownloadFileJob.GetJobKey(key.Id),
+            CancellationToken
+        );
+        triggers.ShouldNotContain(x => x.JobDataMap.ContainsKey("MoveRetryCount"));
+    }
+
+    [Test]
     public async Task ShouldKeepResumablePrefixWithoutRetry_WhenCopyIsCancelled()
     {
         // Arrange: stop at a known write boundary rather than racing a timer against Quartz.
@@ -290,10 +361,13 @@ public class MoveDownloadFileSchedulerIntegrationTests : BaseIntegrationTests
     }
 
     [Test]
-    [Arguments("direct")]
-    [Arguments("replacement")]
-    [Arguments("full-stage")]
-    public async Task ShouldSetMoveErrorAndKeepSourceFile_WhenMoveFailsAfterCopy(string strategy)
+    [Arguments("direct", false)]
+    [Arguments("replacement", false)]
+    [Arguments("full-stage", false)]
+    [Arguments("direct", true)]
+    [Arguments("replacement", true)]
+    [Arguments("full-stage", true)]
+    public async Task ShouldSetMoveErrorAndKeepSourceFile_WhenMoveFailsAfterCopy(string strategy, bool accessDenied)
     {
         // Arrange
         var moveFile = new Mock<IFile>(MockBehavior.Strict);
@@ -363,7 +437,8 @@ public class MoveDownloadFileSchedulerIntegrationTests : BaseIntegrationTests
                 (string path, FileMode mode, FileAccess access, FileShare share) =>
                     fileSystem.File.Open(path, mode, access, share)
             );
-        moveFile.Setup(x => x.Delete(sourcePath)).Throws(new UnauthorizedAccessException(sourcePath));
+        Exception failure = accessDenied ? new UnauthorizedAccessException(sourcePath) : new IOException(sourcePath);
+        moveFile.Setup(x => x.Delete(sourcePath)).Throws(failure);
 
         // Act
         var startResult = await container.MoveDownloadFileScheduler.StartMoveDownloadFileJob(
@@ -396,22 +471,33 @@ public class MoveDownloadFileSchedulerIntegrationTests : BaseIntegrationTests
         saved.CurrentFileTransferBytesOffset.ShouldBe(content.Length);
         saved.FileDataTransferred.ShouldBe(content.Length);
         var jobs = container.MockProgressHubService.JobStatusUpdateList;
+        var notifications = ((MockNotificationHubService)container.Resolve<INotificationHubService>()).NotificationList;
         await WaitForDatabaseConditionAsync(() =>
             jobs.Any(x => x.JobType == JobTypes.MoveDownloadFileJob && x.Status == JobStatus.Failed)
+            && notifications.Count >= 2
         );
+        notifications
+            .Select(x => x.Message)
+            .ShouldBe([failure.Message, $"Failed to delete source file after move: {sourcePath}"]);
         jobs.Where(x => x.JobType == JobTypes.MoveDownloadFileJob)
             .Select(x => x.Status)
             .ShouldBe([JobStatus.Started, JobStatus.Failed]);
         var jobKey = MoveDownloadFileJob.GetJobKey(downloadTask.Id);
         var triggers = await container.BackgroundJobScheduler.GetTriggersOfJob(jobKey, CancellationToken);
-        var retry = triggers.Where(x => x.JobDataMap.ContainsKey("MoveRetryCount")).ShouldHaveSingleItem();
-        retry.JobDataMap.GetInt("MoveRetryCount").ShouldBe(1);
         fileSystem.File.Exists(stage).ShouldBeFalse();
         saved.FileTransferSpeed.ShouldBe(0);
         saved.TimeRemaining.ShouldBe(0);
         var firstOffset = strategy == "full-stage" ? content.LongLength : 0L;
         offsets.ShouldBe([firstOffset]);
+        var retries = triggers.Where(x => x.JobDataMap.ContainsKey("MoveRetryCount"));
+        if (accessDenied)
+        {
+            retries.ShouldBeEmpty();
+            return;
+        }
 
+        var retry = retries.ShouldHaveSingleItem();
+        retry.JobDataMap.GetInt("MoveRetryCount").ShouldBe(1);
         // Run the scheduled retry now. It must verify the published bytes, not allocate a second staging file.
         moveFile.Setup(x => x.Delete(sourcePath)).Callback(() => fileSystem.File.Delete(sourcePath));
         var rescheduled = await container.BackgroundJobScheduler.RescheduleJob(
@@ -540,6 +626,9 @@ public class MoveDownloadFileSchedulerIntegrationTests : BaseIntegrationTests
             await Task.Delay(50, CancellationToken);
         }
 
+        var notifications = ((MockNotificationHubService)container.Resolve<INotificationHubService>()).NotificationList;
+        await WaitForDatabaseConditionAsync(() => notifications.Count > 0);
+        notifications.ShouldHaveSingleItem().Message.ShouldContain(sourcePath);
         retryTrigger.ShouldNotBeNull();
         retryTrigger.JobDataMap.GetInt("MoveRetryCount").ShouldBe(1);
         retryTrigger.JobKey.ShouldBe(jobKey);
@@ -646,6 +735,9 @@ public class MoveDownloadFileSchedulerIntegrationTests : BaseIntegrationTests
             await Task.Delay(50, CancellationToken);
         }
 
+        var notifications = ((MockNotificationHubService)container.Resolve<INotificationHubService>()).NotificationList;
+        await WaitForDatabaseConditionAsync(() => notifications.Count > 0);
+        notifications.ShouldHaveSingleItem().Message.ShouldContain(sourcePath);
         remainingTriggers.ShouldBeEmpty("No retry trigger should remain when the retry allowance is exhausted");
     }
 }
