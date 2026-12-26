@@ -1,5 +1,7 @@
+using System.Data.Common;
 using System.Net.Http.Headers;
 using System.Xml.Linq;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Reaparr.IntegrationTests;
 
@@ -416,6 +418,115 @@ public class TorznabEndpointIntegrationTests : BaseIntegrationTests
     [Arguments("season=2024&ep=banana")]
     public async Task ShouldReturnTorznabErrorXml_WhenDailyEpisodeSelectorIsInvalid(string selector) =>
         await AssertInvalidRequest($"t=tvsearch&{selector}", 8678);
+
+    [Test]
+    [Arguments("t=search", "Torznab/Rss/Movie/Hydrate")]
+    [Arguments("t=movie&q=catalog", "Torznab/ActiveMovie/Page")]
+    [Arguments("t=search&q=catalog", "Torznab/ActiveGeneric/Page")]
+    public async Task ShouldReadOneCatalogVersion_WhenSyncDeletesTheNewestReleaseMidPage(string query, string stage)
+    {
+        // Arrange
+        var probe = new CatalogSyncProbe(stage);
+        using var container = await CreateContainer(new Seed(8687), config =>
+        {
+            config.DatabaseOptions = x =>
+            {
+                x.PlexServerCount = 1;
+                x.PlexAccountCount = 1;
+                x.PlexMovieLibraryCount = 1;
+                x.MovieCount = 2;
+                x.RadarrIntegrationCount = 1;
+            };
+            config.OverrideServices = builder =>
+                builder
+                    .Register(ctx =>
+                    {
+                        var paths = ctx.Resolve<IPathProvider>();
+                        var runtime = ctx.Resolve<IAppRuntimeInfo>();
+                        var options = new DbContextOptionsBuilder<ReaparrDbContext>();
+                        options.DefaultConfiguration(paths, runtime, typeof(ReaparrDbContext));
+                        options.AddInterceptors(probe);
+                        return new ReaparrDbContext(options.Options, ctx.Resolve<ILogger>(), paths, runtime);
+                    })
+                    .As<IReaparrDbContext>();
+        });
+        await using var db = container.ReaparrDbContext;
+        DbContextConnections.EnableWriteAheadLogging(db.Database.GetDbConnection());
+        var integration = await db.RadarrIntegrations.SingleAsync(CancellationToken);
+        var library = await db.PlexLibraries.SingleAsync(CancellationToken);
+        var movies = await db
+            .PlexMovies.OrderBy(x => x.Id)
+            .Include(x => x.MediaDataList)
+            .ToArrayAsync(CancellationToken);
+        movies.Length.ShouldBe(2);
+        var older = movies[0];
+        var newer = movies[1];
+        var oldTitle = older.MediaDataList.Single().GetFileName;
+        var newTitle = newer.MediaDataList.Single().GetFileName;
+        oldTitle.ShouldNotBe(newTitle);
+        var day = DateTime.UnixEpoch.AddDays(20000);
+        (
+            await db.PlexMovies.ExecuteUpdateAsync(
+                x =>
+                    x.SetProperty(m => m.AddedAt, m => m.Id == newer.Id ? day : day.AddDays(-1))
+                        .SetProperty(m => m.SearchTitle, "catalog release"),
+                CancellationToken
+            )
+        ).ShouldBe(2);
+        library.Movies.Add(older);
+        using var client = container.GetApiClient();
+        var url =
+            $"/api/public/integrations/{integration.Id}/indexer/api?{query}&cat=2000&limit=1&offset=0&apikey={integration.TorznabApiKey}";
+        var executor = container.Resolve<ICommandExecutor>();
+        Result<CrudMoviesReport>? sync = null;
+        probe.Sync = async ct =>
+        {
+            sync = await executor.Send(new SyncPlexMoviesCommand(new InsertMediaMetaDataCommandResponse(library)), ct);
+        };
+
+        // Act: commit on a second context after the count, before the selected row is loaded.
+        using var during = await client.GetAsync(url, CancellationToken);
+        using var next = await client.GetAsync(url, CancellationToken);
+
+        // Assert
+        sync.ShouldNotBeNull();
+        sync.IsSuccess.ShouldBeTrue();
+        sync.Errors.ShouldBeEmpty();
+        (sync.Value.DeletedMovies, sync.Value.UnchangedMovies).ShouldBe((1, 1));
+        using var after = container.DbContext;
+        (await after.PlexMovies.Select(x => x.Id).ToArrayAsync(CancellationToken)).ShouldBe([older.Id]);
+        foreach (var (response, total, title) in new[] { (during, "2", newTitle), (next, "1", oldTitle) })
+        {
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            response.Content.Headers.ContentType!.MediaType.ShouldBe("application/xml");
+            var channel = XDocument
+                .Parse(await response.Content.ReadAsStringAsync(CancellationToken))
+                .Root!.Element("channel")!;
+            var page = channel.Elements().Single(x => x.Name.LocalName == "response");
+            (page.Attribute("offset")!.Value, page.Attribute("total")!.Value).ShouldBe(("0", total));
+            channel.Elements("item").Select(x => x.Element("title")!.Value).ShouldBe([title]);
+        }
+    }
+
+    private sealed class CatalogSyncProbe(string stage) : DbCommandInterceptor
+    {
+        public Func<CancellationToken, Task>? Sync { get; set; }
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            if (Sync is { } sync && command.CommandText.Contains(stage, StringComparison.Ordinal))
+            {
+                Sync = null;
+                await sync(cancellationToken);
+            }
+            return result;
+        }
+    }
 
     [Test]
     public async Task ShouldRemoveMovieFromRss_WhenSynchronizationDeletesIt()

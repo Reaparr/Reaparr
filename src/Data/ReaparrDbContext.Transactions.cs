@@ -10,6 +10,24 @@ public sealed partial class ReaparrDbContext
     private const int SLOW_TRANSACTION_MS = 1000;
 
     /// <inheritdoc/>
+    public async Task<T> ReadSnapshotAsync<T>(Func<Task<T>> read, CancellationToken cancellationToken)
+    {
+        await Database.OpenConnectionAsync(cancellationToken);
+        try
+        {
+            var connection = (SqliteConnection)Database.GetDbConnection();
+            // BEGIN IMMEDIATE would block a library sync for the duration of a paged read.
+            await using var snapshot = connection.BeginTransaction(deferred: true);
+            await using var enlistment = await Database.UseTransactionAsync(snapshot, cancellationToken);
+            return await read();
+        }
+        finally
+        {
+            await Database.CloseConnectionAsync();
+        }
+    }
+
+    /// <inheritdoc/>
     public Task<Result<T>> ExecuteTransactionAsync<T>(
         Func<IReaparrDbContext, CancellationToken, Task<T>> operation,
         CancellationToken cancellationToken = default

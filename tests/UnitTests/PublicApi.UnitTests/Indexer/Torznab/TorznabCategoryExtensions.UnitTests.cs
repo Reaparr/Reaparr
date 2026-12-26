@@ -3,6 +3,9 @@ namespace Reaparr.PublicAPI.UnitTests;
 public class TorznabCategoryExtensionsUnitTests
 {
     [Test]
+    [Arguments(VideoQuality.Unknown, ReleaseSource.None, TorznabCategoryId.TV)]
+    [Arguments(VideoQuality.None, ReleaseSource.None, TorznabCategoryId.TV)]
+    [Arguments(VideoQuality.QHD, ReleaseSource.None, TorznabCategoryId.TV, TorznabCategoryId.TV_HD)]
     [Arguments(VideoQuality.SubSD_144p, ReleaseSource.None, TorznabCategoryId.TV, TorznabCategoryId.TV_SD)]
     [Arguments(VideoQuality.SubSD_CIF, ReleaseSource.None, TorznabCategoryId.TV, TorznabCategoryId.TV_SD)]
     [Arguments(VideoQuality.nHD, ReleaseSource.None, TorznabCategoryId.TV, TorznabCategoryId.TV_SD)]
@@ -35,6 +38,9 @@ public class TorznabCategoryExtensionsUnitTests
     }
 
     [Test]
+    [Arguments(VideoQuality.Unknown, ReleaseSource.WebDl, TorznabCategoryId.Movies, TorznabCategoryId.Movies_WEBDL)]
+    [Arguments(VideoQuality.None, ReleaseSource.None, TorznabCategoryId.Movies)]
+    [Arguments(VideoQuality.QHD, ReleaseSource.None, TorznabCategoryId.Movies, TorznabCategoryId.Movies_HD)]
     [Arguments(VideoQuality.SubSD_144p, ReleaseSource.None, TorznabCategoryId.Movies, TorznabCategoryId.Movies_SD)]
     [Arguments(VideoQuality.SubSD_CIF, ReleaseSource.None, TorznabCategoryId.Movies, TorznabCategoryId.Movies_SD)]
     [Arguments(VideoQuality.nHD, ReleaseSource.None, TorznabCategoryId.Movies, TorznabCategoryId.Movies_SD)]

@@ -7,17 +7,18 @@ public static class TorznabCategoryExtensions
         var isSd =
             item.Source == ReleaseSource.DVD
             || item.VideoResolution is >= VideoQuality.SubSD_144p and <= VideoQuality.DVD;
-        var isUhd = !isSd && item.VideoResolution is VideoQuality.UHD_4K or VideoQuality.UHD_8K;
+        var isUhd = item.VideoResolution is VideoQuality.UHD_4K or VideoQuality.UHD_8K;
+        var isHd = item.VideoResolution is VideoQuality.HD or VideoQuality.FullHD or VideoQuality.QHD;
 
         if (item.MediaType == PlexMediaType.Movie)
         {
-            var categories = new List<TorznabCategoryId>
-            {
-                TorznabCategoryId.Movies,
-                isSd ? TorznabCategoryId.Movies_SD
-                : isUhd ? TorznabCategoryId.Movies_UHD
-                : TorznabCategoryId.Movies_HD,
-            };
+            var categories = new List<TorznabCategoryId> { TorznabCategoryId.Movies };
+            if (isSd)
+                categories.Add(TorznabCategoryId.Movies_SD);
+            else if (isUhd)
+                categories.Add(TorznabCategoryId.Movies_UHD);
+            else if (isHd)
+                categories.Add(TorznabCategoryId.Movies_HD);
 
             if (item.GenreTypes.Contains(PlexGenreType.Foreign))
                 categories.Add(TorznabCategoryId.Movies_Foreign);
@@ -31,13 +32,13 @@ public static class TorznabCategoryExtensions
 
         if (item.MediaType == PlexMediaType.Episode)
         {
-            var categories = new List<TorznabCategoryId>
-            {
-                TorznabCategoryId.TV,
-                isSd ? TorznabCategoryId.TV_SD
-                : isUhd ? TorznabCategoryId.TV_UHD
-                : TorznabCategoryId.TV_HD,
-            };
+            var categories = new List<TorznabCategoryId> { TorznabCategoryId.TV };
+            if (isSd)
+                categories.Add(TorznabCategoryId.TV_SD);
+            else if (isUhd)
+                categories.Add(TorznabCategoryId.TV_UHD);
+            else if (isHd)
+                categories.Add(TorznabCategoryId.TV_HD);
 
             if (item.GenreTypes.Contains(PlexGenreType.Foreign))
                 categories.Add(TorznabCategoryId.TV_Foreign);

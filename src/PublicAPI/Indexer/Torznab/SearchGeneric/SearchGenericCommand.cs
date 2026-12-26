@@ -62,7 +62,7 @@ public class SearchGenericCommandHandler : ICommandHandler<SearchGenericCommand,
             {
                 var movieCandidates = _dbContext.PlexMovies.Where(x => accessibleLibraryIds.Contains(x.PlexLibraryId));
                 if (!string.IsNullOrWhiteSpace(searchTitle))
-                    movieCandidates = movieCandidates.Where(x => EF.Functions.Like(x.SearchTitle, $"{searchTitle}%"));
+                    movieCandidates = movieCandidates.Where(x => x.SearchTitle.StartsWith(searchTitle));
                 if (imdbId is not null)
                     movieCandidates = movieCandidates.Where(x => x.Guid_IMDB == imdbId);
                 if (request.TmdbId > 0)
@@ -84,7 +84,7 @@ public class SearchGenericCommandHandler : ICommandHandler<SearchGenericCommand,
                     accessibleLibraryIds.Contains(x.PlexLibraryId)
                 );
                 if (!string.IsNullOrWhiteSpace(searchTitle))
-                    tvShowCandidates = tvShowCandidates.Where(x => EF.Functions.Like(x.SearchTitle, $"{searchTitle}%"));
+                    tvShowCandidates = tvShowCandidates.Where(x => x.SearchTitle.StartsWith(searchTitle));
                 if (imdbId is not null)
                     tvShowCandidates = tvShowCandidates.Where(x => x.Guid_IMDB == imdbId);
                 if (request.TmdbId > 0)
@@ -108,18 +108,17 @@ public class SearchGenericCommandHandler : ICommandHandler<SearchGenericCommand,
         if (query is null)
             return Result.Ok(TorznabSearchHelpers.CreateResponse(description, request.Offset, 0, []));
 
-        var total = await query.TagWith("Torznab/ActiveGeneric/Count").CountAsync(cancellationToken);
-        var rows = await query
-            .TagWith("Torznab/ActiveGeneric/Page")
-            .OrderForTorznab()
-            .Skip(request.Offset)
-            .Take(request.Limit)
-            .ToListAsync(cancellationToken);
         var requestedAttributes = TorznabSearchHelpers.GetRequestedAttributes(
             request.IncludeAllAttributes,
             request.Attributes
         );
-        var enrichedRows = await rows.EnrichFeedItemsAsync(_dbContext, requestedAttributes, cancellationToken);
+        var (total, enrichedRows) = await query.ReadPageAsync(
+            _dbContext,
+            request,
+            requestedAttributes,
+            "ActiveGeneric",
+            cancellationToken
+        );
         var baseUrl = _networkSettings.Url;
         var items = enrichedRows
             .Select(x => x.ToTorznabItem(request.Integration, request.ApiKey, baseUrl, requestedAttributes))

@@ -291,7 +291,13 @@ public class SearchGenericCommandUnitTests : BaseCommandUnitTest<SearchGenericCo
     }
 
     [Test]
-    public async Task ShouldReturnExactCrossMediaMatches_WhenTitlePrefixIsProvided()
+    [Arguments("matching", "different", "MATCHING")]
+    [Arguments("foo_bar", "fooxbar", "FOO_BAR")]
+    public async Task ShouldReturnExactCrossMediaMatches_WhenTitlePrefixIsProvided(
+        string target,
+        string control,
+        string query
+    )
     {
         // Arrange
         await SetupDatabase(47305, config =>
@@ -311,16 +317,16 @@ public class SearchGenericCommandUnitTests : BaseCommandUnitTest<SearchGenericCo
         var tvShows = await dbContext.PlexTvShows.OrderBy(x => x.Id).ToListAsync(CancellationToken);
         await dbContext
             .PlexMovies.Where(x => x.Id == movies[0].Id)
-            .ExecuteUpdateAsync(x => x.SetProperty(movie => movie.SearchTitle, "matching movie"), CancellationToken);
+            .ExecuteUpdateAsync(x => x.SetProperty(movie => movie.SearchTitle, $"{target} movie"), CancellationToken);
         await dbContext
             .PlexMovies.Where(x => x.Id == movies[1].Id)
-            .ExecuteUpdateAsync(x => x.SetProperty(movie => movie.SearchTitle, "different movie"), CancellationToken);
+            .ExecuteUpdateAsync(x => x.SetProperty(movie => movie.SearchTitle, $"{control} movie"), CancellationToken);
         await dbContext
             .PlexTvShows.Where(x => x.Id == tvShows[0].Id)
-            .ExecuteUpdateAsync(x => x.SetProperty(show => show.SearchTitle, "matching show"), CancellationToken);
+            .ExecuteUpdateAsync(x => x.SetProperty(show => show.SearchTitle, $"{target} show"), CancellationToken);
         await dbContext
             .PlexTvShows.Where(x => x.Id == tvShows[1].Id)
-            .ExecuteUpdateAsync(x => x.SetProperty(show => show.SearchTitle, "different show"), CancellationToken);
+            .ExecuteUpdateAsync(x => x.SetProperty(show => show.SearchTitle, $"{control} show"), CancellationToken);
         await dbContext
             .PlexMovieData.Where(x => x.PlexMovieId == movies[0].Id)
             .ExecuteUpdateAsync(
@@ -337,7 +343,7 @@ public class SearchGenericCommandUnitTests : BaseCommandUnitTest<SearchGenericCo
                 x => x.SetProperty(data => data.GeneratedFilename, "matching-episode.mkv"),
                 CancellationToken
             );
-        var command = CreateCommand(query: "MATCHING");
+        var command = CreateCommand(query: query);
 
         // Act
         var result = await ExecuteCommandAsync(command);

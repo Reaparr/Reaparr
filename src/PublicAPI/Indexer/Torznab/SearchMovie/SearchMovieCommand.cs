@@ -74,7 +74,7 @@ public class SearchMovieCommandHandler : ICommandHandler<SearchMovieCommand, Res
                     )
                 );
 
-            candidateMovieIds = candidateMovieIds.Where(x => EF.Functions.Like(x.SearchTitle, $"{searchTitle}%"));
+            candidateMovieIds = candidateMovieIds.Where(x => x.SearchTitle.StartsWith(searchTitle));
         }
 
         if (!string.IsNullOrWhiteSpace(request.ImdbId))
@@ -92,19 +92,13 @@ public class SearchMovieCommandHandler : ICommandHandler<SearchMovieCommand, Res
             .PlexMovieData.Where(x => candidateMovieIds.Select(movie => movie.Id).Contains(x.PlexMovieId))
             .ApplyTorznabCategories(request.Categories);
 
-        var total = await query.TagWith("Torznab/ActiveMovie/Count").CountAsync(cancellationToken);
-        var rows = await query
-            .TagWith("Torznab/ActiveMovie/Page")
-            .ProjectToTorznabFeedItems()
-            .OrderForTorznab()
-            .Skip(request.Offset)
-            .Take(request.Limit)
-            .ToListAsync(cancellationToken);
         var requestedAttributes = TorznabSearchHelpers.GetRequestedAttributes(
             request.IncludeAllAttributes,
             request.Attributes
         );
-        rows = await rows.EnrichFeedItemsAsync(_dbContext, requestedAttributes, cancellationToken);
+        var (total, rows) = await query
+            .ProjectToTorznabFeedItems()
+            .ReadPageAsync(_dbContext, request, requestedAttributes, "ActiveMovie", cancellationToken);
         var baseUrl = _networkSettings.Url;
         var isDevelopmentEnvironment = _appRuntimeInfo.IsDevelopmentEnvironment;
         var items = rows.Select(x =>

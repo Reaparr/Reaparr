@@ -34,9 +34,11 @@ public static class TorznabCategoryQueryExtensions
             || (
                 known.AsEnumerable().Contains((int)TorznabCategoryId.Movies_HD)
                 && x.Source != ReleaseSource.DVD
-                && (x.VideoQuality < VideoQuality.SubSD_144p || x.VideoQuality > VideoQuality.DVD)
-                && x.VideoQuality != VideoQuality.UHD_4K
-                && x.VideoQuality != VideoQuality.UHD_8K
+                && (
+                    x.VideoQuality == VideoQuality.HD
+                    || x.VideoQuality == VideoQuality.FullHD
+                    || x.VideoQuality == VideoQuality.QHD
+                )
             )
             || (
                 known.AsEnumerable().Contains((int)TorznabCategoryId.Movies_BluRay)
@@ -93,9 +95,11 @@ public static class TorznabCategoryQueryExtensions
             || (
                 known.AsEnumerable().Contains((int)TorznabCategoryId.TV_HD)
                 && x.Source != ReleaseSource.DVD
-                && (x.VideoQuality < VideoQuality.SubSD_144p || x.VideoQuality > VideoQuality.DVD)
-                && x.VideoQuality != VideoQuality.UHD_4K
-                && x.VideoQuality != VideoQuality.UHD_8K
+                && (
+                    x.VideoQuality == VideoQuality.HD
+                    || x.VideoQuality == VideoQuality.FullHD
+                    || x.VideoQuality == VideoQuality.QHD
+                )
             )
         );
     }

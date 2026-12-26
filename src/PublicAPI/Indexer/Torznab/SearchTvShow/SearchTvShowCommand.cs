@@ -75,7 +75,7 @@ public class SearchTvShowCommandHandler : ICommandHandler<SearchTvShowCommand, R
                     TorznabSearchHelpers.CreateResponse($"TV Search results for {request.Query}", request.Offset, 0, [])
                 );
 
-            candidateTvShows = candidateTvShows.Where(x => EF.Functions.Like(x.SearchTitle, $"{searchTitle}%"));
+            candidateTvShows = candidateTvShows.Where(x => x.SearchTitle.StartsWith(searchTitle));
         }
 
         if (!string.IsNullOrWhiteSpace(request.ImdbId))
@@ -101,19 +101,13 @@ public class SearchTvShowCommandHandler : ICommandHandler<SearchTvShowCommand, R
             )
             .ApplyTorznabCategories(request.Categories);
 
-        var total = await query.TagWith("Torznab/ActiveTv/Count").CountAsync(cancellationToken);
-        var rows = await query
-            .TagWith("Torznab/ActiveTv/Page")
-            .ProjectToTorznabFeedItems()
-            .OrderForTorznab()
-            .Skip(request.Offset)
-            .Take(request.Limit)
-            .ToListAsync(cancellationToken);
         var requestedAttributes = TorznabSearchHelpers.GetRequestedAttributes(
             request.IncludeAllAttributes,
             request.Attributes
         );
-        rows = await rows.EnrichFeedItemsAsync(_dbContext, requestedAttributes, cancellationToken);
+        var (total, rows) = await query
+            .ProjectToTorznabFeedItems()
+            .ReadPageAsync(_dbContext, request, requestedAttributes, "ActiveTv", cancellationToken);
         var baseUrl = _networkSettings.Url;
         var items = rows.Select(x => x.ToTorznabItem(request.Integration, request.ApiKey, baseUrl, requestedAttributes))
             .ToList();
