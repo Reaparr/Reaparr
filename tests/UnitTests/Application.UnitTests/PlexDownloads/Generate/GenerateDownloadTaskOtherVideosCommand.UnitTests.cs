@@ -6,13 +6,18 @@ public class GenerateDownloadTaskOtherVideosCommandUnitTests
     : BaseCommandUnitTest<GenerateDownloadTaskOtherVideosCommand>
 {
     [Test]
-    [Arguments(false, false)]
-    [Arguments(false, true)]
-    [Arguments(true, false)]
-    [Arguments(true, true)]
+    [Arguments(false, false, true)]
+    [Arguments(false, true, true)]
+    [Arguments(true, false, true)]
+    [Arguments(true, true, true)]
+    [Arguments(false, false, false)]
+    [Arguments(true, false, false)]
+    [Arguments(true, true, false, true)]
     public async Task ShouldPersistQueuedHierarchyAndUnresolvedDestinationMetadata_WhenVideoSelected(
         bool customDestination,
-        bool keepCompleted
+        bool keepCompleted,
+        bool savedFolder,
+        bool legacyPicker = false
     )
     {
         // Arrange
@@ -47,7 +52,10 @@ public class GenerateDownloadTaskOtherVideosCommandUnitTests
             customDestinationFolderPath: customDestination ? "relative/other-video/../target" : string.Empty
         )
         {
-            DestinationFolderPathId = folder.Id,
+            DestinationFolderPathId =
+                savedFolder ? folder.Id
+                : legacyPicker ? 0
+                : null,
         };
         var downloadRoot = (await dbContext.GetDownloadFolder()).DirectoryPath;
 
@@ -103,7 +111,7 @@ public class GenerateDownloadTaskOtherVideosCommandUnitTests
         file.DirectoryMeta.MusicArtistFolder.ShouldBe(string.Empty);
         file.DirectoryMeta.MusicAlbumFolder.ShouldBe(string.Empty);
         file.DirectoryMeta.PhotoFolder.ShouldBe(string.Empty);
-        file.DestinationFolderPathId.ShouldBe(folder.Id);
+        file.DestinationFolderPathId.ShouldBe(savedFolder ? folder.Id : (int?)null);
         var log = await dbContext.DownloadTaskOtherVideoFileLogs.SingleAsync(CancellationToken);
         log.DownloadTaskFileId.ShouldBe(file.Id);
         log.DownloadTaskOtherVideoId.ShouldBe(task.Id);
@@ -113,6 +121,47 @@ public class GenerateDownloadTaskOtherVideosCommandUnitTests
         (await dbContext.PlexOtherVideos.Select(x => x.Id).OrderBy(x => x).ToListAsync(CancellationToken)).ShouldBe(
             sources.Select(x => x.Id).Order()
         );
+    }
+
+    [Test]
+    public async Task ShouldRejectMissingDestinationWithoutQueuing_WhenSavedFolderNoLongerExists()
+    {
+        // Arrange
+        await SetupDatabase(62539, config =>
+        {
+            config.PlexOtherVideoLibraryCount = 1;
+            config.OtherVideoCount = 1;
+        });
+        var dbContext = IDbContext;
+        var source = await dbContext.PlexOtherVideos.SingleAsync(CancellationToken);
+        var missingId = await dbContext.FolderPaths.MaxAsync(x => x.Id, CancellationToken) + 1;
+        var request = new CreateDownloadTasksRequest(
+            [
+                new DownloadMediaDTO
+                {
+                    Type = PlexMediaType.OtherVideos,
+                    SelectionKind = null,
+                    PlexServerId = source.PlexServerId,
+                    PlexLibraryId = source.PlexLibraryId,
+                    MediaIds = [source.Id],
+                    Qualities = [],
+                },
+            ],
+            destinationFolderPathId: missingId
+        );
+
+        // Act
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
+            new GenerateDownloadTaskOtherVideosCommand(request)
+        );
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        result.ToResult().Has400BadRequestError().ShouldBeTrue();
+        (await dbContext.DownloadTaskOtherVideos.CountAsync(CancellationToken)).ShouldBe(0);
+        (await dbContext.DownloadTaskOtherVideoFiles.CountAsync(CancellationToken)).ShouldBe(0);
+        (await dbContext.DownloadTaskOtherVideoFileLogs.CountAsync(CancellationToken)).ShouldBe(0);
     }
 
     [Test]
