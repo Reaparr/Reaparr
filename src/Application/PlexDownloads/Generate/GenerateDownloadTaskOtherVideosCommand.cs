@@ -53,6 +53,15 @@ public class GenerateDownloadTaskOtherVideosCommandHandler
                 .Create400BadRequestResult("Other Video downloads do not support Sonarr or Radarr integrations.")
                 .LogError();
 
+        // Older dialogs used zero for a one-off directory, not a saved FolderPath.
+        if (request.DestinationFolderPathId == 0 && !string.IsNullOrWhiteSpace(request.CustomDestinationFolderPath))
+            request = request with { DestinationFolderPathId = null };
+        if (
+            request.DestinationFolderPathId is { } destinationId
+            && !await _dbContext.FolderPaths.AnyAsync(x => x.Id == destinationId, cancellationToken)
+        )
+            return ResultExtensions.Create400BadRequestResult("The selected destination folder does not exist.");
+
         _log.Here().Debug("Creating {MediaCount} Other Video download tasks", selections.Sum(x => x.MediaIds.Count));
         var rootTaskIds = new HashSet<Guid>();
         var allDownloadTasks = new List<DownloadTaskOtherVideo>();

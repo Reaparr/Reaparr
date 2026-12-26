@@ -459,7 +459,7 @@ for (const destination of ['default', 'override', 'custom'] as const) {
 				cy.getCy('directory-browser-confirm-button').should('not.be.disabled').click();
 				cy.getCy('download-confirmation-dialog').should('contain.text', folder.path);
 			}
-			createAndOpenQueue(commands, state.root, destination === 'override' ? state.overrideFolder.id : destination === 'custom' ? 0 : null, destination === 'custom' ? '/custom/originals' : '');
+			createAndOpenQueue(commands, state.root, destination === 'override' ? state.overrideFolder.id : null, destination === 'custom' ? '/custom/originals' : '');
 			cy.get('@pageData').then((data) => {
 				const { config } = data as unknown as { config: MockConfig };
 				const item = state.queue.downloads[0]!;

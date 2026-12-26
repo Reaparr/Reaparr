@@ -174,10 +174,10 @@ describe('DownloadConfirmation - family destinations and preview lifetime', () =
 		await wrapper.get('[data-cy="download-confirmation-submit"]').findAll('button')[0]!.trigger('click');
 		const latestPreviewRequest = previewRequests[previewRequests.length - 1];
 		expect(latestPreviewRequest).toMatchObject({
-			destinationFolderPathId: 0,
+			destinationFolderPathId: null,
 			customDestinationFolderPath: '/custom/personal-videos',
 		});
-		expect(wrapper.emitted('download')?.[0]?.[0]).toMatchObject({ destinationFolderPathId: 0, customDestinationFolderPath: '/custom/personal-videos' });
+		expect(wrapper.emitted('download')?.[0]?.[0]).toEqual(latestPreviewRequest);
 	});
 
 	test('Should treat a successful empty preview as an ineligible selection rather than a failed request', async () => {

@@ -345,13 +345,10 @@ function buildDownloadRequest(): DownloadPreviewRequest {
 	const destination = get(selectedFolderPath);
 	if (destination === 'inherit') return { downloadMedias: get(downloadMediaCommand), destinationFolderPathId: null, customDestinationFolderPath: '' };
 	const custom = destination.id === 0;
-	const customPath = custom ? destination.directory : '';
-	let destinationFolderPathId: number | null = destination.id;
-	if (custom && !customPath) destinationFolderPathId = null;
 	return {
 		downloadMedias: get(downloadMediaCommand),
-		destinationFolderPathId,
-		customDestinationFolderPath: customPath,
+		destinationFolderPathId: custom ? null : destination.id,
+		customDestinationFolderPath: custom ? destination.directory : '',
 	};
 }
 function onCustomDirectorySelected(path: FolderPathDTO): void {
