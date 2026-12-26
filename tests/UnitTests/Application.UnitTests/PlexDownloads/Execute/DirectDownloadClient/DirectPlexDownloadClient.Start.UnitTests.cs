@@ -21,6 +21,8 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         UnauthorizedStorage,
         WrappedUnauthorizedStorage,
         HttpRequest,
+        HttpServiceUnavailable,
+        HttpConnectionFailure,
         HttpUnauthorized,
         HttpIoException,
         IncompleteDownload,
@@ -2372,8 +2374,10 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
     [Arguments(CompletionFailureKind.UnauthorizedStorage, DomainDownloadStatus.Paused)]
     [Arguments(CompletionFailureKind.WrappedUnauthorizedStorage, DomainDownloadStatus.Paused)]
     [Arguments(CompletionFailureKind.HttpRequest, DomainDownloadStatus.Error)]
+    [Arguments(CompletionFailureKind.HttpServiceUnavailable, DomainDownloadStatus.ServerUnreachable)]
+    [Arguments(CompletionFailureKind.HttpConnectionFailure, DomainDownloadStatus.ServerUnreachable)]
     [Arguments(CompletionFailureKind.HttpUnauthorized, DomainDownloadStatus.AuthError)]
-    [Arguments(CompletionFailureKind.HttpIoException, DomainDownloadStatus.Error)]
+    [Arguments(CompletionFailureKind.HttpIoException, DomainDownloadStatus.ServerUnreachable)]
     [Arguments(CompletionFailureKind.IncompleteDownload, DomainDownloadStatus.Error)]
     [Arguments(CompletionFailureKind.StorageException, DomainDownloadStatus.StorageError)]
     [Arguments(CompletionFailureKind.Argument, DomainDownloadStatus.Error)]
@@ -2411,6 +2415,15 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
                 new UnauthorizedAccessException("Access denied.")
             ),
             CompletionFailureKind.HttpRequest => new HttpRequestException("Connection reset."),
+            CompletionFailureKind.HttpServiceUnavailable => new HttpRequestException(
+                "Unavailable",
+                null,
+                HttpStatusCode.ServiceUnavailable
+            ),
+            CompletionFailureKind.HttpConnectionFailure => new HttpRequestException(
+                "Connection failed",
+                new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionRefused)
+            ),
             CompletionFailureKind.HttpUnauthorized => new HttpRequestException(
                 "Unauthorized",
                 null,

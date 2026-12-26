@@ -106,6 +106,7 @@ public class DownloadJobListenerUnitTests : BaseUnitTest<DownloadJobListener>
 
     [Test]
     [Arguments(DownloadStatus.DownloadFinished, JobStatus.Failed, false)]
+    [Arguments(DownloadStatus.ServerUnreachable, JobStatus.Failed, false)]
     [Arguments(DownloadStatus.DownloadFinished, JobStatus.Cancelled, false)]
     [Arguments(DownloadStatus.DownloadFinished, JobStatus.Failed, true)]
     [Arguments(DownloadStatus.DownloadFinished, JobStatus.Cancelled, true)]

@@ -235,9 +235,27 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
     }
 
     [Test]
-    public async Task ShouldSetServerUnreachable_WhenDirectDownloadFailsMidDownload()
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task ShouldResumeAutomaticallyFromSavedOffset_WhenDirectDownloadFailsMidDownload(
+        bool responseEnded,
+        bool throwInsteadOfCallback
+    )
     {
         // Arrange
+        Exception failure = responseEnded
+            ? new HttpIOException(HttpRequestError.ResponseEnded, "The response ended prematurely.")
+            : new TimeoutException("timed out while downloading");
+        var payload = new byte[5 * 1024 * 1024];
+        new Random(8933).NextBytes(payload);
+        await using var server = new ResumeRangeServer(payload, RangeResponse.Honor);
+        var serverUrl = server.Url;
+        var progressPersisted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var retryRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowResume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        var urlRequests = new System.Collections.Concurrent.ConcurrentQueue<GetDirectDownloadUrlCommand>();
         var seed = new Seed(8933);
         using var container = await CreateContainer(seed, config =>
         {
@@ -248,8 +266,23 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
                 x.PlexMovieLibraryCount = 1;
                 x.MovieCount = 1;
                 x.MovieDownloadTasksCount = 1;
+                x.DownloadFileSizeInMb = 5;
             };
+            config.MockDownloadServiceFactory = file =>
+                configuration =>
+                {
+                    if (Interlocked.Increment(ref attempts) == 1)
+                        return BuildMidDownloadFailureDownloadService(
+                            file,
+                            failure,
+                            progressPersisted.Task,
+                            payload,
+                            throwInsteadOfCallback
+                        );
 
+                    configuration.ParallelDownload = false;
+                    return new DownloadService(configuration);
+                };
             config.OverrideServices = builder =>
             {
                 builder
@@ -258,41 +291,47 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
                             GetDirectDownloadUrlCommand,
                             Result<GetDirectDownloadUrlResult>
                         >(
-                            (_, _) =>
-                                Task.FromResult(
-                                    Result.Ok(
-                                        new GetDirectDownloadUrlResult(
-                                            "http://mock/direct-file.mkv",
-                                            new PlexServerToken("test-token", 1, "Test Account")
-                                        )
+                            async (command, token) =>
+                            {
+                                urlRequests.Enqueue(command);
+                                // Hold the automatic retry before it can replace the failed status or touch the partial.
+                                if (urlRequests.Count == 2)
+                                {
+                                    retryRequested.SetResult();
+                                    await allowResume.Task.WaitAsync(token);
+                                }
+                                return Result.Ok(
+                                    new GetDirectDownloadUrlResult(
+                                        serverUrl,
+                                        new PlexServerToken("test-token", 1, "Test Account")
                                     )
-                                )
+                                );
+                            }
                         )
                     )
                     .As<ICommandExecutor>()
                     .InstancePerDependency();
-
-                builder
-                    .Register(_ =>
-                        (Func<DownloadConfiguration, IDownloadService>)(
-                            _ => BuildMidDownloadTimeoutFailureDownloadService()
-                        )
-                    )
-                    .SingleInstance();
             };
         });
 
-        var downloadTasks = await container.DbContext.GetAllDownloadTasksByServerAsync(
-            cancellationToken: CancellationToken
-        );
-        downloadTasks.Count.ShouldBe(1);
-        var downloadTask = downloadTasks[0].Children.FirstOrDefault();
-        downloadTask.ShouldNotBeNull();
-
-        // Act
-        var client = container.GetApiClient();
+        using var before = container.DbContext;
+        var downloadTask = await before.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        downloadTask.DownloadStatus.ShouldBe(DownloadStatus.Queued);
+        downloadTask.DataReceived.ShouldBe(0);
+        downloadTask.DataTotal.ShouldBe(payload.LongLength);
+        downloadTask.DirectDownloadSnapshot.ShouldBeNull();
+        var key = downloadTask.ToKey();
+        var file = container.Resolve<IFile>();
+        file.Exists(downloadTask.DownloadFilePath).ShouldBeFalse();
+        file.Exists(downloadTask.DestinationFilePath).ShouldBeFalse();
+        (await before.IsServerOnline(key.PlexServerId)).ShouldBeTrue();
+        var jobs = container.MockProgressHubService.JobStatusUpdateList;
+        jobs.Where(x => x.JobType is JobTypes.DownloadJob or JobTypes.MoveDownloadFileJob).ShouldBeEmpty();
+        container.Resolve<IDownloadManagerSettings>().DownloadSegments = 2;
+        using var client = container.GetApiClient();
         await client.SignIn();
 
+        // Act
         var testResult = await client.PUTAsync<
             StartDownloadTaskEndpoint,
             StartDownloadTaskEndpointRequest,
@@ -300,48 +339,138 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         >(new StartDownloadTaskEndpointRequest { DownloadTaskGuid = downloadTask.Id });
 
         // Assert
-        testResult.Response.IsSuccessStatusCode.ShouldBeTrue(
-            await testResult.Response.Content.ReadAsStringAsync(CancellationToken)
-        );
+        testResult.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
         testResult.Result.IsSuccess.ShouldBeTrue();
-
+        testResult.Result.Errors.Count.ShouldBe(0);
         await WaitForDatabaseConditionAsync(
-            async () =>
+            async token =>
             {
-                using var dbContext = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
-                return await dbContext.DownloadTaskMovieFileLogs.AnyAsync(
+                using var db = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+                return await db.DownloadTaskMovieFile.AnyAsync(
                     x =>
-                        x.DownloadTaskFileId == downloadTask.Id
-                        && x.Status == DownloadStatus.ServerUnreachable
-                        && x.LogLevel == NotificationLevel.Error
-                        && x.Message.Contains("timed out while downloading"),
-                    CancellationToken
+                        x.Id == key.Id
+                        && x.DownloadStatus == DownloadStatus.Downloading
+                        && x.DataReceived == 2 * 1024 * 1024,
+                    token
                 );
             },
-            maxRetries: 60,
-            delayMs: 250
+            CancellationToken
         );
+        progressPersisted.SetResult();
+        var factory = container.Resolve<IReaparrDbContextFactory>();
+        var patches = container.MockDownloadHubService.DownloadPatchList;
+        try
+        {
+            await retryRequested.Task.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken);
+            using var dbContext = await factory.CreateAsync();
+            var persisted = await dbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+            (persisted.ToKey(), persisted.ParentId, persisted.DownloadStatus, persisted.DataReceived).ShouldBe(
+                (key, downloadTask.ParentId, DownloadStatus.ServerUnreachable, 2L * 1024 * 1024)
+            );
+            var snapshot = persisted.DirectDownloadSnapshot.ShouldNotBeNull();
+            snapshot.Chunks.ShouldHaveSingleItem().Position.ShouldBe(persisted.DataReceived);
+            (snapshot.FileName + snapshot.DownloadingFileExtension).ShouldBe(persisted.DownloadFilePath);
+            file.Exists(snapshot.FileName).ShouldBeFalse();
+            file.Exists(persisted.DestinationFilePath).ShouldBeFalse();
+            await using var partial = file.OpenRead(persisted.DownloadFilePath);
+            partial.Length.ShouldBe(payload.LongLength);
+            partial.Position = persisted.DataReceived - 1;
+            partial.ReadByte().ShouldBe(payload[persisted.DataReceived - 1]);
+            jobs.Where(x => x.JobType == JobTypes.MoveDownloadFileJob).ShouldBeEmpty();
+            DownloadTaskActions
+                .Convert(persisted.DownloadStatus)
+                .ShouldBe([
+                    DownloadActions.Details,
+                    DownloadActions.Start,
+                    DownloadActions.Stop,
+                    DownloadActions.Delete,
+                ]);
+            await WaitForDatabaseConditionAsync(() =>
+                patches.Any(p =>
+                    p.ServerId == key.PlexServerId
+                    && p.Upserts.Any(x =>
+                        x.Id == key.Id
+                        && x.Status == DownloadStatus.ServerUnreachable
+                        && x.DataReceived == persisted.DataReceived
+                    )
+                )
+            );
+        }
+        finally
+        {
+            allowResume.TrySetResult();
+        }
 
-        using var dbContext = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
-        var downloadTaskDb = await dbContext.GetDownloadTaskAsync(
-            downloadTask.Id,
-            cancellationToken: CancellationToken
+        await WaitForDownloadStatusAsync(container, key, DownloadStatus.Completed, CancellationToken);
+        await WaitForDatabaseConditionAsync(() =>
+            jobs.Any(x => x.JobType == JobTypes.MoveDownloadFileJob && x.Status == JobStatus.Completed)
+            && patches.Any(p =>
+                p.ServerId == key.PlexServerId
+                && p.Upserts.Any(x => x.Id == key.Id && x.Status == DownloadStatus.Completed && x.Percentage == 100)
+            )
         );
-        downloadTaskDb.ShouldNotBeNull();
-        downloadTaskDb.DownloadStatus.ShouldBeOneOf(DownloadStatus.ServerUnreachable, DownloadStatus.Downloading);
-
-        var logs = await dbContext
-            .DownloadTaskMovieFileLogs.Where(x => x.DownloadTaskFileId == downloadTask.Id)
-            .OrderBy(x => x.CreatedAt)
+        var downloads = jobs.Where(x => x.JobType == JobTypes.DownloadJob).ToList();
+        downloads
+            .Select(x => x.Status)
+            .ShouldBe([JobStatus.Started, JobStatus.Failed, JobStatus.Started, JobStatus.Completed]);
+        downloads[0].Id.ShouldBe(downloads[1].Id);
+        downloads[2].Id.ShouldBe(downloads[3].Id);
+        downloads[0].Id.ShouldNotBe(downloads[2].Id);
+        var moves = jobs.Where(x => x.JobType == JobTypes.MoveDownloadFileJob).ToList();
+        moves.Select(x => x.Status).ShouldBe([JobStatus.Started, JobStatus.Completed]);
+        moves[0].Id.ShouldBe(moves[1].Id);
+        var options = DefaultJsonSerializerOptions.ConfigStandard;
+        foreach (var update in downloads)
+            System
+                .Text.Json.JsonSerializer.Deserialize<DownloadJobPayload>(update.JsonString, options)
+                .ShouldNotBeNull()
+                .DownloadTaskKey.ShouldBe(key);
+        foreach (var update in moves)
+            System
+                .Text.Json.JsonSerializer.Deserialize<MoveDownloadFileJobPayload>(update.JsonString, options)
+                .ShouldNotBeNull()
+                .DownloadTaskKey.ShouldBe(key);
+        using var after = await factory.CreateAsync();
+        var completed = await after.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        (completed.ToKey(), completed.ParentId, completed.DownloadStatus).ShouldBe(
+            (key, downloadTask.ParentId, DownloadStatus.Completed)
+        );
+        (await after.GetDownloadStatusAsync(downloadTask.ToParentKey())).ShouldBe(DownloadStatus.Completed);
+        (completed.DataReceived, completed.DataTotal, completed.FileDataTransferred).ShouldBe(
+            (payload.LongLength, payload.LongLength, payload.LongLength)
+        );
+        completed.DestinationFilePath.ShouldBe(downloadTask.DestinationFilePath);
+        var delivered = await file.ReadAllBytesAsync(completed.DestinationFilePath, CancellationToken);
+        delivered.AsSpan().SequenceEqual(payload).ShouldBeTrue();
+        file.Exists(completed.DownloadFilePath).ShouldBeFalse();
+        file.Exists(completed.DownloadFilePath.RemoveReapTempSuffix()).ShouldBeFalse();
+        (await container.DownloadTaskScheduler.IsDownloading(key, CancellationToken)).ShouldBeFalse();
+        attempts.ShouldBe(2);
+        var expectedRequest = new GetDirectDownloadUrlCommand(key.PlexServerId, downloadTask.FileLocationUrl);
+        urlRequests.ToArray().ShouldBe([expectedRequest, expectedRequest]);
+        server.ProbeRequestCount.ShouldBe(1);
+        server.RequestedRanges.ToArray().ShouldBe([$"bytes={2 * 1024 * 1024}-{payload.Length - 1}"]);
+        server.FullRequestCount.ShouldBe(0);
+        var logs = await after
+            .DownloadTaskMovieFileLogs.Where(x => x.DownloadTaskFileId == key.Id)
+            .OrderBy(x => x.Id)
             .ToListAsync(CancellationToken);
-
-        logs.Any(x => x.Status == DownloadStatus.Downloading).ShouldBeTrue();
-        logs.Any(x => x.Status == DownloadStatus.ServerUnreachable).ShouldBeTrue();
-
-        var serverUnreachableLogs = logs.Where(x => x.Status == DownloadStatus.ServerUnreachable).ToList();
-        serverUnreachableLogs.ShouldContain(x =>
-            x.LogLevel == NotificationLevel.Error && x.Message.Contains("timed out while downloading")
-        );
+        var statuses = logs.Select(x => x.Status).ToList();
+        statuses
+            .Where((status, i) => i == 0 || status != statuses[i - 1])
+            .ShouldBe([
+                DownloadStatus.Queued,
+                DownloadStatus.Downloading,
+                DownloadStatus.ServerUnreachable,
+                DownloadStatus.Downloading,
+                DownloadStatus.DownloadFinished,
+                DownloadStatus.Moving,
+                DownloadStatus.MoveFinished,
+                DownloadStatus.Completed,
+            ]);
+        logs.Where(x => x.LogLevel == NotificationLevel.Error && x.Message.Contains(failure.Message))
+            .ShouldHaveSingleItem()
+            .Status.ShouldBe(DownloadStatus.ServerUnreachable);
     }
 
     [Test]
@@ -380,7 +509,10 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
     {
         // Arrange
         var payload = Enumerable.Range(0, 1024 * 1024).Select(x => (byte)(x % 251)).ToArray();
-        await using var server = new ResumeRangeServer(payload, truncate);
+        await using var server = new ResumeRangeServer(
+            payload,
+            truncate ? RangeResponse.Truncate : RangeResponse.Ignore
+        );
         var serverUrl = server.Url;
         var seed = new Seed(8934);
         using var container = await CreateContainer(seed, config =>
@@ -450,8 +582,8 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
                 },
             ],
             IsSupportDownloadInRange = true,
-            ETag = server.ETag,
-            LastModified = server.LastModified,
+            ETag = ResumeRangeServer.ETag,
+            LastModified = ResumeRangeServer.LastModified,
         };
         fileSystem.Directory.CreateDirectory(task.DownloadDirectory);
         await using (var partialFile = fileSystem.File.Create(task.DownloadFilePath))
@@ -604,6 +736,13 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         downloadTaskDb.DownloadStatus.ShouldBe(DownloadStatus.Completed);
     }
 
+    private enum RangeResponse
+    {
+        Honor,
+        Ignore,
+        Truncate,
+    }
+
     private sealed class ResumeRangeServer : IAsyncDisposable
     {
         private readonly byte[] _payload;
@@ -614,12 +753,12 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         public System.Collections.Concurrent.ConcurrentQueue<string> RequestedRanges { get; } = new();
         private int _fullRequestCount;
 
-        private readonly bool _truncate;
+        private readonly RangeResponse _response;
 
-        public ResumeRangeServer(byte[] payload, bool truncate)
+        public ResumeRangeServer(byte[] payload, RangeResponse response)
         {
             _payload = payload;
-            _truncate = truncate;
+            _response = response;
             _listener.Start();
             var port = ((IPEndPoint)_listener.LocalEndpoint).Port;
             Url = $"http://127.0.0.1:{port}/file.bin";
@@ -627,8 +766,8 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         }
 
         public string Url { get; }
-        public string ETag => "\"resume-test-etag\"";
-        public string LastModified => "Wed, 21 Oct 2015 07:28:00 GMT";
+        public static string ETag => "\"resume-test-etag\"";
+        public static string LastModified => "Wed, 21 Oct 2015 07:28:00 GMT";
         public int ProbeRequestCount => Volatile.Read(ref _probeRequestCount);
         public int FullRequestCount => Volatile.Read(ref _fullRequestCount);
 
@@ -667,7 +806,7 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
                     else if (requestLine.StartsWith("GET ", StringComparison.Ordinal))
                         Interlocked.Increment(ref _fullRequestCount);
 
-                    var sendRange = isProbe || (_truncate && hasRange);
+                    var sendRange = isProbe || (_response != RangeResponse.Ignore && hasRange);
                     var offset = 0;
                     if (sendRange)
                     {
@@ -686,7 +825,7 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
                         $"HTTP/1.1 {status}\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nContent-Length: {bodyLength}\r\n{contentRange}ETag: {ETag}\r\nLast-Modified: {LastModified}\r\nConnection: close\r\n\r\n";
                     await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(headers), cancellationToken);
                     // Close the first valid 206 after 32 bytes despite advertising the entire remaining range.
-                    var bytesToWrite = _truncate && offset == 17 ? 32 : bodyLength;
+                    var bytesToWrite = _response == RangeResponse.Truncate && offset == 17 ? 32 : bodyLength;
                     await stream.WriteAsync(_payload.AsMemory(offset, bytesToWrite), cancellationToken);
                 }
             }
@@ -798,13 +937,33 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         }
     }
 
-    private static IDownloadService BuildMidDownloadTimeoutFailureDownloadService()
+    private static IDownloadService BuildMidDownloadFailureDownloadService(
+        IFile file,
+        Exception failure,
+        Task progressPersisted,
+        ReadOnlyMemory<byte> payload,
+        bool throwInsteadOfCallback
+    )
     {
+        const int received = 2 * 1024 * 1024;
         var package = new DownloadPackage
         {
-            FileName = "mid-download-timeout.mkv",
-            TotalFileSize = 5 * 1024 * 1024,
-            Urls = ["http://mock/mid-download-timeout.mkv"],
+            TotalFileSize = payload.Length,
+            SaveProgress = received * 100.0 / payload.Length,
+            IsSupportDownloadInRange = true,
+            ETag = ResumeRangeServer.ETag,
+            LastModified = ResumeRangeServer.LastModified,
+            DownloadingFileExtension = FilePathExtensions.TempDownloadFileSuffix,
+            Chunks =
+            [
+                new Downloader.Chunk(0, payload.Length - 1)
+                {
+                    Id = "resume",
+                    Position = received,
+                    Timeout = 1000,
+                    MaxTryAgainOnFailure = 3,
+                },
+            ],
         };
 
         var mock = new Mock<IDownloadService>();
@@ -814,25 +973,34 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
 
         mock.Setup(x => x.DownloadFileTaskAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns<string, string, CancellationToken>(
-                async (_, _, cancellationToken) =>
+                async (url, targetPath, cancellationToken) =>
                 {
+                    package.FileName = targetPath;
+                    package.Urls = [url];
+                    await using (var partial = file.Create(targetPath + package.DownloadingFileExtension))
+                    {
+                        partial.SetLength(package.TotalFileSize);
+                        await partial.WriteAsync(payload[..received], cancellationToken);
+                    }
                     mock.Raise(
                         x => x.DownloadProgressChanged += null,
                         mock.Object,
                         new DownloadProgressChangedEventArgs("Main")
                         {
                             TotalBytesToReceive = package.TotalFileSize,
-                            ReceivedBytesSize = 2 * 1024 * 1024,
+                            ReceivedBytesSize = received,
                             BytesPerSecondSpeed = 512 * 1024,
                         }
                     );
 
-                    await Task.Delay(TimeSpan.FromMilliseconds(1200), cancellationToken);
+                    await progressPersisted.WaitAsync(cancellationToken);
+                    if (throwInsteadOfCallback)
+                        throw failure;
 
                     mock.Raise(
                         x => x.DownloadFileCompleted += null,
                         mock.Object,
-                        new AsyncCompletedEventArgs(new TimeoutException("timed out while downloading"), false, package)
+                        new AsyncCompletedEventArgs(failure, false, package)
                     );
                 }
             );
