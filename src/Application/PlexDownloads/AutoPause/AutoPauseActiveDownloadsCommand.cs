@@ -35,14 +35,40 @@ public class AutoPauseActiveDownloadsCommandHandler : ICommandHandler<AutoPauseA
         var totalPaused = 0;
         var pauseFailure = Result.Ok();
 
+        Result Cancelled(Result? cancellation = null)
+        {
+            cancellation ??= ResultExtensions.TaskIsCancelled(nameof(AutoPauseActiveDownloadsCommand));
+            return (pauseFailure.IsFailed ? Result.Merge(pauseFailure, cancellation) : cancellation).LogIfFailed();
+        }
+
         foreach (var plexServerId in plexServerIds)
         {
             for (var pass = 1; pass <= 2; pass++)
             {
-                var activeDownloads = await _downloadTaskScheduler.GetCurrentlyDownloadingKeysByServer(plexServerId);
-                var activeMoves = await _moveDownloadFileScheduler.GetCurrentlyMovingKeysByServer(plexServerId);
+                // The scheduler snapshots do not accept the host's shutdown token.
+                var downloads = await Result.Try(() =>
+                    _downloadTaskScheduler.GetCurrentlyDownloadingKeysByServer(plexServerId)
+                );
+                if (downloads.IsCancelled)
+                    return Cancelled(downloads.ToResult());
+                if (downloads.IsFailed)
+                    pauseFailure.WithErrors(downloads.Errors);
+                if (cancellationToken.IsCancellationRequested)
+                    return Cancelled();
 
-                foreach (var activeKey in activeDownloads.Concat(activeMoves).Distinct())
+                var moves = await Result.Try(() =>
+                    _moveDownloadFileScheduler.GetCurrentlyMovingKeysByServer(plexServerId)
+                );
+                if (moves.IsCancelled)
+                    return Cancelled(moves.ToResult());
+                if (moves.IsFailed)
+                    pauseFailure.WithErrors(moves.Errors);
+                if (cancellationToken.IsCancellationRequested)
+                    return Cancelled();
+
+                foreach (
+                    var activeKey in (downloads.ValueOrDefault ?? []).Concat(moves.ValueOrDefault ?? []).Distinct()
+                )
                 {
                     _log.Here()
                         .Information(
@@ -58,7 +84,7 @@ public class AutoPauseActiveDownloadsCommandHandler : ICommandHandler<AutoPauseA
                     );
 
                     if (pauseResult.IsCancelled)
-                        return pauseResult.LogIfFailed();
+                        return Cancelled(pauseResult);
 
                     if (pauseResult.IsFailed)
                     {
@@ -70,10 +96,12 @@ public class AutoPauseActiveDownloadsCommandHandler : ICommandHandler<AutoPauseA
                                 plexServerId
                             );
                         pauseFailure.WithErrors(pauseResult.Errors);
-                        continue;
                     }
+                    else
+                        totalPaused++;
 
-                    totalPaused++;
+                    if (cancellationToken.IsCancellationRequested)
+                        return Cancelled();
                 }
             }
         }

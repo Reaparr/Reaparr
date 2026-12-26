@@ -302,6 +302,21 @@ public class DashOutputFileNameCleanerUnitTests
     }
 
     [Test]
+    [Arguments("Movie.2024", "part101", "part102")]
+    [Arguments("Show.2024.S01E01", "part101", "part102")]
+    [Arguments("Movie.2024", "cd1", "cd2")]
+    [Arguments("Movie.2024", "part101.part101", "part101")]
+    public void ShouldKeepMultipartIdentity_WhenTrimmingReleaseNoise(string title, string first, string second)
+    {
+        foreach (var suffix in new[] { first, second })
+        {
+            var output = DashOutputFileNameCleaner.NormalizeForDashOutput($"{title}.BluRay.Group.{suffix}.mp4", 1080);
+            output.ShouldBe($"{title}.{suffix}.WEB-DL.1080p.mkv");
+            DashOutputFileNameCleaner.NormalizeForDashOutput(output, VideoQuality.FullHD).ShouldBe(output);
+        }
+    }
+
+    [Test]
     public void ShouldFallBackToDownloadName_WhenEveryTokenIsReleaseNoise()
     {
         // Act

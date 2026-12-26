@@ -68,8 +68,12 @@ public class GenerateDownloadTaskTvShowsCommandHandler
                 plexTvShowList.SelectMany(x => x.MediaIds).Distinct().Count()
             );
 
-        var report = new DownloadTaskCreationReport();
+        var seasons = new List<DownloadMediaDTO>();
         var request = command.Request;
+        var seasonPlacement = new Dictionary<int, bool>();
+        foreach (var selection in groupedList.Where(x => x.Type == PlexMediaType.Season))
+        foreach (var id in selection.MediaIds)
+            seasonPlacement[id] = selection.KeepCompletedInDownloadFolder;
 
         foreach (var downloadMediaDto in plexTvShowList)
         {
@@ -78,83 +82,44 @@ public class GenerateDownloadTaskTvShowsCommandHandler
                 .PlexTvShows.Include(x => x.Seasons.Where(season => season.Episodes.Any(e => e.MediaDataList.Any())))
                 .Where(x => mediaIds.Contains(x.Id))
                 .ToListAsync(cancellationToken);
-            if (plexTvShows.Count == 0)
-                continue;
-
-            var seasonsIds = new List<DownloadMediaDTO>();
-            var tvShowsToInsert = new List<DownloadTaskTvShow>();
-
             foreach (var tvShow in plexTvShows)
             {
                 if (tvShow.Seasons.Count == 0)
                     continue;
 
-                // Check if the tvShowDownloadTask has already been created
-                var downloadTaskTvShow = await _dbContext
-                    .DownloadTaskTvShow.AsTracking()
-                    .WhereIntegrationOwnershipMatches(request.Integration)
-                    .SingleOrDefaultAsync(
-                        x => x.PlexServerId == tvShow.PlexServerId && x.PlexApiRatingKey == tvShow.PlexApiRatingKey,
-                        cancellationToken
-                    );
-
-                if (downloadTaskTvShow is null)
+                foreach (
+                    var placement in tvShow.Seasons.GroupBy(x =>
+                        seasonPlacement.GetValueOrDefault(x.Id, downloadMediaDto.KeepCompletedInDownloadFolder)
+                    )
+                )
                 {
-                    tvShowsToInsert.Add(tvShow.MapToDownloadTask(request.Integration));
+                    seasons.Add(
+                        new DownloadMediaDTO
+                        {
+                            MediaIds = placement.Select(x => x.Id).ToList(),
+                            PlexLibraryId = tvShow.PlexLibraryId,
+                            PlexServerId = tvShow.PlexServerId,
+                            Type = PlexMediaType.Season,
+                            SelectionKind = null,
+                            Qualities = [],
+                            KeepCompletedInDownloadFolder = placement.Key,
+                        }
+                    );
                 }
-
-                var seasonIds = tvShow.Seasons.Select(x => x.Id).ToList();
-                var directEpisodeSelections = request
-                    .DownloadMedias.Where(x =>
-                        x.Type == PlexMediaType.Episode
-                        && x.PlexServerId == tvShow.PlexServerId
-                        && x.PlexLibraryId == tvShow.PlexLibraryId
-                    )
-                    .ToList();
-                seasonsIds.AddRange(directEpisodeSelections);
-                seasonsIds.Add(
-                    new DownloadMediaDTO
-                    {
-                        MediaIds = seasonIds,
-                        PlexLibraryId = tvShow.PlexLibraryId,
-                        PlexServerId = tvShow.PlexServerId,
-                        Type = PlexMediaType.Season,
-                        SelectionKind = null,
-                        Qualities = [],
-                        KeepCompletedInDownloadFolder = downloadMediaDto.KeepCompletedInDownloadFolder,
-                    }
-                );
             }
-            if (seasonsIds.Count == 0)
-                continue;
-
-            // Insert the tvShowDownloadTask into the database
-            _dbContext.DownloadTaskTvShow.AddRange(tvShowsToInsert);
-            await _dbContext.SaveChangesAsync(cancellationToken);
-            report = report with
-            {
-                TvShows = report.TvShows + tvShowsToInsert.Count,
-                RootTaskIds = report.RootTaskIds.Concat(tvShowsToInsert.Select(x => x.Id)).Distinct().ToArray(),
-            };
-
-            // Create seasons downloadTasks
-            var seasonsResult = await _commandExecutor.Send(
-                new GenerateDownloadTaskTvShowSeasonsCommand(
-                    new CreateDownloadTasksRequest(
-                        seasonsIds,
-                        request.DestinationFolderPathId,
-                        request.CustomDestinationFolderPath,
-                        request.Integration
-                    )
-                ),
-                cancellationToken
-            );
-            if (seasonsResult.IsFailed)
-                return seasonsResult.LogError();
-
-            report += seasonsResult.Value;
         }
 
-        return Result.Ok(report);
+        if (seasons.Count == 0)
+            return Result.Ok(new DownloadTaskCreationReport());
+
+        // Dispatch every placement group together so a later failure cannot strand an earlier group.
+        seasons.AddRange(request.DownloadMedias.Where(x => x.Type == PlexMediaType.Episode));
+        return await _commandExecutor.Send(
+            new GenerateDownloadTaskTvShowSeasonsCommand(request with { DownloadMedias = seasons })
+            {
+                SelectionType = PlexMediaType.TvShow,
+            },
+            cancellationToken
+        );
     }
 }

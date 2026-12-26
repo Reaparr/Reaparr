@@ -34,6 +34,10 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
     [Arguments(DownloadStatus.MoveFinished, DownloadStatus.AutoMovePaused)]
     [Arguments(DownloadStatus.MoveFinished, DownloadStatus.Paused)]
     [Arguments(DownloadStatus.DownloadFinished, DownloadStatus.Paused)]
+    [Arguments(DownloadStatus.Downloading, DownloadStatus.MovePaused)]
+    [Arguments(DownloadStatus.Queued, DownloadStatus.AutoMovePaused)]
+    [Arguments(DownloadStatus.Stopped, DownloadStatus.MovePaused)]
+    [Arguments(DownloadStatus.Paused, DownloadStatus.MovePaused)]
     [Arguments(DownloadStatus.Paused, DownloadStatus.AutoPaused)]
     [Arguments(DownloadStatus.MovePaused, DownloadStatus.AutoMovePaused)]
     public async Task ShouldIgnoreLatePause_WhenFileAdvancedBeforeDispatch(DownloadStatus current, DownloadStatus pause)
@@ -44,6 +48,8 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
         var file = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
         file.DownloadStatus = current;
         file.DataReceived = file.DataTotal = 5000;
+        file.DownloadSpeed = current == DownloadStatus.Downloading ? 128 : 0;
+        file.TimeRemaining = current == DownloadStatus.Downloading ? 12 : 0;
         await db.SaveChangesAsync(CancellationToken);
         await db.DetermineDownloadStatus(file.ToKey(), CancellationToken);
         var dispatcher = Sut;
@@ -59,6 +65,11 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
             (file.ParentId, current, file.Id, current, 5000L)
         );
         dispatcher.GetLifecycleRevision(file.Id).ShouldBe(0L);
+        var saved = await db.DownloadTaskMovieFile.AsNoTracking().SingleAsync(CancellationToken);
+        (saved.DownloadStatus, saved.DownloadSpeed, saved.TimeRemaining).ShouldBe(
+            (current, file.DownloadSpeed, file.TimeRemaining)
+        );
+        Mock.Mock<INotificationIntegration>().VerifyNoOtherCalls();
         (
             await db.DownloadTaskMovieFileLogs.Where(x => x.Status == pause).ToListAsync(CancellationToken)
         ).ShouldBeEmpty();

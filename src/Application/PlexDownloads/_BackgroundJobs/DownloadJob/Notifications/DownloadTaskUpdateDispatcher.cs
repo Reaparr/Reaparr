@@ -79,8 +79,8 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
     /// <inheritdoc />
     public async Task<DownloadSnapshotDTO> GetSnapshotAsync(CancellationToken cancellationToken = default)
     {
-        // Patches read committed data before taking a sequence. Capture the watermark before
-        // reading so the client replays any patches that race with this snapshot.
+        // A patch reserves its sequence before reading its roots. A later snapshot will therefore
+        // supersede even a pre-clear patch still waiting for another server's hub send.
         var watermark = _sequenceByServer.ToDictionary(x => x.Key, x => x.Value);
         using var dbContext = await _dbContextFactory.CreateAsync();
         var downloads = await dbContext.GetDownloadSnapshotByServerAsync(cancellationToken: cancellationToken);
@@ -253,11 +253,12 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                     && currentStatus is DownloadStatus.Paused or DownloadStatus.MovePaused
                 )
                     return Result.Ok();
-                if (
-                    newStatus is DownloadStatus.Paused or DownloadStatus.AutoPaused
-                    && currentStatus.Value.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer
-                )
-                    return Result.Ok();
+                if (pausing)
+                {
+                    var movePause = newStatus is DownloadStatus.MovePaused or DownloadStatus.AutoMovePaused;
+                    if (movePause != (currentStatus.Value.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer))
+                        return Result.Ok();
+                }
 
                 expectedStatus ??=
                     output is not null ? DownloadStatus.MoveFinished
@@ -320,18 +321,22 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                         }
                     }
                     AdvanceLifecycleRevision(key.Id);
-                    await LogStatusChangeAsync(dbContext, key, newStatus, cancellationToken);
+                    // A committed status must reach its ancestors even if the caller goes away.
+                    await LogStatusChangeAsync(dbContext, key, newStatus, CancellationToken.None);
                     ResetProgressJourneyTrackingIfNeeded(key.Id, newStatus);
 
-                    if (newStatus is DownloadStatus.Paused or DownloadStatus.AutoPaused)
-                        await dbContext.ClearDownloadSpeed(key, cancellationToken);
+                    if (pausing)
+                        await dbContext.ClearDownloadSpeed(key, CancellationToken.None);
                 }
                 else
                 {
                     // A second manual pause supersedes a pending resume even when the file is still paused.
                     if (
-                        newStatus == DownloadStatus.Paused
-                        && key.Type is DownloadTaskType.MovieData or DownloadTaskType.EpisodeData
+                        (newStatus == DownloadStatus.MovePaused && key.Type.IsDownloadable())
+                        || (
+                            newStatus == DownloadStatus.Paused
+                            && key.Type is DownloadTaskType.MovieData or DownloadTaskType.EpisodeData
+                        )
                     )
                         AdvanceLifecycleRevision(key.Id);
 
@@ -355,7 +360,10 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                     );
                     refresh.LogIfFailed();
                 }
-                var changedParentStatuses = await dbContext.DetermineDownloadStatus(key, cancellationToken);
+                var changedParentStatuses = await dbContext.DetermineDownloadStatus(
+                    key,
+                    committed ? CancellationToken.None : cancellationToken
+                );
                 var rootKey = await dbContext.GetRootDownloadTaskKeyAsync(key, cancellationToken: cancellationToken);
                 if (rootKey is null)
                     return Result.Ok();
@@ -845,13 +853,13 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
             foreach (var (serverId, deletedIds) in deletedIdsByServer)
             {
                 var sequence = _sequenceByServer.AddOrUpdate(serverId, 1, (_, current) => current + 1);
-                await _downloadHubService.SendDownloadPatchAsync(
-                    serverId,
-                    sequence,
-                    upserts: [],
-                    deletedIds: deletedIds,
-                    cancellationToken
+                // Each server's deletion is already committed and has no later progress tick to retry it.
+                var send = await Result.Try(() =>
+                    _downloadHubService.SendDownloadPatchAsync(serverId, sequence, [], deletedIds, cancellationToken)
                 );
+                send.LogIfFailed();
+                if (cancellationToken.IsCancellationRequested)
+                    return;
             }
         }
         finally
@@ -902,6 +910,10 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
             // publication gate so unrelated mutations do not serialize behind clients.
             var result = await Result.Try(async Task () =>
             {
+                // Reserve the entire batch before materialization, not one server at a time during delivery.
+                foreach (var serverId in changedNodeIdsByScope.Keys.Select(scope => scope.PlexServerId).Distinct())
+                    _sequenceByServer.AddOrUpdate(serverId, 1, (_, current) => current + 1);
+
                 var roots = await GetDownloadProgressRootTasksAsync(
                     dbContext,
                     changedNodeIdsByScope.Keys.Select(scope => scope.RootKey).ToArray(),
@@ -940,10 +952,9 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
 
                 foreach (var (serverId, upserts) in upsertsByServer)
                 {
-                    var sequence = _sequenceByServer.AddOrUpdate(serverId, 1, (_, current) => current + 1);
                     await _downloadHubService.SendDownloadPatchAsync(
                         serverId,
-                        sequence,
+                        _sequenceByServer[serverId],
                         upserts,
                         deletedIds: null,
                         cancellationToken

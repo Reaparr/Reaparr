@@ -94,11 +94,13 @@ public class MoveDownloadFileJobQueue : IMoveDownloadFileQueue
                 Type = DownloadTaskType.OtherVideoData,
                 x.CreatedAt,
             });
+        var activeServers = dbContext.PlexServers.IgnoreIsEnabledFilter();
         var key = await movieCandidates
             .Concat(episodeCandidates)
             .Concat(photoCandidates)
             .Concat(musicCandidates)
             .Concat(otherVideoCandidates)
+            .Where(x => activeServers.Any(server => server.Id == x.PlexServerId))
             .OrderBy(x => x.CreatedAt)
             .Select(x => new DownloadTaskKey
             {

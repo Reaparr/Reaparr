@@ -196,7 +196,47 @@ public class CreateDownloadTasksEndpointRawSelectionIntegrationTests : BaseInteg
     }
 
     [Test]
-    public async Task ShouldPreviewMovieSelection_WhenRawClientPayloadUsesExplicitNullSelectionKind()
+    [Arguments("downloadMedias", "null")]
+    [Arguments("downloadMedias", "[]")]
+    [Arguments("downloadMedias", "[null]")]
+    [Arguments("qualities", "[null]")]
+    public async Task ShouldRejectMalformedSelectionsBeforePreviewOrCreation(string field, string value)
+    {
+        // Arrange
+        using var container = await CreateMediaContainerAsync(PlexMediaType.Movie);
+        using var context = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+        var movie = await context.PlexMovies.SingleAsync(CancellationToken);
+        await PauseServerAsync(container, movie.PlexServerId);
+        var request = System.Text.Json.Nodes.JsonNode.Parse(CreateMovieRequestJson(movie))!;
+        var owner = field == "downloadMedias" ? request : request["downloadMedias"]![0]!;
+        owner[field] = System.Text.Json.Nodes.JsonNode.Parse(value);
+        var json = request.ToJsonString();
+        using var client = container.GetApiClient();
+        await client.SignIn();
+
+        // Act
+        using var previewResponse = await PostRawJsonAsync(client, "/preview", json);
+        using var createResponse = await PostRawJsonAsync(client, "/create", json);
+
+        // Assert
+        previewResponse.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        createResponse.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        var preview = await previewResponse.Deserialize<DownloadPreviewContainerDTO>();
+        var create = await createResponse.Deserialize<DownloadTaskCreationReportDTO>();
+        (preview.IsSuccess, preview.Errors.Count).ShouldBe((false, 1));
+        (create.IsSuccess, create.Errors.Count).ShouldBe((false, 1));
+        preview.Value.ShouldBeNull();
+        create.Value.ShouldBeNull();
+        using var persisted = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+        (await persisted.DownloadTaskMovie.CountAsync(CancellationToken)).ShouldBe(0);
+        (await persisted.DownloadTaskMovieFile.CountAsync(CancellationToken)).ShouldBe(0);
+        (await persisted.DownloadTaskMovieFileLogs.CountAsync(CancellationToken)).ShouldBe(0);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldPreviewMovieSelection_WhenRawClientPayloadUsesExplicitNullSelectionKind(bool nullQualities)
     {
         // Arrange
         using var container = await CreateMediaContainerAsync(PlexMediaType.Movie);
@@ -207,7 +247,7 @@ public class CreateDownloadTasksEndpointRawSelectionIntegrationTests : BaseInteg
         await client.SignIn();
 
         // Act
-        using var response = await PostRawJsonAsync(client, "/preview", CreateMovieRequestJson(movie));
+        using var response = await PostRawJsonAsync(client, "/preview", CreateMovieRequestJson(movie, nullQualities));
         var result = await response.Deserialize<DownloadPreviewContainerDTO>();
 
         // Assert
@@ -227,7 +267,9 @@ public class CreateDownloadTasksEndpointRawSelectionIntegrationTests : BaseInteg
     }
 
     [Test]
-    public async Task ShouldQueueMovieSelection_WhenRawClientPayloadUsesExplicitNullSelectionKind()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldQueueMovieSelection_WhenRawClientPayloadUsesExplicitNullSelectionKind(bool nullQualities)
     {
         // Arrange
         using var container = await CreateMediaContainerAsync(PlexMediaType.Movie);
@@ -240,7 +282,7 @@ public class CreateDownloadTasksEndpointRawSelectionIntegrationTests : BaseInteg
         await client.SignIn();
 
         // Act
-        using var response = await PostRawJsonAsync(client, "/create", CreateMovieRequestJson(movie));
+        using var response = await PostRawJsonAsync(client, "/create", CreateMovieRequestJson(movie, nullQualities));
         var result = await response.Deserialize<DownloadTaskCreationReportDTO>();
 
         // Assert
@@ -287,13 +329,13 @@ public class CreateDownloadTasksEndpointRawSelectionIntegrationTests : BaseInteg
         }.ShouldAllBe(x => !fileSystem.File.Exists(x));
     }
 
-    private static string CreateMovieRequestJson(PlexMovie movie) =>
+    private static string CreateMovieRequestJson(PlexMovie movie, bool nullQualities = false) =>
         CreateDownloadRequestJson(
             new DownloadMediaDTO
             {
                 Type = PlexMediaType.Movie,
                 SelectionKind = null,
-                Qualities = [],
+                Qualities = nullQualities ? null! : [],
                 MediaIds = [movie.Id],
                 PlexServerId = movie.PlexServerId,
                 PlexLibraryId = movie.PlexLibraryId,
@@ -311,7 +353,7 @@ public class CreateDownloadTasksEndpointRawSelectionIntegrationTests : BaseInteg
         var media = new System.Text.Json.Nodes.JsonObject
         {
             ["mediaIds"] = System.Text.Json.JsonSerializer.SerializeToNode(selection.MediaIds),
-            ["qualities"] = new System.Text.Json.Nodes.JsonArray(),
+            ["qualities"] = System.Text.Json.JsonSerializer.SerializeToNode(selection.Qualities),
             ["type"] = selection.Type.ToString(),
             ["plexServerId"] = selection.PlexServerId,
             ["plexLibraryId"] = selection.PlexLibraryId,

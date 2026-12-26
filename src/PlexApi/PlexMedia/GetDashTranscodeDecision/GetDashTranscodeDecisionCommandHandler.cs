@@ -9,9 +9,9 @@ public class GetDashTranscodeDecisionCommandValidator : AbstractValidator<GetDas
     {
         RuleFor(x => x.PlexServerId).GreaterThan(0);
         RuleFor(x => x.DecisionRequest).NotNull();
-        RuleFor(x => x.DecisionRequest.TranscodeSessionId).NotEmpty();
-        RuleFor(x => x.DecisionRequest.PlexSessionId).NotEmpty();
-        RuleFor(x => x.DecisionRequest.ClientIdentifier).NotEmpty();
+        RuleFor(x => x.TranscodeSessionId).NotEmpty();
+        RuleFor(x => x.PlexSessionId).NotEmpty();
+        RuleFor(x => x.ClientIdentifier).NotEmpty();
     }
 }
 
@@ -50,15 +50,6 @@ public class GetDashTranscodeDecisionCommandHandler
         var connectionResult = await _dbContext.ChoosePlexServerConnection(command.PlexServerId, cancellationToken);
         if (connectionResult.IsCancelledOrFailed)
             return connectionResult.ToResult();
-        var decisionRequest = command.DecisionRequest;
-        var makeDecisionRequest = decisionRequest.ToMakeDecisionRequest();
-
-        var debugDecisionUrl = new Url(connectionResult.Value.Url)
-            .AppendPathSegment("video/:/transcode/universal/decision")
-            .ApplyDashTranscodeQueryParams(makeDecisionRequest, token.AuthToken)
-            .ToString();
-
-        _log.Here().Information("Requesting Plex transcode decision URL: {Url}", debugDecisionUrl);
 
         using var client = _plexApiClientFactory.CreateClient(
             token.AuthToken,
@@ -67,9 +58,35 @@ public class GetDashTranscodeDecisionCommandHandler
                 ConnectionUrl = connectionResult.Value.Url,
                 Timeout = 30,
                 RetryCount = 0,
-                ClientId = makeDecisionRequest.ClientIdentifier,
+                ClientId = command.ClientIdentifier,
             }
         );
+
+        // Plex takes positions, not IDs. The server may have reordered versions since this file was queued.
+        var selection = command.DecisionRequest;
+        var ratingKey = selection.PlexApiRatingKey.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var details = await client
+            .Content.GetMetadataItemAsync(ratingKey, cancellationToken: cancellationToken)
+            .ToResponse();
+        if (details.IsCancelledOrFailed)
+            return await HandlePlexFailureAsync(details.ToResult(), token, cancellationToken);
+
+        var versions = details.Value.MediaContainer?.Metadata?.FirstOrDefault(x => x.RatingKey == ratingKey)?.Media;
+        var mediaIndex = versions?.FindIndex(x => x.Id == selection.PlexApiMediaId) ?? -1;
+        var partIndex =
+            mediaIndex < 0 ? -1 : versions![mediaIndex].Part?.FindIndex(x => x.Id == selection.PlexApiPartId) ?? -1;
+        if (partIndex < 0)
+            return ResultExtensions
+                .EntityNotFound("Plex media part", $"{ratingKey}/{selection.PlexApiMediaId}/{selection.PlexApiPartId}")
+                .LogWarning();
+
+        var makeDecisionRequest = command.ToMakeDecisionRequest(mediaIndex, partIndex);
+        var debugDecisionUrl = new Url(connectionResult.Value.Url)
+            .AppendPathSegment("video/:/transcode/universal/decision")
+            .ApplyDashTranscodeQueryParams(makeDecisionRequest, token.AuthToken)
+            .ToString();
+
+        _log.Here().Information("Requesting Plex transcode decision URL: {Url}", debugDecisionUrl);
         var decisionResponse = await client
             .Transcoder.MakeDecisionAsync(
                 makeDecisionRequest.TranscodeType,
@@ -105,21 +122,7 @@ public class GetDashTranscodeDecisionCommandHandler
             )
             .ToResponse();
         if (decisionResponse.IsCancelledOrFailed)
-        {
-            if (decisionResponse.HasPlex401UnauthorizedError())
-            {
-                var publishResult = await Result.Try(() =>
-                    _eventPublisher.PublishAsync(
-                        new PlexAccountInvalidatedNotification(token.PlexAccountId, token.PlexAccountDisplayName),
-                        Mode.WaitForAll,
-                        cancellationToken
-                    )
-                );
-                publishResult.LogIfFailed();
-            }
-
-            return decisionResponse.ToResult();
-        }
+            return await HandlePlexFailureAsync(decisionResponse.ToResult(), token, cancellationToken);
 
         var mediaContainer = decisionResponse.Value.MediaContainer;
         if (mediaContainer is null)
@@ -138,6 +141,8 @@ public class GetDashTranscodeDecisionCommandHandler
 
         var summary = new GetDashTranscodeDecisionResult
         {
+            MediaIndex = mediaIndex,
+            PartIndex = partIndex,
             GeneralDecisionCode = mediaContainer.GeneralDecisionCode?.ToString() ?? "unknown",
             GeneralDecisionText = mediaContainer.GeneralDecisionText ?? "unknown",
             TranscodeDecisionCode = mediaContainer.TranscodeDecisionCode?.ToString() ?? "unknown",
@@ -222,8 +227,8 @@ public class GetDashTranscodeDecisionCommandHandler
                 summary.GeneralDecisionText,
                 summary.TranscodeDecisionCode,
                 summary.TranscodeDecisionText,
-                decisionRequest.TranscodeSessionId,
-                decisionRequest.PlexSessionId
+                command.TranscodeSessionId,
+                command.PlexSessionId
             );
 
         _log.Here()
@@ -274,6 +279,27 @@ public class GetDashTranscodeDecisionCommandHandler
         }
 
         return Result.Ok(summary);
+    }
+
+    private async Task<Result> HandlePlexFailureAsync(
+        Result failure,
+        PlexServerToken token,
+        CancellationToken cancellationToken
+    )
+    {
+        if (failure.HasPlex401UnauthorizedError())
+        {
+            var publishResult = await Result.Try(() =>
+                _eventPublisher.PublishAsync(
+                    new PlexAccountInvalidatedNotification(token.PlexAccountId, token.PlexAccountDisplayName),
+                    Mode.WaitForAll,
+                    cancellationToken
+                )
+            );
+            publishResult.LogIfFailed();
+        }
+
+        return failure;
     }
 
     private static bool IsVideoStream(int? streamType) => streamType == (int)StreamType.Video;

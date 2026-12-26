@@ -233,4 +233,170 @@ public class DownloadTaskLogsEndpointIntegrationTests : BaseIntegrationTests
             .Select(x => (x.Id, x.ParentId, x.DownloadStatus))
             .ShouldBe(files.OrderBy(x => x.Id).Select(x => (x.Id, x.ParentId, DownloadStatus.Paused)));
     }
+
+    [Test]
+    public async Task ShouldReadAndClearOnlyNestedPhotoFolderLogs_WhenWrongScopesAndSiblingRootsExist()
+    {
+        // Arrange
+        using var container = await CreateContainer(62334, config =>
+        {
+            config.DatabaseOptions = options =>
+            {
+                options.PlexServerCount = 1;
+                options.PlexPhotoLibraryCount = 1;
+                options.PhotoFolderDownloadTasksCount = 2;
+                options.PhotoImageDownloadTasksCount = 1;
+            };
+        });
+        using var db = container.DbContext;
+        var roots = await db
+            .DownloadTaskPhotoFolders.AsTracking()
+            .Include(x => x.Files)
+            .Where(x => x.ParentId == null)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        roots.Count.ShouldBe(2);
+        var root = roots[0];
+        var siblingRoot = roots[1];
+        root.Files.Count.ShouldBe(1);
+        siblingRoot.Files.Count.ShouldBe(1);
+
+        var child = FakeData.GetDownloadTaskPhotoFolder(new Seed(90201)).Generate();
+        child.ParentId = root.Id;
+        child.Parent = root;
+        child.RelativePath = "nested";
+        var grandchild = FakeData.GetDownloadTaskPhotoFolder(new Seed(90202)).Generate();
+        grandchild.ParentId = child.Id;
+        grandchild.Parent = child;
+        grandchild.RelativePath = "nested/deeper";
+        child.Children.Add(grandchild);
+        new List<DownloadTaskPhotoFolder> { child }.SetRelationshipIds(root.PlexServerId, root.PlexLibraryId);
+        db.DownloadTaskPhotoFolders.Add(child);
+        await db.SaveChangesAsync(CancellationToken);
+        child.Files.Count.ShouldBe(1);
+        grandchild.Files.Count.ShouldBe(1);
+        var rootFile = root.Files.Single();
+        var childFile = child.Files.Single();
+        var grandchildFile = grandchild.Files.Single();
+        var siblingFile = siblingRoot.Files.Single();
+
+        var files = new[] { rootFile, childFile, grandchildFile, siblingFile };
+        foreach (var file in files)
+            (await db.SetDownloadStatus(file.ToKey(), DownloadStatus.Paused)).ShouldBe(1);
+        await db.CreateDownloadClientLog(
+            rootFile.ToKey(),
+            NotificationLevel.Information,
+            DownloadStatus.Paused,
+            "root"
+        );
+        await db.CreateDownloadClientLog(childFile.ToKey(), NotificationLevel.Warning, DownloadStatus.Paused, "child");
+        await db.CreateDownloadClientLog(
+            grandchildFile.ToKey(),
+            NotificationLevel.Error,
+            DownloadStatus.Error,
+            "grandchild"
+        );
+        await db.CreateDownloadClientLog(
+            siblingFile.ToKey(),
+            NotificationLevel.Warning,
+            DownloadStatus.Error,
+            "sibling"
+        );
+        await db.CreateDownloadClientLog(
+            rootFile.ToKey(),
+            NotificationLevel.Information,
+            DownloadStatus.Paused,
+            "root latest"
+        );
+        var logs = await db.DownloadTaskPhotoImageFileLogs.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        logs.Select(x => x.Message).ShouldBe(["root", "child", "grandchild", "sibling", "root latest"]);
+        using var client = container.GetApiClient();
+        await client.SignIn();
+        var route = $"{ApiRoutes.DownloadController}/logs";
+        var scope = $"plexServerId={root.PlexServerId}&plexLibraryId={root.PlexLibraryId}";
+        var rootRoute = $"{route}/{root.Id}/?type=PhotoFolder&{scope}";
+        var childRoute = $"{route}/{child.Id}/?type=PhotoFolder&{scope}";
+        var siblingRoute = $"{route}/{siblingRoot.Id}/?type=PhotoFolder&{scope}";
+
+        // Act
+        foreach (
+            var wrongRoute in new[]
+            {
+                $"{route}/{root.Id}/?type=PhotoFolder&plexServerId={root.PlexServerId + 1}&plexLibraryId={root.PlexLibraryId}",
+                $"{route}/{root.Id}/?type=PhotoFolder&plexServerId={root.PlexServerId}&plexLibraryId={root.PlexLibraryId + 1}",
+                $"{route}/{root.Id}/?type=PhotoAsset&{scope}",
+                $"{route}/{rootFile.Id}/?type=PhotoFolder&{scope}",
+            }
+        )
+        {
+            using var read = await client.GetAsync(wrongRoute, CancellationToken);
+            read.StatusCode.ShouldBe(HttpStatusCode.OK);
+            var body = await read.Deserialize<List<DownloadTaskLogDTO>>();
+            (body.IsSuccess, body.Errors.Count).ShouldBe((true, 0));
+            body.Value.ShouldNotBeNull().ShouldBeEmpty();
+            using var delete = await client.DeleteAsync(wrongRoute, CancellationToken);
+            delete.StatusCode.ShouldBe(HttpStatusCode.OK);
+            var result = await delete.Deserialize<int>();
+            (result.IsSuccess, result.Errors.Count, result.Value).ShouldBe((true, 0, 0));
+        }
+        using var childRead = await client.GetAsync(childRoute, CancellationToken);
+        using var rootPage = await client.GetAsync($"{rootRoute}&sinceId={logs[0].Id}&take=2", CancellationToken);
+        using var childDelete = await client.DeleteAsync(childRoute, CancellationToken);
+        using var childAfterDelete = await client.GetAsync(childRoute, CancellationToken);
+        using var rootAfterChildDelete = await client.GetAsync(rootRoute, CancellationToken);
+        using var rootDelete = await client.DeleteAsync(rootRoute, CancellationToken);
+        using var siblingRead = await client.GetAsync(siblingRoute, CancellationToken);
+
+        // Assert
+        childRead.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var nested = await childRead.Deserialize<List<DownloadTaskLogDTO>>();
+        (nested.IsSuccess, nested.Errors.Count).ShouldBe((true, 0));
+        nested
+            .Value.ShouldNotBeNull()
+            .Select(x => (x.Id, x.Message))
+            .ShouldBe([(logs[1].Id, "child"), (logs[2].Id, "grandchild")]);
+        rootPage.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var page = await rootPage.Deserialize<List<DownloadTaskLogDTO>>();
+        (page.IsSuccess, page.Errors.Count).ShouldBe((true, 0));
+        page.Value.ShouldNotBeNull()
+            .Select(x => (x.Id, x.Message))
+            .ShouldBe([(logs[1].Id, "child"), (logs[2].Id, "grandchild")]);
+        childDelete.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var clearedChild = await childDelete.Deserialize<int>();
+        (clearedChild.IsSuccess, clearedChild.Errors.Count, clearedChild.Value).ShouldBe((true, 0, 2));
+        childAfterDelete.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var emptyChild = await childAfterDelete.Deserialize<List<DownloadTaskLogDTO>>();
+        (emptyChild.IsSuccess, emptyChild.Errors.Count).ShouldBe((true, 0));
+        emptyChild.Value.ShouldNotBeNull().ShouldBeEmpty();
+        rootAfterChildDelete.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var rootSurvivors = await rootAfterChildDelete.Deserialize<List<DownloadTaskLogDTO>>();
+        (rootSurvivors.IsSuccess, rootSurvivors.Errors.Count).ShouldBe((true, 0));
+        rootSurvivors
+            .Value.ShouldNotBeNull()
+            .Select(x => (x.Id, x.Message))
+            .ShouldBe([(logs[0].Id, "root"), (logs[4].Id, "root latest")]);
+        rootDelete.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var clearedRoot = await rootDelete.Deserialize<int>();
+        (clearedRoot.IsSuccess, clearedRoot.Errors.Count, clearedRoot.Value).ShouldBe((true, 0, 2));
+        siblingRead.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var siblingLogs = await siblingRead.Deserialize<List<DownloadTaskLogDTO>>();
+        (siblingLogs.IsSuccess, siblingLogs.Errors.Count).ShouldBe((true, 0));
+        siblingLogs.Value.ShouldNotBeNull().Select(x => (x.Id, x.Message)).ShouldBe([(logs[3].Id, "sibling")]);
+
+        using var after = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+        var survivor = await after.DownloadTaskPhotoImageFileLogs.SingleAsync(CancellationToken);
+        (survivor.Id, survivor.DownloadTaskFileId, survivor.Message).ShouldBe((logs[3].Id, siblingFile.Id, "sibling"));
+        var retainedFolders = await after.DownloadTaskPhotoFolders.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        retainedFolders
+            .Select(x => (x.Id, x.ParentId, x.RelativePath))
+            .ShouldBe(
+                new[] { root, siblingRoot, child, grandchild }
+                    .OrderBy(x => x.Id)
+                    .Select(x => (x.Id, x.ParentId, x.RelativePath))
+            );
+        var retainedFiles = await after.DownloadTaskPhotoImageFiles.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        retainedFiles
+            .Select(x => (x.Id, x.ParentId, x.DownloadStatus))
+            .ShouldBe(files.OrderBy(x => x.Id).Select(x => (x.Id, x.ParentId, DownloadStatus.Paused)));
+    }
 }

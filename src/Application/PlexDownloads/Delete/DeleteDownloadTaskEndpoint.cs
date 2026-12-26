@@ -162,7 +162,10 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
                 .ToList();
             if (cleanup.Count > 0)
             {
-                var cleanupResult = await _commandExecutor.Send(new DeleteDownloadTaskFilesCommand(cleanup), ct);
+                var cleanupResult = await _commandExecutor.Send(
+                    new DeleteDownloadTaskFilesCommand(cleanup) { PartialOnly = true },
+                    ct
+                );
                 if (cleanupResult.IsCancelledOrFailed)
                 {
                     _telemetry.DownloadDeletionProcessed(req.DownloadTaskIds, keys, cleanupResult);

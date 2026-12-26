@@ -46,6 +46,9 @@ public class MoveFileWithResumeValidator : AbstractValidator<MoveFileWithResumeC
     }
 }
 
+internal sealed class MoveSourceDeletionError(string sourcePath)
+    : Error($"Failed to delete source file after move: {sourcePath}");
+
 public class MoveFileWithResumeCommandHandler : ICommandHandler<MoveFileWithResumeCommand, Result>
 {
     private readonly ILogger _log;
@@ -100,7 +103,7 @@ public class MoveFileWithResumeCommandHandler : ICommandHandler<MoveFileWithResu
 
         var deleteSourceResult = Result.Try(() => _file.Delete(sourcePath));
         if (deleteSourceResult.IsFailed)
-            return deleteSourceResult.WithError($"Failed to delete source file after move: {sourcePath}").LogError();
+            return deleteSourceResult.WithError(new MoveSourceDeletionError(sourcePath)).LogError();
 
         return Result.Ok();
     }
@@ -139,7 +142,12 @@ public class MoveFileWithResumeCommandHandler : ICommandHandler<MoveFileWithResu
             var writeStreamResult = Result.Try(() =>
             {
                 if (command.CurrentOffset > 0 || (command.StagingPath is not null && _file.Exists(targetPath)))
+                {
+                    var existing = _file.FileSystem.FileInfo.New(targetPath);
+                    if (existing.Exists && existing.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                        throw new IOException($"Cannot resume a move through a link at '{targetPath}'");
                     return _file.Open(targetPath, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+                }
 
                 return _file.Open(targetPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
             });
@@ -235,20 +243,16 @@ public class MoveFileWithResumeCommandHandler : ICommandHandler<MoveFileWithResu
                         await writeStream.WriteAsync(buffer, 0, bytesRead, cancellationToken)
                     );
 
-                    if (writeResult.IsCancelled || cancellationToken.IsCancellationRequested)
+                    if (writeResult.IsFailed)
                     {
-                        _log.Here()
-                            .Warning(
-                                "User cancellation requested during file move from {SourcePath} to {TargetPath}",
-                                sourcePath,
-                                targetPath
-                            );
-                        return ResultExtensions.TaskIsCancelled(nameof(MoveFileWithResumeCommandHandler));
+                        if (writeResult.IsCancelled || cancellationToken.IsCancellationRequested)
+                            return ResultExtensions
+                                .TaskIsCancelled(nameof(MoveFileWithResumeCommandHandler))
+                                .LogWarning();
+                        return writeResult.LogError();
                     }
 
-                    if (writeResult.IsFailed)
-                        return writeResult.LogError();
-
+                    // Checkpoint a completed write before honoring cancellation that raced its return.
                     currentOffset += bytesRead;
                     previousDataTransferred += bytesRead;
 
@@ -263,6 +267,8 @@ public class MoveFileWithResumeCommandHandler : ICommandHandler<MoveFileWithResu
                             ),
                         }
                     );
+                    if (cancellationToken.IsCancellationRequested)
+                        return ResultExtensions.TaskIsCancelled(nameof(MoveFileWithResumeCommandHandler)).LogWarning();
                 }
             }
             finally
@@ -296,12 +302,38 @@ public class MoveFileWithResumeCommandHandler : ICommandHandler<MoveFileWithResu
         return Result.Ok();
     }
 
-    internal static bool PathsMatch(IPath path, string sourcePath, string targetPath) =>
-        string.Equals(
-            path.GetFullPath(sourcePath),
-            path.GetFullPath(targetPath),
-            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal
-        );
+    internal static bool PathsMatch(IPath path, string sourcePath, string targetPath)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var source = path.GetFullPath(sourcePath);
+        var target = path.GetFullPath(targetPath);
+        if (string.Equals(source, target, comparison))
+            return true;
+        if (!string.Equals(path.GetFileName(source), path.GetFileName(target), comparison))
+            return false;
+
+        // A linked category root can make two different paths refer to the same entry. Unlinking either loses both.
+        return string.Equals(ResolveParents(source), ResolveParents(target), comparison);
+
+        string ResolveParents(string file)
+        {
+            var parent = path.FileSystem.DirectoryInfo.New(path.GetDirectoryName(file)!);
+            while (parent is not null)
+            {
+                if (parent.Exists && parent.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                {
+                    var resolved = parent.ResolveLinkTarget(true)
+                        ?? throw new IOException($"Cannot resolve '{parent.FullName}'");
+                    file = path.GetFullPath(
+                        path.Combine(resolved.FullName, path.GetRelativePath(parent.FullName, file))
+                    );
+                    parent = path.FileSystem.DirectoryInfo.New(resolved.FullName);
+                }
+                parent = parent.Parent;
+            }
+            return file;
+        }
+    }
 
     private static Result CreateByteCountMismatchFailure(
         long expectedBytes,

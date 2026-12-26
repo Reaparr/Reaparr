@@ -220,45 +220,50 @@ public static class DownloadPreviewMapper
 
     #region PlexMusicTrack
 
-    private static DownloadPreview ProjectToDownloadPreviewMapper(this PlexMusicTrack source) =>
-        source.ProjectToDownloadPreviewMapper(source.MediaDataList.GroupBy(x => x.PlexApiMediaId).ToList());
+    internal static DownloadPreview? ProjectToDownloadPreviewMapper(this PlexMusicTrack source, int? selectedDataId)
+    {
+        var (selected, quality) = source.MediaDataList.PickAudioQuality(selectedDataId);
+        if (selected is null)
+            return null;
 
-    internal static DownloadPreview ProjectToDownloadPreviewMapper(
-        this PlexMusicTrack source,
-        List<IGrouping<long, PlexMusicTrackMediaData>> groups,
-        int? selectedDataId = null
-    ) =>
-        new()
+        long size = 0;
+        var partCount = 0;
+        foreach (var part in source.MediaDataList)
+        {
+            if (part.PlexApiMediaId != selected.PlexApiMediaId)
+                continue;
+            size += part.Size;
+            partCount++;
+        }
+
+        return new DownloadPreview
         {
             Id = source.Id,
             Title = source.Title,
-            Size = groups.Sum(x => x.Sum(y => y.Size)),
-            ChildCount = groups.Sum(x => x.Count()),
+            Size = size,
+            ChildCount = partCount,
             MediaType = source.Type,
             TvShowId = default,
             SeasonId = default,
             ArtistId = source.PlexAlbum!.PlexArtistId,
             AlbumId = source.PlexAlbumId,
             Children = [],
-            Qualities = groups
-                .OrderBy(group => group.Key)
-                .Select(group =>
+            Qualities =
+            [
+                new PlexMediaQuality
                 {
-                    var (representative, quality) = group.ToArray().PickAudioQuality(selectedDataId);
-                    return new PlexMediaQuality
-                    {
-                        VideoQuality = VideoQuality.None,
-                        AudioQuality = quality,
-                        MediaDataType = PlexMediaType.MusicTrack,
-                        DataId = representative!.Id,
-                        MediaId = source.Id,
-                    };
-                })
-                .ToList(),
+                    VideoQuality = VideoQuality.None,
+                    AudioQuality = quality,
+                    MediaDataType = PlexMediaType.MusicTrack,
+                    DataId = selected.Id,
+                    MediaId = source.Id,
+                },
+            ],
         };
+    }
 
     public static IQueryable<DownloadPreview> ProjectToDownloadPreview(this IQueryable<PlexMusicTrack> source) =>
-        source.Select(x => ProjectToDownloadPreviewMapper(x));
+        source.Where(x => x.MediaDataList.Any()).Select(x => ProjectToDownloadPreviewMapper(x, null)!);
 
     #endregion
 

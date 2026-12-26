@@ -15,5 +15,8 @@ public record StopDownloadTaskCommand(Guid DownloadTaskGuid, bool DeleteFiles = 
 
     public DownloadTaskKey? ResolvedKey { get; }
 
+    // Explicit torrent removal also owns a retained file if finalization wins the stop race.
+    public bool DeleteCompletedFile { get; init; }
+
     public IReadOnlySet<Guid>? SelectedDescendantIds { get; init; }
 }

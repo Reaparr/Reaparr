@@ -6,16 +6,6 @@ public class StartDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StartDownloa
     public async Task ShouldNotPauseDownloadTasksInFileTransfer_WhenADownloadTaskIsAlreadyTransferring()
     {
         // Arrange
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.AtLeastOnce());
         await SetupDatabase(96318, x =>
         {
             x.TvShowDownloadTasksCount = 5;
@@ -38,14 +28,15 @@ public class StartDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StartDownloa
         pausedMergeTask.SetDownloadStatus(DownloadStatus.MovePaused);
         await dbContext.SaveChangesAsync(CancellationToken);
 
+        var pausedFiles = await dbContext.GetDownloadableChildTasks(pausedMergeTask.ToKey(), CancellationToken);
+        var selected = pausedFiles.First().ToKey();
+        (await dbContext.GetDownloadStatusAsync(selected)).ShouldBe(DownloadStatus.MovePaused);
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher.Setup(x => x.GetLifecycleRevision(selected.Id)).Returns(7L).Verifiable(Times.Once());
         Mock.Mock<IMoveDownloadFileScheduler>()
-            .Setup(x => x.IsDownloadFileMoving(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(false);
-
-        Mock.Mock<IMoveDownloadFileScheduler>()
-            .Setup(x => x.StartMoveDownloadFileJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.StartMoveDownloadFileJob(selected, CancellationToken, 7L))
             .ReturnsAsync(Result.Ok())
-            .Verifiable(Times.Once);
+            .Verifiable(Times.Once());
 
         Mock.PublishEvent(It.IsAny<CheckDownloadQueueEvent>).Returns(Task.CompletedTask).Verifiable(Times.Once);
 
@@ -54,6 +45,13 @@ public class StartDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StartDownloa
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        dispatcher.Verify();
+        dispatcher.VerifyNoOtherCalls();
+        Mock.Mock<IMoveDownloadFileScheduler>().Verify();
+        Mock.Mock<IMoveDownloadFileScheduler>().VerifyNoOtherCalls();
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<PauseDownloadTaskCommand>(), It.IsAny<CancellationToken>()), Times.Never());
     }
 
     [Test]

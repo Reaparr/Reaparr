@@ -265,8 +265,14 @@ public class DownloadQueue : IDownloadQueue
             return Result.Ok<DownloadTaskGeneric?>(null);
         }
 
-        // The scheduler snapshot and candidate query can outlive the server connection.
-        if (!await dbContext.IsServerOnline(plexServerId))
+        // A pause, disable or disconnect can win while the scheduler and candidate queries are in flight.
+        var online = await dbContext
+            .PlexServers.Where(x => x.Id == plexServerId && !x.IsDownloadsPausedByUser)
+            .Select(x => (bool?)x.ServerStatus.Any(status => status.IsSuccessful))
+            .FirstOrDefaultAsync(CancellationToken.None);
+        if (online is null)
+            return Result.Ok();
+        if (!online.Value)
             return Result.Fail("PlexServer {PlexServerName} is offline; cannot start the download", plexServerName);
 
         return await ScheduleDownloadWithCooldownAsync(nextTask, cancellationToken);

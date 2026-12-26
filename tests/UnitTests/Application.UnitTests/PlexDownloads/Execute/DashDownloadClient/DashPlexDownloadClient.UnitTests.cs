@@ -61,15 +61,17 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
     }
 
     [Test]
-    [Arguments(12345L, "12345", 0L, false, null)]
-    [Arguments(0L, null, 999L, true, 7_654L)]
-    [Arguments(0L, null, 12_000L, true, 5_000L)]
+    [Arguments(12345L, "12345", 0L, false, null, false)]
+    [Arguments(0L, null, 999L, true, 7_654L, false)]
+    [Arguments(0L, null, 12_000L, true, 5_000L, false)]
+    [Arguments(0L, null, 999L, true, null, true)]
     public async Task ShouldReturnSuccessAndPersistActualOutputProgress_WhenProcessExitsZero(
         long speedLimitBytes,
         string? expectedLimitRate,
         long reportedTotalBytes,
         bool confirmed,
-        long? previousLength
+        long? previousLength,
+        bool cancelBeforeRunnerReturns
     )
     {
         // Arrange
@@ -96,6 +98,9 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         var terminalWriteEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var terminalWriteRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var completionOrder = new List<string>();
+        var runnerExit = new TaskCompletionSource<Result>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var job = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
 
         var dashWrapperMock = new Mock<IDashMpdCliWrapper>();
         dashWrapperMock.Setup(x => x.Progress).Returns(progressSubject.AsObservable());
@@ -118,9 +123,16 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
                     }
                 );
                 completionSubject.OnNext(new DashDownloadCompletedEventArgs(false, 0, Result.Ok()));
-                return Task.FromResult(Result.Ok());
+                return cancelBeforeRunnerReturns ? runnerExit.Task : Task.FromResult(Result.Ok());
             });
-        dashWrapperMock.Setup(x => x.StopAsync()).ReturnsAsync(Result.Ok());
+        dashWrapperMock
+            .Setup(x => x.StopAsync())
+            .Callback(() =>
+            {
+                runnerExit.TrySetResult(Result.Ok());
+                stopEntered.TrySetResult();
+            })
+            .ReturnsAsync(Result.Ok());
         dashWrapperMock.Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask);
 
         SetupCommandExecutor(
@@ -231,11 +243,19 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
             )
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
-        var startTask = sut.Start(downloadTask.ToKey(), CancellationToken);
+
+        // Act
+        var startTask = sut.Start(downloadTask.ToKey(), job.Token);
         await terminalWriteEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+        if (cancelBeforeRunnerReturns)
+        {
+            await job.CancelAsync();
+            await stopEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+        }
         startTask.IsCompleted.ShouldBeFalse();
         terminalWriteRelease.TrySetResult();
-        var result = await startTask;
+        var result = await startTask.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+        dashWrapperMock.Verify(x => x.StopAsync(), cancelBeforeRunnerReturns ? Times.Once() : Times.Never());
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
@@ -733,6 +753,75 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
     }
 
     [Test]
+    [Arguments(DownloadStatus.Completed)]
+    [Arguments(DownloadStatus.Stopped)]
+    [Arguments(DownloadStatus.SourceUnavailable)]
+    [Arguments(DownloadStatus.Restarting)]
+    public async Task ShouldRejectDashBeforeRenaming_WhenNormalizedOutputIsAnotherLibrarysDestination(
+        DownloadStatus status
+    )
+    {
+        await SetupDatabase(12024, config =>
+        {
+            config.MovieDownloadTasksCount = 1;
+            config.PlexOtherVideoLibraryCount = 1;
+            config.OtherVideoDownloadTasksCount = 1;
+            config.OtherVideoFileDownloadTasksCount = 1;
+        });
+        var db = IDbContext;
+        var task = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+        var owner = await db.DownloadTaskOtherVideoFiles.AsTracking().SingleAsync(CancellationToken);
+        task.FileName = "Sample.Release.1080p.BluRay.x264.mp4";
+        task.DownloadStatus = DownloadStatus.Queued;
+        owner.DownloadStatus = status;
+        owner.FileName = "Sample.Release.WEB-DL.480p.mkv";
+        owner.DirectoryMeta.DestinationRootPath = Path.GetDirectoryName(task.DownloadDirectory)!;
+        owner.DirectoryMeta.OtherVideoFolder = Path.GetFileName(task.DownloadDirectory);
+        db.Entry(owner).State = EntityState.Modified;
+        await db.SaveChangesAsync(CancellationToken);
+        owner.PlexLibraryId.ShouldNotBe(task.PlexLibraryId);
+        (
+            await db
+                .PlexLibraries.Where(x => x.Id == owner.PlexLibraryId)
+                .ExecuteUpdateAsync(p => p.SetProperty(x => x.IsEnabled, false), CancellationToken)
+        ).ShouldBe(1);
+        var key = task.ToKey();
+        var path = Path.Combine(task.DownloadDirectory, owner.FileName);
+        owner.DestinationFilePath.ShouldBe(path);
+        byte[] bytes = [13, 21, 34];
+        SetupFileSystem(fs => fs.AddFile(path, new MockFileData(bytes)));
+        SetupCommandExecutor();
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher
+            .Setup(x =>
+                x.OnStatusChangedAsync(key, DownloadStatus.StorageError, It.IsAny<Result>(), CancellationToken.None)
+            )
+            .Returns(Task.CompletedTask);
+        var wrapper = new Mock<IDashMpdCliWrapper>(MockBehavior.Strict);
+        wrapper.Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        await using var sut = CreateSut(wrapper);
+
+        var result = await sut.Start(key, CancellationToken);
+
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.ShouldHaveSingleItem().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeOfType<IOException>();
+        dispatcher.Verify(
+            x => x.OnStatusChangedAsync(key, DownloadStatus.StorageError, result, CancellationToken.None),
+            Times.Once()
+        );
+        dispatcher.VerifyNoOtherCalls();
+        wrapper.Verify(x => x.StartAsync(It.IsAny<DashMpdCliOptions>()), Times.Never());
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
+        var saved = await db.DownloadTaskMovieFile.AsNoTracking().SingleAsync(CancellationToken);
+        (saved.ToKey(), saved.FileName, saved.Title).ShouldBe((key, task.FileName, task.Title));
+        var retained = await db.DownloadTaskOtherVideoFiles.AsNoTracking().SingleAsync(CancellationToken);
+        (retained.ToKey(), retained.DownloadStatus, retained.DestinationFilePath).ShouldBe(
+            (owner.ToKey(), status, path)
+        );
+        (await Mock.Container.Resolve<IFile>().ReadAllBytesAsync(path, CancellationToken)).ShouldBe(bytes);
+    }
+
+    [Test]
     [Arguments(true, DownloadStatus.Paused)]
     [Arguments(false, DownloadStatus.StorageError)]
     public async Task ShouldStopBeforeRenamingOrStartingDash_WhenDirectoryCreationFails(
@@ -755,7 +844,10 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
             .Setup(x =>
                 x.Send(
                     It.Is<GetTranscodeUrlCommand>(c =>
-                        c.DownloadTaskKey == key && c.MetaDataPath == $"/library/metadata/{task.PlexApiRatingKey}"
+                        c.DownloadTaskKey == key
+                        && c.DecisionRequest.PlexApiRatingKey == task.PlexApiRatingKey
+                        && c.DecisionRequest.PlexApiMediaId == task.PlexApiMediaId
+                        && c.DecisionRequest.PlexApiPartId == task.PlexApiPartId
                     ),
                     CancellationToken
                 )

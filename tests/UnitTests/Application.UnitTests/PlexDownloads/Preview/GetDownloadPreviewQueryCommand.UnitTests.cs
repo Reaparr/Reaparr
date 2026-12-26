@@ -89,7 +89,9 @@ public class GetDownloadPreviewQueryCommandUnitTests : BaseCommandUnitTest<GetDo
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
         result.Value.ShouldBeEmpty();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
     }
 
     [Test]
@@ -106,8 +108,17 @@ public class GetDownloadPreviewQueryCommandUnitTests : BaseCommandUnitTest<GetDo
             config.TvShowEpisodeCount = 2;
         });
         var dbContext = IDbContext;
-        var movies = await dbContext.PlexMovies.ToListAsync(CancellationToken);
-        var shows = await dbContext.PlexTvShows.ToListAsync(CancellationToken);
+        var movies = await dbContext
+            .PlexMovies.Include(x => x.MediaDataList)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        var shows = await dbContext.PlexTvShows.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var seasons = await dbContext.PlexTvShowSeason.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var episodes = await dbContext
+            .PlexTvShowEpisodes.Include(x => x.MediaDataList)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        (movies.Count, shows.Count, seasons.Count, episodes.Count).ShouldBe((3, 2, 4, 8));
         var query = new GetDownloadPreviewQuery(
             new DownloadPreviewRequest
             {
@@ -141,12 +152,36 @@ public class GetDownloadPreviewQueryCommandUnitTests : BaseCommandUnitTest<GetDo
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
         result.Value.Count.ShouldBe(5);
-        result.Value.Count(x => x.MediaType == PlexMediaType.Movie).ShouldBe(3);
-        result.Value.Count(x => x.MediaType == PlexMediaType.TvShow).ShouldBe(2);
         result
-            .Value.Where(x => x.MediaType == PlexMediaType.TvShow)
-            .ShouldAllBe(x => x.Children.Count == 2 && x.Children.All(season => season.Children.Count == 2));
+            .Value.Where(x => x.MediaType == PlexMediaType.Movie)
+            .OrderBy(x => x.Id)
+            .Select(x => (x.Id, x.Title, x.Size, x.Children.Count))
+            .ShouldBe(movies.Select(x => (x.Id, x.Title, x.MediaDataList.Single().Size, 0)));
+        var roots = result.Value.Where(x => x.MediaType == PlexMediaType.TvShow).OrderBy(x => x.Id).ToList();
+        roots
+            .Select(x => (x.Id, x.Title, x.Size, x.ChildCount))
+            .ShouldBe(
+                shows.Select(x =>
+                    (x.Id, x.Title, episodes.Where(y => y.TvShowId == x.Id).Sum(y => y.MediaDataList.Single().Size), 2)
+                )
+            );
+        roots
+            .SelectMany(show => show.Children.Select(x => (ShowId: show.Id, x.Id, x.Title, x.MediaType, x.ChildCount)))
+            .OrderBy(x => x.Id)
+            .ShouldBe(seasons.Select(x => (x.TvShowId, x.Id, x.Title, PlexMediaType.Season, 2)));
+        roots
+            .SelectMany(x => x.Children)
+            .SelectMany(season =>
+                season.Children.Select(x => (SeasonId: season.Id, x.Id, x.Title, x.MediaType, x.Size))
+            )
+            .OrderBy(x => x.Id)
+            .ShouldBe(
+                episodes.Select(x =>
+                    (x.TvShowSeasonId, x.Id, x.Title, PlexMediaType.Episode, x.MediaDataList.Single().Size)
+                )
+            );
     }
 
     [Test]
@@ -159,7 +194,12 @@ public class GetDownloadPreviewQueryCommandUnitTests : BaseCommandUnitTest<GetDo
             config.PlexMovieLibraryCount = 2;
             config.MovieCount = 2;
         });
-        var movies = await IDbContext.PlexMovies.AsNoTracking().ToListAsync(CancellationToken);
+        var movies = await IDbContext
+            .PlexMovies.Include(x => x.MediaDataList)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        movies.Select(x => x.PlexServerId).Distinct().Count().ShouldBe(2);
+        movies.GroupBy(x => (x.PlexServerId, x.PlexLibraryId)).Select(x => x.Count()).ShouldBe([2, 2, 2, 2]);
         var query = new GetDownloadPreviewQuery(
             new DownloadPreviewRequest
             {
@@ -184,8 +224,24 @@ public class GetDownloadPreviewQueryCommandUnitTests : BaseCommandUnitTest<GetDo
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        result.Value.Count.ShouldBe(movies.Count);
-        result.Value.ShouldAllBe(x => x.MediaType == PlexMediaType.Movie);
+        result.Errors.Count.ShouldBe(0);
+        result
+            .Value.OrderBy(x => x.Id)
+            .Select(x =>
+                (x.Id, x.Title, x.MediaType, x.Size, x.Qualities.Single().MediaId, x.Qualities.Single().DataId)
+            )
+            .ShouldBe(
+                movies.Select(x =>
+                    (
+                        x.Id,
+                        x.Title,
+                        PlexMediaType.Movie,
+                        x.MediaDataList.Single().Size,
+                        x.Id,
+                        x.MediaDataList.Single().Id
+                    )
+                )
+            );
     }
 
     private void SetupFamilyCommandExecutor()

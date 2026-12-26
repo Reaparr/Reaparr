@@ -1,3 +1,5 @@
+using Reaparr.Data;
+
 namespace Reaparr.Application.UnitTests;
 
 public class GenerateDownloadTaskMusicTracksCommandUnitTests
@@ -30,7 +32,12 @@ public class GenerateDownloadTaskMusicTracksCommandUnitTests
             .RuleFor(x => x.PlexApiRatingKey, _ => track.PlexApiRatingKey)
             .RuleFor(x => x.PlexApiMediaId, _ => original.PlexApiMediaId)
             .RuleFor(x => x.PartIndex, _ => original.PartIndex + 1)
+            .RuleFor(x => x.OriginalFilename, _ => "/second/song.flac")
             .Generate();
+        await dbContext.PlexMusicTrackData.ExecuteUpdateAsync(
+            x => x.SetProperty(t => t.OriginalFilename, "/first/song.flac"),
+            CancellationToken
+        );
         dbContext.PlexMusicTrackData.Add(secondPart);
         await dbContext.SaveChangesAsync(CancellationToken);
         (
@@ -59,6 +66,7 @@ public class GenerateDownloadTaskMusicTracksCommandUnitTests
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
+        (result.Value.MusicTracks, result.Value.Total).ShouldBe((1, 1));
         var artistTask = await dbContext
             .DownloadTaskMusicArtists.Include(x => x.Children)
                 .ThenInclude(x => x.Children)
@@ -68,6 +76,13 @@ public class GenerateDownloadTaskMusicTracksCommandUnitTests
         var albumTask = artistTask.Children.Single();
         var trackTask = albumTask.Children.Single();
         trackTask.PlexApiRatingKey.ShouldBe(track.PlexApiRatingKey);
+        trackTask.Children.Select(x => x.DownloadFilePath).Distinct().Count().ShouldBe(2);
+        trackTask.Children.Select(x => x.DestinationFilePath).Distinct().Count().ShouldBe(2);
+        foreach (var file in trackTask.Children)
+        {
+            var name = $"song.part{file.PlexApiPartId}.flac";
+            (file.Title, file.FileName, file.FullTitle).ShouldBe((name, name, $"{trackTask.FullTitle}/{name}"));
+        }
         trackTask
             .Children.Select(x => (x.PlexApiMediaId, x.PlexApiPartId))
             .OrderBy(x => x.PlexApiPartId)
@@ -88,6 +103,57 @@ public class GenerateDownloadTaskMusicTracksCommandUnitTests
             .ShouldBe(
                 trackTask.Children.OrderBy(x => x.Id).Select(x => (x.Id, trackTask.Id, albumTask.Id, artistTask.Id))
             );
+    }
+
+    [Test]
+    public async Task ShouldRollBackDirectTrackHierarchy_WhenQueueLogInsertFails()
+    {
+        // Arrange
+        await SetupDatabase(62626, config =>
+        {
+            config.PlexMusicLibraryCount = 1;
+            config.MusicArtistCount = 1;
+            config.MusicAlbumCount = 1;
+            config.MusicTrackCount = 1;
+        });
+        await using var db = (ReaparrDbContext)IDbContext;
+        var track = await db.PlexMusicTracks.Include(x => x.MediaDataList).SingleAsync(CancellationToken);
+        var part = track.MediaDataList.Single();
+        (await db.DownloadTaskMusicArtists.AnyAsync(CancellationToken)).ShouldBeFalse();
+        var table = db.Model.FindEntityType(typeof(DownloadTaskTrackFileLog))!.GetTableName()!;
+        var sql =
+            $"CREATE TRIGGER RejectTrackLog BEFORE INSERT ON \"{table}\" BEGIN SELECT RAISE(ABORT, 'track log rejected'); END;";
+        await db.Database.ExecuteSqlRawAsync(sql, CancellationToken);
+        var selection = new DownloadMediaDTO
+        {
+            Type = PlexMediaType.MusicTrack,
+            SelectionKind = null,
+            PlexServerId = track.PlexServerId,
+            PlexLibraryId = track.PlexLibraryId,
+            MediaIds = [track.Id],
+            Qualities = [],
+        };
+
+        // Act
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
+            new GenerateDownloadTaskMusicTracksCommand([selection])
+        );
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result
+            .Errors.Single()
+            .ShouldBeOfType<ExceptionalError>()
+            .Exception.GetBaseException()
+            .Message.ShouldContain("track log rejected");
+        using var after = IDbContext;
+        (await after.PlexMusicTrackData.SingleAsync(CancellationToken)).Id.ShouldBe(part.Id);
+        (await after.DownloadTaskMusicArtists.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await after.DownloadTaskMusicAlbums.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await after.DownloadTaskMusicTracks.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await after.DownloadTaskMusicTrackFiles.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await after.DownloadTaskTrackFileLogs.AnyAsync(CancellationToken)).ShouldBeFalse();
     }
 
     [Test]

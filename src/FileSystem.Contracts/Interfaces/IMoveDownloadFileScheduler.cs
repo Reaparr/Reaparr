@@ -2,7 +2,11 @@ namespace Reaparr.FileSystem.Contracts;
 
 public interface IMoveDownloadFileScheduler
 {
-    Task<Result> StartMoveDownloadFileJob(DownloadTaskKey downloadTaskKey, CancellationToken cancellationToken);
+    Task<Result> StartMoveDownloadFileJob(
+        DownloadTaskKey downloadTaskKey,
+        CancellationToken cancellationToken,
+        long? resumeRevision = null
+    );
 
     Task<Result> StopMoveDownloadFileJob(DownloadTaskKey downloadTaskKey, CancellationToken cancellationToken);
 

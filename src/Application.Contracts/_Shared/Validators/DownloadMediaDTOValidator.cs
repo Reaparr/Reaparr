@@ -13,6 +13,14 @@ public class DownloadMediaDTOValidator : AbstractValidator<DownloadMediaDTO>
             .WithMessage($"Every entry should have a valid {nameof(DownloadMediaDTO.PlexLibraryId)} set");
 
         RuleFor(x => x.MediaIds).NotEmpty();
+        When(
+            x => !x.Type.IsPhotoType(),
+            () =>
+            {
+                RuleFor(x => x.Qualities).NotNull();
+                RuleForEach(x => x.Qualities).NotNull();
+            }
+        );
         RuleFor(x => x.Type)
             .Must(x =>
             {

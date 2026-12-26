@@ -164,7 +164,12 @@ public class MoveDownloadFileJobQueueUnitTests : BaseUnitTest<MoveDownloadFileJo
         Mock.Mock<IMoveDownloadFileScheduler>().Verify();
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Verify(
-                x => x.StartMoveDownloadFileJob(It.IsAny<DownloadTaskKey>(), CancellationToken),
+                x =>
+                    x.StartMoveDownloadFileJob(
+                        It.IsAny<DownloadTaskKey>(),
+                        It.IsAny<CancellationToken>(),
+                        It.IsAny<long?>()
+                    ),
                 eligible ? Times.Once() : Times.Never()
             );
         var after = await dbContext
@@ -240,7 +245,15 @@ public class MoveDownloadFileJobQueueUnitTests : BaseUnitTest<MoveDownloadFileJo
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
         Mock.Mock<IMoveDownloadFileScheduler>()
-            .Verify(x => x.StartMoveDownloadFileJob(It.IsAny<DownloadTaskKey>(), CancellationToken), Times.Never);
+            .Verify(
+                x =>
+                    x.StartMoveDownloadFileJob(
+                        It.IsAny<DownloadTaskKey>(),
+                        It.IsAny<CancellationToken>(),
+                        It.IsAny<long?>()
+                    ),
+                Times.Never
+            );
     }
 
     [Test]
@@ -263,7 +276,15 @@ public class MoveDownloadFileJobQueueUnitTests : BaseUnitTest<MoveDownloadFileJo
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
         Mock.Mock<IMoveDownloadFileScheduler>()
-            .Verify(x => x.StartMoveDownloadFileJob(It.IsAny<DownloadTaskKey>(), CancellationToken), Times.Never);
+            .Verify(
+                x =>
+                    x.StartMoveDownloadFileJob(
+                        It.IsAny<DownloadTaskKey>(),
+                        It.IsAny<CancellationToken>(),
+                        It.IsAny<long?>()
+                    ),
+                Times.Never
+            );
     }
 
     [Test]
@@ -302,6 +323,66 @@ public class MoveDownloadFileJobQueueUnitTests : BaseUnitTest<MoveDownloadFileJo
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Verify(x => x.StartMoveDownloadFileJob(It.IsAny<DownloadTaskKey>(), CancellationToken), Times.Once);
         Mock.Mock<IMoveDownloadFileScheduler>().Verify();
+    }
+
+    [Test]
+    [Arguments(PlexServerDeletionState.Pending)]
+    [Arguments(PlexServerDeletionState.Deleting)]
+    [Arguments(PlexServerDeletionState.Failed)]
+    public async Task ShouldSkipOlderMove_WhenItsServerIsClaimedForDeletion(PlexServerDeletionState state)
+    {
+        // Arrange
+        await SetupDatabase(88334, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieDownloadTasksCount = 2;
+        });
+        var db = IDbContext;
+        var libraries = await db
+            .PlexLibraries.Where(x => x.Type == PlexMediaType.Movie)
+            .OrderBy(x => x.PlexServerId)
+            .ToListAsync(CancellationToken);
+        libraries.Count.ShouldBe(2);
+        var movies = await db
+            .DownloadTaskMovie.AsTracking()
+            .IncludeAll()
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        movies.Count.ShouldBe(2);
+        for (var i = 0; i < movies.Count; i++)
+        {
+            new[] { movies[i] }.SetRelationshipIds(libraries[i].PlexServerId, libraries[i].Id);
+            var file = movies[i].Children.Single();
+            file.DownloadStatus = i == 0 ? DownloadStatus.DownloadFinished : DownloadStatus.AutoMovePaused;
+            db.Entry(file).Property(nameof(file.CreatedAt)).CurrentValue = DateTime.UnixEpoch.AddMinutes(i);
+        }
+        await db.SaveChangesAsync(CancellationToken);
+        var hidden = movies[0].Children.Single().ToKey();
+        var eligible = movies[1].Children.Single().ToKey();
+        hidden.PlexServerId.ShouldNotBe(eligible.PlexServerId);
+        (
+            await db
+                .PlexServers.Where(x => x.Id == hidden.PlexServerId)
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.DeletionState, state), CancellationToken)
+        ).ShouldBe(1);
+        Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStopping).Returns(CancellationToken.None);
+        var scheduler = Mock.Mock<IMoveDownloadFileScheduler>();
+        scheduler
+            .Setup(x => x.StartMoveDownloadFileJob(eligible, CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.CheckMoveDownloadFileJobQueue(CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        (await db.GetDownloadStatusAsync(hidden)).ShouldBe(DownloadStatus.DownloadFinished);
+        (await db.GetDownloadStatusAsync(eligible)).ShouldBe(DownloadStatus.AutoMovePaused);
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
     }
 
     [Test]
@@ -344,7 +425,7 @@ public class MoveDownloadFileJobQueueUnitTests : BaseUnitTest<MoveDownloadFileJo
             .Setup(x =>
                 x.StartMoveDownloadFileJob(It.Is<DownloadTaskKey>(key => key == expectedKey), CancellationToken)
             )
-            .Callback<DownloadTaskKey, CancellationToken>((k, _) => capturedKey = k)
+            .Callback<DownloadTaskKey, CancellationToken, long?>((k, _, _) => capturedKey = k)
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
 
@@ -465,7 +546,11 @@ public class MoveDownloadFileJobQueueUnitTests : BaseUnitTest<MoveDownloadFileJo
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Verify(
                 scheduler =>
-                    scheduler.StartMoveDownloadFileJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
+                    scheduler.StartMoveDownloadFileJob(
+                        It.IsAny<DownloadTaskKey>(),
+                        It.IsAny<CancellationToken>(),
+                        It.IsAny<long?>()
+                    ),
                 Times.Never()
             );
         Mock.Mock<IHostApplicationLifetime>()

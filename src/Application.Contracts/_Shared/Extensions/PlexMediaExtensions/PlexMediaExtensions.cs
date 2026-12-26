@@ -116,7 +116,8 @@ public static partial class PlexMediaExtensions
 
     public static DownloadTaskMovieFile MapToDownloadTask(
         this PlexMovieMediaData plexMediaData,
-        PlexMovie plexMovie,
+        DownloadTaskMovie parent,
+        string fileName,
         CreateDownloadTasksRequest request,
         string downloadRootPath,
         bool keepCompletedInDownloadFolder
@@ -132,22 +133,22 @@ public static partial class PlexMediaExtensions
             DownloadStatus = DownloadStatus.Queued,
             CreatedAt = DateTime.UtcNow,
             PlexServer = null,
-            PlexServerId = plexMovie.PlexServerId,
+            PlexServerId = parent.PlexServerId,
             PlexLibrary = null,
-            PlexLibraryId = plexMovie.PlexLibraryId,
+            PlexLibraryId = parent.PlexLibraryId,
             DataReceived = 0,
             DownloadSpeed = 0,
             FileTransferSpeed = 0,
             FileDataTransferred = 0,
             TimeRemaining = 0,
-            FileName = plexMediaData.GetFileName,
+            FileName = fileName,
             FileLocationUrl = plexMediaData.Key,
             VideoQuality = plexMediaData.VideoQuality,
             DirectoryMeta = new DownloadTaskDirectory
             {
                 DownloadRootPath = downloadRootPath,
                 DestinationRootPath = request.CustomDestinationFolderPath,
-                MovieFolder = plexMovie.Title.SanitizeFolderName(),
+                MovieFolder = parent.Title.SanitizeFolderName(),
                 TvShowFolder = string.Empty,
                 SeasonFolder = string.Empty,
                 MusicArtistFolder = string.Empty,
@@ -156,11 +157,11 @@ public static partial class PlexMediaExtensions
                 OtherVideoFolder = string.Empty,
                 KeepCompletedInDownloadFolder = keepCompletedInDownloadFolder,
             },
-            Parent = null,
-            ParentId = Guid.Empty,
+            Parent = parent,
+            ParentId = parent.Id,
             DestinationFolderPathId = request.DestinationFolderPathId,
-            FullTitle = $"{plexMovie.FullTitle}/{plexMediaData.GetFileName}",
-            Title = plexMediaData.GetFileName,
+            FullTitle = $"{parent.FullTitle}/{fileName}",
+            Title = fileName,
             DirectDownloadSnapshot = null,
             DownloadClientType = PlexDownloadClientType.Direct,
             SonarrIntegrationId = request.Integration?.Type == IntegrationType.Sonarr ? request.Integration.Id : null,
@@ -170,6 +171,7 @@ public static partial class PlexMediaExtensions
     public static DownloadTaskTvShowEpisodeFile MapToDownloadTask(
         this PlexTvShowEpisodeMediaData plexMediaData,
         PlexTvShowEpisode plexTvShowEpisode,
+        string fileName,
         CreateDownloadTasksRequest request,
         string downloadRootPath,
         bool keepCompletedInDownloadFolder
@@ -179,8 +181,6 @@ public static partial class PlexMediaExtensions
         {
             throw new InvalidOperationException("PlexTvShowEpisode.TvShow or PlexTvShowEpisode.TvShowSeason is null");
         }
-
-        var fileName = plexMediaData.GetEpisodeDownloadFileName(plexTvShowEpisode.MediaDataList);
 
         return new DownloadTaskTvShowEpisodeFile
         {
@@ -229,23 +229,29 @@ public static partial class PlexMediaExtensions
         };
     }
 
-    public static string GetEpisodeDownloadFileName(
-        this PlexTvShowEpisodeMediaData mediaData,
-        ICollection<PlexTvShowEpisodeMediaData> episodeParts
-    )
-    {
-        var fileName = mediaData.GetFileName;
-        if (
-            string.IsNullOrEmpty(mediaData.GeneratedFilename)
-            || !episodeParts.Any(x =>
-                x.PlexApiMediaId == mediaData.PlexApiMediaId
-                && x.PlexApiPartId != mediaData.PlexApiPartId
-                && string.Equals(x.GetFileName, fileName, StringComparison.OrdinalIgnoreCase)
-            )
-        )
-            return fileName;
+    public static string GetDownloadFileName(
+        this BasePlexMediaData part,
+        IEnumerable<BasePlexMediaData> parts,
+        IEnumerable<string> reservedNames
+    ) =>
+        GetDownloadFileName(
+            part.GetFileName,
+            part.PlexApiPartId,
+            parts
+                .Where(x => x.PlexApiMediaId == part.PlexApiMediaId && x.PlexApiPartId != part.PlexApiPartId)
+                .Select(x => x.GetFileName)
+                .Concat(reservedNames)
+        );
 
-        // Part IDs keep generated names stable even when Plex returns parts in a different order.
-        return $"{Path.GetFileNameWithoutExtension(fileName)}.part{mediaData.PlexApiPartId}{Path.GetExtension(fileName)}";
+    public static string GetDownloadFileName(string sourceName, long partId, IEnumerable<string> siblingNames)
+    {
+        var fileName = sourceName.GetFileName();
+        // Reserve natural names too: another part may already be named Movie.part123.mkv.
+        HashSet<string>? reserved = null;
+        foreach (var name in siblingNames)
+            (reserved ??= new(StringComparer.OrdinalIgnoreCase)).Add(name.GetFileName());
+        while (reserved?.Contains(fileName) == true)
+            fileName = $"{Path.GetFileNameWithoutExtension(fileName)}.part{partId}{Path.GetExtension(fileName)}";
+        return fileName;
     }
 }

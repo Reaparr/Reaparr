@@ -139,7 +139,12 @@ public class StartDownloadTaskCommandHandoffUnitTests : BaseCommandUnitTest<Star
             .Verify(x => x.Send(It.IsAny<PauseDownloadTaskCommand>(), It.IsAny<CancellationToken>()), Times.Never());
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Verify(
-                x => x.StartMoveDownloadFileJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
+                x =>
+                    x.StartMoveDownloadFileJob(
+                        It.IsAny<DownloadTaskKey>(),
+                        It.IsAny<CancellationToken>(),
+                        It.IsAny<long?>()
+                    ),
                 Times.Never()
             );
     }

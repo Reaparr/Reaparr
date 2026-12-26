@@ -1,7 +1,7 @@
 ﻿namespace Reaparr.Application.UnitTests;
 
 public class GenerateDownloadTaskTvShowsCommandHandlerUnitTests
-    : BaseUnitTest<GenerateDownloadTaskTvShowsCommandHandler>
+    : BaseCommandUnitTest<GenerateDownloadTaskTvShowsCommand>
 {
     [Test]
     public void GenerateDownloadTaskTvShowsCommandValidator_ShouldRejectNullRequest()
@@ -56,7 +56,7 @@ public class GenerateDownloadTaskTvShowsCommandHandlerUnitTests
         var invalid = new GenerateDownloadTaskTvShowsCommand([selection with { MediaIds = [] }]);
         (await validator.ValidateAsync(invalid, CancellationToken)).IsValid.ShouldBeFalse();
 
-        var result = await Sut.ExecuteAsync(command, CancellationToken);
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(command);
 
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
@@ -100,42 +100,79 @@ public class GenerateDownloadTaskTvShowsCommandHandlerUnitTests
             },
         };
 
-        Mock.SetupCommand(It.IsAny<GenerateDownloadTaskTvShowSeasonsCommand>)
-            .ReturnsAsync(Result.Ok(new DownloadTaskCreationReport()));
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(It.IsAny<GenerateDownloadTaskTvShowSeasonsCommand>(), CancellationToken))
+            .Returns(
+                (ICommand<Result<DownloadTaskCreationReport>> cmd, CancellationToken ct) =>
+                    Mock.Create<GenerateDownloadTaskTvShowSeasonsCommandHandler>()
+                        .ExecuteAsync((GenerateDownloadTaskTvShowSeasonsCommand)cmd, ct)
+            )
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x => x.Send(It.IsAny<GenerateDownloadTaskTvShowEpisodesCommand>(), CancellationToken))
+            .Returns(
+                (ICommand<Result<DownloadTaskCreationReport>> cmd, CancellationToken ct) =>
+                    Mock.Create<GenerateDownloadTaskTvShowEpisodesCommandHandler>()
+                        .ExecuteAsync((GenerateDownloadTaskTvShowEpisodesCommand)cmd, ct)
+            )
+            .Verifiable(Times.Once());
 
         // Act
         var command = new GenerateDownloadTaskTvShowsCommand(tvShows);
-        var result = await Sut.ExecuteAsync(command, CancellationToken);
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(command);
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        var downloadTaskTvShows = await IDbContext.GetAllDownloadTasksByServerAsync(
-            cancellationToken: CancellationToken
+        result.Errors.ShouldBeEmpty();
+        (result.Value.TvShows, result.Value.Seasons, result.Value.Episodes, result.Value.Total).ShouldBe(
+            (5, 15, 45, 65)
         );
-
-        downloadTaskTvShows.Count.ShouldBe(5);
-
-        foreach (var downloadTaskTvShow in downloadTaskTvShows)
-        {
-            downloadTaskTvShow.Id.ShouldNotBe(Guid.Empty);
-            downloadTaskTvShow.RatingKey.ShouldBeGreaterThan(0);
-            downloadTaskTvShow.Title.ShouldNotBeEmpty();
-            downloadTaskTvShow.FullTitle.ShouldNotBeEmpty();
-            downloadTaskTvShow.DownloadStatus.ShouldBe(DownloadStatus.Queued);
-
-            downloadTaskTvShow.PlexServerId.ShouldBe(plexServerId);
-            downloadTaskTvShow.PlexLibraryId.ShouldBe(plexLibraryId);
-
-            downloadTaskTvShow.DownloadTaskType.ShouldBe(DownloadTaskType.TvShow);
-            downloadTaskTvShow.MediaType.ShouldBe(PlexMediaType.TvShow);
-            downloadTaskTvShow.Children.ShouldBeEmpty();
-        }
-
-        Mock.Mock<ICommandExecutor>()
-            .Verify(
-                x => x.Send(It.IsAny<GenerateDownloadTaskTvShowSeasonsCommand>(), It.IsAny<CancellationToken>()),
-                Times.Once()
+        using var after = IDbContext;
+        var roots = await after.DownloadTaskTvShow.IncludeAll().ToListAsync(CancellationToken);
+        result.Value.RootTaskIds.Order().ShouldBe(roots.Select(x => x.Id).Order());
+        roots.Select(x => x.PlexApiRatingKey).Order().ShouldBe(plexTvShows.Select(x => x.PlexApiRatingKey).Order());
+        roots.ShouldAllBe(x =>
+            x.PlexServerId == plexServerId
+            && x.PlexLibraryId == plexLibraryId
+            && x.DownloadStatus == DownloadStatus.Queued
+        );
+        var files = roots
+            .SelectMany(show =>
+                show.Children.SelectMany(season =>
+                    season.Children.Select(episode =>
+                        (Show: show, Season: season, Episode: episode, File: episode.Children.Single())
+                    )
+                )
+            )
+            .ToList();
+        files
+            .Select(x => (x.Show.PlexApiRatingKey, x.Season.PlexApiRatingKey, x.Episode.PlexApiRatingKey))
+            .Order()
+            .ShouldBe(
+                plexTvShows
+                    .SelectMany(show =>
+                        show.Seasons.SelectMany(season =>
+                            season.Episodes.Select(episode =>
+                                (show.PlexApiRatingKey, season.PlexApiRatingKey, episode.PlexApiRatingKey)
+                            )
+                        )
+                    )
+                    .Order()
             );
+        var logs = await after.DownloadTaskTvShowEpisodeFileLogs.ToListAsync(CancellationToken);
+        logs.Select(x =>
+                (
+                    x.DownloadTaskTvShowId,
+                    x.DownloadTaskTvShowSeasonId,
+                    x.DownloadTaskTvShowEpisodeId,
+                    x.DownloadTaskFileId
+                )
+            )
+            .Order()
+            .ShouldBe(files.Select(x => (x.Show.Id, x.Season.Id, x.Episode.Id, x.File.Id)).Order());
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
     }
 
     [Test]
@@ -168,7 +205,7 @@ public class GenerateDownloadTaskTvShowsCommandHandlerUnitTests
             .Verifiable(Times.Once());
 
         // Act
-        var result = await Sut.ExecuteAsync(
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
             new GenerateDownloadTaskTvShowsCommand(
                 new CreateDownloadTasksRequest([
                     new DownloadMediaDTO
@@ -182,8 +219,7 @@ public class GenerateDownloadTaskTvShowsCommandHandlerUnitTests
                     },
                     directSelection,
                 ])
-            ),
-            CancellationToken
+            )
         );
 
         // Assert
@@ -207,6 +243,86 @@ public class GenerateDownloadTaskTvShowsCommandHandlerUnitTests
                     ),
                 Times.Once()
             );
+    }
+
+    [Test]
+    public async Task ShouldPreserveExplicitSeasonPlacement_WhenShowAlsoSelected()
+    {
+        // Arrange
+        await SetupDatabase(5964, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexTvShowLibraryCount = 1;
+            config.TvShowCount = 1;
+            config.TvShowSeasonCount = 2;
+            config.TvShowEpisodeCount = 1;
+        });
+        var dbContext = IDbContext;
+        var show = await dbContext.PlexTvShows.SingleAsync(CancellationToken);
+        var seasons = await dbContext.PlexTvShowSeason.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        seasons.Count.ShouldBe(2);
+        var explicitSeason = seasons[0];
+        var inheritedSeason = seasons[1];
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<GenerateDownloadTaskTvShowSeasonsCommand>(), CancellationToken))
+            .ReturnsAsync(Result.Ok(new DownloadTaskCreationReport()));
+        var command = new GenerateDownloadTaskTvShowsCommand(
+            new CreateDownloadTasksRequest([
+                new DownloadMediaDTO
+                {
+                    Type = PlexMediaType.TvShow,
+                    SelectionKind = null,
+                    MediaIds = [show.Id],
+                    PlexServerId = show.PlexServerId,
+                    PlexLibraryId = show.PlexLibraryId,
+                    Qualities = [],
+                },
+                new DownloadMediaDTO
+                {
+                    Type = PlexMediaType.Season,
+                    SelectionKind = null,
+                    MediaIds = [explicitSeason.Id],
+                    PlexServerId = show.PlexServerId,
+                    PlexLibraryId = show.PlexLibraryId,
+                    Qualities = [],
+                    KeepCompletedInDownloadFolder = true,
+                },
+            ])
+        );
+        var validator = new GenerateDownloadTaskTvShowsCommandValidator();
+        (await validator.ValidateAsync(command, CancellationToken)).IsValid.ShouldBeTrue();
+
+        // Act
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(command);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result.Value.Total.ShouldBe(0);
+        result.Value.RootTaskIds.ShouldBeEmpty();
+        (await IDbContext.DownloadTaskTvShow.AnyAsync(CancellationToken)).ShouldBeFalse();
+        Mock.Mock<ICommandExecutor>()
+            .Verify(
+                x =>
+                    x.Send(
+                        It.Is<GenerateDownloadTaskTvShowSeasonsCommand>(generated =>
+                            generated.Request.DownloadMedias.Count == 2
+                            && generated.Request.DownloadMedias.Any(dto =>
+                                dto.Type == PlexMediaType.Season
+                                && dto.MediaIds.SequenceEqual(new[] { explicitSeason.Id })
+                                && dto.KeepCompletedInDownloadFolder
+                            )
+                            && generated.Request.DownloadMedias.Any(dto =>
+                                dto.Type == PlexMediaType.Season
+                                && dto.MediaIds.SequenceEqual(new[] { inheritedSeason.Id })
+                                && !dto.KeepCompletedInDownloadFolder
+                            )
+                        ),
+                        CancellationToken
+                    ),
+                Times.Once()
+            );
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
     }
 
     [Test]
@@ -246,7 +362,7 @@ public class GenerateDownloadTaskTvShowsCommandHandlerUnitTests
         // Act
         var request = new CreateDownloadTasksRequest(tvShows, null, customPath);
         var command = new GenerateDownloadTaskTvShowsCommand(request);
-        var result = await Sut.ExecuteAsync(command, CancellationToken);
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(command);
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
@@ -300,11 +416,12 @@ public class GenerateDownloadTaskTvShowsCommandHandlerUnitTests
 
         // Act
         var command = new GenerateDownloadTaskTvShowsCommand(tvShows);
-        var result = await Sut.ExecuteAsync(command, CancellationToken);
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(command);
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.ShouldContain(x => x.Message.Contains("Season task generation failed"));
+        result.Errors.Single().Message.ShouldBe("Season task generation failed");
+        (await IDbContext.DownloadTaskTvShow.AnyAsync(CancellationToken)).ShouldBeFalse();
 
         Mock.Mock<ICommandExecutor>()
             .Verify(

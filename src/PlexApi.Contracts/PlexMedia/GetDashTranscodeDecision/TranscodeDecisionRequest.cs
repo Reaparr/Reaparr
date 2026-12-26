@@ -1,17 +1,9 @@
 namespace Reaparr.PlexApi.Contracts;
 
-public record TranscodeDecisionRequest
+public record TranscodeDecisionRequest(int PlexApiRatingKey, long PlexApiMediaId, long PlexApiPartId)
 {
-    public TranscodeDecisionRequest(string metaDataPath)
-    {
-        MetaDataPath = metaDataPath;
-    }
+    public TranscodeDecisionRequest(DownloadTaskFileBase file)
+        : this(file.PlexApiRatingKey, file.PlexApiMediaId, file.PlexApiPartId) { }
 
-    public string MetaDataPath { get; init; }
-
-    public string ClientIdentifier { get; } = Guid.NewGuid().ToString("N")[..25];
-
-    public string PlexSessionId { get; } = Guid.NewGuid().ToString("N")[..24];
-
-    public string TranscodeSessionId { get; } = Guid.NewGuid().ToString("N")[..24];
+    public string MetaDataPath => $"/library/metadata/{PlexApiRatingKey}";
 }

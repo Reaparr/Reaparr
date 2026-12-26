@@ -201,22 +201,33 @@ public class ClearCompletedDownloadTasksByDownloadTaskIdEndpointUnitTests
             .ToListAsync(CancellationToken);
 
         tvShowDownloadTasks.SetDownloadStatus(DownloadStatus.Completed);
-        var orphan = tvShowDownloadTasks.Single().Children.Single().Children.Last();
+        var show = tvShowDownloadTasks.Single();
+        var season = show.Children.Single();
+        season.Children.Count.ShouldBe(2);
+        var orphan = season.Children.Last();
         dbContext.DownloadTaskTvShowEpisodeFile.Remove(orphan.Children.Single());
         await dbContext.SaveChangesAsync(CancellationToken);
 
-        var episodeFileId = tvShowDownloadTasks
-            .SelectMany(x => x.Children)
-            .SelectMany(x => x.Children)
-            .SelectMany(x => x.Children)
-            .Select(x => x.Id)
-            .Single();
+        var file = await dbContext.DownloadTaskTvShowEpisodeFile.AsNoTracking().SingleAsync(CancellationToken);
+        file.ParentId.ShouldBe(season.Children.Single(x => x.Id != orphan.Id).Id);
+        file.DownloadStatus.ShouldBe(DownloadStatus.Completed);
+        var fileKey = file.ToKey();
+        var expectedDeleted = season
+            .Children.Select(x => x.ToKey())
+            .Append(season.ToKey())
+            .Append(show.ToKey())
+            .Append(fileKey)
+            .OrderBy(x => x.Id)
+            .ToArray();
+        var requested = new List<Guid> { file.Id, Guid.Parse("223ac83e-2b72-4953-9e44-941fd79f4378"), file.Id };
 
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
                 x.OnTasksDeletedAsync(
-                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.Count == 5),
-                    It.IsAny<CancellationToken>()
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys =>
+                        keys.OrderBy(k => k.Id).SequenceEqual(expectedDeleted)
+                    ),
+                    CancellationToken
                 )
             )
             .Returns(Task.CompletedTask)
@@ -233,30 +244,44 @@ public class ClearCompletedDownloadTasksByDownloadTaskIdEndpointUnitTests
                         Mock.Mock<IDownloadTaskUpdateDispatcher>().Object
                     ).ExecuteAsync(command, ct)
             );
+        Mock.Mock<ITelemetry>()
+            .Setup(x =>
+                x.CompletedDownloadsCleared(
+                    It.Is<IReadOnlyCollection<Guid>>(ids => ids.SequenceEqual(requested)),
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.SequenceEqual(new[] { fileKey })),
+                    It.Is<Result<int>>(r => r.IsSuccess && r.Value == 1)
+                )
+            )
+            .Verifiable(Times.Once());
 
         // Act
-        var endpointResult = await TestEndpointHandleAsync([episodeFileId]);
-        var result = endpointResult.Response;
+        var endpointResult = await TestEndpointHandleAsync(requested.ToList());
 
         // Assert
-        result.ShouldNotBeNull();
+        endpointResult.IsValid.ShouldBeTrue();
+        var result = endpointResult.Response.ShouldNotBeNull();
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
         result.Value.ShouldNotBeNull().Count.ShouldBe(1);
         (await dbContext.DownloadTaskTvShow.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await dbContext.DownloadTaskTvShowSeason.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await dbContext.DownloadTaskTvShowEpisode.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await dbContext.DownloadTaskTvShowEpisodeFile.AnyAsync(CancellationToken)).ShouldBeFalse();
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x =>
                     x.Send(
-                        It.IsAny<ClearCompletedDownloadTasksByDownloadTaskKeyCommand>(),
-                        It.IsAny<CancellationToken>()
+                        It.Is<ClearCompletedDownloadTasksByDownloadTaskKeyCommand>(c =>
+                            c.DownloadTaskKeys.SequenceEqual(new[] { fileKey })
+                        ),
+                        CancellationToken
                     ),
                 Times.Once()
             );
-        Mock.Mock<ICommandExecutor>()
-            .Verify(
-                x => x.Send(It.IsAny<DeleteDownloadTasksByKeyCommand>(), It.IsAny<CancellationToken>()),
-                Times.Never()
-            );
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<ITelemetry>().Verify();
+        Mock.Mock<ITelemetry>().VerifyNoOtherCalls();
     }
 }

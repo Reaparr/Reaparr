@@ -74,9 +74,13 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ShouldQueueEverySelectedPartWithDistinctPaths_WhenEpisodeHasMultipleParts(bool generatedNames)
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task ShouldQueueEverySelectedPartWithDistinctPaths_WhenEpisodeHasMultipleParts(
+        bool generatedNames,
+        bool sameOriginal
+    )
     {
         // Arrange
         var seed = await SetupDatabase(91335, config =>
@@ -120,7 +124,7 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
                     PlexApiMediaId = 81001L,
                     PlexApiPartId = 82002L,
                     Size = 2000L,
-                    OriginalFilename = "episode.cd2.mkv",
+                    OriginalFilename = sameOriginal ? @"D:\second\episode.cd1.mkv" : "episode.cd2.mkv",
                     GeneratedFilename = generatedNames ? "Episode.1080p.mkv" : null,
                     Key = "/library/parts/82002/file.mkv",
                 }
@@ -196,9 +200,9 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
         files
             .Select(x => x.FileName)
             .ShouldBe(
-                generatedNames
-                    ? ["Episode.1080p.part82001.mkv", "Episode.1080p.part82002.mkv"]
-                    : ["episode.cd1.mkv", "episode.cd2.mkv"]
+                generatedNames ? ["Episode.1080p.part82001.mkv", "Episode.1080p.part82002.mkv"]
+                : sameOriginal ? ["episode.cd1.part82001.mkv", "episode.cd1.part82002.mkv"]
+                : ["episode.cd1.mkv", "episode.cd2.mkv"]
             );
         files.Select(x => x.DownloadFilePath).Distinct().Count().ShouldBe(2);
         files.Select(x => x.DestinationFilePath).Distinct().Count().ShouldBe(2);
@@ -301,6 +305,7 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
                     PlexApiMediaId = 91001L,
                     PlexApiPartId = 92001L,
                     OriginalFilename = "episode.first.mkv",
+                    GeneratedFilename = (string?)null,
                 }
             );
         await dbContext.SaveChangesAsync(CancellationToken);
@@ -335,6 +340,11 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
         (original.PlexApiMediaId, original.PlexApiPartId).ShouldBe((91001, 92001));
         await dbContext.SetDownloadStatus(original.ToKey(), DownloadStatus.Paused);
         var originalRootId = await dbContext.DownloadTaskTvShow.Select(x => x.Id).SingleAsync(CancellationToken);
+        await dbContext.DownloadTaskTvShowEpisodeFile.ExecuteUpdateAsync(
+            x => x.SetProperty(file => file.DataReceived, 512L),
+            CancellationToken
+        );
+        firstPart.GeneratedFilename = "refreshed.mkv";
         var secondPart = FakeData.GetPlexTvShowEpisodeMediaData(seed).Generate();
         dbContext
             .Entry(secondPart)
@@ -348,6 +358,7 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
                     PlexApiMediaId = 91001L,
                     PlexApiPartId = 92002L,
                     OriginalFilename = "episode.second.mkv",
+                    GeneratedFilename = original.FileName,
                 }
             );
         var otherQuality = FakeData.GetPlexTvShowEpisodeMediaData(seed).Generate();
@@ -408,6 +419,13 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
         );
         if (differentOwner)
             targetFiles.Select(x => x.ParentId).ShouldNotContain(original.ParentId);
+        retained.DataReceived.ShouldBe(512);
+        var added = targetFiles.Single(x => x.PlexApiPartId == 92002L);
+        added.FileName.ShouldBe(differentOwner ? original.FileName : "episode.first.part92002.mkv");
+        added.Title.ShouldBe(added.FileName);
+        added.FullTitle.ShouldBe($"{episode.FullTitle}/{added.FileName}");
+        targetFiles.Select(x => x.DownloadFilePath).Distinct().Count().ShouldBe(2);
+        targetFiles.Select(x => x.DestinationFilePath).Distinct().Count().ShouldBe(2);
 
         // Select the other quality with the same PartId: media identity must also be compared.
         var otherSelection = selection with
@@ -795,12 +813,19 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
     [Arguments(false, true)]
     [Arguments(true, false)]
     [Arguments(true, true)]
-    public async Task ShouldKeepTvTreesSeparate_WhenServersShareRatingKeys(bool reverse, bool existing)
+    [Arguments(false, false, true)]
+    [Arguments(true, true, true)]
+    public async Task ShouldKeepTvTreesSeparate_WhenServersShareRatingKeys(
+        bool reverse,
+        bool existing,
+        bool sameServer = false
+    )
     {
+        // Arrange
         await SetupDatabase(67891, config =>
         {
-            config.PlexServerCount = 2;
-            config.PlexTvShowLibraryCount = 1;
+            config.PlexServerCount = sameServer ? 1 : 2;
+            config.PlexTvShowLibraryCount = sameServer ? 2 : 1;
             config.TvShowCount = 1;
             config.TvShowSeasonCount = 1;
             config.TvShowEpisodeCount = 1;
@@ -810,9 +835,10 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
             .PlexTvShows.AsTracking()
             .Include(x => x.Seasons)
                 .ThenInclude(x => x.Episodes)
-            .OrderBy(x => x.PlexServerId)
+            .OrderBy(x => x.PlexLibraryId)
             .ToArrayAsync(CancellationToken);
-        shows.Select(x => x.PlexServerId).Distinct().Count().ShouldBe(2);
+        shows.Select(x => x.PlexServerId).Distinct().Count().ShouldBe(sameServer ? 1 : 2);
+        shows.Select(x => x.PlexLibraryId).Distinct().Count().ShouldBe(2);
         db.Entry(shows[1]).CurrentValues.SetValues(new { shows[0].PlexApiRatingKey });
         await db.SaveChangesAsync(CancellationToken);
         var selections = shows
@@ -854,23 +880,23 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
         using var after = IDbContext;
         var roots = await after
             .DownloadTaskTvShow.IncludeAll()
-            .ToDictionaryAsync(x => x.PlexServerId, CancellationToken);
-        roots.Keys.Order().ShouldBe(shows.Select(x => x.PlexServerId));
+            .ToDictionaryAsync(x => x.PlexLibraryId, CancellationToken);
+        roots.Keys.Order().ShouldBe(shows.Select(x => x.PlexLibraryId));
         var expectedIds = roots.Values.Select(x => x.Id).Order().ToArray();
         result.Value.RootTaskIds.Order().ShouldBe(expectedIds);
         repeat.Value.RootTaskIds.Order().ShouldBe(expectedIds);
         if (previous.HasValue)
-            roots[selections[0].PlexServerId].Id.ShouldBe(previous.Value);
+            roots[selections[0].PlexLibraryId].Id.ShouldBe(previous.Value);
         var logs = await after.DownloadTaskTvShowEpisodeFileLogs.ToDictionaryAsync(
             x => x.DownloadTaskFileId,
             CancellationToken
         );
         logs.Count.ShouldBe(2);
         var snapshots = await after.GetDownloadSnapshotByServerAsync(cancellationToken: CancellationToken);
-        snapshots.Count.ShouldBe(2);
+        snapshots.Count.ShouldBe(sameServer ? 1 : 2);
         foreach (var show in shows)
         {
-            var root = roots[show.PlexServerId];
+            var root = roots[show.PlexLibraryId];
             var season = root.Children.Single();
             var episode = season.Children.Single();
             var file = episode.Children.Single();
@@ -885,7 +911,7 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
             (log.DownloadTaskTvShowId, log.DownloadTaskTvShowSeasonId, log.DownloadTaskTvShowEpisodeId).ShouldBe(
                 (root.Id, season.Id, episode.Id)
             );
-            var snapshot = snapshots.Single(x => x.Id == show.PlexServerId).Downloads.Single();
+            var snapshot = snapshots.Single(x => x.Id == show.PlexServerId).Downloads.Single(x => x.Id == root.Id);
             (snapshot.Id, snapshot.Status, snapshot.MediaId).ShouldBe((root.Id, expectedStatus, (int?)show.Id));
             snapshot.Children.Single().Children.Single().Children.Single().Id.ShouldBe(file.Id);
         }

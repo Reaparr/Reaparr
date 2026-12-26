@@ -113,6 +113,49 @@ public class ResumePlexServerDownloadsCommandUnitTests : BaseCommandUnitTest<Res
     }
 
     [Test]
+    public async Task ShouldNotWakeQueueOrReportSuccess_WhenResumeUpdatesNoServer()
+    {
+        // Arrange
+        await SetupDatabase(9816, config => config.PlexServerCount = 2);
+        using var db = IDbContext;
+        (
+            await db.PlexServers.ExecuteUpdateAsync(
+                p => p.SetProperty(x => x.IsDownloadsPausedByUser, true),
+                CancellationToken
+            )
+        ).ShouldBe(2);
+        var ids = await db.PlexServers.OrderBy(x => x.Id).Select(x => x.Id).ToArrayAsync(CancellationToken);
+        // Simulate the target no longer matching the enabled-server filter at write time.
+        await ((DbContext)db).Database.ExecuteSqlRawAsync(
+            """
+            CREATE TRIGGER SkipResume BEFORE UPDATE OF IsDownloadsPausedByUser ON PlexServers
+            WHEN OLD.Id = (SELECT MAX(Id) FROM PlexServers)
+            BEGIN SELECT RAISE(IGNORE); END;
+            """,
+            CancellationToken
+        );
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new ResumePlexServerDownloadsCommand(ids[1]));
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.Count.ShouldBe(1);
+        result.Has404NotFoundError().ShouldBeTrue();
+        using var after = IDbContext;
+        var persisted = await after.PlexServers.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        persisted.Select(x => (x.Id, x.IsDownloadsPausedByUser)).ShouldBe([(ids[0], true), (ids[1], true)]);
+        Mock.Mock<IDownloadQueue>()
+            .Verify(x => x.CheckDownloadQueue(It.IsAny<List<int>>(), It.IsAny<CancellationToken>()), Times.Never());
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.ServerDownloadControlProcessed(It.IsAny<int>(), It.IsAny<TelemetryAction>(), It.IsAny<bool>()),
+                Times.Never()
+            );
+    }
+
+    [Test]
     public async Task ShouldWakeQueueAndReportCancellation_WhenRequestIsCancelledAfterResumeCommits()
     {
         // Arrange

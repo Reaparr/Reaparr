@@ -10,4 +10,8 @@ namespace Reaparr.Application.Contracts;
 /// <see cref="DownloadTaskType.MusicTrackData"/>, <see cref="DownloadTaskType.PhotoAsset"/>, and
 /// <see cref="DownloadTaskType.OtherVideoData"/> are supported.
 /// </summary>
-public record DeleteDownloadTaskFilesCommand(List<DownloadTaskKey> Keys) : ICommand<Result>;
+public record DeleteDownloadTaskFilesCommand(List<DownloadTaskKey> Keys) : ICommand<Result>
+{
+    public bool PartialOnly { get; init; }
+    public bool PreservePlainFile { get; init; }
+}

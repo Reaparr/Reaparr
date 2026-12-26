@@ -62,6 +62,10 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
         );
         nextDownloadTask ??= downloadableChildTasks.First();
         var nextDownloadTaskKey = nextDownloadTask.ToKey();
+        long? resumeRevision =
+            nextDownloadTask.DownloadStatus == DownloadStatus.MovePaused
+                ? _downloadTaskUpdateDispatcher.GetLifecycleRevision(nextDownloadTaskKey.Id)
+                : null;
         List<(DownloadTaskKey Key, long Revision)>? pausedParts = null;
         if (
             key.Type is DownloadTaskType.Movie or DownloadTaskType.Episode
@@ -224,13 +228,17 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
 
             case DownloadTaskPhase.FileTransfer:
                 // Multiple merging tasks can be processing at the same time.
-                if (!(await _moveDownloadFileScheduler.IsDownloadFileMoving(nextDownloadTaskKey, cancellationToken)))
+                if (
+                    resumeRevision.HasValue
+                    || !await _moveDownloadFileScheduler.IsDownloadFileMoving(nextDownloadTaskKey, cancellationToken)
+                )
                 {
                     var moveResult = await _moveDownloadFileScheduler.StartMoveDownloadFileJob(
                         nextDownloadTaskKey,
-                        cancellationToken
+                        cancellationToken,
+                        resumeRevision
                     );
-                    if (moveResult.IsFailed)
+                    if (moveResult.IsCancelledOrFailed)
                         return moveResult.LogIfFailed();
                 }
 

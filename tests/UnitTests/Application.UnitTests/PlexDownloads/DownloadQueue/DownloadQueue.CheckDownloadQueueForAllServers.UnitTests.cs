@@ -15,30 +15,81 @@ public class DownloadQueueCheckDownloadQueueForAllServersUnitTests : BaseUnitTes
         {
             config.PlexServerCount = 2;
             config.PlexMovieLibraryCount = 1;
-            config.MovieCount = 2;
             config.MovieDownloadTasksCount = 2;
         });
-
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), CancellationToken))
-            .ReturnOk();
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(It.IsAny<int>()))
-            .ReturnsAsync([]);
-
-        Sut.Setup(CancellationToken);
+        using var db = IDbContext;
+        var roots = await db
+            .DownloadTaskMovie.AsTracking()
+            .Include(x => x.Children)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        var libraries = await db.PlexLibraries.OrderBy(x => x.PlexServerId).ToListAsync(CancellationToken);
+        for (var i = 0; i < roots.Count; i++)
+            new[] { roots[i] }.SetRelationshipIds(libraries[i].PlexServerId, libraries[i].Id);
+        await db.SaveChangesAsync(CancellationToken);
+        var expected = roots.Select(x => x.Children.Single().ToKey()).ToArray();
+        expected.Select(x => x.PlexServerId).Distinct().Count().ShouldBe(2);
+        using var shutdown = new CancellationTokenSource();
+        var workerToken = shutdown.Token;
+        var started = new ConcurrentQueue<DownloadTaskKey>();
+        var bothStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        foreach (var key in expected)
+            scheduler
+                .Setup(x => x.GetCurrentlyDownloadingKeysByServer(key.PlexServerId))
+                .ReturnsAsync([])
+                .Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), workerToken))
+            .Returns(
+                (DownloadTaskKey key, CancellationToken _) =>
+                {
+                    started.Enqueue(key);
+                    if (started.Count == 2)
+                        bothStarted.TrySetResult();
+                    return Task.FromResult(Result.Ok());
+                }
+            )
+            .Verifiable(Times.Exactly(2));
+        var queue = Sut;
+        var setup = queue.Setup(workerToken);
+        setup.IsSuccess.ShouldBeTrue();
+        setup.Errors.ShouldBeEmpty();
 
         // Act
-        var result = await Sut.CheckDownloadQueueForAllServers(CancellationToken);
+        try
+        {
+            var result = await queue.CheckDownloadQueueForAllServers(CancellationToken);
+            result.IsSuccess.ShouldBeTrue();
+            result.Errors.ShouldBeEmpty();
+            await bothStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+        }
+        finally
+        {
+            await shutdown.CancelAsync();
+            await queue.WaitForShutdownAsync(CancellationToken);
+        }
 
         // Assert
-        result.IsSuccess.ShouldBeTrue();
+        started.OrderBy(x => x.PlexServerId).ShouldBe(expected);
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
+    }
 
-        await ShouldEventuallyAsync(() =>
-        {
-            Mock.Mock<IDownloadTaskScheduler>()
-                .Verify(x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), CancellationToken), Times.Once);
-        });
+    [Test]
+    public async Task ShouldLeaveQueueEmpty_WhenNoServersAreConfigured()
+    {
+        await SetupDatabase(58133, config => config.PlexServerCount = 0);
+        using var db = IDbContext;
+        (await db.PlexServers.AnyAsync(CancellationToken)).ShouldBeFalse();
+        var queue = Sut;
+
+        var result = await queue.CheckDownloadQueueForAllServers(CancellationToken);
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        queue.IsBusy.ShouldBeFalse();
+        Mock.Mock<IDownloadTaskScheduler>().VerifyNoOtherCalls();
     }
 
     [Test]
@@ -89,7 +140,8 @@ public class DownloadQueueCheckDownloadQueueForAllServersUnitTests : BaseUnitTes
             .Setup(x => x.GetCurrentlyDownloadingKeysByServer(It.IsAny<int>()))
             .ReturnsAsync([]);
 
-        var setupResult = Sut.Setup(workerToken);
+        var queue = Sut;
+        var setupResult = queue.Setup(workerToken);
         setupResult.IsSuccess.ShouldBeTrue();
         setupResult.Errors.Count.ShouldBe(0);
 
@@ -97,16 +149,17 @@ public class DownloadQueueCheckDownloadQueueForAllServersUnitTests : BaseUnitTes
         Result enqueueResult;
         try
         {
-            enqueueResult = await Sut.CheckDownloadQueue(
+            enqueueResult = await queue.CheckDownloadQueue(
                 [downloadTasks[0].PlexServerId, downloadTasks[0].PlexServerId],
                 CancellationToken.None
             );
-            await firstAttempt.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            await secondAttempt.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await firstAttempt.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+            await secondAttempt.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
         }
         finally
         {
             await workerCancellation.CancelAsync();
+            await queue.WaitForShutdownAsync(CancellationToken);
         }
 
         // Assert
@@ -189,28 +242,5 @@ public class DownloadQueueCheckDownloadQueueForAllServersUnitTests : BaseUnitTes
         // Assert
         attempts.ToArray().ShouldBe([first, second, first]);
         scheduler.Verify();
-    }
-
-    private static async Task ShouldEventuallyAsync(Action assertion)
-    {
-        var timeoutAt = DateTime.UtcNow.AddSeconds(5);
-        Exception? lastException = null;
-
-        while (DateTime.UtcNow < timeoutAt)
-        {
-            try
-            {
-                assertion();
-                return;
-            }
-            catch (Exception ex)
-            {
-                lastException = ex;
-                await Task.Delay(50);
-            }
-        }
-
-        if (lastException is not null)
-            throw lastException;
     }
 }

@@ -1014,6 +1014,58 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
     }
 
     [Test]
+    [Arguments(false, DownloadStatus.Queued)]
+    [Arguments(true, DownloadStatus.AutoPaused)]
+    public async Task ShouldKeepFileEligibleWithoutStartingClient_WhenServerPauseWins(
+        bool duringSelection,
+        DownloadStatus initialStatus
+    )
+    {
+        // Arrange
+        await SetupDatabase(39405, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        await db.SetDownloadStatus(key, initialStatus);
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(initialStatus);
+        var context = SetupJobContext(key);
+        var clients = new Mock<IIndex<PlexDownloadClientType, IPlexDownloadClient>>();
+        var executor = Mock.Mock<ICommandExecutor>();
+        var selection = new DeterminePlexDownloadClientCommand(
+            key,
+            new TranscodeDecisionRequest(file.PlexApiRatingKey, file.PlexApiMediaId, file.PlexApiPartId)
+        );
+        Task<int> PauseAsync() =>
+            db
+                .PlexServers.Where(x => x.Id == file.PlexServerId)
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.IsDownloadsPausedByUser, true), CancellationToken);
+        if (duringSelection)
+            executor
+                .Setup(x => x.Send(selection, CancellationToken.None))
+                .Returns(async () =>
+                {
+                    (await PauseAsync()).ShouldBe(1);
+                    return Result.Ok(PlexDownloadClientType.Direct);
+                });
+        else
+            (await PauseAsync()).ShouldBe(1);
+        var sut = Mock.Create<DownloadJob>(new NamedParameter("plexDownloadClientFactory", clients.Object));
+
+        // Act
+        await sut.Execute(context);
+
+        // Assert
+        context.Result.ShouldBeOfType<BackgroundJobResult>().Status.ShouldBe(JobStatus.Cancelled);
+        (await db.IsDownloadsPausedByUser(file.PlexServerId)).ShouldBeTrue();
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(initialStatus);
+        executor.Verify(x => x.Send(selection, CancellationToken.None), duringSelection ? Times.Once() : Times.Never());
+        executor.VerifyNoOtherCalls();
+        clients.VerifyNoOtherCalls();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldNotStartClient_WhenQueuedJobReachesPausedTask()
     {
         // Arrange
@@ -1055,6 +1107,63 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x => x.Send(It.IsAny<DeterminePlexDownloadClientCommand>(), It.IsAny<CancellationToken>()),
+                Times.Never()
+            );
+    }
+
+    [Test]
+    [Arguments(DownloadStatus.Paused, true)]
+    [Arguments(DownloadStatus.Stopped, false)]
+    public async Task ShouldPreserveNewerStateWithoutNotification_WhenClientSelectionFailsAfterControlAction(
+        DownloadStatus status,
+        bool notFound
+    )
+    {
+        // Arrange
+        await SetupDatabase(39404, config => config.MovieDownloadTasksCount = 1);
+        using var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        (await db.SetDownloadStatus(key, DownloadStatus.Queued)).ShouldBe(1);
+        var context = SetupJobContext(key);
+        var failure = Result.Fail<PlexDownloadClientType>("Client selection failed");
+        if (notFound)
+            failure.Add404NotFoundError();
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x =>
+                x.Send(
+                    new DeterminePlexDownloadClientCommand(
+                        key,
+                        new TranscodeDecisionRequest(file.PlexApiRatingKey, file.PlexApiMediaId, file.PlexApiPartId)
+                    ),
+                    CancellationToken.None
+                )
+            )
+            .Returns(async () =>
+            {
+                using var competing = IDbContext;
+                (await competing.SetDownloadStatus(key, status, DownloadStatus.Queued)).ShouldBe(1);
+                return failure;
+            })
+            .Verifiable(Times.Once());
+        var clients = new Mock<IIndex<PlexDownloadClientType, IPlexDownloadClient>>();
+        var sut = Mock.Create<DownloadJob>(new NamedParameter("plexDownloadClientFactory", clients.Object));
+
+        // Act
+        await sut.Execute(context);
+
+        // Assert
+        var job = context.Result.ShouldBeOfType<BackgroundJobResult>();
+        job.Status.ShouldBe(JobStatus.Failed);
+        job.ErrorSummary.ShouldBe(failure.Errors[0].Message);
+        (await db.GetDownloadTaskStatusAsync(key, CancellationToken)).ShouldBe(status);
+        executor.Verify();
+        clients.VerifyNoOtherCalls();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
+        Mock.Mock<IEventPublisher>()
+            .Verify(
+                x => x.PublishAsync(It.IsAny<SendNotificationResult>(), It.IsAny<CancellationToken>()),
                 Times.Never()
             );
     }

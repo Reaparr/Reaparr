@@ -683,6 +683,60 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldNotWriteThroughLinkedResumeFile(bool staged)
+    {
+        if (OperatingSystem.IsWindows())
+            Skip.Test("Creating symbolic links on Windows requires elevated privileges or developer mode");
+
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var source = Path.Combine(root.FullName, "source");
+            var original = Path.Combine(root.FullName, "old");
+            var link = Path.Combine(root.FullName, staged ? ".stage.reaptemp" : "destination");
+            byte[] content = [1, 2, 3, 4, 5, 6];
+            byte[] previous = [1, 2, 3, 90, 91, 92];
+            await File.WriteAllBytesAsync(source, content, CancellationToken);
+            await File.WriteAllBytesAsync(original, previous, CancellationToken);
+            File.CreateSymbolicLink(link, "old");
+            var progress = new List<long>();
+            var command = new MoveFileWithResumeCommand
+            {
+                SourcePath = source,
+                TargetPath = staged ? original : link,
+                StagingPath = staged ? link : null,
+                CurrentOffset = 3,
+                DataTotal = content.Length,
+                Progress = dto => progress.Add(dto.Transferred),
+            };
+            var handler = new MoveFileWithResumeCommandHandler(
+                Mock.Container.Resolve<ILogger>(),
+                new System.IO.Abstractions.FileSystem().File
+            );
+
+            var result = await handler.ExecuteAsync(command, CancellationToken);
+
+            result.IsFailed.ShouldBeTrue();
+            result.IsCancelled.ShouldBeFalse();
+            result
+                .Errors.ShouldHaveSingleItem()
+                .ShouldBeOfType<ExceptionalError>()
+                .Exception.ShouldBeOfType<IOException>()
+                .Message.ShouldContain(link);
+            progress.ShouldBeEmpty();
+            new FileInfo(link).LinkTarget.ShouldBe("old");
+            (await File.ReadAllBytesAsync(original, CancellationToken)).ShouldBe(previous);
+            (await File.ReadAllBytesAsync(source, CancellationToken)).ShouldBe(content);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Test]
     [Arguments(-1L)]
     [Arguments(65546L)]
     public async Task ShouldPreserveBothFiles_WhenOffsetIsOutsideTransferRange(long transferredBytes)

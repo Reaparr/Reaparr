@@ -141,4 +141,151 @@ public class GetDownloadTaskByGuidEndpointIntegrationTests : BaseIntegrationTest
         );
         (await after.DownloadTaskMovieFileLogs.AnyAsync(CancellationToken)).ShouldBeFalse();
     }
+
+    [Test]
+    public async Task ShouldResolveDirectUrlOnlyForFileDetail_WhenParentHasDownloadableChildrenWithServerAccess()
+    {
+        // Arrange
+        using var container = await CreateContainer(62336, config =>
+        {
+            config.DatabaseOptions = options =>
+            {
+                options.PlexServerConnectionPerServerCount = 1;
+                options.PlexServerCount = 1;
+                options.PlexMovieLibraryCount = 1;
+                options.PlexAccountCount = 1;
+                options.MovieDownloadTasksCount = 1;
+                options.IncludeMultiPartMovies = true;
+            };
+        });
+        using var db = container.DbContext;
+        var movie = await db.DownloadTaskMovie.AsTracking().Include(x => x.Children).SingleAsync(CancellationToken);
+        var parts = movie.Children.OrderBy(x => x.PlexApiRatingKey).ToArray();
+        parts.Length.ShouldBe(2);
+        movie.DownloadStatus = DownloadStatus.Paused;
+        foreach (var part in parts)
+            part.DownloadStatus = DownloadStatus.Paused;
+        await db.SaveChangesAsync(CancellationToken);
+        var connection = await db
+            .PlexServerConnections.Include(x => x.LatestConnectionStatus)
+            .SingleAsync(CancellationToken);
+        (connection.PlexServerId, connection.IsOnline).ShouldBe((movie.PlexServerId, true));
+        var access = await db.PlexAccountServers.SingleAsync(CancellationToken);
+        var target = parts[0];
+        var expectedUrl = $"{connection.Url}{target.FileLocationUrl}?X-Plex-Token={access.AuthToken}";
+        using var client = container.GetApiClient();
+        await client.SignIn();
+        var route = $"{ApiRoutes.DownloadController}/detail";
+
+        // Act
+        using var parentResponse = await client.GetAsync($"{route}/{movie.Id}", CancellationToken);
+        using var fileResponse = await client.GetAsync($"{route}/{target.Id}", CancellationToken);
+
+        // Assert
+        parentResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var parentResult = await parentResponse.Deserialize<DownloadTaskDTO>();
+        (parentResult.IsSuccess, parentResult.Errors.Count).ShouldBe((true, 0));
+        var parent = parentResult.Value.ShouldNotBeNull();
+        (parent.Id, parent.DownloadTaskType, parent.ParentId, parent.DownloadUrl).ShouldBe(
+            (movie.Id, DownloadTaskType.Movie, Guid.Empty, string.Empty)
+        );
+        parent
+            .Children.Select(x => (x.Id, x.ParentId, x.DownloadTaskType, x.DownloadUrl))
+            .ShouldBe(parts.Select(x => (x.Id, movie.Id, DownloadTaskType.MovieData, string.Empty)), ignoreOrder: true);
+        fileResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var fileResult = await fileResponse.Deserialize<DownloadTaskDTO>();
+        (fileResult.IsSuccess, fileResult.Errors.Count).ShouldBe((true, 0));
+        var file = fileResult.Value.ShouldNotBeNull();
+        (file.Id, file.ParentId, file.DownloadTaskType, file.FileLocationUrl, file.DownloadUrl).ShouldBe(
+            (target.Id, movie.Id, DownloadTaskType.MovieData, target.FileLocationUrl, expectedUrl)
+        );
+        file.Children.ShouldBeEmpty();
+        using var after = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+        var storedMovie = await after.DownloadTaskMovie.SingleAsync(CancellationToken);
+        storedMovie.DownloadStatus.ShouldBe(DownloadStatus.Paused);
+        var storedParts = await after
+            .DownloadTaskMovieFile.OrderBy(x => x.PlexApiRatingKey)
+            .ToListAsync(CancellationToken);
+        storedParts
+            .Select(x => (x.Id, x.ParentId, x.DownloadStatus, x.FileLocationUrl))
+            .ShouldBe(parts.Select(x => (x.Id, movie.Id, DownloadStatus.Paused, x.FileLocationUrl)));
+        (await after.DownloadTaskMovieFileLogs.AnyAsync(CancellationToken)).ShouldBeFalse();
+    }
+
+    [Test]
+    public async Task ShouldRejectInvalidUnknownAndMismatchedDetailRequestsWithoutChangingPersistedState()
+    {
+        // Arrange
+        using var container = await CreateContainer(62337, config =>
+        {
+            config.DatabaseOptions = options =>
+            {
+                options.PlexServerConnectionPerServerCount = 1;
+                options.PlexServerCount = 1;
+                options.PlexMovieLibraryCount = 1;
+                options.MovieDownloadTasksCount = 1;
+                options.IncludeMultiPartMovies = true;
+            };
+        });
+        using var db = container.DbContext;
+        var movie = await db.DownloadTaskMovie.AsTracking().Include(x => x.Children).SingleAsync(CancellationToken);
+        var file = movie.Children.OrderBy(x => x.PlexApiRatingKey).First();
+        movie.DownloadStatus = DownloadStatus.MovePaused;
+        file.DownloadStatus = DownloadStatus.Paused;
+        await db.SaveChangesAsync(CancellationToken);
+        var missing = Guid.Parse("9bc58bd3-4d79-4212-9636-f89dd9992187");
+        (await db.GetDownloadTaskKeyAsync(missing, CancellationToken)).ShouldBeNull();
+        using var client = container.GetApiClient();
+        await client.SignIn();
+        var route = $"{ApiRoutes.DownloadController}/detail";
+
+        // Act & Assert
+        foreach (var id in new[] { "invalid", Guid.Empty.ToString() })
+        {
+            using var response = await client.GetAsync($"{route}/{id}", CancellationToken);
+            response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+            var validation = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(CancellationToken);
+            validation.GetProperty("isSuccess").GetBoolean().ShouldBeFalse();
+            var error = validation.GetProperty("errors").EnumerateArray().Single();
+            error.GetProperty("message").GetString().ShouldNotBeNull().ShouldContain($"{route}/{id}");
+            var metadata = error.GetProperty("metadata");
+            metadata.GetProperty(ResultExtensions.StatusCodeName).GetInt32().ShouldBe(400);
+            var field = metadata.EnumerateObject().Single(x => x.Name != ResultExtensions.StatusCodeName);
+            field.Name.ShouldBe(id == "invalid" ? "DownloadTaskGuid" : "downloadTaskGuid");
+            field.Value.GetString().ShouldNotBeNullOrWhiteSpace();
+        }
+
+        foreach (
+            var request in new[]
+            {
+                (Id: missing, Route: $"{route}/{missing}"),
+                (file.Id, Route: $"{route}/{file.Id}?type=Movie"),
+                (movie.Id, Route: $"{route}/{movie.Id}?type=MovieData"),
+            }
+        )
+        {
+            using var response = await client.GetAsync(request.Route, CancellationToken);
+            response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+            var body = await response.Content.ReadFromJsonAsync<BaseResultDTO>(CancellationToken);
+            body.ShouldNotBeNull();
+            (body.IsSuccess, body.StatusCode).ShouldBe((false, 404));
+            body.Errors.Single().Message.ShouldContain(request.Id.ToString());
+            body.Successes.ShouldBeEmpty();
+        }
+
+        using var after = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+        var storedMovie = await after.DownloadTaskMovie.SingleAsync(CancellationToken);
+        (storedMovie.Id, storedMovie.DownloadStatus).ShouldBe((movie.Id, DownloadStatus.MovePaused));
+        var storedFiles = await after
+            .DownloadTaskMovieFile.OrderBy(x => x.PlexApiRatingKey)
+            .ToListAsync(CancellationToken);
+        storedFiles
+            .Select(x => (x.Id, x.ParentId, x.DownloadStatus))
+            .ShouldBe(
+                movie
+                    .Children.OrderBy(x => x.PlexApiRatingKey)
+                    .Select(x => (x.Id, movie.Id, x.Id == file.Id ? DownloadStatus.Paused : x.DownloadStatus))
+            );
+        (await after.DownloadTaskMovieFileLogs.AnyAsync(CancellationToken)).ShouldBeFalse();
+    }
 }

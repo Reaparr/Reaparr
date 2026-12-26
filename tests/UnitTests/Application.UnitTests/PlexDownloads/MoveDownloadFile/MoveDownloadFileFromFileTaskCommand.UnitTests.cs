@@ -200,6 +200,8 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         };
         var retry = target.DownloadStatus != DownloadStatus.DownloadFinished;
         target.Percentage = 75;
+        target.FileTransferSpeed = 4096;
+        target.TimeRemaining = 17;
         target.CurrentFileTransferBytesOffset = strategy == "existing-offset" ? 4 : 0;
         target.FileDataTransferred = strategy == "existing-offset" ? 4 : 0;
         dbContext.Entry(target).State = EntityState.Modified;
@@ -256,11 +258,9 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
             contender.DirectoryMeta.MovieFolder = target.DirectoryMeta.MovieFolder;
             contender.FileName = target.FileName;
             contender.DownloadFilePath.ShouldBe(sourcePath);
-            using var admission = await new DownloadOutputPaths().TryReserveAsync(
-                dbContext,
-                contender,
-                CancellationToken
-            );
+            using var admission = await Mock
+                .Container.Resolve<DownloadOutputPaths>()
+                .TryReserveAsync(dbContext, contender, CancellationToken);
             admission.ShouldBeNull();
         }
         using var progress = new Subject<IDownloadFileTransferProgress>();
@@ -288,7 +288,16 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
                 )
             )
             .Returns<MoveFileWithResumeCommand, CancellationToken>(
-                (c, ct) => Mock.Create<MoveFileWithResumeCommandHandler>().ExecuteAsync(c, ct)
+                (c, ct) =>
+                {
+                    var outputs = Mock.Container.Resolve<DownloadOutputPaths>();
+                    outputs.TryReservePartial(sourcePath).ShouldBeNull();
+                    outputs.TryReservePartial(sourcePath.RemoveReapTempSuffix()).ShouldBeNull();
+                    outputs.TryReservePartial(destinationPath).ShouldBeNull();
+                    if (c.StagingPath is not null)
+                        outputs.TryReservePartial(c.StagingPath).ShouldBeNull();
+                    return Mock.Create<MoveFileWithResumeCommandHandler>().ExecuteAsync(c, ct);
+                }
             )
             .Verifiable(needsCopy ? Times.Once() : Times.Never());
         Mock.Mock<IEventPublisher>()
@@ -324,15 +333,36 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
             .Returns((Activity?)null)
             .Verifiable(Times.Once());
 
-        // Act
-        var result = await TestHandlerExecuteAsync<MovedDownloadFile>(
-            new MoveDownloadFileFromFileTaskCommand(key, progress)
-        );
+        // Act: the move queue can pick up a renamed file before the downloader is disposed.
+        Task<Result<MovedDownloadFile>> move;
+        using (
+            var writer = sourceIsRenamed
+                ? await Mock
+                    .Container.Resolve<DownloadOutputPaths>()
+                    .TryReserveAsync(dbContext, target, CancellationToken)
+                : null
+        )
+        {
+            move = TestHandlerExecuteAsync<MovedDownloadFile>(
+                new MoveDownloadFileFromFileTaskCommand(key, progress) { ExpectedStatus = target.DownloadStatus }
+            );
+            if (sourceIsRenamed)
+            {
+                writer.ShouldNotBeNull();
+                move.IsCompleted.ShouldBeFalse();
+                fs.File.Exists(sourceToMove).ShouldBeTrue();
+                fs.File.Exists(destinationPath).ShouldBeFalse();
+                updates.ShouldBeEmpty();
+            }
+        }
+        var result = await move.WaitAsync(TimeSpan.FromSeconds(10));
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
         result.Value.ShouldBe(new MovedDownloadFile(finalPath, content.Length));
+        using var released = Mock.Container.Resolve<DownloadOutputPaths>().TryReservePartial(finalPath);
+        released.ShouldNotBeNull();
         moveDownloadTask.ShouldNotBeNull();
         moveDownloadTask!.ToKey().ShouldBe(key);
         moveSourcePath.ShouldBe(sourcePath);
@@ -365,8 +395,13 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         persisted.Percentage.ShouldBe(100);
         persisted.TimeRemaining.ShouldBe(0);
         persisted.DirectoryMeta.ShouldBe(target.DirectoryMeta);
-        updates.ShouldHaveSingleItem().FileDataTransferred.ShouldBe(content.Length);
-        subjectCompleted.ShouldBe(strategy is not ("existing-destination" or "renamed-kept"));
+        persisted.FileTransferSpeed.ShouldBe(0);
+        var update = updates.ShouldHaveSingleItem();
+        update.FileDataTransferred.ShouldBe(content.Length);
+        update.CurrentFileTransferBytesOffset.ShouldBe(content.Length);
+        update.FileTransferSpeed.ShouldBe(0);
+        update.TimeRemaining.ShouldBe(0);
+        subjectCompleted.ShouldBeTrue();
         var retained = (await dbContext.GetDownloadTaskFileAsync(control.ToKey(), CancellationToken))!;
         (
             retained.DownloadStatus,
@@ -1182,10 +1217,19 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
 
+        using var progress = new Subject<IDownloadFileTransferProgress>();
+        var updates = new List<IDownloadFileTransferProgress>();
+        var completed = false;
+        using var subscription = progress.Subscribe(updates.Add, () => completed = true);
+
         // Act
-        var result = await TestHandlerExecuteAsync<MovedDownloadFile>(new MoveDownloadFileFromFileTaskCommand(key));
+        var result = await TestHandlerExecuteAsync<MovedDownloadFile>(
+            new MoveDownloadFileFromFileTaskCommand(key, progress)
+        );
 
         // Assert
+        completed.ShouldBeTrue();
+        updates.ShouldBeEmpty();
         result.IsFailed.ShouldBeTrue();
         result.IsCancelled.ShouldBeFalse();
         result.Errors.Count.ShouldBe(1);
@@ -1250,11 +1294,19 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         };
         (await dbContext.GetDownloadTaskFileAsync(key, CancellationToken)).ShouldBeNull();
         SetupFileSystem(fs => fs.AddFile(control.DownloadFilePath, new MockFileData(new byte[] { 99, 100 })));
+        using var progress = new Subject<IDownloadFileTransferProgress>();
+        var updates = new List<IDownloadFileTransferProgress>();
+        var completed = false;
+        using var subscription = progress.Subscribe(updates.Add, () => completed = true);
 
         // Act
-        var result = await TestHandlerExecuteAsync<MovedDownloadFile>(new MoveDownloadFileFromFileTaskCommand(key));
+        var result = await TestHandlerExecuteAsync<MovedDownloadFile>(
+            new MoveDownloadFileFromFileTaskCommand(key, progress)
+        );
 
         // Assert
+        completed.ShouldBeTrue();
+        updates.ShouldBeEmpty();
         result.IsFailed.ShouldBeTrue();
         result.Errors.Count.ShouldBe(1);
         var retained = (await dbContext.GetDownloadTaskFileAsync(control.ToKey(), CancellationToken))!;
@@ -1653,11 +1705,155 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldResumeFromOnlyCommittedBytes_WhenCancellationRacesAWrite(bool writeCompleted)
+    {
+        // Arrange
+        await SetupDatabase(52235, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var task = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+        byte[] content = [1, 3, 5, 7, 9, 11, 13, 15];
+        const int offset = 3;
+        task.DownloadStatus = DownloadStatus.MovePaused;
+        task.DataReceived = task.DataTotal = content.Length;
+        task.CurrentFileTransferBytesOffset = task.FileDataTransferred = offset;
+        task.DirectoryMeta.KeepCompletedInDownloadFolder = false;
+        db.Entry(task).State = EntityState.Modified;
+        await db.SaveChangesAsync(CancellationToken);
+        var key = task.ToKey();
+        var source = task.DownloadFilePath;
+        var target = task.DestinationFilePath;
+        SetupFileSystem(fs =>
+        {
+            fs.AddFile(source, new MockFileData(content));
+            fs.AddFile(target, new MockFileData(content[..offset]));
+        });
+        SetupDependencies(b =>
+            b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>().SingleInstance()
+        );
+        Mock.Mock<IDownloadManagerSettings>().SetupGet(x => x.KeepCompletedInDownloadFolder).Returns(false);
+        Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStopping).Returns(CancellationToken.None);
+        var fs = (MockFileSystem)Mock.Container.Resolve<IFileSystem>();
+        var file = new Mock<IFile>(MockBehavior.Strict);
+        file.SetupGet(x => x.FileSystem).Returns(fs);
+        file.Setup(x => x.Open(source, FileMode.Open, FileAccess.Read, FileShare.Read))
+            .Returns(() => fs.File.OpenRead(source));
+        using var cancellation = new CancellationTokenSource();
+        var interruptToken = cancellation.Token;
+        Action cancel = cancellation.Cancel;
+        var stream = new Mock<MockFileStream>(
+            fs,
+            target,
+            FileMode.Open,
+            FileAccess.ReadWrite,
+            FileShare.Read,
+            FileOptions.None
+        )
+        {
+            CallBase = true,
+        };
+        stream
+            .Setup(x => x.WriteAsync(It.IsAny<byte[]>(), 0, content.Length - offset, interruptToken))
+            .Returns(
+                async (byte[] buffer, int start, int count, CancellationToken token) =>
+                {
+                    // The uncancelled write calls the backing stream, not this token-specific setup.
+                    if (writeCompleted)
+                        await stream.Object.WriteAsync(buffer, start, count, CancellationToken.None);
+                    cancel();
+                    if (!writeCompleted)
+                        await Task.FromCanceled(token);
+                }
+            );
+        file.Setup(x => x.Open(target, FileMode.Open, FileAccess.ReadWrite, FileShare.Read)).Returns(stream.Object);
+        var copy = new MoveFileWithResumeCommandHandler(Mock.Container.Resolve<ILogger>(), file.Object);
+        var progress = new List<MoveFileTransferProgressDTO>();
+        var offsets = new List<long>();
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<MoveFileWithResumeCommand>(), It.IsAny<CancellationToken>()))
+            .Returns<MoveFileWithResumeCommand, CancellationToken>(
+                (command, token) =>
+                {
+                    offsets.Add(command.CurrentOffset);
+                    var handler = token == interruptToken ? copy : Mock.Create<MoveFileWithResumeCommandHandler>();
+                    return handler.ExecuteAsync(
+                        command with
+                        {
+                            Progress = update =>
+                            {
+                                progress.Add(update);
+                                command.Progress(update);
+                            },
+                        },
+                        token
+                    );
+                }
+            );
+        var move = Mock.Create<MoveDownloadFileFromFileTaskCommandHandler>();
+
+        // Act
+        var interrupted = await move.ExecuteAsync(new MoveDownloadFileFromFileTaskCommand(key), interruptToken);
+
+        // Assert
+        cancellation.IsCancellationRequested.ShouldBeTrue();
+        interrupted.IsCancelled.ShouldBeTrue();
+        interrupted
+            .Errors.ShouldHaveSingleItem()
+            .ShouldBeOfType<ExceptionalError>()
+            .Exception.ShouldBeAssignableTo<OperationCanceledException>();
+        offsets.ShouldBe([offset]);
+        file.Verify(x => x.Delete(It.IsAny<string>()), Times.Never());
+        file.Verify(x => x.Move(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>()), Times.Never());
+        var committed = writeCompleted ? content.Length : offset;
+        if (writeCompleted)
+        {
+            var update = progress.ShouldHaveSingleItem();
+            (update.Transferred, update.DataTotal).ShouldBe((content.LongLength, content.LongLength));
+            update.FileTransferSpeed.ShouldBeGreaterThanOrEqualTo(0);
+        }
+        else
+            progress.ShouldBeEmpty();
+        (await fs.File.ReadAllBytesAsync(source, CancellationToken)).ShouldBe(content);
+        (await fs.File.ReadAllBytesAsync(target, CancellationToken)).ShouldBe(content[..committed]);
+        var paused = await IDbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        (
+            paused.ToKey(),
+            paused.DownloadStatus,
+            paused.CurrentFileTransferBytesOffset,
+            paused.FileDataTransferred
+        ).ShouldBe((key, DownloadStatus.MovePaused, (long)committed, (long)committed));
+        (paused.FileTransferSpeed, paused.TimeRemaining).ShouldBe((0L, 0));
+
+        var resumed = await TestHandlerExecuteAsync<MovedDownloadFile>(new MoveDownloadFileFromFileTaskCommand(key));
+
+        resumed.IsSuccess.ShouldBeTrue();
+        resumed.Errors.ShouldBeEmpty();
+        resumed.Value.ShouldBe(new MovedDownloadFile(target, content.Length));
+        offsets.ShouldBe([offset, committed]);
+        progress.ShouldHaveSingleItem().Transferred.ShouldBe(content.Length);
+        fs.File.Exists(source).ShouldBeFalse();
+        (await fs.File.ReadAllBytesAsync(target, CancellationToken)).ShouldBe(content);
+        var completed = await IDbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        (
+            completed.ToKey(),
+            completed.DownloadStatus,
+            completed.CurrentFileTransferBytesOffset,
+            completed.FileDataTransferred
+        ).ShouldBe((key, DownloadStatus.MoveFinished, content.LongLength, content.LongLength));
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     [Arguments("empty")]
     [Arguments("partial")]
     [Arguments("full")]
     [Arguments("corrupt")]
     [Arguments("missing-source")]
+    [Arguments("direct-ahead")]
+    [Arguments("direct-corrupt")]
+    [Arguments("direct-full")]
+    [Arguments("ambiguous-source")]
     public async Task ShouldVerifyInterruptedReplacementBeforePublishing_WhenRecoveringAfterRestart(string scenario)
     {
         await SetupDatabase(52234, config => config.MovieDownloadTasksCount = 1);
@@ -1671,7 +1867,9 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         byte[] original = [8, 7, 6, 5, 4, 3, 2, 1];
         task.DataTotal = task.DataReceived = content.Length;
         task.DownloadStatus = DownloadStatus.Moving;
-        task.CurrentFileTransferBytesOffset = task.FileDataTransferred = 0;
+        var direct = scenario is "direct-ahead" or "direct-corrupt" or "direct-full";
+        var checkpoint = direct ? 3 : 0;
+        task.CurrentFileTransferBytesOffset = task.FileDataTransferred = checkpoint;
         db.Entry(task).State = EntityState.Modified;
         await db.SaveChangesAsync(CancellationToken);
         var key = task.ToKey();
@@ -1681,19 +1879,26 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
                 scenario switch
                 {
                     "empty" => 0,
-                    "full" => content.Length,
+                    "full" or "direct-full" => content.Length,
+                    "direct-ahead" or "direct-corrupt" => 5,
                     _ => 3,
                 }
             )
         ];
         if (scenario == "corrupt")
             prefix[1] ^= 0xff;
+        if (scenario == "direct-corrupt")
+            prefix[4] ^= 0xff;
+        var plain = task.DownloadFilePath.RemoveReapTempSuffix();
         SetupFileSystem(fs =>
         {
             if (scenario != "missing-source")
                 fs.AddFile(task.DownloadFilePath, new MockFileData(content));
-            fs.AddFile(task.DestinationFilePath, new MockFileData(original));
-            fs.AddFile(stage, new MockFileData(prefix));
+            fs.AddFile(task.DestinationFilePath, new MockFileData(direct ? prefix : original));
+            if (!direct)
+                fs.AddFile(stage, new MockFileData(prefix));
+            if (scenario == "ambiguous-source")
+                fs.AddFile(plain, new MockFileData(original));
         });
         SetupDependencies(b =>
             b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>().SingleInstance()
@@ -1710,12 +1915,16 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         recovery.Errors.ShouldBeEmpty();
         (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.AutoMovePaused);
         notifications.Verify();
-        var rejected = scenario is "corrupt" or "missing-source";
+        var noCopy = scenario is "missing-source" or "ambiguous-source";
+        var rejected = noCopy || scenario is "corrupt" or "direct-corrupt";
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
                 x.Send(
                     It.Is<MoveFileWithResumeCommand>(c =>
-                        c.CurrentOffset == prefix.Length && c.TargetPath == task.DestinationFilePath
+                        c.CurrentOffset == prefix.Length
+                        && c.TargetPath == task.DestinationFilePath
+                        && c.SourcePath == task.DownloadFilePath
+                        && c.StagingPath == (direct ? null : stage)
                     ),
                     CancellationToken
                 )
@@ -1723,7 +1932,7 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
             .Returns<MoveFileWithResumeCommand, CancellationToken>(
                 (c, ct) => Mock.Create<MoveFileWithResumeCommandHandler>().ExecuteAsync(c, ct)
             )
-            .Verifiable(scenario == "missing-source" ? Times.Never() : Times.Once());
+            .Verifiable(noCopy ? Times.Never() : Times.Once());
         Result? notification = null;
         Mock.Mock<IEventPublisher>()
             .Setup(x => x.PublishAsync(It.IsAny<SendNotificationResult>(), CancellationToken.None))
@@ -1744,13 +1953,24 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         {
             result
                 .Errors.ShouldHaveSingleItem()
-                .Message.ShouldContain(scenario == "corrupt" ? stage : task.DownloadFilePath);
+                .Message.ShouldContain(
+                    noCopy ? task.DownloadFilePath
+                    : direct ? task.DestinationFilePath
+                    : stage
+                );
             notification.ShouldNotBeNull().Errors.ShouldBe(result.Errors);
-            persisted.CurrentFileTransferBytesOffset.ShouldBe(0);
-            persisted.FileDataTransferred.ShouldBe(0);
-            (await file.ReadAllBytesAsync(stage, CancellationToken)).ShouldBe(prefix);
-            (await file.ReadAllBytesAsync(task.DestinationFilePath, CancellationToken)).ShouldBe(original);
-            if (scenario == "corrupt")
+            persisted.CurrentFileTransferBytesOffset.ShouldBe(checkpoint);
+            persisted.FileDataTransferred.ShouldBe(checkpoint);
+            if (direct)
+                file.Exists(stage).ShouldBeFalse();
+            else
+                (await file.ReadAllBytesAsync(stage, CancellationToken)).ShouldBe(prefix);
+            (await file.ReadAllBytesAsync(task.DestinationFilePath, CancellationToken)).ShouldBe(
+                direct ? prefix : original
+            );
+            if (scenario == "ambiguous-source")
+                (await file.ReadAllBytesAsync(plain, CancellationToken)).ShouldBe(original);
+            if (scenario != "missing-source")
                 (await file.ReadAllBytesAsync(task.DownloadFilePath, CancellationToken)).ShouldBe(content);
             else
                 file.Exists(task.DownloadFilePath).ShouldBeFalse();
@@ -1771,8 +1991,155 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
                 Times.Never()
             );
         Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
         Mock.Mock<IEventPublisher>().Verify();
         notifications.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments("destination")]
+    [Arguments("stage")]
+    [Arguments("source")]
+    [Arguments("renamed")]
+    [Arguments("completed")]
+    [Arguments("missing-source")]
+    public async Task ShouldPreserveBothOutputs_WhenAnotherOperationOwnsMovePath(string conflict)
+    {
+        await SetupDatabase(52236, config => config.MovieDownloadTasksCount = 2);
+        var db = IDbContext;
+        var files = await db.DownloadTaskMovieFile.AsTracking().OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+        var task = files[0];
+        var other = files[1];
+        var root = Mock.Container.Resolve<IPathProvider>().DefaultDownloadsDestinationFolder;
+        task.DirectoryMeta.DownloadRootPath = root;
+        task.DirectoryMeta.DestinationRootPath = Path.Combine(root, "publication");
+        task.DirectoryMeta.KeepCompletedInDownloadFolder = false;
+        byte[] source = [1, 2, 3, 4];
+        byte[] previous = [5, 6, 7, 8];
+        task.DataTotal = task.DataReceived = source.Length;
+        task.DownloadStatus = DownloadStatus.DownloadFinished;
+        task.CurrentFileTransferBytesOffset = task.FileDataTransferred = 0;
+        other.DirectoryMeta.DownloadRootPath = Path.Combine(root, "other");
+        other.DirectoryMeta.DestinationRootPath = task.DirectoryMeta.DestinationRootPath;
+        other.DirectoryMeta.MovieFolder = task.DirectoryMeta.MovieFolder;
+        other.FileName = task.FileName;
+        other.DownloadStatus = conflict == "completed" ? DownloadStatus.Completed : DownloadStatus.Queued;
+        db.Entry(task).State = db.Entry(other).State = EntityState.Modified;
+        await db.SaveChangesAsync(CancellationToken);
+        other.DestinationFilePath.ShouldBe(task.DestinationFilePath);
+        other.DownloadFilePath.ShouldNotBe(task.DownloadFilePath);
+        var key = task.ToKey();
+        var stage = Path.Combine(task.DestinationDirectory, $".{key.Id:N}{FilePathExtensions.TempDownloadFileSuffix}");
+        var heldPath = conflict switch
+        {
+            "stage" => stage,
+            "source" => task.DownloadFilePath,
+            "renamed" => task.DownloadFilePath.RemoveReapTempSuffix(),
+            _ => task.DestinationFilePath,
+        };
+        SetupFileSystem(fs =>
+        {
+            if (conflict != "missing-source")
+                fs.AddFile(task.DownloadFilePath, new MockFileData(source));
+            fs.AddFile(task.DestinationFilePath, new MockFileData(previous));
+        });
+        SetupDependencies(b =>
+            b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>().SingleInstance()
+        );
+        Mock.Mock<IDownloadManagerSettings>().SetupGet(x => x.KeepCompletedInDownloadFolder).Returns(false);
+        Result? notified = null;
+        Mock.Mock<IEventPublisher>()
+            .Setup(x => x.PublishAsync(It.IsAny<SendNotificationResult>(), CancellationToken.None))
+            .Callback<IEvent, CancellationToken>((message, _) => notified = ((SendNotificationResult)message).Result)
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        var outputs = Mock.Container.Resolve<DownloadOutputPaths>();
+        using var owner = conflict == "completed" ? null : outputs.TryReservePartial(heldPath);
+        if (conflict != "completed")
+            owner.ShouldNotBeNull();
+
+        var result = await TestHandlerExecuteAsync<MovedDownloadFile>(new MoveDownloadFileFromFileTaskCommand(key));
+
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.ShouldHaveSingleItem().Message.ShouldContain(key.Id.ToString());
+        notified.ShouldNotBeNull().Errors.ShouldBe(result.Errors);
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.MoveError);
+        (await db.GetDownloadStatusAsync(other.ToKey())).ShouldBe(other.DownloadStatus);
+        var file = Mock.Container.Resolve<IFile>();
+        if (conflict != "missing-source")
+            (await file.ReadAllBytesAsync(task.DownloadFilePath, CancellationToken)).ShouldBe(source);
+        else
+            file.Exists(task.DownloadFilePath).ShouldBeFalse();
+        (await file.ReadAllBytesAsync(task.DestinationFilePath, CancellationToken)).ShouldBe(previous);
+        file.Exists(stage).ShouldBeFalse();
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<MoveFileWithResumeCommand>(), It.IsAny<CancellationToken>()), Times.Never());
+        Mock.Mock<IEventPublisher>().Verify();
+        if (owner is not null)
+            outputs.TryReservePartial(heldPath).ShouldBeNull();
+        using var available = outputs.TryReservePartial(heldPath == stage ? task.DestinationFilePath : stage);
+        available.ShouldNotBeNull();
+    }
+
+    [Test]
+    public async Task ShouldCompleteWithoutCopying_WhenRenamedSourceIsUnderLinkedDestinationRoot()
+    {
+        if (OperatingSystem.IsWindows())
+            Skip.Test("Creating symbolic links on Windows requires elevated privileges or developer mode");
+
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            await SetupDatabase(52237, config => config.MovieDownloadTasksCount = 1);
+            var db = IDbContext;
+            var task = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+            task.DirectoryMeta.DownloadRootPath = root.FullName;
+            task.DirectoryMeta.DestinationRootPath = Path.Combine(root.FullName, "linked");
+            task.DirectoryMeta.KeepCompletedInDownloadFolder = false;
+            byte[] content = [3, 1, 4, 1, 5];
+            task.DataTotal = task.DataReceived = content.Length;
+            task.DownloadStatus = DownloadStatus.DownloadFinished;
+            db.Entry(task).State = EntityState.Modified;
+            await db.SaveChangesAsync(CancellationToken);
+            var finalPath = task.DownloadFilePath.RemoveReapTempSuffix();
+            Directory.CreateDirectory(task.DownloadDirectory);
+            Directory.CreateSymbolicLink(task.DirectoryMeta.DestinationRootPath, Path.Combine(root.FullName, "Movies"));
+            await File.WriteAllBytesAsync(finalPath, content, CancellationToken);
+            (await File.ReadAllBytesAsync(task.DestinationFilePath, CancellationToken)).ShouldBe(content);
+            var fs = new System.IO.Abstractions.FileSystem();
+            SetupDependencies(b =>
+            {
+                b.RegisterInstance(fs.File).As<IFile>();
+                b.RegisterInstance(fs.Path).As<IPath>();
+                b.RegisterInstance(fs.Directory).As<IDirectory>();
+                b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>().SingleInstance();
+            });
+            Mock.Mock<IDownloadManagerSettings>().SetupGet(x => x.KeepCompletedInDownloadFolder).Returns(false);
+
+            var result = await TestHandlerExecuteAsync<MovedDownloadFile>(
+                new MoveDownloadFileFromFileTaskCommand(task.ToKey())
+            );
+
+            result.IsSuccess.ShouldBeTrue();
+            result.Errors.ShouldBeEmpty();
+            result.Value.ShouldBe(new MovedDownloadFile(finalPath, content.Length));
+            var saved = await db.DownloadTaskMovieFile.AsNoTracking().SingleAsync(CancellationToken);
+            saved.DownloadStatus.ShouldBe(DownloadStatus.MoveFinished);
+            saved.CurrentFileTransferBytesOffset.ShouldBe(content.Length);
+            (await File.ReadAllBytesAsync(finalPath, CancellationToken)).ShouldBe(content);
+            (await File.ReadAllBytesAsync(task.DestinationFilePath, CancellationToken)).ShouldBe(content);
+            Mock.Mock<ICommandExecutor>()
+                .Verify(
+                    x => x.Send(It.IsAny<MoveFileWithResumeCommand>(), It.IsAny<CancellationToken>()),
+                    Times.Never()
+                );
+            Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
     }
 
     [Test]
@@ -1981,10 +2348,19 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
 
+        using var progress = new Subject<IDownloadFileTransferProgress>();
+        var updates = new List<IDownloadFileTransferProgress>();
+        var completed = false;
+        using var subscription = progress.Subscribe(updates.Add, () => completed = true);
+
         // Act
-        var result = await TestHandlerExecuteAsync<MovedDownloadFile>(new MoveDownloadFileFromFileTaskCommand(key));
+        var result = await TestHandlerExecuteAsync<MovedDownloadFile>(
+            new MoveDownloadFileFromFileTaskCommand(key, progress)
+        );
 
         // Assert
+        completed.ShouldBeTrue();
+        updates.ShouldBeEmpty();
         result.IsFailed.ShouldBeTrue();
         result.IsCancelled.ShouldBeFalse();
         result.Errors.Count.ShouldBe(1);
@@ -2033,10 +2409,13 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
     [Arguments(PlexMediaType.MusicTrack, DownloadStatus.AutoMovePaused, false)]
     [Arguments(PlexMediaType.PhotoImage, DownloadStatus.AutoMovePaused, false)]
     [Arguments(PlexMediaType.OtherVideos, DownloadStatus.AutoMovePaused, false)]
+    [Arguments(PlexMediaType.Movie, DownloadStatus.MovePaused, false, "stale-stage")]
+    [Arguments(PlexMediaType.Movie, DownloadStatus.AutoMovePaused, false, "oversized")]
     public async Task ShouldPreservePausedMoveBytesAndRejectUnconfirmedDestination(
         PlexMediaType family,
         DownloadStatus status,
-        bool missingDestination
+        bool missingDestination,
+        string scenario = "short"
     )
     {
         // Arrange
@@ -2109,10 +2488,18 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
 
         var key = target.ToKey();
         byte[] sourceBytes = [1, 2, 3, 4, 5, 6, 7, 8];
-        byte[] destinationBytes = [9, 10];
+        byte[] destinationBytes = scenario switch
+        {
+            "stale-stage" => [9, 10, 11],
+            "oversized" => [.. sourceBytes, 9],
+            _ => [9, 10],
+        };
+        var stage = Path.Combine(target.DestinationDirectory, $".{key.Id:N}.reaptemp");
         SetupFileSystem(fs =>
         {
             fs.AddFile(target.DownloadFilePath, new MockFileData(sourceBytes));
+            if (scenario == "stale-stage")
+                fs.AddFile(stage, new MockFileData(sourceBytes[..offset]));
             if (!missingDestination)
                 fs.AddFile(target.DestinationFilePath, new MockFileData(destinationBytes));
         });
@@ -2137,10 +2524,19 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
 
+        using var progress = new Subject<IDownloadFileTransferProgress>();
+        var updates = new List<IDownloadFileTransferProgress>();
+        var completed = false;
+        using var subscription = progress.Subscribe(updates.Add, () => completed = true);
+
         // Act
-        var result = await TestHandlerExecuteAsync<MovedDownloadFile>(new MoveDownloadFileFromFileTaskCommand(key));
+        var result = await TestHandlerExecuteAsync<MovedDownloadFile>(
+            new MoveDownloadFileFromFileTaskCommand(key, progress)
+        );
 
         // Assert
+        completed.ShouldBeTrue();
+        updates.ShouldBeEmpty();
         result.IsFailed.ShouldBeTrue();
         result.IsCancelled.ShouldBeFalse();
         result.Errors.Count.ShouldBe(1);
@@ -2154,6 +2550,8 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         persisted.TimeRemaining.ShouldBe(13);
         var fs = Mock.Container.Resolve<IFileSystem>();
         (await fs.File.ReadAllBytesAsync(target.DownloadFilePath, CancellationToken)).ShouldBe(sourceBytes);
+        if (scenario == "stale-stage")
+            (await fs.File.ReadAllBytesAsync(stage, CancellationToken)).ShouldBe(sourceBytes[..offset]);
         if (missingDestination)
             fs.File.Exists(target.DestinationFilePath).ShouldBeFalse();
         else
@@ -2323,7 +2721,7 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Setup(x => x.IsDownloadFileMoving(key, CancellationToken.None))
             .ReturnsAsync(false)
-            .Verifiable(Times.Exactly(2));
+            .Verifiable(Times.Exactly(autoPause ? 2 : 1));
         var pauseHandler = Mock.Create<PauseDownloadTaskCommandHandler>();
         var pausedResult = await pauseHandler.ExecuteAsync(
             new PauseDownloadTaskCommand(rootKey.Id, autoPause),
@@ -2344,10 +2742,13 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         if (overwrite)
             (await fs.File.ReadAllBytesAsync(target.DestinationFilePath, CancellationToken)).ShouldBe(previous);
 
+        long? resumeRevision = autoPause
+            ? null
+            : Mock.Container.Resolve<IDownloadTaskUpdateDispatcher>().GetLifecycleRevision(key.Id);
         Mock.Mock<IMoveDownloadFileScheduler>()
-            .Setup(x => x.StartMoveDownloadFileJob(key, CancellationToken.None))
-            .Returns<DownloadTaskKey, CancellationToken>(
-                async (resumeKey, ct) =>
+            .Setup(x => x.StartMoveDownloadFileJob(key, CancellationToken.None, resumeRevision))
+            .Returns<DownloadTaskKey, CancellationToken, long?>(
+                async (resumeKey, ct, _) =>
                     (await moveHandler.ExecuteAsync(new MoveDownloadFileFromFileTaskCommand(resumeKey), ct)).ToResult()
             )
             .Verifiable(Times.Once());

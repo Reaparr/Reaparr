@@ -50,12 +50,8 @@ public class GetRunningBackgroundJobsCommandHandler
     {
         return JobStatusUpdateMapper.ToJobType(job.Key.Group) switch
         {
-            JobTypes.DownloadJob => JsonSerializer.Serialize(
+            JobTypes.DownloadJob or JobTypes.MoveDownloadFileJob => JsonSerializer.Serialize(
                 job.JobDataMap.GetPayload<DownloadJobPayload>(),
-                DefaultJsonSerializerOptions.ConfigStandard
-            ),
-            JobTypes.MoveDownloadFileJob => JsonSerializer.Serialize(
-                job.JobDataMap.GetPayload<MoveDownloadFileJobPayload>(),
                 DefaultJsonSerializerOptions.ConfigStandard
             ),
             JobTypes.DeletePlexServerJob => JsonSerializer.Serialize(

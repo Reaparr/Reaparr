@@ -2,7 +2,7 @@ namespace Reaparr.Application;
 
 internal static class TvDownloadScope
 {
-    // Check every explicit selection before a parent generator can persist any part of the tree.
+    // Check all explicit selections before dispatching the expanded subtree.
     // A vanished catalog ID is ignored; an existing ID in a different scope must never be expanded.
     internal static async Task<Result> ValidateAsync(
         IReaparrDbContext db,

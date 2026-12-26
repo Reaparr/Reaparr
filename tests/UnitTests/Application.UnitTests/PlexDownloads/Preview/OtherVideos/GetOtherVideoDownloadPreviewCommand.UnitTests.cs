@@ -43,10 +43,24 @@ public class GetOtherVideoDownloadPreviewCommandUnitTests : BaseCommandUnitTest<
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        result.Value.Count().ShouldBe(2);
-        result.Value.ShouldAllBe(x => x.MediaType == PlexMediaType.OtherVideos);
-        result.Value.ShouldAllBe(x => x.Qualities.Count == 1);
-        result.Value.ShouldAllBe(x => x.Size > 0);
+        result.Errors.ShouldBeEmpty();
+        videos.Count.ShouldBe(2);
+        var previews = result.Value.OrderBy(x => x.Id).ToList();
+        previews
+            .Select(x => (x.Id, x.Title, x.MediaType, x.Size, x.ChildCount))
+            .ShouldBe(
+                videos
+                    .OrderBy(x => x.Id)
+                    .Select(x => (x.Id, x.Title, PlexMediaType.OtherVideos, x.MediaDataList.Single().Size, 1))
+            );
+        foreach (var preview in previews)
+        {
+            var data = videos.Single(x => x.Id == preview.Id).MediaDataList.Single();
+            var quality = preview.Qualities.Single();
+            (quality.MediaId, quality.DataId, quality.VideoQuality, quality.MediaDataType).ShouldBe(
+                (preview.Id, data.Id, data.VideoQuality, PlexMediaType.OtherVideos)
+            );
+        }
     }
 
     [Test]

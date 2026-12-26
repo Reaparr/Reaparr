@@ -85,6 +85,70 @@ public class DownloadTaskSchedulerSnapshotUnitTests : BaseUnitTest<DownloadTaskS
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldRecoverReadmittedDownload_WhenBulkLookupOmitsDetailOrPayload(bool emptyPayload)
+    {
+        // Arrange
+        var target = CreateKey(10);
+        var control = CreateKey(11);
+        var jobKey = DownloadJob.GetJobKey(target.Id);
+        var controlKey = DownloadJob.GetJobKey(control.Id);
+        var scheduler = Mock.Mock<IScheduler>();
+        scheduler.Setup(x => x.GetSchedulerInstanceId(CancellationToken.None)).ReturnsAsync(SCHEDULER_INSTANCE_ID);
+        scheduler
+            .Setup(x =>
+                x.QueryFireInstances(It.Is<FireInstanceQuery>(q => IsRunningQuery(q, 0)), CancellationToken.None)
+            )
+            .ReturnsAsync(
+                new PagedResult<FireInstance>([CreateFireInstance(target), CreateFireInstance(control)], false)
+            )
+            .Verifiable(Times.Once());
+        var details = new List<IJobDetail> { CreateJobDetail(control) };
+        if (emptyPayload)
+            details.Add(CreateEmptyJobDetail(jobKey));
+        scheduler
+            .Setup(x =>
+                x.GetJobDetails(
+                    It.Is<IReadOnlyCollection<JobKey>>(keys =>
+                        keys.Count == 2 && keys.Contains(jobKey) && keys.Contains(controlKey)
+                    ),
+                    CancellationToken.None
+                )
+            )
+            .ReturnsAsync(details)
+            .Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.QueryJobs(It.Is<JobQuery>(q => IsJobQuery(q, 0)), CancellationToken.None))
+            .ReturnsAsync(new PagedResult<JobHeader>([CreateJobHeader(jobKey), CreateJobHeader(controlKey)], false))
+            .Verifiable(Times.Once());
+        scheduler.Setup(x => x.Exists(jobKey, CancellationToken.None)).ReturnsAsync(true).Verifiable(Times.Once());
+        var trigger = CreateTriggerHeader(
+            new TriggerKey(jobKey.Name, jobKey.Group),
+            jobKey,
+            "SIMPLE",
+            TriggerState.Normal
+        );
+        scheduler
+            .Setup(x => x.QueryTriggers(It.Is<TriggerQuery>(q => IsTriggerQuery(q, jobKey, 0)), CancellationToken.None))
+            .ReturnsAsync(new PagedResult<TriggerHeader>([trigger], false))
+            .Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.GetJobDetail(jobKey, CancellationToken.None))
+            .ReturnsAsync(CreateJobDetail(target))
+            .Verifiable(Times.Once());
+
+        // Act
+        var keys = await Sut.GetCurrentlyDownloadingKeysByServer(target.PlexServerId);
+
+        // Assert
+        keys.OrderBy(x => x.Id).ShouldBe([target, control]);
+        scheduler.Verify();
+        scheduler.Verify(x => x.Exists(controlKey, CancellationToken.None), Times.Never());
+        scheduler.Verify(x => x.GetJobDetail(controlKey, CancellationToken.None), Times.Never());
+    }
+
+    [Test]
     [Arguments(true)]
     [Arguments(false)]
     public async Task ShouldRetainStoredPayloadFallbackWhenTheExecutionSnapshotCannotSupplyIt(bool wasAlreadyExecuting)

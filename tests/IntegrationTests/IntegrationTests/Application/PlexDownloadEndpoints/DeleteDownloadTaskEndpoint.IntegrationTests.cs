@@ -344,7 +344,10 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
     }
 
     [Test]
-    public async Task ShouldDeleteOnlySelectedDownloadAndKeepCompletedFile_WhenLibraryIsDisabled()
+    [Arguments(DownloadStatus.Completed)]
+    [Arguments(DownloadStatus.Stopped)]
+    [Arguments(DownloadStatus.SourceUnavailable)]
+    public async Task ShouldDeleteOnlySelectedDownloadAndKeepCompletedFile_WhenLibraryIsDisabled(DownloadStatus status)
     {
         // Arrange
         using var container = await CreateContainer(45214, config =>
@@ -372,6 +375,9 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         (
             await dbContext.HasUnfinishedDownloadsAsync(target.PlexServerId, target.PlexLibraryId, CancellationToken)
         ).ShouldBeFalse();
+        if (status != DownloadStatus.Completed)
+            await dbContext.ResetDownloadTaskProgress(target.ToKey(), status, CancellationToken);
+        (await dbContext.GetDownloadStatusAsync(target.ToKey())).ShouldBe(status);
         var disabled = await dbContext
             .PlexLibraries.Where(x => x.Id == target.PlexLibraryId)
             .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsEnabled, false), CancellationToken);
@@ -381,6 +387,13 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         fileSystem.Directory.CreateDirectory(target.DestinationDirectory);
         byte[] content = [1, 2, 3];
         await fileSystem.File.WriteAllBytesAsync(target.DestinationFilePath, content, CancellationToken);
+        fileSystem.Directory.CreateDirectory(target.DownloadDirectory);
+        var plain = target.DownloadFilePath.RemoveReapTempSuffix();
+        plain.ShouldNotBe(target.DestinationFilePath);
+        byte[] retainedBytes = [7, 11, 13];
+        await fileSystem.File.WriteAllBytesAsync(plain, retainedBytes, CancellationToken);
+        if (status != DownloadStatus.Completed)
+            await fileSystem.File.WriteAllBytesAsync(target.DownloadFilePath, [5], CancellationToken);
         using var client = container.GetApiClient();
         await client.SignIn();
         using var request = new HttpRequestMessage(HttpMethod.Delete, ApiRoutes.DownloadController + "/delete")
@@ -404,5 +417,7 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
             (control.ToKey(), movies[1].Id, DownloadStatus.Completed)
         );
         (await fileSystem.File.ReadAllBytesAsync(target.DestinationFilePath, CancellationToken)).ShouldBe(content);
+        (await fileSystem.File.ReadAllBytesAsync(plain, CancellationToken)).ShouldBe(retainedBytes);
+        fileSystem.File.Exists(target.DownloadFilePath).ShouldBeFalse();
     }
 }

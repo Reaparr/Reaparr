@@ -75,7 +75,7 @@ public class DashPlexDownloadClient : IPlexDownloadClient
             new GetTranscodeUrlCommand
             {
                 DownloadTaskKey = downloadTaskKey,
-                MetaDataPath = $"/library/metadata/{downloadTask.PlexApiRatingKey}",
+                DecisionRequest = new TranscodeDecisionRequest(downloadTask),
             },
             cancellationToken
         );
@@ -136,14 +136,8 @@ public class DashPlexDownloadClient : IPlexDownloadClient
                 : DashOutputFileNameCleaner.NormalizeForDashOutput(downloadTask.FileName, outputQuality);
         }
         using var clientActivity = _telemetry.StartDashDownload(downloadTask, outputQuality, normalizedFileName);
-        if (!string.Equals(downloadTask.FileName, normalizedFileName, StringComparison.Ordinal))
-        {
-            await PersistDashOutputFileName(downloadTask, normalizedFileName, cancellationToken);
-            downloadTask.FileName = normalizedFileName;
-
-            // Ensure the new filename is propagated to the front-end
-            await _notificationHubService.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks);
-        }
+        var renamed = downloadTask.FileName != normalizedFileName;
+        downloadTask.FileName = normalizedFileName;
 
         _reservation = await _outputs.TryReserveAsync(_dbContext, downloadTask, cancellationToken);
         if (_reservation is null)
@@ -153,6 +147,12 @@ public class DashPlexDownloadClient : IPlexDownloadClient
             );
             await SetDownloadStatusAsync(DownloadStatus.StorageError, conflict);
             return conflict;
+        }
+
+        if (renamed)
+        {
+            await PersistDashOutputFileName(downloadTask, normalizedFileName, cancellationToken);
+            await _notificationHubService.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks);
         }
 
         SetupDownloadListeners(downloadTaskKey);
@@ -199,6 +199,10 @@ public class DashPlexDownloadClient : IPlexDownloadClient
             var stopResult = await StopRunnerAsync();
             if (stopResult.IsFailed)
                 return stopResult.LogIfFailed();
+
+            // The process can publish verified output before its runner task returns.
+            if (stopResult.Reasons.Any(reason => reason is VerifiedDownload))
+                return stopResult;
 
             return ResultExtensions.TaskIsCancelled(nameof(Start));
         }

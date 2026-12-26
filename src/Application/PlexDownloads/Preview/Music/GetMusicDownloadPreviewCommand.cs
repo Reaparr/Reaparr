@@ -45,8 +45,7 @@ public class GetMusicDownloadPreviewCommandHandler
                 : x.Type == PlexMediaType.MusicAlbum ? 1
                 : 2
             );
-        var tracksById = new Dictionary<int, PlexMusicTrack>();
-        var sourceSelections = new Dictionary<int, DownloadMediaDTO>();
+        var tracksById = new Dictionary<int, (PlexMusicTrack Track, int? DataId)>();
         foreach (var selection in selections)
         {
             var library = await _dbContext.PlexLibraries.GetAsync(selection.PlexLibraryId, cancellationToken);
@@ -115,33 +114,18 @@ public class GetMusicDownloadPreviewCommandHandler
                     "Every selected media item must belong to the requested library and server."
                 );
 
+            // As in generation, only a direct track selection can override automatic audio selection.
+            var requested =
+                selection.Type == PlexMediaType.MusicTrack ? selection.Qualities.ToLookup(x => x.MediaId) : null;
             foreach (var track in tracks)
-            {
-                tracksById[track.Id] = track;
-                sourceSelections[track.Id] =
-                    sourceSelections.TryGetValue(track.Id, out var previous)
-                    && selection.Qualities.All(x => x.MediaId != track.Id)
-                    && previous.Qualities.Any(x => x.MediaId == track.Id)
-                        ? selection with
-                        {
-                            Qualities = previous.Qualities.Where(x => x.MediaId == track.Id).ToList(),
-                        }
-                        : selection;
-            }
+                tracksById[track.Id] = (track, requested?[track.Id].FirstOrDefault()?.DataId);
         }
 
         var previews = new List<DownloadPreview>();
         var artistPreviews = new Dictionary<int, DownloadPreview>();
         var albumPreviews = new Dictionary<int, DownloadPreview>();
-        foreach (var track in tracksById.Values)
+        foreach (var (track, dataId) in tracksById.Values)
         {
-            var data = track.MediaDataList;
-            var groups = data.GroupBy(x => x.PlexApiMediaId).ToList();
-            var selector = sourceSelections[track.Id].Qualities.FirstOrDefault(x => x.MediaId == track.Id);
-            var selectedData = data.FirstOrDefault(x => x.Id == selector?.DataId);
-            if (selectedData is not null)
-                groups.RemoveAll(x => x.Key != selectedData.PlexApiMediaId);
-
             var album = track.PlexAlbum;
             var artist = album?.PlexArtist;
             if (
@@ -154,7 +138,9 @@ public class GetMusicDownloadPreviewCommandHandler
             )
                 return ResultExtensions.Create400BadRequestResult("The selected track hierarchy is invalid.");
 
-            var preview = track.ProjectToDownloadPreviewMapper(groups, selectedData?.Id);
+            var preview = track.ProjectToDownloadPreviewMapper(dataId);
+            if (preview is null)
+                continue;
 
             if (!artistPreviews.TryGetValue(artist.Id, out var artistPreview))
             {

@@ -49,7 +49,11 @@ public class DownloadTaskUpdateDispatcherOtherVideoUnitTests : BaseUnitTest<Down
             await dbContext
                 .DownloadTaskOtherVideoFiles.Where(x => x.Id == target.Id)
                 .ExecuteUpdateAsync(
-                    p => p.SetProperty(x => x.FileDataTransferred, 250).SetProperty(x => x.Percentage, 25),
+                    p =>
+                        p.SetProperty(x => x.DownloadStatus, DownloadStatus.Moving)
+                            .SetProperty(x => x.FileTransferSpeed, 128)
+                            .SetProperty(x => x.FileDataTransferred, 250)
+                            .SetProperty(x => x.Percentage, 25),
                     CancellationToken
                 );
         }
@@ -170,6 +174,7 @@ public class DownloadTaskUpdateDispatcherOtherVideoUnitTests : BaseUnitTest<Down
         persisted.DataTotal.ShouldBe(1000);
         persisted.DownloadSpeed.ShouldBe(withProgress && status != DownloadStatus.Paused ? 100 : 0);
         persisted.FileDataTransferred.ShouldBe(status == DownloadStatus.MovePaused ? 250 : 0);
+        persisted.FileTransferSpeed.ShouldBe(0);
         if (withProgress)
         {
             persisted.DirectDownloadSnapshot.ShouldNotBeNull();

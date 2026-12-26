@@ -54,6 +54,76 @@ public class MoveDownloadFileJobSchedulerSnapshotUnitTests : BaseUnitTest<MoveDo
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldRecoverReadmittedMove_WhenBulkLookupOmitsDetailOrPayload(bool emptyPayload)
+    {
+        // Arrange
+        var target = CreateKey(8);
+        var control = CreateKey(9);
+        var jobKey = MoveDownloadFileJob.GetJobKey(target.Id);
+        var controlKey = MoveDownloadFileJob.GetJobKey(control.Id);
+        var scheduler = Mock.Mock<IScheduler>();
+        scheduler.Setup(x => x.GetSchedulerInstanceId(CancellationToken.None)).ReturnsAsync("snapshot-node");
+        scheduler
+            .Setup(x =>
+                x.QueryFireInstances(
+                    It.Is<FireInstanceQuery>(q =>
+                        q.SchedulerInstanceId == "snapshot-node"
+                        && q.State == FireInstanceState.Executing
+                        && q.Skip == 0
+                    ),
+                    CancellationToken.None
+                )
+            )
+            .ReturnsAsync(new PagedResult<FireInstance>([CreateFiring(jobKey), CreateFiring(controlKey)], false))
+            .Verifiable(Times.Once());
+        var details = new List<IJobDetail> { CreateJob(control) };
+        if (emptyPayload)
+            details.Add(JobBuilder.Create<MoveDownloadFileJob>().WithIdentity(jobKey).Build());
+        scheduler
+            .Setup(x =>
+                x.GetJobDetails(
+                    It.Is<IReadOnlyCollection<JobKey>>(keys =>
+                        keys.Count == 2 && keys.Contains(jobKey) && keys.Contains(controlKey)
+                    ),
+                    CancellationToken.None
+                )
+            )
+            .ReturnsAsync(details)
+            .Verifiable(Times.Once());
+        scheduler
+            .Setup(x =>
+                x.QueryJobs(
+                    It.Is<JobQuery>(q =>
+                        q.Group!.CompareToValue == nameof(JobTypes.MoveDownloadFileJob) && q.Skip == 0
+                    ),
+                    CancellationToken.None
+                )
+            )
+            .ReturnsAsync(new PagedResult<JobHeader>([CreateHeader(jobKey), CreateHeader(controlKey)], false))
+            .Verifiable(Times.Once());
+        scheduler.Setup(x => x.Exists(jobKey, CancellationToken.None)).ReturnsAsync(true).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.QueryTriggers(It.Is<TriggerQuery>(q => q.Job == jobKey), CancellationToken.None))
+            .ReturnsAsync(new PagedResult<TriggerHeader>([CreateTrigger(jobKey, "SIMPLE", TriggerState.Normal)], false))
+            .Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.GetJobDetail(jobKey, CancellationToken.None))
+            .ReturnsAsync(CreateJob(target))
+            .Verifiable(Times.Once());
+
+        // Act
+        var keys = await Sut.GetCurrentlyMovingKeysByServer(target.PlexServerId);
+
+        // Assert
+        keys.OrderBy(x => x.Id).ShouldBe([target, control]);
+        scheduler.Verify();
+        scheduler.Verify(x => x.Exists(controlKey, CancellationToken.None), Times.Never());
+        scheduler.Verify(x => x.GetJobDetail(controlKey, CancellationToken.None), Times.Never());
+    }
+
+    [Test]
     public async Task ShouldUseQueuedPayload_WhenAnUnrelatedJobIsRunning()
     {
         // Arrange

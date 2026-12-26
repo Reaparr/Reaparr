@@ -7,17 +7,19 @@ public class RestartDownloadTaskCommandOtherVideoUnitTests : BaseCommandUnitTest
     [Arguments(DownloadTaskType.OtherVideoData, false)]
     [Arguments(DownloadTaskType.OtherVideo, true)]
     [Arguments(DownloadTaskType.OtherVideoData, true)]
+    [Arguments(DownloadTaskType.OtherVideoData, false, true)]
     public async Task ShouldRefreshSelectedOriginalOtherVideoOrPreserveMissingSourceSettings_WhenRestarting(
         DownloadTaskType selection,
-        bool sourceMissing
+        bool sourceMissing,
+        bool collision = false
     )
     {
         // Arrange
         await SetupDatabase(88290, c =>
         {
             c.PlexOtherVideoLibraryCount = 1;
-            c.OtherVideoDownloadTasksCount = 2;
-            c.OtherVideoFileDownloadTasksCount = 1;
+            c.OtherVideoDownloadTasksCount = collision ? 1 : 2;
+            c.OtherVideoFileDownloadTasksCount = collision ? 2 : 1;
             c.OtherVideoCount = 1;
         });
         var dbContext = IDbContext;
@@ -54,6 +56,19 @@ public class RestartDownloadTaskCommandOtherVideoUnitTests : BaseCommandUnitTest
                     VideoQuality = staleVideoQuality,
                 }
             );
+        if (collision)
+        {
+            retained.ToParentKey().ShouldBe(target.ToParentKey());
+            retained.FileName = "new-video.mp4";
+            retained.DataReceived = 512;
+            retained.DownloadStatus = DownloadStatus.Paused;
+            retained.DirectoryMeta.OtherVideoFolder = (
+                (PlexOtherVideoMediaData)source
+            ).PlexOtherVideo!.Title.SanitizeFolderName();
+            retained.DirectoryMeta.DownloadRootPath = target.DirectoryMeta.DownloadRootPath = "/downloads";
+            retained.DirectoryMeta.DestinationRootPath = target.DirectoryMeta.DestinationRootPath = "/videos";
+            dbContext.Entry(retained).State = EntityState.Modified;
+        }
         target.DirectoryMeta.KeepCompletedInDownloadFolder = true;
         dbContext.Entry(target).State = EntityState.Modified;
         await dbContext.SaveChangesAsync(CancellationToken);
@@ -98,12 +113,11 @@ public class RestartDownloadTaskCommandOtherVideoUnitTests : BaseCommandUnitTest
         result.Errors.Count.ShouldBe(0);
         var after = (await dbContext.GetDownloadTaskFileAsync(target.ToKey(), CancellationToken))!;
         after.DownloadStatus.ShouldBe(sourceMissing ? DownloadStatus.SourceUnavailable : DownloadStatus.Queued);
-        after.FileName.ShouldBe(sourceMissing ? before.FileName : source.OriginalFilename.GetFileName());
-        after.Title.ShouldBe(sourceMissing ? before.Title : source.OriginalFilename.GetFileName());
+        var name = collision ? $"new-video.part{source.PlexApiPartId}.mp4" : "new-video.mp4";
+        after.FileName.ShouldBe(sourceMissing ? before.FileName : name);
+        after.Title.ShouldBe(sourceMissing ? before.Title : name);
         after.FullTitle.ShouldBe(
-            sourceMissing
-                ? before.FullTitle
-                : $"{((PlexOtherVideoMediaData)source).PlexOtherVideo!.Title}/{source.OriginalFilename.GetFileName()}"
+            sourceMissing ? before.FullTitle : $"{((PlexOtherVideoMediaData)source).PlexOtherVideo!.Title}/{name}"
         );
         after.VideoQuality.ShouldBe(sourceMissing ? staleVideoQuality : source.VideoQuality);
         after.FileLocationUrl.ShouldBe(sourceMissing ? before.FileLocationUrl : source.Key);
@@ -126,12 +140,17 @@ public class RestartDownloadTaskCommandOtherVideoUnitTests : BaseCommandUnitTest
             );
         foreach (var parentKey in parentKeys)
             (await dbContext.GetDownloadTaskAsync(parentKey, CancellationToken))!.DownloadStatus.ShouldBe(
-                after.DownloadStatus
+                collision ? DownloadStatus.Paused : after.DownloadStatus
             );
         var control = (await dbContext.GetDownloadTaskFileAsync(retained.ToKey(), CancellationToken))!;
         control.FileName.ShouldBe(retainedBefore.FileName);
         control.DataReceived.ShouldBe(retainedBefore.DataReceived);
         control.DownloadStatus.ShouldBe(retainedBefore.DownloadStatus);
+        if (collision)
+        {
+            after.DownloadFilePath.ShouldNotBe(control.DownloadFilePath);
+            after.DestinationFilePath.ShouldNotBe(control.DestinationFilePath);
+        }
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<IEventPublisher>().Verify();
         Mock.Mock<INotificationHubService>()

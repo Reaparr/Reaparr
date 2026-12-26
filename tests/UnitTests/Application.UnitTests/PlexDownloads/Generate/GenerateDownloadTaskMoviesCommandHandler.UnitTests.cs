@@ -166,7 +166,9 @@ public class GenerateDownloadTaskMoviesCommandHandlerUnitTests : BaseCommandUnit
     }
 
     [Test]
-    public async Task ShouldHaveMultipleDownloadTaskMovieFile_WhenPlexMovieHasMultiParts()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldHaveMultipleDownloadTaskMovieFile_WhenPlexMovieHasMultiParts(bool generated)
     {
         // Arrange
         await SetupDatabase(9999, config =>
@@ -175,7 +177,22 @@ public class GenerateDownloadTaskMoviesCommandHandlerUnitTests : BaseCommandUnit
             config.IncludeMultiPartMovies = true;
         });
 
-        var plexMovies = await IDbContext.PlexMovies.ToListAsync(CancellationToken);
+        using var db = IDbContext;
+        var plexMovies = await db.PlexMovies.AsTracking().Include(x => x.MediaDataList).ToListAsync(CancellationToken);
+        foreach (var movie in plexMovies)
+        {
+            movie.MediaDataList.Count.ShouldBe(2);
+            foreach (var part in movie.MediaDataList)
+                db.Entry(part)
+                    .CurrentValues.SetValues(
+                        new
+                        {
+                            OriginalFilename = $"/disc/{part.PlexApiPartId}/original.mkv",
+                            GeneratedFilename = generated ? "Movie.2024.mkv" : null,
+                        }
+                    );
+        }
+        await db.SaveChangesAsync(CancellationToken);
         var movies = new List<DownloadMediaDTO>
         {
             new()
@@ -226,7 +243,91 @@ public class GenerateDownloadTaskMoviesCommandHandlerUnitTests : BaseCommandUnit
             validErrors.ShouldBeEmpty();
 
             downloadTaskMovie.Children.Count.ShouldBe(2);
+            var source = plexMovies.Single(x => x.PlexApiRatingKey == downloadTaskMovie.PlexApiRatingKey);
+            var stem = generated ? "Movie.2024" : "original";
+            downloadTaskMovie.Children.Select(x => x.DownloadFilePath).Distinct().Count().ShouldBe(2);
+            downloadTaskMovie.Children.Select(x => x.DestinationFilePath).Distinct().Count().ShouldBe(2);
+            foreach (var part in source.MediaDataList)
+            {
+                var file = downloadTaskMovie.Children.Single(x => x.PlexApiPartId == part.PlexApiPartId);
+                var name = $"{stem}.part{part.PlexApiPartId}.mkv";
+                (file.Title, file.FileName, file.FullTitle).ShouldBe((name, name, $"{source.FullTitle}/{name}"));
+                (file.PlexApiMediaId, file.FileLocationUrl, file.DataTotal).ShouldBe(
+                    (part.PlexApiMediaId, part.Key, part.Size)
+                );
+            }
         }
+        var replay = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(command);
+        replay.IsSuccess.ShouldBeTrue();
+        replay.Errors.ShouldBeEmpty();
+        replay.Value.Total.ShouldBe(0);
+        var files = plexDownloadTaskMovies.SelectMany(x => x.Children).OrderBy(x => x.Id).ToList();
+        var saved = await db.DownloadTaskMovieFile.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        saved.Select(x => (x.Id, x.FileName)).ShouldBe(files.Select(x => (x.Id, x.FileName)));
+        var logs = await db.DownloadTaskMovieFileLogs.OrderBy(x => x.DownloadTaskFileId).ToListAsync(CancellationToken);
+        logs.Select(x => (x.DownloadTaskFileId, x.Message))
+            .ShouldBe(files.Select(x => (x.Id, $"DownloadTask {x.FileName} was queued for downloading")));
+    }
+
+    [Test]
+    public async Task ShouldPreserveNaturalPartName_WhenItMatchesAnotherPartsGeneratedSuffix()
+    {
+        // Arrange
+        var seed = await SetupDatabase(9998, config =>
+        {
+            config.MovieCount = 1;
+            config.IncludeMultiPartMovies = true;
+        });
+        using var db = IDbContext;
+        var movie = await db.PlexMovies.AsTracking().Include(x => x.MediaDataList).SingleAsync(CancellationToken);
+        var parts = movie.MediaDataList.OrderBy(x => x.Id).ToArray();
+        parts.Length.ShouldBe(2);
+        foreach (var part in parts)
+            part.GeneratedFilename = "Movie.mkv";
+        var naturalName = $"Movie.part{parts[0].PlexApiPartId}.mkv";
+        var extra = FakeData.GetPlexMovieMediaData(seed).Generate();
+        db.Entry(extra)
+            .CurrentValues.SetValues(
+                new
+                {
+                    PlexMovieId = movie.Id,
+                    movie.PlexServerId,
+                    movie.PlexLibraryId,
+                    movie.PlexApiRatingKey,
+                    parts[0].PlexApiMediaId,
+                    PlexApiPartId = parts.Max(x => x.PlexApiPartId) + 1,
+                    GeneratedFilename = naturalName,
+                }
+            );
+        db.PlexMovieData.Add(extra);
+        await db.SaveChangesAsync(CancellationToken);
+        var selection = new DownloadMediaDTO
+        {
+            Type = PlexMediaType.Movie,
+            SelectionKind = null,
+            MediaIds = [movie.Id],
+            PlexServerId = movie.PlexServerId,
+            PlexLibraryId = movie.PlexLibraryId,
+            Qualities = [],
+        };
+
+        // Act
+        var result = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
+            new GenerateDownloadTaskMoviesCommand([selection])
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        result.Value.Movies.ShouldBe(1);
+        var files = await db.DownloadTaskMovieFile.ToDictionaryAsync(x => x.PlexApiPartId, CancellationToken);
+        files.Count.ShouldBe(3);
+        files[extra.PlexApiPartId].FileName.ShouldBe(naturalName);
+        files[parts[0].PlexApiPartId]
+            .FileName.ShouldBe($"Movie.part{parts[0].PlexApiPartId}.part{parts[0].PlexApiPartId}.mkv");
+        files[parts[1].PlexApiPartId].FileName.ShouldBe($"Movie.part{parts[1].PlexApiPartId}.mkv");
+        files.Values.Select(x => x.DownloadFilePath).Distinct().Count().ShouldBe(3);
+        files.Values.Select(x => x.DestinationFilePath).Distinct().Count().ShouldBe(3);
     }
 
     [Test]

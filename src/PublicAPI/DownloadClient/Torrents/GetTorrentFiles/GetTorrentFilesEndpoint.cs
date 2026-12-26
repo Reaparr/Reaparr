@@ -87,7 +87,8 @@ public sealed class GetTorrentFilesEndpoint : Endpoint<GetTorrentFilesRequest, L
         )
             return file.FileName;
 
-        var relativePath = Path.Combine(relativeDirectory, file.FileName);
+        var name = file.FileName.TryClampDownloadFileName(downloadDirectory) ?? file.FileName;
+        var relativePath = Path.Combine(relativeDirectory, name);
         return relativePath.Replace('\\', '/');
     }
 }

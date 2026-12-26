@@ -9,7 +9,11 @@ public readonly record struct MovedDownloadFile(string FilePath, long FinalBytes
 public record MoveDownloadFileFromFileTaskCommand(
     DownloadTaskKey Key,
     Subject<IDownloadFileTransferProgress>? MoveDownloadFileProgress = null
-) : ICommand<Result<MovedDownloadFile>>;
+) : ICommand<Result<MovedDownloadFile>>
+{
+    internal DownloadStatus? ExpectedStatus { get; init; }
+    internal long? ResumeRevision { get; init; }
+}
 
 public class MoveDownloadFileFromFileTaskCommandValidator : AbstractValidator<MoveDownloadFileFromFileTaskCommand>
 {
@@ -35,6 +39,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler
     private readonly IPath _path;
     private readonly IDownloadManagerSettings _downloadManagerSettings;
     private readonly IHostApplicationLifetime _appLifetime;
+    private readonly DownloadOutputPaths _outputs;
 
     public MoveDownloadFileFromFileTaskCommandHandler(
         ILogger log,
@@ -48,7 +53,8 @@ public class MoveDownloadFileFromFileTaskCommandHandler
         IPath path,
         IDownloadManagerSettings downloadManagerSettings,
         IHostApplicationLifetime appLifetime,
-        ITelemetry telemetry
+        ITelemetry telemetry,
+        DownloadOutputPaths outputs
     )
     {
         _log = log.ForContext<MoveDownloadFileFromFileTaskCommandHandler>();
@@ -63,9 +69,25 @@ public class MoveDownloadFileFromFileTaskCommandHandler
         _downloadManagerSettings = downloadManagerSettings;
         _appLifetime = appLifetime;
         _telemetry = telemetry;
+        _outputs = outputs;
     }
 
     public async Task<Result<MovedDownloadFile>> ExecuteAsync(
+        MoveDownloadFileFromFileTaskCommand command,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            return await MoveAsync(command, cancellationToken);
+        }
+        finally
+        {
+            command.MoveDownloadFileProgress?.OnCompleted();
+        }
+    }
+
+    private async Task<Result<MovedDownloadFile>> MoveAsync(
         MoveDownloadFileFromFileTaskCommand command,
         CancellationToken cancellationToken
     )
@@ -81,152 +103,179 @@ public class MoveDownloadFileFromFileTaskCommandHandler
         var downloadFilePath = downloadTask.DownloadFilePath;
         var destinationPath = downloadTask.DestinationFilePath;
         var keepInDownloads = ShouldKeepInDownloads(downloadTask);
-        var stagingPath = keepInDownloads
-            ? null
-            : MoveFileWithResumeCommandHandler.GetStagingPath(destinationPath, key.Id);
-        var staged = stagingPath is not null && _file.Exists(stagingPath);
-        using var moveActivity = _telemetry.StartMoveDownloadFile(
-            downloadTask,
-            downloadFilePath,
-            destinationPath,
-            keepInDownloads,
-            GetRetentionReason(downloadTask, keepInDownloads)
-        );
-
-        _log.Here().Debug("Starting file move process for {DownloadFilePath}", downloadFilePath);
-
-        if (string.IsNullOrWhiteSpace(downloadFilePath) || !_file.Exists(downloadFilePath))
+        try
         {
-            _log.Here()
-                .Debug(
-                    "Source file not found at expected path for {DownloadTaskId}, checking fallback locations",
-                    key.Id
-                );
-
-            string? movedInDownloadsPath = null;
-            if (!string.IsNullOrWhiteSpace(downloadFilePath))
-                movedInDownloadsPath = downloadFilePath.RemoveReapTempSuffix();
-
-            var destinationExists = !string.IsNullOrWhiteSpace(destinationPath) && _file.Exists(destinationPath);
-            var movedInDownloadsExists =
-                !string.IsNullOrWhiteSpace(movedInDownloadsPath) && _file.Exists(movedInDownloadsPath);
-
-            // A recovered rename can already be the destination, even when the configured roots differ by a dot segment.
+            var stagingPath = keepInDownloads
+                ? null
+                : MoveFileWithResumeCommandHandler.GetStagingPath(destinationPath, key.Id);
+            // Reserve before probing: another writer's output is not evidence that this move finished.
+            using var reservation = await _outputs.TryReserveMoveAsync(
+                _dbContext,
+                downloadTask,
+                stagingPath,
+                cancellationToken
+            );
+            // Stop or a newer pause may have won between job admission and ownership of the paths.
             if (
-                movedInDownloadsExists
+                command.ExpectedStatus is { } expected
                 && (
-                    keepInDownloads
+                    await _dbContext.GetDownloadStatusAsync(key) != expected
                     || (
-                        destinationExists
-                        && MoveFileWithResumeCommandHandler.PathsMatch(_path, movedInDownloadsPath!, destinationPath)
+                        command.ResumeRevision is { } revision
+                        && _downloadTaskUpdateDispatcher.GetLifecycleRevision(key.Id) != revision
                     )
                 )
             )
-            {
-                var movedInDownloadsSizeResult = GetFileLength(movedInDownloadsPath!);
-                if (movedInDownloadsSizeResult.IsFailed)
-                    return await ErrorDownloadTask(key, movedInDownloadsSizeResult.ToResult());
+                return ResultExtensions
+                    .TaskIsCancelled(nameof(MoveDownloadFileFromFileTaskCommandHandler))
+                    .LogWarning();
+            if (reservation is null)
+                return await ErrorDownloadTask(
+                    key,
+                    Result.Fail("Another operation owns a source or output file for move {DownloadTaskId}", key.Id)
+                );
+            var staged = stagingPath is not null && _file.Exists(stagingPath);
+            using var moveActivity = _telemetry.StartMoveDownloadFile(
+                downloadTask,
+                downloadFilePath,
+                destinationPath,
+                keepInDownloads,
+                GetRetentionReason(downloadTask, keepInDownloads)
+            );
 
-                if (movedInDownloadsSizeResult.Value != downloadTask.DataTotal)
-                {
-                    var result = Result.Fail(
-                        "Renamed download file has an unexpected size. Expected {ExpectedBytes} bytes but found {ActualBytes} bytes at '{Path}'",
-                        downloadTask.DataTotal,
-                        movedInDownloadsSizeResult.Value,
-                        movedInDownloadsPath!
+            _log.Here().Debug("Starting file move process for {DownloadFilePath}", downloadFilePath);
+
+            var isResumingMove =
+                downloadTask.CurrentFileTransferBytesOffset != 0
+                && downloadTask.DownloadStatus
+                    is DownloadStatus.MovePaused
+                        or DownloadStatus.AutoMovePaused
+                        or DownloadStatus.MoveError;
+            if (staged && isResumingMove)
+                return await ErrorDownloadTask(
+                    key,
+                    Result.Fail("Cannot resume a direct move while a staging file exists at '{Path}'", stagingPath!)
+                );
+
+            if (string.IsNullOrWhiteSpace(downloadFilePath) || !_file.Exists(downloadFilePath))
+            {
+                _log.Here()
+                    .Debug(
+                        "Source file not found at expected path for {DownloadTaskId}, checking fallback locations",
+                        key.Id
                     );
-                    return await ErrorDownloadTask(key, result);
+
+                string? movedInDownloadsPath = null;
+                if (!string.IsNullOrWhiteSpace(downloadFilePath))
+                    movedInDownloadsPath = downloadFilePath.RemoveReapTempSuffix();
+
+                var destinationExists = !string.IsNullOrWhiteSpace(destinationPath) && _file.Exists(destinationPath);
+                var movedInDownloadsExists =
+                    !string.IsNullOrWhiteSpace(movedInDownloadsPath) && _file.Exists(movedInDownloadsPath);
+
+                // A recovered rename can already be the destination, even when the configured roots differ by a dot segment.
+                if (
+                    movedInDownloadsExists
+                    && (
+                        keepInDownloads
+                        || (
+                            destinationExists
+                            && MoveFileWithResumeCommandHandler.PathsMatch(
+                                _path,
+                                movedInDownloadsPath!,
+                                destinationPath
+                            )
+                        )
+                    )
+                )
+                {
+                    var movedInDownloadsSizeResult = GetFileLength(movedInDownloadsPath!);
+                    if (movedInDownloadsSizeResult.IsFailed)
+                        return await ErrorDownloadTask(key, movedInDownloadsSizeResult.ToResult());
+
+                    if (movedInDownloadsSizeResult.Value != downloadTask.DataTotal)
+                    {
+                        var result = Result.Fail(
+                            "Renamed download file has an unexpected size. Expected {ExpectedBytes} bytes but found {ActualBytes} bytes at '{Path}'",
+                            downloadTask.DataTotal,
+                            movedInDownloadsSizeResult.Value,
+                            movedInDownloadsPath!
+                        );
+                        return await ErrorDownloadTask(key, result);
+                    }
+
+                    _log.Here()
+                        .Warning(
+                            "Source file was missing for {DownloadTaskId}, but the renamed file is already at its final location. Treating move as finished",
+                            key.Id
+                        );
+
+                    await PersistFinishedMoveAsync();
+                    _log.Here().Debug("Move marked finished via renamed downloads file for {DownloadTaskId}", key.Id);
+                    return Result.Ok(new MovedDownloadFile(movedInDownloadsPath!, movedInDownloadsSizeResult.Value));
                 }
 
-                _log.Here()
-                    .Warning(
-                        "Source file was missing for {DownloadTaskId}, but the renamed file is already at its final location. Treating move as finished",
-                        key.Id
-                    );
-
-                downloadTask.CurrentFileTransferBytesOffset = downloadTask.DataTotal;
-                downloadTask.FileDataTransferred = downloadTask.DataTotal;
-                downloadTask.TimeRemaining = 0;
-                await _dbContext.UpdateDownloadFileTransferProgress(
-                    key,
-                    downloadTask.ToFileTransferProgress(),
-                    CancellationToken.None
-                );
-                moveDownloadFileProgress?.OnNext(downloadTask.ToFileTransferProgress());
-
-                await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-                    key,
-                    DownloadStatus.MoveFinished,
-                    CancellationToken.None
-                );
-                _log.Here().Debug("Move marked finished via renamed downloads file for {DownloadTaskId}", key.Id);
-                return Result.Ok(new MovedDownloadFile(movedInDownloadsPath!, movedInDownloadsSizeResult.Value));
-            }
-
-            if (movedInDownloadsExists)
-            {
-                // The .reaptemp rename already happened but the file was not moved to the destination yet.
-                // Resume the move using the renamed file as the source.
-                _log.Here()
-                    .Warning(
-                        "Source .reaptemp file was missing for {DownloadTaskId} but renamed file exists in downloads. Resuming move to destination",
-                        key.Id
-                    );
-                downloadFilePath = movedInDownloadsPath!;
-                _telemetry.SetMoveDownloadFileSourcePath(moveActivity, downloadFilePath);
-            }
-            else if (destinationExists && !staged)
-            {
-                var destinationSizeResult = GetFileLength(destinationPath);
-                if (destinationSizeResult.IsFailed)
-                    return await ErrorDownloadTask(key, destinationSizeResult.ToResult());
-
-                if (destinationSizeResult.Value != downloadTask.DataTotal)
+                if (movedInDownloadsExists)
                 {
-                    var result = Result.Fail(
-                        "Existing destination file has an unexpected size. Expected {ExpectedBytes} bytes but found {ActualBytes} bytes at '{Path}'",
-                        downloadTask.DataTotal,
-                        destinationSizeResult.Value,
-                        destinationPath
-                    );
+                    // The .reaptemp rename already happened but the file was not moved to the destination yet.
+                    // Resume the move using the renamed file as the source.
+                    _log.Here()
+                        .Warning(
+                            "Source .reaptemp file was missing for {DownloadTaskId} but renamed file exists in downloads. Resuming move to destination",
+                            key.Id
+                        );
+                    downloadFilePath = movedInDownloadsPath!;
+                    _telemetry.SetMoveDownloadFileSourcePath(moveActivity, downloadFilePath);
+                }
+                else if (destinationExists && !staged)
+                {
+                    var destinationSizeResult = GetFileLength(destinationPath);
+                    if (destinationSizeResult.IsFailed)
+                        return await ErrorDownloadTask(key, destinationSizeResult.ToResult());
+
+                    if (destinationSizeResult.Value != downloadTask.DataTotal)
+                    {
+                        var result = Result.Fail(
+                            "Existing destination file has an unexpected size. Expected {ExpectedBytes} bytes but found {ActualBytes} bytes at '{Path}'",
+                            downloadTask.DataTotal,
+                            destinationSizeResult.Value,
+                            destinationPath
+                        );
+                        return await ErrorDownloadTask(key, result);
+                    }
+
+                    _log.Here()
+                        .Warning(
+                            "Source file was missing for {DownloadTaskId}, but a completed file already exists at destination. Treating move as finished",
+                            key.Id
+                        );
+
+                    await PersistFinishedMoveAsync();
+                    _log.Here()
+                        .Debug("Move marked finished via existing destination file for {DownloadTaskId}", key.Id);
+                    return Result.Ok(new MovedDownloadFile(destinationPath, destinationSizeResult.Value));
+                }
+                else
+                {
+                    var result = Result
+                        .Fail("Source file does not exist and cannot be moved: {DownloadFilePath}", downloadFilePath)
+                        .LogError();
                     return await ErrorDownloadTask(key, result);
                 }
-
-                _log.Here()
-                    .Warning(
-                        "Source file was missing for {DownloadTaskId}, but a completed file already exists at destination. Treating move as finished",
-                        key.Id
-                    );
-
-                downloadTask.CurrentFileTransferBytesOffset = downloadTask.DataTotal;
-                downloadTask.FileDataTransferred = downloadTask.DataTotal;
-                downloadTask.TimeRemaining = 0;
-                await _dbContext.UpdateDownloadFileTransferProgress(
-                    key,
-                    downloadTask.ToFileTransferProgress(),
-                    CancellationToken.None
-                );
-                moveDownloadFileProgress?.OnNext(downloadTask.ToFileTransferProgress());
-
-                await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-                    key,
-                    DownloadStatus.MoveFinished,
-                    CancellationToken.None
-                );
-                _log.Here().Debug("Move marked finished via existing destination file for {DownloadTaskId}", key.Id);
-                return Result.Ok(new MovedDownloadFile(destinationPath, destinationSizeResult.Value));
             }
-            else
+            else if (!keepInDownloads)
             {
-                var result = Result
-                    .Fail("Source file does not exist and cannot be moved: {DownloadFilePath}", downloadFilePath)
-                    .LogError();
-                return await ErrorDownloadTask(key, result);
+                var plain = downloadFilePath.RemoveReapTempSuffix();
+                if (_file.Exists(plain) && !MoveFileWithResumeCommandHandler.PathsMatch(_path, plain, destinationPath))
+                    return await ErrorDownloadTask(
+                        key,
+                        Result.Fail(
+                            "Both temporary and renamed download sources exist for '{Path}'; refusing to move either",
+                            downloadFilePath
+                        )
+                    );
             }
-        }
 
-        try
-        {
             var destinationDirectoryPath = _path.GetDirectoryName(destinationPath);
 
             _log.Here()
@@ -264,22 +313,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler
                 _file.Move(downloadFilePath, targetInDownloads, overwrite: true);
                 var finalBytes = _file.FileSystem.FileInfo.New(targetInDownloads).Length;
 
-                downloadTask.CurrentFileTransferBytesOffset = downloadTask.DataTotal;
-                downloadTask.FileDataTransferred = downloadTask.DataTotal;
-                downloadTask.TimeRemaining = 0;
-                await _dbContext.UpdateDownloadFileTransferProgress(
-                    key,
-                    downloadTask.ToFileTransferProgress(),
-                    CancellationToken.None
-                );
-                moveDownloadFileProgress?.OnNext(downloadTask.ToFileTransferProgress());
-
-                // The rename completed; persist its terminal state even when the caller has cancelled.
-                await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-                    key,
-                    DownloadStatus.MoveFinished,
-                    CancellationToken.None
-                );
+                await PersistFinishedMoveAsync();
                 _log.Here()
                     .Debug(
                         "Keep-in-downloads rename succeeded for {DownloadTaskId}: {TargetPath}",
@@ -310,13 +344,8 @@ public class MoveDownloadFileFromFileTaskCommandHandler
             if (createDirectoryResult.IsFailed)
                 return await ErrorDownloadTask(key, createDirectoryResult);
 
-            var isResumingMove =
-                downloadTask.CurrentFileTransferBytesOffset != 0
-                && downloadTask.DownloadStatus
-                    is DownloadStatus.MovePaused
-                        or DownloadStatus.AutoMovePaused
-                        or DownloadStatus.MoveError;
             var destinationAlreadyExists = _file.Exists(destinationPath);
+            var startingOffset = 0L;
             if (staged)
             {
                 // The last durable progress tick can lag the copy. The copy handler verifies every staged byte.
@@ -325,7 +354,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler
                     return await ErrorDownloadTask(key, length.ToResult());
                 // Older workers resume directly into the published destination. Never expose staged bytes as its offset.
                 downloadTask.CurrentFileTransferBytesOffset = 0;
-                downloadTask.FileDataTransferred = length.Value;
+                startingOffset = downloadTask.FileDataTransferred = length.Value;
             }
             else if (isResumingMove)
             {
@@ -335,18 +364,25 @@ public class MoveDownloadFileFromFileTaskCommandHandler
                     if (destinationSizeResult.IsFailed)
                         return await ErrorDownloadTask(key, destinationSizeResult.ToResult());
 
-                    if (destinationSizeResult.Value != downloadTask.CurrentFileTransferBytesOffset)
+                    if (
+                        downloadTask.CurrentFileTransferBytesOffset < 0
+                        || destinationSizeResult.Value < downloadTask.CurrentFileTransferBytesOffset
+                        || destinationSizeResult.Value > downloadTask.DataTotal
+                    )
                     {
                         var result = Result.Fail(
-                            "Paused move cannot resume because destination length {ActualBytes} does not match stored offset {ExpectedBytes} at '{Path}'",
+                            "Paused move cannot resume because destination length {ActualBytes} is outside the saved range {Offset} to {Total} at '{Path}'",
                             destinationSizeResult.Value,
                             downloadTask.CurrentFileTransferBytesOffset,
+                            downloadTask.DataTotal,
                             destinationPath
                         );
                         return await ErrorDownloadTask(key, result);
                     }
+                    // Writes may be ahead of the checkpoint. Verify the entire prefix before advancing durable progress.
+                    startingOffset = destinationSizeResult.Value;
                 }
-                else if (downloadTask.CurrentFileTransferBytesOffset != 0)
+                else
                 {
                     var result = Result.Fail(
                         "Paused move cannot resume because destination '{Path}' is missing for stored offset {ExpectedBytes}",
@@ -371,9 +407,6 @@ public class MoveDownloadFileFromFileTaskCommandHandler
             );
             await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(key, DownloadStatus.Moving, cancellationToken);
 
-            var startingOffset = staged
-                ? downloadTask.FileDataTransferred
-                : downloadTask.CurrentFileTransferBytesOffset;
             _log.Here()
                 .Debug(
                     "Starting move for {DownloadTaskId}: {SourcePath} -> {DestinationPath} (offset: {Offset} bytes)",
@@ -402,8 +435,16 @@ public class MoveDownloadFileFromFileTaskCommandHandler
 
             if (moveResult.IsFailed)
             {
-                // A failed write or source deletion can precede the first periodic progress update.
-                if (downloadTask.FileDataTransferred > startingOffset)
+                // After publication the destination, not staging, backs the full checkpoint, even on a full-prefix retry.
+                var published = moveResult.HasError<MoveSourceDeletionError>();
+                if (published)
+                {
+                    downloadTask.CurrentFileTransferBytesOffset = downloadTask.FileDataTransferred =
+                        downloadTask.DataTotal;
+                    downloadTask.FileTransferSpeed = 0;
+                    downloadTask.TimeRemaining = 0;
+                }
+                if (published || downloadTask.FileDataTransferred > startingOffset)
                     await _dbContext.UpdateDownloadFileTransferProgress(
                         key,
                         downloadTask.ToFileTransferProgress(),
@@ -415,23 +456,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler
             _log.Here().Debug("Resumable move completed successfully for {DownloadTaskId}", key.Id);
             var finalLength = _file.FileSystem.FileInfo.New(destinationPath).Length;
 
-            // Instant finish on rename
-            downloadTask.CurrentFileTransferBytesOffset = downloadTask.DataTotal;
-            downloadTask.FileDataTransferred = downloadTask.DataTotal;
-            downloadTask.TimeRemaining = 0;
-            await _dbContext.UpdateDownloadFileTransferProgress(
-                key,
-                downloadTask.ToFileTransferProgress(),
-                CancellationToken.None
-            );
-            moveDownloadFileProgress?.OnNext(downloadTask.ToFileTransferProgress());
-
-            // The move completed; persist its terminal state even when the caller has cancelled.
-            await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-                key,
-                DownloadStatus.MoveFinished,
-                CancellationToken.None
-            );
+            await PersistFinishedMoveAsync();
             _log.Here().Debug("Move finished for {DownloadTaskId}: {DestinationPath}", key.Id, destinationPath);
             return new MovedDownloadFile(destinationPath, finalLength);
         }
@@ -448,9 +473,22 @@ public class MoveDownloadFileFromFileTaskCommandHandler
             _log.Here().Error(ex, "An error occurred while moving file for file task {FileTaskId}", key.Id);
             return await ErrorDownloadTask(key, Result.Fail(new ExceptionalError(ex)));
         }
-        finally
+
+        async Task PersistFinishedMoveAsync()
         {
-            moveDownloadFileProgress?.OnCompleted();
+            // The file is already published. A late cancellation must not leave it resumable.
+            downloadTask.CurrentFileTransferBytesOffset = downloadTask.DataTotal;
+            downloadTask.FileDataTransferred = downloadTask.DataTotal;
+            downloadTask.FileTransferSpeed = 0;
+            downloadTask.TimeRemaining = 0;
+            var progress = downloadTask.ToFileTransferProgress();
+            await _dbContext.UpdateDownloadFileTransferProgress(key, progress, CancellationToken.None);
+            await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
+                key,
+                DownloadStatus.MoveFinished,
+                CancellationToken.None
+            );
+            moveDownloadFileProgress?.OnNext(progress);
         }
 
         async Task PersistInterruptedMoveAsync()

@@ -218,8 +218,67 @@ public class ClearCompletedDownloadTasksByDownloadTaskKeyCommandUnitTests
         using var after = IDbContext;
         var survivor = await after.DownloadTaskTvShow.IncludeAll().SingleAsync(CancellationToken);
         survivor.Id.ShouldBe(show.Id);
+        survivor.DownloadStatus.ShouldBe(DownloadStatus.Queued);
+        survivor.Children.Single().DownloadStatus.ShouldBe(DownloadStatus.Queued);
+        survivor.Children.Single().Children.Single().DownloadStatus.ShouldBe(DownloadStatus.Queued);
         var file = survivor.Children.Single().Children.Single().Children.Single();
         (file.Id, file.ParentId, file.DownloadStatus).ShouldBe((pending.Id, episode.Id, DownloadStatus.Queued));
+        dispatcher.Verify();
+        dispatcher.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldPruneCompletedPhotoBranchButKeepMovingSibling_WhenClearingStaleRoot(bool selectNested)
+    {
+        // Arrange
+        await SetupDatabase(55009, config => config.PlexPhotoLibraryCount = 1);
+        var db = IDbContext;
+        var library = await db.PlexLibraries.SingleAsync(CancellationToken);
+        var root = FakeData.GetDownloadTaskPhotoFolder(new Seed(55010)).Generate();
+        var nested = FakeData.GetDownloadTaskPhotoFolder(new Seed(55011)).Generate();
+        nested.ParentId = root.Id;
+        nested.Parent = root;
+        nested.Title = nested.RelativePath = "Trips";
+        nested.FullTitle = $"{root.FullTitle}/Trips";
+        root.Children.Add(nested);
+        new List<DownloadTaskPhotoFolder> { root }.SetRelationshipIds(library.PlexServerId, library.Id);
+        var moving = root.Files.Single();
+        var completed = nested.Files.Single();
+        completed.DirectoryMeta.PhotoFolder = nested.RelativePath;
+        root.DownloadStatus = nested.DownloadStatus = completed.DownloadStatus = DownloadStatus.Completed;
+        moving.DownloadStatus = DownloadStatus.Moving;
+        moving.FileDataTransferred = moving.CurrentFileTransferBytesOffset = 64;
+        db.DownloadTaskPhotoFolders.Add(root);
+        await db.SaveChangesAsync(CancellationToken);
+        db.ClearChangeTracker();
+        var selection = new List<DownloadTaskKey> { root.ToKey() };
+        if (selectNested)
+            selection.Add(nested.ToKey());
+        var dispatcher = SetupDeletion(selectNested ? [nested.ToKey()] : [nested.ToKey(), completed.ToKey()]);
+
+        // Act
+        var result = await TestHandlerExecuteAsync<int>(
+            new ClearCompletedDownloadTasksByDownloadTaskKeyCommand(selection)
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        result.Value.ShouldBe(selectNested ? 1 : 0);
+        var folder = await db.DownloadTaskPhotoFolders.SingleAsync(CancellationToken);
+        folder.ToKey().ShouldBe(root.ToKey());
+        folder.ParentId.ShouldBeNull();
+        folder.DownloadStatus.ShouldBe(DownloadStatus.Moving);
+        var file = await db.DownloadTaskPhotoImageFiles.SingleAsync(CancellationToken);
+        (
+            file.ToKey(),
+            file.ParentId,
+            file.DownloadStatus,
+            file.FileDataTransferred,
+            file.CurrentFileTransferBytesOffset
+        ).ShouldBe((moving.ToKey(), root.Id, DownloadStatus.Moving, 64L, 64L));
         dispatcher.Verify();
         dispatcher.VerifyNoOtherCalls();
     }

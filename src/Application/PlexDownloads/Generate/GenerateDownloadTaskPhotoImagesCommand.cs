@@ -194,9 +194,12 @@ public class GenerateDownloadTaskPhotoImagesCommandHandler
 
     private static void UpdatePhotoFolderAggregates(DownloadTaskPhotoFolder folder, long dataTotal)
     {
-        folder.DownloadStatus = DownloadStatus.Queued;
         for (var current = folder; current is not null; current = current.Parent)
+        {
+            if (current.DownloadStatus != DownloadStatus.Queued)
+                current.DownloadStatus = DownloadTaskActions.Aggregate([current.DownloadStatus, DownloadStatus.Queued]);
             current.DataTotal += dataTotal;
+        }
     }
 
     private readonly record struct FolderKey(

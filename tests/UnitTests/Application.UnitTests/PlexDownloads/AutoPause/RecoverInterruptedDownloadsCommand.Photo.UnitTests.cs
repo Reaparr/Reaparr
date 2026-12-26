@@ -1,6 +1,8 @@
+using Microsoft.Extensions.Hosting;
+
 namespace Reaparr.Application.UnitTests;
 
-public class RecoverInterruptedDownloadsCommandPhotoUnitTests : BaseUnitTest<RecoverInterruptedDownloadsCommandHandler>
+public class RecoverInterruptedDownloadsCommandPhotoUnitTests : BaseCommandUnitTest<RecoverInterruptedDownloadsCommand>
 {
     [Test]
     public async Task ShouldRecoverInterruptedPhotoFilesWithoutChangingIdleSiblings_WhenRecovering()
@@ -44,7 +46,7 @@ public class RecoverInterruptedDownloadsCommandPhotoUnitTests : BaseUnitTest<Rec
             .Verifiable(Times.Once());
 
         // Act
-        var result = await Sut.ExecuteAsync(new RecoverInterruptedDownloadsCommand(), CancellationToken);
+        var result = await TestHandlerExecuteAsync(new RecoverInterruptedDownloadsCommand());
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
@@ -96,6 +98,132 @@ public class RecoverInterruptedDownloadsCommandPhotoUnitTests : BaseUnitTest<Rec
     }
 
     [Test]
+    public async Task ShouldResumeOnlyInterruptedClip_WhenNestedFolderSharesRootWithManuallyPausedImage()
+    {
+        await SetupDatabase(88105, c => c.PlexPhotoLibraryCount = 1);
+        var db = IDbContext;
+        var library = await db.PlexLibraries.SingleAsync(CancellationToken);
+        var root = FakeData.GetDownloadTaskPhotoFolder(new Seed(88105)).Generate();
+        var manual = root.Files.Single();
+        var clip = FakeData.GetDownloadTaskPhotoImageFile(new Seed(88106), isClip: true).Generate();
+        var finished = FakeData.GetDownloadTaskPhotoImageFile(new Seed(88107)).Generate();
+        var nested = FakeData
+            .GetDownloadTaskPhotoFolder(new Seed(88108))
+            .RuleFor(x => x.Files, _ => new List<DownloadTaskPhotoImageFile> { clip, finished })
+            .Generate();
+        nested.ParentId = root.Id;
+        nested.Parent = root;
+        nested.RelativePath = nested.Title = "Trips";
+        nested.FullTitle = $"{root.FullTitle}/Trips";
+        root.Children.Add(nested);
+        new List<DownloadTaskPhotoFolder> { root }.SetRelationshipIds(library.PlexServerId, library.Id);
+        foreach (var file in nested.Files)
+        {
+            file.DirectoryMeta.PhotoFolder = $"{manual.DirectoryMeta.PhotoFolder}/Trips";
+            file.FullTitle = $"{nested.FullTitle}/{file.FileName}";
+        }
+        root.DownloadStatus = nested.DownloadStatus = DownloadStatus.Moving;
+        manual.DownloadStatus = DownloadStatus.MovePaused;
+        clip.DownloadStatus = DownloadStatus.Moving;
+        finished.DownloadStatus = DownloadStatus.MoveFinished;
+        DownloadTaskPhotoImageFile[] files = [manual, clip, finished];
+        for (var i = 0; i < files.Length; i++)
+        {
+            var file = files[i];
+            file.DataTotal = file.DataReceived = 1024 + i;
+            file.FileDataTransferred = file.CurrentFileTransferBytesOffset =
+                file == finished ? file.DataTotal : 128 + i;
+            file.DownloadSpeed = 100 + i;
+            file.FileTransferSpeed = 200 + i;
+            file.TimeRemaining = 30 + i;
+        }
+        db.DownloadTaskPhotoFolders.Add(root);
+        await db.SaveChangesAsync(CancellationToken);
+        await db
+            .DownloadTaskPhotoImageFiles.Where(x => x.Id == manual.Id)
+            .ExecuteUpdateAsync(p => p.SetProperty(x => x.CreatedAt, clip.CreatedAt.AddMinutes(-1)), CancellationToken);
+        var before = await db
+            .DownloadTaskPhotoImageFiles.AsNoTracking()
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        before
+            .Select(x => (x.Id, x.ParentId, x.AssetKind, x.DownloadStatus))
+            .ShouldBe(
+                new[]
+                {
+                    (manual.Id, root.Id, PhotoAssetKind.Image, DownloadStatus.MovePaused),
+                    (clip.Id, nested.Id, PhotoAssetKind.VideoClip, DownloadStatus.Moving),
+                    (finished.Id, nested.Id, PhotoAssetKind.Image, DownloadStatus.MoveFinished),
+                }.OrderBy(x => x.Item1)
+            );
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
+        var notifications = Mock.Mock<INotificationIntegration>();
+        notifications
+            .Setup(x => x.TrackDownloadPausedAsync(clip.Id, DownloadTaskType.PhotoAsset, DownloadStatus.AutoMovePaused))
+            .ReturnsAsync(true)
+            .Verifiable(Times.Once());
+        var moves = Mock.Mock<IMoveDownloadFileScheduler>();
+        Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStopping).Returns(CancellationToken.None);
+
+        var result = await TestHandlerExecuteAsync(new RecoverInterruptedDownloadsCommand());
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        var after = await db
+            .DownloadTaskPhotoImageFiles.AsNoTracking()
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        static object Checkpoint(DownloadTaskPhotoImageFile file) =>
+            new
+            {
+                Key = file.ToKey(),
+                file.ParentId,
+                file.AssetKind,
+                file.DownloadFilePath,
+                file.DestinationFilePath,
+                file.DataReceived,
+                file.DataTotal,
+                file.FileDataTransferred,
+                file.CurrentFileTransferBytesOffset,
+            };
+        after.Select(Checkpoint).ShouldBe(before.Select(Checkpoint));
+        after
+            .Select(x => (x.Id, x.DownloadStatus, x.DownloadSpeed, x.FileTransferSpeed, x.TimeRemaining))
+            .ShouldBe(
+                new[]
+                {
+                    (manual.Id, DownloadStatus.MovePaused, 100L, 200L, 30),
+                    (clip.Id, DownloadStatus.AutoMovePaused, 0L, 0L, 0),
+                    (finished.Id, DownloadStatus.Completed, 0L, 0L, 0),
+                }.OrderBy(x => x.Id)
+            );
+        var folders = await db
+            .DownloadTaskPhotoFolders.AsNoTracking()
+            .OrderBy(x => x.ParentId)
+            .ToListAsync(CancellationToken);
+        folders
+            .Select(x => (x.Id, x.ParentId, x.DownloadStatus))
+            .ShouldBe([
+                (root.Id, (Guid?)null, DownloadStatus.MovePaused),
+                (nested.Id, root.Id, DownloadStatus.AutoMovePaused),
+            ]);
+        notifications.Verify();
+        notifications.VerifyNoOtherCalls();
+        Mock.Mock<IDownloadTaskScheduler>().VerifyNoOtherCalls();
+        moves.VerifyNoOtherCalls();
+
+        moves
+            .Setup(x => x.StartMoveDownloadFileJob(clip.ToKey(), CancellationToken, null))
+            .ReturnOk()
+            .Verifiable(Times.Once());
+        var queued = await Mock.Create<MoveDownloadFileJobQueue>().CheckMoveDownloadFileJobQueue(CancellationToken);
+        queued.IsSuccess.ShouldBeTrue();
+        queued.Errors.ShouldBeEmpty();
+        moves.Verify();
+        moves.VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldRecoverInterruptedPhotoFileInRootFolder()
     {
         // Arrange
@@ -118,7 +246,7 @@ public class RecoverInterruptedDownloadsCommandPhotoUnitTests : BaseUnitTest<Rec
             .Verifiable(Times.Once());
 
         // Act
-        var result = await Sut.ExecuteAsync(new RecoverInterruptedDownloadsCommand(), CancellationToken);
+        var result = await TestHandlerExecuteAsync(new RecoverInterruptedDownloadsCommand());
 
         // Assert
         result.IsSuccess.ShouldBeTrue();

@@ -69,6 +69,13 @@ public class RecoverInterruptedDownloadsCommandHandler : ICommandHandler<Recover
                     resetStatus
                 );
             var key = zombie.ToKey();
+            // Only non-pause transitions need explicit rate cleanup.
+            if (
+                resetStatus is DownloadStatus.Completed or DownloadStatus.Stopped
+                && (zombie.DownloadSpeed != 0 || zombie.FileTransferSpeed != 0 || zombie.TimeRemaining != 0)
+            )
+                await dbContext.ClearDownloadSpeed(key, cancellationToken);
+
             await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(key, resetStatus, cancellationToken);
             if (cancellationToken.IsCancellationRequested)
                 return ResultExtensions.TaskIsCancelled(nameof(RecoverInterruptedDownloadsCommand));

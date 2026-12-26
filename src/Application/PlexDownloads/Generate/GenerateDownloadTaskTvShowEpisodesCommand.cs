@@ -13,6 +13,8 @@ public record GenerateDownloadTaskTvShowEpisodesCommand : ICommand<Result<Downlo
     }
 
     public CreateDownloadTasksRequest Request { get; }
+
+    internal PlexMediaType SelectionType { get; init; } = PlexMediaType.Episode;
 }
 
 public class GenerateDownloadTaskTvShowEpisodesCommandValidator
@@ -105,7 +107,15 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
         {
             var selection = selectionByEpisodeId[tvShowEpisode.Id];
             var requested = selection.Qualities.FirstOrDefault(x => x.MediaId == tvShowEpisode.Id);
-            var parts = EpisodeDownloadParts.Select(tvShowEpisode, requested?.DataId);
+            var parts = request.TorrentPartId is { } partId
+                ? tvShowEpisode
+                    .MediaDataList.Where(x => x.Id == requested?.DataId && x.PlexApiPartId == partId)
+                    .ToList()
+                : EpisodeDownloadParts.Select(tvShowEpisode, requested?.DataId);
+            if (request.TorrentPartId.HasValue && parts.Count == 0)
+                return ResultExtensions
+                    .EntityNotFound(nameof(PlexTvShowEpisodeMediaData), $"PlexApiPartId={request.TorrentPartId}")
+                    .LogError();
             if (parts.Count == 0)
             {
                 _log.Here().Error("Failed to select quality for episode {EpisodeKey}", tvShowEpisode.PlexApiRatingKey);
@@ -196,6 +206,15 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
         foreach (var show in changedShows)
             show.DownloadStatus = DownloadTaskActions.Aggregate(show.Children.Select(x => x.DownloadStatus).ToList());
 
+        // Count only levels requested by the caller, before the save accepts the new parents.
+        var createdShows =
+            command.SelectionType == PlexMediaType.TvShow
+                ? changedShows.Count(x => _dbContext.Entry(x).State == EntityState.Added)
+                : 0;
+        var createdSeasons =
+            command.SelectionType != PlexMediaType.Episode
+                ? changedSeasons.Count(x => _dbContext.Entry(x).State == EntityState.Added)
+                : 0;
         if (downloadTasks.Count > 0)
         {
             var saveResult = await _dbContext.ExecuteTransactionOnceAsync(
@@ -224,6 +243,8 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
         return Result.Ok(
             new DownloadTaskCreationReport
             {
+                TvShows = createdShows,
+                Seasons = createdSeasons,
                 Episodes = downloadTasks.DistinctBy(x => x.ParentId).Count(),
                 RootTaskIds = rootTaskIds.ToArray(),
             }
@@ -242,7 +263,9 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
             .AsQueryable()
             .WhereIntegrationOwnershipMatches(integration)
             .FirstOrDefault(x =>
-                x.PlexServerId == plexTvShow.PlexServerId && x.PlexApiRatingKey == plexTvShow.PlexApiRatingKey
+                x.PlexServerId == plexTvShow.PlexServerId
+                && x.PlexLibraryId == plexTvShow.PlexLibraryId
+                && x.PlexApiRatingKey == plexTvShow.PlexApiRatingKey
             );
 
         // Check if the tvShowDownloadTask has already been created in the database
@@ -253,7 +276,10 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
                 .WhereIntegrationOwnershipMatches(integration)
                 .IncludeAll()
                 .SingleOrDefaultAsync(
-                    x => x.PlexServerId == plexTvShow.PlexServerId && x.PlexApiRatingKey == plexTvShow.PlexApiRatingKey,
+                    x =>
+                        x.PlexServerId == plexTvShow.PlexServerId
+                        && x.PlexLibraryId == plexTvShow.PlexLibraryId
+                        && x.PlexApiRatingKey == plexTvShow.PlexApiRatingKey,
                     ct
                 );
             if (downloadTaskTvShow is not null)
@@ -306,7 +332,6 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
         ICollection<PlexTvShowEpisodeMediaData> parts
     )
     {
-        // A selected quality may contain multiple physical parts; every part must be queued.
         var downloadFiles = parts
             .Where(mediaData =>
                 !episodeDownloadTask.Children.Any(existing =>
@@ -317,6 +342,10 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandler
             .Select(x =>
                 x.MapToDownloadTask(
                     tvShowEpisode,
+                    x.GetDownloadFileName(
+                        tvShowEpisode.MediaDataList,
+                        episodeDownloadTask.Children.Select(file => file.FileName)
+                    ),
                     request,
                     downloadRootPath,
                     downloadMediaDto.KeepCompletedInDownloadFolder
