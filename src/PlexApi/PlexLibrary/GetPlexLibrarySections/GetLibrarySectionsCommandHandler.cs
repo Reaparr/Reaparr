@@ -22,9 +22,9 @@ public class GetLibrarySectionsCommandHandler : ICommandHandler<GetLibrarySectio
     public async Task<Result<List<PlexLibrary>>> ExecuteAsync(GetLibrarySectionsCommand command, CancellationToken ct)
     {
         var plexServerId = command.PlexServerId;
-        var plexAccountId = command.PlexAccountId;
-
-        var tokenResult = await _dbContext.GetPlexServerTokenAsync(plexServerId, plexAccountId, ct);
+        var tokenResult = command.PlexLibraryId is { } libraryId
+            ? await _dbContext.GetPlexLibraryTokenAsync(plexServerId, libraryId, ct)
+            : await _dbContext.GetPlexServerTokenAsync(plexServerId, command.PlexAccountId, ct);
         if (tokenResult.IsCancelledOrFailed)
             return tokenResult.ToResult();
 
@@ -39,7 +39,7 @@ public class GetLibrarySectionsCommandHandler : ICommandHandler<GetLibrarySectio
 
         using var client = _plexApiClientFactory.CreateClient(
             tokenResult.Value.AuthToken,
-            new PlexApiClientOptions { ConnectionUrl = connection.Url }
+            new PlexApiClientOptions { ConnectionUrl = connection.Url, ClientId = tokenResult.Value.ClientId }
         );
         if (ct.IsCancellationRequested)
             return ResultExtensions.TaskIsCancelled(nameof(GetLibrarySectionsCommand));

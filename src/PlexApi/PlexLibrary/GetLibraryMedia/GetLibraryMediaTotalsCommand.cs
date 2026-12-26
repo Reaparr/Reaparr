@@ -35,7 +35,8 @@ public class GetLibraryMediaTotalsCommandHandler
 
         var clientResult = await _plexApiClientFactory.CreateClientAsync(
             command.PlexLibrary.PlexServerId,
-            cancellationToken: ct
+            new PlexApiClientOptions { PlexLibraryId = command.PlexLibrary.Id, RetryCount = 1 },
+            ct
         );
         if (clientResult.IsCancelledOrFailed)
             return clientResult.ToResult().LogIfFailed();

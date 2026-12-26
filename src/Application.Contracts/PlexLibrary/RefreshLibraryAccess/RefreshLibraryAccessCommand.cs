@@ -14,4 +14,8 @@ public record RefreshLibraryAccessCommand(int PlexAccountId, int PlexServerId = 
 
     [JsonIgnore]
     public IReadOnlySet<int>? PendingInspectionIds { get; init; }
+
+    /// <summary>The scheduled check queues shared libraries once after reconciling all accounts.</summary>
+    [JsonIgnore]
+    public bool DeferLibrarySync { get; init; }
 }

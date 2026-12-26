@@ -43,6 +43,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandler
             plexLibrary.PlexServerId,
             new PlexApiClientOptions
             {
+                PlexLibraryId = plexLibrary.Id,
                 Timeout = 30,
                 RetryCount = 3,
                 OnTimeoutRetry = paging.ReducePageSize,

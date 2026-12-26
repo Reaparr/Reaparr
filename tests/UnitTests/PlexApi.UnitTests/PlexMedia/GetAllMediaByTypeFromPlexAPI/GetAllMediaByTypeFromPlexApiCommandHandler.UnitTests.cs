@@ -15,14 +15,16 @@ namespace Reaparr.PlexApi.UnitTests;
 public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
     : BaseCommandUnitTest<GetAllMediaByTypeFromPlexApiCommand>
 {
-    private void SetupFactory(int serverId, HttpMessageHandler transport, CancellationToken? token = null)
+    private void SetupFactory(PlexLibrary library, HttpMessageHandler transport, CancellationToken? token = null)
     {
         var factory = PlexApiHttpClientFixture.CreateDirectFactory(transport);
         Mock.Mock<IPlexApiClientFactory>()
             .Setup(x =>
                 x.CreateClientAsync(
-                    serverId,
-                    It.Is<PlexApiClientOptions>(options => options.Timeout == 30 && options.RetryCount == 3),
+                    library.PlexServerId,
+                    It.Is<PlexApiClientOptions>(options =>
+                        options.PlexLibraryId == library.Id && options.Timeout == 30 && options.RetryCount == 3
+                    ),
                     token ?? CancellationToken
                 )
             )
@@ -139,7 +141,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
                 }
             )
             .Verifiable(Times.Once());
-        SetupFactory(library.PlexServerId, transport.Object);
+        SetupFactory(library, transport.Object);
         Mock.Mock<ILibrarySyncProgressStore>()
             .Setup(x =>
                 x.UpdateItemAsync(
@@ -217,7 +219,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
                 }
             )
             .Verifiable(Times.Exactly(4));
-        SetupFactory(library.PlexServerId, transport.Object);
+        SetupFactory(library, transport.Object);
         var progress = new List<(int Received, int Total)>();
         Mock.Mock<ILibrarySyncProgressStore>()
             .Setup(x =>
@@ -328,7 +330,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
                 }
             )
             .Verifiable(Times.Exactly(scenario == "transport-failure" ? 4 : 3));
-        SetupFactory(library.PlexServerId, transport.Object);
+        SetupFactory(library, transport.Object);
         var progress = new List<(int Received, int Total)>();
         Mock.Mock<ILibrarySyncProgressStore>()
             .Setup(x =>
@@ -415,7 +417,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
                 }
             )
             .Verifiable(Times.Exactly(5));
-        SetupFactory(library.PlexServerId, transport.Object);
+        SetupFactory(library, transport.Object);
         Mock.Mock<ILibrarySyncProgressStore>()
             .Setup(x =>
                 x.UpdateItemAsync(
@@ -478,7 +480,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
                 );
             }
         );
-        SetupFactory(library.PlexServerId, transport.Object);
+        SetupFactory(library, transport.Object);
 
         // Act
         var result = await TestHandlerExecuteAsync<List<LibraryMediaItemDTO>>(
@@ -541,7 +543,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
                     .MediaContainerWithMetadata.ToJsonHttpResponse(request, HttpStatusCode.OK);
             }
         );
-        SetupFactory(library.PlexServerId, transport.Object, cancellation.Token);
+        SetupFactory(library, transport.Object, cancellation.Token);
         var progress = Mock.Mock<ILibrarySyncProgressStore>();
         progress
             .Setup(x =>
@@ -608,7 +610,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
                 );
             }
         );
-        SetupFactory(library.PlexServerId, transport.Object);
+        SetupFactory(library, transport.Object);
         var received = new List<int>();
         Mock.Mock<ILibrarySyncProgressStore>()
             .Setup(x =>
@@ -675,7 +677,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
                 }
             )
             .Verifiable(Times.Exactly(expectedTotal == 4 ? 3 : 4));
-        SetupFactory(library.PlexServerId, transport.Object);
+        SetupFactory(library, transport.Object);
         Mock.Mock<ILibrarySyncProgressStore>()
             .Setup(x =>
                 x.UpdateItemAsync(library.Id, It.Is<LibraryProgressItem>(p => p.MediaType == PlexMediaType.Movie))
@@ -738,7 +740,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
                 }
             )
             .Verifiable(Times.Exactly(3));
-        SetupFactory(library.PlexServerId, transport.Object);
+        SetupFactory(library, transport.Object);
         Mock.Mock<ILibrarySyncProgressStore>()
             .Setup(x =>
                 x.UpdateItemAsync(library.Id, It.Is<LibraryProgressItem>(p => p.MediaType == PlexMediaType.Movie))
@@ -789,7 +791,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
                 }
             )
             .Verifiable(Times.Exactly(4));
-        SetupFactory(library.PlexServerId, transport.Object);
+        SetupFactory(library, transport.Object);
         Mock.Mock<ILibrarySyncProgressStore>()
             .Setup(x =>
                 x.UpdateItemAsync(library.Id, It.Is<LibraryProgressItem>(p => p.MediaType == PlexMediaType.Movie))
@@ -842,7 +844,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
                 }
             )
             .Verifiable(Times.Exactly(4));
-        SetupFactory(library.PlexServerId, transport.Object);
+        SetupFactory(library, transport.Object);
         Mock.Mock<ILibrarySyncProgressStore>()
             .Setup(x =>
                 x.UpdateItemAsync(library.Id, It.Is<LibraryProgressItem>(p => p.MediaType == PlexMediaType.Movie))
@@ -1047,7 +1049,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
                 }
             )
             .Verifiable(Times.Exactly(3));
-        SetupFactory(library.PlexServerId, transport.Object);
+        SetupFactory(library, transport.Object);
         Mock.Mock<ILibrarySyncProgressStore>()
             .Setup(x =>
                 x.UpdateItemAsync(

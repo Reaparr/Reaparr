@@ -132,6 +132,47 @@ public static partial class DbContextExtensions
         return Result.Ok(successPlexServerConnections.First());
     }
 
+    public static async Task<Result<PlexServerToken>> GetPlexLibraryTokenAsync(
+        this IReaparrDbContext dbContext,
+        int plexServerId,
+        int plexLibraryId,
+        CancellationToken cancellationToken
+    )
+    {
+        var token = await dbContext
+            .PlexAccountServers.WhereHasSyncToken()
+            .Where(link => link.PlexServerId == plexServerId && link.PlexServer!.IsEnabled)
+            .Where(link =>
+                dbContext.PlexAccountLibraries.Any(access =>
+                    access.PlexAccountId == link.PlexAccountId
+                    && access.PlexServerId == link.PlexServerId
+                    && access.PlexLibraryId == plexLibraryId
+                    && access.PlexLibrary!.PlexServerId == link.PlexServerId
+                )
+            )
+            .OrderBy(link => link.PlexAccount!.IsMain)
+            .ThenBy(link => link.PlexAccountId)
+            .Select(link => new PlexServerToken(
+                link.AuthToken,
+                link.PlexAccountId,
+                link.PlexAccount!.DisplayName,
+                link.PlexAccount.ClientId
+            ))
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (token is not null)
+            return Result.Ok(token);
+
+        return Result
+            .Fail(
+                "No eligible account has access to PlexLibrary {PlexLibraryId} on PlexServer {PlexServerId}",
+                plexLibraryId,
+                plexServerId
+            )
+            .AddPlex401UnauthorizedError()
+            .LogError();
+    }
+
     /// <summary>
     /// Returns the automatic account server token used to authenticate communication with the <see cref="PlexServer" />,
     /// or null when no validated, enabled account with server access can provide a token.

@@ -41,37 +41,23 @@ public class CheckPlexLibrariesForUpdatesJob : IJob
         var result = await Result.Try(
             async Task<Result> () =>
             {
-                var enabledServerIds = await _dbContext.PlexServers.Select(x => x.Id).ToListAsync(cancellationToken);
-
-                if (enabledServerIds.Count == 0)
-                {
-                    _log.Here().Debug("No enabled Plex servers found for automatic library sync");
-                    context.SetResult(JobStatus.Completed);
-                    return Result.Ok();
-                }
-
                 var accountMappings = await _dbContext
                     .PlexAccountServers.WhereHasSyncToken()
-                    .Where(x => enabledServerIds.Contains(x.PlexServerId))
-                    .GroupBy(x => x.PlexServerId)
-                    .Select(x => new { PlexServerId = x.Key, PlexAccountId = x.Min(y => y.PlexAccountId) })
-                    .ToDictionaryAsync(x => x.PlexServerId, x => x.PlexAccountId, cancellationToken);
+                    .Where(x => x.PlexServer!.IsEnabled)
+                    .OrderBy(x => x.PlexServerId)
+                    .ThenBy(x => x.PlexAccountId)
+                    .Select(x => new { x.PlexServerId, x.PlexAccountId })
+                    .ToListAsync(cancellationToken);
 
-                var serversWithTokenMappings = new List<int>();
-                foreach (var serverId in enabledServerIds)
+                HashSet<int> refreshedIds = [];
+                HashSet<int> grantedIds = [];
+                foreach (var mapping in accountMappings)
                 {
-                    if (!accountMappings.TryGetValue(serverId, out var accountId) || accountId <= 0)
-                    {
-                        _log.Here()
-                            .Verbose(
-                                "No eligible Plex account for PlexServer with id {PlexServerId}; skipping refresh",
-                                serverId
-                            );
-                        continue;
-                    }
-
                     var refreshResult = await _commandExecutor.Send(
-                        new RefreshLibraryAccessCommand(accountId, serverId),
+                        new RefreshLibraryAccessCommand(mapping.PlexAccountId, mapping.PlexServerId)
+                        {
+                            DeferLibrarySync = true,
+                        },
                         cancellationToken
                     );
 
@@ -85,37 +71,48 @@ public class CheckPlexLibrariesForUpdatesJob : IJob
                         continue;
                     }
 
-                    serversWithTokenMappings.Add(serverId);
+                    // A successful account does not vouch for other accounts' stale grants on this server.
+                    foreach (var row in refreshResult.Value.Reports.SelectMany(report => report.Data))
+                    {
+                        if (row.State == PlexAccessState.Revoked)
+                            continue;
+
+                        refreshedIds.Add(row.PlexLibraryId);
+                        if (row.State == PlexAccessState.Granted)
+                            grantedIds.Add(row.PlexLibraryId);
+                    }
                 }
 
-                if (serversWithTokenMappings.Count == 0)
+                var pending = _dbContext.LibrarySyncJobQueues.WherePendingSync(grantedIds);
+                var libraryIds = await _dbContext.ToListInIdBatchesAsync<int, int>(
+                    refreshedIds,
+                    (db, ids) =>
+                        db
+                            .PlexLibraries.WhereCanSync(db)
+                            .Where(x => ids.Contains(x.Id))
+                            .Where(x =>
+                                x.Outdated
+                                || (x.SyncedAt == null && grantedIds.Contains(x.Id))
+                                || pending.Any(job => job.PlexLibraryId == x.Id)
+                            )
+                            .Select(x => x.Id),
+                    cancellationToken
+                );
+
+                if (libraryIds.Count == 0)
                 {
-                    _log.Here().Debug("No Plex servers with token mappings found for automatic library sync");
+                    _log.Here().Debug("No Plex libraries need automatic sync");
                     context.SetResult(JobStatus.Completed);
                     return Result.Ok();
                 }
 
-                var outdatedLibraryIds = await _dbContext
-                    .PlexLibraries.WhereCanSync(_dbContext)
-                    .Where(x => serversWithTokenMappings.Contains(x.PlexServerId) && x.Outdated)
-                    .Select(x => x.Id)
-                    .ToListAsync(cancellationToken);
-
-                if (outdatedLibraryIds.Count == 0)
-                {
-                    _log.Here().Debug("No outdated Plex libraries found for automatic sync");
-                    context.SetResult(JobStatus.Completed);
-                    return Result.Ok();
-                }
-
-                _log.Here()
-                    .Information(
-                        "Queueing {Count} outdated Plex libraries for automatic sync",
-                        outdatedLibraryIds.Count
-                    );
-
+                _log.Here().Information("Queueing {Count} Plex libraries for automatic sync", libraryIds.Count);
                 var queueResult = await _commandExecutor.Send(
-                    new QueueLibrarySyncJobCommand(outdatedLibraryIds, Trigger: TelemetryTrigger.Scheduled),
+                    new QueueLibrarySyncJobCommand(
+                        libraryIds,
+                        Trigger: TelemetryTrigger.Scheduled,
+                        CancelledLibraryIdsToResume: grantedIds
+                    ),
                     cancellationToken
                 );
 
