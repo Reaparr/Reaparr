@@ -527,6 +527,84 @@ public class DbContextExtensionsPlexServerConnectionUnitTests : BaseUnitTest
     }
 
     [Test]
+    [Arguments("shared", "secondary")]
+    [Arguments("other-library", "main")]
+    [Arguments("disabled", "main")]
+    [Arguments("unvalidated", "main")]
+    [Arguments("blank-token", "main")]
+    [Arguments("revoked", null)]
+    [Arguments("other-server", null)]
+    public async Task ShouldSelectOnlyUsableGrantsForTheRequestedLibrary(string scenario, string? expectedToken)
+    {
+        // Arrange
+        await SetupDatabase(12108, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexAccountCount = 2;
+            config.PlexMovieLibraryCount = 2;
+        });
+        var dbContext = IDbContext;
+        var accounts = await dbContext.PlexAccounts.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var secondary = accounts[1];
+        var library = await dbContext.PlexLibraries.OrderBy(x => x.Id).FirstAsync(CancellationToken);
+        var serverId =
+            scenario == "other-server"
+                ? await dbContext
+                    .PlexServers.Where(x => x.Id != library.PlexServerId)
+                    .Select(x => x.Id)
+                    .SingleAsync(CancellationToken)
+                : library.PlexServerId;
+        await dbContext
+            .PlexAccounts.Where(x => x.Id == secondary.Id)
+            .ExecuteUpdateAsync(
+                update =>
+                    update
+                        .SetProperty(x => x.IsMain, false)
+                        .SetProperty(x => x.IsEnabled, scenario != "disabled")
+                        .SetProperty(x => x.IsValidated, scenario != "unvalidated"),
+                CancellationToken
+            );
+        var secondaryToken = scenario == "blank-token" ? "  " : "secondary";
+        await dbContext
+            .PlexAccountServers.Where(x => x.PlexServerId == serverId)
+            .ExecuteUpdateAsync(
+                update =>
+                    update.SetProperty(
+                        x => x.AuthToken,
+                        x => x.PlexAccountId == secondary.Id ? secondaryToken : "main"
+                    ),
+                CancellationToken
+            );
+        if (scenario is "other-library" or "revoked")
+        {
+            var removed = await dbContext
+                .PlexAccountLibraries.Where(x =>
+                    x.PlexLibraryId == library.Id && (scenario == "revoked" || x.PlexAccountId == secondary.Id)
+                )
+                .ExecuteDeleteAsync(CancellationToken);
+            removed.ShouldBe(scenario == "revoked" ? 2 : 1);
+        }
+
+        // Act
+        var result = await dbContext.GetPlexLibraryTokenAsync(serverId, library.Id, CancellationToken);
+
+        // Assert
+        if (expectedToken is null)
+        {
+            result.IsFailed.ShouldBeTrue();
+            result.Errors.Count.ShouldBe(1);
+            result.HasPlex401UnauthorizedError().ShouldBeTrue();
+            result.ValueOrDefault.ShouldBeNull();
+            return;
+        }
+
+        var expected = expectedToken == "secondary" ? secondary : accounts[0];
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        result.Value.ShouldBe(new PlexServerToken(expectedToken, expected.Id, expected.DisplayName, expected.ClientId));
+    }
+
+    [Test]
     public async Task ShouldReturnNonMainAccountToken_WhenAvailable()
     {
         // Arrange

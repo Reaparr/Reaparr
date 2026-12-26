@@ -175,7 +175,9 @@ public class PlexApiClientFactoryUnitTests : BaseUnitTest
     }
 
     [Test]
-    public async Task ShouldCreateConfiguredClient_WhenTokenAndConnectionAreAvailable()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldCreateConfiguredClient_WhenTokenAndConnectionAreAvailable(bool librarySync)
     {
         // Arrange
         await SetupDatabase(9213, config =>
@@ -183,9 +185,16 @@ public class PlexApiClientFactoryUnitTests : BaseUnitTest
             config.PlexServerCount = 1;
             config.PlexAccountCount = 1;
             config.PlexServerConnectionPerServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
         });
         var serverId = IDbContext.PlexServers.Single().Id;
         var expectedAccountClientId = IDbContext.PlexAccounts.Single().ClientId;
+        var options = new PlexApiClientOptions
+        {
+            Timeout = 27,
+            PlexLibraryId = librarySync ? IDbContext.PlexLibraries.Single().Id : null,
+            ClientId = librarySync ? "unrelated-client" : null,
+        };
         var expectedConnectionResult = await IDbContext.ChoosePlexServerConnection(serverId, CancellationToken);
         var dbContextFactory = new Mock<IReaparrDbContextFactory>(MockBehavior.Strict);
         dbContextFactory.Setup(x => x.CreateAsync()).ReturnsAsync(IDbContext).Verifiable(Times.Once());
@@ -197,11 +206,7 @@ public class PlexApiClientFactoryUnitTests : BaseUnitTest
         var clientFactory = new PlexApiClientFactory(dbContextFactory.Object, httpClientFactory.Object);
 
         // Act
-        var result = await clientFactory.CreateClientAsync(
-            serverId,
-            new PlexApiClientOptions { Timeout = 27 },
-            CancellationToken
-        );
+        var result = await clientFactory.CreateClientAsync(serverId, options, CancellationToken);
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
