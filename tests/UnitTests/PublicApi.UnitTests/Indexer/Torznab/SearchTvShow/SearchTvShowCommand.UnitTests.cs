@@ -709,26 +709,49 @@ public class SearchTvShowCommandUnitTests : BaseCommandUnitTest<SearchTvShowComm
     }
 
     [Test]
-    public async Task ShouldReturnEmpty_WhenQueryProvidedWithoutSeasonEpisode()
+    [Arguments("anything", false)]
+    [Arguments("FOO_BAR", true)]
+    public async Task ShouldMatchOnlyLiteralTitlePrefixes_WhenQueryProvidedWithoutSeasonEpisode(
+        string query,
+        bool matches
+    )
     {
         // Arrange
         await SetupDatabase(3207, config =>
         {
             config.PlexServerCount = 1;
             config.PlexTvShowLibraryCount = 1;
-            config.TvShowCount = 1;
+            config.TvShowCount = 2;
             config.PlexAccountCount = 1;
             config.TvShowSeasonCount = 1;
-            config.TvShowEpisodeCount = 2;
+            config.TvShowEpisodeCount = 1;
         });
-
-        var cmd = CreateCommand(query: "anything", limit: 10);
+        using var db = IDbContext;
+        var target = await db.PlexTvShows.MinAsync(x => x.Id, CancellationToken);
+        (
+            await db.PlexTvShows.ExecuteUpdateAsync(
+                x =>
+                    x.SetProperty(
+                        show => show.SearchTitle,
+                        show => show.Id == target ? "foo_bar show" : "fooxbar show"
+                    ),
+                CancellationToken
+            )
+        ).ShouldBe(2);
+        var expected = await db
+            .PlexTvShowEpisodeData.Where(x => x.PlexTvShowEpisode!.TvShowId == target)
+            .Select(x => x.GetFileName)
+            .SingleAsync(CancellationToken);
+        var cmd = CreateCommand(query: query, limit: 10);
 
         // Act
         var result = await ExecuteCommandAsync(cmd);
 
         // Assert
-        result.Value.Channel.Items.ShouldBeEmpty();
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        result.Value.Channel.Response.Total.ShouldBe(matches ? 1 : 0);
+        result.Value.Channel.Items.Select(x => x.Title).ShouldBe(matches ? [expected] : Array.Empty<string>());
     }
 
     [Test]

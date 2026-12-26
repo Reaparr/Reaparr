@@ -52,7 +52,6 @@ public class GetTorznabRssFeedCommandHandler
         CancellationToken cancellationToken
     )
     {
-        var total = 0;
         var fetchLimit = checked(command.Offset + command.Limit);
         var onlineServerIds = await _dbContext.GetDownloadableServerIds();
         if (onlineServerIds.Count == 0)
@@ -64,47 +63,56 @@ public class GetTorznabRssFeedCommandHandler
 
         var loadResult = await Result.Try(async Task<Result<TorznabMediaSearchResponseDTO>> () =>
         {
-            var rows = new List<TorznabFeedCandidate>(fetchLimit * 2);
-            if (command.IncludeMovies)
-            {
-                var (movieRows, movieTotal) = await LoadMovieRows(
-                    accessibleLibraryIds,
-                    command.Categories,
-                    fetchLimit,
-                    cancellationToken
-                );
-                rows.AddRange(movieRows);
-                total += movieTotal;
-            }
-
-            if (command.IncludeEpisodes)
-            {
-                var (episodeRows, episodeTotal) = await LoadEpisodeRows(
-                    accessibleLibraryIds,
-                    command.Categories,
-                    fetchLimit,
-                    cancellationToken
-                );
-                rows.AddRange(episodeRows);
-                total += episodeTotal;
-            }
-
             var requestedAttributes = TorznabSearchHelpers.GetRequestedAttributes(
                 command.IncludeAllAttributes,
                 command.Attributes
             );
-            var pageCandidates = rows.OrderByDescending(x => x.AddedAt)
-                .ThenByDescending(x => x.PlexServerId)
-                .ThenByDescending(x => x.PlexApiRatingKey)
-                .ThenByDescending(x => x.DataId)
-                .Take(fetchLimit)
-                .Skip(command.Offset)
-                .Take(command.Limit)
-                .ToList();
-            var pageRows = await HydrateFeedItemsAsync(pageCandidates, cancellationToken);
-            pageRows = await pageRows.EnrichFeedItemsAsync(_dbContext, requestedAttributes, cancellationToken);
-            var items = pageRows
-                .Select(x =>
+            var (total, page) = await _dbContext.ReadSnapshotAsync(
+                async () =>
+                {
+                    var count = 0;
+                    var rows = new List<TorznabFeedCandidate>(fetchLimit * 2);
+                    if (command.IncludeMovies)
+                    {
+                        var (movieRows, movieTotal) = await LoadMovieRows(
+                            accessibleLibraryIds,
+                            command.Categories,
+                            fetchLimit,
+                            cancellationToken
+                        );
+                        rows.AddRange(movieRows);
+                        count += movieTotal;
+                    }
+
+                    if (command.IncludeEpisodes)
+                    {
+                        var (episodeRows, episodeTotal) = await LoadEpisodeRows(
+                            accessibleLibraryIds,
+                            command.Categories,
+                            fetchLimit,
+                            cancellationToken
+                        );
+                        rows.AddRange(episodeRows);
+                        count += episodeTotal;
+                    }
+
+                    var pageCandidates = rows.OrderByDescending(x => x.AddedAt)
+                        .ThenByDescending(x => x.PlexServerId)
+                        .ThenByDescending(x => x.PlexApiRatingKey)
+                        .ThenByDescending(x => x.DataId)
+                        .Take(fetchLimit)
+                        .Skip(command.Offset)
+                        .Take(command.Limit)
+                        .ToList();
+                    var pageRows = await HydrateFeedItemsAsync(pageCandidates, cancellationToken);
+                    return (
+                        count,
+                        await pageRows.EnrichFeedItemsAsync(_dbContext, requestedAttributes, cancellationToken)
+                    );
+                },
+                cancellationToken
+            );
+            var items = page.Select(x =>
                     x.ToTorznabItem(
                         command.Integration,
                         command.TorznabApiKey,

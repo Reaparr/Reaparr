@@ -348,7 +348,14 @@ public class SearchMovieCommandUnitTests : BaseCommandUnitTest<SearchMovieComman
     }
 
     [Test]
-    public async Task ShouldReturnExactMovie_WhenNormalizedTitlePrefixMatches()
+    [Arguments("The Matching Movie", "Different Movie", "THE MATCHING")]
+    [Arguments("Foo_Bar Movie", "FooXBar Movie", "FOO_BAR")]
+    [Arguments("_Movie", "XMovie", "_")]
+    public async Task ShouldReturnExactMovie_WhenNormalizedTitlePrefixMatches(
+        string target,
+        string control,
+        string query
+    )
     {
         // Arrange
         await SetupDatabase(4510, config =>
@@ -364,13 +371,13 @@ public class SearchMovieCommandUnitTests : BaseCommandUnitTest<SearchMovieComman
         await dbContext
             .PlexMovies.Where(x => x.Id == movies[0].Id)
             .ExecuteUpdateAsync(
-                x => x.SetProperty(movie => movie.SearchTitle, "The Matching Movie".ToSearchTitle()),
+                x => x.SetProperty(movie => movie.SearchTitle, target.ToSearchTitle()),
                 CancellationToken
             );
         await dbContext
             .PlexMovies.Where(x => x.Id == movies[1].Id)
             .ExecuteUpdateAsync(
-                x => x.SetProperty(movie => movie.SearchTitle, "Different Movie".ToSearchTitle()),
+                x => x.SetProperty(movie => movie.SearchTitle, control.ToSearchTitle()),
                 CancellationToken
             );
         var expectedTitles = await dbContext
@@ -378,7 +385,8 @@ public class SearchMovieCommandUnitTests : BaseCommandUnitTest<SearchMovieComman
             .OrderBy(x => x.Id)
             .Select(x => x.GetFileName)
             .ToListAsync(CancellationToken);
-        var command = CreateCommand(query: "THE MATCHING");
+        expectedTitles.ShouldHaveSingleItem();
+        var command = CreateCommand(query: query);
 
         // Act
         var result = await ExecuteCommandAsync(command);

@@ -246,6 +246,9 @@ public interface IReaparrDbContext : IDisposable
     )
         where T : class;
 
+    /// <summary>Reads a consistent snapshot across queries on this context without reserving the SQLite writer.</summary>
+    Task<T> ReadSnapshotAsync<T>(Func<Task<T>> read, CancellationToken cancellationToken);
+
     /// <summary>
     /// Executes an operation in a short immediate write transaction and returns its result.
     /// </summary>

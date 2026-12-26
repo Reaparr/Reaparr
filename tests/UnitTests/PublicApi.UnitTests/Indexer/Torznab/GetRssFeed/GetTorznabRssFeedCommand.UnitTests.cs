@@ -485,6 +485,8 @@ public class GetTorznabRssFeedCommandUnitTests : BaseCommandUnitTest<GetTorznabR
     [Arguments(VideoQuality.SubSD_144p, false)]
     [Arguments(VideoQuality.SubSD_CIF, false)]
     [Arguments(VideoQuality.nHD, false)]
+    [Arguments(VideoQuality.Unknown, false)]
+    [Arguments(VideoQuality.None, false)]
     public async Task ShouldSeparateLowResolutionReleasesFromHd_WhenFilteringMixedFeed(VideoQuality low, bool requestSd)
     {
         // Arrange
