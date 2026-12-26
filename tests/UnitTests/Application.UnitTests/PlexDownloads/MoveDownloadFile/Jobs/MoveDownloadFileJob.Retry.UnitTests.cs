@@ -212,6 +212,41 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldLeaveMoveForManualRestartAndAdvanceQueue_WhenAccessIsDenied(bool wrapped)
+    {
+        await SetupDatabase(78184, config => config.MovieDownloadTasksCount = 1);
+        var dbContext = IDbContext;
+        var key = (await dbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken)).ToKey();
+        await dbContext.SetDownloadStatus(key, DownloadStatus.MoveError);
+        var scheduler = Mock.Mock<IScheduler>();
+        var context = CreateContext(key, scheduler.Object, CancellationToken, "move-denied");
+        Exception failure = new UnauthorizedAccessException("Destination is not writable");
+        if (wrapped)
+            failure = new IOException("Could not create directory", failure);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.Is<MoveDownloadFileFromFileTaskCommand>(c => c.Key == key), CancellationToken))
+            .ReturnsAsync(Result.Fail<MovedDownloadFile>(new ExceptionalError(failure)))
+            .Verifiable(Times.Once());
+        Mock.Mock<IMoveDownloadFileQueue>()
+            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+
+        await Sut.Execute(context.Object, CancellationToken);
+
+        context.Object.Result.ShouldBeOfType<BackgroundJobResult>().Status.ShouldBe(JobStatus.Failed);
+        (await dbContext.GetDownloadTaskStatusAsync(key, CancellationToken)).ShouldBe(DownloadStatus.MoveError);
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<IMoveDownloadFileQueue>().Verify();
+        scheduler.Verify(
+            x => x.ScheduleJob(It.IsAny<ITrigger>(), It.IsAny<ScheduleJobOptions>(), It.IsAny<CancellationToken>()),
+            Times.Never()
+        );
+    }
+
+    [Test]
     public async Task ShouldLeaveMoveErrorAndScheduleNothing_WhenRetryAllowanceIsExhausted()
     {
         // Arrange
