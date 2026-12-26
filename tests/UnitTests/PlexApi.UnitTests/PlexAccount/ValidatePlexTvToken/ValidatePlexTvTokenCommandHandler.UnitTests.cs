@@ -126,6 +126,68 @@ public class ValidatePlexTvTokenCommandHandlerUnitTests : BaseUnitTest
         Mock.Mock<IHttpClientFactory>().Verify();
     }
 
+    private static string AccountWithProfile(string preference) => $$"""
+        {"id":42,"uuid":"plex-account","username":"sample-user","title":"Sample account","friendlyName":"Sample account",
+         "email":"user@example.com","authToken":"returned-token","joinedAt":1577836800,"hasPassword":true,"twoFactorEnabled":false,
+         "profile":{"autoSelectSubtitle":1,"defaultSubtitleAccessibility":0,"defaultSubtitleForced":0,"mediaReviewsVisibility":1,
+                    "watchedIndicator":1,"autoSelectAudio":true,"defaultAudioLanguage":null,"defaultSubtitleLanguage":null,
+                    "defaultAudioLanguages":null,"defaultSubtitleLanguages":null{{preference}}},"entitlements":["plex-pass"]}
+        """;
+
+    [Test]
+    [Arguments(",\"mediaReviewsLanguages\":\"en\"", "en")]
+    [Arguments(",\"mediaReviewsLanguages\":[\"en\",\"nl\"]", "en,nl")]
+    [Arguments(",\"mediaReviewsLanguages\":null", null)]
+    [Arguments("", null)]
+    public async Task ShouldPreserveReviewLanguages_WhenReadingAccountProfile(string preference, string? expected)
+    {
+        using var fixture = new PlexApiHttpClientFixture(Log);
+        var factory = fixture.CreateFactory(HttpStatusCode.OK, AccountWithProfile(preference));
+        using var client = factory.CreateTvClient("auth-token");
+
+        var result = await client
+            .PlexTvV2Authentication.GetTokenDetailsAsync(cancellationToken: CancellationToken)
+            .ToResponse();
+
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        var profile = result.Value.Profile.ShouldNotBeNull();
+        var options = new System.Text.Json.JsonSerializerOptions
+        {
+            Converters = { new OpenPlexApi.Model.UserProfileJsonConverter() },
+        };
+        var serialized = System.Text.Json.JsonSerializer.SerializeToElement(profile, options);
+        serialized.TryGetProperty("mediaReviewsLanguages", out _).ShouldBe(preference.Length > 0);
+        if (expected is null)
+            profile.MediaReviewsLanguages.ShouldBeNull();
+        else
+            profile.MediaReviewsLanguages.ShouldBe(expected.Split(','));
+    }
+
+    [Test]
+    [Arguments(",\"mediaReviewsLanguages\":\"en\"", true)]
+    [Arguments(",\"mediaReviewsLanguages\":{}", false)]
+    public async Task ShouldValidateOnlySupportedProfileShapes_WhenReadingTokenDetails(string preference, bool valid)
+    {
+        using var fixture = new PlexApiHttpClientFixture(Log);
+        var factory = fixture.CreateFactory(HttpStatusCode.OK, AccountWithProfile(preference));
+
+        var result = await new ValidatePlexTvTokenCommandHandler(Log, factory).ExecuteAsync(
+            new ValidatePlexTokenCommand("auth-token"),
+            CancellationToken
+        );
+
+        if (!valid)
+        {
+            result.IsFailed.ShouldBeTrue();
+            result.HasPlex401UnauthorizedError().ShouldBeFalse();
+            return;
+        }
+
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Value.PlexId.ShouldBe(42);
+        result.Value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.PlexPass);
+    }
+
     [Test]
     public async Task ShouldMapPlexPassSubscription_WhenPlexReturnsActiveSubscription()
     {
