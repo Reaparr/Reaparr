@@ -434,15 +434,19 @@ public class CreateDownloadTasksEndpointPhotoSelectionIntegrationTests : BaseInt
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
         using var after = await factory.CreateAsync();
-        fileSystem.File.Exists(debris).ShouldBeFalse();
+        // The extra file was never written by the unstarted repeat. Only a selected transfer owns its partial.
+        if (deleteBoth && status == DownloadStatus.MovePaused)
+            fileSystem.File.Exists(debris).ShouldBeFalse();
+        else
+            (await fileSystem.File.ReadAllBytesAsync(debris, CancellationToken)).ShouldBe(new byte[] { 59 });
         if (deleteBoth)
         {
             (await after.DownloadTaskPhotoImageFiles.CountAsync(CancellationToken)).ShouldBe(0);
             (await after.DownloadTaskPhotoFolders.CountAsync(CancellationToken)).ShouldBe(0);
-            if (status == DownloadStatus.Completed)
-                (await fileSystem.File.ReadAllBytesAsync(plain, CancellationToken)).ShouldBe(content);
-            else
+            if (status == DownloadStatus.Paused)
                 fileSystem.File.Exists(retained).ShouldBeFalse();
+            else
+                (await fileSystem.File.ReadAllBytesAsync(plain, CancellationToken)).ShouldBe(content);
             return;
         }
         var remaining = await after.DownloadTaskPhotoImageFiles.SingleAsync(CancellationToken);

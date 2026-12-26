@@ -225,6 +225,136 @@ public sealed class DownloadOutputPaths(IFile file)
         public required string Name { get; init; }
     }
 
+    // A filename alone is not ownership: an unstarted repeat can reuse a retained download's paths.
+    internal async Task<Dictionary<string, DownloadTaskFileBase>> GetOwnedPartialsAsync(
+        IReaparrDbContext db,
+        List<DownloadTaskFileBase> files,
+        CancellationToken token
+    )
+    {
+        var candidates = new Dictionary<string, DownloadTaskFileBase>(_active.Comparer);
+        foreach (var file in files)
+        {
+            var snapshot = file.DirectDownloadSnapshot;
+            if (
+                !Path.IsPathFullyQualified(file.DirectoryMeta.DownloadRootPath)
+                || string.IsNullOrEmpty(file.DownloadDirectory)
+                || string.IsNullOrWhiteSpace(file.FileName)
+                || Path.GetFileName(file.FileName) != file.FileName
+            )
+                continue;
+            var category = Path.GetFullPath(file.DirectoryMeta.GetDownloadCategoryDirectory(file.DownloadTaskType));
+            var saved = snapshot is { Chunks.Count: > 0 }
+                ? Path.GetFullPath(snapshot.FileName + snapshot.DownloadingFileExtension)
+                : null;
+            if (
+                file.DownloadStatus != DownloadStatus.Stopped
+                && (file.DataReceived > 0 || saved is not null || file.DownloadStatus == DownloadStatus.Downloading
+                    || file.DownloadTaskPhase == DownloadTaskPhase.FileTransfer)
+            )
+            {
+                var current = Path.GetFullPath(file.DownloadFilePath);
+                var legacy = Path.GetFullPath(file.GetLegacyPartialPath());
+                AddCandidate(current);
+                if (legacy != current)
+                    AddCandidate(legacy);
+            }
+
+            // If cleanup lost the source before the stage failed, a retry sees a stopped row.
+            if (
+                file.DownloadStatus is DownloadStatus.MovePaused or DownloadStatus.AutoMovePaused or DownloadStatus.Stopped
+                && Path.IsPathFullyQualified(file.DirectoryMeta.DestinationRootPath)
+            )
+            {
+                var root = Path.GetFullPath(file.DirectoryMeta.DestinationRootPath);
+                if (!Path.EndsInDirectorySeparator(root))
+                    root += Path.DirectorySeparatorChar;
+                var stage = Path.GetFullPath(
+                    MoveFileWithResumeCommandHandler.GetStagingPath(file.DestinationFilePath, file.Id)
+                );
+                if (stage.StartsWith(root, StringComparison.Ordinal))
+                    candidates.TryAdd(stage, file);
+            }
+
+            void AddCandidate(string path)
+            {
+                if (
+                    path.StartsWith(category + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                    && (saved is null || _active.Comparer.Equals(saved, path))
+                )
+                    candidates.TryAdd(path, file);
+            }
+        }
+        if (candidates.Count == 0)
+            return candidates;
+
+        // Photo cleanup reconciles every selected owner after an unlink. Grouped TV/music cleanup
+        // can reset only one owner per path, so it must leave ambiguous partials alone.
+        var selectedPhotos = files.OfType<DownloadTaskPhotoImageFile>().Select(x => x.Id).ToHashSet();
+        await ProtectOwners(db.DownloadTaskTvShowEpisodeFile, DownloadTaskType.EpisodeData);
+        await ProtectOwners(db.DownloadTaskMusicTrackFiles, DownloadTaskType.MusicTrackData);
+        await ProtectOwners(db.DownloadTaskMovieFile, DownloadTaskType.MovieData);
+        await ProtectOwners(db.DownloadTaskOtherVideoFiles, DownloadTaskType.OtherVideoData);
+        await ProtectOwners(db.DownloadTaskPhotoImageFiles, DownloadTaskType.PhotoAsset);
+        return candidates;
+
+        async Task ProtectOwners<T>(IQueryable<T> query, DownloadTaskType type)
+            where T : DownloadTaskFileBase
+        {
+            if (candidates.Count == 0)
+                return;
+            var owners = await query
+                .IgnoreQueryFilters()
+                .Select(x => new
+                {
+                    x.Id,
+                    x.DirectoryMeta,
+                    x.FileName,
+                    x.DirectDownloadSnapshot,
+                })
+                .ToListAsync(token);
+            foreach (var owner in owners)
+            {
+                // Even a selected row's published name can itself end in .reaptemp.
+                var sharedPhoto = type == DownloadTaskType.PhotoAsset && selectedPhotos.Contains(owner.Id);
+                var directory = owner.DirectoryMeta.GetDownloadDirectory(type);
+                if (!string.IsNullOrEmpty(directory))
+                {
+                    var original = Path.Combine(directory, Path.GetFileName(owner.FileName));
+                    Protect(original);
+                    if (!sharedPhoto)
+                        Protect(original + FilePathExtensions.TempDownloadFileSuffix, owner.Id);
+                    if (owner.FileName.TryClampDownloadFileName(directory) is { } name)
+                    {
+                        var plain = Path.Combine(directory, name);
+                        Protect(plain);
+                        if (!sharedPhoto)
+                            Protect(plain + FilePathExtensions.TempDownloadFileSuffix, owner.Id);
+                    }
+                }
+                var destination = owner.DirectoryMeta.GetDestinationDirectory(type);
+                if (!string.IsNullOrEmpty(destination))
+                {
+                    Protect(Path.Combine(destination, owner.FileName));
+                    if (owner.FileName.TryClampDownloadFileName(destination) is { } destinationName)
+                        Protect(Path.Combine(destination, destinationName));
+                }
+                if (owner.DirectDownloadSnapshot is { FileName.Length: > 0 } snapshot)
+                {
+                    Protect(snapshot.FileName);
+                    Protect(snapshot.FileName + snapshot.DownloadingFileExtension, owner.Id);
+                }
+            }
+        }
+
+        void Protect(string path, Guid? partialOwner = null)
+        {
+            var normalized = Path.GetFullPath(path);
+            if (candidates.TryGetValue(normalized, out var candidate) && candidate.Id != partialOwner)
+                candidates.Remove(normalized);
+        }
+    }
+
     internal IDisposable? TryReservePartial(string path) =>
         TryReserve(new HashSet<string>(_active.Comparer) { Path.GetFullPath(path) }).Reservation;
 
