@@ -25,6 +25,7 @@
         <ProjectReference Include="..\Settings.Contracts\Settings.Contracts.csproj" />
     </ItemGroup>
     <ItemGroup>
+        <InternalsVisibleTo Include="Reaparr.PlexApi.UnitTests" />
         <Using Include="System.ComponentModel.DataAnnotations" />
         <Using Include="System.ComponentModel.DataAnnotations.Schema" />
         <Using Include="FastEndpoints" />

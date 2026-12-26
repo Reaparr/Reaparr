@@ -24,6 +24,25 @@ public class PlexMediaDataMapperPlexTvShowEpisodeUnitTests : BaseUnitTest
     }
 
     [Test]
+    public void ShouldPreserveBothEpisodes_WhenOneNameNeedsGeneration()
+    {
+        var source = FakeData.GetLibraryMediaItemDTO(new Seed(628105), mediaType: PlexMediaType.Episode).Generate(2);
+        var names = new[] { "Example.1920x1080.mkv", "Example.S01E02.mkv" };
+        for (var index = 0; index < names.Length; index++)
+        {
+            var parts = source[index].Media.Single().Parts;
+            parts[0] = parts[0] with { File = names[index] };
+        }
+
+        var episodes = source.ConsumePlexTvShowEpisodes();
+
+        episodes
+            .SelectMany(x => x.MediaDataList)
+            .Select(x => (x.OriginalFilename, x.NeedsGeneratedName))
+            .ShouldBe([(names[0], true), (names[1], false)]);
+    }
+
+    [Test]
     public void ShouldMapEveryEpisodeInSourceOrder_WhenSourceContainsMultipleEpisodes()
     {
         // Arrange

@@ -67,36 +67,40 @@ public static partial class MediaFileNameExtensions
     /// </summary>
     /// <param name="fileName">The filename to validate (can be a full path or just the filename)</param>
     /// <returns>True if the filename is already in a parseable format; otherwise, false</returns>
-    public static bool IsValidMediaFileName(this string? fileName)
+    public static bool IsValidMediaFileName(this string? fileName) => IsValidMediaFileName(fileName, HasTechnicalTag);
+
+    internal static bool IsValidMediaFileName(string? fileName, Func<string, bool> hasTechnicalTag)
     {
         if (string.IsNullOrWhiteSpace(fileName))
             return false;
 
-        var upper = fileName.ToUpperInvariant();
+        try
+        {
+            if (!LetterRegex().IsMatch(fileName))
+                return false;
 
-        if (!LetterRegex().IsMatch(fileName))
+            var upper = fileName.ToUpperInvariant();
+            // Multipart names cannot be improved, and an episode identifier is sufficient on its own.
+            if (
+                MultiPartRegex().IsMatch(upper)
+                || PartWithRomanOrNumberRegex().IsMatch(upper)
+                || EpisodeIdentifierRegex().IsMatch(upper)
+            )
+                return true;
+
+            return (YearRegex().IsMatch(fileName) || ExplicitIdRegex().IsMatch(fileName))
+                && SourceTagRegex().IsMatch(upper)
+                && hasTechnicalTag(upper);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            // An inconclusive name needs generation, not a failed library sync.
             return false;
+        }
+    }
 
-        // Exception: If filename contains multi-part indicators (CD1/CD2, part I/II, Part 1/2, etc.),
-        // always return true as we can never create a better filename for multi-part releases
-        if (MultiPartRegex().IsMatch(upper) || PartWithRomanOrNumberRegex().IsMatch(upper))
-            return true;
-
-        var hasEpisodeIdentifier = EpisodeIdentifierRegex().IsMatch(upper);
-
-        var hasIdentity = hasEpisodeIdentifier || YearRegex().IsMatch(fileName) || ExplicitIdRegex().IsMatch(fileName);
-
-        var hasSource = SourceTagRegex().IsMatch(upper);
-
-        var hasTech =
-            ResolutionRegex().IsMatch(upper) || VideoCodecRegex().IsMatch(upper) || AudioTokenRegex().IsMatch(upper);
-
-        // For TV episodes (with episode identifiers), source tag is optional
-        // Episode identifier alone is sufficient (very specific and parseable)
-        if (hasEpisodeIdentifier)
-            return true;
-
-        // For movies, require identity + source + tech
-        return hasIdentity && hasSource && hasTech;
+    private static bool HasTechnicalTag(string upper)
+    {
+        return ResolutionRegex().IsMatch(upper) || VideoCodecRegex().IsMatch(upper) || AudioTokenRegex().IsMatch(upper);
     }
 }
