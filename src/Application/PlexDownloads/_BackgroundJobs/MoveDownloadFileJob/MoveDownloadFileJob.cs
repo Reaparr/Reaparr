@@ -161,8 +161,10 @@ public class MoveDownloadFileJob : IJob
             if (moveResult.IsFailed)
             {
                 _log.Here().Error("Failed to move all files for {DownloadTaskKey}", downloadTaskKey);
-                if (retryCount >= MaxRetryCount)
-                    return moveResult.ToResult();
+                var failure = moveResult.ToResult();
+                // Keep MoveError for manual restart once the filesystem permissions are corrected.
+                if (retryCount >= MaxRetryCount || DownloadDirectoryAccessDeniedError.IsAccessDenied(failure))
+                    return failure;
 
                 // The current key is still executing. A separate one-shot trigger survives this firing
                 // and Quartz's non-concurrency guard holds it until this execution has been released.
@@ -187,7 +189,7 @@ public class MoveDownloadFileJob : IJob
                 retryResult.LogIfFailed();
                 _telemetry.CaptureErrors(retryResult, TelemetryActivity.MoveDownloadJob);
                 captureTerminalException = false;
-                return moveResult.ToResult();
+                return failure;
             }
 
             var downloadTask = await _dbContext.GetDownloadTaskFileAsync(downloadTaskKey, CancellationToken.None);
