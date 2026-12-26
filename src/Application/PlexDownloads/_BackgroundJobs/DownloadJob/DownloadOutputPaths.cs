@@ -41,7 +41,10 @@ public sealed class DownloadOutputPaths(IFile file)
         if (!string.IsNullOrWhiteSpace(task.DestinationFilePath))
             paths.Add(Path.GetFullPath(task.DestinationFilePath));
         if (stagingPath is not null)
+        {
             paths.Add(Path.GetFullPath(stagingPath));
+            paths.Add(Path.GetFullPath(GetMoveStagingPath(task.DestinationDirectory, task.Id, overwrite: false)));
+        }
         return await TryReserveAsync(db, task, paths, cancellationToken, null, TryReserve(paths).Reservation);
     }
 
@@ -79,7 +82,10 @@ public sealed class DownloadOutputPaths(IFile file)
             Path.GetFullPath(task.GetLegacyPartialPath()),
         };
         if (stagingPath is not null)
+        {
             paths.Add(Path.GetFullPath(stagingPath));
+            paths.Add(Path.GetFullPath(GetMoveStagingPath(task.DestinationDirectory, task.Id, overwrite: false)));
+        }
 
         // Selected siblings can share a source but have different staging files. Check each one's full
         // set against persisted owners, acquiring only paths not already held by this cleanup batch.
@@ -225,6 +231,13 @@ public sealed class DownloadOutputPaths(IFile file)
         public required string Name { get; init; }
     }
 
+    // Keep an interrupted first copy separate from the existing replacement and legacy resume paths.
+    internal static string GetMoveStagingPath(string directory, Guid id, bool overwrite) =>
+        Path.Combine(
+            directory,
+            $".{id:N}{(overwrite ? string.Empty : ".new")}{FilePathExtensions.TempDownloadFileSuffix}"
+        );
+
     // A filename alone is not ownership: an unstarted repeat can reuse a retained download's paths.
     internal async Task<Dictionary<string, DownloadTaskFileBase>> GetOwnedPartialsAsync(
         IReaparrDbContext db,
@@ -233,47 +246,55 @@ public sealed class DownloadOutputPaths(IFile file)
     )
     {
         var candidates = new Dictionary<string, DownloadTaskFileBase>(_active.Comparer);
-        foreach (var file in files)
+        foreach (var fileTask in files)
         {
-            var snapshot = file.DirectDownloadSnapshot;
+            var snapshot = fileTask.DirectDownloadSnapshot;
             if (
-                !Path.IsPathFullyQualified(file.DirectoryMeta.DownloadRootPath)
-                || string.IsNullOrEmpty(file.DownloadDirectory)
-                || string.IsNullOrWhiteSpace(file.FileName)
-                || Path.GetFileName(file.FileName) != file.FileName
+                !Path.IsPathFullyQualified(fileTask.DirectoryMeta.DownloadRootPath)
+                || string.IsNullOrEmpty(fileTask.DownloadDirectory)
+                || string.IsNullOrWhiteSpace(fileTask.FileName)
+                || Path.GetFileName(fileTask.FileName) != fileTask.FileName
             )
                 continue;
-            var category = Path.GetFullPath(file.DirectoryMeta.GetDownloadCategoryDirectory(file.DownloadTaskType));
+            var movePartial = fileTask.DownloadStatus
+                is DownloadStatus.Moving
+                    or DownloadStatus.MovePaused
+                    or DownloadStatus.AutoMovePaused
+                    or DownloadStatus.MoveError;
+            var destinationRoot = fileTask.DirectoryMeta.DestinationRootPath;
+            if (movePartial)
+                AddStage(overwrite: false);
+            var category = Path.GetFullPath(fileTask.DirectoryMeta.GetDownloadCategoryDirectory(fileTask.DownloadTaskType));
             var saved = snapshot is { Chunks.Count: > 0 }
                 ? Path.GetFullPath(snapshot.FileName + snapshot.DownloadingFileExtension)
                 : null;
             if (
-                file.DownloadStatus != DownloadStatus.Stopped
-                && (file.DataReceived > 0 || saved is not null || file.DownloadStatus == DownloadStatus.Downloading
-                    || file.DownloadTaskPhase == DownloadTaskPhase.FileTransfer)
+                fileTask.DownloadStatus != DownloadStatus.Stopped
+                && (fileTask.DataReceived > 0 || saved is not null || fileTask.DownloadStatus == DownloadStatus.Downloading
+                    || fileTask.DownloadTaskPhase == DownloadTaskPhase.FileTransfer)
             )
             {
-                var current = Path.GetFullPath(file.DownloadFilePath);
-                var legacy = Path.GetFullPath(file.GetLegacyPartialPath());
+                var current = Path.GetFullPath(fileTask.DownloadFilePath);
+                var legacy = Path.GetFullPath(fileTask.GetLegacyPartialPath());
                 AddCandidate(current);
                 if (legacy != current)
                     AddCandidate(legacy);
             }
 
             // If cleanup lost the source before the stage failed, a retry sees a stopped row.
-            if (
-                file.DownloadStatus is DownloadStatus.MovePaused or DownloadStatus.AutoMovePaused or DownloadStatus.Stopped
-                && Path.IsPathFullyQualified(file.DirectoryMeta.DestinationRootPath)
-            )
+            if (movePartial || fileTask.DownloadStatus == DownloadStatus.Stopped)
+                AddStage(overwrite: true);
+
+            void AddStage(bool overwrite)
             {
-                var root = Path.GetFullPath(file.DirectoryMeta.DestinationRootPath);
+                if (!Path.IsPathFullyQualified(destinationRoot) || string.IsNullOrEmpty(fileTask.DestinationDirectory))
+                    return;
+                var root = Path.GetFullPath(destinationRoot);
                 if (!Path.EndsInDirectorySeparator(root))
                     root += Path.DirectorySeparatorChar;
-                var stage = Path.GetFullPath(
-                    MoveFileWithResumeCommandHandler.GetStagingPath(file.DestinationFilePath, file.Id)
-                );
+                var stage = Path.GetFullPath(GetMoveStagingPath(fileTask.DestinationDirectory, fileTask.Id, overwrite));
                 if (stage.StartsWith(root, StringComparison.Ordinal))
-                    candidates.TryAdd(stage, file);
+                    candidates.TryAdd(stage, fileTask);
             }
 
             void AddCandidate(string path)
@@ -282,7 +303,7 @@ public sealed class DownloadOutputPaths(IFile file)
                     path.StartsWith(category + Path.DirectorySeparatorChar, StringComparison.Ordinal)
                     && (saved is null || _active.Comparer.Equals(saved, path))
                 )
-                    candidates.TryAdd(path, file);
+                    candidates.TryAdd(path, fileTask);
             }
         }
         if (candidates.Count == 0)

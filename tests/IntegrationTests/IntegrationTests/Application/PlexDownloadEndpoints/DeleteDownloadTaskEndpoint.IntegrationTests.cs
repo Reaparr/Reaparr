@@ -132,10 +132,14 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
     [Arguments(DownloadTaskType.TvShow, DownloadStatus.MovePaused)]
     [Arguments(DownloadTaskType.MusicAlbum, DownloadStatus.AutoMovePaused)]
     [Arguments(DownloadTaskType.TvShow, DownloadStatus.Paused, true)]
+    [Arguments(DownloadTaskType.TvShow, DownloadStatus.MovePaused, false, true)]
+    [Arguments(DownloadTaskType.MusicAlbum, DownloadStatus.AutoMovePaused, false, true)]
+    [Arguments(DownloadTaskType.Season, DownloadStatus.MoveError, false, true)]
     public async Task ShouldRemoveOnlyOwnedPartial_WhenDeletingPausedParent(
         DownloadTaskType type,
         DownloadStatus status,
-        bool legacy = false
+        bool legacy = false,
+        bool firstCopy = false
     )
     {
         // Arrange
@@ -229,15 +233,13 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         };
         if (!legacy)
             pathsToWrite.Add(partialPath);
-        var interrupted = status is DownloadStatus.MovePaused or DownloadStatus.AutoMovePaused;
-        var stage = Path.Combine(partial.DestinationDirectory, $".{partial.Id:N}.reaptemp");
-        var outsideStage = Path.Combine(outside.DestinationDirectory, $".{outside.Id:N}.reaptemp");
-        if (interrupted)
-        {
-            pathsToWrite.Add(stage);
-            pathsToWrite.Add(outsideStage);
-            pathsToWrite.Add(partial.DestinationFilePath);
-        }
+        var moving = status.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer;
+        var suffix = firstCopy ? ".new.reaptemp" : ".reaptemp";
+        var stage = Path.Combine(partial.DestinationDirectory, $".{partial.Id:N}{suffix}");
+        var sharedStage = Path.Combine(shared.DestinationDirectory, $".{shared.Id:N}{suffix}");
+        var outsideStage = Path.Combine(outside.DestinationDirectory, $".{outside.Id:N}{suffix}");
+        if (moving)
+            pathsToWrite.AddRange([stage, sharedStage, outsideStage, partial.DestinationFilePath]);
         foreach (var path in pathsToWrite)
             await fs.File.WriteAllBytesAsync(path, bytes, CancellationToken);
         using var client = container.GetApiClient();
@@ -262,9 +264,10 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         }
         else
             fs.File.Exists(partialPath).ShouldBeFalse();
-        if (interrupted)
+        if (moving)
         {
             fs.File.Exists(stage).ShouldBeFalse();
+            fs.File.Exists(sharedStage).ShouldBeFalse();
             (await fs.File.ReadAllBytesAsync(outsideStage, CancellationToken)).ShouldBe(bytes);
             (await fs.File.ReadAllBytesAsync(partial.DestinationFilePath, CancellationToken)).ShouldBe(bytes);
         }
@@ -462,6 +465,191 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         (await db.DownloadTaskTvShowEpisodeFile.CountAsync(CancellationToken)).ShouldBe(0);
         (await db.DownloadTaskTvShow.CountAsync(CancellationToken)).ShouldBe(0);
     }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldRetryRemovingLockedMoveSource_WhenParentDeletionAlreadyRemovedItsStage(
+        bool cancelBeforeWrite
+    )
+    {
+        // Arrange
+        using var container = await CreateContainer(45217, config =>
+        {
+            config.DatabaseOptions = options =>
+            {
+                options.PlexServerCount = 1;
+                options.PlexTvShowLibraryCount = 1;
+                options.TvShowDownloadTasksCount = 1;
+                options.TvShowSeasonDownloadTasksCount = 1;
+                options.TvShowEpisodeDownloadTasksCount = 1;
+            };
+            config.OverrideServices = RegisterMoveFile;
+        });
+        var file = Mock.Get(container.Resolve<FileWrapper>());
+        using var db = container.DbContext;
+        await db.PlexServers.ExecuteUpdateAsync(
+            p => p.SetProperty(x => x.IsDownloadsPausedByUser, true),
+            CancellationToken
+        );
+        var show = await db.DownloadTaskTvShow.SingleAsync(CancellationToken);
+        var episode = await db.DownloadTaskTvShowEpisodeFile.AsTracking().SingleAsync(CancellationToken);
+        episode.DirectoryMeta.DownloadRootPath = container.PathProvider.DefaultDownloadsDestinationFolder;
+        episode.DirectoryMeta.DestinationRootPath = Path.Combine(episode.DirectoryMeta.DownloadRootPath, "final");
+        episode.DirectoryMeta.KeepCompletedInDownloadFolder = false;
+        episode.DownloadStatus = cancelBeforeWrite ? DownloadStatus.DownloadFinished : DownloadStatus.MovePaused;
+        episode.DataReceived = episode.DataTotal = 4;
+        episode.FileDataTransferred = cancelBeforeWrite ? 0 : 2;
+        episode.DirectDownloadSnapshot = null;
+        db.Entry(episode).State = EntityState.Modified;
+        await db.SaveChangesAsync(CancellationToken);
+        var stage = Path.Combine(episode.DestinationDirectory, $".{episode.Id:N}.new.reaptemp");
+        var source = episode.DownloadFilePath;
+        var fs = container.Resolve<IFileSystem>();
+        fs.Directory.CreateDirectory(episode.DownloadDirectory);
+        fs.Directory.CreateDirectory(episode.DestinationDirectory);
+        byte[] bytes = [1, 2, 3, 4];
+        await fs.File.WriteAllBytesAsync(source, bytes, CancellationToken);
+        if (cancelBeforeWrite)
+        {
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+            Action cancel = cancellation.Cancel;
+            file.Setup(x => x.Open(stage, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+                .Returns(() =>
+                {
+                    var stream = fs.File.Open(stage, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+                    cancel();
+                    return stream;
+                });
+            var paused = await container
+                .Resolve<ICommandExecutor>()
+                .Send(new MoveDownloadFileFromFileTaskCommand(episode.ToKey()), cancellation.Token);
+            (paused.IsCancelled, paused.Errors.Count).ShouldBe((true, 1));
+            (await fs.File.ReadAllBytesAsync(stage, CancellationToken)).ShouldBeEmpty();
+        }
+        else
+            await fs.File.WriteAllBytesAsync(stage, bytes[..2], CancellationToken);
+        file.Setup(x => x.Delete(source)).Throws(new IOException("Source is locked"));
+        using var client = container.GetApiClient();
+        await client.SignIn();
+
+        // Act
+        var failure = await DeleteAsync(client, [show.Id]);
+
+        // Assert
+        (failure.StatusCode, failure.IsSuccess, failure.Errors.Count).ShouldBe((500, false, 1));
+        fs.File.Exists(stage).ShouldBeFalse();
+        (await fs.File.ReadAllBytesAsync(source, CancellationToken)).ShouldBe(bytes);
+        var saved = await db.DownloadTaskTvShowEpisodeFile.AsNoTracking().SingleAsync(CancellationToken);
+        (saved.Id, saved.DownloadStatus, saved.DataReceived).ShouldBe((episode.Id, DownloadStatus.MovePaused, 4L));
+        if (cancelBeforeWrite)
+        {
+            saved.DirectoryMeta.MoveDestinationWasAbsent.ShouldBeTrue();
+            saved.FileDataTransferred.ShouldBe(0);
+            byte[] competing = [4, 3, 2, 1];
+            var destination = episode.DestinationFilePath;
+            await fs.File.WriteAllBytesAsync(destination, competing, CancellationToken);
+            var resume = await container
+                .Resolve<ICommandExecutor>()
+                .Send(new MoveDownloadFileFromFileTaskCommand(episode.ToKey()), CancellationToken);
+            (resume.IsFailed, resume.IsCancelled, resume.Errors.Count).ShouldBe((true, false, 1));
+            (await db.GetDownloadStatusAsync(episode.ToKey())).ShouldBe(DownloadStatus.MoveError);
+            (await fs.File.ReadAllBytesAsync(destination, CancellationToken)).ShouldBe(competing);
+            (await fs.File.ReadAllBytesAsync(source, CancellationToken)).ShouldBe(bytes);
+            file.Verify(x => x.Open(destination, FileMode.Open, FileAccess.Read, FileShare.Read), Times.Once());
+            file.Verify(x => x.Move(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>()), Times.Never());
+        }
+        file.Setup(x => x.Delete(source)).CallBase();
+        var retry = await DeleteAsync(client, [show.Id]);
+        (retry.StatusCode, retry.IsSuccess, retry.Errors.Count).ShouldBe((200, true, 0));
+        fs.File.Exists(source).ShouldBeFalse();
+        (await db.DownloadTaskTvShowEpisodeFile.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await db.DownloadTaskTvShow.AnyAsync(CancellationToken)).ShouldBeFalse();
+        file.Verify(x => x.Delete(stage), Times.Once());
+        file.Verify(x => x.Delete(source), Times.Exactly(2));
+    }
+
+    [Test]
+    public async Task ShouldRestartReplacement_WhenStageIsLostAfterFailedSourceRemoval()
+    {
+        // Arrange
+        using var container = await CreateContainer(45218, config =>
+        {
+            config.DatabaseOptions = options =>
+            {
+                options.PlexServerCount = 1;
+                options.PlexMovieLibraryCount = 1;
+                options.MovieDownloadTasksCount = 1;
+            };
+            config.OverrideServices = RegisterMoveFile;
+        });
+        var file = Mock.Get(container.Resolve<FileWrapper>());
+        using var db = container.DbContext;
+        await db.PlexServers.ExecuteUpdateAsync(
+            p => p.SetProperty(x => x.IsDownloadsPausedByUser, true),
+            CancellationToken
+        );
+        var movie = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+        movie.DirectoryMeta.DownloadRootPath = container.PathProvider.DefaultDownloadsDestinationFolder;
+        movie.DirectoryMeta.DestinationRootPath = Path.Combine(movie.DirectoryMeta.DownloadRootPath, "final");
+        movie.DirectoryMeta.KeepCompletedInDownloadFolder = false;
+        movie.DownloadStatus = DownloadStatus.MovePaused;
+        movie.DataReceived = movie.DataTotal = 4;
+        movie.FileDataTransferred = 2;
+        movie.CurrentFileTransferBytesOffset = 0;
+        movie.DirectDownloadSnapshot = null;
+        db.Entry(movie).State = EntityState.Modified;
+        await db.SaveChangesAsync(CancellationToken);
+        var source = movie.DownloadFilePath;
+        var destination = movie.DestinationFilePath;
+        var stage = Path.Combine(movie.DestinationDirectory, $".{movie.Id:N}.reaptemp");
+        byte[] content = [1, 2, 3, 4];
+        byte[] original = [4, 3, 2, 1];
+        var fs = container.Resolve<IFileSystem>();
+        fs.Directory.CreateDirectory(movie.DownloadDirectory);
+        fs.Directory.CreateDirectory(movie.DestinationDirectory);
+        await fs.File.WriteAllBytesAsync(source, content, CancellationToken);
+        await fs.File.WriteAllBytesAsync(destination, original, CancellationToken);
+        await fs.File.WriteAllBytesAsync(stage, content[..2], CancellationToken);
+        file.Setup(x => x.Delete(source)).Throws(new IOException("Source is locked"));
+        using var client = container.GetApiClient();
+        await client.SignIn();
+
+        // Act
+        var failure = await DeleteAsync(client, [movie.Id]);
+
+        // Assert
+        (failure.StatusCode, failure.IsSuccess, failure.Errors.Count).ShouldBe((500, false, 2));
+        (await fs.File.ReadAllBytesAsync(stage, CancellationToken)).ShouldBe(content[..2]);
+        (await fs.File.ReadAllBytesAsync(source, CancellationToken)).ShouldBe(content);
+        (await fs.File.ReadAllBytesAsync(destination, CancellationToken)).ShouldBe(original);
+        var saved = await db.DownloadTaskMovieFile.AsNoTracking().SingleAsync(CancellationToken);
+        (saved.Id, saved.DownloadStatus, saved.FileDataTransferred).ShouldBe((movie.Id, DownloadStatus.MovePaused, 2L));
+        // A lost replacement prefix must not turn the original destination into a completed move.
+        fs.File.Delete(stage);
+        file.Setup(x => x.Delete(source)).CallBase();
+        var resume = await container
+            .Resolve<ICommandExecutor>()
+            .Send(new MoveDownloadFileFromFileTaskCommand(movie.ToKey()), CancellationToken);
+        (resume.IsSuccess, resume.Errors.Count).ShouldBe((true, 0));
+        resume.Value.ShouldBe(new MovedDownloadFile(destination, content.Length));
+        (await db.GetDownloadStatusAsync(movie.ToKey())).ShouldBe(DownloadStatus.MoveFinished);
+        (await fs.File.ReadAllBytesAsync(destination, CancellationToken)).ShouldBe(content);
+        fs.File.Exists(stage).ShouldBeFalse();
+        fs.File.Exists(source).ShouldBeFalse();
+        file.Verify(x => x.Delete(stage), Times.Never());
+        file.Verify(x => x.Delete(source), Times.Exactly(2));
+        file.Verify(x => x.Open(source, FileMode.Open, FileAccess.Read, FileShare.Read), Times.Once());
+        file.Verify(x => x.Open(stage, FileMode.CreateNew, FileAccess.Write, FileShare.Read), Times.Once());
+        file.Verify(x => x.Move(stage, destination, true), Times.Once());
+    }
+
+    private static void RegisterMoveFile(ContainerBuilder builder) =>
+        builder
+            .Register(ctx => new Mock<FileWrapper>(ctx.Resolve<IFileSystem>()) { CallBase = true }.Object)
+            .AsSelf()
+            .As<IFile>()
+            .SingleInstance();
 
     private async Task<BaseResultDTO> DeleteAsync(HttpClient client, Guid[] ids)
     {

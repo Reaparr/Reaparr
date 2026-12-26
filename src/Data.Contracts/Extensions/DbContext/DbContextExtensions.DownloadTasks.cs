@@ -1293,6 +1293,29 @@ public static partial class DbContextExtensions
             };
     }
 
+    public static Task<int> UpdateDownloadTaskDirectoryAsync(
+        this IReaparrDbContext dbContext,
+        DownloadTaskFileBase task,
+        CancellationToken cancellationToken
+    )
+    {
+        return task.DownloadTaskType switch
+        {
+            DownloadTaskType.MovieData => UpdateAsync(dbContext.DownloadTaskMovieFile),
+            DownloadTaskType.EpisodeData => UpdateAsync(dbContext.DownloadTaskTvShowEpisodeFile),
+            DownloadTaskType.PhotoAsset => UpdateAsync(dbContext.DownloadTaskPhotoImageFiles),
+            DownloadTaskType.MusicTrackData => UpdateAsync(dbContext.DownloadTaskMusicTrackFiles),
+            DownloadTaskType.OtherVideoData => UpdateAsync(dbContext.DownloadTaskOtherVideoFiles),
+            _ => throw new ArgumentOutOfRangeException(nameof(task), task.DownloadTaskType, "Unsupported file type."),
+        };
+
+        Task<int> UpdateAsync<T>(DbSet<T> files)
+            where T : DownloadTaskFileBase =>
+            files
+                .Where(x => x.Id == task.Id && x.DownloadStatus == task.DownloadStatus)
+                .ExecuteUpdateAsync(p => p.SetProperty(x => x.DirectoryMeta, task.DirectoryMeta), cancellationToken);
+    }
+
     public static Task<int> UpdateDownloadProgress(
         this IReaparrDbContext dbContext,
         DownloadTaskKey key,

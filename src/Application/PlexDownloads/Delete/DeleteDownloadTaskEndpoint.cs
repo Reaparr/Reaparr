@@ -231,6 +231,7 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
             DownloadStatus.AutoPaused,
             DownloadStatus.MovePaused,
             DownloadStatus.AutoMovePaused,
+            DownloadStatus.MoveError,
             DownloadStatus.Stopped,
         ];
         var candidates = await _dbContext.GetDownloadTaskKeysByStatusAsync(selectedFiles, statuses, ct);
@@ -283,6 +284,14 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
                             || current.DataReceived != original.DataReceived
                             || current.PlexApiPartId != original.PlexApiPartId
                             || previous[key].All(item => _file.Exists(item.Path))
+                        )
+                            continue;
+                        // If only the stage was unlinked, the complete source still belongs to this move.
+                        // Keeping the paused/error state lets a second Delete clean it up after the lock clears.
+                        if (
+                            current.DownloadTaskPhase == DownloadTaskPhase.FileTransfer
+                            && previous[key].All(item => item.Path != Path.GetFullPath(current.DownloadFilePath))
+                            && _file.Exists(current.DownloadFilePath)
                         )
                             continue;
                         await db.ResetDownloadTaskProgress(key, DownloadStatus.Stopped, token);

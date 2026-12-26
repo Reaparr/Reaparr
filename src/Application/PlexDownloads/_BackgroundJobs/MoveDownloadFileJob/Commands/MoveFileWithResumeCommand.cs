@@ -10,6 +10,11 @@ public record MoveFileWithResumeCommand : ICommand<Result>
 
     internal string? StagingPath { get; init; }
 
+    internal bool Overwrite { get; init; }
+
+    // A published destination is not an owned partial. Recovery may compare it but never truncate it.
+    internal bool VerifyOnly { get; init; }
+
     public required long CurrentOffset { get; init; }
 
     public required long DataTotal { get; init; }
@@ -85,15 +90,23 @@ public class MoveFileWithResumeCommandHandler : ICommandHandler<MoveFileWithResu
         if (samePath.Value)
             return Result.Fail("Cannot move a file onto itself: {SourcePath}", sourcePath).LogError();
 
-        // A fresh overwrite must never truncate the previous file. Task-owned staging survives pause/restart.
+        // Only a legacy nonzero offset resumes directly into the destination.
         var stagingPath = command.StagingPath;
-        if (stagingPath is null && currentOffset == 0 && _file.Exists(targetPath))
-            stagingPath = GetStagingPath(targetPath, Guid.NewGuid());
+        var overwrite = command.Overwrite;
+        if (stagingPath is null && currentOffset == 0)
+        {
+            overwrite = _file.Exists(targetPath);
+            stagingPath = DownloadOutputPaths.GetMoveStagingPath(
+                Path.GetDirectoryName(targetPath) ?? string.Empty,
+                Guid.NewGuid(),
+                overwrite
+            );
+        }
 
         var copyPath = stagingPath ?? targetPath;
         var copy = await Result.Try(() => CopyAsync(command, copyPath, cancellationToken));
         if (copy.IsSuccess && stagingPath is not null)
-            copy = Result.Try(() => _file.Move(stagingPath, targetPath, overwrite: true));
+            copy = Result.Try(() => _file.Move(stagingPath, targetPath, overwrite));
         if (copy.IsCancelledOrFailed)
         {
             if (stagingPath is not null && command.StagingPath is null)
@@ -107,12 +120,6 @@ public class MoveFileWithResumeCommandHandler : ICommandHandler<MoveFileWithResu
 
         return Result.Ok();
     }
-
-    internal static string GetStagingPath(string targetPath, Guid id) =>
-        Path.Combine(
-            Path.GetDirectoryName(targetPath) ?? string.Empty,
-            $".{id:N}{FilePathExtensions.TempDownloadFileSuffix}"
-        );
 
     private async Task<Result> CopyAsync(
         MoveFileWithResumeCommand command,
@@ -145,7 +152,8 @@ public class MoveFileWithResumeCommandHandler : ICommandHandler<MoveFileWithResu
                     var existing = _file.FileSystem.FileInfo.New(targetPath);
                     if (existing.Exists && existing.Attributes.HasFlag(FileAttributes.ReparsePoint))
                         throw new IOException($"Cannot resume a move through a link at '{targetPath}'");
-                    return _file.Open(targetPath, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+                    var access = command.VerifyOnly ? FileAccess.Read : FileAccess.ReadWrite;
+                    return _file.Open(targetPath, FileMode.Open, access, FileShare.Read);
                 }
 
                 return _file.Open(targetPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
@@ -155,8 +163,8 @@ public class MoveFileWithResumeCommandHandler : ICommandHandler<MoveFileWithResu
 
             await using Stream writeStream = writeStreamResult.Value;
             var targetLength = writeStream.Length;
-            if (currentOffset == 0 && targetLength != 0)
-                return CreateByteCountMismatchFailure(0, targetLength, sourcePath, targetPath);
+            if ((currentOffset == 0 || command.VerifyOnly) && targetLength != currentOffset)
+                return CreateByteCountMismatchFailure(currentOffset, targetLength, sourcePath, targetPath);
             if (targetLength > dataTotal)
                 return CreateByteCountMismatchFailure(dataTotal, targetLength, sourcePath, targetPath);
 

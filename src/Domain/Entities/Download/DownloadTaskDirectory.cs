@@ -22,4 +22,7 @@ public record DownloadTaskDirectory
     public required string OtherVideoFolder { get; set; }
 
     public required bool KeepCompletedInDownloadFolder { get; set; }
+
+    /// <summary>A retry must not replace a destination that was absent when this transfer began.</summary>
+    public bool MoveDestinationWasAbsent { get; set; }
 }
