@@ -150,7 +150,9 @@ public class RestartDownloadTaskCommandUnitTests : BaseCommandUnitTest<RestartDo
             var fileLogs = infoLogs.Where(x => x.DownloadTaskFileId == id).ToList();
             fileLogs.Count.ShouldBe(2);
             fileLogs.All(x => x.DownloadTaskMovieId == movie.Id).ShouldBeTrue();
-            fileLogs.ShouldContain(x => x.Message.Contains(name) && x.Message.Contains("transitioned to status: Queued"));
+            fileLogs.ShouldContain(x =>
+                x.Message.Contains(name) && x.Message.Contains("transitioned to status: Queued")
+            );
             fileLogs.ShouldContain(x => x.Message.Contains(name) && x.Message.Contains("queued again."));
         }
         if (collision)
