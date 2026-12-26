@@ -14,6 +14,7 @@ public class DownloadQueue : IDownloadQueue
     /// </summary>
     private static readonly TimeSpan _retryCooldown = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan _maxRetryCooldown = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan _jobReleaseCheckDelay = TimeSpan.FromSeconds(1);
     private static readonly DownloadStatus[] _retryBackoffStatuses =
     [
         DownloadStatus.Error,
@@ -198,8 +199,6 @@ public class DownloadQueue : IDownloadQueue
         if (plexServerId <= 0)
             return ResultExtensions.IsInvalidId(nameof(plexServerId), plexServerId);
 
-        _retryChecksAt.Remove(plexServerId);
-
         // Create a new DbContext for this operation to avoid threading issues
         using var dbContext = await _dbContextFactory.CreateAsync();
 
@@ -235,11 +234,12 @@ public class DownloadQueue : IDownloadQueue
         }
 
         var activeDownloadTaskKeys = await _downloadTaskScheduler.GetCurrentlyDownloadingKeysByServer(plexServerId);
-        if (await HasActivePreDownloadTaskAsync(dbContext, plexServerId, activeDownloadTaskKeys, cancellationToken))
+        if (await DeferForActiveDownloadAsync(dbContext, plexServerId, activeDownloadTaskKeys, cancellationToken))
         {
             return Result.Fail("Cannot select the next download task because server is already downloading one");
         }
 
+        _retryChecksAt.Remove(plexServerId);
         _log.Here()
             .Verbose(
                 "Checking {NameOfPlexServer}: {PlexServerName} for the next download to start",
@@ -302,7 +302,7 @@ public class DownloadQueue : IDownloadQueue
         return Result.Ok<DownloadTaskGeneric?>(nextDownloadTask);
     }
 
-    private static async Task<bool> HasActivePreDownloadTaskAsync(
+    private async Task<bool> DeferForActiveDownloadAsync(
         IReaparrDbContext dbContext,
         int serverId,
         IReadOnlyList<DownloadTaskKey> activeKeys,
@@ -313,13 +313,38 @@ public class DownloadQueue : IDownloadQueue
             return false;
 
         var files = await dbContext.GetDownloadTaskFilesAsync(activeKeys, cancellationToken);
-        // The move job can advance the persisted phase before Quartz removes the download job.
-        return files.Count != activeKeys.Count
-            || files.Any(file =>
+        var blocked = files.Count != activeKeys.Count;
+        foreach (var file in files)
+        {
+            // A live download will signal completion itself. Do not poll it during transfer.
+            if (file.PlexServerId == serverId && file.DownloadStatus == DownloadStatus.Downloading)
+                return true;
+
+            blocked |=
                 file.PlexServerId != serverId
                 || file.DownloadStatus.ToDownloadTaskPhase()
-                    is not (DownloadTaskPhase.FileTransfer or DownloadTaskPhase.Completed)
-            );
+                    is not (DownloadTaskPhase.FileTransfer or DownloadTaskPhase.Completed);
+        }
+
+        if (!blocked)
+            return false;
+
+        // The listener can request the last queue check before Quartz releases the failed job.
+        // Recheck the scheduler, not the download itself: file cooldowns still apply.
+        var retryAt = _timeProvider.GetUtcNow() + _jobReleaseCheckDelay;
+        if (!_retryChecksAt.TryGetValue(serverId, out var pending) || retryAt < pending)
+        {
+            _retryChecksAt[serverId] = retryAt;
+            _log.Here()
+                .Debug(
+                    "Rechecking download queue for server {PlexServerId} at {RetryAt} after active jobs {ActiveKeys}",
+                    serverId,
+                    retryAt,
+                    activeKeys
+                );
+        }
+
+        return true;
     }
 
     private void PruneRetryBackoff(int serverId, List<DownloadTaskGeneric> candidates)

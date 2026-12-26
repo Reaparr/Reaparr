@@ -412,6 +412,168 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
     }
 
     [Test]
+    [Arguments(DownloadStatus.ServerUnreachable, true)]
+    [Arguments(DownloadStatus.SourceUnavailable, true)]
+    [Arguments(DownloadStatus.ServerUnreachable, false)]
+    [Arguments(DownloadStatus.DownloadClientError, false)]
+    public async Task ShouldContinueWithoutAnotherEvent_WhenFailedJobOutlivesItsQueueCheck(
+        DownloadStatus failure,
+        bool hasWaitingFile
+    )
+    {
+        // Arrange
+        await SetupDatabase(58133, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = hasWaitingFile ? 2 : 1;
+            config.MovieDownloadTasksCount = config.MovieCount;
+        });
+        var files = await IDbContext.DownloadTaskMovieFile.ToListAsync(CancellationToken);
+        var serverId = files.Select(x => x.PlexServerId).Distinct().Single();
+        using var cancellation = new CancellationTokenSource();
+        var workerToken = cancellation.Token;
+        var started = new ConcurrentQueue<DownloadTaskKey>();
+        var resumed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        List<DownloadTaskKey> active = [];
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(serverId))
+            .ReturnsAsync(() => active)
+            .Verifiable(Times.Exactly(hasWaitingFile ? 4 : 5));
+        scheduler
+            .Setup(x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), workerToken))
+            .Callback(
+                (DownloadTaskKey key, CancellationToken _) =>
+                {
+                    started.Enqueue(key);
+                    if (started.Count == 2)
+                        resumed.TrySetResult();
+                }
+            )
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Exactly(2));
+        var queue = Sut;
+        var first = await queue.CheckDownloadQueueServer(serverId, workerToken);
+        first.IsSuccess.ShouldBeTrue();
+        first.Errors.Count.ShouldBe(0);
+        var failedKey = first.Value.ShouldNotBeNull().ToKey();
+        var expected = hasWaitingFile ? files.Single(x => x.Id != failedKey.Id).ToKey() : failedKey;
+        (await IDbContext.SetDownloadStatus(failedKey, failure, DownloadStatus.Queued)).ShouldBe(1);
+        active = [failedKey];
+        var deadline = _clock.GetUtcNow() + TimeSpan.FromMinutes(1);
+
+        // Act: the listener sends one check. The failed job remains visible through the first wakeup.
+        var check = await queue.CheckDownloadQueue([serverId], CancellationToken);
+        var setup = queue.Setup(workerToken);
+        try
+        {
+            var firstCheck = await _clock.NextTimerAsync();
+            firstCheck.DueTime.ShouldBeGreaterThan(TimeSpan.Zero);
+            _clock.Advance(firstCheck.DueTime);
+            firstCheck.Fire();
+            var secondCheck = await _clock.NextTimerAsync();
+            secondCheck.DueTime.ShouldBeGreaterThan(TimeSpan.Zero);
+            started.ToArray().ShouldBe([failedKey]);
+            active = [];
+            _clock.Advance(secondCheck.DueTime);
+            _clock.GetUtcNow().ShouldBeLessThan(deadline);
+            secondCheck.Fire();
+            if (!hasWaitingFile)
+            {
+                var cooldown = await _clock.NextTimerAsync();
+                started.ToArray().ShouldBe([failedKey]);
+                cooldown.DueTime.ShouldBe(deadline - _clock.GetUtcNow());
+                _clock.Advance(cooldown.DueTime);
+                cooldown.Fire();
+            }
+            await resumed.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+        }
+        finally
+        {
+            await StopQueueAsync(queue, cancellation);
+        }
+
+        // Assert
+        check.IsSuccess.ShouldBeTrue();
+        check.Errors.Count.ShouldBe(0);
+        setup.IsSuccess.ShouldBeTrue();
+        setup.Errors.Count.ShouldBe(0);
+        started.ToArray().ShouldBe([failedKey, expected]);
+        (await IDbContext.GetDownloadTaskStatusAsync(failedKey, CancellationToken)).ShouldBe(failure);
+        scheduler.Verify();
+    }
+
+    [Test]
+    public async Task ShouldKeepEarlierRetryDeadline_WhenAnotherCheckSeesTheFinishingJob()
+    {
+        // Arrange
+        await SetupDatabase(58134, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 1;
+            config.MovieDownloadTasksCount = 1;
+        });
+        var key = (await IDbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken)).ToKey();
+        using var cancellation = new CancellationTokenSource();
+        var workerToken = cancellation.Token;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        var checks = 0;
+        scheduler
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(key.PlexServerId))
+            .ReturnsAsync(() => ++checks == 3 ? [key] : [])
+            .Verifiable(Times.Exactly(4));
+        scheduler
+            .Setup(x => x.StartDownloadTaskJob(key, CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.StartDownloadTaskJob(key, workerToken))
+            .Callback(() => started.TrySetResult())
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        var queue = Sut;
+        var first = await queue.CheckDownloadQueueServer(key.PlexServerId, CancellationToken);
+        first.IsSuccess.ShouldBeTrue();
+        first.Errors.Count.ShouldBe(0);
+        first.Value.ShouldNotBeNull().ToKey().ShouldBe(key);
+        (await IDbContext.SetDownloadStatus(key, DownloadStatus.ServerUnreachable, DownloadStatus.Queued)).ShouldBe(1);
+        var waiting = await queue.CheckDownloadQueueServer(key.PlexServerId, CancellationToken);
+        waiting.IsSuccess.ShouldBeTrue();
+        waiting.Errors.Count.ShouldBe(0);
+        waiting.Value.ShouldBeNull();
+        var remaining = TimeSpan.FromMilliseconds(100);
+        _clock.Advance(TimeSpan.FromMinutes(1) - remaining);
+
+        // Act
+        var blocked = await queue.CheckDownloadQueueServer(key.PlexServerId, CancellationToken);
+        var setup = queue.Setup(workerToken);
+        try
+        {
+            var timer = await _clock.NextTimerAsync();
+            timer.DueTime.ShouldBe(remaining);
+            _clock.Advance(timer.DueTime);
+            timer.Fire();
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+        }
+        finally
+        {
+            await StopQueueAsync(queue, cancellation);
+        }
+
+        // Assert
+        blocked.IsFailed.ShouldBeTrue();
+        blocked.Errors.Count.ShouldBe(1);
+        blocked.ValueOrDefault.ShouldBeNull();
+        setup.IsSuccess.ShouldBeTrue();
+        setup.Errors.Count.ShouldBe(0);
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldStartIndependentTraceAndKeepOnlyAccountIdentity_WhenCooldownSchedulesRetry()
     {
         // Arrange
