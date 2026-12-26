@@ -1,31 +1,93 @@
 <template>
-	<QCol class="q-py-sm">
-		<BaseButton
+	<div
+		class="server-download-status row items-center q-gutter-sm"
+		data-cy="server-download-status">
+		<QBadge
+			v-if="isDownloadsPausedByUser"
+			color="warning"
+			text-color="black"
+			:label="t('components.server-download-status.paused-manually')"
+			data-cy="server-download-status-paused-manually" />
+		<QBadge
+			v-if="isOutsideSchedule"
+			color="warning"
+			text-color="black"
+			class="text-wrap"
+			:label="t('components.server-download-status.outside-window')"
+			data-cy="server-download-status-outside-window" />
+		<span
+			v-if="nextAllowedStart"
+			class="text-caption"
+			data-cy="server-download-status-next-change">
+			{{ nextAllowedStart }}
+		</span>
+		<QBtn
 			flat
+			no-caps
 			:icon="getButtonIcon"
 			:label="getButtonText"
+			:aria-label="getButtonText"
+			:loading="changing"
+			:disable="changing"
+			data-cy="server-download-status-toggle"
 			@click.stop="changeStatus" />
-	</QCol>
+	</div>
 </template>
 
 <script setup lang="ts">
+import { get, set } from '@vueuse/core';
 import { useSubscription } from '@vueuse/rxjs';
+import { finalize } from 'rxjs';
 import { useServerStore } from '@store';
+import type { PlexServerDTO } from '@dto';
 
 const props = defineProps<{
 	plexServerId: number;
 	isDownloadsPausedByUser: boolean;
+	downloadScheduleStatus?: PlexServerDTO['downloadScheduleStatus'];
 }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const serverStore = useServerStore();
+const changing = ref(false);
+
+const isOutsideSchedule = computed(() => props.downloadScheduleStatus?.isAllowed === false);
+
+const nextAllowedStart = computed(() => {
+	const status = props.downloadScheduleStatus;
+	if (!status || status.isAllowed || !status.timeZone || !status.nextChangeAt) return null;
+	const date = new Date(status.nextChangeAt);
+	if (Number.isNaN(date.getTime())) return null;
+	try {
+		const time = new Intl.DateTimeFormat(get(locale), {
+			timeZone: status.timeZone,
+			weekday: 'short',
+			month: 'short',
+			day: 'numeric',
+			hour: 'numeric',
+			minute: '2-digit',
+		}).format(date);
+		return t('components.server-download-status.next-allowed', { time, timeZone: status.timeZone });
+	} catch {
+		return null;
+	}
+});
 
 const getButtonIcon = computed(() => (props.isDownloadsPausedByUser ? 'mdi-play' : 'mdi-pause'));
 const getButtonText = computed(() =>
-	props.isDownloadsPausedByUser ? t('components.server-download-status.start') : t('components.server-download-status.pause'),
+	props.isDownloadsPausedByUser
+		? t('components.server-download-status.resume')
+		: t('components.server-download-status.pause'),
 );
 
 function changeStatus(): void {
-	useSubscription(serverStore.setServerPaused(props.plexServerId, !props.isDownloadsPausedByUser).subscribe());
+	if (get(changing)) return;
+	set(changing, true);
+	useSubscription(
+		serverStore
+			.setServerPaused(props.plexServerId, !props.isDownloadsPausedByUser)
+			.pipe(finalize(() => set(changing, false)))
+			.subscribe({ error: () => undefined }),
+	);
 }
 </script>

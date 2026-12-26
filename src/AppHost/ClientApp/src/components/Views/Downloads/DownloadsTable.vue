@@ -8,7 +8,10 @@
 			<QRow
 				align="center"
 				class="download-server-header full-width"
-				:class="{ 'download-server-header--selected': selectedIds.length }">
+				:class="{
+					'download-server-header--selected': selectedIds.length,
+					'download-server-header--waiting': plexServer.downloadScheduleStatus?.isAllowed === false,
+				}">
 				<div
 					v-if="selectedIds.length"
 					class="download-server-header__selection">
@@ -25,12 +28,6 @@
 						:class="{ 'inaccessible-item-text': !accountStore.getHasAccountServerAccess(plexServer.id) }">
 						{{ serverStore.getServerName(plexServer.id) }}
 					</span>
-					<QBadge
-						v-if="plexServer.isDownloadsPausedByUser"
-						class="q-ml-sm"
-						color="warning"
-						text-color="black"
-						:label="t('components.server-download-status.pause')" />
 				</QCol>
 				<QCol
 					cols="auto"
@@ -39,6 +36,13 @@
 						align="center"
 						justify="end"
 						class="download-server-header__buttons">
+						<!-- Pause / Resume Downloads -->
+						<QCol cols="auto">
+							<ServerDownloadStatus
+								:plex-server-id="plexServer.id"
+								:is-downloads-paused-by-user="plexServer.isDownloadsPausedByUser"
+								:download-schedule-status="plexServer.downloadScheduleStatus" />
+						</QCol>
 						<!-- Clean Download Tasks -->
 						<QCol cols="auto">
 							<IconButton
@@ -670,7 +674,8 @@ defineEmits<{
 }
 
 @media (min-width: $breakpoint-md-min) {
-  .download-server-header--selected {
+  .download-server-header--selected,
+  .download-server-header--waiting {
     display: grid;
     grid-template-columns: 1fr auto 1fr;
 
@@ -690,6 +695,12 @@ defineEmits<{
     .download-server-header__actions {
       min-width: max-content;
     }
+  }
+
+  .download-server-header--waiting .download-server-header__actions {
+    grid-column: 1 / -1;
+    min-width: 0;
+    max-width: 100%;
   }
 }
 
