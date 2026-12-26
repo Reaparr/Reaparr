@@ -151,6 +151,70 @@ public class DesktopSingleInstanceCoordinatorUnitTests : BaseUnitTest<DesktopSin
     }
 
     [Test]
+    public void ShouldReturnFailureImmediately_WhenListenerEndpointIsAlreadyBound()
+    {
+        // Arrange
+        var instanceName = CreateInstanceName();
+        using var primary = CreateSut(instanceName);
+        using var duplicate = CreateSut(instanceName);
+        primary.StartListener(_ => Task.FromResult(Result.Ok()), CancellationToken).IsSuccess.ShouldBeTrue();
+
+        // Act
+        var result = duplicate.StartListener(_ => Task.FromResult(Result.Ok()), CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.ShouldHaveSingleItem().ShouldBeOfType<ExceptionalError>();
+    }
+
+    [Test]
+    [Arguments('a')]
+    [Arguments('界')]
+    public async Task ShouldRouteRepeatedSignalsToMatchingInstallation_WhenInstanceNameIsLong(char character)
+    {
+        // Arrange
+        var instanceName = CreateInstanceName() + new string(character, 96);
+        using var primary = CreateSut(instanceName, appBaseDirectory: "/opt/reaparr/dev");
+        using var secondary = CreateSut(instanceName, appBaseDirectory: "/opt/reaparr/dev");
+        using var other = CreateSut(instanceName, appBaseDirectory: "/opt/reaparr/release");
+        using var received = new SemaphoreSlim(0);
+        var otherSignals = 0;
+        other
+            .StartListener(
+                _ =>
+                {
+                    Interlocked.Increment(ref otherSignals);
+                    return Task.FromResult(Result.Ok());
+                },
+                CancellationToken
+            )
+            .IsSuccess.ShouldBeTrue();
+        primary
+            .StartListener(
+                _ =>
+                {
+                    received.Release();
+                    return Task.FromResult(Result.Ok());
+                },
+                CancellationToken
+            )
+            .IsSuccess.ShouldBeTrue();
+
+        // Act
+        for (var i = 0; i < 2; i++)
+        {
+            var result = await secondary.SignalPrimaryInstanceAsync(CancellationToken);
+            result.IsSuccess.ShouldBeTrue();
+            result.Errors.ShouldBeEmpty();
+            (await received.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken)).ShouldBeTrue();
+        }
+
+        // Assert
+        otherSignals.ShouldBe(0);
+        received.CurrentCount.ShouldBe(0);
+    }
+
+    [Test]
     public async Task ShouldReturnFailure_WhenNoPrimaryListenerReceivesSignal()
     {
         // Arrange
