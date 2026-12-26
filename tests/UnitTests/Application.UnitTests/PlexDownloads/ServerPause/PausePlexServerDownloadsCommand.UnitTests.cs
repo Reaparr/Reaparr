@@ -53,8 +53,10 @@ public class PausePlexServerDownloadsCommandUnitTests : BaseCommandUnitTest<Paus
             .Verify(
                 x =>
                     x.Send(
-                        It.Is<PauseDownloadTaskCommand>(c => c.DownloadTaskGuid == downloadingKey.Id),
-                        CancellationToken
+                        It.Is<PauseDownloadTaskCommand>(c =>
+                            c.DownloadTaskGuid == downloadingKey.Id && c.AutoPause && c.DownloadOnly
+                        ),
+                        CancellationToken.None
                     ),
                 Times.Once()
             );
@@ -88,15 +90,21 @@ public class PausePlexServerDownloadsCommandUnitTests : BaseCommandUnitTest<Paus
             .Verifiable(Times.Once());
         var executor = Mock.Mock<ICommandExecutor>();
         executor
-            .Setup(x => x.Send(new PauseDownloadTaskCommand(first.Id), CancellationToken))
+            .Setup(x =>
+                x.Send(new PauseDownloadTaskCommand(first.Id, true) { DownloadOnly = true }, CancellationToken.None)
+            )
             .ReturnsAsync(Result.Fail(failure))
             .Verifiable(Times.Once());
         executor
-            .Setup(x => x.Send(new PauseDownloadTaskCommand(second.Id), CancellationToken))
+            .Setup(x =>
+                x.Send(new PauseDownloadTaskCommand(second.Id, true) { DownloadOnly = true }, CancellationToken.None)
+            )
             .ReturnsAsync(secondResult)
             .Verifiable(Times.Once());
         executor
-            .Setup(x => x.Send(new PauseDownloadTaskCommand(last.Id), CancellationToken))
+            .Setup(x =>
+                x.Send(new PauseDownloadTaskCommand(last.Id, true) { DownloadOnly = true }, CancellationToken.None)
+            )
             .ReturnsAsync(Result.Ok())
             .Verifiable(cancelled ? Times.Never() : Times.Once());
 
@@ -241,7 +249,9 @@ public class PausePlexServerDownloadsCommandUnitTests : BaseCommandUnitTest<Paus
         var executor = Mock.Mock<ICommandExecutor>();
         foreach (var key in keys)
             executor
-                .Setup(x => x.Send(new PauseDownloadTaskCommand(key.Id), CancellationToken))
+                .Setup(x =>
+                    x.Send(new PauseDownloadTaskCommand(key.Id, true) { DownloadOnly = true }, CancellationToken.None)
+                )
                 .ReturnsAsync(Result.Ok())
                 .Verifiable(Times.Once());
 

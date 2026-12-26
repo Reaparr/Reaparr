@@ -65,6 +65,101 @@ public class UpdateUserSettingsEndpointUnitTests
     }
 
     [Test]
+    public async Task ShouldWakeOnlyChangedServerAndPreserveLimits_WhenScheduleIsSavedReloadedOrDisabled()
+    {
+        await SetupDatabase(77904, config => config.PlexServerCount = 2);
+        var servers = await IDbContext.PlexServers.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var target = servers[0];
+        var settings = new UserSettings();
+        settings.ServerSettings.SetDownloadSpeedLimit(target.MachineIdentifier, 300);
+        settings.ServerSettings.SetDownloadSpeedLimit(servers[1].MachineIdentifier, 500);
+        var schedule = new ServerDownloadSchedule
+        {
+            Enabled = true,
+            TimeZone = "Europe/Amsterdam",
+            Windows =
+            [
+                new()
+                {
+                    Days = [1, 5],
+                    FromMinute = 1380,
+                    UntilMinute = 360,
+                },
+            ],
+        };
+        var queue = Mock.Mock<IDownloadQueue>();
+        queue
+            .Setup(x =>
+                x.CheckDownloadQueue(
+                    It.Is<List<int>>(ids => ids.Count == 1 && ids[0] == target.Id),
+                    CancellationToken.None
+                )
+            )
+            .ReturnOk();
+        var request = UserSettingsSerializer.Deserialize(UserSettingsSerializer.Serialize(settings)).ToDTO();
+        request.ServerSettings.Data[0] = request.ServerSettings.Data[0] with { DownloadSchedule = schedule };
+
+        var response = await TestEndpointHandleAsync(
+            new UpdateUserSettingsEndpointRequest { SettingsModelDto = request },
+            services => services.AddSingleton<IUserSettings>(settings)
+        );
+
+        response.StatusCode.ShouldBe(200);
+        queue.Verify(x => x.CheckDownloadQueue(It.IsAny<List<int>>(), CancellationToken.None), Times.Once());
+        var reloaded = UserSettingsSerializer.Deserialize(UserSettingsSerializer.Serialize(settings));
+        reloaded.ServerSettings.GetDownloadSchedule(target.MachineIdentifier).ShouldBeEquivalentTo(schedule);
+        reloaded.ServerSettings.GetDownloadSpeedLimit(target.MachineIdentifier).ShouldBe(300);
+        reloaded.ServerSettings.GetDownloadSpeedLimit(servers[1].MachineIdentifier).ShouldBe(500);
+        var unchanged = reloaded.ToDTO();
+        await TestEndpointHandleAsync(
+            new UpdateUserSettingsEndpointRequest { SettingsModelDto = unchanged },
+            services => services.AddSingleton<IUserSettings>(settings)
+        );
+        queue.Verify(x => x.CheckDownloadQueue(It.IsAny<List<int>>(), CancellationToken.None), Times.Once());
+        var disabled = UserSettingsSerializer.Deserialize(UserSettingsSerializer.Serialize(settings)).ToDTO();
+        disabled.ServerSettings.Data[0] = disabled.ServerSettings.Data[0] with
+        {
+            DownloadSchedule = schedule with { Enabled = false },
+        };
+        await TestEndpointHandleAsync(new UpdateUserSettingsEndpointRequest { SettingsModelDto = disabled }, services =>
+            services.AddSingleton<IUserSettings>(settings)
+        );
+        queue.Verify(x => x.CheckDownloadQueue(It.IsAny<List<int>>(), CancellationToken.None), Times.Exactly(2));
+        settings.ServerSettings.GetDownloadSchedule(target.MachineIdentifier).ShouldNotBeNull().Enabled.ShouldBeFalse();
+    }
+
+    [Test]
+    public async Task ShouldRejectInvalidServerWindowBeforeUpdatingSettings()
+    {
+        var settings = new UserSettings();
+        var request = new UserSettings().ToDTO();
+        request.ServerSettings.Data.Add(
+            PlexServerSettingItemModule.Create("", "remote") with
+            {
+                DownloadSchedule = new ServerDownloadSchedule
+                {
+                    Enabled = true,
+                    Windows =
+                    [
+                        new()
+                        {
+                            Days = [1],
+                            FromMinute = 420,
+                            UntilMinute = 420,
+                        },
+                    ],
+                },
+            }
+        );
+        var result = await TestEndpointHandleAsync(
+            new UpdateUserSettingsEndpointRequest { SettingsModelDto = request },
+            services => services.AddSingleton<IUserSettings>(settings)
+        );
+        result.IsValid.ShouldBeFalse();
+        settings.ServerSettings.Data.ShouldBeEmpty();
+    }
+
+    [Test]
     public async Task ShouldRejectNullSettings_WhenNoSettingsBodyIsProvided()
     {
         // Arrange

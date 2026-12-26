@@ -51,4 +51,8 @@ public class PlexServerDTO
     public required bool NatLoopbackSupported { get; init; }
 
     public required bool IsDownloadsPausedByUser { get; init; }
+
+    public ServerDownloadScheduleStatusDTO? DownloadScheduleStatus { get; set; }
 }
+
+public sealed record ServerDownloadScheduleStatusDTO(string? TimeZone, bool IsAllowed, DateTimeOffset? NextChangeAt);

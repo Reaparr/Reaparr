@@ -1,4 +1,5 @@
 using System.IO.Abstractions.TestingHelpers;
+using Reaparr.Settings.Contracts;
 
 namespace Reaparr.BaseTests;
 
@@ -93,6 +94,15 @@ public partial class BaseUnitTest
     {
         builder.Register<ILogger>((_, _) => LogFactory.Create()).SingleInstance().ExternallyOwned();
         builder.RegisterType<DownloadOutputPaths>().SingleInstance();
+        builder
+            .Register(_ =>
+            {
+                var settings = new Mock<IServerSettingsModule>(MockBehavior.Strict);
+                settings.Setup(x => x.GetDownloadSchedule(It.IsAny<string>())).Returns((ServerDownloadSchedule?)null);
+                return settings.Object;
+            })
+            .As<IServerSettingsModule>()
+            .SingleInstance();
 
         builder
             .Register(_ =>

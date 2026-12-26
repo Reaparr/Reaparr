@@ -82,6 +82,9 @@ public class DashPlexDownloadClient : IPlexDownloadClient
 
         if (downloadUrlResult.IsCancelled)
         {
+            if (cancellationToken.IsCancellationRequested)
+                return downloadUrlResult.ToResult();
+
             var stoppedResult = await SetDownloadStatusAsync(DownloadStatus.Stopped, downloadUrlResult.ToResult());
             if (stoppedResult.IsFailed)
                 return stoppedResult.LogIfFailed();
@@ -181,6 +184,9 @@ public class DashPlexDownloadClient : IPlexDownloadClient
             options.Output,
             _effectiveSpeedLimitBytes
         );
+        if (cancellationToken.IsCancellationRequested)
+            return ResultExtensions.TaskIsCancelled(nameof(Start));
+
         var dashStartTask = _dashWrapper.StartAsync(options);
         try
         {
