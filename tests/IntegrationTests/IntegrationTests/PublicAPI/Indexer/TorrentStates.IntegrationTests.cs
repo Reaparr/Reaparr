@@ -243,10 +243,8 @@ public class TorrentStatesIntegrationTests : BaseIntegrationTests
             x.DownloadStatus == DownloadStatus.Completed
             && (x.RadarrIntegrationId ?? x.SonarrIntegrationId) == integrationId
         );
-        if (isMovie && shorten)
-            completed.DirectoryMeta.DownloadRootPath = @"C:\" + new string('d', 96);
         completed.DirectoryMeta.KeepCompletedInDownloadFolder = true;
-        completed.FileName = shorten ? new string(isMovie ? 'x' : '界', isMovie ? 180 : 100) + ".mkv" : "release.mkv";
+        completed.FileName = shorten ? new string(isMovie ? 'x' : '界', isMovie ? 250 : 100) + ".mkv" : "release.mkv";
         byte[] content = [1, 3, 5, 7];
         completed.DataTotal = completed.DataReceived = content.Length;
         completed.DownloadStatus = DownloadStatus.DownloadFinished;
@@ -258,6 +256,8 @@ public class TorrentStatesIntegrationTests : BaseIntegrationTests
             CancellationToken
         );
         var fs = container.Resolve<IFileSystem>();
+        Path.GetFullPath(completed.DownloadFilePath)
+            .ShouldStartWith(container.TestFileSystemRootPath + Path.DirectorySeparatorChar);
         fs.Directory.CreateDirectory(completed.DownloadDirectory);
         await fs.File.WriteAllBytesAsync(completed.DownloadFilePath, content, CancellationToken);
         var start = await container.MoveDownloadFileScheduler.StartMoveDownloadFileJob(
