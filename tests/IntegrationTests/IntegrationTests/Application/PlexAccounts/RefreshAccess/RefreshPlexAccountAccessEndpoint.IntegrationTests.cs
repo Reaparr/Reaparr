@@ -88,6 +88,147 @@ public class RefreshPlexAccountAccessEndpointIntegrationTestsIntegrationTests : 
     [Test]
     [Arguments(false)]
     [Arguments(true)]
+    public async Task ShouldOnlyReadLibrariesFromTheMatchingServer_WhenTwoServersAdvertiseOneUrl(bool reverseOrder)
+    {
+        // Arrange
+        var shared = FakeData.GetPlexServerConnections(new Seed(22458)).Generate();
+        var probes = 0;
+        var libraryTokens = new System.Collections.Concurrent.ConcurrentBag<string>();
+        using var container = await CreateContainer(22457, config =>
+        {
+            config.DatabaseOptions = x =>
+            {
+                x.PlexAccountCount = 1;
+                x.PlexServerCount = 2;
+                x.PlexServerConnectionPerServerCount = 0;
+            };
+            config.OverrideServices = builder =>
+                builder
+                    .Register(_ =>
+                        new FakeCommandExecutor().Intercept<QueueMediaOverviewRebuildCommand, Result>(
+                            (_, _) => Task.FromResult(Result.Ok())
+                        )
+                    )
+                    .As<ICommandExecutor>()
+                    .InstancePerDependency();
+            config.HttpClientOptions = (handler, db) =>
+            {
+                var devices = db.PlexServers.OrderBy(x => x.Id).ToList().ToPlexApiDTO();
+                var machineIdentifier = devices[1].ClientIdentifier;
+                foreach (var device in devices)
+                {
+                    device.Provides = "server";
+                    device.AccessToken = $"token-{device.ClientIdentifier}";
+                    device.Connections = [shared.ToPlexApiDTO()];
+                }
+                if (reverseOrder)
+                    devices.Reverse();
+                handler
+                    .SetupRequest(HttpMethod.Get, "https://plex.tv/api/v2/user")
+                    .ReturnsAsync(
+                        (HttpRequestMessage request, CancellationToken _) =>
+                            FakePlexApiData
+                                .GetPlexSignInResponse(new Seed(22459))
+                                .Generate()
+                                .ToJsonHttpResponse(request, HttpStatusCode.OK)
+                    );
+                handler
+                    .SetupRequestAnyQuery(HttpMethod.Get, new Uri("https://plex.tv/api/v2/resources"))
+                    .ReturnsAsync(
+                        (HttpRequestMessage request, CancellationToken _) =>
+                            devices.ToJsonHttpResponse(request, HttpStatusCode.OK)
+                    );
+                handler
+                    .SetupRequest(HttpMethod.Get, $"{shared.Url}/identity")
+                    .ReturnsAsync(
+                        (HttpRequestMessage request, CancellationToken _) =>
+                        {
+                            Interlocked.Increment(ref probes);
+                            request.Headers.Contains("X-Plex-Token").ShouldBeFalse();
+                            request.RequestUri!.Query.ShouldNotContain("X-Plex-Token");
+                            return new { MediaContainer = new { machineIdentifier } }.ToJsonHttpResponse(
+                                request,
+                                HttpStatusCode.OK
+                            );
+                        }
+                    );
+                handler
+                    .SetupRequest(HttpMethod.Get, request =>
+                        request.RequestUri!.AbsolutePath == "/library/sections/all"
+                    )
+                    .ReturnsAsync(
+                        (HttpRequestMessage request, CancellationToken _) =>
+                        {
+                            libraryTokens.Add(request.Headers.GetValues("X-Plex-Token").Single());
+                            return new
+                            {
+                                MediaContainer = new { size = 0, Directory = Array.Empty<object>() },
+                            }.ToJsonHttpResponse(request, HttpStatusCode.OK);
+                        }
+                    );
+            };
+        });
+        using var client = container.GetApiClient();
+        await client.SignIn();
+        using var before = container.DbContext;
+        var accountId = before.PlexAccounts.Single().Id;
+        var servers = before.PlexServers.OrderBy(x => x.Id).ToList();
+        servers.Count.ShouldBe(2);
+        before.PlexAccountServers.Select(x => x.PlexServerId).Order().ToList().ShouldBe(servers.Select(x => x.Id));
+        before.PlexServerConnections.Any().ShouldBeFalse();
+        shared.PlexServerId = servers[1].Id;
+        before.PlexServerConnections.Add(shared);
+        await before.SaveChangesAsync(CancellationToken);
+        var updates = container.MockProgressHubService.JobStatusUpdateList;
+
+        // Act
+        var response = await client.GETAsync<
+            RefreshPlexAccountAccessEndpoint,
+            RefreshPlexAccountAccessEndpointRequest,
+            ResultDTO<List<RefreshPlexAccountAccessRapportDTO>>
+        >(new RefreshPlexAccountAccessEndpointRequest(accountId));
+
+        // Assert
+        response.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Result.IsSuccess.ShouldBeTrue();
+        response.Result.Errors.ShouldBeEmpty();
+        var report = response.Result.Value.ShouldNotBeNull().Single();
+        report.PlexAccountId.ShouldBe(accountId);
+        report
+            .Access.OrderBy(x => x.PlexServerId)
+            .Select(x => (x.PlexServerId, x.State))
+            .ShouldBe(servers.Select(x => (x.Id, PlexAccessState.Updated)));
+        await WaitForDatabaseConditionAsync(() =>
+            updates.Count(x => x.JobType == JobTypes.InspectPlexServerJob && x.Status != JobStatus.Started) == 2
+        );
+        using var after = container.DbContext;
+        var connections = after
+            .PlexServerConnections.Include(x => x.LatestConnectionStatus)
+            .OrderBy(x => x.PlexServerId)
+            .ToList();
+        connections.Select(x => (x.PlexServerId, x.Url)).ShouldBe(servers.Select(x => (x.Id, shared.Url)));
+        connections[1].Id.ShouldBe(shared.Id);
+        connections[0].LatestConnectionStatus.ShouldNotBeNull().IsSuccessful.ShouldBeFalse();
+        connections[1].LatestConnectionStatus.ShouldNotBeNull().IsSuccessful.ShouldBeTrue();
+        probes.ShouldBe(2);
+        libraryTokens.ShouldBe([$"token-{servers[1].MachineIdentifier}"]);
+        var inspections = updates.Where(x => x.JobType == JobTypes.InspectPlexServerJob).ToList();
+        foreach (var server in servers)
+        {
+            var statuses = inspections.Where(x =>
+                System
+                    .Text.Json.JsonSerializer.Deserialize<InspectPlexServerJobUpdateDTO>(x.JsonString)!
+                    .PlexServerIds.Single() == server.Id
+            );
+            statuses
+                .Select(x => x.Status)
+                .ShouldBe([JobStatus.Started, server.Id == servers[1].Id ? JobStatus.Completed : JobStatus.Failed]);
+        }
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
     public async Task ShouldCancelQueuedSyncOnlyAfterLastGrantIsLost_WhenOneAccountIsRejected(bool shared)
     {
         // Arrange

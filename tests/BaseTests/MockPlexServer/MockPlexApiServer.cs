@@ -168,7 +168,22 @@ public class MockPlexApiServer : IMockPlexApiServer
         {
             foreach (var connection in _connections[server.ClientIdentifier])
             {
-                handler.SetupIdentityRequest(_seed, connection.Uri);
+                var uri = new UriBuilder(connection.Uri) { Path = "/identity" };
+                handler
+                    .SetupRequest(HttpMethod.Get, uri.Uri)
+                    .ReturnsAsync(
+                        (HttpRequestMessage request, CancellationToken _) =>
+                            new
+                            {
+                                MediaContainer = new
+                                {
+                                    size = 0,
+                                    claimed = true,
+                                    machineIdentifier = server.ClientIdentifier,
+                                    version = server.ProductVersion,
+                                },
+                            }.ToJsonHttpResponse(request, HttpStatusCode.OK)
+                    );
             }
         }
     }
