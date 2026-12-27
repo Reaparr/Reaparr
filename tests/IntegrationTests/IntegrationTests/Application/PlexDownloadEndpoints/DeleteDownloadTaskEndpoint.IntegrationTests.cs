@@ -739,6 +739,8 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         if (status == DownloadStatus.Completed)
             fileSystem.File.Exists(target.DownloadFilePath).ShouldBeFalse();
         else
-            (await fileSystem.File.ReadAllBytesAsync(target.DownloadFilePath, CancellationToken)).ShouldBe(new byte[] { 5 });
+            (await fileSystem.File.ReadAllBytesAsync(target.DownloadFilePath, CancellationToken)).ShouldBe(
+                new byte[] { 5 }
+            );
     }
 }

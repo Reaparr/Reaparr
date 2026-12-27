@@ -967,8 +967,11 @@ public class CreateDownloadTasksEndpointIntegrationTests : BaseIntegrationTests
         fileDto.Result.Errors.Count.ShouldBe(0);
         fileDto.Result.Value.ShouldNotBeNull().Id.ShouldBe(files[0].Id);
         var token = await finalContext.PlexAccountServers.Select(x => x.AuthToken).SingleAsync(CancellationToken);
-        System.Web.HttpUtility.ParseQueryString(new Uri(fileDto.Result.Value.DownloadUrl).Query)["X-Plex-Token"].ShouldBe(token);
-        var revoked = await finalContext.PlexAccountLibraries.Where(x => x.PlexLibraryId == library.Id)
+        System
+            .Web.HttpUtility.ParseQueryString(new Uri(fileDto.Result.Value.DownloadUrl).Query)["X-Plex-Token"]
+            .ShouldBe(token);
+        var revoked = await finalContext
+            .PlexAccountLibraries.Where(x => x.PlexLibraryId == library.Id)
             .ExecuteDeleteAsync(CancellationToken);
         revoked.ShouldBe(1);
 

@@ -188,7 +188,9 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
             (await file.ReadAllBytesAsync(target.DownloadFilePath, CancellationToken)).ShouldBe(bytes);
         var owner = (await db.GetDownloadTaskFileAsync(other.ToKey(), CancellationToken)).ShouldNotBeNull();
         (owner.DownloadStatus, owner.DataReceived).ShouldBe((DownloadStatus.Paused, 2L));
-        var saved = await db.DownloadTaskMovieFile.AsNoTracking().SingleAsync(x => x.Id == target.Id, CancellationToken);
+        var saved = await db
+            .DownloadTaskMovieFile.AsNoTracking()
+            .SingleAsync(x => x.Id == target.Id, CancellationToken);
         (saved.DownloadStatus, saved.DataReceived).ShouldBe(
             started && !shared ? (DownloadStatus.Stopped, 0L) : (target.DownloadStatus, target.DataReceived)
         );
@@ -206,7 +208,10 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
             config.PhotoImageDownloadTasksCount = 2;
         });
         var db = IDbContext;
-        var photos = await db.DownloadTaskPhotoImageFiles.AsTracking().OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+        var photos = await db
+            .DownloadTaskPhotoImageFiles.AsTracking()
+            .OrderBy(x => x.Id)
+            .ToArrayAsync(CancellationToken);
         var started = photos[0];
         var unstarted = photos[1];
         started.DownloadDirectory.ShouldBe(unstarted.DownloadDirectory);
@@ -1365,7 +1370,9 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
                 .Verifiable(Times.Once());
 
         // Act
-        var result = await TestHandlerExecuteAsync(new DeleteDownloadTaskFilesCommand(keys) { SkipCompletedFiles = true });
+        var result = await TestHandlerExecuteAsync(
+            new DeleteDownloadTaskFilesCommand(keys) { SkipCompletedFiles = true }
+        );
 
         // Assert
         result.IsSuccess.ShouldBeTrue(result.ToString());
