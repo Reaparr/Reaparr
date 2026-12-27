@@ -29,6 +29,35 @@ public class UpdateFolderPathEndpointRequestUnitTests
     }
 
     [Test]
+    [Arguments(" \t", "/new", "FolderPathDTO.DisplayName")]
+    [Arguments("New name", " \t", "FolderPathDTO.Directory")]
+    public async Task ShouldRejectBlankFolderFieldsBeforeEnrichment(string name, string directory, string property)
+    {
+        // Arrange
+        await SetupDatabase(45813);
+        var before = await IDbContext.FolderPaths.SingleAsync(x => x.Id == 2, CancellationToken);
+        var request = new UpdateFolderPathEndpointRequest
+        {
+            FolderPathDTO = before.ToDTO(true) with { DisplayName = name, Directory = directory },
+        };
+
+        // Act
+        var outcome = await TestEndpointHandleAsync(request);
+
+        // Assert
+        outcome.IsValid.ShouldBeFalse();
+        outcome.Response.ShouldBeNull();
+        outcome.ValidationErrors.ShouldHaveSingleItem().PropertyName.ShouldBe(property);
+        var after = await IDbContext.FolderPaths.SingleAsync(x => x.Id == before.Id, CancellationToken);
+        (after.DisplayName, after.DirectoryPath, after.FolderType, after.MediaType).ShouldBe(
+            (before.DisplayName, before.DirectoryPath, before.FolderType, before.MediaType)
+        );
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<ITelemetry>()
+            .Verify(x => x.FolderPathChanged(It.IsAny<FolderPath>(), It.IsAny<TelemetryAction>()), Times.Never);
+    }
+
+    [Test]
     [Arguments(2, FolderType.MovieFolder, PlexMediaType.Movie)]
     [Arguments(1, FolderType.DownloadFolder, PlexMediaType.None)]
     [Arguments(10, FolderType.MovieFolder, PlexMediaType.Movie)]
@@ -113,6 +142,12 @@ public class UpdateFolderPathEndpointRequestUnitTests
 
     [Test]
     [Arguments(FolderType.MovieFolder, PlexMediaType.None, "FolderPathDTO.MediaType")]
+    [Arguments(FolderType.MovieFolder, PlexMediaType.TvShow, "FolderPathDTO.MediaType")]
+    [Arguments(FolderType.TvShowFolder, PlexMediaType.Movie, "FolderPathDTO.MediaType")]
+    [Arguments(FolderType.MusicFolder, PlexMediaType.MusicAlbum, "FolderPathDTO.MediaType")]
+    [Arguments(FolderType.PhotosFolder, PlexMediaType.PhotoImage, "FolderPathDTO.MediaType")]
+    [Arguments(FolderType.OtherVideosFolder, PlexMediaType.Movie, "FolderPathDTO.MediaType")]
+    [Arguments(FolderType.GamesVideosFolder, PlexMediaType.Movie, "FolderPathDTO.MediaType")]
     [Arguments(FolderType.MovieFolder, PlexMediaType.Unknown, "FolderPathDTO.MediaType")]
     [Arguments(FolderType.None, PlexMediaType.Movie, "FolderPathDTO.FolderType")]
     [Arguments(FolderType.Unknown, PlexMediaType.Movie, "FolderPathDTO.FolderType")]

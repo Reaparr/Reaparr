@@ -127,12 +127,6 @@ public class UpdateFolderPathEndpointUnitTests
     [Arguments(6, FolderType.MovieFolder, PlexMediaType.Movie)]
     [Arguments(7, FolderType.MovieFolder, PlexMediaType.Movie)]
     [Arguments(1, FolderType.DownloadFolder, PlexMediaType.Movie)]
-    [Arguments(2, FolderType.MovieFolder, PlexMediaType.TvShow)]
-    [Arguments(3, FolderType.TvShowFolder, PlexMediaType.Movie)]
-    [Arguments(4, FolderType.MusicFolder, PlexMediaType.MusicAlbum)]
-    [Arguments(5, FolderType.PhotosFolder, PlexMediaType.PhotoImage)]
-    [Arguments(6, FolderType.OtherVideosFolder, PlexMediaType.Movie)]
-    [Arguments(7, FolderType.GamesVideosFolder, PlexMediaType.Movie)]
     public async Task ShouldRejectRoleChangeWithoutPartialWrites_WhenFolderIsCanonicalDefault(
         int folderId,
         FolderType requestedFolderType,
@@ -229,19 +223,18 @@ public class UpdateFolderPathEndpointUnitTests
     }
 
     [Test]
-    [Arguments(FolderType.TvShowFolder, PlexMediaType.TvShow, false, true)]
-    [Arguments(FolderType.TvShowFolder, PlexMediaType.Movie, false, true)]
-    [Arguments(FolderType.MovieFolder, PlexMediaType.TvShow, false, true)]
-    [Arguments(FolderType.MovieFolder, PlexMediaType.Movie, true, true)]
-    [Arguments(FolderType.TvShowFolder, PlexMediaType.TvShow, false, false)]
-    [Arguments(FolderType.TvShowFolder, PlexMediaType.Movie, false, false)]
-    [Arguments(FolderType.MovieFolder, PlexMediaType.TvShow, false, false)]
-    [Arguments(FolderType.MovieFolder, PlexMediaType.Movie, true, false)]
+    [Arguments(FolderType.TvShowFolder, PlexMediaType.TvShow, false, true, PlexServerDeletionState.Active)]
+    [Arguments(FolderType.MovieFolder, PlexMediaType.Movie, true, true, PlexServerDeletionState.Active)]
+    [Arguments(FolderType.TvShowFolder, PlexMediaType.TvShow, false, false, PlexServerDeletionState.Active)]
+    [Arguments(FolderType.MovieFolder, PlexMediaType.Movie, true, false, PlexServerDeletionState.Active)]
+    [Arguments(FolderType.TvShowFolder, PlexMediaType.TvShow, false, true, PlexServerDeletionState.Pending)]
+    [Arguments(FolderType.DownloadFolder, PlexMediaType.None, false, false, PlexServerDeletionState.Failed)]
     public async Task ShouldPreserveLibraryDestinationRole_WhenAssignedFolderIsEdited(
         FolderType requestedFolderType,
         PlexMediaType requestedMediaType,
         bool accepted,
-        bool libraryEnabled
+        bool libraryEnabled,
+        PlexServerDeletionState serverState
     )
     {
         // Arrange
@@ -261,6 +254,13 @@ public class UpdateFolderPathEndpointUnitTests
         await db
             .PlexLibraries.Where(x => x.Id == libraryId)
             .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsEnabled, libraryEnabled), CancellationToken);
+        var serverId = await db.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
+        await db
+            .PlexServers.Where(x => x.Id == serverId)
+            .ExecuteUpdateAsync(x => x.SetProperty(s => s.DeletionState, serverState), CancellationToken);
+        (await db.PlexLibraries.AnyAsync(x => x.Id == libraryId, CancellationToken)).ShouldBe(
+            libraryEnabled && serverState == PlexServerDeletionState.Active
+        );
         if (accepted)
             SetupDirectoryStats(11);
 
@@ -268,10 +268,17 @@ public class UpdateFolderPathEndpointUnitTests
         var outcome = await TestEndpointHandleAsync(Request(11, requestedFolderType, requestedMediaType));
         var after = await db.FolderPaths.SingleAsync(x => x.Id == 11, CancellationToken);
         var assignment = await db
-            .PlexLibraries.IgnoreIsEnabledFilter()
+            .PlexLibraries.IgnoreQueryFilters()
             .Where(x => x.Id == libraryId)
             .Select(x => new { x.DefaultDestinationId, x.IsEnabled })
             .SingleAsync(CancellationToken);
+        await db
+            .PlexServers.IgnoreQueryFilters()
+            .Where(x => x.Id == serverId)
+            .ExecuteUpdateAsync(
+                x => x.SetProperty(s => s.DeletionState, PlexServerDeletionState.Active),
+                CancellationToken
+            );
         await db
             .PlexLibraries.IgnoreIsEnabledFilter()
             .Where(x => x.Id == libraryId)
@@ -298,7 +305,141 @@ public class UpdateFolderPathEndpointUnitTests
             Mock.Mock<ICommandExecutor>().Verify();
         }
         else
+        {
             result.Value.ShouldBeNull();
+            result
+                .Errors.ShouldHaveSingleItem()
+                .Message.ShouldBe("The folder role is required by a default or assigned owner.");
+            Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+            Mock.Mock<ITelemetry>()
+                .Verify(x => x.FolderPathChanged(It.IsAny<FolderPath>(), It.IsAny<TelemetryAction>()), Times.Never);
+        }
+    }
+
+    [Test]
+    [Arguments("library")]
+    [Arguments("sonarr")]
+    [Arguments("radarr")]
+    [Arguments("repurposed")]
+    [Arguments("deleted")]
+    public async Task ShouldNotOverwriteCompetingChanges_WhenFolderChangesDuringEnrichment(string change)
+    {
+        // Arrange
+        await SetupDatabase(44212, options =>
+        {
+            options.PlexMovieLibraryCount = 1;
+            options.SonarrIntegrationCount = 1;
+            options.RadarrIntegrationCount = 1;
+        });
+        var db = IDbContext;
+        var original = change is "sonarr" or "radarr"
+            ? NewFolder(11, FolderType.DownloadFolder, PlexMediaType.None)
+            : NewFolder(11, FolderType.MovieFolder, PlexMediaType.Movie);
+        db.FolderPaths.Add(original);
+        await db.SaveChangesAsync(CancellationToken);
+        var library = await db.PlexLibraries.SingleAsync(x => x.Type == PlexMediaType.Movie, CancellationToken);
+        var sonarr = await db.SonarrIntegrations.SingleAsync(CancellationToken);
+        var radarr = await db.RadarrIntegrations.SingleAsync(CancellationToken);
+        library.DefaultDestinationId.ShouldBeNull();
+        (await db.GetDestinationFolder(library.Id)).ShouldNotBeNull().Id.ShouldBe(2);
+        (sonarr.DownloadFolderId, radarr.DownloadFolderId).ShouldBe((1, 1));
+        var request =
+            change == "repurposed"
+                ? Request(11, FolderType.MovieFolder, PlexMediaType.Movie)
+                : Request(11, FolderType.TvShowFolder, PlexMediaType.TvShow);
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<EnrichFolderPathDirectoryStatsCommand>(c =>
+                        c.FolderPaths.Count == 1 && c.FolderPaths[0].Id == 11
+                    ),
+                    CancellationToken
+                )
+            )
+            .Returns(
+                async (EnrichFolderPathDirectoryStatsCommand command, CancellationToken token) =>
+                {
+                    var writer = IDbContext;
+                    var target = writer.FolderPaths.Where(x => x.Id == 11);
+                    var affected = change switch
+                    {
+                        "library" => await writer
+                            .PlexLibraries.Where(x => x.Id == library.Id)
+                            .ExecuteUpdateAsync(s => s.SetProperty(x => x.DefaultDestinationId, 11), token),
+                        "sonarr" => await writer
+                            .SonarrIntegrations.Where(x => x.Id == sonarr.Id)
+                            .ExecuteUpdateAsync(s => s.SetProperty(x => x.DownloadFolderId, 11), token),
+                        "radarr" => await writer
+                            .RadarrIntegrations.Where(x => x.Id == radarr.Id)
+                            .ExecuteUpdateAsync(s => s.SetProperty(x => x.DownloadFolderId, 11), token),
+                        "repurposed" => await target.ExecuteUpdateAsync(
+                            s =>
+                                s.SetProperty(x => x.FolderType, FolderType.MusicFolder)
+                                    .SetProperty(x => x.MediaType, PlexMediaType.MusicArtist),
+                            token
+                        ),
+                        "deleted" => await target.ExecuteDeleteAsync(token),
+                        _ => throw new ArgumentOutOfRangeException(nameof(change)),
+                    };
+                    affected.ShouldBe(1);
+                    return Result.Ok<List<FolderPathStorageObservation>>([
+                        new(command.FolderPaths.Single(), true, 10, 20),
+                    ]);
+                }
+            )
+            .Verifiable(Times.Once());
+
+        // Act
+        var outcome = await TestEndpointHandleAsync(request);
+
+        // Assert
+        outcome.IsValid.ShouldBeTrue();
+        outcome.StatusCode.ShouldBe(
+            change == "deleted" ? StatusCodes.Status404NotFound : StatusCodes.Status400BadRequest
+        );
+        var result = outcome.Response.ShouldNotBeNull();
+        result.IsSuccess.ShouldBeFalse();
+        result.Value.ShouldBeNull();
+        result.Errors.ShouldHaveSingleItem().Message.ShouldContain(change == "deleted" ? "11" : "folder role");
+        var persisted = IDbContext;
+        var after = await persisted.FolderPaths.SingleOrDefaultAsync(x => x.Id == 11, CancellationToken);
+        if (change == "deleted")
+            after.ShouldBeNull();
+        else
+        {
+            after.ShouldNotBeNull();
+            (after.DisplayName, after.DirectoryPath).ShouldBe((original.DisplayName, original.DirectoryPath));
+            (after.FolderType, after.MediaType).ShouldBe(
+                change == "repurposed"
+                    ? (FolderType.MusicFolder, PlexMediaType.MusicArtist)
+                    : (original.FolderType, original.MediaType)
+            );
+        }
+        var destinationId = await persisted
+            .PlexLibraries.Where(x => x.Id == library.Id)
+            .Select(x => x.DefaultDestinationId)
+            .SingleAsync(CancellationToken);
+        var sonarrFolderId = await persisted
+            .SonarrIntegrations.Where(x => x.Id == sonarr.Id)
+            .Select(x => x.DownloadFolderId)
+            .SingleAsync(CancellationToken);
+        var radarrFolderId = await persisted
+            .RadarrIntegrations.Where(x => x.Id == radarr.Id)
+            .Select(x => x.DownloadFolderId)
+            .SingleAsync(CancellationToken);
+        destinationId.ShouldBe(change == "library" ? 11 : library.DefaultDestinationId);
+        sonarrFolderId.ShouldBe(change == "sonarr" ? 11 : 1);
+        radarrFolderId.ShouldBe(change == "radarr" ? 11 : 1);
+        (await persisted.GetDestinationFolder(library.Id)).ShouldNotBeNull().Id.ShouldBe(change == "library" ? 11 : 2);
+        (await persisted.GetDownloadFolder(new IntegrationIdentity(IntegrationType.Sonarr, sonarr.Id))).Id.ShouldBe(
+            change == "sonarr" ? 11 : 1
+        );
+        (await persisted.GetDownloadFolder(new IntegrationIdentity(IntegrationType.Radarr, radarr.Id))).Id.ShouldBe(
+            change == "radarr" ? 11 : 1
+        );
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ITelemetry>()
+            .Verify(x => x.FolderPathChanged(It.IsAny<FolderPath>(), It.IsAny<TelemetryAction>()), Times.Never);
     }
 
     [Test]
@@ -572,18 +713,28 @@ public class UpdateFolderPathEndpointUnitTests
     }
 
     [Test]
-    public async Task ShouldNotPersistOrReportTelemetry_WhenDirectoryStatsFail()
+    [Arguments(2)]
+    [Arguments(11)]
+    public async Task ShouldNotPersistOrReportTelemetry_WhenDirectoryStatsFail(int id)
     {
         // Arrange
         await SetupDatabase(44211);
         var db = IDbContext;
-        var before = await db.FolderPaths.SingleAsync(x => x.Id == 2, CancellationToken);
+        db.FolderPaths.AddRange(
+            NewFolder(11, FolderType.DownloadFolder, PlexMediaType.None),
+            NewFolder(12, FolderType.DownloadFolder, PlexMediaType.None)
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        var before = await ReadConfiguration();
+        var request = Request(id, FolderType.MovieFolder, PlexMediaType.Movie);
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
                 x.Send(
                     It.Is<EnrichFolderPathDirectoryStatsCommand>(command =>
                         command.FolderPaths.Count == 1
-                        && command.FolderPaths[0].Id == before.Id
+                        && command.FolderPaths[0].Id == id
+                        && command.FolderPaths[0].FolderType == FolderType.MovieFolder
+                        && command.FolderPaths[0].MediaType == PlexMediaType.Movie
                         && command.FolderPaths[0].DirectoryPath == "/tmp/folder-role-new"
                         && command.FolderPaths[0].DisplayName == "Changed name"
                     ),
@@ -594,8 +745,7 @@ public class UpdateFolderPathEndpointUnitTests
             .Verifiable(Times.Once());
 
         // Act
-        var outcome = await TestEndpointHandleAsync(Request(2, before.FolderType, before.MediaType));
-        var after = await db.FolderPaths.SingleAsync(x => x.Id == 2, CancellationToken);
+        var outcome = await TestEndpointHandleAsync(request);
 
         // Assert
         outcome.IsValid.ShouldBeTrue();
@@ -604,12 +754,18 @@ public class UpdateFolderPathEndpointUnitTests
         (result.IsSuccess, result.Errors.Count).ShouldBe((false, 1));
         result.Errors.Single().Message.ShouldBe("Directory stats failed");
         result.Value.ShouldBeNull();
-        (after.Id, after.DisplayName, after.DirectoryPath, after.FolderType, after.MediaType).ShouldBe(
-            (before.Id, before.DisplayName, before.DirectoryPath, before.FolderType, before.MediaType)
-        );
-        Mock.Mock<ITelemetry>()
-            .Verify(x => x.FolderPathChanged(It.IsAny<FolderPath>(), TelemetryAction.Update), Times.Never);
+        (await ReadConfiguration()).ShouldBe(before);
+        (await db.GetDefaultDestinationFolderPath(PlexMediaType.Movie)).Id.ShouldBe(2);
+        Mock.Mock<ITelemetry>().VerifyNoOtherCalls();
         Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+
+        async Task<(int, string, string, FolderType, PlexMediaType)[]> ReadConfiguration()
+        {
+            using var read = IDbContext;
+            var folders = await read.FolderPaths.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+            return folders.Select(x => (x.Id, x.DisplayName, x.DirectoryPath, x.FolderType, x.MediaType)).ToArray();
+        }
     }
 
     private void SetupDirectoryStats(int folderId)

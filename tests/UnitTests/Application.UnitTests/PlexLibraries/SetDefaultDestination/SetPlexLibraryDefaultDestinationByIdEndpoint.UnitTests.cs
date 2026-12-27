@@ -1,3 +1,9 @@
+using System.Data.Common;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
+using Reaparr.Data;
+
 namespace Reaparr.Application.UnitTests;
 
 public class SetPlexLibraryDefaultDestinationByIdEndpointUnitTests
@@ -50,6 +56,143 @@ public class SetPlexLibraryDefaultDestinationByIdEndpointUnitTests
         var controlDestination = await dbContext.GetDestinationFolder(control.Id);
         controlDestination.ShouldNotBeNull();
         controlDestination.Id.ShouldBe(mediaType.ToDefaultDestinationFolderId());
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x =>
+                    x.PlexLibraryChanged(
+                        target.PlexServerId,
+                        target.Id,
+                        mediaType,
+                        It.Is<FolderPath>(f => f.Id == selected.Id)
+                    ),
+                Times.Once()
+            );
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldOnlyClearAnExistingOverride_WhenSelectingTheMovieDefault(bool hasOverride)
+    {
+        await SetupDatabase(54004, config => config.PlexServerCount = 2);
+        var db = IDbContext;
+        var servers = await db.PlexServers.OrderBy(x => x.Id).Select(x => x.Id).ToArrayAsync(CancellationToken);
+        var custom = new FolderPath(FolderType.MovieFolder, "Custom", "/media/custom")
+        {
+            MediaType = PlexMediaType.Movie,
+        };
+        db.FolderPaths.Add(custom);
+        await db.SaveChangesAsync(CancellationToken);
+        var libraries = FakeData.GetPlexLibrary(new Seed(54005), PlexMediaType.Movie).Generate(3);
+        var target = libraries[0];
+        target.PlexServerId = libraries[1].PlexServerId = servers[0];
+        libraries[2].PlexServerId = servers[1];
+        foreach (var library in libraries)
+            library.DefaultDestinationId = custom.Id;
+        if (!hasOverride)
+            target.DefaultDestinationId = null;
+        db.PlexLibraries.AddRange(libraries);
+        await db.SaveChangesAsync(CancellationToken);
+        var before = await ReadDestinations(db);
+        (await db.GetDestinationFolder(target.Id)).ShouldNotBeNull().Id.ShouldBe(hasOverride ? custom.Id : 2);
+
+        var response = await TestEndpointHandleAsync(
+            new SetPlexLibraryDefaultDestinationByIdEndpointRequest(target.Id, 2)
+        );
+
+        response.IsValid.ShouldBeTrue();
+        response.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        var result = response.Response.ShouldNotBeNull();
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        using var read = IDbContext;
+        (await ReadDestinations(read)).ShouldBe(
+            before.Select(x => x.Id == target.Id ? x with { DefaultDestinationId = null } : x).ToArray()
+        );
+        (await read.GetDestinationFolder(target.Id)).ShouldNotBeNull().Id.ShouldBe(2);
+        foreach (var control in libraries.Skip(1))
+            (await read.GetDestinationFolder(control.Id)).ShouldNotBeNull().Id.ShouldBe(custom.Id);
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x =>
+                    x.PlexLibraryChanged(
+                        target.PlexServerId,
+                        target.Id,
+                        PlexMediaType.Movie,
+                        It.Is<FolderPath>(f => f.Id == 2)
+                    ),
+                hasOverride ? Times.Once() : Times.Never()
+            );
+        Mock.Mock<ITelemetry>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldKeepPreviousDestination_WhenSelectedFolderChangesBeforeAssignment(bool deleted)
+    {
+        // Arrange
+        var (db, target, _) = await CreateLibraries(PlexMediaType.Movie);
+        var selected = new FolderPath(FolderType.MovieFolder, "Selected destination", "/media/selected")
+        {
+            MediaType = PlexMediaType.Movie,
+        };
+        db.FolderPaths.Add(selected);
+        await db.SaveChangesAsync(CancellationToken);
+        var before = await ReadDestinations(db);
+        before.Single(x => x.Id == target.Id).DefaultDestinationId.ShouldBe(2);
+        (await db.FolderPaths.SingleAsync(x => x.Id == selected.Id, CancellationToken)).FolderType.ShouldBe(
+            FolderType.MovieFolder
+        );
+        var options = new DbContextOptionsBuilder<ReaparrDbContext>();
+        options.ConfigureSqlite(db.DatabaseName, SqliteOpenMode.Memory);
+        options
+            .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking)
+            .AddInterceptors(new ChangeFolderBeforeAssignment(db, selected.Id, deleted));
+        await using var assigning = new ReaparrDbContext(
+            options.Options,
+            Mock.Container.Resolve<ILogger>(),
+            Mock.Container.Resolve<IPathProvider>(),
+            Mock.Container.Resolve<IAppRuntimeInfo>(),
+            db.DatabaseName
+        );
+
+        // Act
+        var response = await TestEndpointHandleAsync(
+            new SetPlexLibraryDefaultDestinationByIdEndpointRequest(target.Id, selected.Id),
+            services => services.AddSingleton<IReaparrDbContext>(assigning)
+        );
+
+        // Assert
+        response.IsValid.ShouldBeTrue();
+        response.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
+        var result = response.Response.ShouldNotBeNull();
+        result.IsSuccess.ShouldBeFalse();
+        result
+            .Errors.ShouldHaveSingleItem()
+            .Message.ShouldBe("The selected folder is not a compatible media destination.");
+        using var after = IDbContext;
+        (await ReadDestinations(after)).ShouldBe(before);
+        (await after.GetDestinationFolder(target.Id)).ShouldNotBeNull().Id.ShouldBe(2);
+        var changed = await after.FolderPaths.SingleOrDefaultAsync(x => x.Id == selected.Id, CancellationToken);
+        if (deleted)
+            changed.ShouldBeNull();
+        else
+        {
+            changed.ShouldNotBeNull();
+            (changed.FolderType, changed.MediaType).ShouldBe((FolderType.TvShowFolder, PlexMediaType.TvShow));
+        }
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x =>
+                    x.PlexLibraryChanged(
+                        It.IsAny<int>(),
+                        It.IsAny<int>(),
+                        It.IsAny<PlexMediaType>(),
+                        It.IsAny<FolderPath>()
+                    ),
+                Times.Never()
+            );
     }
 
     [Test]
@@ -183,6 +326,31 @@ public class SetPlexLibraryDefaultDestinationByIdEndpointUnitTests
             .OrderBy(x => x.Id)
             .Select(x => new DestinationState(x.Id, x.DefaultDestinationId))
             .ToArrayAsync(CancellationToken);
+
+    private sealed class ChangeFolderBeforeAssignment(IReaparrDbContext writer, int folderId, bool deleted)
+        : DbCommandInterceptor
+    {
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default
+        )
+        {
+            var folder = writer.FolderPaths.Where(x => x.Id == folderId);
+            var affected = deleted
+                ? await folder.ExecuteDeleteAsync(cancellationToken)
+                : await folder.ExecuteUpdateAsync(
+                    setters =>
+                        setters
+                            .SetProperty(x => x.FolderType, FolderType.TvShowFolder)
+                            .SetProperty(x => x.MediaType, PlexMediaType.TvShow),
+                    cancellationToken
+                );
+            affected.ShouldBe(1);
+            return result;
+        }
+    }
 
     private sealed record DestinationState(int Id, int? DefaultDestinationId);
 }

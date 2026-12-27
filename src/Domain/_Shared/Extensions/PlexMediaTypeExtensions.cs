@@ -54,6 +54,21 @@ public static class PlexMediaTypeExtensions
             _ => [],
         };
 
+    public static bool IsDestinationFolderType(this PlexMediaType mediaType, FolderType folderType) =>
+        (mediaType, folderType)
+            is
+                (PlexMediaType.Movie, FolderType.MovieFolder)
+                or
+                (PlexMediaType.TvShow, FolderType.TvShowFolder)
+                or
+                (PlexMediaType.MusicArtist, FolderType.MusicFolder)
+                or
+                (PlexMediaType.PhotoAlbum, FolderType.PhotosFolder)
+                or
+                (PlexMediaType.OtherVideos, FolderType.OtherVideosFolder)
+                or
+                (PlexMediaType.Games, FolderType.GamesVideosFolder);
+
     public static int ToDefaultDestinationFolderId(this PlexMediaType type)
     {
         return type switch

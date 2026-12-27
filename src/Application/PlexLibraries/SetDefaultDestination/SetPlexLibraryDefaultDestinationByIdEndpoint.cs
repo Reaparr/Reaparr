@@ -68,55 +68,38 @@ public class SetPlexLibraryDefaultDestinationByIdEndpoint
             return;
         }
 
-        if (folder.MediaType != library.Type || !IsDestinationFolderType(library.Type, folder.FolderType))
+        const string incompatible = "The selected folder is not a compatible media destination.";
+        if (folder.MediaType != library.Type || !library.Type.IsDestinationFolderType(folder.FolderType))
         {
-            await Send.FluentResult(
-                ResultExtensions.Create400BadRequestResult(
-                    "The selected folder is not a compatible media destination."
-                ),
-                ct
-            );
+            await Send.FluentResult(ResultExtensions.Create400BadRequestResult(incompatible), ct);
             return;
         }
 
-        if (library.DefaultDestinationId == req.FolderPathId)
+        var defaultId = library.Type.ToDefaultDestinationFolderId();
+        if ((library.DefaultDestinationId ?? defaultId) == req.FolderPathId)
         {
             await Send.FluentResult(Result.Ok(), ct);
             return;
         }
 
-        var plexLibraryDb = await _dbContext
-            .PlexLibraries.Where(x => x.Id == req.PlexLibraryId)
-            .ExecuteUpdateAsync(x => x.SetProperty(y => y.DefaultDestinationId, req.FolderPathId), ct);
+        // A concurrent edit can repurpose or delete the selected folder after the compatibility check.
+        int? overrideId = req.FolderPathId == defaultId ? null : req.FolderPathId;
+        var assigned = await _dbContext
+            .PlexLibraries.Where(x => x.Id == req.PlexLibraryId && x.Type == library.Type)
+            .Where(x =>
+                _dbContext.FolderPaths.Any(f =>
+                    f.Id == req.FolderPathId && f.MediaType == x.Type && f.FolderType == folder.FolderType
+                )
+            )
+            .ExecuteUpdateAsync(x => x.SetProperty(y => y.DefaultDestinationId, overrideId), ct);
 
-        if (plexLibraryDb == 0)
+        if (assigned == 0)
         {
-            await Send.FluentResult(
-                Result.Fail(
-                    "No library found with id {ReqPlexLibraryId} that could have its default folder destination updated",
-                    req.PlexLibraryId
-                ),
-                ct
-            );
+            await Send.FluentResult(ResultExtensions.Create400BadRequestResult(incompatible), ct);
             return;
         }
 
         _telemetry.PlexLibraryChanged(library.PlexServerId, req.PlexLibraryId, library.Type, folder);
         await Send.FluentResult(Result.Ok(), ct);
     }
-
-    private static bool IsDestinationFolderType(PlexMediaType mediaType, FolderType folderType) =>
-        (mediaType, folderType)
-            is
-                (PlexMediaType.Movie, FolderType.MovieFolder)
-                or
-                (PlexMediaType.TvShow, FolderType.TvShowFolder)
-                or
-                (PlexMediaType.MusicArtist, FolderType.MusicFolder)
-                or
-                (PlexMediaType.PhotoAlbum, FolderType.PhotosFolder)
-                or
-                (PlexMediaType.OtherVideos, FolderType.OtherVideosFolder)
-                or
-                (PlexMediaType.Games, FolderType.GamesVideosFolder);
 }

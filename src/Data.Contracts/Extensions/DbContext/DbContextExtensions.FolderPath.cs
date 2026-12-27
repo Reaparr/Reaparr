@@ -4,6 +4,33 @@ namespace Reaparr.Data.Contracts;
 
 public static partial class DbContextExtensions
 {
+    // A folder can be deleted or repurposed until the integration actually owns it. Validate the
+    // assignment under the same writer lock as the insert/update; staged changes cannot be replayed.
+    public static async Task<Result> SaveIntegrationWithDownloadFolderAsync(
+        this IReaparrDbContext dbContext,
+        int downloadFolderId,
+        CancellationToken ct
+    )
+    {
+        var valid = false;
+        var save = await dbContext.ExecuteTransactionOnceAsync(
+            async (db, token) =>
+            {
+                valid = await db.FolderPaths.AnyAsync(
+                    x => x.Id == downloadFolderId && x.FolderType == FolderType.DownloadFolder,
+                    token
+                );
+                if (valid)
+                    await db.SaveChangesAsync(token);
+            },
+            ct
+        );
+        if (save.IsCancelledOrFailed)
+            return save.LogIfFailed();
+
+        return valid ? save : ResultExtensions.Create400BadRequestResult("The selected download folder is invalid.");
+    }
+
     public static async Task<FolderPath> GetDownloadFolder(
         this IReaparrDbContext dbContext,
         IntegrationIdentity? integration = null
