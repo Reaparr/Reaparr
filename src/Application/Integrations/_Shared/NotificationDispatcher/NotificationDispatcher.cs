@@ -393,7 +393,7 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
                 : destination.Url;
         var request = new HttpRequestMessage(method, uri);
         request.Options.Set(NotificationRequest, true);
-        if (destination.HeaderName is { } header && destination.HeaderValue is { } headerValue)
+        if (destination.HeaderName is { Length: > 0 } header && destination.HeaderValue is { Length: > 0 } headerValue)
             request.Headers.Add(header, headerValue);
         return request;
     }
