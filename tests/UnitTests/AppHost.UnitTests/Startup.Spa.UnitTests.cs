@@ -13,17 +13,26 @@ public class StartupSpaUnitTests
     [Test]
     public async Task ShouldServeNavigationWithoutRewritingApiOrPostRequests()
     {
-        // Arrange: make index.html readable to distinguish a routing error from missing assets.
+        static IFileInfo CreateFile(string name, string content)
+        {
+            var bytes = Encoding.UTF8.GetBytes(content);
+            var file = new Mock<IFileInfo>();
+            file.SetupGet(x => x.Name).Returns(name);
+            file.SetupGet(x => x.Exists).Returns(true);
+            file.SetupGet(x => x.Length).Returns(bytes.Length);
+            file.SetupGet(x => x.LastModified).Returns(DateTimeOffset.UnixEpoch);
+            file.Setup(x => x.CreateReadStream()).Returns(() => new MemoryStream(bytes, writable: false));
+            return file.Object;
+        }
+
+        // Arrange
         const string page = "<html>Reaparr test page</html>";
-        var bytes = Encoding.UTF8.GetBytes(page);
-        var index = new Mock<IFileInfo>();
-        index.SetupGet(x => x.Exists).Returns(true);
-        index.SetupGet(x => x.Length).Returns(bytes.Length);
-        index.SetupGet(x => x.LastModified).Returns(DateTimeOffset.UnixEpoch);
-        index.Setup(x => x.CreateReadStream()).Returns(() => new MemoryStream(bytes, writable: false));
+        const string script = "export const current = true;";
         var files = new Mock<IFileProvider>();
         files.Setup(x => x.GetFileInfo(It.IsAny<string>())).Returns(new NotFoundFileInfo("missing"));
-        files.Setup(x => x.GetFileInfo("/index.html")).Returns(index.Object);
+        files.Setup(x => x.GetFileInfo("/index.html")).Returns(CreateFile("index.html", page));
+        files.Setup(x => x.GetFileInfo("/_nuxt/current.js")).Returns(CreateFile("current.js", script));
+        files.Setup(x => x.GetFileInfo("/_nuxt/builds/latest.json")).Returns(CreateFile("latest.json", "{}"));
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Services.AddSingleton(Mock.Of<ISpaStaticFileProvider>(x => x.FileProvider == files.Object));
@@ -43,10 +52,34 @@ public class StartupSpaUnitTests
         unmatchedPost.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         using var knownApi = await client.PostAsync("/api/test", null);
         (await knownApi.Content.ReadAsStringAsync()).ShouldBe("API response");
-        (await client.GetStringAsync("/library/42")).ShouldBe(page);
+        foreach (var path in new[] { "/settings/advanced", "/index.html" })
+        {
+            using var navigation = await client.GetAsync(path);
+            navigation.StatusCode.ShouldBe(HttpStatusCode.OK);
+            navigation.Headers.CacheControl.ShouldNotBeNull().NoStore.ShouldBeTrue();
+            (await navigation.Content.ReadAsStringAsync()).ShouldBe(page);
+        }
         using var head = new HttpRequestMessage(HttpMethod.Head, "/library/42");
         using var response = await client.SendAsync(head);
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        response.Content.Headers.ContentLength.ShouldBe(bytes.LongLength);
+        response.Headers.CacheControl.ShouldNotBeNull().NoStore.ShouldBeTrue();
+        response.Content.Headers.ContentLength.ShouldBe(Encoding.UTF8.GetByteCount(page));
+
+        using var latest = await client.GetAsync("/_nuxt/builds/latest.json");
+        latest.Headers.CacheControl.ShouldNotBeNull().NoStore.ShouldBeTrue();
+        (await latest.Content.ReadAsStringAsync()).ShouldBe("{}");
+        using var module = await client.GetAsync("/_nuxt/current.js");
+        module.StatusCode.ShouldBe(HttpStatusCode.OK);
+        module
+            .Content.Headers.ContentType.ShouldNotBeNull()
+            .MediaType.ShouldBeOneOf("text/javascript", "application/javascript");
+        (module.Headers.CacheControl?.NoStore).ShouldNotBe(true);
+        (await module.Content.ReadAsStringAsync()).ShouldBe(script);
+        foreach (var path in new[] { "/_nuxt/obsolete.js", "/_nuxt/missing", "/missing.js" })
+        {
+            using var missing = await client.GetAsync(path);
+            missing.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+            (missing.Content.Headers.ContentType?.MediaType).ShouldNotBe("text/html");
+        }
     }
 }
