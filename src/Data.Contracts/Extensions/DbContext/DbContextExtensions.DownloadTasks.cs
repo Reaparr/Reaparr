@@ -58,6 +58,7 @@ public static partial class DbContextExtensions
     public static async Task<Result<(string DownloadUrl, PlexServerToken plexServerToken)>> GetDownloadUrl(
         this IReaparrDbContext dbContext,
         int plexServerId,
+        int plexLibraryId,
         string fileLocationUrl,
         CancellationToken cancellationToken = default
     )
@@ -69,8 +70,8 @@ public static partial class DbContextExtensions
         var plexServerConnection = plexServerConnectionResult.Value;
         var plexServer = plexServerConnection.PlexServer;
 
-        var tokenResult = await dbContext.GetPlexServerTokenAsync(plexServerId, cancellationToken);
-        if (tokenResult.IsFailed)
+        var tokenResult = await dbContext.GetPlexLibraryTokenAsync(plexServerId, plexLibraryId, cancellationToken);
+        if (tokenResult.IsCancelledOrFailed)
         {
             _log.Here().Error("Could not find a valid token for server {ServerName}", plexServer?.Name ?? "Unknown");
             return tokenResult.ToResult();

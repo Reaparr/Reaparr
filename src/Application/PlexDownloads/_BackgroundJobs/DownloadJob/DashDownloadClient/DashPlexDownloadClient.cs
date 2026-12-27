@@ -91,8 +91,9 @@ public class DashPlexDownloadClient : IPlexDownloadClient
 
         if (downloadUrlResult.IsFailed)
         {
-            var status = downloadUrlResult.ToResult().IsServerUnreachable()
-                ? DownloadStatus.ServerUnreachable
+            var status =
+                downloadUrlResult.HasPlex401UnauthorizedError() ? DownloadStatus.AuthError
+                : downloadUrlResult.ToResult().IsServerUnreachable() ? DownloadStatus.ServerUnreachable
                 : DownloadStatus.SourceUnavailable;
             var statusResult = await SetDownloadStatusAsync(status, downloadUrlResult.ToResult());
             if (statusResult.IsFailed)

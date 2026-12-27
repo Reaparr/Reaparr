@@ -446,7 +446,11 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         file.Exists(completed.DownloadFilePath.RemoveReapTempSuffix()).ShouldBeFalse();
         (await container.DownloadTaskScheduler.IsDownloading(key, CancellationToken)).ShouldBeFalse();
         attempts.ShouldBe(2);
-        var expectedRequest = new GetDirectDownloadUrlCommand(key.PlexServerId, downloadTask.FileLocationUrl);
+        var expectedRequest = new GetDirectDownloadUrlCommand(
+            key.PlexServerId,
+            key.PlexLibraryId,
+            downloadTask.FileLocationUrl
+        );
         urlRequests.ToArray().ShouldBe([expectedRequest, expectedRequest]);
         server.ProbeRequestCount.ShouldBe(1);
         server.RequestedRanges.ToArray().ShouldBe([$"bytes={2 * 1024 * 1024}-{payload.Length - 1}"]);

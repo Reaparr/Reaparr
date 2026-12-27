@@ -168,7 +168,7 @@ describe('DownloadConfirmation - family destinations and preview lifetime', () =
 		expect(wrapper.text()).not.toContain('Downloading to:');
 		expect(wrapper.text()).toContain('/custom');
 		await wrapper.get('[data-cy="download-confirmation-submit"]').findAll('button')[0]!.trigger('click');
-		expect(previewRequests[1]).toEqual({ downloadMedias: selections, destinationFolderPathId: 0, customDestinationFolderPath: '/custom' });
+		expect(previewRequests[1]).toEqual({ downloadMedias: selections, destinationFolderPathId: null, customDestinationFolderPath: '/custom' });
 		expect(wrapper.emitted('download')).toEqual([[previewRequests[1]]]);
 	});
 

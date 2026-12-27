@@ -66,6 +66,7 @@ public class GetDownloadTaskByGuidEndpoint : Endpoint<GetDownloadTaskByGuidReque
         {
             var downloadUrl = await _dbContext.GetDownloadUrl(
                 downloadTask.PlexServerId,
+                downloadTask.PlexLibraryId,
                 downloadTask.FileLocationUrl,
                 ct
             );

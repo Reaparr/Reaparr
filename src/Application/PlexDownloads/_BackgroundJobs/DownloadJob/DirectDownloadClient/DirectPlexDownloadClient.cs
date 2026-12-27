@@ -108,10 +108,12 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         using var clientActivity = _telemetry.StartDirectDownload(downloadTask, _configuration.ChunkCount);
 
         var directUrlStopwatch = Stopwatch.StartNew();
-        var downloadUrlResult = await _commandExecutor.Send(
-            new GetDirectDownloadUrlCommand(downloadTask.PlexServerId, downloadTask.FileLocationUrl),
-            cancellationToken
+        var urlCommand = new GetDirectDownloadUrlCommand(
+            downloadTask.PlexServerId,
+            downloadTask.PlexLibraryId,
+            downloadTask.FileLocationUrl
         );
+        var downloadUrlResult = await _commandExecutor.Send(urlCommand, cancellationToken);
         _log.Here()
             .Debug(
                 "Resolved direct download URL for {MediaFileName} in {ElapsedMilliseconds} ms",
@@ -275,13 +277,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                         var attemptDownloadUrl = downloadUrl;
                         if (attempt > 0)
                         {
-                            var attemptUrlResult = await _commandExecutor.Send(
-                                new GetDirectDownloadUrlCommand(
-                                    downloadTask.PlexServerId,
-                                    downloadTask.FileLocationUrl
-                                ),
-                                token
-                            );
+                            var attemptUrlResult = await _commandExecutor.Send(urlCommand, token);
                             if (!attemptUrlResult.IsSuccess)
                                 return attemptUrlResult.ToResult();
 

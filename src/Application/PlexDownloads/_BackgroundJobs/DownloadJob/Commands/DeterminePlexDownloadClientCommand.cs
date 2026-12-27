@@ -10,7 +10,7 @@ public class DeterminePlexDownloadClientCommandValidator : AbstractValidator<Det
     public DeterminePlexDownloadClientCommandValidator()
     {
         RuleFor(x => x.DownloadTaskKey).Must(key => key is { IsValid: true });
-        RuleFor(x => x.DecisionRequest).NotNull();
+        RuleFor(x => x.DecisionRequest).Must(request => request is { PlexApiRatingKey: > 0 });
     }
 }
 
@@ -53,7 +53,7 @@ public class DeterminePlexDownloadClientCommandHandler
             return Result.Ok(PlexDownloadClientType.Direct);
 
         var decisionResult = await _commandExecutor.Send(
-            new GetDashTranscodeDecisionCommand(plexServerId, command.DecisionRequest),
+            new GetDashTranscodeDecisionCommand(plexServerId, command.DownloadTaskKey.PlexLibraryId, command.DecisionRequest),
             cancellationToken
         );
 

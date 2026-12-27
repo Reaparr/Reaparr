@@ -89,7 +89,9 @@ public class GetTranscodeUrlCommandHandlerUnitTests : BaseUnitTest<GetTranscodeU
             .Setup(x =>
                 x.Send(
                     It.Is<GetDashTranscodeDecisionCommand>(c =>
-                        c.PlexServerId == file.PlexServerId && c.DecisionRequest == command.DecisionRequest
+                        c.PlexServerId == file.PlexServerId
+                        && c.PlexLibraryId == file.PlexLibraryId
+                        && c.DecisionRequest == command.DecisionRequest
                     ),
                     CancellationToken
                 )
@@ -149,6 +151,133 @@ public class GetTranscodeUrlCommandHandlerUnitTests : BaseUnitTest<GetTranscodeU
     }
 
     [Test]
+    [Arguments("shared")]
+    [Arguments("main-only")]
+    [Arguments("no-access")]
+    [Arguments("revoked-during-decision")]
+    [Arguments("revoked-during-metadata")]
+    [Arguments("rotated-during-metadata")]
+    public async Task ShouldKeepTheAuthorizedDecisionAccountForTheManifest(string access)
+    {
+        // Arrange
+        await SetupDatabase(4197, config =>
+        {
+            config.PlexAccountCount = 2;
+            config.MovieDownloadTasksCount = 1;
+            config.PlexTvShowLibraryCount = 1;
+        });
+        var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var secondary = await db.PlexAccounts.OrderBy(x => x.Id).LastAsync(CancellationToken);
+        await db
+            .PlexAccounts.Where(x => x.Id == secondary.Id)
+            .ExecuteUpdateAsync(update => update.SetProperty(x => x.IsMain, false), CancellationToken);
+        await db.PlexAccountServers.ExecuteUpdateAsync(
+            update => update.SetProperty(x => x.AuthToken, x => x.PlexAccountId == secondary.Id ? "secondary" : "main"),
+            CancellationToken
+        );
+        var grants = db.PlexAccountLibraries.Where(x => x.PlexLibraryId == file.PlexLibraryId);
+        var secondaryGrant = grants.Where(x => x.PlexAccountId == secondary.Id);
+        if (access == "no-access")
+            (await grants.ExecuteDeleteAsync(CancellationToken)).ShouldBe(2);
+        else if (access == "main-only")
+            (await secondaryGrant.ExecuteDeleteAsync(CancellationToken)).ShouldBe(1);
+        var requests = new List<HttpRequestMessage>();
+        var manifests = new List<Uri>();
+        var transport = PlexApiHttpClientFixture.CreateStrictHandler(
+            async (request, ct) =>
+            {
+                var path = request.RequestUri!.AbsolutePath;
+                if (path == "/video/:/transcode/universal/start.mpd")
+                {
+                    manifests.Add(request.RequestUri);
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(MANIFEST) };
+                }
+                requests.Add(request);
+                if (path == "/library/metadata/56828")
+                {
+                    if (access == "revoked-during-metadata")
+                        (await secondaryGrant.ExecuteDeleteAsync(ct)).ShouldBe(1);
+                    if (access == "rotated-during-metadata")
+                        (await db.PlexAccountServers
+                            .Where(x => x.PlexAccountId == secondary.Id && x.PlexServerId == file.PlexServerId)
+                            .ExecuteUpdateAsync(update => update.SetProperty(x => x.AuthToken, "rotated"), ct)).ShouldBe(1);
+                    return new
+                    {
+                        MediaContainer = new
+                        {
+                            Metadata = new[]
+                            {
+                                new { ratingKey = "56828", Media = new[] { new { id = 71, Part = new[] { new { id = 83 } } } } },
+                            },
+                        },
+                    }.ToJsonHttpResponse(request, HttpStatusCode.OK);
+                }
+                if (access == "revoked-during-decision")
+                    (await secondaryGrant.ExecuteDeleteAsync(ct)).ShouldBe(1);
+                return FakePlexApiData.GetMakeDecisionMediaContainer().ToJsonHttpResponse(request, HttpStatusCode.OK);
+            }
+        );
+        var decision = new GetDashTranscodeDecisionCommandHandler(
+            Log,
+            db,
+            PlexApiHttpClientFixture.CreateDirectFactory(transport.Object),
+            Mock.Mock<IEventPublisher>().Object
+        );
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<GetDashTranscodeDecisionCommand>(), It.IsAny<CancellationToken>()))
+            .Returns((GetDashTranscodeDecisionCommand request, CancellationToken ct) => decision.ExecuteAsync(request, ct));
+        Mock.Mock<IHttpClientFactory>()
+            .Setup(x => x.CreateClient(It.IsAny<string>()))
+            .Returns(() => new HttpClient(transport.Object, disposeHandler: false));
+        var command = new GetTranscodeUrlCommand
+        {
+            DownloadTaskKey = file.ToKey(),
+            DecisionRequest = new TranscodeDecisionRequest(56828, 71, 83),
+        };
+
+        // Act
+        var result = await Sut.ExecuteAsync(command, CancellationToken);
+
+        // Assert
+        var initial = access == "main-only" ? "main" : "secondary";
+        var expected = access == "rotated-during-metadata" ? "rotated" : initial;
+        if (access == "no-access")
+            requests.ShouldBeEmpty();
+        else if (access == "revoked-during-metadata")
+        {
+            var metadata = requests.ShouldHaveSingleItem();
+            metadata.RequestUri!.AbsolutePath.ShouldBe("/library/metadata/56828");
+            metadata.Headers.GetValues("X-Plex-Token").Single().ShouldBe(initial);
+        }
+        else
+        {
+            requests.Select(x => x.RequestUri!.AbsolutePath).ShouldBe([
+                "/library/metadata/56828",
+                "/video/:/transcode/universal/decision",
+            ]);
+            requests.Select(x => x.Headers.GetValues("X-Plex-Token").Single()).ShouldBe([initial, expected]);
+        }
+        if (access is "no-access" or "revoked-during-decision" or "revoked-during-metadata")
+        {
+            result.IsFailed.ShouldBeTrue();
+            result.Errors.Count.ShouldBe(1);
+            result.HasPlex401UnauthorizedError().ShouldBeTrue();
+            manifests.ShouldBeEmpty();
+            return;
+        }
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        var sent = requests.Last();
+        var manifest = manifests.Single();
+        new Uri(result.Value.DownloadUrl).ShouldBe(manifest);
+        var query = System.Web.HttpUtility.ParseQueryString(manifest.Query);
+        query["X-Plex-Token"].ShouldBe(expected);
+        query["session"].ShouldNotBeNullOrEmpty();
+        query["session"].ShouldBe(System.Web.HttpUtility.ParseQueryString(sent.RequestUri!.Query)["transcodeSessionId"]);
+    }
+
+    [Test]
     [Arguments(MANIFEST, HttpStatusCode.OK, true)]
     [Arguments("<MPD>", HttpStatusCode.OK, false)]
     [Arguments("<!DOCTYPE MPD [<!ENTITY x 'abc'>]><MPD>&x;</MPD>", HttpStatusCode.OK, false)]
@@ -167,6 +296,7 @@ public class GetTranscodeUrlCommandHandlerUnitTests : BaseUnitTest<GetTranscodeU
             config.MovieDownloadTasksCount = 1;
         });
         var file = await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
+        var accountId = await IDbContext.PlexAccounts.Select(x => x.Id).SingleAsync(CancellationToken);
         var command = new GetTranscodeUrlCommand
         {
             DownloadTaskKey = file.ToKey(),
@@ -176,7 +306,9 @@ public class GetTranscodeUrlCommandHandlerUnitTests : BaseUnitTest<GetTranscodeU
             .Setup(x =>
                 x.Send(
                     It.Is<GetDashTranscodeDecisionCommand>(c =>
-                        c.PlexServerId == file.PlexServerId && c.DecisionRequest == command.DecisionRequest
+                        c.PlexServerId == file.PlexServerId
+                        && c.PlexLibraryId == file.PlexLibraryId
+                        && c.DecisionRequest == command.DecisionRequest
                     ),
                     CancellationToken
                 )
@@ -187,6 +319,7 @@ public class GetTranscodeUrlCommandHandlerUnitTests : BaseUnitTest<GetTranscodeU
                     {
                         MediaIndex = 1,
                         PartIndex = 2,
+                        PlexAccountId = accountId,
                         GeneralDecisionCode = "2013",
                         GeneralDecisionText = "Remote playback requires a pass",
                         TranscodeDecisionCode = "unknown",
