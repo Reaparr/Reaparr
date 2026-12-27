@@ -3,16 +3,20 @@ namespace Reaparr.Application.UnitTests;
 public class DeterminePlexDownloadClientCommandUnitTests : BaseCommandUnitTest<DeterminePlexDownloadClientCommand>
 {
     [Test]
-    public async Task ShouldReturnDirect_WhenStreamDownloaderIsDisabled()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldReturnDirect_WhenStreamDownloaderIsDisabled(bool otherVideo)
     {
         // Arrange
         await SetupDatabase(91101, config =>
         {
-            config.PlexServerCount = 1;
-            config.MovieDownloadTasksCount = 1;
+            config.MovieDownloadTasksCount = otherVideo ? 0 : 1;
+            config.OtherVideoDownloadTasksCount = otherVideo ? 1 : 0;
         });
 
-        var downloadTask = IDbContext.DownloadTaskMovieFile.First();
+        DownloadTaskFileBase downloadTask = otherVideo
+            ? await IDbContext.DownloadTaskOtherVideoFiles.SingleAsync(CancellationToken)
+            : await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
 
         Mock.Mock<IServerSettingsModule>()
             .Setup(x => x.GetAllowStreamDownloader(It.IsAny<string>()))
@@ -34,6 +38,48 @@ public class DeterminePlexDownloadClientCommandUnitTests : BaseCommandUnitTest<D
                 x => x.Send(It.IsAny<GetDashTranscodeDecisionCommand>(), It.IsAny<CancellationToken>()),
                 Times.Never()
             );
+    }
+
+    [Test]
+    public async Task ShouldCancelBeforeRequestingAStream_WhenOtherVideoMetadataIsCancelled()
+    {
+        // Arrange
+        await SetupDatabase(91106, config => config.OtherVideoDownloadTasksCount = 1);
+        var file = await IDbContext.DownloadTaskOtherVideoFiles.SingleAsync(CancellationToken);
+        var machineId = await IDbContext.GetPlexServerMachineIdentifierById(file.PlexServerId);
+        Mock.Mock<IServerSettingsModule>()
+            .Setup(x => x.GetAllowStreamDownloader(machineId))
+            .Returns(true)
+            .Verifiable(Times.Once());
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<GetDashTranscodeDecisionCommand>(c =>
+                        c.PlexServerId == file.PlexServerId
+                        && c.PlexLibraryId == file.PlexLibraryId
+                        && c.DecisionRequest == new TranscodeDecisionRequest(file)
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(
+                ResultExtensions
+                    .TaskIsCancelled(nameof(GetDashTranscodeDecisionCommand))
+                    .ToResult<GetDashTranscodeDecisionResult>()
+            )
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync<PlexDownloadClientType>(
+            new DeterminePlexDownloadClientCommand(file.ToKey(), new TranscodeDecisionRequest(file))
+        );
+
+        // Assert
+        result.IsCancelled.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        Mock.Mock<IServerSettingsModule>().Verify();
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
     }
 
     [Test]
@@ -100,16 +146,20 @@ public class DeterminePlexDownloadClientCommandUnitTests : BaseCommandUnitTest<D
     }
 
     [Test]
-    public async Task ShouldReturnDash_WhenTranscodeUrlDoesNotSuggestDirect()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldReturnDash_WhenTranscodeUrlDoesNotSuggestDirect(bool otherVideo)
     {
         // Arrange
         await SetupDatabase(91103, config =>
         {
-            config.PlexServerCount = 1;
-            config.MovieDownloadTasksCount = 1;
+            config.MovieDownloadTasksCount = otherVideo ? 0 : 1;
+            config.OtherVideoDownloadTasksCount = otherVideo ? 1 : 0;
         });
 
-        var downloadTask = IDbContext.DownloadTaskMovieFile.First();
+        DownloadTaskFileBase downloadTask = otherVideo
+            ? await IDbContext.DownloadTaskOtherVideoFiles.SingleAsync(CancellationToken)
+            : await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
         var selection = new TranscodeDecisionRequest(downloadTask);
 
         Mock.Mock<IServerSettingsModule>()
@@ -125,7 +175,7 @@ public class DeterminePlexDownloadClientCommandUnitTests : BaseCommandUnitTest<D
                         && c.PlexLibraryId == downloadTask.PlexLibraryId
                         && c.DecisionRequest == selection
                     ),
-                    It.IsAny<CancellationToken>()
+                    CancellationToken
                 )
             )
             .ReturnsAsync(
