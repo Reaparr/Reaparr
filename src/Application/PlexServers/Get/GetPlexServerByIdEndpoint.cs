@@ -15,13 +15,13 @@ public class GetPlexServerByIdEndpoint : Endpoint<GetPlexServerByIdEndpointReque
     private readonly ILogger _log;
     private readonly IReaparrDbContext _dbContext;
 
-    private readonly IServerSettingsModule _settings;
+    private readonly IUserSettings _settings;
     private readonly TimeProvider _clock;
 
     public GetPlexServerByIdEndpoint(
         ILogger log,
         IReaparrDbContext dbContext,
-        IServerSettingsModule settings,
+        IUserSettings settings,
         TimeProvider clock
     )
     {

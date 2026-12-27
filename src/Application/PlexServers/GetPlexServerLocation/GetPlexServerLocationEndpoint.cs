@@ -15,9 +15,21 @@ public sealed class GetPlexServerLocationEndpoint
 {
     private readonly ICommandExecutor _commands;
 
-    public GetPlexServerLocationEndpoint(ICommandExecutor commands)
+    private readonly IUserSettings _settings;
+    private readonly IReaparrDbContext _db;
+    private readonly IDownloadQueue _queue;
+
+    public GetPlexServerLocationEndpoint(
+        ICommandExecutor commands,
+        IUserSettings settings,
+        IReaparrDbContext db,
+        IDownloadQueue queue
+    )
     {
         _commands = commands;
+        _settings = settings;
+        _db = db;
+        _queue = queue;
     }
 
     public override void Configure()
@@ -31,7 +43,28 @@ public sealed class GetPlexServerLocationEndpoint
 
     public override async Task HandleAsync(GetPlexServerLocationRequest req, CancellationToken ct)
     {
+        // A first successful lookup can replace the fallback clock while a transfer is running.
+        var automatic = _settings
+            .ServerSettings.Data.Where(x => x.DownloadSchedule is { Enabled: true, UseReaparrTime: false })
+            .Select(x => x.MachineIdentifier)
+            .ToList();
+        var previous =
+            automatic.Count == 0
+                ? null
+                : await _db
+                    .PlexServers.Where(x => x.Id == req.PlexServerId && automatic.Contains(x.MachineIdentifier))
+                    .Select(x => new { x.LocationTimeZone })
+                    .SingleOrDefaultAsync(CancellationToken.None);
         var result = await _commands.Send(new GetPlexServerLocationCommand(req.PlexServerId), ct);
+        if (
+            previous is not null
+            && result is { IsSuccess: true, Value.TimeZone: { } zone }
+            && previous.LocationTimeZone != zone
+        )
+        {
+            (await _queue.CheckDownloadQueue([req.PlexServerId], CancellationToken.None)).LogIfFailed();
+            (await _commands.Send(new UpdateScheduledDownloadLimitsCommand(), CancellationToken.None)).LogIfFailed();
+        }
         await Send.FluentResult(result, ct);
     }
 }

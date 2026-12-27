@@ -3,7 +3,6 @@ using Autofac.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
 using Reaparr.FileSystem.Contracts;
-using Reaparr.Settings.Contracts;
 
 namespace Reaparr.IntegrationTests;
 
@@ -118,9 +117,6 @@ public class BaseContainer : IDisposable
                 config.FileSystemOptions.Invoke(fileSystem, dbContext);
             }
 
-            if (config.DownloadSpeedLimitInKib > 0)
-                await container.SetDownloadSpeedLimit(config.DownloadSpeedLimitInKib);
-
             return container;
         }
         catch
@@ -175,8 +171,6 @@ public class BaseContainer : IDisposable
 
     public IPathProvider PathProvider => Resolve<IPathProvider>();
 
-    public ReaparrDbContext ReaparrDbContext => Resolve<ReaparrDbContext>();
-
     public IScheduler BackgroundJobScheduler => Resolve<IScheduler>();
 
     public IDownloadTaskScheduler DownloadTaskScheduler => Resolve<IDownloadTaskScheduler>();
@@ -187,19 +181,7 @@ public class BaseContainer : IDisposable
 
     public MockProgressHubService MockProgressHubService => (MockProgressHubService)Resolve<IProgressHubService>();
 
-    public IServerSettingsModule GetServerSettings => Resolve<IServerSettingsModule>();
-
     public IReaparrDbContext DbContext => Resolve<IReaparrDbContext>();
-
-    private async Task SetDownloadSpeedLimit(int downloadSpeedLimitInKib)
-    {
-        var machineIdentifiers = await ReaparrDbContext
-            .PlexServers.Select(server => server.MachineIdentifier)
-            .ToListAsync();
-        var settings = GetServerSettings;
-        foreach (var machineIdentifier in machineIdentifiers)
-            settings.SetDownloadSpeedLimit(machineIdentifier, downloadSpeedLimitInKib);
-    }
 
     public T Resolve<T>()
         where T : notnull => _lifeTimeScope.Resolve<T>();

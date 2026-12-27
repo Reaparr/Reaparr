@@ -95,7 +95,7 @@ public static partial class FakeData
             .StrictMode(true)
             .RuleFor(x => x.MachineIdentifier, f => f.Finance.BitcoinAddress())
             .Ignore(x => x.PlexServerName)
-            .RuleFor(x => x.DownloadSpeedLimit, _ => 0)
+            .RuleFor(x => x.DownloadSchedule, _ => null)
             .RuleFor(x => x.AllowStreamDownloader, f => f.Random.Bool());
 
     private static readonly Faker<NetworkSettingsModule> _networkSettingsFaker = new Faker<NetworkSettingsModule>()
@@ -155,24 +155,12 @@ public static partial class FakeData
         var config = UnitTestDataConfig.FromOptions(options);
 
         return _serverSettingsFaker
-            .RuleFor(
-                x => x.Data,
-                _ => GetPlexServerSettingsModel(seed, options).Generate(config.PlexServerSettingsCount)
-            )
+            .RuleFor(x => x.Data, _ => GetPlexServerSettingsModel(seed).Generate(config.PlexServerSettingsCount))
             .UseSeed(seed.Next());
     }
 
-    public static Faker<PlexServerSettingItemModule> GetPlexServerSettingsModel(
-        Seed seed,
-        Action<UnitTestDataConfig>? options = null
-    )
-    {
-        var config = UnitTestDataConfig.FromOptions(options);
-
-        return _plexServerSettingItemFaker
-            .RuleFor(x => x.DownloadSpeedLimit, _ => config.DownloadSpeedLimitInKib)
-            .UseSeed(seed.Next());
-    }
+    public static Faker<PlexServerSettingItemModule> GetPlexServerSettingsModel(Seed seed) =>
+        _plexServerSettingItemFaker.UseSeed(seed.Next());
 
     public static Faker<NetworkSettingsModule> GetNetworkSettings(Seed seed) =>
         _networkSettingsFaker.UseSeed(seed.Next());

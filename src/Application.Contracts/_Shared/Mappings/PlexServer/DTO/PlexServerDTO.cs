@@ -55,4 +55,11 @@ public class PlexServerDTO
     public ServerDownloadScheduleStatusDTO? DownloadScheduleStatus { get; set; }
 }
 
-public sealed record ServerDownloadScheduleStatusDTO(string? TimeZone, bool IsAllowed, DateTimeOffset? NextChangeAt);
+public sealed record ServerDownloadScheduleStatusDTO(
+    string? TimeZone,
+    bool IsAllowed,
+    DateTimeOffset? NextChangeAt,
+    int? LimitKb,
+    bool UsesFallbackTimeZone,
+    bool IsCustom
+);

@@ -126,8 +126,10 @@ public class UpdateScheduledDownloadLimitsJobUnitTests : BaseUnitTest<UpdateSche
 
     [Test]
     [Arguments("2026-10-04T18:00:00Z", "2026-10-04T18:15:00Z")]
-    [Arguments("2026-10-04T18:15:01Z", "2026-10-04T18:45:00Z")]
-    public void ShouldFireAtBothLocalHalfHourBoundaries_WhenTheTimezoneHasAQuarterHourOffset(
+    [Arguments("2026-10-04T18:15:01Z", "2026-10-04T18:30:00Z")]
+    [Arguments("2026-10-04T18:30:01Z", "2026-10-04T18:45:00Z")]
+    [Arguments("2026-10-04T18:45:01Z", "2026-10-04T19:00:00Z")]
+    public void ShouldCoverBothServerAndLocalHalfHourBoundaries_WhenTheTimezoneHasAQuarterHourOffset(
         string after,
         string expected
     )

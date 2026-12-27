@@ -22,7 +22,7 @@ public class DownloadJob : IJob
     private readonly IIndex<PlexDownloadClientType, IPlexDownloadClient> _plexDownloadClientFactory;
     private readonly ITelemetry _telemetry;
     private readonly IHostApplicationLifetime _appLifetime;
-    private readonly IServerSettingsModule _serverSettings;
+    private readonly IUserSettings _settings;
     private readonly TimeProvider _timeProvider;
 
     public DownloadJob(
@@ -33,7 +33,7 @@ public class DownloadJob : IJob
         IEventPublisher eventPublisher,
         IIndex<PlexDownloadClientType, IPlexDownloadClient> plexDownloadClientFactory,
         IHostApplicationLifetime appLifetime,
-        IServerSettingsModule serverSettings,
+        IUserSettings settings,
         TimeProvider timeProvider,
         ITelemetry telemetry
     )
@@ -45,7 +45,7 @@ public class DownloadJob : IJob
         _eventPublisher = eventPublisher;
         _plexDownloadClientFactory = plexDownloadClientFactory;
         _appLifetime = appLifetime;
-        _serverSettings = serverSettings;
+        _settings = settings;
         _timeProvider = timeProvider;
         _telemetry = telemetry;
     }
@@ -87,7 +87,7 @@ public class DownloadJob : IJob
             if (
                 await ServerDownloadCalendar.IsHeldAsync(
                     _dbContext,
-                    _serverSettings,
+                    _settings,
                     _timeProvider,
                     downloadTaskKey.PlexServerId
                 )
@@ -147,7 +147,7 @@ public class DownloadJob : IJob
                 cancellationToken.IsCancellationRequested
                 || await ServerDownloadCalendar.IsHeldAsync(
                     _dbContext,
-                    _serverSettings,
+                    _settings,
                     _timeProvider,
                     downloadTask.PlexServerId
                 )

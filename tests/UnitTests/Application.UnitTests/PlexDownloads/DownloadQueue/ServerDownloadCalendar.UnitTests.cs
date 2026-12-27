@@ -13,250 +13,20 @@ public class ServerDownloadCalendarUnitTests
     }
 
     [Test]
-    public void ShouldBeValid_WhenDisabledWithNoWindows()
-    {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = false,
-            TimeZone = null,
-            Windows = [],
-        };
-
-        // Act
-        var isValid = ServerDownloadCalendar.IsValid(schedule);
-
-        // Assert
-        isValid.ShouldBeTrue();
-    }
-
-    [Test]
-    public void ShouldBeValid_WhenDisabledWithValidWindows()
-    {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = false,
-            TimeZone = "Europe/Amsterdam",
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = [1, 7],
-                    FromMinute = 23 * 60,
-                    UntilMinute = 6 * 60,
-                },
-            ],
-        };
-
-        // Act
-        var isValid = ServerDownloadCalendar.IsValid(schedule);
-
-        // Assert
-        isValid.ShouldBeTrue();
-    }
-
-    [Test]
-    public void ShouldBeInvalid_WhenWindowsListIsNull()
-    {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = true,
-            TimeZone = null,
-            Windows = null!,
-        };
-
-        // Act
-        var isValid = ServerDownloadCalendar.IsValid(schedule);
-
-        // Assert
-        isValid.ShouldBeFalse();
-    }
-
-    [Test]
-    public void ShouldBeInvalid_WhenWindowItemIsNull()
-    {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = true,
-            TimeZone = null,
-            Windows = [null!],
-        };
-
-        // Act
-        var isValid = ServerDownloadCalendar.IsValid(schedule);
-
-        // Assert
-        isValid.ShouldBeFalse();
-    }
-
-    [Test]
-    [Arguments(true)]
     [Arguments(false)]
-    public void ShouldBeInvalid_WhenDaysAreNullOrEmpty(bool missing)
+    [Arguments(true)]
+    public void ShouldValidateEvenDisabledOverridesAndAcceptEmptyWeeks(bool enabled)
     {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = true,
-            TimeZone = null,
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = missing ? null! : [],
-                    FromMinute = 0,
-                    UntilMinute = 60,
-                },
-            ],
-        };
-
-        // Act
-        var isValid = ServerDownloadCalendar.IsValid(schedule);
-
-        // Assert
-        isValid.ShouldBeFalse();
-    }
-
-    [Test]
-    [Arguments(0)]
-    [Arguments(8)]
-    public void ShouldBeInvalid_WhenIsoDayIsOutOfRange(int day)
-    {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = true,
-            TimeZone = null,
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = [day],
-                    FromMinute = 0,
-                    UntilMinute = 60,
-                },
-            ],
-        };
-
-        // Act
-        var isValid = ServerDownloadCalendar.IsValid(schedule);
-
-        // Assert
-        isValid.ShouldBeFalse();
-    }
-
-    [Test]
-    [Arguments(-1, 60)]
-    [Arguments(0, 1441)]
-    [Arguments(60, 60)]
-    [Arguments(1440, 1440)]
-    [Arguments(0, 0)]
-    public void ShouldBeInvalid_WhenTimesAreMalformed(int fromMinute, int untilMinute)
-    {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = true,
-            TimeZone = null,
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = [1],
-                    FromMinute = fromMinute,
-                    UntilMinute = untilMinute,
-                },
-            ],
-        };
-
-        // Act
-        var isValid = ServerDownloadCalendar.IsValid(schedule);
-
-        // Assert
-        isValid.ShouldBeFalse();
-    }
-
-    [Test]
-    public void ShouldBeInvalid_WhenEnabledWithNoWindows()
-    {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = true,
-            TimeZone = null,
-            Windows = [],
-        };
-
-        // Act
-        var isValid = ServerDownloadCalendar.IsValid(schedule);
-
-        // Assert
-        isValid.ShouldBeFalse();
-    }
-
-    [Test]
-    public void ShouldBeInvalid_WhenOverrideZoneIsUnknown()
-    {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = true,
-            TimeZone = "Not/AZone",
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = [1],
-                    FromMinute = 0,
-                    UntilMinute = 60,
-                },
-            ],
-        };
-
-        // Act
-        var isValid = ServerDownloadCalendar.IsValid(schedule);
-
-        // Assert
-        isValid.ShouldBeFalse();
-    }
-
-    [Test]
-    public void ShouldEvaluateToNull_WhenScheduleIsNull()
-    {
-        // Act
-        var status = ServerDownloadCalendar.Evaluate(
-            null,
-            "Europe/Amsterdam",
-            DateTimeOffset.Parse("2026-01-12T22:00:00Z")
-        );
-
-        // Assert
-        status.ShouldBeNull();
-    }
-
-    [Test]
-    public void ShouldEvaluateToNull_WhenScheduleIsDisabled()
-    {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = false,
-            TimeZone = null,
-            Windows = [],
-        };
-
-        // Act
-        var status = ServerDownloadCalendar.Evaluate(
-            schedule,
-            "Europe/Amsterdam",
-            DateTimeOffset.Parse("2026-01-12T22:00:00Z")
-        );
-
-        // Assert
-        status.ShouldBeNull();
+        var schedule = new ServerDownloadSchedule { Enabled = enabled };
+        ServerDownloadCalendar.IsValid(schedule).ShouldBeTrue();
+        ServerDownloadCalendar.IsValid(schedule with { Days = null! }).ShouldBeFalse();
+        ServerDownloadCalendar.IsValid(schedule with { Days = new() { ["Sunday"] = null! } }).ShouldBeFalse();
+        ServerDownloadCalendar
+            .IsValid(schedule with { Days = new() { ["Monday"] = new() { ["09:15"] = 1 } } })
+            .ShouldBeFalse();
+        ServerDownloadCalendar
+            .IsValid(schedule with { Days = new() { ["Monday"] = new() { ["09:00"] = 0 } } })
+            .ShouldBeFalse();
     }
 
     [Test]
@@ -264,764 +34,245 @@ public class ServerDownloadCalendarUnitTests
     [Arguments("2026-01-12T22:00:00Z", true, "2026-01-13T05:00:00Z")]
     [Arguments("2026-01-13T02:00:00Z", true, "2026-01-13T05:00:00Z")]
     [Arguments("2026-01-13T05:00:00Z", false, "2026-01-13T22:00:00Z")]
-    public void ShouldEvaluateOvernightWindowInEuropeAmsterdam(
-        string nowUtc,
-        bool expectedAllowed,
-        string expectedNextChangeUtc
-    )
+    [Arguments("2026-01-11T22:00:00Z", true, "2026-01-12T05:00:00Z")]
+    public void ShouldSkipUnchangedMidnightsAcrossOvernightAndWeekBoundaries(string nowUtc, bool allowed, string next)
     {
-        // Arrange
         var schedule = new ServerDownloadSchedule
         {
             Enabled = true,
-            TimeZone = null,
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = [1, 2, 3, 4, 5, 6, 7],
-                    FromMinute = 23 * 60,
-                    UntilMinute = 6 * 60,
-                },
-            ],
+            Days = Enum.GetNames<DayOfWeek>()
+                .ToDictionary(
+                    day => day,
+                    _ => new Dictionary<string, int?> { ["06:00"] = DownloadSchedule.Pause, ["23:00"] = null }
+                ),
         };
 
-        // Act
-        var status = ServerDownloadCalendar.Evaluate(schedule, "Europe/Amsterdam", DateTimeOffset.Parse(nowUtc));
+        var status = ServerDownloadCalendar.Evaluate(schedule, "UTC", "Europe/Amsterdam", DateTimeOffset.Parse(nowUtc));
 
-        // Assert
-        status.ShouldNotBeNull();
         status.TimeZone.ShouldBe("Europe/Amsterdam");
-        status.IsAllowed.ShouldBe(expectedAllowed);
-        status.NextChangeAt.ShouldBe(DateTimeOffset.Parse(expectedNextChangeUtc));
+        status.IsAllowed.ShouldBe(allowed);
+        status.NextChangeAt.ShouldBe(DateTimeOffset.Parse(next));
     }
 
     [Test]
-    [Arguments("Europe/Amsterdam", true, "2026-01-16T05:00:00Z")]
-    [Arguments("America/New_York", false, "2026-01-16T04:00:00Z")]
-    public void ShouldEvaluateInEachServersZone_WhenDetectedZonesDiffer(
-        string detectedTimeZone,
-        bool expectedAllowed,
-        string expectedNextChangeUtc
+    [Arguments("America/New_York", false, "America/New_York", false, false)]
+    [Arguments("Europe/Amsterdam", false, "Europe/Amsterdam", false, true)]
+    [Arguments("Asia/Tokyo", true, "UTC", false, true)]
+    [Arguments(null, false, "UTC", true, true)]
+    [Arguments("Not/AZone", false, "UTC", true, true)]
+    public void ShouldEvaluateWallTimesOnChosenClock(
+        string? detected,
+        bool useReaparrTime,
+        string zone,
+        bool fallback,
+        bool allowed
     )
     {
-        // Arrange
         var schedule = new ServerDownloadSchedule
         {
             Enabled = true,
-            TimeZone = null,
-            Windows =
-            [
-                new ServerDownloadWindow
+            UseReaparrTime = useReaparrTime,
+            Days = new()
+            {
+                ["Monday"] = new()
                 {
-                    Days = [1, 2, 3, 4, 5, 6, 7],
-                    FromMinute = 23 * 60,
-                    UntilMinute = 6 * 60,
+                    ["00:00"] = DownloadSchedule.Pause,
+                    ["09:00"] = 500,
+                    ["12:00"] = null,
                 },
-            ],
+            },
         };
+        var now = DateTimeOffset.Parse("2026-01-12T09:00:00Z");
 
-        // Act
-        var status = ServerDownloadCalendar.Evaluate(
-            schedule,
-            detectedTimeZone,
-            DateTimeOffset.Parse("2026-01-15T22:30:00Z")
-        );
+        var status = ServerDownloadCalendar.Evaluate(schedule, "UTC", detected, now);
 
-        // Assert
-        status.ShouldNotBeNull();
-        status.TimeZone.ShouldBe(detectedTimeZone);
-        status.IsAllowed.ShouldBe(expectedAllowed);
-        status.NextChangeAt.ShouldBe(DateTimeOffset.Parse(expectedNextChangeUtc));
+        status.IsCustom.ShouldBeTrue();
+        status.TimeZone.ShouldBe(zone);
+        status.UsesFallbackTimeZone.ShouldBe(fallback);
+        status.IsAllowed.ShouldBe(allowed);
+        status.LimitKb.ShouldBe(allowed ? 500 : null);
+        ServerDownloadCalendar
+            .GetCurrentPoint(schedule, "UTC", detected, now)
+            .ShouldBe(allowed ? 500 : DownloadSchedule.Pause);
     }
 
     [Test]
-    public void ShouldUseOverrideZone_InsteadOfDetectedZone()
+    [Arguments(true)]
+    [Arguments(false)]
+    public void ShouldUseOneInstantForInheritedAndCustomClocks_WhenListingAcrossAPauseBoundary(bool globalEnabled)
     {
         // Arrange
-        var schedule = new ServerDownloadSchedule
+        var servers = FakeData.GetPlexServer(new Seed(77931)).Generate(17);
+        servers[1].IsDownloadsPausedByUser = true;
+        servers[1].LocationTimeZone = "Asia/Tokyo";
+        servers[2].LocationTimeZone = "Asia/Tokyo";
+        var settings = new UserSettings();
+        settings.DateTimeSettings.TimeZone = "UTC";
+        settings.DownloadManagerSettings.DownloadSchedule = new DownloadSchedule
         {
-            Enabled = true,
-            TimeZone = "America/New_York",
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = [1, 2, 3, 4, 5, 6, 7],
-                    FromMinute = 23 * 60,
-                    UntilMinute = 6 * 60,
-                },
-            ],
+            Enabled = globalEnabled,
+            Days = new() { ["Monday"] = new() { ["09:00"] = DownloadSchedule.Pause } },
         };
+        settings.ServerSettings.Data.Add(
+            PlexServerSettingItemModule.Create("", servers[1].MachineIdentifier) with
+            {
+                DownloadSchedule = new ServerDownloadSchedule { Enabled = false },
+            }
+        );
+        settings.ServerSettings.Data.Add(
+            PlexServerSettingItemModule.Create("", servers[2].MachineIdentifier) with
+            {
+                DownloadSchedule = new ServerDownloadSchedule
+                {
+                    Enabled = true,
+                    Days = new()
+                    {
+                        ["Monday"] = new() { ["17:30"] = 800, ["18:00"] = null },
+                    },
+                },
+            }
+        );
+        var boundary = DateTimeOffset.Parse("2026-01-12T09:00:00Z");
+        var clock = new Mock<TimeProvider>();
+        clock.SetupSequence(x => x.GetUtcNow()).Returns(boundary.AddSeconds(-1)).Returns(boundary);
 
         // Act
-        var status = ServerDownloadCalendar.Evaluate(
-            schedule,
-            "Europe/Amsterdam",
-            DateTimeOffset.Parse("2026-01-15T22:30:00Z")
-        );
+        var result = servers.ToServerDTOs(settings, clock.Object);
 
         // Assert
-        status.ShouldNotBeNull();
-        status.TimeZone.ShouldBe("America/New_York");
-        status.IsAllowed.ShouldBeFalse();
-        status.NextChangeAt.ShouldBe(DateTimeOffset.Parse("2026-01-16T04:00:00Z"));
+        result.Select(x => x.MachineIdentifier).ShouldBe(servers.Select(x => x.MachineIdentifier));
+        result[1].IsDownloadsPausedByUser.ShouldBeTrue();
+        var inherited = globalEnabled
+            ? new ServerDownloadScheduleStatusDTO("UTC", true, boundary, null, false, false)
+            : null;
+        foreach (var server in result.Where(x => x.MachineIdentifier != servers[2].MachineIdentifier))
+            server.DownloadScheduleStatus.ShouldBe(inherited);
+        result[2]
+            .DownloadScheduleStatus.ShouldBe(
+                new ServerDownloadScheduleStatusDTO("Asia/Tokyo", true, boundary, 800, false, true)
+            );
+        clock.Verify(x => x.GetUtcNow(), Times.Once());
     }
 
     [Test]
-    [Arguments(null)]
-    [Arguments("")]
-    [Arguments("Not/AZone")]
-    public void ShouldDenyWithoutZone_WhenNoUsableDetectedZone(string? detectedTimeZone)
+    public void ShouldIgnoreRateOnlyWeeksButFailClosedOnInvalidData_WhenPlanningQueueChecks()
     {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
+        var settings = new UserSettings();
+        settings.DateTimeSettings.TimeZone = "UTC";
+        var schedule = new DownloadSchedule
         {
             Enabled = true,
-            TimeZone = null,
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = [1, 2, 3, 4, 5, 6, 7],
-                    FromMinute = 0,
-                    UntilMinute = 60,
-                },
-            ],
+            Days = new()
+            {
+                ["Thursday"] = new() { ["00:30"] = 500, ["01:30"] = null },
+            },
         };
+        settings.DownloadManagerSettings.DownloadSchedule = schedule;
+        var clock = new Mock<TimeProvider>();
+        clock.Setup(x => x.GetUtcNow()).Returns(DateTimeOffset.UnixEpoch);
 
-        // Act
-        var status = ServerDownloadCalendar.Evaluate(
-            schedule,
-            detectedTimeZone,
-            DateTimeOffset.Parse("2026-01-12T00:30:00Z")
-        );
+        var queue = ServerDownloadCalendar.GetQueueState(settings, clock.Object, "server", null);
+        queue.IsPaused.ShouldBeFalse();
+        queue.NextChangeAt.ShouldBeNull();
+        ServerDownloadCalendar
+            .GetStatus(settings, clock.Object, "server", null)!
+            .NextChangeAt.ShouldBe(DateTimeOffset.UnixEpoch.AddMinutes(30));
 
-        // Assert
-        status.ShouldNotBeNull();
-        status.TimeZone.ShouldBeNull();
-        status.IsAllowed.ShouldBeFalse();
-        status.NextChangeAt.ShouldBeNull();
+        schedule.Days["Thursday"]["00:30"] = 0;
+        var invalid = ServerDownloadCalendar.GetQueueState(settings, clock.Object, "server", null);
+        invalid.IsPaused.ShouldBeTrue();
+        invalid.NextChangeAt.ShouldBeNull();
     }
 
     [Test]
-    public void ShouldDenyWithoutZone_WhenActiveOverrideZoneIsInvalid()
+    public void ShouldReplaceTheWholeGlobalWeekOnlyWhileTheOverrideIsEnabled()
     {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
+        var settings = new UserSettings();
+        settings.DateTimeSettings.TimeZone = "UTC";
+        ServerDownloadCalendar.GetStatus(settings, TimeProvider.System, "server", "Asia/Tokyo").ShouldBeNull();
+        settings.DownloadManagerSettings.DownloadSchedule = new DownloadSchedule
         {
             Enabled = true,
-            TimeZone = "Not/AZone",
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = [1],
-                    FromMinute = 0,
-                    UntilMinute = 60,
-                },
-            ],
+            Days = Enum.GetNames<DayOfWeek>()
+                .ToDictionary(day => day, _ => new Dictionary<string, int?> { ["00:00"] = DownloadSchedule.Pause }),
         };
+        var row = PlexServerSettingItemModule.Create("", "server");
+        settings.ServerSettings.Data.Add(row with { DownloadSchedule = new ServerDownloadSchedule { Enabled = true } });
 
-        // Act
-        var status = ServerDownloadCalendar.Evaluate(
-            schedule,
-            "Europe/Amsterdam",
-            DateTimeOffset.Parse("2026-01-12T00:30:00Z")
-        );
-
-        // Assert
-        status.ShouldNotBeNull();
-        status.TimeZone.ShouldBeNull();
-        status.IsAllowed.ShouldBeFalse();
-        status.NextChangeAt.ShouldBeNull();
+        var unlimited = ServerDownloadCalendar.GetStatus(settings, TimeProvider.System, "server", "Asia/Tokyo");
+        unlimited.ShouldNotBeNull().IsAllowed.ShouldBeTrue();
+        unlimited.TimeZone.ShouldBe("Asia/Tokyo");
+        unlimited.NextChangeAt.ShouldBeNull();
+        settings.ServerSettings.Data[0] = row with
+        {
+            DownloadSchedule = new ServerDownloadSchedule { Enabled = false },
+        };
+        var paused = ServerDownloadCalendar.GetStatus(settings, TimeProvider.System, "server", "Asia/Tokyo");
+        paused.ShouldNotBeNull().IsAllowed.ShouldBeFalse();
+        paused.IsCustom.ShouldBeFalse();
+        paused.TimeZone.ShouldBe("UTC");
+        paused.NextChangeAt.ShouldBeNull();
     }
 
     [Test]
-    public void ShouldDeny_WhenActiveScheduleFailsValidation()
+    [Arguments("2026-01-11T23:59:59Z", null, "2026-01-12T00:00:00Z")]
+    [Arguments("2026-01-12T00:00:00Z", 250, "2026-01-12T06:00:00Z")]
+    [Arguments("2026-01-12T06:00:00Z", 800, "2026-01-12T08:30:00Z")]
+    [Arguments("2026-01-12T08:30:00Z", null, "2026-01-12T23:30:00Z")]
+    [Arguments("2026-01-12T23:30:00Z", 500, "2026-01-13T00:00:00Z")]
+    public void ShouldReportOnlyEffectiveChangesAndResetAtMidnight(string now, int? limit, string next)
     {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
+        var schedule = new DownloadSchedule
         {
             Enabled = true,
-            TimeZone = "Europe/Amsterdam",
-            Windows =
-            [
-                new ServerDownloadWindow
+            Days = new()
+            {
+                ["Monday"] = new()
                 {
-                    Days = [],
-                    FromMinute = 0,
-                    UntilMinute = 60,
+                    ["06:00"] = 800,
+                    ["08:00"] = 800,
+                    ["08:30"] = null,
+                    ["00:00"] = 250,
+                    ["23:30"] = 500,
                 },
-            ],
+            },
         };
-
-        // Act
-        var status = ServerDownloadCalendar.Evaluate(
-            schedule,
-            "Europe/Amsterdam",
-            DateTimeOffset.Parse("2026-01-12T00:30:00Z")
-        );
-
-        // Assert
-        status.ShouldNotBeNull();
-        status.TimeZone.ShouldBeNull();
-        status.IsAllowed.ShouldBeFalse();
-        status.NextChangeAt.ShouldBeNull();
+        var status = ServerDownloadCalendar.Evaluate(schedule, "UTC", "Asia/Tokyo", DateTimeOffset.Parse(now));
+        status.LimitKb.ShouldBe(limit);
+        status.IsAllowed.ShouldBeTrue();
+        status.NextChangeAt.ShouldBe(DateTimeOffset.Parse(next));
     }
 
     [Test]
-    [Arguments("2026-01-13T02:00:00Z", true, "2026-01-13T05:00:00Z")]
-    [Arguments("2026-01-13T05:00:00Z", false, "2026-01-19T22:00:00Z")]
-    public void ShouldRollOverWeek_WhenWindowBelongsToMonday(
-        string nowUtc,
-        bool expectedAllowed,
-        string expectedNextChangeUtc
+    [Arguments("02:00", "02:30", "2026-03-29T00:45:00Z", false, "2026-04-05T00:00:00Z")]
+    [Arguments("01:30", "02:30", "2026-03-29T00:45:00Z", true, "2026-03-29T01:00:00Z")]
+    [Arguments("02:30", "03:30", "2026-03-29T00:45:00Z", false, "2026-03-29T01:00:00Z")]
+    [Arguments("01:30", "04:00", "2026-03-29T00:45:00Z", true, "2026-03-29T02:00:00Z")]
+    [Arguments("02:00", "02:30", "2026-10-25T00:15:00Z", true, "2026-10-25T00:30:00Z")]
+    [Arguments("02:00", "02:30", "2026-10-25T00:55:00Z", false, "2026-10-25T01:00:00Z")]
+    [Arguments("02:00", "02:30", "2026-10-25T01:15:00Z", true, "2026-10-25T01:30:00Z")]
+    [Arguments("02:00", "02:30", "2026-10-25T01:55:00Z", false, "2026-11-01T01:00:00Z")]
+    [Arguments("01:30", "03:30", "2026-10-25T00:45:00Z", true, "2026-10-25T02:30:00Z")]
+    public void ShouldFollowSkippedAndRepeatedLocalSlots(
+        string from,
+        string until,
+        string now,
+        bool allowed,
+        string next
     )
     {
-        // Arrange
         var schedule = new ServerDownloadSchedule
         {
             Enabled = true,
-            TimeZone = null,
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = [1],
-                    FromMinute = 23 * 60,
-                    UntilMinute = 6 * 60,
-                },
-            ],
+            Days = Enum.GetNames<DayOfWeek>()
+                .ToDictionary(day => day, _ => new Dictionary<string, int?> { ["00:00"] = DownloadSchedule.Pause }),
         };
+        schedule.Days["Sunday"][from] = null;
+        schedule.Days["Sunday"][until] = DownloadSchedule.Pause;
 
-        // Act
-        var status = ServerDownloadCalendar.Evaluate(schedule, "Europe/Amsterdam", DateTimeOffset.Parse(nowUtc));
+        var status = ServerDownloadCalendar.Evaluate(schedule, "UTC", "Europe/Amsterdam", DateTimeOffset.Parse(now));
 
-        // Assert
-        status.ShouldNotBeNull();
-        status.IsAllowed.ShouldBe(expectedAllowed);
-        status.NextChangeAt.ShouldBe(DateTimeOffset.Parse(expectedNextChangeUtc));
-    }
-
-    [Test]
-    public void ShouldEvaluateSundayOvernightWindow_WhenSpillingIntoMonday()
-    {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = true,
-            TimeZone = null,
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = [7],
-                    FromMinute = 23 * 60,
-                    UntilMinute = 6 * 60,
-                },
-            ],
-        };
-
-        // Act
-        var status = ServerDownloadCalendar.Evaluate(
-            schedule,
-            "Europe/Amsterdam",
-            DateTimeOffset.Parse("2026-01-12T00:00:00Z")
-        );
-
-        // Assert
-        status.ShouldNotBeNull();
-        status.IsAllowed.ShouldBeTrue();
-        status.NextChangeAt.ShouldBe(DateTimeOffset.Parse("2026-01-12T05:00:00Z"));
-    }
-
-    [Test]
-    [Arguments(1440)]
-    [Arguments(0)]
-    public void ShouldTreatUntilMidnightAsNextDayEnd_WhenUntilIs1440OrZero(int untilMinute)
-    {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = true,
-            TimeZone = null,
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = [1],
-                    FromMinute = 22 * 60,
-                    UntilMinute = untilMinute,
-                },
-            ],
-        };
-
-        // Act
-        var status = ServerDownloadCalendar.Evaluate(
-            schedule,
-            "Europe/Amsterdam",
-            DateTimeOffset.Parse("2026-01-12T22:30:00Z")
-        );
-
-        // Assert
-        status.ShouldNotBeNull();
-        status.IsAllowed.ShouldBeTrue();
-        status.NextChangeAt.ShouldBe(DateTimeOffset.Parse("2026-01-12T23:00:00Z"));
-    }
-
-    [Test]
-    [Arguments("2026-01-11T23:30:00Z", false, "2026-01-12T00:00:00Z")]
-    [Arguments("2026-01-12T01:00:00Z", true, "2026-01-12T02:00:00Z")]
-    [Arguments("2026-01-12T03:00:00Z", false, "2026-01-12T04:00:00Z")]
-    [Arguments("2026-01-12T05:00:00Z", true, "2026-01-12T06:00:00Z")]
-    [Arguments("2026-01-12T07:00:00Z", false, "2026-01-19T00:00:00Z")]
-    public void ShouldEvaluateTwoDailyRanges(string nowUtc, bool expectedAllowed, string expectedNextChangeUtc)
-    {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = true,
-            TimeZone = null,
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = [1],
-                    FromMinute = 60,
-                    UntilMinute = 180,
-                },
-                new ServerDownloadWindow
-                {
-                    Days = [1],
-                    FromMinute = 300,
-                    UntilMinute = 420,
-                },
-            ],
-        };
-
-        // Act
-        var status = ServerDownloadCalendar.Evaluate(schedule, "Europe/Amsterdam", DateTimeOffset.Parse(nowUtc));
-
-        // Assert
-        status.ShouldNotBeNull();
-        status.IsAllowed.ShouldBe(expectedAllowed);
-        status.NextChangeAt.ShouldBe(DateTimeOffset.Parse(expectedNextChangeUtc));
-    }
-
-    [Test]
-    [Arguments("2026-01-12T01:00:00Z")]
-    [Arguments("2026-01-12T03:00:00Z")]
-    public void ShouldUnionOverlappingRanges_WhenNextCloseIsAfterBothRanges(string nowUtc)
-    {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = true,
-            TimeZone = null,
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = [1],
-                    FromMinute = 60,
-                    UntilMinute = 300,
-                },
-                new ServerDownloadWindow
-                {
-                    Days = [1],
-                    FromMinute = 180,
-                    UntilMinute = 420,
-                },
-            ],
-        };
-
-        // Act
-        var status = ServerDownloadCalendar.Evaluate(schedule, "Europe/Amsterdam", DateTimeOffset.Parse(nowUtc));
-
-        // Assert
-        status.ShouldNotBeNull();
-        status.IsAllowed.ShouldBeTrue();
-        status.NextChangeAt.ShouldBe(DateTimeOffset.Parse("2026-01-12T06:00:00Z"));
-    }
-
-    [Test]
-    public void ShouldUnionOverlappingRanges_AcrossDays()
-    {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = true,
-            TimeZone = null,
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = [1],
-                    FromMinute = 23 * 60,
-                    UntilMinute = 6 * 60,
-                },
-                new ServerDownloadWindow
-                {
-                    Days = [2],
-                    FromMinute = 60,
-                    UntilMinute = 240,
-                },
-            ],
-        };
-
-        // Act
-        var status = ServerDownloadCalendar.Evaluate(
-            schedule,
-            "Europe/Amsterdam",
-            DateTimeOffset.Parse("2026-01-13T02:00:00Z")
-        );
-
-        // Assert
-        status.ShouldNotBeNull();
-        status.IsAllowed.ShouldBeTrue();
-        status.NextChangeAt.ShouldBe(DateTimeOffset.Parse("2026-01-13T05:00:00Z"));
-    }
-
-    [Test]
-    public void ShouldNotReportChangeAtAdjacentBoundary_WhenRangesTouch()
-    {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = true,
-            TimeZone = null,
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = [1],
-                    FromMinute = 60,
-                    UntilMinute = 120,
-                },
-                new ServerDownloadWindow
-                {
-                    Days = [1],
-                    FromMinute = 120,
-                    UntilMinute = 180,
-                },
-            ],
-        };
-
-        // Act
-        var status = ServerDownloadCalendar.Evaluate(
-            schedule,
-            "Europe/Amsterdam",
-            DateTimeOffset.Parse("2026-01-12T00:30:00Z")
-        );
-
-        // Assert
-        status.ShouldNotBeNull();
-        status.IsAllowed.ShouldBeTrue();
-        status.NextChangeAt.ShouldBe(DateTimeOffset.Parse("2026-01-12T02:00:00Z"));
-    }
-
-    [Test]
-    public void ShouldUseAdjacentSundayAndMondayWindows_AcrossWeekBoundary()
-    {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = true,
-            TimeZone = null,
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = [7],
-                    FromMinute = 23 * 60,
-                    UntilMinute = 1440,
-                },
-                new ServerDownloadWindow
-                {
-                    Days = [1],
-                    FromMinute = 0,
-                    UntilMinute = 120,
-                },
-            ],
-        };
-
-        // Act
-        var status = ServerDownloadCalendar.Evaluate(
-            schedule,
-            "Europe/Amsterdam",
-            DateTimeOffset.Parse("2026-01-12T00:00:00Z")
-        );
-
-        // Assert
-        status.ShouldNotBeNull();
-        status.IsAllowed.ShouldBeTrue();
-        status.NextChangeAt.ShouldBe(DateTimeOffset.Parse("2026-01-12T01:00:00Z"));
-    }
-
-    [Test]
-    public void ShouldHaveNoNextChange_WhenSingleWindowCoversWholeWeek()
-    {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = true,
-            TimeZone = null,
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = [1, 2, 3, 4, 5, 6, 7],
-                    FromMinute = 0,
-                    UntilMinute = 1440,
-                },
-            ],
-        };
-
-        // Act
-        var status = ServerDownloadCalendar.Evaluate(
-            schedule,
-            "Europe/Amsterdam",
-            DateTimeOffset.Parse("2026-03-29T01:00:00Z")
-        );
-
-        // Assert
-        status.ShouldNotBeNull();
-        status.IsAllowed.ShouldBeTrue();
-        status.NextChangeAt.ShouldBeNull();
-    }
-
-    [Test]
-    public void ShouldHaveNoNextChange_WhenAdjacentWindowsCoverWholeWeek()
-    {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = true,
-            TimeZone = null,
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = [1, 2, 3, 4, 5, 6, 7],
-                    FromMinute = 0,
-                    UntilMinute = 720,
-                },
-                new ServerDownloadWindow
-                {
-                    Days = [1, 2, 3, 4, 5, 6, 7],
-                    FromMinute = 720,
-                    UntilMinute = 1440,
-                },
-            ],
-        };
-
-        // Act
-        var status = ServerDownloadCalendar.Evaluate(
-            schedule,
-            "Europe/Amsterdam",
-            DateTimeOffset.Parse("2026-01-12T12:00:00Z")
-        );
-
-        // Assert
-        status.ShouldNotBeNull();
-        status.IsAllowed.ShouldBeTrue();
-        status.NextChangeAt.ShouldBeNull();
-    }
-
-    [Test]
-    public void ShouldSkipWholeWeeklyWindow_WhenSpringForwardGapContainsIt()
-    {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = true,
-            TimeZone = null,
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = [7],
-                    FromMinute = 2 * 60 + 10,
-                    UntilMinute = 2 * 60 + 50,
-                },
-            ],
-        };
-
-        // Act
-        var status = ServerDownloadCalendar.Evaluate(
-            schedule,
-            "Europe/Amsterdam",
-            DateTimeOffset.Parse("2026-03-29T01:00:00Z")
-        );
-
-        // Assert
-        status.ShouldNotBeNull();
-        status.IsAllowed.ShouldBeFalse();
-        status.NextChangeAt.ShouldBe(DateTimeOffset.Parse("2026-04-05T00:10:00Z"));
-    }
-
-    [Test]
-    public void ShouldCloseAtGapTransition_WhenWindowEndsInSkippedHour()
-    {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = true,
-            TimeZone = null,
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = [7],
-                    FromMinute = 90,
-                    UntilMinute = 150,
-                },
-            ],
-        };
-
-        // Act
-        var status = ServerDownloadCalendar.Evaluate(
-            schedule,
-            "Europe/Amsterdam",
-            DateTimeOffset.Parse("2026-03-29T00:45:00Z")
-        );
-
-        // Assert
-        status.ShouldNotBeNull();
-        status.IsAllowed.ShouldBeTrue();
-        status.NextChangeAt.ShouldBe(DateTimeOffset.Parse("2026-03-29T01:00:00Z"));
-    }
-
-    [Test]
-    public void ShouldOpenAtGapTransition_WhenWindowStartsInSkippedHour()
-    {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = true,
-            TimeZone = null,
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = [7],
-                    FromMinute = 150,
-                    UntilMinute = 240,
-                },
-            ],
-        };
-
-        // Act
-        var status = ServerDownloadCalendar.Evaluate(
-            schedule,
-            "Europe/Amsterdam",
-            DateTimeOffset.Parse("2026-03-29T00:45:00Z")
-        );
-
-        // Assert
-        status.ShouldNotBeNull();
-        status.IsAllowed.ShouldBeFalse();
-        status.NextChangeAt.ShouldBe(DateTimeOffset.Parse("2026-03-29T01:00:00Z"));
-    }
-
-    [Test]
-    public void ShouldStayOpenAcrossGap_WhenWindowSpansSkippedHour()
-    {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = true,
-            TimeZone = null,
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = [7],
-                    FromMinute = 90,
-                    UntilMinute = 240,
-                },
-            ],
-        };
-
-        // Act
-        var status = ServerDownloadCalendar.Evaluate(
-            schedule,
-            "Europe/Amsterdam",
-            DateTimeOffset.Parse("2026-03-29T00:45:00Z")
-        );
-
-        // Assert
-        status.ShouldNotBeNull();
-        status.IsAllowed.ShouldBeTrue();
-        status.NextChangeAt.ShouldBe(DateTimeOffset.Parse("2026-03-29T02:00:00Z"));
-    }
-
-    [Test]
-    [Arguments("2026-10-25T00:30:00Z", true, "2026-10-25T00:50:00Z")]
-    [Arguments("2026-10-25T00:55:00Z", false, "2026-10-25T01:10:00Z")]
-    [Arguments("2026-10-25T01:30:00Z", true, "2026-10-25T01:50:00Z")]
-    [Arguments("2026-10-25T01:55:00Z", false, "2026-11-01T01:10:00Z")]
-    public void ShouldFollowWallClockAcrossBothOccurrences_WhenWindowRepeatsDuringFallBack(
-        string nowUtc,
-        bool expectedAllowed,
-        string expectedNextChangeUtc
-    )
-    {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = true,
-            TimeZone = null,
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = [7],
-                    FromMinute = 2 * 60 + 10,
-                    UntilMinute = 2 * 60 + 50,
-                },
-            ],
-        };
-
-        // Act
-        var status = ServerDownloadCalendar.Evaluate(schedule, "Europe/Amsterdam", DateTimeOffset.Parse(nowUtc));
-
-        // Assert
-        status.ShouldNotBeNull();
-        status.IsAllowed.ShouldBe(expectedAllowed);
-        status.NextChangeAt.ShouldBe(DateTimeOffset.Parse(expectedNextChangeUtc));
-    }
-
-    [Test]
-    public void ShouldStayOpenAcrossRepeatedHour_WhenWindowSpansFallBack()
-    {
-        // Arrange
-        var schedule = new ServerDownloadSchedule
-        {
-            Enabled = true,
-            TimeZone = null,
-            Windows =
-            [
-                new ServerDownloadWindow
-                {
-                    Days = [7],
-                    FromMinute = 90,
-                    UntilMinute = 210,
-                },
-            ],
-        };
-
-        // Act
-        var status = ServerDownloadCalendar.Evaluate(
-            schedule,
-            "Europe/Amsterdam",
-            DateTimeOffset.Parse("2026-10-25T00:45:00Z")
-        );
-
-        // Assert
-        status.ShouldNotBeNull();
-        status.IsAllowed.ShouldBeTrue();
-        status.NextChangeAt.ShouldBe(DateTimeOffset.Parse("2026-10-25T02:30:00Z"));
+        status.IsAllowed.ShouldBe(allowed);
+        status.NextChangeAt.ShouldBe(DateTimeOffset.Parse(next));
     }
 }

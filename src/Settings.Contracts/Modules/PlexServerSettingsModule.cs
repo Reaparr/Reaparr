@@ -1,5 +1,3 @@
-using System.Reactive.Linq;
-
 namespace Reaparr.Settings.Contracts;
 
 public record PlexServerSettingsModule
@@ -13,41 +11,14 @@ public record PlexServerSettingsModule
 
     #region Public Methods
 
-    public IObservable<int> GetDownloadSpeedLimitObservable(string machineIdentifier)
-    {
-        FindOrAddServerSettingsModel(machineIdentifier);
-
-        return HasChanged
-            .SelectMany(x => x.Data)
-            .Where(x => x.MachineIdentifier == machineIdentifier)
-            .Select(x => x.DownloadSpeedLimit)
-            .DistinctUntilChanged();
-    }
-
     public ServerDownloadSchedule? GetDownloadSchedule(string machineIdentifier) =>
         Data.Find(x => x.MachineIdentifier == machineIdentifier)?.DownloadSchedule;
-
-    public int GetDownloadSpeedLimit(string machineIdentifier) =>
-        FindOrAddServerSettingsModel(machineIdentifier)?.DownloadSpeedLimit ?? 0;
 
     public string GetServerNameAlias(string machineIdentifier) =>
         FindOrAddServerSettingsModel(machineIdentifier)?.PlexServerName ?? string.Empty;
 
     public bool GetAllowStreamDownloader(string machineIdentifier) =>
         FindOrAddServerSettingsModel(machineIdentifier)?.AllowStreamDownloader ?? false;
-
-    public void SetDownloadSpeedLimit(string machineIdentifier, int downloadSpeedLimit = 0)
-    {
-        var model = FindOrAddServerSettingsModel(machineIdentifier);
-        if (model is null)
-            return;
-
-        if (model.DownloadSpeedLimit != downloadSpeedLimit)
-        {
-            model.DownloadSpeedLimit = downloadSpeedLimit;
-            OnPropertyChanged(nameof(model.DownloadSpeedLimit));
-        }
-    }
 
     public void SetServerName(string machineIdentifier, string serverName = "")
     {

@@ -17,7 +17,7 @@ public class StartDownloadTaskCommandMovieUnitTests : BaseUnitTest<StartDownload
     }
 
     [Test]
-    public async Task ShouldKeepIndividualPause_WhenUserStartsOutsideAllowedWindow()
+    public async Task ShouldKeepIndividualPause_WhenUserStartsDuringScheduledPause()
     {
         await SetupDatabase(77903, config => config.MovieDownloadTasksCount = 1);
         var db = IDbContext;
@@ -25,24 +25,11 @@ public class StartDownloadTaskCommandMovieUnitTests : BaseUnitTest<StartDownload
         await db.SetDownloadStatus(file.ToKey(), DownloadStatus.Paused);
         var clock = new Mock<TimeProvider>();
         clock.Setup(x => x.GetUtcNow()).Returns(DateTimeOffset.UnixEpoch);
-        Mock.Mock<IServerSettingsModule>()
-            .Setup(x => x.GetDownloadSchedule(It.IsAny<string>()))
-            .Returns(
-                new ServerDownloadSchedule
-                {
-                    Enabled = true,
-                    TimeZone = "Europe/Amsterdam",
-                    Windows =
-                    [
-                        new()
-                        {
-                            Days = [4],
-                            FromMinute = 120,
-                            UntilMinute = 180,
-                        },
-                    ],
-                }
-            );
+        Mock.Container.Resolve<IUserSettings>().DownloadManagerSettings.DownloadSchedule = new DownloadSchedule
+        {
+            Enabled = true,
+            Days = new() { ["Thursday"] = new() { ["00:00"] = DownloadSchedule.Pause } },
+        };
         var handler = Mock.Create<StartDownloadTaskCommandHandler>(new NamedParameter("timeProvider", clock.Object));
 
         var result = await handler.ExecuteAsync(new StartDownloadTaskCommand(file.Id), CancellationToken);

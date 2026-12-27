@@ -22,7 +22,7 @@ public class SetServerEnabledEndpoint : Endpoint<SetServerEnabledRequest, Result
     private readonly IReaparrDbContext _dbContext;
     private readonly ICommandExecutor _commandExecutor;
     private readonly ITelemetry _telemetry;
-    private readonly IServerSettingsModule _settings;
+    private readonly IUserSettings _settings;
     private readonly TimeProvider _clock;
     private readonly IDownloadQueue _downloadQueue;
 
@@ -30,7 +30,7 @@ public class SetServerEnabledEndpoint : Endpoint<SetServerEnabledRequest, Result
         ILogger log,
         IReaparrDbContext dbContext,
         ICommandExecutor commandExecutor,
-        IServerSettingsModule settings,
+        IUserSettings settings,
         TimeProvider clock,
         IDownloadQueue downloadQueue,
         ITelemetry telemetry
@@ -135,7 +135,7 @@ public class SetServerEnabledEndpoint : Endpoint<SetServerEnabledRequest, Result
 
         if (updateCount > 0 && previousIsEnabled != req.IsEnabled)
         {
-            if (req.IsEnabled && _settings.GetDownloadSchedule(machineIdentifier) is { Enabled: true })
+            if (req.IsEnabled && ServerDownloadCalendar.GetSchedule(_settings, machineIdentifier).Enabled)
                 (await _downloadQueue.CheckDownloadQueue([plexServer.Id], CancellationToken.None)).LogIfFailed();
 
             _telemetry.PlexServerChanged(

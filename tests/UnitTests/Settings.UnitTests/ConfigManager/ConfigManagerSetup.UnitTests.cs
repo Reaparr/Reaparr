@@ -20,7 +20,20 @@ public class ConfigManagerSetupUnitTests : BaseUnitTest<ConfigManager>
             Enabled = true,
             Days = new() { ["Monday"] = new() { ["09:30"] = 123 } },
         };
-        persisted.ServerSettings.SetDownloadSpeedLimit("retained", 200);
+        var persistedServerSchedule = new ServerDownloadSchedule
+        {
+            Enabled = true,
+            Days = new()
+            {
+                ["Tuesday"] = new() { ["00:00"] = DownloadSchedule.Pause, ["06:00"] = 400 },
+            },
+        };
+        persisted.ServerSettings.Data.Add(
+            PlexServerSettingItemModule.Create("Retained", "retained") with
+            {
+                DownloadSchedule = persistedServerSchedule,
+            }
+        );
         SetupDependencies(builder => builder.RegisterInstance(settings).As<IUserSettings>());
         var paths = Mock.Container.Resolve<IPathProvider>();
         var file = Mock.Container.Resolve<IFile>();
@@ -39,7 +52,7 @@ public class ConfigManagerSetupUnitTests : BaseUnitTest<ConfigManager>
         settings
             .DownloadManagerSettings.DownloadSchedule.Days["Monday"]
             .ShouldBe(new Dictionary<string, int?> { ["09:30"] = 123 }, ignoreOrder: true);
-        settings.ServerSettings.GetDownloadSpeedLimit("retained").ShouldBe(200);
+        settings.ServerSettings.GetDownloadSchedule("retained").ShouldBe(persistedServerSchedule);
         file.ReadAllText(paths.ConfigFileLocation).ShouldBe(json);
     }
 
@@ -55,7 +68,20 @@ public class ConfigManagerSetupUnitTests : BaseUnitTest<ConfigManager>
             Enabled = true,
             Days = new() { ["Sunday"] = new() { ["23:30"] = 321 } },
         };
-        settings.ServerSettings.SetDownloadSpeedLimit("retained", 200);
+        var serverSchedule = new ServerDownloadSchedule
+        {
+            Enabled = true,
+            Days = new()
+            {
+                ["Wednesday"] = new() { ["00:00"] = DownloadSchedule.Pause, ["06:00"] = 450 },
+            },
+        };
+        settings.ServerSettings.Data.Add(
+            PlexServerSettingItemModule.Create("Retained", "retained") with
+            {
+                DownloadSchedule = serverSchedule,
+            }
+        );
         SetupDependencies(builder => builder.RegisterInstance(settings).As<IUserSettings>());
         var path = Mock.Container.Resolve<IPathProvider>().ConfigFileLocation;
         var file = Mock.Container.Resolve<IFile>();
@@ -72,6 +98,6 @@ public class ConfigManagerSetupUnitTests : BaseUnitTest<ConfigManager>
         saved
             .DownloadManagerSettings.DownloadSchedule.Days["Sunday"]
             .ShouldBe(new Dictionary<string, int?> { ["23:30"] = 321 }, ignoreOrder: true);
-        saved.ServerSettings.GetDownloadSpeedLimit("retained").ShouldBe(200);
+        saved.ServerSettings.GetDownloadSchedule("retained").ShouldBe(serverSchedule);
     }
 }

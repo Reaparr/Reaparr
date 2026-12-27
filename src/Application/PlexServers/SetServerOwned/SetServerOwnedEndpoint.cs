@@ -22,14 +22,14 @@ public class SetServerOwnedEndpoint : Endpoint<SetServerOwnedRequest, ResultDTO<
     private readonly IReaparrDbContext _dbContext;
     private readonly ICommandExecutor _commandExecutor;
     private readonly ITelemetry _telemetry;
-    private readonly IServerSettingsModule _settings;
+    private readonly IUserSettings _settings;
     private readonly TimeProvider _clock;
 
     public SetServerOwnedEndpoint(
         ILogger log,
         IReaparrDbContext dbContext,
         ICommandExecutor commandExecutor,
-        IServerSettingsModule settings,
+        IUserSettings settings,
         TimeProvider clock,
         ITelemetry telemetry
     )

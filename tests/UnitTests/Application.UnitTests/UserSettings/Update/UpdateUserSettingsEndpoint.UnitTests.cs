@@ -65,28 +65,35 @@ public class UpdateUserSettingsEndpointUnitTests
     }
 
     [Test]
-    public async Task ShouldWakeOnlyChangedServerAndPreserveLimits_WhenScheduleIsSavedReloadedOrDisabled()
+    public async Task ShouldWakeOnlyChangedServer_WhenScheduleIsSavedReloadedOrDisabled()
     {
         await SetupDatabase(77904, config => config.PlexServerCount = 2);
         var servers = await IDbContext.PlexServers.OrderBy(x => x.Id).ToListAsync(CancellationToken);
         var target = servers[0];
         var settings = new UserSettings();
-        settings.ServerSettings.SetDownloadSpeedLimit(target.MachineIdentifier, 300);
-        settings.ServerSettings.SetDownloadSpeedLimit(servers[1].MachineIdentifier, 500);
         var schedule = new ServerDownloadSchedule
         {
             Enabled = true,
-            TimeZone = "Europe/Amsterdam",
-            Windows =
-            [
-                new()
-                {
-                    Days = [1, 5],
-                    FromMinute = 1380,
-                    UntilMinute = 360,
-                },
-            ],
+            Days = new()
+            {
+                ["Monday"] = new() { ["00:00"] = DownloadSchedule.Pause, ["23:00"] = 400 },
+                ["Tuesday"] = new() { ["00:00"] = 400, ["06:00"] = DownloadSchedule.Pause },
+            },
         };
+        var otherSchedule = new ServerDownloadSchedule
+        {
+            Enabled = true,
+            Days = new() { ["Friday"] = new() { ["00:00"] = 250 } },
+        };
+        settings.ServerSettings.Data.Add(PlexServerSettingItemModule.Create("Target", target.MachineIdentifier));
+        settings.ServerSettings.Data.Add(
+            PlexServerSettingItemModule.Create("Other", servers[1].MachineIdentifier)
+                with { DownloadSchedule = otherSchedule }
+        );
+        var scheduler = Mock.Mock<IScheduler>();
+        scheduler
+            .Setup(x => x.TriggerJob(UpdateScheduledDownloadLimitsJob.GetJobKey(), null, CancellationToken.None))
+            .Returns(ValueTask.CompletedTask);
         var queue = Mock.Mock<IDownloadQueue>();
         queue
             .Setup(x =>
@@ -107,9 +114,8 @@ public class UpdateUserSettingsEndpointUnitTests
         response.StatusCode.ShouldBe(200);
         queue.Verify(x => x.CheckDownloadQueue(It.IsAny<List<int>>(), CancellationToken.None), Times.Once());
         var reloaded = UserSettingsSerializer.Deserialize(UserSettingsSerializer.Serialize(settings));
-        reloaded.ServerSettings.GetDownloadSchedule(target.MachineIdentifier).ShouldBeEquivalentTo(schedule);
-        reloaded.ServerSettings.GetDownloadSpeedLimit(target.MachineIdentifier).ShouldBe(300);
-        reloaded.ServerSettings.GetDownloadSpeedLimit(servers[1].MachineIdentifier).ShouldBe(500);
+        reloaded.ServerSettings.GetDownloadSchedule(target.MachineIdentifier).ShouldBe(schedule);
+        reloaded.ServerSettings.GetDownloadSchedule(servers[1].MachineIdentifier).ShouldBe(otherSchedule);
         var unchanged = reloaded.ToDTO();
         await TestEndpointHandleAsync(
             new UpdateUserSettingsEndpointRequest { SettingsModelDto = unchanged },
@@ -125,11 +131,45 @@ public class UpdateUserSettingsEndpointUnitTests
             services.AddSingleton<IUserSettings>(settings)
         );
         queue.Verify(x => x.CheckDownloadQueue(It.IsAny<List<int>>(), CancellationToken.None), Times.Exactly(2));
+        scheduler.Verify(
+            x => x.TriggerJob(UpdateScheduledDownloadLimitsJob.GetJobKey(), null, CancellationToken.None),
+            Times.Exactly(2)
+        );
         settings.ServerSettings.GetDownloadSchedule(target.MachineIdentifier).ShouldNotBeNull().Enabled.ShouldBeFalse();
+        settings.ServerSettings.GetDownloadSchedule(servers[1].MachineIdentifier).ShouldBe(otherSchedule);
     }
 
     [Test]
-    public async Task ShouldRejectInvalidServerWindowBeforeUpdatingSettings()
+    public async Task ShouldWakeQueuesImmediately_WhenGlobalPauseIsAppliedOrRemoved()
+    {
+        var settings = new UserSettings();
+        var queue = Mock.Mock<IDownloadQueue>();
+        queue.Setup(x => x.CheckDownloadQueueForAllServers(CancellationToken.None)).ReturnOk();
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.TriggerJob(UpdateScheduledDownloadLimitsJob.GetJobKey(), null, CancellationToken.None))
+            .Returns(ValueTask.CompletedTask);
+        var request = settings.ToDTO();
+        request.DownloadManagerSettings.DownloadSchedule.Enabled = true;
+        request.DownloadManagerSettings.DownloadSchedule.Days["Monday"] = new() { ["00:00"] = DownloadSchedule.Pause };
+
+        foreach (var enabled in new[] { true, false })
+        {
+            request.DownloadManagerSettings.DownloadSchedule.Enabled = enabled;
+            var response = await TestEndpointHandleAsync(
+                new UpdateUserSettingsEndpointRequest { SettingsModelDto = request },
+                services => services.AddSingleton<IUserSettings>(settings)
+            );
+            response.StatusCode.ShouldBe(200);
+            settings.DownloadManagerSettings.DownloadSchedule.Enabled.ShouldBe(enabled);
+            queue.Verify(
+                x => x.CheckDownloadQueueForAllServers(CancellationToken.None),
+                Times.Exactly(enabled ? 1 : 2)
+            );
+        }
+    }
+
+    [Test]
+    public async Task ShouldRejectInvalidServerPointBeforeUpdatingSettings()
     {
         var settings = new UserSettings();
         var request = new UserSettings().ToDTO();
@@ -139,15 +179,7 @@ public class UpdateUserSettingsEndpointUnitTests
                 DownloadSchedule = new ServerDownloadSchedule
                 {
                     Enabled = true,
-                    Windows =
-                    [
-                        new()
-                        {
-                            Days = [1],
-                            FromMinute = 420,
-                            UntilMinute = 420,
-                        },
-                    ],
+                    Days = new() { ["Monday"] = new() { ["07:15"] = DownloadSchedule.Pause } },
                 },
             }
         );
@@ -208,8 +240,8 @@ public class UpdateUserSettingsEndpointUnitTests
 
     [Test]
     [Arguments(0)]
-    [Arguments(-1)]
-    public async Task ShouldRetainCurrentPolicy_WhenAChangePointLimitIsNonPositive(int invalidLimit)
+    [Arguments(-2)]
+    public async Task ShouldRetainCurrentPolicy_WhenAChangePointLimitIsInvalid(int invalidLimit)
     {
         // Arrange
         var settings = new UserSettings
@@ -223,7 +255,15 @@ public class UpdateUserSettingsEndpointUnitTests
                 },
             },
         };
-        settings.ServerSettings.SetDownloadSpeedLimit("retained", 200);
+        var retainedSchedule = new ServerDownloadSchedule
+        {
+            Enabled = true,
+            Days = new() { ["Friday"] = new() { ["00:00"] = 250 } },
+        };
+        settings.ServerSettings.Data.Add(
+            PlexServerSettingItemModule.Create("Retained", "retained")
+                with { DownloadSchedule = retainedSchedule }
+        );
         var dto = settings.ToDTO();
         dto.DownloadManagerSettings.DownloadSchedule.Days = new Dictionary<string, Dictionary<string, int?>>
         {
@@ -244,7 +284,7 @@ public class UpdateUserSettingsEndpointUnitTests
         settings
             .DownloadManagerSettings.DownloadSchedule.Days["Monday"]
             .ShouldBe(new Dictionary<string, int?> { ["00:00"] = 100 }, ignoreOrder: true);
-        settings.ServerSettings.GetDownloadSpeedLimit("retained").ShouldBe(200);
+        settings.ServerSettings.GetDownloadSchedule("retained").ShouldBe(retainedSchedule);
     }
 
     [Test]
@@ -303,11 +343,19 @@ public class UpdateUserSettingsEndpointUnitTests
     }
 
     [Test]
-    public async Task ShouldUseTheUiTimezoneAndPreserveManualCaps_WhenTheScheduleIsUpdated()
+    public async Task ShouldUseTheUiTimezoneAndPreserveOtherSettings_WhenTheScheduleIsUpdated()
     {
         // Arrange
         var settings = new UserSettings();
-        settings.ServerSettings.SetDownloadSpeedLimit("retained", 200);
+        var retainedSchedule = new ServerDownloadSchedule
+        {
+            Enabled = false,
+            Days = new() { ["Friday"] = new() { ["00:00"] = 250 } },
+        };
+        settings.ServerSettings.Data.Add(
+            PlexServerSettingItemModule.Create("Retained", "retained")
+                with { DownloadSchedule = retainedSchedule }
+        );
         settings.AuthenticationSettings.HeaderAuthentication.Enabled = true;
         settings.AuthenticationSettings.HeaderAuthentication.TrustedProxies = ["10.100.0.4"];
         var dto = settings.ToDTO();
@@ -334,7 +382,7 @@ public class UpdateUserSettingsEndpointUnitTests
         settings
             .DownloadManagerSettings.DownloadSchedule.Days["Tuesday"]
             .ShouldBe(new Dictionary<string, int?> { ["09:30"] = 123, ["17:00"] = null }, ignoreOrder: true);
-        settings.ServerSettings.GetDownloadSpeedLimit("retained").ShouldBe(200);
+        settings.ServerSettings.GetDownloadSchedule("retained").ShouldBe(retainedSchedule);
         settings.AuthenticationSettings.HeaderAuthentication.Enabled.ShouldBeTrue();
         settings.AuthenticationSettings.HeaderAuthentication.TrustedProxies.ShouldBe(["10.100.0.4"]);
     }
@@ -472,7 +520,7 @@ public class UpdateUserSettingsEndpointUnitTests
                             && trigger.JobKey.Equals(jobKey)
                             && trigger is ICronTrigger
                             && ((ICronTrigger)trigger).TimeZone.Id == "Asia/Kathmandu"
-                            && ((ICronTrigger)trigger).CronExpressionString == "0 0,30 * * * ?"
+                            && ((ICronTrigger)trigger).CronExpressionString == "0 0,15,30,45 * * * ?"
                         ),
                         CancellationToken.None
                     )
@@ -631,16 +679,7 @@ public class UpdateUserSettingsEndpointUnitTests
     }
 
     [Test]
-    [Arguments(100, 0, false, 500)]
-    [Arguments(0, 100, false, 100)]
-    [Arguments(100, 300, false, 300)]
-    [Arguments(100, 0, true, 500)]
-    public async Task ShouldRedistributeEffectiveShares_WhenManualCapChanges(
-        int oldCap,
-        int newCap,
-        bool removeSetting,
-        int expectedFirstKb
-    )
+    public async Task ShouldReallocateScheduledBudget_WhenGlobalScheduleChanges()
     {
         // Arrange
         var machines = await SetupDownloadingServersAsync();
@@ -667,9 +706,7 @@ public class UpdateUserSettingsEndpointUnitTests
                 },
             },
         };
-        if (oldCap > 0)
-            settings.ServerSettings.SetDownloadSpeedLimit(machines[0], oldCap);
-        using var limits = new DownloadSpeedLimitProvider(settings);
+        using var limits = new DownloadSpeedLimitProvider();
         var allocator = new UpdateScheduledDownloadLimitsCommandHandler(
             Mock.Container.Resolve<ILogger>(),
             settings,
@@ -681,23 +718,13 @@ public class UpdateUserSettingsEndpointUnitTests
         var initial = await allocator.ExecuteAsync(command, CancellationToken);
         initial.IsSuccess.ShouldBeTrue();
         initial.Errors.Count.ShouldBe(0);
-        limits.GetEffectiveDownloadSpeedLimit(machines[0]).ShouldBe((oldCap > 0 ? oldCap : 500) * 1024L);
-        var dto = new UserSettings
+        foreach (var machine in machines)
+            limits.GetEffectiveDownloadSpeedLimit(machine).ShouldBe(500 * 1024L);
+        var dto = settings.ToDTO();
+        dto.DownloadManagerSettings.DownloadSchedule.Days = new Dictionary<string, Dictionary<string, int?>>
         {
-            DownloadManagerSettings = settings.DownloadManagerSettings,
-            ServerSettings = new PlexServerSettingsModule
-            {
-                Data = removeSetting
-                    ? []
-                    :
-                    [
-                        PlexServerSettingItemModule.Create("First server", machines[0]) with
-                        {
-                            DownloadSpeedLimit = newCap,
-                        },
-                    ],
-            },
-        }.ToDTO();
+            ["Monday"] = new() { ["00:00"] = 600 },
+        };
         Result? allocationResult = null;
         var scheduler = new Mock<IScheduler>(MockBehavior.Strict);
         scheduler
@@ -721,10 +748,11 @@ public class UpdateUserSettingsEndpointUnitTests
         // Assert
         endpoint.IsValid.ShouldBeTrue();
         endpoint.StatusCode.ShouldBe(200);
+        settings.DownloadManagerSettings.DownloadSchedule.Days["Monday"]["00:00"].ShouldBe(600);
         allocationResult.ShouldNotBeNull().IsSuccess.ShouldBeTrue();
         allocationResult.Errors.Count.ShouldBe(0);
-        limits.GetEffectiveDownloadSpeedLimit(machines[0]).ShouldBe(expectedFirstKb * 1024L);
-        limits.GetEffectiveDownloadSpeedLimit(machines[1]).ShouldBe((1000 - expectedFirstKb) * 1024L);
+        foreach (var machine in machines)
+            limits.GetEffectiveDownloadSpeedLimit(machine).ShouldBe(300 * 1024L);
         (
             await dbContext
                 .DownloadTaskMovieFile.OrderBy(x => x.Id)
@@ -739,26 +767,27 @@ public class UpdateUserSettingsEndpointUnitTests
     }
 
     [Test]
-    public async Task ShouldNotRefreshAllocation_WhenOnlyServerNamesOrderOrUnlimitedRowsChange()
+    public async Task ShouldNotRefreshAllocation_WhenOnlyServerNamesOrderOrUnchangedSchedulesChange()
     {
         // Arrange
+        var retainedSchedule = new ServerDownloadSchedule
+        {
+            Enabled = true,
+            Days = new() { ["Monday"] = new() { ["00:00"] = 100, ["06:00"] = null } },
+        };
         var settings = new UserSettings();
-        settings.ServerSettings.SetDownloadSpeedLimit("limited", 100);
-        settings.ServerSettings.SetDownloadSpeedLimit("unlimited");
+        settings.ServerSettings.Data.Add(
+            PlexServerSettingItemModule.Create("Limited", "limited") with { DownloadSchedule = retainedSchedule }
+        );
+        settings.ServerSettings.Data.Add(PlexServerSettingItemModule.Create("Unlimited", "unlimited"));
         var dto = new UserSettings
         {
             ServerSettings = new PlexServerSettingsModule
             {
                 Data =
                 [
-                    settings.ServerSettings.Data[1] with
-                    {
-                        PlexServerName = "Renamed",
-                    },
-                    settings.ServerSettings.Data[0] with
-                    {
-                        AllowStreamDownloader = true,
-                    },
+                    settings.ServerSettings.Data[1] with { PlexServerName = "Renamed" },
+                    settings.ServerSettings.Data[0] with { AllowStreamDownloader = true },
                     PlexServerSettingItemModule.Create("New default", "new-unlimited"),
                 ],
             },
@@ -779,8 +808,15 @@ public class UpdateUserSettingsEndpointUnitTests
         endpoint.IsValid.ShouldBeTrue();
         endpoint.StatusCode.ShouldBe(200);
         settings
-            .ServerSettings.Data.Select(x => (x.MachineIdentifier, x.DownloadSpeedLimit))
-            .ShouldBe([("unlimited", 0), ("limited", 100), ("new-unlimited", 0)]);
+            .ServerSettings.Data.Select(x => (x.MachineIdentifier, x.PlexServerName, x.AllowStreamDownloader))
+            .ShouldBe([
+                ("unlimited", "Renamed", false),
+                ("limited", "Limited", true),
+                ("new-unlimited", "New default", false),
+            ]);
+        settings.ServerSettings.Data[0].DownloadSchedule.ShouldBeNull();
+        settings.ServerSettings.Data[1].DownloadSchedule.ShouldBe(retainedSchedule);
+        settings.ServerSettings.Data[2].DownloadSchedule.ShouldBeNull();
         scheduler.Verify(
             x => x.TriggerJob(UpdateScheduledDownloadLimitsJob.GetJobKey(), null, CancellationToken.None),
             Times.Never()

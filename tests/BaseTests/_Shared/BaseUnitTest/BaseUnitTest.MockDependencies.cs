@@ -97,11 +97,13 @@ public partial class BaseUnitTest
         builder
             .Register(_ =>
             {
-                var settings = new Mock<IServerSettingsModule>(MockBehavior.Strict);
-                settings.Setup(x => x.GetDownloadSchedule(It.IsAny<string>())).Returns((ServerDownloadSchedule?)null);
+                var settings = new Mock<IUserSettings>(MockBehavior.Strict);
+                settings.SetupGet(x => x.ServerSettings).Returns(PlexServerSettingsModule.Create());
+                settings.SetupGet(x => x.DownloadManagerSettings).Returns(DownloadManagerSettingsModule.Create());
+                settings.SetupGet(x => x.DateTimeSettings).Returns(DateTimeSettingsModule.Create());
                 return settings.Object;
             })
-            .As<IServerSettingsModule>()
+            .As<IUserSettings>()
             .SingleInstance();
 
         builder

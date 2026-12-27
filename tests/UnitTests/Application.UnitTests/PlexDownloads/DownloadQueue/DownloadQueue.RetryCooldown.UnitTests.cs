@@ -15,9 +15,14 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
         SetupDependencies(builder => builder.RegisterInstance(_clock).As<TimeProvider>());
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ShouldReconcileBothWindowEdgesWithoutOtherEvents_AndRespectManualPauses(bool manuallyPaused)
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task ShouldReconcileBothScheduleEdgesWithoutOtherEvents_AndRespectManualPauses(
+        bool manuallyPaused,
+        bool custom
+    )
     {
         await SetupDatabase(77901, config =>
         {
@@ -33,31 +38,33 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
         var individual = files[1].ToKey();
         await db.SetDownloadStatus(active, DownloadStatus.Downloading);
         await db.SetDownloadStatus(individual, DownloadStatus.Paused);
-        // Unix epoch is Thursday. The current window closes at 00:01, then reopens at 00:03.
-        Mock.Mock<IServerSettingsModule>()
-            .Setup(x => x.GetDownloadSchedule(server.MachineIdentifier))
-            .Returns(
-                new ServerDownloadSchedule
+        // Only pause boundaries should wake the queue, not changes to the rate.
+        var settings = Mock.Container.Resolve<IUserSettings>();
+        var days = new Dictionary<string, Dictionary<string, int?>>
+        {
+            ["Thursday"] = new()
+            {
+                ["00:30"] = 500,
+                ["01:00"] = null,
+                ["01:30"] = DownloadSchedule.Pause,
+                ["02:30"] = 800,
+                ["03:00"] = DownloadSchedule.Pause,
+            },
+        };
+        if (custom)
+            settings.ServerSettings.Data.Add(
+                PlexServerSettingItemModule.Create("", server.MachineIdentifier) with
                 {
-                    Enabled = true,
-                    TimeZone = "UTC",
-                    Windows =
-                    [
-                        new()
-                        {
-                            Days = [4],
-                            FromMinute = 0,
-                            UntilMinute = 1,
-                        },
-                        new()
-                        {
-                            Days = [4],
-                            FromMinute = 3,
-                            UntilMinute = 4,
-                        },
-                    ],
+                    DownloadSchedule = new ServerDownloadSchedule
+                    {
+                        Enabled = true,
+                        UseReaparrTime = true,
+                        Days = days,
+                    },
                 }
             );
+        else
+            settings.DownloadManagerSettings.DownloadSchedule = new DownloadSchedule { Enabled = true, Days = days };
         var scheduler = Mock.Mock<IDownloadTaskScheduler>();
         scheduler
             .SetupSequence(x => x.GetCurrentlyDownloadingKeysByServer(server.Id))
@@ -79,17 +86,23 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
             })
             .Verifiable(Times.Once());
         using var cancellation = new CancellationTokenSource();
+        var scheduledPause = new PausePlexServerDownloadsCommand(server.Id) { Scheduled = true };
+        var pauseHandler = Mock.Create<PausePlexServerDownloadsCommandHandler>();
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(scheduledPause, cancellation.Token))
+            .Returns(() => pauseHandler.ExecuteAsync(scheduledPause, cancellation.Token))
+            .Verifiable(Times.Once());
         var queue = Sut;
         await queue.CheckDownloadQueueForAllServers(CancellationToken);
         queue.Setup(cancellation.Token);
         try
         {
             var close = await _clock.NextTimerAsync();
-            close.DueTime.ShouldBe(TimeSpan.FromMinutes(1));
+            close.DueTime.ShouldBe(TimeSpan.FromMinutes(90));
             _clock.Advance(close.DueTime);
             close.Fire();
             var open = await _clock.NextTimerAsync();
-            open.DueTime.ShouldBe(TimeSpan.FromMinutes(2));
+            open.DueTime.ShouldBe(TimeSpan.FromHours(1));
             Mock.Mock<ICommandExecutor>().Verify();
             (await db.GetDownloadStatusAsync(active)).ShouldBe(DownloadStatus.AutoPaused);
             scheduler.Verify(
@@ -112,7 +125,15 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
                 await _clock.NextTimeReadAsync();
             }
             else
-                (await _clock.NextTimerAsync()).DueTime.ShouldBe(TimeSpan.FromMinutes(1));
+            {
+                // The resumed file's retry cooldown expires before the next schedule edge.
+                var cooldown = await _clock.NextTimerAsync();
+                cooldown.DueTime.ShouldBe(TimeSpan.FromMinutes(1));
+                scheduler.Verify(x => x.StartDownloadTaskJob(active, It.IsAny<CancellationToken>()), Times.Once());
+                _clock.Advance(cooldown.DueTime);
+                cooldown.Fire();
+                (cooldown.DueTime + (await _clock.NextTimerAsync()).DueTime).ShouldBe(TimeSpan.FromMinutes(30));
+            }
         }
         finally
         {
@@ -800,7 +821,7 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
             Log,
             Mock.Container.Resolve<IReaparrDbContextFactory>(),
             scheduler.Object,
-            Mock.Container.Resolve<IServerSettingsModule>(),
+            Mock.Container.Resolve<IUserSettings>(),
             Mock.Container.Resolve<ICommandExecutor>(),
             _clock,
             telemetry

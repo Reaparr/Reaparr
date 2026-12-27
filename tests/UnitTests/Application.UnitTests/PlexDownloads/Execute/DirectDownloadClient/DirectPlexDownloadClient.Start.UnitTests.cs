@@ -935,7 +935,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         var downloadTask = await dbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
         var serverMachineIdentifier = await dbContext.GetPlexServerMachineIdentifierById(downloadTask.PlexServerId);
 
-        using var speedLimits = new DownloadSpeedLimitProvider(new UserSettings());
+        using var speedLimits = new DownloadSpeedLimitProvider();
         var setScheduledSpeedLimits = speedLimits.SetScheduledDownloadSpeedLimits;
         speedLimits.SetScheduledDownloadSpeedLimits(
             new Dictionary<string, long> { [serverMachineIdentifier] = 1000L * 1024 }
