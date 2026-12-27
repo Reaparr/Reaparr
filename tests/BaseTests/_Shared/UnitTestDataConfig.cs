@@ -9,8 +9,6 @@ public class UnitTestDataConfig : BaseConfig<UnitTestDataConfig>
 
     public IConfigManager? MockConfigManager { get; set; }
 
-    public int DownloadSpeedLimitInKib { get; set; }
-
     public int PlexServerSettingsCount { get; set; } = 5;
 
     public Action<Mock<HttpMessageHandler>, IReaparrDbContext>? HttpClientOptions { get; set; }

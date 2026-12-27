@@ -21,7 +21,7 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
     ];
 
     private readonly IReaparrDbContext _dbContext;
-    private readonly IServerSettingsModule _serverSettings;
+    private readonly IUserSettings _settings;
     private readonly TimeProvider _timeProvider;
     private readonly ICommandExecutor _commandExecutor;
     private readonly IDownloadTaskUpdateDispatcher _downloadTaskUpdateDispatcher;
@@ -31,7 +31,7 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
 
     public StartDownloadTaskCommandHandler(
         IReaparrDbContext dbContext,
-        IServerSettingsModule serverSettings,
+        IUserSettings settings,
         TimeProvider timeProvider,
         ICommandExecutor commandExecutor,
         IDownloadTaskUpdateDispatcher downloadTaskUpdateDispatcher,
@@ -41,7 +41,7 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
     )
     {
         _dbContext = dbContext;
-        _serverSettings = serverSettings;
+        _settings = settings;
         _timeProvider = timeProvider;
         _commandExecutor = commandExecutor;
         _downloadTaskUpdateDispatcher = downloadTaskUpdateDispatcher;
@@ -92,13 +92,13 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
             nextDownloadTask.DownloadTaskPhase is DownloadTaskPhase.None or DownloadTaskPhase.Downloading
             && await ServerDownloadCalendar.IsHeldAsync(
                 _dbContext,
-                _serverSettings,
+                _settings,
                 _timeProvider,
                 nextDownloadTaskKey.PlexServerId
             )
         )
         {
-            return Result.Fail("Downloads are paused for this server or outside its allowed windows").LogWarning();
+            return Result.Fail("Downloads are paused manually or by schedule for this server").LogWarning();
         }
 
         await _dbContext.CreateDownloadClientLog(

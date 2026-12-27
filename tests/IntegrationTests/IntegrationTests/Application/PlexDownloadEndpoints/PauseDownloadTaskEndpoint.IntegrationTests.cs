@@ -15,7 +15,6 @@ public class PauseDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         expectedPartialFileBytes[^1] = 83;
         using var container = await CreateContainer(seed, config =>
         {
-            config.DownloadSpeedLimitInKib = 500;
             config.DatabaseOptions = x =>
             {
                 x.PlexAccountCount = 1;

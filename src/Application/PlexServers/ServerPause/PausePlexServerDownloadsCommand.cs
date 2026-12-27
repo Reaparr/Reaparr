@@ -1,6 +1,9 @@
 namespace Reaparr.Application;
 
-public record PausePlexServerDownloadsCommand(int PlexServerId) : ICommand<Result>;
+public record PausePlexServerDownloadsCommand(int PlexServerId) : ICommand<Result>
+{
+    internal bool Scheduled { get; init; }
+}
 
 public class PausePlexServerDownloadsCommandValidator : AbstractValidator<PausePlexServerDownloadsCommand>
 {
@@ -35,6 +38,10 @@ public class PausePlexServerDownloadsCommandHandler : ICommandHandler<PausePlexS
 
     public async Task<Result> ExecuteAsync(PausePlexServerDownloadsCommand command, CancellationToken cancellationToken)
     {
+        // The schedule already blocks admission. Only a manual pause sets a persistent user hold.
+        if (command.Scheduled)
+            return (await PauseActiveDownloadsAsync(command.PlexServerId, cancellationToken)).LogIfFailed();
+
         var plexServer = await _dbContext.PlexServers.GetAsync(command.PlexServerId, cancellationToken);
         if (plexServer is null)
             return ResultExtensions.EntityNotFound(nameof(PlexServer), command.PlexServerId).LogError();
@@ -53,12 +60,7 @@ public class PausePlexServerDownloadsCommandHandler : ICommandHandler<PausePlexS
             return ResultExtensions.EntityNotFound(nameof(PlexServer), command.PlexServerId).LogError();
 
         // The hold is committed. A disconnected browser must not leave the active transfer running.
-        var result = await PauseActiveDownloadsAsync(
-            command.PlexServerId,
-            _downloadTaskScheduler,
-            _commandExecutor,
-            CancellationToken.None
-        );
+        var result = await PauseActiveDownloadsAsync(command.PlexServerId, CancellationToken.None);
 
         // Keep the server paused so a failed stop cannot admit more downloads.
         if (result.IsCancelledOrFailed)
@@ -75,17 +77,12 @@ public class PausePlexServerDownloadsCommandHandler : ICommandHandler<PausePlexS
         return result;
     }
 
-    internal static async Task<Result> PauseActiveDownloadsAsync(
-        int serverId,
-        IDownloadTaskScheduler scheduler,
-        ICommandExecutor commands,
-        CancellationToken cancellationToken
-    )
+    private async Task<Result> PauseActiveDownloadsAsync(int serverId, CancellationToken cancellationToken)
     {
         var result = Result.Ok();
-        foreach (var key in await scheduler.GetCurrentlyDownloadingKeysByServer(serverId))
+        foreach (var key in await _downloadTaskScheduler.GetCurrentlyDownloadingKeysByServer(serverId))
         {
-            var pause = await commands.Send(
+            var pause = await _commandExecutor.Send(
                 new PauseDownloadTaskCommand(key.Id, AutoPause: true) { DownloadOnly = true },
                 cancellationToken
             );

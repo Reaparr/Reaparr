@@ -118,13 +118,11 @@ public class IntegrationTestFileSystemIsolationIntegrationTests : BaseIntegratio
         {
             var configuredRevision = ++revision;
             config.DatabaseOptions = database => database.PlexServerCount = configuredRevision;
-            config.DownloadSpeedLimitInKib = 100 * configuredRevision;
             config.OverrideServices = builder => builder.RegisterInstance(new Seed(configuredRevision));
         });
 
         // Assert
-        var server = await container.DbContext.PlexServers.SingleAsync(CancellationToken);
-        container.GetServerSettings.GetDownloadSpeedLimit(server.MachineIdentifier).ShouldBe(100);
+        (await container.DbContext.PlexServers.CountAsync(CancellationToken)).ShouldBe(1);
         container.Resolve<Seed>().Next().ShouldBe(new Seed(1).Next());
         revision.ShouldBe(1);
     }
@@ -162,33 +160,6 @@ public class IntegrationTestFileSystemIsolationIntegrationTests : BaseIntegratio
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'";
         (await command.ExecuteScalarAsync(CancellationToken)).ShouldBe(0L);
-    }
-
-    [Test]
-    public async Task ShouldKeepScopeOwnedContextUsableAfterApplyingSpeedLimit()
-    {
-        // Arrange
-        const int speedLimit = 128;
-
-        // Act
-        using var container = await CreateContainer(910, config =>
-        {
-            config.DownloadSpeedLimitInKib = speedLimit;
-            config.OverrideServices = builder =>
-                builder
-                    .Register(context =>
-                        MockDatabase.GetMemoryReaparrDbContext(
-                            context.Resolve<ILogger>(),
-                            context.Resolve<IPathProvider>(),
-                            context.Resolve<IAppRuntimeInfo>()
-                        )
-                    )
-                    .InstancePerLifetimeScope();
-        });
-
-        // Assert
-        var server = await container.ReaparrDbContext.PlexServers.SingleAsync(CancellationToken);
-        container.GetServerSettings.GetDownloadSpeedLimit(server.MachineIdentifier).ShouldBe(speedLimit);
     }
 
     private sealed class FailingShutdownProbe : IHostedService, IDisposable

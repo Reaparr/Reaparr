@@ -52,7 +52,7 @@ public class UpdateUserSettingsEndpointRequestValidator : Validator<UpdateUserSe
                             .Cascade(CascadeMode.Stop)
                             .NotNull()
                             .Must(server => ServerDownloadCalendar.IsValid(server.DownloadSchedule))
-                            .WithMessage("Invalid server download days, time range or time zone.");
+                            .WithMessage("Invalid server download change point or limit.");
                     });
                 RuleFor(x => x.SettingsModelDto!.NetworkSettings).NotNull();
             });
@@ -99,16 +99,20 @@ public class UpdateUserSettingsEndpoint : Endpoint<UpdateUserSettingsEndpointReq
             var settings = req.SettingsModelDto!.ToModel(_userSettings);
 
             var timeZoneChanged = _userSettings.DateTimeSettings.TimeZone != settings.DateTimeSettings.TimeZone;
-            var downloadLimitsChanged =
-                _userSettings.DownloadManagerSettings.DownloadSchedule
-                    != settings.DownloadManagerSettings.DownloadSchedule
-                || HaveManualLimitsChanged(_userSettings.ServerSettings, settings.ServerSettings);
-
-            var changedSchedules = GetChangedSchedules(_userSettings.ServerSettings, settings.ServerSettings);
+            var previous = _userSettings.DownloadManagerSettings.DownloadSchedule;
+            var updated = settings.DownloadManagerSettings.DownloadSchedule;
+            var globalChanged = previous != updated;
+            var changedSchedules = GetChangedSchedules(
+                _userSettings.ServerSettings,
+                settings.ServerSettings,
+                timeZoneChanged
+            );
             _userSettings.UpdateSettings(settings);
 
             // Both adding a restriction and removing one must interrupt the queue's current wait.
-            if (changedSchedules.Count > 0)
+            if ((globalChanged || timeZoneChanged) && (HasPauses(previous) || HasPauses(updated)))
+                (await _downloadQueue.CheckDownloadQueueForAllServers(CancellationToken.None)).LogIfFailed();
+            else if (changedSchedules.Count > 0)
             {
                 var ids = await _dbContext
                     .PlexServers.Where(x => changedSchedules.Contains(x.MachineIdentifier))
@@ -118,7 +122,7 @@ public class UpdateUserSettingsEndpoint : Endpoint<UpdateUserSettingsEndpointReq
                     (await _downloadQueue.CheckDownloadQueue(ids, CancellationToken.None)).LogIfFailed();
             }
 
-            if (timeZoneChanged || downloadLimitsChanged)
+            if (timeZoneChanged || globalChanged || changedSchedules.Count > 0)
             {
                 var result = await Result.Try(async Task () =>
                 {
@@ -145,7 +149,14 @@ public class UpdateUserSettingsEndpoint : Endpoint<UpdateUserSettingsEndpointReq
         }
     }
 
-    private static List<string> GetChangedSchedules(PlexServerSettingsModule previous, PlexServerSettingsModule updated)
+    private static bool HasPauses(DownloadSchedule schedule) =>
+        schedule.Enabled && schedule.Days.Values.Any(day => day.ContainsValue(DownloadSchedule.Pause));
+
+    private static List<string> GetChangedSchedules(
+        PlexServerSettingsModule previous,
+        PlexServerSettingsModule updated,
+        bool timeZoneChanged
+    )
     {
         var active = new Dictionary<string, ServerDownloadSchedule>(StringComparer.Ordinal);
         foreach (var server in previous.Data)
@@ -158,40 +169,11 @@ public class UpdateUserSettingsEndpoint : Endpoint<UpdateUserSettingsEndpointReq
             if (server.DownloadSchedule is not { Enabled: true } schedule)
                 continue;
 
-            if (
-                !active.Remove(server.MachineIdentifier, out var before)
-                || before.TimeZone != schedule.TimeZone
-                || before.Windows.Count != schedule.Windows.Count
-                || !before
-                    .Windows.Zip(schedule.Windows)
-                    .All(pair =>
-                        pair.First.FromMinute == pair.Second.FromMinute
-                        && pair.First.UntilMinute == pair.Second.UntilMinute
-                        && pair.First.Days.SequenceEqual(pair.Second.Days)
-                    )
-            )
+            if (!active.Remove(server.MachineIdentifier, out var before) || before != schedule || timeZoneChanged)
                 changed.Add(server.MachineIdentifier);
         }
 
         changed.AddRange(active.Keys);
         return changed;
-    }
-
-    private static bool HaveManualLimitsChanged(PlexServerSettingsModule previous, PlexServerSettingsModule updated)
-    {
-        var previousLimits = new Dictionary<string, int>(previous.Data.Count, StringComparer.Ordinal);
-        foreach (var server in previous.Data)
-            previousLimits.TryAdd(server.MachineIdentifier, Math.Max(0, server.DownloadSpeedLimit));
-
-        foreach (var server in updated.Data)
-        {
-            if (previousLimits.GetValueOrDefault(server.MachineIdentifier) != Math.Max(0, server.DownloadSpeedLimit))
-                return true;
-
-            previousLimits.Remove(server.MachineIdentifier);
-        }
-
-        // Missing settings and a zero cap both mean Unlimited.
-        return previousLimits.Values.Any(limit => limit > 0);
     }
 }

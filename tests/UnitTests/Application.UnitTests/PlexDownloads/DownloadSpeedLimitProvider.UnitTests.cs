@@ -1,25 +1,18 @@
-using Reaparr.Settings;
-
 namespace Reaparr.Application.UnitTests;
 
 public class DownloadSpeedLimitProviderUnitTests : BaseUnitTest
 {
     [Test]
-    [Arguments(0, null, 0L)]
-    [Arguments(200, null, 204800L)]
-    [Arguments(0, 12345L, 12345L)]
-    [Arguments(200, 12345L, 12345L)]
-    [Arguments(10, 12345L, 10240L)]
-    public void ShouldApplyManualLimitAsHardCeiling_WhenScheduledLimitExists(
-        int manualLimitKb,
+    [Arguments(null, 0L)]
+    [Arguments(1L, 1L)]
+    [Arguments(12345L, 12345L)]
+    public void ShouldReturnScheduledLimitOrUnlimited_WhenAllocationIsPresentOrMissing(
         long? scheduledLimit,
         long expected
     )
     {
         // Arrange
-        var settings = new UserSettings();
-        settings.ServerSettings.SetDownloadSpeedLimit("machine1", manualLimitKb);
-        using var sut = new DownloadSpeedLimitProvider(settings);
+        using var sut = new DownloadSpeedLimitProvider();
         if (scheduledLimit.HasValue)
             sut.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["machine1"] = scheduledLimit.Value });
 
@@ -28,15 +21,13 @@ public class DownloadSpeedLimitProviderUnitTests : BaseUnitTest
 
         // Assert
         effectiveLimit.ShouldBe(expected);
-        settings.ServerSettings.GetDownloadSpeedLimit("machine1").ShouldBe(manualLimitKb);
     }
 
     [Test]
     public void ShouldReplaceCompleteAllocationAndClearStaleGrants_WhenPublishingScheduledLimits()
     {
         // Arrange
-        var settings = new UserSettings();
-        using var sut = new DownloadSpeedLimitProvider(settings);
+        using var sut = new DownloadSpeedLimitProvider();
         sut.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["machine1"] = 100, ["machine2"] = 200 });
 
         // Act
@@ -45,7 +36,6 @@ public class DownloadSpeedLimitProviderUnitTests : BaseUnitTest
         // Assert
         sut.GetEffectiveDownloadSpeedLimit("machine1").ShouldBe(0);
         sut.GetEffectiveDownloadSpeedLimit("machine2").ShouldBe(300);
-        settings.ServerSettings.Data.ShouldBeEmpty();
 
         // Act
         sut.SetScheduledDownloadSpeedLimits(new Dictionary<string, long>());
@@ -58,7 +48,7 @@ public class DownloadSpeedLimitProviderUnitTests : BaseUnitTest
     public void ShouldSnapshotAllocation_WhenCallerMutatesItsDictionaryAfterPublication()
     {
         // Arrange
-        using var sut = new DownloadSpeedLimitProvider(new UserSettings());
+        using var sut = new DownloadSpeedLimitProvider();
         var allocation = new Dictionary<string, long> { ["machine1"] = 100 };
         sut.SetScheduledDownloadSpeedLimits(allocation);
 
@@ -75,9 +65,7 @@ public class DownloadSpeedLimitProviderUnitTests : BaseUnitTest
     public void ShouldEmitCurrentEffectiveLimitImmediately_WhenAllocationPredatesSubscription()
     {
         // Arrange
-        var settings = new UserSettings();
-        settings.ServerSettings.SetDownloadSpeedLimit("machine1", 200);
-        using var sut = new DownloadSpeedLimitProvider(settings);
+        using var sut = new DownloadSpeedLimitProvider();
         sut.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["machine1"] = 12345 });
         var emittedValues = new List<long>();
 
@@ -89,73 +77,48 @@ public class DownloadSpeedLimitProviderUnitTests : BaseUnitTest
     }
 
     [Test]
-    public void ShouldReactToManualAndScheduledChanges_WhenEffectiveLimitChanges()
+    public void ShouldEmitDistinctLiveChanges_WhenScheduledAllocationChanges()
     {
         // Arrange
-        var settings = new UserSettings();
-        using var sut = new DownloadSpeedLimitProvider(settings);
+        using var sut = new DownloadSpeedLimitProvider();
         var emittedValues = new List<long>();
         using var subscription = sut.GetEffectiveDownloadSpeedLimitObservable("machine1").Subscribe(emittedValues.Add);
 
         // Act
-        settings.ServerSettings.SetDownloadSpeedLimit("machine1", 20);
-        sut.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["machine1"] = 15000 });
-        settings.ServerSettings.SetDownloadSpeedLimit("machine1", 10);
+        sut.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["machine1"] = 15000, ["machine2"] = 1 });
+        sut.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["machine1"] = 15000, ["machine2"] = 2 });
+        sut.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["machine1"] = 20480 });
         sut.SetScheduledDownloadSpeedLimits(new Dictionary<string, long>());
 
         // Assert
-        emittedValues.ShouldBe([0L, 20480L, 15000L, 10240L]);
-    }
-
-    [Test]
-    public void ShouldNotChangeConfiguredSettingsOrPublishSettingsChange_WhenAllocationIsPublished()
-    {
-        // Arrange
-        var settings = new UserSettings();
-        settings.ServerSettings.SetDownloadSpeedLimit("machine1", 200);
-        using var sut = new DownloadSpeedLimitProvider(settings);
-        var settingsChangeCount = 0;
-        using var subscription = settings.ServerSettings.HasChanged.Subscribe(_ => settingsChangeCount++);
-        var persistedBefore = UserSettingsSerializer.Serialize(settings);
-
-        // Act
-        sut.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["machine1"] = 12345 });
-
-        // Assert
-        settingsChangeCount.ShouldBe(1);
-        UserSettingsSerializer.Serialize(settings).ShouldBe(persistedBefore);
-        settings.ServerSettings.GetDownloadSpeedLimit("machine1").ShouldBe(200);
-        sut.GetEffectiveDownloadSpeedLimit("machine1").ShouldBe(12345);
+        emittedValues.ShouldBe([0L, 15000L, 20480L, 0L]);
     }
 
     [Test]
     public void ShouldPreserve64BitLimitsAndUnlimitedSentinel_WhenReadingEffectiveLimit()
     {
         // Arrange
-        var settings = new UserSettings();
-        settings.ServerSettings.SetDownloadSpeedLimit("limited", int.MaxValue);
-        settings.ServerSettings.SetDownloadSpeedLimit("unlimited");
-        using var sut = new DownloadSpeedLimitProvider(settings);
+        using var sut = new DownloadSpeedLimitProvider();
 
         // Act
-        var maximumConfiguredLimit = sut.GetEffectiveDownloadSpeedLimit("limited");
         var unlimited = sut.GetEffectiveDownloadSpeedLimit("unlimited");
-        sut.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["unlimited"] = 1 });
+        sut.SetScheduledDownloadSpeedLimits(
+            new Dictionary<string, long> { ["limited"] = long.MaxValue, ["unlimited"] = 1 }
+        );
+        var maximumScheduledLimit = sut.GetEffectiveDownloadSpeedLimit("limited");
         var minimumScheduledLimit = sut.GetEffectiveDownloadSpeedLimit("unlimited");
 
         // Assert
-        maximumConfiguredLimit.ShouldBe(2199023254528L);
         unlimited.ShouldBe(0);
+        maximumScheduledLimit.ShouldBe(long.MaxValue);
         minimumScheduledLimit.ShouldBe(1);
     }
 
     [Test]
-    public void ShouldRevealLatestGrantOnlyForTheAffectedSubscriber_WhenManualCeilingIsRemoved()
+    public void ShouldRevealLatestGrantOnlyForTheAffectedSubscriber_WhenScheduledAllocationChanges()
     {
         // Arrange
-        var settings = new UserSettings();
-        settings.ServerSettings.SetDownloadSpeedLimit("first", 1);
-        using var sut = new DownloadSpeedLimitProvider(settings);
+        using var sut = new DownloadSpeedLimitProvider();
         sut.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["first"] = 2048, ["second"] = 512 });
         var first = new List<long>();
         var second = new List<long>();
@@ -164,10 +127,9 @@ public class DownloadSpeedLimitProviderUnitTests : BaseUnitTest
 
         // Act
         sut.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["first"] = 4096 });
-        settings.ServerSettings.SetDownloadSpeedLimit("first");
 
         // Assert
-        first.ShouldBe([1024L, 4096L]);
+        first.ShouldBe([2048L, 4096L]);
         second.ShouldBe([512L, 0L]);
         sut.GetEffectiveDownloadSpeedLimit("first").ShouldBe(4096);
         sut.GetEffectiveDownloadSpeedLimit("second").ShouldBe(0);
@@ -221,7 +183,7 @@ public class DownloadSpeedLimitProviderUnitTests : BaseUnitTest
     )
     {
         // Arrange
-        using var sut = new DownloadSpeedLimitProvider(new UserSettings());
+        using var sut = new DownloadSpeedLimitProvider();
         sut.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["machine1"] = 100 });
         var emitted = new List<long>();
         using var subscription = sut.GetEffectiveDownloadSpeedLimitObservable("machine1").Subscribe(emitted.Add);

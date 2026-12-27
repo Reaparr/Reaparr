@@ -37,17 +37,29 @@ public class PlexServerSettingsModuleUnitTests : BaseUnitTest<PlexServerSettings
     }
 
     [Test]
-    public void ShouldReturnConfiguredLimitInKilobytes_WhenReadingManualLimit()
+    public void ShouldReturnDownloadSchedule_WhenServerHasConfiguredSchedule()
     {
         // Arrange
-        var sut = PlexServerSettingsModule.Create();
-        sut.SetDownloadSpeedLimit("machine1", 200);
+        var schedule = new ServerDownloadSchedule
+        {
+            Enabled = true,
+            Days = new()
+            {
+                ["Monday"] = new() { ["00:00"] = DownloadSchedule.Pause, ["06:00"] = 400 },
+            },
+        };
+        var sut = new PlexServerSettingsModule
+        {
+            Data = [PlexServerSettingItemModule.Create("test-name", "machine1") with { DownloadSchedule = schedule }],
+        };
 
         // Act
-        var speedLimit = sut.GetDownloadSpeedLimit("machine1");
+        var downloadSchedule = sut.GetDownloadSchedule("machine1");
 
         // Assert
-        speedLimit.ShouldBe(200);
+        downloadSchedule.ShouldBe(schedule);
+        sut.GetDownloadSchedule("missing").ShouldBeNull();
+        sut.Data.Count.ShouldBe(1);
     }
 
     [Test]
@@ -59,13 +71,11 @@ public class PlexServerSettingsModuleUnitTests : BaseUnitTest<PlexServerSettings
         ((INotifyPropertyChanged)sut).PropertyChanged += (_, args) => propertyNames.Add(args.PropertyName);
 
         // Act
-        sut.SetDownloadSpeedLimit("machine1", 200);
         sut.SetServerName("machine1", "test-name");
 
         // Assert
         propertyNames.ShouldBe([
             nameof(PlexServerSettingsModule.Data),
-            nameof(PlexServerSettingItemModule.DownloadSpeedLimit),
             nameof(PlexServerSettingItemModule.PlexServerName),
         ]);
         sut.Data.Count.ShouldBe(1);

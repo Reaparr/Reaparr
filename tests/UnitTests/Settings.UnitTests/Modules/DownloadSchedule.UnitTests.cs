@@ -194,9 +194,9 @@ public class DownloadScheduleUnitTests : BaseUnitTest
 
     [Test]
     [Arguments(0)]
-    [Arguments(-1)]
+    [Arguments(-2)]
     [Arguments(-100)]
-    public void ShouldReturnFalse_WhenLimitIsNotPositive(int limit)
+    public void ShouldReturnFalse_WhenLimitIsNeitherPositiveNorPause(int limit)
     {
         // Arrange
         var days = new Dictionary<string, Dictionary<string, int?>> { ["Monday"] = new() { ["09:00"] = limit } };
@@ -255,13 +255,13 @@ public class DownloadScheduleUnitTests : BaseUnitTest
     }
 
     [Test]
-    public void ShouldReturnTrue_WhenValidScheduleContainsTimedAndUnlimitedPoints()
+    public void ShouldReturnTrue_WhenValidScheduleContainsLimitedPausedAndUnlimitedPoints()
     {
         // Arrange
         var days = new Dictionary<string, Dictionary<string, int?>>
         {
             ["Monday"] = new() { ["09:00"] = 100, ["17:30"] = null },
-            ["Sunday"] = new() { ["23:00"] = 300 },
+            ["Sunday"] = new() { ["23:00"] = 300, ["23:30"] = DownloadSchedule.Pause },
         };
 
         // Act

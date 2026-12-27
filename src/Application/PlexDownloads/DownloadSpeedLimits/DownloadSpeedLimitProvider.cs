@@ -9,13 +9,6 @@ public sealed class DownloadSpeedLimitProvider : IDownloadSpeedLimitProvider
         new Dictionary<string, long>()
     );
 
-    private readonly IUserSettings _userSettings;
-
-    public DownloadSpeedLimitProvider(IUserSettings userSettings)
-    {
-        _userSettings = userSettings;
-    }
-
     /// <inheritdoc />
     public void SetScheduledDownloadSpeedLimits(IReadOnlyDictionary<string, long> limits)
     {
@@ -27,28 +20,11 @@ public sealed class DownloadSpeedLimitProvider : IDownloadSpeedLimitProvider
 
     /// <inheritdoc />
     public long GetEffectiveDownloadSpeedLimit(string machineIdentifier) =>
-        GetEffectiveLimit(machineIdentifier, _scheduledLimits.Value);
+        _scheduledLimits.Value.GetValueOrDefault(machineIdentifier);
 
     /// <inheritdoc />
     public IObservable<long> GetEffectiveDownloadSpeedLimitObservable(string machineIdentifier) =>
-        _userSettings
-            .ServerSettings.HasChanged.CombineLatest(_scheduledLimits, (_, limits) =>
-                GetEffectiveLimit(machineIdentifier, limits)
-            )
-            .DistinctUntilChanged();
-
-    private long GetEffectiveLimit(string machineIdentifier, IReadOnlyDictionary<string, long> scheduledLimits)
-    {
-        var manualLimit = _userSettings
-            .ServerSettings.Data.FirstOrDefault(x => x.MachineIdentifier == machineIdentifier)
-            ?.DownloadSpeedLimit
-            ?? 0;
-        var manualBytes = manualLimit > 0 ? (long)manualLimit * 1024 : 0;
-        if (!scheduledLimits.TryGetValue(machineIdentifier, out var scheduledBytes))
-            return manualBytes;
-
-        return manualBytes == 0 ? scheduledBytes : Math.Min(manualBytes, scheduledBytes);
-    }
+        _scheduledLimits.Select(limits => limits.GetValueOrDefault(machineIdentifier)).DistinctUntilChanged();
 
     /// <inheritdoc />
     public void Dispose() => _scheduledLimits.Dispose();

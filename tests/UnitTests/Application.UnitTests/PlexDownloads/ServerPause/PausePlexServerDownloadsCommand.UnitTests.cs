@@ -123,6 +123,46 @@ public class PausePlexServerDownloadsCommandUnitTests : BaseCommandUnitTest<Paus
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldLeaveManualHoldUnchanged_WhenScheduleStopsActiveTransfers(bool manuallyPaused)
+    {
+        // Arrange
+        await SetupDatabase(77933, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var key = (await db.DownloadTaskMovieFile.SingleAsync(CancellationToken)).ToKey();
+        await db
+            .PlexServers.Where(x => x.Id == key.PlexServerId)
+            .ExecuteUpdateAsync(p => p.SetProperty(x => x.IsDownloadsPausedByUser, manuallyPaused), CancellationToken);
+        (await db.IsDownloadsPausedByUser(key.PlexServerId)).ShouldBe(manuallyPaused);
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(key.PlexServerId))
+            .ReturnsAsync([key])
+            .Verifiable(Times.Once());
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(new PauseDownloadTaskCommand(key.Id, true) { DownloadOnly = true }, CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(
+            new PausePlexServerDownloadsCommand(key.PlexServerId) { Scheduled = true }
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        (await db.IsDownloadsPausedByUser(key.PlexServerId)).ShouldBe(manuallyPaused);
+        Mock.Mock<IDownloadTaskScheduler>().Verify();
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.ServerDownloadControlProcessed(It.IsAny<int>(), It.IsAny<TelemetryAction>(), It.IsAny<bool>()),
+                Times.Never()
+            );
+    }
+
+    [Test]
     [Arguments(0)]
     [Arguments(-1)]
     public async Task ShouldRejectRequestWithoutPausing_WhenServerIdIsNotPositive(int serverId)

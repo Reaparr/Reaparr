@@ -7,7 +7,6 @@ public record PlexServerSettingItemModule : BaseSettingsModule<PlexServerSetting
         {
             PlexServerName = plexServerName,
             MachineIdentifier = machineIdentifier,
-            DownloadSpeedLimit = 0,
             AllowStreamDownloader = false,
         };
 
@@ -19,12 +18,6 @@ public record PlexServerSettingItemModule : BaseSettingsModule<PlexServerSetting
     } = string.Empty;
 
     public required string MachineIdentifier { get; init; }
-
-    public required int DownloadSpeedLimit
-    {
-        get;
-        set => SetProperty(ref field, value);
-    }
 
     public ServerDownloadSchedule? DownloadSchedule { get; init; }
 

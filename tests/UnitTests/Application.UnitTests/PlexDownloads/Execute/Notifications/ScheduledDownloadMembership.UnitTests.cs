@@ -51,7 +51,7 @@ public class ScheduledDownloadMembershipUnitTests : BaseUnitTest<DownloadTaskUpd
                 },
             },
         };
-        using var speedLimits = new DownloadSpeedLimitProvider(settings);
+        using var speedLimits = new DownloadSpeedLimitProvider();
         var getEffectiveSpeedLimit = speedLimits.GetEffectiveDownloadSpeedLimit;
         var handler = new UpdateScheduledDownloadLimitsCommandHandler(
             new LoggerConfiguration().CreateLogger(),
@@ -181,7 +181,7 @@ public class ScheduledDownloadMembershipUnitTests : BaseUnitTest<DownloadTaskUpd
             Enabled = true,
             Days = new() { ["Sunday"] = new() { ["00:00"] = 1000 } },
         };
-        using var speedLimits = new DownloadSpeedLimitProvider(settings);
+        using var speedLimits = new DownloadSpeedLimitProvider();
         speedLimits.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { [machineIdentifier] = 1024000 });
         var handler = new UpdateScheduledDownloadLimitsCommandHandler(
             new LoggerConfiguration().CreateLogger(),
@@ -251,7 +251,7 @@ public class ScheduledDownloadMembershipUnitTests : BaseUnitTest<DownloadTaskUpd
                 },
             },
         };
-        using var speedLimits = new DownloadSpeedLimitProvider(settings);
+        using var speedLimits = new DownloadSpeedLimitProvider();
         speedLimits.GetEffectiveDownloadSpeedLimit(machineIdentifier).ShouldBe(0);
         var handler = new UpdateScheduledDownloadLimitsCommandHandler(
             new LoggerConfiguration().CreateLogger(),

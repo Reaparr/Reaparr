@@ -315,6 +315,56 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
     }
 
     [Test]
+    public async Task ShouldRecheckDetectedZoneBeforeDispatch_WhenLocationChangesDuringSchedulerLookup()
+    {
+        // Arrange
+        await SetupDatabase(77932, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var key = (await db.DownloadTaskMovieFile.SingleAsync(CancellationToken)).ToKey();
+        var server = await db.PlexServers.SingleAsync(CancellationToken);
+        server.Id.ShouldBe(key.PlexServerId);
+        server.LocationTimeZone.ShouldBeNull();
+        var settings = Mock.Container.Resolve<IUserSettings>();
+        settings.DateTimeSettings.TimeZone = "UTC";
+        settings.ServerSettings.Data.Add(
+            PlexServerSettingItemModule.Create("", server.MachineIdentifier) with
+            {
+                DownloadSchedule = new ServerDownloadSchedule
+                {
+                    Enabled = true,
+                    Days = new() { ["Thursday"] = new() { ["09:00"] = DownloadSchedule.Pause } },
+                },
+            }
+        );
+        var clock = new Mock<TimeProvider>();
+        clock.Setup(x => x.GetUtcNow()).Returns(DateTimeOffset.UnixEpoch);
+        var queue = Mock.Create<DownloadQueue>(new NamedParameter("timeProvider", clock.Object));
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(server.Id))
+            .Returns(async () =>
+            {
+                await db.PlexServers.ExecuteUpdateAsync(
+                    p => p.SetProperty(x => x.LocationTimeZone, "Asia/Tokyo"),
+                    CancellationToken
+                );
+                return [];
+            })
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await queue.CheckDownloadQueueServer(server.Id, CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        result.Value.ShouldBeNull();
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.Queued);
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldNotStartDownloads_WhenServerIsPausedByUser()
     {
         // Arrange

@@ -26,7 +26,8 @@ public sealed class UpdateScheduledDownloadLimitsJob : IJob
             .Create()
             .WithIdentity(GetTriggerKey())
             .ForJob(GetJobKey())
-            .WithCronSchedule("0 0,30 * * * ?", x =>
+            // A server's half-hour boundary can be a quarter past the Reaparr clock (e.g. Kathmandu).
+            .WithCronSchedule("0 0,15,30,45 * * * ?", x =>
                 x.InTimeZone(TimeZoneInfo.FindSystemTimeZoneById(timeZoneId))
                     .WithMisfireInstruction(CronTriggerMisfireInstruction.FireAndProceed)
             )
