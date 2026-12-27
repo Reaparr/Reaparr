@@ -107,10 +107,13 @@ public class ConfigManagerMigrateLegacyFileNamesUnitTests : BaseUnitTest<ConfigM
     public void ShouldKeepSidecarsWithTheirDatabase_WhenBothMainFilesExist(bool activeWal)
     {
         // Arrange
-        SetupDependencies(builder => builder.RegisterInstance<IUserSettings>(new UserSettings()));
+        var legacy = new UserSettings();
+        legacy.GeneralSettings.ActiveAccountId = 42;
+        var loaded = new UserSettings();
+        SetupDependencies(builder => builder.RegisterInstance<IUserSettings>(loaded));
         SetupFileSystem(system =>
         {
-            system.AddFile(LegacyConfigPath, new MockFileData("{}"));
+            system.AddFile(LegacyConfigPath, new MockFileData(UserSettingsSerializer.Serialize(legacy)));
             system.AddFile(LegacyDatabasePath, new MockFileData("legacy database"));
             system.AddFile(LegacyDatabasePath + "-wal", new MockFileData("legacy journal"));
             system.AddFile(LegacyDatabasePath + "-shm", new MockFileData("legacy index"));
@@ -127,7 +130,8 @@ public class ConfigManagerMigrateLegacyFileNamesUnitTests : BaseUnitTest<ConfigM
         result.IsSuccess.ShouldBeTrue();
         result.Errors.ShouldBeEmpty();
         file.Exists(LegacyConfigPath).ShouldBeFalse();
-        file.ReadAllText(ConfigPath).ShouldBe("{}");
+        file.Exists(ConfigPath).ShouldBeTrue();
+        loaded.GeneralSettings.ActiveAccountId.ShouldBe(42);
         file.ReadAllText(LegacyDatabasePath).ShouldBe("legacy database");
         file.ReadAllText(LegacyDatabasePath + "-wal").ShouldBe("legacy journal");
         file.ReadAllText(LegacyDatabasePath + "-shm").ShouldBe("legacy index");
