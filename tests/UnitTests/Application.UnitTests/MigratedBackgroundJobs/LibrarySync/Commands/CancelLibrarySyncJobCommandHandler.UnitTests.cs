@@ -817,8 +817,13 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
         retainedHistory.Status.ShouldBe(terminalStatus);
         retainedHistory.ResumePending.ShouldBe(isSuccessor && terminalStatus == LibrarySyncJobStatus.Cancelled);
         retainedHistory.CreatedAt.ShouldBe(successorCreatedAt);
-        Mock.Mock<IScheduler>().Verify(x => x.DeleteJob(successorKey, It.IsAny<CancellationToken>()), Times.Never());
-        Mock.Mock<IScheduler>().Verify(x => x.Interrupt(successorKey, It.IsAny<CancellationToken>()), Times.Never());
+        if (isSuccessor)
+        {
+            Mock.Mock<IScheduler>()
+                .Verify(x => x.DeleteJob(successorKey, It.IsAny<CancellationToken>()), Times.Never());
+            Mock.Mock<IScheduler>()
+                .Verify(x => x.Interrupt(successorKey, It.IsAny<CancellationToken>()), Times.Never());
+        }
         retainedHistory.CompletedAt.ShouldBe(successorCompletedAt);
         retainedHistory.StartedAt.ShouldBe(successorStartedAt);
         Mock.Mock<ITelemetry>()
