@@ -40,13 +40,31 @@ public class PlexPhotoBrowseEndpointsIntegrationTests : BaseIntegrationTests
             .PlexPhotoMediaData.Where(x => x.PlexLibraryId == library.Id)
             .OrderBy(x => x.Id)
             .ToListAsync(CancellationToken);
+        albums.Count.ShouldBe(2);
+        assets.Count.ShouldBe(8);
         var album = albums[0];
         var asset = assets[0];
+        await context.PlexPhotoAlbums.ExecuteUpdateAsync(
+            x => x.SetProperty(a => a.Title, a => a.Id == album.Id ? "Album 10" : "Album 2"),
+            CancellationToken
+        );
+        context.PlexPhotoAlbumMemberships.Add(
+            new PlexPhotoAlbumMembership { PlexPhotoAlbumId = albums[1].Id, PlexPhotoMediaDataId = asset.Id }
+        );
+        await context.SaveChangesAsync(CancellationToken);
+        (
+            await context
+                .PlexPhotoAlbumMemberships.Where(x => x.PlexPhotoMediaDataId == asset.Id)
+                .OrderBy(x => x.PlexPhotoAlbumId)
+                .Select(x => x.PlexPhotoAlbumId)
+                .ToArrayAsync(CancellationToken)
+        ).ShouldBe([album.Id, albums[1].Id]);
         var albumAssetIds = await context
             .PlexPhotoAlbumMemberships.Where(x => x.PlexPhotoAlbumId == album.Id)
             .OrderBy(x => x.PlexPhotoMediaDataId)
             .Select(x => x.PlexPhotoMediaDataId)
             .ToListAsync(CancellationToken);
+        albumAssetIds.ShouldBe(assets.Take(4).Select(x => x.Id));
         var searchTerm = "browseable";
         await context
             .PlexPhotoMediaData.Where(x => x.Id == asset.Id)
@@ -195,15 +213,21 @@ public class PlexPhotoBrowseEndpointsIntegrationTests : BaseIntegrationTests
             {
                 PlexLibraryId = fixture.Library.Id,
                 Page = 1,
-                PageSize = 1,
+                PageSize = 2,
                 Sort = "sortIndex:asc",
             }
         );
         var value = AssertSuccess(response.Response.StatusCode, response.Result);
-        value.Items.Count.ShouldBe(1);
-        value.TotalCount.ShouldBe(fixture.Albums.Count);
-        value.Items[0].PlexLibraryId.ShouldBe(fixture.Library.Id);
-        value.Items[0].AssetCount.ShouldBeGreaterThanOrEqualTo(0);
+        (value.Page, value.PageSize, value.TotalCount, value.TotalAssetBytes).ShouldBe(
+            (1, 2, 2, fixture.Assets.Sum(x => x.Size))
+        );
+        value.Items.ShouldAllBe(x => x.PlexLibraryId == fixture.Library.Id);
+        value
+            .Items.Select(x => (x.Id, x.Title, x.AssetCount, x.AssetBytes))
+            .ShouldBe([
+                (fixture.Albums[1].Id, "Album 2", 5, fixture.Assets.Skip(4).Sum(x => x.Size) + fixture.Asset.Size),
+                (fixture.Album.Id, "Album 10", 4, fixture.Assets.Take(4).Sum(x => x.Size)),
+            ]);
     }
 
     private async Task AssertAssetsAsync(BrowseFixture fixture)
@@ -298,6 +322,7 @@ public class PlexPhotoBrowseEndpointsIntegrationTests : BaseIntegrationTests
             ResultDTO<PhotoAssetPageDTO>
         >(new GetPhotoAlbumMembersRequest { PlexLibraryId = fixture.Library.Id, AlbumId = fixture.Album.Id });
         var value = AssertSuccess(response.Response.StatusCode, response.Result);
+        (value.TotalCount, value.TotalBytes).ShouldBe((4, fixture.Assets.Take(4).Sum(x => x.Size)));
         value
             .Items.Select(x => x.Id)
             .ShouldBe(
@@ -311,17 +336,30 @@ public class PlexPhotoBrowseEndpointsIntegrationTests : BaseIntegrationTests
 
     private async Task AssertInspectionAsync(BrowseFixture fixture)
     {
-        var response = await fixture.Client.GETAsync<
-            GetPhotoAssetInspectionEndpoint,
-            GetPhotoAssetInspectionRequest,
-            ResultDTO<PhotoAssetInspectionDTO>
-        >(new GetPhotoAssetInspectionRequest { PlexLibraryId = fixture.Library.Id, AssetId = fixture.Asset.Id });
-        var value = AssertSuccess(response.Response.StatusCode, response.Result);
-        value.Id.ShouldBe(fixture.Asset.Id);
-        value.PlexApiRatingKey.ShouldBe(fixture.Asset.PlexApiRatingKey);
-        value.Albums.TotalCount.ShouldBe(fixture.AlbumAssetIds.Count(x => x == fixture.Asset.Id));
-        if (fixture.Asset.SourcePath is not null)
-            value.RelativeFolderPath.ShouldNotBe(fixture.Asset.SourcePath);
+        (int Id, string Title)[] memberships = [(fixture.Albums[1].Id, "Album 2"), (fixture.Album.Id, "Album 10")];
+        for (var page = 1; page <= 3; page++)
+        {
+            var response = await fixture.Client.GETAsync<
+                GetPhotoAssetInspectionEndpoint,
+                GetPhotoAssetInspectionRequest,
+                ResultDTO<PhotoAssetInspectionDTO>
+            >(
+                new GetPhotoAssetInspectionRequest
+                {
+                    PlexLibraryId = fixture.Library.Id,
+                    AssetId = fixture.Asset.Id,
+                    MembershipPage = page,
+                    MembershipPageSize = 1,
+                }
+            );
+            var value = AssertSuccess(response.Response.StatusCode, response.Result);
+            value.Id.ShouldBe(fixture.Asset.Id);
+            value.PlexApiRatingKey.ShouldBe(fixture.Asset.PlexApiRatingKey);
+            (value.Albums.Page, value.Albums.PageSize, value.Albums.TotalCount).ShouldBe((page, 1, 2));
+            value.Albums.Items.Select(x => (x.Id, x.Title)).ShouldBe(memberships.Skip(page - 1).Take(1));
+            if (fixture.Asset.SourcePath is not null)
+                value.RelativeFolderPath.ShouldNotBe(fixture.Asset.SourcePath);
+        }
     }
 
     private async Task AssertSearchAsync(BrowseFixture fixture)
@@ -339,8 +377,8 @@ public class PlexPhotoBrowseEndpointsIntegrationTests : BaseIntegrationTests
             }
         );
         var value = AssertSuccess(response.Response.StatusCode, response.Result);
-        value.Items.Select(x => x.Id).ShouldContain(fixture.Asset.Id);
-        value.Items.Select(x => x.Id).Distinct().Count().ShouldBe(value.Items.Count);
+        (value.TotalCount, value.TotalBytes).ShouldBe((1, fixture.Asset.Size));
+        value.Items.ShouldHaveSingleItem().Id.ShouldBe(fixture.Asset.Id);
     }
 
     private async Task AssertInvalidSortAsync(BrowseFixture fixture)

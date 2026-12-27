@@ -82,6 +82,84 @@ public class SearchPhotoAssetsQueryUnitTests : BaseCommandUnitTest<SearchPhotoAs
     }
 
     [Test]
+    [Arguments(1, new[] { 0, 3 })]
+    [Arguments(2, new[] { 1, 4 })]
+    [Arguments(3, new int[0])]
+    public async Task ShouldPageTiedAssetsAfterApplyingAllTermsAndLibraryAccess(int page, int[] expectedIndexes)
+    {
+        // Arrange
+        await SetupDatabase(71023, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexPhotoLibraryCount = 4;
+            config.PhotoAlbumCount = 1;
+            config.PhotoCount = 3;
+        });
+        var db = IDbContext;
+        var assets = await db
+            .PlexPhotoMediaData.OrderBy(x => x.PlexLibraryId)
+            .ThenBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        var libraries = assets.Select(x => x.PlexLibraryId).Distinct().ToArray();
+        libraries.Length.ShouldBe(4);
+        assets.GroupBy(x => x.PlexLibraryId).Select(g => g.Count()).ShouldBe([3, 3, 3, 3]);
+        assets[1].Id.ShouldBeLessThan(assets[3].Id);
+        await db.PlexPhotoMediaData.ExecuteUpdateAsync(
+            x => x.SetProperty(a => a.SearchTitle, "alpha beta excluded").SetProperty(a => a.Size, 500L),
+            CancellationToken
+        );
+        string[] titles =
+        [
+            "alpha beta first",
+            "alpha beta zulu",
+            "alpha only",
+            "alpha beta bravo",
+            "alpha beta last",
+            "beta only",
+        ];
+        long[] sizes = [30, 20, 100, 20, 10, 200];
+        for (var i = 0; i < titles.Length; i++)
+        {
+            var id = assets[i].Id;
+            var title = titles[i];
+            var size = sizes[i];
+            await db
+                .PlexPhotoMediaData.Where(x => x.Id == id)
+                .ExecuteUpdateAsync(
+                    x =>
+                        x.SetProperty(a => a.SearchTitle, title)
+                            .SetProperty(a => a.Title, title)
+                            .SetProperty(a => a.Size, size),
+                    CancellationToken
+                );
+        }
+        (
+            await db
+                .PlexLibraries.Where(x => x.Id == libraries[2])
+                .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsEnabled, false), CancellationToken)
+        ).ShouldBe(1);
+        (
+            await db
+                .PlexAccountLibraries.Where(x => x.PlexLibraryId == libraries[3])
+                .ExecuteDeleteAsync(CancellationToken)
+        ).ShouldBe(1);
+
+        // Act
+        var result = await TestHandlerExecuteAsync<PhotoAssetPageDTO>(
+            new SearchPhotoAssetsQuery("alpha beta", page, 2, SortType.MediaSize, SortDirection.Desc)
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        var value = result.Value;
+        (value.Page, value.PageSize, value.TotalCount, value.TotalBytes).ShouldBe((page, 2, 4, 80L));
+        value
+            .Items.Select(x => (x.Id, x.PlexLibraryId, x.Size))
+            .ShouldBe(expectedIndexes.Select(i => (assets[i].Id, assets[i].PlexLibraryId, sizes[i])));
+    }
+
+    [Test]
     public async Task ShouldRejectUndefinedDirectionBeforeSearchingAssets()
     {
         // Arrange

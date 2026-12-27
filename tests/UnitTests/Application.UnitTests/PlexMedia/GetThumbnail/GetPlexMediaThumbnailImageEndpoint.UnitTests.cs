@@ -489,7 +489,15 @@ public class GetPlexMediaThumbnailImageEndpointUnitTests
     }
 
     [Test]
-    public async Task ShouldReturnNotFound_WhenPlexThumbnailIsMissing()
+    [Arguments(HttpStatusCode.NotFound, StatusCodes.Status404NotFound)]
+    [Arguments(HttpStatusCode.NoContent, StatusCodes.Status404NotFound)]
+    [Arguments(HttpStatusCode.OK, StatusCodes.Status404NotFound)]
+    [Arguments(HttpStatusCode.Unauthorized, HttpCodes.Status601PlexAuthenticationFailed)]
+    [Arguments(HttpStatusCode.Forbidden, HttpCodes.Status601PlexAuthenticationFailed)]
+    public async Task ShouldRejectUnusableThumbnailWithoutCaching_WhenPlexReturnsNoImage(
+        HttpStatusCode upstreamStatus,
+        int expectedStatus
+    )
     {
         // Arrange
         await SetupDatabase(1001, config =>
@@ -497,10 +505,12 @@ public class GetPlexMediaThumbnailImageEndpointUnitTests
             config.PlexAccountCount = 1;
         });
         var plexServerId = await IDbContext.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
-        var handler = new StubHttpMessageHandler(
-            new HttpResponseMessage(HttpStatusCode.NotFound),
-            new HttpResponseMessage(HttpStatusCode.NotFound)
-        );
+        var upstream = new HttpResponseMessage(upstreamStatus) { Content = new ByteArrayContent([]) };
+        upstream.Content.Headers.ContentType = new("image/jpeg");
+        var handler =
+            upstreamStatus == HttpStatusCode.NotFound
+                ? new StubHttpMessageHandler(upstream, new HttpResponseMessage(HttpStatusCode.NotFound))
+                : new StubHttpMessageHandler(upstream);
         using var client = new HttpClient(handler);
         var clientFactory = new Mock<IHttpClientFactory>();
         clientFactory
@@ -523,11 +533,29 @@ public class GetPlexMediaThumbnailImageEndpointUnitTests
             services.AddSingleton(Mock.Container.Resolve<IAppRuntimeInfo>());
             services.AddSingleton(clientFactory.Object);
         });
+
+        // Assert
         result.IsValid.ShouldBeTrue();
-        result.StatusCode.ShouldBe(StatusCodes.Status404NotFound);
-        handler
-            .RequestUris.Select(x => x.AbsolutePath)
-            .ShouldBe(["/photo/:/transcode", $"/library/metadata/{request.PlexKey}/thumb/{request.MetaDataKey}"]);
+        result.StatusCode.ShouldBe(expectedStatus);
+        var response = result.Endpoint.HttpContext.Response;
+        response.Headers.CacheControl.ToString().ShouldBe("no-store");
+        response.Headers.ETag.ToString().ShouldBeEmpty();
+        response.Body.Position = 0;
+        var failure = (
+            await JsonSerializer.DeserializeAsync<BaseResultDTO>(
+                response.Body,
+                DefaultJsonSerializerOptions.ConfigStandard,
+                CancellationToken
+            )
+        ).ShouldNotBeNull();
+        failure.IsSuccess.ShouldBeFalse();
+        failure.StatusCode.ShouldBe(expectedStatus);
+        failure.Errors.Count.ShouldBe(1);
+        string[] expectedPaths =
+            upstreamStatus == HttpStatusCode.NotFound
+                ? ["/photo/:/transcode", $"/library/metadata/{request.PlexKey}/thumb/{request.MetaDataKey}"]
+                : ["/photo/:/transcode"];
+        handler.RequestUris.Select(x => x.AbsolutePath).ShouldBe(expectedPaths);
         clientFactory.Verify();
     }
 
@@ -582,7 +610,9 @@ public class GetPlexMediaThumbnailImageEndpointUnitTests
     }
 
     [Test]
-    public async Task ShouldReturnNotModified_WhenIfNoneMatchMatchesCurrentThumbnailETag()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldRevalidateAccountAccess_WhenIfNoneMatchMatchesCurrentThumbnailETag(bool disableAccount)
     {
         // Arrange
         await SetupDatabase(1011, config =>
@@ -614,7 +644,19 @@ public class GetPlexMediaThumbnailImageEndpointUnitTests
             services.AddSingleton(clientFactory.Object);
         });
         initial.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        ((MemoryStream)initial.Endpoint.HttpContext.Response.Body).ToArray().ShouldBe([1, 2, 3]);
         var etag = initial.Endpoint.HttpContext.Response.Headers.ETag.ToString();
+        etag.ShouldNotBeEmpty();
+        if (disableAccount)
+        {
+            (
+                await IDbContext.PlexAccounts.ExecuteUpdateAsync(
+                    x => x.SetProperty(y => y.IsEnabled, false),
+                    CancellationToken
+                )
+            ).ShouldBe(1);
+            (await IDbContext.GetAutomaticPlexServerTokenAsync(plexServerId, CancellationToken)).ShouldBeNull();
+        }
         initial.Endpoint.HttpContext.Response.Clear();
         initial.Endpoint.HttpContext.Request.Headers.IfNoneMatch = etag;
 
@@ -622,9 +664,30 @@ public class GetPlexMediaThumbnailImageEndpointUnitTests
         await initial.Endpoint.HandleAsync(request, CancellationToken);
 
         // Assert
-        initial.Endpoint.HttpContext.Response.StatusCode.ShouldBe(StatusCodes.Status304NotModified);
-        ((MemoryStream)initial.Endpoint.HttpContext.Response.Body).ToArray().ShouldBe([]);
-        initial.Endpoint.HttpContext.Response.Headers.ETag.ToString().ShouldBe(etag);
+        var response = initial.Endpoint.HttpContext.Response;
+        if (disableAccount)
+        {
+            response.StatusCode.ShouldBe(HttpCodes.Status601PlexAuthenticationFailed);
+            response.Headers.CacheControl.ToString().ShouldBe("no-store");
+            response.Headers.ETag.ToString().ShouldBeEmpty();
+            response.Body.Position = 0;
+            var failure = (
+                await JsonSerializer.DeserializeAsync<BaseResultDTO>(
+                    response.Body,
+                    DefaultJsonSerializerOptions.ConfigStandard,
+                    CancellationToken
+                )
+            ).ShouldNotBeNull();
+            failure.IsSuccess.ShouldBeFalse();
+            failure.StatusCode.ShouldBe(HttpCodes.Status601PlexAuthenticationFailed);
+            failure.Errors.Single().Message.ShouldContain("authenticationToken");
+        }
+        else
+        {
+            response.StatusCode.ShouldBe(StatusCodes.Status304NotModified);
+            ((MemoryStream)response.Body).ToArray().ShouldBeEmpty();
+            response.Headers.ETag.ToString().ShouldBe(etag);
+        }
         handler.RequestUris.Count.ShouldBe(1);
         clientFactory.Verify();
     }

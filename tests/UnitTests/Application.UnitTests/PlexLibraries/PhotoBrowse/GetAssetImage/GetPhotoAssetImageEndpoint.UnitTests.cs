@@ -642,6 +642,67 @@ public class GetPhotoAssetImageEndpointUnitTests
     }
 
     [Test]
+    [Arguments(HttpStatusCode.NoContent, PhotoImageRepresentation.Original, null, null)]
+    [Arguments(HttpStatusCode.NoContent, PhotoImageRepresentation.Converted, 320, 240)]
+    [Arguments(HttpStatusCode.OK, PhotoImageRepresentation.Original, null, null)]
+    [Arguments(HttpStatusCode.OK, PhotoImageRepresentation.Converted, 320, 240)]
+    public async Task ShouldRejectEmptyPlexResponseBeforePublishingImageHeaders(
+        HttpStatusCode status,
+        PhotoImageRepresentation representation,
+        int? width,
+        int? height
+    )
+    {
+        // Arrange
+        await SetupDatabase(84021, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexServerCount = 1;
+            config.PlexPhotoLibraryCount = 1;
+            config.PhotoAlbumCount = 1;
+            config.PhotoCount = 1;
+        });
+        var asset = await IDbContext.PlexPhotoMediaData.SingleAsync(CancellationToken);
+        var upstream = new HttpResponseMessage(status) { Content = new ByteArrayContent([]) };
+        upstream.Content.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
+        var handler = new StubHttpMessageHandler(upstream);
+        var clientFactory = CreateClientFactory(handler);
+
+        // Act
+        var result = await TestEndpointHandleAsync(
+            new GetPhotoAssetImageRequest
+            {
+                PlexLibraryId = asset.PlexLibraryId,
+                AssetId = asset.Id,
+                Representation = representation,
+                Width = width,
+                Height = height,
+            },
+            services => services.AddSingleton(clientFactory.Object)
+        );
+
+        // Assert
+        result.IsValid.ShouldBeTrue();
+        result.StatusCode.ShouldBe(StatusCodes.Status502BadGateway);
+        var response = result.Endpoint.HttpContext.Response;
+        response.Headers.CacheControl.ToString().ShouldBe("no-store");
+        response.Headers.ETag.ToString().ShouldBeEmpty();
+        response.Body.Position = 0;
+        var failure = (
+            await JsonSerializer.DeserializeAsync<BaseResultDTO>(
+                response.Body,
+                DefaultJsonSerializerOptions.ConfigStandard,
+                CancellationToken
+            )
+        ).ShouldNotBeNull();
+        failure.IsSuccess.ShouldBeFalse();
+        failure.StatusCode.ShouldBe(StatusCodes.Status502BadGateway);
+        failure.Errors.Single().Message.ShouldBe("Plex could not return the photo image");
+        handler.RequestUris.Count.ShouldBe(1);
+        clientFactory.Verify();
+    }
+
+    [Test]
     public async Task ShouldRejectUnknownRepresentation()
     {
         // Arrange
