@@ -32,7 +32,11 @@ public static class UserSettingsSerializer
         if (json == string.Empty)
             return new UserSettings();
 
-        return JsonSerializer.Deserialize<UserSettings>(json, DefaultJsonSerializerOptions.UserSettingsOptions)
+        var settings = JsonSerializer.Deserialize<UserSettings>(json, DefaultJsonSerializerOptions.UserSettingsOptions)
             ?? new UserSettings();
+        if (settings.ServerSettings.Data.Contains<PlexServerSettingItemModule?>(null))
+            throw new JsonException("ServerSettings.Data cannot contain null entries.");
+
+        return settings;
     }
 }

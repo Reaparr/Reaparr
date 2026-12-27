@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using System.IO.Abstractions.TestingHelpers;
 using Autofac;
 using Reaparr.Environment;
@@ -80,9 +81,9 @@ public class ConfigManagerMigrateLegacyFileNamesUnitTests : BaseUnitTest<ConfigM
             fileSystem = system;
             system.AddDirectory(ConfigDirectory);
             system.AddFile(ConfigPath, new MockFileData("{}"));
-            system.AddFile(LegacyDatabasePath, new MockFileData(string.Empty));
-            system.AddFile(legacyWalPath, new MockFileData(string.Empty));
-            system.AddFile(legacyShmPath, new MockFileData(string.Empty));
+            system.AddFile(LegacyDatabasePath, new MockFileData("legacy database"));
+            system.AddFile(legacyWalPath, new MockFileData("legacy journal"));
+            system.AddFile(legacyShmPath, new MockFileData("legacy index"));
         });
 
         // Act
@@ -94,9 +95,97 @@ public class ConfigManagerMigrateLegacyFileNamesUnitTests : BaseUnitTest<ConfigM
         fileSystem.FileExists(LegacyDatabasePath).ShouldBeFalse();
         fileSystem.FileExists(legacyWalPath).ShouldBeFalse();
         fileSystem.FileExists(legacyShmPath).ShouldBeFalse();
-        fileSystem.FileExists(DatabasePath).ShouldBeTrue();
-        fileSystem.FileExists(walPath).ShouldBeTrue();
-        fileSystem.FileExists(shmPath).ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        fileSystem.File.ReadAllText(DatabasePath).ShouldBe("legacy database");
+        fileSystem.File.ReadAllText(walPath).ShouldBe("legacy journal");
+        fileSystem.File.ReadAllText(shmPath).ShouldBe("legacy index");
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public void ShouldKeepSidecarsWithTheirDatabase_WhenBothMainFilesExist(bool activeWal)
+    {
+        // Arrange
+        SetupDependencies(builder => builder.RegisterInstance<IUserSettings>(new UserSettings()));
+        SetupFileSystem(system =>
+        {
+            system.AddFile(LegacyConfigPath, new MockFileData("{}"));
+            system.AddFile(LegacyDatabasePath, new MockFileData("legacy database"));
+            system.AddFile(LegacyDatabasePath + "-wal", new MockFileData("legacy journal"));
+            system.AddFile(LegacyDatabasePath + "-shm", new MockFileData("legacy index"));
+            system.AddFile(DatabasePath, new MockFileData("active database"));
+            if (activeWal)
+                system.AddFile(DatabasePath + "-wal", new MockFileData("active journal"));
+        });
+        var file = Mock.Container.Resolve<IFile>();
+
+        // Act
+        var result = Sut.Setup();
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        file.Exists(LegacyConfigPath).ShouldBeFalse();
+        file.ReadAllText(ConfigPath).ShouldBe("{}");
+        file.ReadAllText(LegacyDatabasePath).ShouldBe("legacy database");
+        file.ReadAllText(LegacyDatabasePath + "-wal").ShouldBe("legacy journal");
+        file.ReadAllText(LegacyDatabasePath + "-shm").ShouldBe("legacy index");
+        file.ReadAllText(DatabasePath).ShouldBe("active database");
+        file.Exists(DatabasePath + "-shm").ShouldBeFalse();
+        file.Exists(DatabasePath + "-wal").ShouldBe(activeWal);
+        if (activeWal)
+            file.ReadAllText(DatabasePath + "-wal").ShouldBe("active journal");
+    }
+
+    [Test]
+    [Arguments("")]
+    [Arguments("-wal")]
+    [Arguments("-shm")]
+    public void ShouldStopSetupAtFirstFailedRename_WithoutLosingDatabaseFiles(string failedSuffix)
+    {
+        // Arrange
+        var suffixes = new[] { "", "-wal", "-shm" };
+        SetupFileSystem(system =>
+        {
+            foreach (var suffix in suffixes)
+                system.AddFile(LegacyDatabasePath + suffix, new MockFileData("legacy" + suffix));
+        });
+        var storedFile = Mock.Container.Resolve<IFile>();
+        var failure = new UnauthorizedAccessException("Rename denied");
+        var file = new Mock<IFile>(MockBehavior.Strict);
+        file.Setup(x => x.Exists(It.IsAny<string>())).Returns<string>(storedFile.Exists);
+        file.Setup(x => x.Move(It.IsAny<string>(), It.IsAny<string>())).Callback<string, string>(storedFile.Move);
+        file.Setup(x => x.Move(LegacyDatabasePath + failedSuffix, DatabasePath + failedSuffix)).Throws(failure);
+        var manager = new ConfigManager(
+            Log,
+            _pathProvider,
+            new UserSettings(),
+            file.Object,
+            Mock.Container.Resolve<IPath>(),
+            Mock.Container.Resolve<IDirectory>()
+        );
+
+        // Act
+        var result = manager.Setup();
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.ShouldHaveSingleItem().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(failure);
+        var failedIndex = Array.IndexOf(suffixes, failedSuffix);
+        for (var index = 0; index < suffixes.Length; index++)
+        {
+            var suffix = suffixes[index];
+            file.Verify(
+                x => x.Move(LegacyDatabasePath + suffix, DatabasePath + suffix),
+                index <= failedIndex ? Times.Once() : Times.Never()
+            );
+            var moved = index < failedIndex;
+            storedFile.Exists((moved ? LegacyDatabasePath : DatabasePath) + suffix).ShouldBeFalse();
+            storedFile.ReadAllText((moved ? DatabasePath : LegacyDatabasePath) + suffix).ShouldBe("legacy" + suffix);
+        }
+        file.Verify(x => x.WriteAllText(It.IsAny<string>(), It.IsAny<string>()), Times.Never());
+        storedFile.Exists(ConfigPath).ShouldBeFalse();
     }
 
     [Test]
@@ -125,7 +214,9 @@ public class ConfigManagerMigrateLegacyFileNamesUnitTests : BaseUnitTest<ConfigM
         result.IsSuccess.ShouldBeTrue();
         fileSystem.ShouldNotBeNull();
         fileSystem.FileExists(legacyWalPath).ShouldBeFalse();
-        fileSystem.FileExists(walPath).ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        fileSystem.File.ReadAllText(DatabasePath).ShouldBe("db");
+        fileSystem.File.ReadAllText(walPath).ShouldBe("wal");
         fileSystem.FileExists(shmPath).ShouldBeFalse();
     }
 

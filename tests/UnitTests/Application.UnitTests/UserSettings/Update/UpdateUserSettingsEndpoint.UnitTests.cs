@@ -82,6 +82,36 @@ public class UpdateUserSettingsEndpointUnitTests
     }
 
     [Test]
+    [Arguments("null", "SettingsModelDto.ServerSettings.Data")]
+    [Arguments("[null]", "SettingsModelDto.ServerSettings.Data[0]")]
+    public async Task ShouldRejectInvalidServerLists_WithoutApplyingSettingsOrScheduling(string data, string property)
+    {
+        // Arrange
+        var settings = new UserSettings();
+        settings.ServerSettings.SetDownloadSpeedLimit("retained", 200);
+        var before = UserSettingsSerializer.Serialize(settings);
+        var requested = new UserSettings();
+        requested.LanguageSettings.Language = "nl-NL";
+        var json = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(requested.ToDTO()))!;
+        json["ServerSettings"]!["Data"] = System.Text.Json.Nodes.JsonNode.Parse(data);
+        var dto = json.Deserialize<SettingsModelDTO>(DefaultJsonSerializerOptions.ConfigStandard);
+        var scheduler = new Mock<IScheduler>(MockBehavior.Strict);
+
+        // Act
+        var result = await TestEndpointHandleAsync(
+            new UpdateUserSettingsEndpointRequest { SettingsModelDto = dto },
+            services => services.AddSingleton<IUserSettings>(settings).AddSingleton(scheduler.Object)
+        );
+
+        // Assert
+        result.IsValid.ShouldBeFalse();
+        result.ValidationErrors.ShouldHaveSingleItem().PropertyName.ShouldBe(property);
+        result.Response.ShouldBeNull();
+        UserSettingsSerializer.Serialize(settings).ShouldBe(before);
+        scheduler.VerifyNoOtherCalls();
+    }
+
+    [Test]
     [Arguments(0)]
     [Arguments(-1)]
     public async Task ShouldRetainCurrentPolicy_WhenAChangePointLimitIsNonPositive(int invalidLimit)

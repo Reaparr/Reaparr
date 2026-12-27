@@ -121,6 +121,24 @@ public class UserSettingsSerializerUnitTests : BaseUnitTest
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public void ShouldRejectNullServerEntries_BeforeInstallingUnusableSettings(bool nullFirst)
+    {
+        // Arrange
+        const string server =
+            """{"MachineIdentifier":"office","PlexServerName":"Office","AllowStreamDownloader":true}""";
+        var entries = nullFirst ? $"null,{server}" : $"{server},null";
+        var json = $$$"""{"ServerSettings":{"Data":[{{{entries}}}]}}""";
+
+        // Act
+        var error = Should.Throw<System.Text.Json.JsonException>(() => UserSettingsSerializer.Deserialize(json));
+
+        // Assert
+        error.Message.ShouldContain("ServerSettings.Data");
+    }
+
+    [Test]
     public void ShouldKeepDailyChangePointsAndManualCaps_WhenSettingsAreReloaded()
     {
         // Arrange
