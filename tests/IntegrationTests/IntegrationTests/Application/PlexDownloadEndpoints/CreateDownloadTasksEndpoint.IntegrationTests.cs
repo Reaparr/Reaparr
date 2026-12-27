@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
+using System.Reactive.Linq;
 using Moq.Contrib.HttpClient;
+using Reaparr.External.Contracts;
 using Reaparr.Settings.Contracts;
 
 namespace Reaparr.IntegrationTests;
@@ -78,6 +80,252 @@ public class CreateDownloadTasksEndpointIntegrationTests : BaseIntegrationTests
         (await final.DownloadTaskMovieFile.CountAsync(CancellationToken)).ShouldBe(0);
         (await final.DownloadTaskMovieFileLogs.CountAsync(CancellationToken)).ShouldBe(0);
         (await final.DownloadTaskMusicArtists.CountAsync(CancellationToken)).ShouldBe(0);
+    }
+
+    [Test]
+    [Arguments("first", 0)]
+    [Arguments("second", 1)]
+    [Arguments("reordered", 0)]
+    [Arguments("missing", -1)]
+    [Arguments("replaced part", -1)]
+    [Arguments("ambiguous", -1)]
+    public async Task ShouldStreamOnlyTheSelectedOtherVideoOriginal_WhenPlexListsMultipleVersions(
+        string scenario,
+        int expectedIndex
+    )
+    {
+        // Arrange
+        var seed = new Seed(231167);
+        var wrapper = new Mock<IDashMpdCliWrapper>(MockBehavior.Strict);
+        using var container = await CreateContainer(seed, config =>
+        {
+            config.DatabaseOptions = x =>
+            {
+                x.PlexAccountCount = 2;
+                x.PlexMovieLibraryCount = 1;
+                x.PlexOtherVideoLibraryCount = 1;
+                x.OtherVideoCount = 1;
+            };
+            config.HttpClientOptions = (handler, _) => handler.SetupIdentityRequest(seed);
+            config.OverrideServices = builder =>
+                builder.RegisterInstance(wrapper.Object).As<IDashMpdCliWrapper>().ExternallyOwned();
+        });
+        var factory = container.Resolve<IReaparrDbContextFactory>();
+        var fileSystem = container.Resolve<IFileSystem>();
+        using var db = await factory.CreateAsync();
+        var video = await db.PlexOtherVideos.Include(x => x.MediaDataList).SingleAsync(CancellationToken);
+        var first = video.MediaDataList.Single();
+        var second = FakeData
+            .GetPlexOtherVideoMediaData(seed)
+            .RuleFor(x => x.PlexOtherVideoId, _ => video.Id)
+            .RuleFor(x => x.PlexLibraryId, _ => video.PlexLibraryId)
+            .RuleFor(x => x.PlexServerId, _ => video.PlexServerId)
+            .RuleFor(x => x.PlexApiRatingKey, _ => video.PlexApiRatingKey)
+            .Generate();
+        db.PlexOtherVideoData.Add(second);
+        await db.SaveChangesAsync(CancellationToken);
+        second.PlexApiMediaId.ShouldNotBe(first.PlexApiMediaId);
+        second.PlexApiPartId.ShouldNotBe(first.PlexApiPartId);
+        var selected = scenario == "first" ? first : second;
+        var secondary = await db.PlexAccounts.OrderBy(x => x.Id).LastAsync(CancellationToken);
+        await db
+            .PlexAccounts.Where(x => x.Id == secondary.Id)
+            .ExecuteUpdateAsync(update => update.SetProperty(x => x.IsMain, false), CancellationToken);
+        await db.PlexAccountServers.ExecuteUpdateAsync(
+            update => update.SetProperty(x => x.AuthToken, x => x.PlexAccountId == secondary.Id ? "secondary" : "main"),
+            CancellationToken
+        );
+        var removed = await db
+            .PlexAccountLibraries.Where(x => x.PlexLibraryId == video.PlexLibraryId && x.PlexAccountId == secondary.Id)
+            .ExecuteDeleteAsync(CancellationToken);
+        removed.ShouldBe(1);
+        var machineId = await db.GetPlexServerMachineIdentifierById(video.PlexServerId);
+        var settings = container.GetServerSettings;
+        settings.SetDownloadSpeedLimit(machineId);
+        settings.Data.Single(x => x.MachineIdentifier == machineId).AllowStreamDownloader = true;
+        (await db.DownloadTaskOtherVideos.CountAsync(CancellationToken)).ShouldBe(0);
+        var selection = new DownloadMediaDTO
+        {
+            Type = PlexMediaType.OtherVideos,
+            SelectionKind = null,
+            PlexServerId = video.PlexServerId,
+            PlexLibraryId = video.PlexLibraryId,
+            MediaIds = [video.Id],
+            Qualities =
+            [
+                new PlexMediaQualityDTO
+                {
+                    MediaId = video.Id,
+                    DataId = selected.Id,
+                    MediaDataType = PlexMediaType.OtherVideos,
+                    VideoQuality = selected.VideoQuality,
+                },
+            ],
+        };
+        PlexOtherVideoMediaData[] inventory = scenario switch
+        {
+            "reordered" => [second, first],
+            "missing" => [first],
+            "ambiguous" => [first, second, second],
+            _ => [first, second],
+        };
+        var metadataPath = $"/library/metadata/{video.PlexApiRatingKey}";
+        const string decisionPath = "/video/:/transcode/universal/decision";
+        const string manifestPath = "/video/:/transcode/universal/start.mpd";
+        var metadata = new
+        {
+            MediaContainer = new
+            {
+                Metadata = new[]
+                {
+                    new
+                    {
+                        ratingKey = video.PlexApiRatingKey.ToString(),
+                        key = metadataPath,
+                        type = "movie",
+                        title = video.Title,
+                        Media = inventory.Select(x => new
+                        {
+                            id = x.PlexApiMediaId,
+                            Part = new[]
+                            {
+                                new
+                                {
+                                    id = scenario == "replaced part" && x == selected
+                                        ? Math.Max(first.PlexApiPartId, second.PlexApiPartId) + 1
+                                        : x.PlexApiPartId,
+                                    key = x.Key,
+                                    file = x.OriginalFilename,
+                                },
+                            },
+                        }),
+                    },
+                },
+            },
+        };
+        using var client = container.GetApiClient();
+        await client.SignIn();
+        var requests = new ConcurrentQueue<HttpRequestMessage>();
+        container
+            .Resolve<Mock<HttpMessageHandler>>()
+            .SetupRequest(request =>
+                request.RequestUri!.AbsolutePath.StartsWith("/library/")
+                || request.RequestUri.AbsolutePath.StartsWith("/video/")
+            )
+            .ReturnsAsync(
+                (HttpRequestMessage request, CancellationToken _) =>
+                {
+                    requests.Enqueue(request);
+                    var path = request.RequestUri!.AbsolutePath;
+                    if (path == metadataPath)
+                        return metadata.ToJsonHttpResponse(request, HttpStatusCode.OK);
+                    if (path == decisionPath)
+                        return new HttpResponseMessage(HttpStatusCode.OK)
+                        {
+                            Content = new StringContent(
+                                FakePlexApiData.GetMakeDecisionMediaContainerJsonText(),
+                                System.Text.Encoding.UTF8,
+                                "application/json"
+                            ),
+                        };
+                    if (path == manifestPath)
+                        return new HttpResponseMessage(HttpStatusCode.OK)
+                        {
+                            Content = new StringContent(
+                                """<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Period><AdaptationSet mimeType="video/mp4"><Representation width="1920" height="1080" /></AdaptationSet></Period></MPD>"""
+                            ),
+                        };
+                    return new HttpResponseMessage(HttpStatusCode.NotFound);
+                }
+            );
+        byte[] bytes = [1, 2, 3, 4];
+        Action<DashDownloadCompletedEventArgs>? completed = null;
+        wrapper.SetupGet(x => x.Progress).Returns(Observable.Empty<DashDownloadProgress>());
+        wrapper
+            .SetupGet(x => x.DownloadCompleted)
+            .Returns(Observable.FromEvent<DashDownloadCompletedEventArgs>(h => completed += h, h => completed -= h));
+        wrapper
+            .Setup(x => x.StartAsync(It.IsAny<DashMpdCliOptions>()))
+            .Returns<DashMpdCliOptions>(async options =>
+            {
+                await fileSystem.File.WriteAllBytesAsync(options.Output, bytes, CancellationToken);
+                completed.ShouldNotBeNull().Invoke(new DashDownloadCompletedEventArgs(false, 0, Result.Ok()));
+                return Result.Ok();
+            });
+        wrapper.Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask);
+
+        // Act
+        var response = await client.POSTAsync<
+            CreateDownloadTasksEndpoint,
+            CreateDownloadTasksEndpointRequest,
+            ResultDTO<DownloadTaskCreationReportDTO>
+        >(new CreateDownloadTasksEndpointRequest { Request = new CreateDownloadTasksRequest([selection]) });
+
+        // Assert
+        response.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Result.IsSuccess.ShouldBeTrue();
+        response.Result.Errors.Count.ShouldBe(0);
+        response.Result.Value.ShouldNotBeNull().OtherVideos.ShouldBe(1);
+        response.Result.Value.Total.ShouldBe(1);
+        var status = expectedIndex < 0 ? DownloadStatus.SourceUnavailable : DownloadStatus.Completed;
+        await WaitForDatabaseConditionAsync(async () =>
+        {
+            using var poll = await factory.CreateAsync();
+            return await poll.DownloadTaskOtherVideoFiles.AnyAsync(x => x.DownloadStatus == status, CancellationToken)
+                && container.MockDownloadHubService.DownloadPatchList.Any(x => x.Upserts.Any(p => p.Status == status));
+        });
+        using var final = await factory.CreateAsync();
+        var file = await final.DownloadTaskOtherVideoFiles.Include(x => x.Parent).SingleAsync(CancellationToken);
+        file.Parent!.DownloadStatus.ShouldBe(status);
+        file.DownloadStatus.ShouldBe(status);
+        file.PlexLibraryId.ShouldBe(video.PlexLibraryId);
+        file.PlexServerId.ShouldBe(video.PlexServerId);
+        file.PlexApiRatingKey.ShouldBe(video.PlexApiRatingKey);
+        file.PlexApiMediaId.ShouldBe(selected.PlexApiMediaId);
+        file.PlexApiPartId.ShouldBe(selected.PlexApiPartId);
+        file.FileLocationUrl.ShouldBe(selected.Key);
+        container
+            .MockDownloadHubService.DownloadPatchList.Where(x => x.ServerId == video.PlexServerId)
+            .SelectMany(x => x.Upserts)
+            .ShouldContain(x => x.Id == file.Id && x.ParentId == file.ParentId && x.Status == status);
+        var calls = requests.ToArray();
+        calls.ShouldAllBe(x => x.Method == HttpMethod.Get);
+        calls[0].RequestUri!.AbsolutePath.ShouldBe(metadataPath);
+        calls[0].Headers.GetValues("X-Plex-Token").Single().ShouldBe("main");
+        var destination = Path.Combine(
+            container.PathProvider.DefaultOtherDestinationFolder,
+            video.Title.SanitizeFolderName(),
+            selected.OriginalFilename
+        );
+        fileSystem.File.Exists(file.DownloadFilePath.RemoveReapTempSuffix()).ShouldBeFalse();
+        if (expectedIndex < 0)
+        {
+            calls.Length.ShouldBe(1);
+            wrapper.Verify(x => x.StartAsync(It.IsAny<DashMpdCliOptions>()), Times.Never());
+            file.DataReceived.ShouldBe(0);
+            fileSystem.File.Exists(destination).ShouldBeFalse();
+            return;
+        }
+        calls
+            .Select(x => x.RequestUri!.AbsolutePath)
+            .ShouldBe([metadataPath, decisionPath, metadataPath, decisionPath, manifestPath]);
+        foreach (var request in calls[1..4])
+            request.Headers.GetValues("X-Plex-Token").Single().ShouldBe("main");
+        foreach (var call in calls.Where(x => x.RequestUri!.AbsolutePath != metadataPath))
+        {
+            var query = System.Web.HttpUtility.ParseQueryString(call.RequestUri!.Query);
+            query["path"].ShouldBe(metadataPath);
+            query["mediaIndex"].ShouldBe(expectedIndex.ToString());
+            query["partIndex"].ShouldBe("0");
+        }
+        var manifest = calls[4].RequestUri!;
+        System.Web.HttpUtility.ParseQueryString(manifest.Query)["X-Plex-Token"].ShouldBe("main");
+        wrapper.Verify(x => x.StartAsync(It.IsAny<DashMpdCliOptions>()), Times.Once());
+        wrapper.Verify(x => x.StartAsync(It.Is<DashMpdCliOptions>(o => new Uri(o.MpdUrl) == manifest)), Times.Once());
+        file.DestinationFilePath.ShouldBe(destination);
+        file.DataReceived.ShouldBe(bytes.Length);
+        file.FileDataTransferred.ShouldBe(bytes.Length);
+        (await fileSystem.File.ReadAllBytesAsync(destination, CancellationToken)).ShouldBe(bytes);
     }
 
     [Test]
