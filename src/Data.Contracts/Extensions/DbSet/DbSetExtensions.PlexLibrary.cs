@@ -7,6 +7,9 @@ public static class DbSetExtensionsPlexLibrary
     public static IQueryable<PlexLibrary> IgnoreIsEnabledFilter(this IQueryable<PlexLibrary> query) =>
         query.IgnoreQueryFilters([nameof(PlexLibrary.IsEnabled)]);
 
+    public static IQueryable<PlexLibrary> IgnoreIsEnabledAndDeletionStateFilters(this IQueryable<PlexLibrary> query) =>
+        query.IgnoreQueryFilters([nameof(PlexLibrary.IsEnabled), nameof(PlexServer.DeletionState)]);
+
     public static IQueryable<PlexAccountServer> WhereHasSyncToken(this IQueryable<PlexAccountServer> query) =>
         query.Where(link =>
             link.PlexAccount!.IsEnabled && link.PlexAccount.IsValidated && !string.IsNullOrWhiteSpace(link.AuthToken)

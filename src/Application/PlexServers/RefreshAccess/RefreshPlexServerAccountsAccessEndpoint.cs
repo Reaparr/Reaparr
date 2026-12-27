@@ -111,10 +111,11 @@ public class RefreshPlexServerAccountsAccessEndpoint
             {
                 result.LogError();
                 errors.AddRange(result.Errors);
-                continue;
             }
 
-            rapports.AddRange(result.Value);
+            // Inspection scheduling can fail after the account's access changes have committed.
+            if (result.ValueOrDefault is { } completed)
+                rapports.AddRange(completed);
         }
 
         var refreshResult = Result.Ok(rapports).WithErrors(errors);

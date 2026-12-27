@@ -224,6 +224,56 @@ public class GetLibrarySectionsCommandHandlerUnitTests : BaseUnitTest<GetLibrary
     }
 
     [Test]
+    public async Task ShouldPreserveLiteralBackslashesOnlyInPosixPhotoRootNames()
+    {
+        // Arrange
+        await SetupDatabase(9304, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+        });
+        var serverId = await IDbContext.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
+        var section = new
+        {
+            key = "1",
+            title = "Photos",
+            type = "photo",
+            language = "en",
+            uuid = "photos",
+            Location = new[]
+            {
+                new { path = "/photos/Family/" },
+                new { path = @"/photos/Family\" },
+                new { path = @"D:\Pictures\" },
+                new { path = @"//server/share/Albums\" },
+                new { path = "/" },
+            },
+        };
+        using var fixture = SetSectionsResponse(new { MediaContainer = new { Directory = new[] { section } } });
+
+        // Act
+        var result = await Sut.ExecuteAsync(new GetLibrarySectionsCommand(serverId), CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        result
+            .Value.ShouldHaveSingleItem()
+            .PhotoFolders.Select(x => (Path: x.SourceRootPath.ShouldNotBeNull(), x.Title))
+            .OrderBy(x => x.Path)
+            .ShouldBe(
+                new[]
+                {
+                    ("/photos/Family", "Family"),
+                    (@"/photos/Family\", @"Family\"),
+                    ("D:/PICTURES", "Pictures"),
+                    ("//SERVER/SHARE/ALBUMS", "Albums"),
+                    ("/", "/"),
+                }.OrderBy(x => x.Item1)
+            );
+    }
+
+    [Test]
     public async Task ShouldClassifyLibraryFamiliesWithoutChangingItemTypes_WhenReadingSections()
     {
         // Arrange

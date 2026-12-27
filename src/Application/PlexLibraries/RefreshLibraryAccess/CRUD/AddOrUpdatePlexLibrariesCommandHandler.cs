@@ -61,6 +61,7 @@ public class AddOrUpdatePlexLibrariesCommandHandler
         HashSet<int> grantedIds = [];
         var refreshRunId = Guid.NewGuid();
         List<IError> syncErrors = [];
+        var syncCancelled = false;
 
         var plexAccountId = command.PlexAccountId;
 
@@ -251,7 +252,10 @@ public class AddOrUpdatePlexLibrariesCommandHandler
                         cancellationToken
                     );
                     if (cancelResult.IsCancelledOrFailed)
+                    {
                         syncErrors.AddRange(cancelResult.Errors);
+                        syncCancelled |= cancelResult.IsCancelled;
+                    }
                 }
             }
         }
@@ -290,7 +294,9 @@ public class AddOrUpdatePlexLibrariesCommandHandler
             _log.Here().InformationMsg(rapport.ToString());
 
         var newLibraryIds = newPlexLibraries.Select(x => x.Id).ToHashSet();
-        if (!command.DeferLibrarySync && syncErrors.Count == 0)
+        // A failed interruption for a revoked library must not strand unrelated restored grants.
+        var canQueueSync = !syncCancelled && (cleanup is null || !cancellationToken.IsCancellationRequested);
+        if (!command.DeferLibrarySync && canQueueSync)
         {
             if (existingLibraries.Count > 0)
             {
@@ -316,7 +322,7 @@ public class AddOrUpdatePlexLibrariesCommandHandler
                     ),
                     cancellationToken
                 );
-                if (queueResult.IsCancelled)
+                if (queueResult.IsCancelled && syncErrors.Count == 0)
                     return queueResult.LogIfFailed().ToResult<List<PlexLibraryAccessRapport>>();
                 // Persisted grants and revocations still invalidate comparisons when sync admission fails.
                 if (queueResult.IsFailed)

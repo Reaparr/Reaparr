@@ -82,7 +82,8 @@ public class SyncPlexServerMediaEndpoint : Endpoint<SyncPlexServerMediaEndpointR
         }
 
         var libraryIds = await _dbContext
-            .PlexLibraries.Where(x => x.PlexServerId == req.PlexServerId)
+            .PlexLibraries.WhereCanSync(_dbContext)
+            .Where(x => x.PlexServerId == req.PlexServerId)
             .Select(x => x.Id)
             .ToListAsync(cancellationToken: ct);
 

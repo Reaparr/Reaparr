@@ -132,13 +132,9 @@ public class SetServerEnabledEndpoint : Endpoint<SetServerEnabledRequest, Result
                 plexServer
             );
         }
+        // The availability change has committed, even if the overview cannot be refreshed yet.
         var rebuildResult = await _commandExecutor.Send(new QueueMediaOverviewRebuildCommand(), ct);
         rebuildResult.LogIfFailed();
-        if (rebuildResult.IsFailed)
-        {
-            await Send.FluentResult(rebuildResult, ct);
-            return;
-        }
 
         await Send.FluentResult(Result.Ok(plexServer), x => x.ToDTO(), ct);
     }

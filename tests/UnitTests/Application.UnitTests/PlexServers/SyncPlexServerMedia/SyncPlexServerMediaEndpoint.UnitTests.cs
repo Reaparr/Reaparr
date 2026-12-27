@@ -50,6 +50,7 @@ public class SyncPlexServerMediaEndpointUnitTests
         // Arrange
         await SetupDatabase(91106, config =>
         {
+            config.PlexAccountCount = 1;
             config.PlexServerCount = 1;
             config.PlexMovieLibraryCount = 2;
         });
@@ -146,11 +147,15 @@ public class SyncPlexServerMediaEndpointUnitTests
     }
 
     [Test]
-    public async Task ShouldNotQueueLibrariesFromDifferentServer_WhenSyncingSingleServer()
+    [Arguments(0)]
+    [Arguments(1)]
+    [Arguments(2)]
+    public async Task ShouldNotQueueLibrariesFromDifferentServer_WhenSyncingSingleServer(int grantedCount)
     {
         // Arrange
         await SetupDatabase(91116, config =>
         {
+            config.PlexAccountCount = 1;
             config.PlexServerCount = 2;
             config.PlexMovieLibraryCount = 2;
         });
@@ -161,38 +166,85 @@ public class SyncPlexServerMediaEndpointUnitTests
         var libraries = await db.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
         var targetIds = libraries.Where(x => x.PlexServerId == targetServerId).Select(x => x.Id).ToArray();
         targetIds.Length.ShouldBe(2);
-        libraries.Count(x => x.PlexServerId == servers[0].Id).ShouldBe(2);
-
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<QueueLibrarySyncJobCommand>(), It.IsAny<CancellationToken>()))
+        var controlIds = libraries.Where(x => x.PlexServerId == servers[0].Id).Select(x => x.Id).ToArray();
+        controlIds.Length.ShouldBe(2);
+        var granted = targetIds.Take(grantedCount).ToArray();
+        var revoked = targetIds.Skip(grantedCount).ToArray();
+        if (revoked.Length > 0)
+            (
+                await db
+                    .PlexAccountLibraries.Where(x => revoked.Contains(x.PlexLibraryId))
+                    .ExecuteDeleteAsync(CancellationToken)
+            ).ShouldBe(revoked.Length);
+        var links = db.PlexAccountLibraries.OrderBy(x => x.PlexLibraryId).Select(x => x.PlexLibraryId);
+        (await links.ToArrayAsync(CancellationToken)).ShouldBe(controlIds.Concat(granted).Order());
+        (
+            await db
+                .PlexAccountServers.WhereHasSyncToken()
+                .Select(x => x.PlexServerId)
+                .OrderBy(x => x)
+                .ToListAsync(CancellationToken)
+        ).ShouldBe([servers[0].Id, targetServerId]);
+        var eligible = grantedCount > 0;
+        var force = grantedCount != 2;
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x =>
+                x.Send(
+                    It.Is<QueueLibrarySyncJobCommand>(cmd =>
+                        cmd.PlexLibraryIds.Order().SequenceEqual(granted)
+                        && cmd.ForceLibrarySync == force
+                        && cmd.ForceMediaRefresh
+                    ),
+                    CancellationToken
+                )
+            )
             .ReturnsAsync(Result.Ok())
-            .Verifiable(Times.Once());
+            .Verifiable(eligible ? Times.Once() : Times.Never());
 
         // Act
         var endpointResult = await TestEndpointHandleAsync(
-            new SyncPlexServerMediaEndpointRequest { PlexServerId = targetServerId, ForceMediaRefresh = true }
+            new SyncPlexServerMediaEndpointRequest
+            {
+                PlexServerId = targetServerId,
+                ForceLibrarySync = force,
+                ForceMediaRefresh = true,
+            }
         );
 
         // Assert
-        endpointResult.ShouldNotBeNull();
-        endpointResult.StatusCode.ShouldBe(StatusCodes.Status200OK);
-        endpointResult.Response.ShouldNotBeNull();
-        endpointResult.Response.IsSuccess.ShouldBeTrue();
-        endpointResult.Response.Errors.Count.ShouldBe(0);
-        Mock.Mock<ICommandExecutor>()
+        endpointResult.StatusCode.ShouldBe(eligible ? StatusCodes.Status200OK : StatusCodes.Status400BadRequest);
+        var response = endpointResult.Response.ShouldNotBeNull();
+        response.IsSuccess.ShouldBe(eligible);
+        response.Errors.Count.ShouldBe(eligible ? 0 : 1);
+        if (!eligible)
+            response.Errors.Single().Message.ShouldContain("no libraries available to sync");
+        (await links.ToArrayAsync(CancellationToken)).ShouldBe(controlIds.Concat(granted).Order());
+        (
+            await db
+                .PlexLibraries.Where(x => x.PlexServerId == targetServerId)
+                .OrderBy(x => x.Id)
+                .Select(x => x.Id)
+                .ToListAsync(CancellationToken)
+        ).ShouldBe(targetIds);
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+        Mock.Mock<ITelemetry>()
             .Verify(
                 x =>
-                    x.Send(
-                        It.Is<QueueLibrarySyncJobCommand>(cmd =>
-                            cmd.PlexLibraryIds.Order().SequenceEqual(targetIds)
-                            && !cmd.ForceLibrarySync
-                            && cmd.ForceMediaRefresh
+                    x.ServerMediaSyncRequested(
+                        It.Is<ServerMediaSyncTelemetryDTO>(request =>
+                            request.PlexServerId == targetServerId
+                            && request.ForceLibrarySync == force
+                            && request.ForceMediaRefresh
                         ),
-                        CancellationToken
+                        It.Is<ResultBase>(result =>
+                            result.IsSuccess == eligible && result.Errors.Count == (eligible ? 0 : 1)
+                        )
                     ),
                 Times.Once()
             );
-        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<ITelemetry>().VerifyNoOtherCalls();
     }
 
     [Test]
@@ -279,6 +331,7 @@ public class SyncPlexServerMediaEndpointUnitTests
         // Arrange
         await SetupDatabase(91119, config =>
         {
+            config.PlexAccountCount = 1;
             config.PlexServerCount = 2;
             config.PlexMovieLibraryCount = 1;
         });
@@ -333,6 +386,7 @@ public class SyncPlexServerMediaEndpointUnitTests
         // Arrange
         await SetupDatabase(91120, config =>
         {
+            config.PlexAccountCount = 1;
             config.PlexServerCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
@@ -373,6 +427,7 @@ public class SyncPlexServerMediaEndpointUnitTests
         // Arrange
         await SetupDatabase(91121, config =>
         {
+            config.PlexAccountCount = 1;
             config.PlexServerCount = 1;
             config.PlexMovieLibraryCount = 2;
         });
@@ -412,6 +467,7 @@ public class SyncPlexServerMediaEndpointUnitTests
         // Arrange
         await SetupDatabase(91122, config =>
         {
+            config.PlexAccountCount = 1;
             config.PlexServerCount = 1;
             config.PlexMovieLibraryCount = 2;
         });

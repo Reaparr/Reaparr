@@ -74,12 +74,14 @@ public class RefreshPlexServerAccountsAccessEndpointUnitTests
     }
 
     [Test]
-    [Arguments(false, false)]
-    [Arguments(true, false)]
-    [Arguments(true, true)]
+    [Arguments(false, false, false)]
+    [Arguments(true, false, false)]
+    [Arguments(true, false, true)]
+    [Arguments(true, true, false)]
     public async Task ShouldReportPartialFailureAndPreserveCancellation_WhenRefreshingServerAccounts(
         bool failed,
-        bool cancelled
+        bool cancelled,
+        bool inspectionFailed
     )
     {
         // Arrange
@@ -98,21 +100,38 @@ public class RefreshPlexServerAccountsAccessEndpointUnitTests
             .ToListAsync(CancellationToken);
         before.Select(x => x.PlexAccountId).ShouldBe(accounts.Select(x => x.Id));
         var startedAt = TimeProvider.System.GetTimestamp();
+        var serverName = await dbContext.PlexServers.Select(x => x.Name).SingleAsync(CancellationToken);
         var reports = accounts
-            .Select(a => new RefreshPlexAccountAccessRapportDTO(a.Id, a.DisplayName) { Access = [] })
+            .Select(a => new RefreshPlexAccountAccessRapportDTO(a.Id, a.DisplayName)
+            {
+                Access =
+                [
+                    new PlexServerAccessRapportDTO
+                    {
+                        PlexServerId = serverId,
+                        PlexServerName = serverName,
+                        State = a.Id == targetId ? PlexAccessState.Granted : PlexAccessState.Updated,
+                        IsServerOffline = false,
+                        LibraryAccess = [],
+                    },
+                ],
+            })
             .ToList();
+        var failure = new Error(inspectionFailed ? "Inspection scheduling failed" : "Account refresh failed");
         foreach (var report in reports)
         {
-            var outcome =
-                failed && report.PlexAccountId == targetId
-                    ? (
-                        cancelled
-                            ? ResultExtensions
-                                .TaskIsCancelled("server-account-refresh")
-                                .ToResult<List<RefreshPlexAccountAccessRapportDTO>>()
-                            : Result.Fail<List<RefreshPlexAccountAccessRapportDTO>>("Account refresh failed")
-                    )
-                    : Result.Ok(new List<RefreshPlexAccountAccessRapportDTO> { report });
+            var outcome = Result.Ok(new List<RefreshPlexAccountAccessRapportDTO> { report });
+            if (failed && report.PlexAccountId == targetId)
+            {
+                if (cancelled)
+                    outcome = ResultExtensions
+                        .TaskIsCancelled("server-account-refresh")
+                        .ToResult<List<RefreshPlexAccountAccessRapportDTO>>();
+                else if (inspectionFailed)
+                    outcome.WithError(failure);
+                else
+                    outcome = Result.Fail<List<RefreshPlexAccountAccessRapportDTO>>(failure);
+            }
             Mock.Mock<ICommandExecutor>()
                 .Setup(x =>
                     x.Send(
@@ -160,12 +179,20 @@ public class RefreshPlexServerAccountsAccessEndpointUnitTests
         response.Response.ShouldNotBeNull();
         response.Response.IsSuccess.ShouldBe(!failed);
         response.Response.Errors.Count.ShouldBe(failed ? 1 : 0);
-        if (!failed)
-            response.Response.Value.ShouldBeEquivalentTo(reports);
-        else if (!cancelled)
+        if (!cancelled)
         {
-            response.Response.Errors.Single().Message.ShouldBe("Account refresh failed");
-            response.Response.Value.ShouldBeEquivalentTo(reports.Where(x => x.PlexAccountId != targetId).ToList());
+            var expected = reports.Where(x => !failed || inspectionFailed || x.PlexAccountId != targetId).ToList();
+            response
+                .Response.Value.ShouldNotBeNull()
+                .OrderBy(x => x.PlexAccountId)
+                .ToList()
+                .ShouldBeEquivalentTo(expected);
+            capturedResult.ValueOrDefault.ShouldNotBeNull().OrderBy(x => x.PlexAccountId).ShouldBe(expected);
+            if (failed)
+            {
+                response.Response.Errors.Single().Message.ShouldBe(failure.Message);
+                capturedResult.Errors.Single().ShouldBeSameAs(failure);
+            }
         }
         (
             await dbContext
@@ -174,6 +201,8 @@ public class RefreshPlexServerAccountsAccessEndpointUnitTests
                 .ToListAsync(CancellationToken)
         ).ShouldBe(before);
         Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
         Mock.Mock<ITelemetry>().Verify();
+        Mock.Mock<ITelemetry>().VerifyNoOtherCalls();
     }
 }
