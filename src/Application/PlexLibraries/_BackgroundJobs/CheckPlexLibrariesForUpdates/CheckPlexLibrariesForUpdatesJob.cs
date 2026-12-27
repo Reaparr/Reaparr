@@ -1,3 +1,5 @@
+using System.Collections.Frozen;
+
 namespace Reaparr.Application;
 
 /// <summary>
@@ -83,7 +85,8 @@ public class CheckPlexLibrariesForUpdatesJob : IJob
                     }
                 }
 
-                var pending = _dbContext.LibrarySyncJobQueues.WherePendingSync(grantedIds);
+                // Deferred grants persist ResumePending. A later cancellation can supersede the in-memory report.
+                var pending = _dbContext.LibrarySyncJobQueues.WherePendingSync(FrozenSet<int>.Empty);
                 var libraryIds = await _dbContext.ToListInIdBatchesAsync<int, int>(
                     refreshedIds,
                     (db, ids) =>
@@ -111,7 +114,7 @@ public class CheckPlexLibrariesForUpdatesJob : IJob
                     new QueueLibrarySyncJobCommand(
                         libraryIds,
                         Trigger: TelemetryTrigger.Scheduled,
-                        CancelledLibraryIdsToResume: grantedIds
+                        CancelledLibraryIdsToResume: FrozenSet<int>.Empty
                     ),
                     cancellationToken
                 );

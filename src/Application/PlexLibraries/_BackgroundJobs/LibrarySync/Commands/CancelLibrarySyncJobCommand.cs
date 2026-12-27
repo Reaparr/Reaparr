@@ -57,6 +57,9 @@ public class CancelLibrarySyncJobCommandHandler : ICommandHandler<CancelLibraryS
 
         if (IsTerminalStatus(queueItem.Status))
         {
+            if (queueItem.Status == LibrarySyncJobStatus.Cancelled && queueItem.ResumePending)
+                await ClearPendingResumeAsync(queueItem);
+
             _log.Here()
                 .Warning(
                     "Library sync job for library {PlexLibraryId} has status {Status}, nothing to cancel",
@@ -111,7 +114,8 @@ public class CancelLibrarySyncJobCommandHandler : ICommandHandler<CancelLibraryS
                     s.SetProperty(x => x.Status, LibrarySyncJobStatus.Cancelled)
                         .SetProperty(x => x.CompletedAt, DateTime.UtcNow)
                         .SetProperty(x => x.ErrorMessage, (string?)null)
-                        .SetProperty(x => x.IsServerOffline, false),
+                        .SetProperty(x => x.IsServerOffline, false)
+                        .SetProperty(x => x.ResumePending, false),
                 cancellationToken: CancellationToken.None
             );
         if (cancelled != 1)
@@ -122,6 +126,9 @@ public class CancelLibrarySyncJobCommandHandler : ICommandHandler<CancelLibraryS
                 .FirstOrDefaultAsync(CancellationToken.None);
             if (IsTerminalStatus(currentStatus))
             {
+                if (currentStatus == LibrarySyncJobStatus.Cancelled)
+                    await ClearPendingResumeAsync(queueItem);
+
                 _log.Here()
                     .Information(
                         "Library sync job for library {PlexLibraryId} changed to terminal status {Status} while cancelling",
@@ -175,6 +182,18 @@ public class CancelLibrarySyncJobCommandHandler : ICommandHandler<CancelLibraryS
 
         return Result.Ok();
     }
+
+    // A repeat cancellation withdraws the deferred restart, not the history or a successor's grant.
+    private Task<int> ClearPendingResumeAsync(LibrarySyncJobQueue item) =>
+        _dbContext
+            .LibrarySyncJobQueues.Where(x =>
+                x.PlexServerId == item.PlexServerId
+                && x.PlexLibraryId == item.PlexLibraryId
+                && x.CreatedAt == item.CreatedAt
+                && x.Status == LibrarySyncJobStatus.Cancelled
+                && x.ResumePending
+            )
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.ResumePending, false), CancellationToken.None);
 
     private static bool IsTerminalStatus(LibrarySyncJobStatus status) =>
         status is LibrarySyncJobStatus.Completed or LibrarySyncJobStatus.Cancelled or LibrarySyncJobStatus.Failed;
