@@ -423,15 +423,59 @@ public class SetServerEnabledEndpointUnitTests
     }
 
     [Test]
-    public async Task ShouldReturnSuccessResponse_WhenDisablingTargetServer()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldReportCommittedAvailabilityOnly_WhenSyncCancellationOrOverviewRebuildFails(
+        bool cancellationFails
+    )
     {
         // Arrange
-        await SetupDatabase(91210, config => config.PlexServerCount = 1);
-        var db = IDbContext;
-        var server = await db.PlexServers.IgnoreIsEnabledFilter().FirstAsync(CancellationToken);
-        Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand())
-            .ReturnsAsync(Result.Ok())
+        await SetupDatabase(91210, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 1;
+        });
+        using var db = IDbContext;
+        var servers = db.PlexServers.IgnoreIsEnabledFilter().OrderBy(x => x.Id).Select(x => new { x.Id, x.IsEnabled });
+        var before = await servers.ToListAsync(CancellationToken);
+        before.Count.ShouldBe(2);
+        before.ShouldAllBe(x => x.IsEnabled);
+        var control = before[0];
+        var server = before[1];
+        var libraries = db
+            .PlexLibraries.IgnoreQueryFilters()
+            .OrderBy(x => x.PlexServerId)
+            .Select(x => new
+            {
+                x.Id,
+                x.PlexServerId,
+                x.IsEnabled,
+            });
+        var originalLibraries = await libraries.ToListAsync(CancellationToken);
+        originalLibraries.Select(x => (x.PlexServerId, x.IsEnabled)).ShouldBe([(control.Id, true), (server.Id, true)]);
+        var movies = db
+            .PlexMovies.IgnoreQueryFilters()
+            .OrderBy(x => x.PlexServerId)
+            .Select(x => new
+            {
+                x.Id,
+                x.PlexLibraryId,
+                x.PlexServerId,
+            });
+        var originalMovies = await movies.ToListAsync(CancellationToken);
+        originalMovies
+            .Select(x => (x.PlexLibraryId, x.PlexServerId))
+            .ShouldBe(originalLibraries.Select(x => (x.Id, x.PlexServerId)));
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(new CancelLibrarySyncJobCommand(originalLibraries[1].Id), CancellationToken))
+            .ReturnsAsync(cancellationFails ? Result.Fail("Sync cancellation failed") : Result.Ok())
             .Verifiable(Times.Once());
+        executor
+            .Setup(x => x.Send(new QueueMediaOverviewRebuildCommand(), CancellationToken))
+            .ReturnsAsync(Result.Fail("Overview rebuild failed"))
+            .Verifiable(cancellationFails ? Times.Never() : Times.Once());
 
         // Act
         var endpointResult = await TestEndpointHandleAsync(
@@ -439,8 +483,43 @@ public class SetServerEnabledEndpointUnitTests
         );
 
         // Assert
-        endpointResult.Response.ShouldNotBeNull();
-        endpointResult.Response.IsSuccess.ShouldBe(true);
+        endpointResult.IsValid.ShouldBeTrue();
+        endpointResult.StatusCode.ShouldBe(
+            cancellationFails ? StatusCodes.Status500InternalServerError : StatusCodes.Status200OK
+        );
+        var response = endpointResult.Response.ShouldNotBeNull();
+        response.StatusCode.ShouldBe(endpointResult.StatusCode);
+        response.IsSuccess.ShouldBe(!cancellationFails);
+        if (cancellationFails)
+        {
+            response.Value.ShouldBeNull();
+            response.Errors.Single().Message.ShouldBe("Sync cancellation failed");
+        }
+        else
+        {
+            response.Errors.ShouldBeEmpty();
+            var value = response.Value.ShouldNotBeNull();
+            (value.Id, value.IsEnabled).ShouldBe((server.Id, false));
+        }
+        (await servers.ToListAsync(CancellationToken)).ShouldBe([
+            control,
+            new { server.Id, IsEnabled = cancellationFails },
+        ]);
+        (await libraries.ToListAsync(CancellationToken)).ShouldBe(originalLibraries);
+        (await movies.ToListAsync(CancellationToken)).ShouldBe(originalMovies);
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+        var telemetry = Mock.Mock<ITelemetry>();
+        telemetry.Verify(
+            x =>
+                x.PlexServerChanged(
+                    TelemetryAction.Disabled,
+                    server.Id,
+                    It.Is<PlexServer>(s => s.Id == server.Id && !s.IsEnabled)
+                ),
+            cancellationFails ? Times.Never() : Times.Once()
+        );
+        telemetry.VerifyNoOtherCalls();
     }
 
     [Test]

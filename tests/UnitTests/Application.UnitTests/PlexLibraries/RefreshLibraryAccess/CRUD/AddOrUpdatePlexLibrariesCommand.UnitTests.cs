@@ -460,15 +460,19 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
     }
 
     [Test]
-    [Arguments(true, false, false)]
-    [Arguments(false, true, false)]
-    [Arguments(true, true, false)]
-    [Arguments(false, false, true)]
-    [Arguments(true, false, true)]
+    [Arguments(true, false, false, null)]
+    [Arguments(false, true, false, null)]
+    [Arguments(true, true, false, null)]
+    [Arguments(false, false, true, null)]
+    [Arguments(true, false, true, null)]
+    [Arguments(false, false, false, "failed")]
+    [Arguments(true, false, false, "failed")]
+    [Arguments(false, false, false, "cancelled")]
     public async Task ShouldReconcileSyncAndComparisonsIndependently_WhenRestoringAndRevokingAccess(
         bool syncFails,
         bool invalidationFails,
-        bool schedulingFails
+        bool schedulingFails,
+        string? revocationError
     )
     {
         // Arrange
@@ -488,6 +492,7 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         var revoked = libraries[2];
         retained.SyncedContentChangedAt = retained.ContentChangedAt;
         restored.SyncedContentChangedAt = restored.ContentChangedAt;
+        restored.Outdated = false;
         (
             await db
                 .PlexAccountLibraries.Where(x => x.PlexLibraryId == restored.Id)
@@ -518,8 +523,14 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         var invalidationError = new Error("Comparison invalidation failed");
         var schedulingError = new Error("Comparison scheduling failed");
         var executor = Mock.Mock<ICommandExecutor>();
+        var interruption = revocationError switch
+        {
+            "failed" => Result.Fail("Could not interrupt the revoked sync"),
+            "cancelled" => ResultExtensions.TaskIsCancelled("Interrupted refresh"),
+            _ => Result.Ok(),
+        };
         Mock.SetupCommand(() => new CancelLibrarySyncJobCommand(revoked.Id))
-            .ReturnsAsync(Result.Ok())
+            .ReturnsAsync(interruption)
             .Verifiable(Times.Once());
         executor
             .Setup(x =>
@@ -533,7 +544,7 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
                 )
             )
             .ReturnsAsync(syncFails ? Result.Fail(syncError) : Result.Ok())
-            .Verifiable(Times.Once());
+            .Verifiable(revocationError == "cancelled" ? Times.Never() : Times.Once());
         var affected = new[] { restored.Id, revoked.Id };
         executor
             .Setup(x =>
@@ -541,7 +552,11 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
                     It.Is<InvalidateLibraryComparisonJobsCommand>(c =>
                         c.PlexLibraryIds.Order().SequenceEqual(affected)
                     ),
-                    CancellationToken
+                    It.Is<CancellationToken>(token =>
+                        revocationError == null
+                            ? token == CancellationToken
+                            : token.CanBeCanceled && !token.IsCancellationRequested
+                    )
                 )
             )
             .ReturnsAsync(invalidationFails ? Result.Fail(invalidationError) : Result.Ok())
@@ -563,8 +578,8 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.IsCancelled.ShouldBeFalse();
-        var expectedErrors = new List<IError>();
+        result.IsCancelled.ShouldBe(revocationError == "cancelled");
+        var expectedErrors = interruption.Errors.ToList();
         if (syncFails)
             expectedErrors.Add(syncError);
         if (invalidationFails)
@@ -572,6 +587,7 @@ public class AddOrUpdatePlexLibrariesCommandUnitTests : BaseUnitTest<AddOrUpdate
         if (schedulingFails)
             expectedErrors.Add(schedulingError);
         result.Errors.ShouldBe(expectedErrors);
+        (await db.PlexLibraries.SingleAsync(x => x.Id == restored.Id, CancellationToken)).Outdated.ShouldBeFalse();
         var saved = await links.ToListAsync(CancellationToken);
         saved
             .Select(x => (x.PlexAccountId, x.PlexServerId, x.PlexLibraryId))

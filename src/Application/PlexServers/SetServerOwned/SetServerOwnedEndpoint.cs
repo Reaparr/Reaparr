@@ -104,7 +104,7 @@ public class SetServerOwnedEndpoint : Endpoint<SetServerOwnedRequest, ResultDTO<
         }
 
         var failedResults = new List<ResultBase>();
-        foreach (var lib in libraries.Where(x => x.IsEnabled))
+        foreach (var lib in libraries.Where(x => plexServer.IsEnabled && x.IsEnabled))
         {
             var queueResult = await _commandExecutor.Send(new ScheduleAffectedLibraryComparisonJobsCommand(lib.Id), ct);
             if (queueResult.IsCancelledOrFailed)

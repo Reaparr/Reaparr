@@ -144,7 +144,11 @@ public class GetLibrarySectionsCommandHandler : ICommandHandler<GetLibrarySectio
 
     private static string GetRootName(string path)
     {
-        var trimmed = path.TrimEnd('/', '\\');
+        // A backslash is a literal filename character on POSIX, not a trailing separator.
+        var trimmed =
+            path.StartsWith('/') && !path.StartsWith("//", StringComparison.Ordinal)
+                ? path.TrimEnd('/')
+                : path.TrimEnd('/', '\\');
         return trimmed.Length == 0 ? path : trimmed.GetSourcePathLeafName();
     }
 }

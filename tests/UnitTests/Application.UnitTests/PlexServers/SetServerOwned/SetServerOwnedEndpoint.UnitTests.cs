@@ -99,9 +99,11 @@ public class SetServerOwnedEndpointUnitTests
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    [Arguments(false, false)]
     public async Task ShouldInvalidateAllTargetLibrariesAndScheduleOnlyEnabledOnes_WhenChangingOwnedOverride(
+        bool serverEnabled,
         bool failScheduling
     )
     {
@@ -112,24 +114,25 @@ public class SetServerOwnedEndpointUnitTests
             config.PlexMovieLibraryCount = 3;
         });
         var db = IDbContext;
+        if (!serverEnabled)
+            await db
+                .PlexServers.Where(x => x.Id == 2)
+                .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsEnabled, false), CancellationToken);
         var before = await ReadServersAsync();
         before.ShouldBe([
             new ServerState(1, true, null, PlexServerDeletionState.Active),
-            new ServerState(2, true, null, PlexServerDeletionState.Active),
+            new ServerState(2, serverEnabled, null, PlexServerDeletionState.Active),
         ]);
-        var ids = await db
-            .PlexLibraries.Where(x => x.PlexServerId == 2)
-            .OrderBy(x => x.Id)
-            .Select(x => x.Id)
-            .ToArrayAsync(CancellationToken);
+        var targetLibraries = db.PlexLibraries.IgnoreIsEnabledFilter().Where(x => x.PlexServerId == 2);
+        var ids = await targetLibraries.OrderBy(x => x.Id).Select(x => x.Id).ToArrayAsync(CancellationToken);
         ids.Length.ShouldBe(3);
-        await db
-            .PlexLibraries.Where(x => x.Id == ids[1])
+        await targetLibraries
+            .Where(x => x.Id == ids[1])
             .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsEnabled, false), CancellationToken);
         var enabledIds = new[] { ids[0], ids[2] };
         (
-            await db
-                .PlexLibraries.Where(x => x.PlexServerId == 2)
+            await targetLibraries
+                .Where(x => x.IsEnabled)
                 .OrderBy(x => x.Id)
                 .Select(x => x.Id)
                 .ToArrayAsync(CancellationToken)
@@ -157,7 +160,7 @@ public class SetServerOwnedEndpointUnitTests
                             : Result.Ok()
                         : Result.Fail("scheduled before invalidation")
                 )
-                .Verifiable(Times.Once());
+                .Verifiable(serverEnabled ? Times.Once() : Times.Never());
         }
 
         // Act
@@ -178,7 +181,7 @@ public class SetServerOwnedEndpointUnitTests
         {
             response.Errors.Count.ShouldBe(0);
             var server = response.Value.ShouldNotBeNull();
-            (server.Id, server.Owned).ShouldBe((2, true));
+            (server.Id, server.Owned, server.IsEnabled).ShouldBe((2, true, serverEnabled));
         }
         (await ReadServersAsync()).ShouldBe([before[0], before[1] with { OwnedOverride = true }]);
         executor.Verify();
