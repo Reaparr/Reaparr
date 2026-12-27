@@ -81,10 +81,10 @@ public class ApplyOwnedTvShowComparisonStateCommandHandler
             return Result.Ok();
         }
 
-        var itemIds = items.Select(x => x.Id).ToHashSet();
+        var showIds = items.Where(x => x.Type == PlexMediaType.TvShow).Select(x => x.Id).ToHashSet();
 
         var showHits = await _dbContext.ToListInIdBatchesAsync(
-            itemIds,
+            showIds,
             (db, batch) =>
                 from comparison in db.PlexTvShowComparisons
                 join remoteTvShow in db.PlexTvShows on comparison.RemotePlexMediaId equals remoteTvShow.Id
@@ -107,7 +107,7 @@ public class ApplyOwnedTvShowComparisonStateCommandHandler
             .ToHashSet();
 
         var episodeHits = await _dbContext.ToListInIdBatchesAsync(
-            itemIds,
+            showIds,
             (db, batch) =>
                 from comparison in db.PlexEpisodeComparisons
                 join episode in db.PlexTvShowEpisodes on comparison.OwnedPlexMediaId equals episode.Id
@@ -118,7 +118,6 @@ public class ApplyOwnedTvShowComparisonStateCommandHandler
                 select new
                 {
                     episode.TvShowId,
-                    comparison.RemotePlexMediaId,
                     comparison.OwnedPlexMediaId,
                     comparison.HitState,
                 },
@@ -140,8 +139,23 @@ public class ApplyOwnedTvShowComparisonStateCommandHandler
             .GroupBy(x => x.OwnedPlexMediaId)
             .ToDictionary(x => x.Key, x => x.Max(y => y.RemoteEpisodeCount));
 
+        HashSet<int>? upgradedEpisodeIds = null;
         foreach (var item in items)
         {
+            if (item.Type == PlexMediaType.Episode)
+            {
+                upgradedEpisodeIds ??= episodeHits
+                    .Where(x => x.HitState == PlexMediaComparisonHitState.HigherQuality)
+                    .Select(x => x.OwnedPlexMediaId)
+                    .ToHashSet();
+                item.SetComparisonState(
+                    upgradedEpisodeIds.Contains(item.Id)
+                        ? PlexMediaComparisonState.HigherQuality
+                        : PlexMediaComparisonState.Owned
+                );
+                continue;
+            }
+
             var showId = item.Id;
             remoteEpisodeCountByOwnedShow.TryGetValue(showId, out var remoteEpisodeCount);
             episodeHitLookup.TryGetValue(showId, out var episodeHitSummary);

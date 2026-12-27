@@ -133,14 +133,23 @@ public class ApplyOwnedTvShowComparisonStateCommandUnitTests
         );
         await dbContext.SaveChangesAsync(CancellationToken);
 
+        ownedEpisodes.Count.ShouldBe(2);
         var items = new List<PlexMediaSlimDTO> { CreateTvShowItem(ownedTvShow) };
+        items.AddRange(ownedEpisodes.Select(episode => episode.ToSlimDTO()));
 
         // Act
         var result = await TestHandlerExecuteAsync(new ApplyOwnedTvShowComparisonStateCommand(items, ownedLibrary.Id));
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        items[0].ComparisonId.ShouldBe(PlexMediaComparisonState.HigherQuality.ToComparisonId());
+        result.Errors.ShouldBeEmpty();
+        items
+            .Select(x => (x.Id, x.ComparisonId))
+            .ShouldBe([
+                (ownedTvShow.Id, PlexMediaComparisonState.HigherQuality.ToComparisonId()),
+                (ownedEpisodes[0].Id, PlexMediaComparisonState.Owned.ToComparisonId()),
+                (ownedEpisodes[1].Id, PlexMediaComparisonState.Owned.ToComparisonId()),
+            ]);
     }
 
     [Test]
@@ -193,12 +202,14 @@ public class ApplyOwnedTvShowComparisonStateCommandUnitTests
                 ownedLibrary.Id,
                 remoteEpisodes[1].Id,
                 ownedEpisodes[1].Id,
-                PlexMediaComparisonHitState.Matched
+                PlexMediaComparisonHitState.HigherQuality
             )
         );
         await dbContext.SaveChangesAsync(CancellationToken);
 
+        ownedEpisodes.Count.ShouldBe(3);
         var items = new List<PlexMediaSlimDTO> { CreateTvShowItem(ownedTvShow) };
+        items.AddRange(ownedEpisodes.Select(episode => episode.ToSlimDTO()));
 
         // Act
         var result = await TestHandlerExecuteAsync(new ApplyOwnedTvShowComparisonStateCommand(items, ownedLibrary.Id));
@@ -206,7 +217,15 @@ public class ApplyOwnedTvShowComparisonStateCommandUnitTests
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.ShouldBeEmpty();
-        items[0].ComparisonId.ShouldBe(PlexMediaComparisonState.Owned.ToComparisonId());
+        items[0].ComparisonId.ShouldBe(PlexMediaComparisonState.HigherQuality.ToComparisonId());
+        items
+            .Skip(1)
+            .Select(x => (x.Id, x.ComparisonId))
+            .ShouldBe([
+                (ownedEpisodes[0].Id, PlexMediaComparisonState.Owned.ToComparisonId()),
+                (ownedEpisodes[1].Id, PlexMediaComparisonState.HigherQuality.ToComparisonId()),
+                (ownedEpisodes[2].Id, PlexMediaComparisonState.Owned.ToComparisonId()),
+            ]);
     }
 
     [Test]

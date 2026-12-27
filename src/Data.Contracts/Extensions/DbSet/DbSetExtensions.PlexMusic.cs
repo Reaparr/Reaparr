@@ -45,7 +45,8 @@ public static class DbSetExtensionsPlexMusic
         bool allLibraries
     )
     {
-        if (!options.Sort.Any(sort => sort.Field.ToSortType() == SortType.AudioQuality))
+        var audioField = SortType.AudioQuality.ToSortValue();
+        if (!options.Sort.Exists(sort => sort.Field == audioField))
             return source.ApplySort(options);
 
         IOrderedQueryable<PlexMusicArtist>? ordered = null;

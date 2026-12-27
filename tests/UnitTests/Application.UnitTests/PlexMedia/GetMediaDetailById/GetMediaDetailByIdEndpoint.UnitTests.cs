@@ -23,8 +23,19 @@ public class GetMediaDetailByIdEndpointUnitTests
             config.MovieCount = movieCount;
         });
 
-        var testMovie = IDbContext.PlexMovies.FirstOrDefault(x => x.HasThumb);
-        testMovie.ShouldNotBeNull();
+        var db = IDbContext;
+        var testMovie = await db.PlexMovies.OrderBy(x => x.Id).Skip(1).FirstAsync(CancellationToken);
+        var genre = new PlexGenreVideo
+        {
+            Key = "movie-drama",
+            Name = "Drama",
+            Type = PlexGenreType.Drama,
+        };
+        db.PlexGenresVideo.Add(genre);
+        await db.SaveChangesAsync(CancellationToken);
+        db.PlexMovieGenres.Add(new PlexMovieGenres(genre.Id, testMovie.PlexLibraryId, testMovie.Id));
+        await db.SaveChangesAsync(CancellationToken);
+        (await db.PlexMovieGenres.SingleAsync(CancellationToken)).PlexMovieId.ShouldBe(testMovie.Id);
 
         var request = new GetMediaDetailByIdEndpointRequest(testMovie.Id, PlexMediaType.Movie);
 
@@ -35,8 +46,12 @@ public class GetMediaDetailByIdEndpointUnitTests
         var result = endpointResult.Response;
 
         // Assert
-        result.ShouldNotBeNull();
-        result.Value.ShouldNotBeNull();
+        endpointResult.IsValid.ShouldBeTrue();
+        endpointResult.StatusCode.ShouldBe(200);
+        result.ShouldNotBeNull().IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        result.Value.ShouldNotBeNull().Id.ShouldBe(testMovie.Id);
+        result.Value.Genres.Select(x => (x.Id, x.Name)).ShouldBe([(genre.Id, "Drama")]);
 
         var validationResult = await PlexMediaDtoValidator.ValidateAsync(result.Value, CancellationToken);
         validationResult.Errors.ShouldBeEmpty();
@@ -52,15 +67,52 @@ public class GetMediaDetailByIdEndpointUnitTests
         await SetupDatabase(53442, config =>
         {
             config.PlexServerCount = 1;
-            config.PlexMovieLibraryCount = 1;
+            config.PlexTvShowLibraryCount = 1;
             config.PlexAccountCount = 1;
-            config.TvShowCount = 10;
-            config.TvShowSeasonCount = 3;
-            config.TvShowEpisodeCount = 5;
+            config.TvShowCount = 2;
+            config.TvShowSeasonCount = 2;
+            config.TvShowEpisodeCount = 3;
         });
 
-        var testTvShow = IDbContext.PlexTvShows.FirstOrDefault(x => x.HasThumb);
-        testTvShow.ShouldNotBeNull();
+        var db = IDbContext;
+        var testTvShow = await db.PlexTvShows.OrderBy(x => x.Id).Skip(1).FirstAsync(CancellationToken);
+        var genre = new PlexGenreVideo
+        {
+            Key = "show-drama",
+            Name = "Drama",
+            Type = PlexGenreType.Drama,
+        };
+        db.PlexGenresVideo.Add(genre);
+        await db.SaveChangesAsync(CancellationToken);
+        db.PlexTvShowGenres.Add(new PlexTvShowGenres(genre.Id, testTvShow.PlexLibraryId, testTvShow.Id));
+        await db.SaveChangesAsync(CancellationToken);
+        await db
+            .PlexTvShows.Where(x => x.Id == testTvShow.Id)
+            .ExecuteUpdateAsync(
+                x => x.SetProperty(s => s.ChildCount, 1).SetProperty(s => s.GrandChildCount, 2),
+                CancellationToken
+            );
+        await db
+            .PlexTvShowSeason.Where(x => x.TvShowId == testTvShow.Id)
+            .ExecuteUpdateAsync(
+                x => x.SetProperty(s => s.ChildCount, 1).SetProperty(s => s.SortIndex, s => 3 - s.SeasonNumber),
+                CancellationToken
+            );
+        await db
+            .PlexTvShowEpisodes.Where(x => x.TvShowId == testTvShow.Id)
+            .ExecuteUpdateAsync(x => x.SetProperty(e => e.SortIndex, e => 4 - e.EpisodeNumber), CancellationToken);
+        var persisted = await db
+            .PlexTvShows.Include(x => x.Qualities)
+            .Include(x => x.Seasons)
+                .ThenInclude(x => x.Qualities)
+            .Include(x => x.Seasons)
+                .ThenInclude(x => x.Episodes)
+                    .ThenInclude(x => x.MediaDataList)
+            .SingleAsync(x => x.Id == testTvShow.Id, CancellationToken);
+        (persisted.ChildCount, persisted.GrandChildCount).ShouldBe((1, 2));
+        persisted.Qualities.ShouldNotBeEmpty();
+        persisted.Seasons.Count.ShouldBe(2);
+        persisted.Seasons.ShouldAllBe(x => x.ChildCount == 1 && x.Episodes.Count == 3 && x.Qualities.Count > 0);
 
         var request = new GetMediaDetailByIdEndpointRequest(testTvShow.Id, PlexMediaType.TvShow);
 
@@ -71,25 +123,43 @@ public class GetMediaDetailByIdEndpointUnitTests
         var result = endpointResult.Response;
 
         // Assert
-        result.ShouldNotBeNull();
-        result.Value.ShouldNotBeNull();
+        endpointResult.IsValid.ShouldBeTrue();
+        endpointResult.StatusCode.ShouldBe(200);
+        result.ShouldNotBeNull().IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        var show = result.Value.ShouldNotBeNull();
+        (show.Id, show.ChildCount, show.GrandChildCount).ShouldBe((testTvShow.Id, 2, 6));
+        show.Genres.Select(x => (x.Id, x.Name)).ShouldBe([(genre.Id, "Drama")]);
+        show.Qualities.Select(x => x.VideoQuality).ShouldBe(persisted.Qualities.Select(x => x.VideoQuality).Order());
+        show.Children.Select(x => x.Id)
+            .ShouldBe(persisted.Seasons.OrderByDescending(x => x.SeasonNumber).Select(x => x.Id));
 
-        var validationResult = await PlexMediaDtoValidator.ValidateAsync(result.Value, CancellationToken);
+        var validationResult = await PlexMediaDtoValidator.ValidateAsync(show, CancellationToken);
         validationResult.Errors.ShouldBeEmpty();
-        result.Value.Children.ShouldNotBeEmpty();
         result.Value.DiscNumber.ShouldBeNull();
         result.Value.TrackNumber.ShouldBeNull();
         foreach (var season in result.Value.Children)
         {
             var validationSeasonResult = await PlexMediaDtoValidator.ValidateAsync(season, CancellationToken);
             validationSeasonResult.Errors.ShouldBeEmpty();
-            season.Children.ShouldNotBeEmpty();
+            var source = persisted.Seasons.Single(x => x.Id == season.Id);
+            (season.TvShowId, season.ChildCount).ShouldBe((testTvShow.Id, 3));
+            season
+                .Qualities.Select(x => (x.MediaId, x.VideoQuality))
+                .ShouldBe(source.Qualities.OrderBy(x => x.VideoQuality).Select(x => (source.Id, x.VideoQuality)));
+            season
+                .Children.Select(x => (x.Id, x.TvShowSeasonId))
+                .ShouldBe(source.Episodes.OrderByDescending(x => x.EpisodeNumber).Select(x => (x.Id, source.Id)));
             season.DiscNumber.ShouldBeNull();
             season.TrackNumber.ShouldBeNull();
             foreach (var episode in season.Children)
             {
                 var validationEpisode = await PlexMediaDtoValidator.ValidateAsync(episode, CancellationToken);
                 validationEpisode.Errors.ShouldBeEmpty();
+                episode
+                    .MediaData.Select(x => x.Id)
+                    .Order()
+                    .ShouldBe(source.Episodes.Single(x => x.Id == episode.Id).MediaDataList.Select(x => x.Id).Order());
                 episode.Children.ShouldBeEmpty();
                 episode.DiscNumber.ShouldBeNull();
                 episode.TrackNumber.ShouldBeNull();
@@ -321,10 +391,30 @@ public class GetMediaDetailByIdEndpointUnitTests
         var seed = await SetupDatabase(62504, config =>
         {
             config.PlexOtherVideoLibraryCount = 1;
-            config.OtherVideoCount = 1;
+            config.OtherVideoCount = 2;
         });
         using var dbContext = IDbContext;
-        var video = await dbContext.PlexOtherVideos.Include(x => x.MediaDataList).SingleAsync(CancellationToken);
+        var videos = await dbContext
+            .PlexOtherVideos.Include(x => x.MediaDataList)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        videos.Count.ShouldBe(2);
+        var video = videos[1];
+        var genres = new[] { "Drama", "Mystery", "Control" }
+            .Select(name => new PlexGenreVideo
+            {
+                Key = name,
+                Name = name,
+                Type = PlexGenreType.Drama,
+            })
+            .ToArray();
+        dbContext.PlexGenresVideo.AddRange(genres);
+        await dbContext.SaveChangesAsync(CancellationToken);
+        dbContext.PlexOtherVideoGenres.AddRange(
+            new PlexOtherVideoGenres(genres[0].Id, video.Id),
+            new PlexOtherVideoGenres(genres[1].Id, video.Id),
+            new PlexOtherVideoGenres(genres[2].Id, videos[0].Id)
+        );
         var original = video.MediaDataList.Single();
         var parts = FakeData.GetPlexOtherVideoMediaData(seed).Generate(2);
         foreach (var part in parts)
@@ -339,6 +429,9 @@ public class GetMediaDetailByIdEndpointUnitTests
         parts[1].UpdateInitProperty(nameof(original.PlexApiMediaId), original.PlexApiMediaId + 1);
         dbContext.PlexOtherVideoData.AddRange(parts);
         await dbContext.SaveChangesAsync(CancellationToken);
+        (await dbContext.PlexOtherVideoGenres.OrderBy(x => x.GenresId).ToListAsync(CancellationToken))
+            .Select(x => (x.PlexOtherVideoId, x.GenresId))
+            .ShouldBe([(video.Id, genres[0].Id), (video.Id, genres[1].Id), (videos[0].Id, genres[2].Id)]);
         (
             await dbContext.PlexOtherVideoData.CountAsync(x => x.PlexOtherVideoId == video.Id, CancellationToken)
         ).ShouldBe(3);
@@ -354,7 +447,10 @@ public class GetMediaDetailByIdEndpointUnitTests
         response.Response.ShouldNotBeNull().IsSuccess.ShouldBeTrue();
         response.Response.Errors.Count.ShouldBe(0);
         var dto = response.Response.ShouldNotBeNull().Value.ShouldNotBeNull();
-        dto.Type.ShouldBe(PlexMediaType.OtherVideos);
+        (dto.Id, dto.Type).ShouldBe((video.Id, PlexMediaType.OtherVideos));
+        dto.Genres.OrderBy(x => x.Id)
+            .Select(x => (x.Id, x.Name))
+            .ShouldBe([(genres[0].Id, "Drama"), (genres[1].Id, "Mystery")]);
         dto.ParentId.ShouldBeNull();
         dto.Children.ShouldBeEmpty();
         dto.DiscNumber.ShouldBeNull();
@@ -606,35 +702,32 @@ public class GetMediaDetailByIdEndpointUnitTests
         );
         await dbContext.SaveChangesAsync(CancellationToken);
 
+        remoteEpisodes[0].Id.ShouldBe(remoteTvShow.Id);
         var request = new GetMediaDetailByIdEndpointRequest(remoteTvShow.Id, PlexMediaType.TvShow);
-
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<ApplyComparisonStateCommand>(), It.IsAny<CancellationToken>()))
-            .Callback<ICommand<Result>, CancellationToken>(
-                (cmd, _) =>
-                {
-                    var items = ((ApplyComparisonStateCommand)cmd).Items;
-                    items[0].ComparisonId = PlexMediaComparisonState.HigherQuality.ToComparisonId();
-                    items[1].ComparisonId = PlexMediaComparisonState.Owned.ToComparisonId();
-                    items[2].ComparisonId = PlexMediaComparisonState.HigherQuality.ToComparisonId();
-                    items[3].ComparisonId = PlexMediaComparisonState.Missing.ToComparisonId();
-                }
-            )
-            .ReturnsAsync(Result.Ok());
+        SetupRemoteTvComparison(remoteLibrary.Id);
 
         // Act
         var endpointResult = await TestEndpointHandleAsync(request);
         var result = endpointResult.Response;
 
         // Assert
-        result.ShouldNotBeNull();
-        result.Value.ShouldNotBeNull();
-        result.Value.ComparisonId.ShouldBe(PlexMediaComparisonState.HigherQuality.ToComparisonId());
-        var episodes = result.Value.Children.SelectMany(x => x.Children).OrderBy(x => x.Id).ToList();
-        episodes.Count.ShouldBe(3);
-        episodes[0].ComparisonId.ShouldBe(PlexMediaComparisonState.Owned.ToComparisonId());
-        episodes[1].ComparisonId.ShouldBe(PlexMediaComparisonState.HigherQuality.ToComparisonId());
-        episodes[2].ComparisonId.ShouldBe(PlexMediaComparisonState.Missing.ToComparisonId());
+        endpointResult.IsValid.ShouldBeTrue();
+        endpointResult.StatusCode.ShouldBe(200);
+        result.ShouldNotBeNull().IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        var show = result.Value.ShouldNotBeNull();
+        (show.Id, show.ComparisonId).ShouldBe(
+            (remoteTvShow.Id, PlexMediaComparisonState.PartialAndHigherQuality.ToComparisonId())
+        );
+        show.Children.ShouldHaveSingleItem()
+            .Children.OrderBy(x => x.Id)
+            .Select(x => (x.Id, x.ComparisonId))
+            .ShouldBe([
+                (remoteEpisodes[0].Id, PlexMediaComparisonState.Owned.ToComparisonId()),
+                (remoteEpisodes[1].Id, PlexMediaComparisonState.HigherQuality.ToComparisonId()),
+                (remoteEpisodes[2].Id, PlexMediaComparisonState.Missing.ToComparisonId()),
+            ]);
+        Mock.Mock<ICommandExecutor>().Verify();
     }
 
     [Test]
@@ -705,31 +798,54 @@ public class GetMediaDetailByIdEndpointUnitTests
         await dbContext.SaveChangesAsync(CancellationToken);
 
         var request = new GetMediaDetailByIdEndpointRequest(remoteTvShow.Id, PlexMediaType.TvShow);
-
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<ApplyComparisonStateCommand>(), It.IsAny<CancellationToken>()))
-            .Callback<ICommand<Result>, CancellationToken>(
-                (cmd, _) =>
-                {
-                    var items = ((ApplyComparisonStateCommand)cmd).Items;
-                    items[0].ComparisonId = PlexMediaComparisonState.HigherQuality.ToComparisonId();
-                    for (var i = 1; i < items.Count; i++)
-                        items[i].ComparisonId = PlexMediaComparisonState.Owned.ToComparisonId();
-                }
-            )
-            .ReturnsAsync(Result.Ok());
+        SetupRemoteTvComparison(remoteLibrary.Id);
 
         // Act
         var endpointResult = await TestEndpointHandleAsync(request);
         var result = endpointResult.Response;
 
         // Assert
-        result.ShouldNotBeNull();
-        result.Value.ShouldNotBeNull();
-        result.Value.ComparisonId.ShouldBe(PlexMediaComparisonState.HigherQuality.ToComparisonId());
-        var episodes = result.Value.Children.SelectMany(x => x.Children).OrderBy(x => x.Id).ToList();
-        episodes.Count.ShouldBe(3);
-        episodes.ShouldAllBe(x => x.ComparisonId == PlexMediaComparisonState.Owned.ToComparisonId());
+        endpointResult.IsValid.ShouldBeTrue();
+        endpointResult.StatusCode.ShouldBe(200);
+        result.ShouldNotBeNull().IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        var show = result.Value.ShouldNotBeNull();
+        (show.Id, show.ComparisonId).ShouldBe(
+            (remoteTvShow.Id, PlexMediaComparisonState.HigherQuality.ToComparisonId())
+        );
+        show.Children.ShouldHaveSingleItem()
+            .Children.OrderBy(x => x.Id)
+            .Select(x => (x.Id, x.ComparisonId))
+            .ShouldBe(remoteEpisodes.Select(x => (x.Id, PlexMediaComparisonState.Owned.ToComparisonId())));
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    private void SetupRemoteTvComparison(int libraryId)
+    {
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<ApplyComparisonStateCommand>(c =>
+                        c.MediaType == PlexMediaType.TvShow && c.PlexLibraryId == libraryId && c.Items.Count == 4
+                    ),
+                    CancellationToken
+                )
+            )
+            .Returns<ICommand<Result>, CancellationToken>(
+                (cmd, ct) =>
+                    new ApplyRemoteTvShowComparisonStateCommandHandler(
+                        IDbContext,
+                        Log,
+                        Mock.Mock<IScheduler>().Object
+                    ).ExecuteAsync(
+                        new ApplyRemoteTvShowComparisonStateCommand(
+                            ((ApplyComparisonStateCommand)cmd).Items,
+                            libraryId
+                        ),
+                        ct
+                    )
+            )
+            .Verifiable(Times.Once());
     }
 }
 
