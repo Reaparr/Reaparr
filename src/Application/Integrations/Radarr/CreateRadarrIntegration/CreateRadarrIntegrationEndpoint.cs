@@ -54,20 +54,6 @@ public class CreateRadarrIntegrationEndpoint : Endpoint<CreateRadarrIntegrationR
         var apiKey = req.ApiKey.Trim();
         var category = req.Category.Trim();
 
-        if (
-            !await _dbContext.FolderPaths.AnyAsync(
-                x => x.Id == req.DownloadFolderId && x.FolderType == FolderType.DownloadFolder,
-                ct
-            )
-        )
-        {
-            await Send.FluentResult(
-                ResultExtensions.Create400BadRequestResult("The selected download folder is invalid."),
-                ct
-            );
-            return;
-        }
-
         var hasConflict = await _dbContext.RadarrIntegrations.AnyAsync(
             x => x.DisplayName == name || x.Category == category || x.BaseUrl == url,
             ct
@@ -96,7 +82,12 @@ public class CreateRadarrIntegrationEndpoint : Endpoint<CreateRadarrIntegrationR
             ProvisioningState = IntegrationProvisioningState.Unconfigured,
         };
         _dbContext.RadarrIntegrations.Add(integration);
-        await _dbContext.SaveChangesAsync(ct);
+        var save = await _dbContext.SaveIntegrationWithDownloadFolderAsync(integration.DownloadFolderId, ct);
+        if (save.IsCancelledOrFailed)
+        {
+            await Send.FluentResult(save, ct);
+            return;
+        }
 
         _telemetry.IntegrationChanged(integration, TelemetryAction.Create, connectionIdentityChanged: false);
 

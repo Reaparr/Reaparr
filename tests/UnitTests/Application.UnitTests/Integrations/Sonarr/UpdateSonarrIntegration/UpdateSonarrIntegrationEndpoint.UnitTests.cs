@@ -367,6 +367,47 @@ public class UpdateSonarrIntegrationEndpointUnitTests
     }
 
     [Test]
+    [Arguments(3)]
+    [Arguments(999)]
+    public async Task ShouldPreserveConfigurationAndCredentials_WhenDownloadFolderIsADestinationOrMissing(int folderId)
+    {
+        // Arrange
+        await SetupDatabase(62612, config => config.SonarrIntegrationCount = 1);
+        var before = await IDbContext.SonarrIntegrations.SingleAsync(CancellationToken);
+        before.DownloadFolderId.ShouldBe(1);
+        var request = new UpdateSonarrIntegrationRequest
+        {
+            IntegrationId = before.Id,
+            Name = "Rejected edit",
+            Url = "https://new.example.com",
+            ApiKey = "new-key",
+            Category = "new-category",
+            DownloadFolderId = folderId,
+        };
+
+        // Act
+        var outcome = await TestEndpointHandleAsync(request);
+
+        // Assert
+        outcome.IsValid.ShouldBeTrue();
+        outcome.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
+        var result = outcome.Response.ShouldNotBeNull();
+        result.IsSuccess.ShouldBeFalse();
+        result.Value.ShouldBeNull();
+        result.Errors.ShouldHaveSingleItem().Message.ShouldBe("The selected download folder is invalid.");
+        var db = IDbContext;
+        var after = await db.SonarrIntegrations.SingleAsync(CancellationToken);
+        after.ToDTO().ShouldBe(before.ToDTO());
+        (after.QBittorrentApiKey, after.TorznabApiKey).ShouldBe((before.QBittorrentApiKey, before.TorznabApiKey));
+        (await db.GetDownloadFolder(new IntegrationIdentity(IntegrationType.Sonarr, before.Id))).Id.ShouldBe(1);
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.IntegrationChanged(It.IsAny<SonarrIntegration>(), It.IsAny<TelemetryAction>(), It.IsAny<bool>()),
+                Times.Never()
+            );
+    }
+
+    [Test]
     public async Task ShouldReturnNotFound_WhenIntegrationDoesNotExist()
     {
         // Arrange
@@ -389,7 +430,13 @@ public class UpdateSonarrIntegrationEndpointUnitTests
         endpointResult.IsValid.ShouldBeTrue();
         endpointResult.StatusCode.ShouldBe(StatusCodes.Status404NotFound);
         result.IsSuccess.ShouldBeFalse();
-        result.Errors.ShouldNotBeEmpty();
-        (await IDbContext.SonarrIntegrations.CountAsync(CancellationToken)).ShouldBe(0);
+        result.Value.ShouldBeNull();
+        result.Errors.ShouldHaveSingleItem().Message.ShouldContain(request.IntegrationId.ToString());
+        (await IDbContext.SonarrIntegrations.AnyAsync(CancellationToken)).ShouldBeFalse();
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.IntegrationChanged(It.IsAny<SonarrIntegration>(), It.IsAny<TelemetryAction>(), It.IsAny<bool>()),
+                Times.Never()
+            );
     }
 }

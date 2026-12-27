@@ -29,10 +29,13 @@ public class CreateRadarrIntegrationEndpointUnitTests
         // Assert
         endpointResult.IsValid.ShouldBeTrue();
         endpointResult.StatusCode.ShouldBe(StatusCodes.Status201Created);
-        result.IsSuccess.ShouldBeTrue();
-        result.Value.ShouldNotBeNull();
-        result.Value.Id.ShouldBe(integration.Id);
-        result.Value.ApiKey.ShouldBe("radarr-key");
+        (result.IsSuccess, result.Errors.Count).ShouldBe((true, 0));
+        var created = result.Value.ShouldNotBeNull();
+        created.Id.ShouldBe(integration.Id);
+        (created.Name, created.Url, created.ApiKey, created.Category, created.DownloadFolderId).ShouldBe(
+            ("Radarr Main", "https://radarr.example.com", "radarr-key", "reaparr-movies", 1)
+        );
+        integration.RadarrApiKey.ShouldBe("radarr-key");
         integration.DisplayName.ShouldBe("Radarr Main");
         integration.BaseUrl.ShouldBe("https://radarr.example.com");
         integration.Category.ShouldBe("reaparr-movies");
@@ -42,10 +45,61 @@ public class CreateRadarrIntegrationEndpointUnitTests
         integration.QBittorrentApiKey.Length.ShouldBe(32);
         integration.TorznabApiKey.Length.ShouldBe(32);
         integration.TorznabApiKey.ShouldNotBe(integration.QBittorrentApiKey);
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x =>
+                    x.IntegrationChanged(
+                        It.Is<RadarrIntegration>(i => i.Id == integration.Id),
+                        TelemetryAction.Create,
+                        false
+                    ),
+                Times.Once()
+            );
     }
 
     [Test]
-    public async Task ShouldReturnBadRequest_WhenIntegrationConflicts()
+    [Arguments(2)]
+    [Arguments(999)]
+    public async Task ShouldNotCreateIntegration_WhenDownloadFolderIsADestinationOrMissing(int folderId)
+    {
+        // Arrange
+        await SetupDatabase(55311);
+        var db = IDbContext;
+        (
+            await db.FolderPaths.Where(x => x.Id == folderId).Select(x => x.FolderType).ToListAsync(CancellationToken)
+        ).ShouldBe(folderId == 2 ? [FolderType.MovieFolder] : []);
+        var request = new CreateRadarrIntegrationRequest
+        {
+            Name = "Radarr",
+            Url = "https://radarr.example.com",
+            ApiKey = "radarr-key",
+            Category = "movies",
+            DownloadFolderId = folderId,
+        };
+
+        // Act
+        var outcome = await TestEndpointHandleAsync(request);
+
+        // Assert
+        outcome.IsValid.ShouldBeTrue();
+        outcome.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
+        var result = outcome.Response.ShouldNotBeNull();
+        result.IsSuccess.ShouldBeFalse();
+        result.Value.ShouldBeNull();
+        result.Errors.ShouldHaveSingleItem().Message.ShouldBe("The selected download folder is invalid.");
+        (await IDbContext.RadarrIntegrations.AnyAsync(CancellationToken)).ShouldBeFalse();
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.IntegrationChanged(It.IsAny<RadarrIntegration>(), It.IsAny<TelemetryAction>(), It.IsAny<bool>()),
+                Times.Never()
+            );
+    }
+
+    [Test]
+    [Arguments("name")]
+    [Arguments("url")]
+    [Arguments("category")]
+    public async Task ShouldReturnBadRequest_WhenIntegrationConflicts(string conflict)
     {
         // Arrange
         await SetupDatabase(55302);
@@ -67,10 +121,10 @@ public class CreateRadarrIntegrationEndpointUnitTests
         await dbContext.SaveChangesAsync(CancellationToken);
         var request = new CreateRadarrIntegrationRequest
         {
-            Name = "New Radarr",
-            Url = "https://new-radarr.example.com",
+            Name = conflict == "name" ? " Existing Radarr " : "New Radarr",
+            Url = conflict == "url" ? " https://existing-radarr.example.com/ " : "https://new-radarr.example.com",
             ApiKey = "new-key",
-            Category = " reaparr-movies ",
+            Category = conflict == "category" ? " reaparr-movies " : "new-category",
             DownloadFolderId = FolderTypeDefaults.DefaultDownloadFolderId,
         };
 
@@ -82,7 +136,24 @@ public class CreateRadarrIntegrationEndpointUnitTests
         endpointResult.IsValid.ShouldBeTrue();
         endpointResult.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
         result.IsSuccess.ShouldBeFalse();
-        result.Errors.ShouldNotBeEmpty();
-        (await dbContext.RadarrIntegrations.CountAsync(CancellationToken)).ShouldBe(1);
+        result.Value.ShouldBeNull();
+        result
+            .Errors.ShouldHaveSingleItem()
+            .Message.ShouldBe("A Radarr integration with the same name, URL, or category already exists.");
+        var retained = await IDbContext.RadarrIntegrations.SingleAsync(CancellationToken);
+        (retained.Id, retained.DisplayName, retained.BaseUrl, retained.Category, retained.RadarrApiKey).ShouldBe(
+            (
+                Guid.Parse("00000000-0000-0000-0000-000000055302"),
+                "Existing Radarr",
+                "https://existing-radarr.example.com",
+                "reaparr-movies",
+                "existing-key"
+            )
+        );
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.IntegrationChanged(It.IsAny<RadarrIntegration>(), It.IsAny<TelemetryAction>(), It.IsAny<bool>()),
+                Times.Never()
+            );
     }
 }
