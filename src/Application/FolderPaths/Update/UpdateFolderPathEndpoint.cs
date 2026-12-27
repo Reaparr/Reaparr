@@ -121,11 +121,16 @@ public class UpdateFolderPathEndpoint : Endpoint<UpdateFolderPathEndpointRequest
             // Recheck the role and ownership in the write itself, without locking SQLite during filesystem I/O.
             var updated = await editable.ExecuteUpdateAsync(
                 setters =>
-                    setters
-                        .SetProperty(x => x.DisplayName, folderPath.DisplayName)
-                        .SetProperty(x => x.DirectoryPath, folderPath.DirectoryPath)
-                        .SetProperty(x => x.FolderType, folderPath.FolderType)
-                        .SetProperty(x => x.MediaType, folderPath.MediaType),
+                {
+                    if (folderPath.DisplayName != folderPathDb.DisplayName)
+                        setters.SetProperty(x => x.DisplayName, folderPath.DisplayName);
+                    if (folderPath.DirectoryPath != folderPathDb.DirectoryPath)
+                        setters.SetProperty(x => x.DirectoryPath, folderPath.DirectoryPath);
+                    if (folderPath.FolderType != folderPathDb.FolderType)
+                        setters.SetProperty(x => x.FolderType, folderPath.FolderType);
+                    if (folderPath.MediaType != folderPathDb.MediaType)
+                        setters.SetProperty(x => x.MediaType, folderPath.MediaType);
+                },
                 ct
             );
             if (updated == 0)
