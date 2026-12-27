@@ -1,6 +1,9 @@
 namespace Reaparr.Application;
 
-public record CancelLibrarySyncJobCommand(int PlexLibraryId) : ICommand<Result>;
+public record CancelLibrarySyncJobCommand(int PlexLibraryId) : ICommand<Result>
+{
+    public DateTime? ExpectedCreatedAt { get; init; }
+}
 
 public class CancelLibrarySyncJobCommandValidator : AbstractValidator<CancelLibrarySyncJobCommand>
 {
@@ -52,6 +55,13 @@ public class CancelLibrarySyncJobCommandHandler : ICommandHandler<CancelLibraryS
                     plexLibraryId
                 );
             _telemetry.LibrarySyncCancellationProcessed(plexLibraryId, Result.Ok(), false, noOp: true);
+            return Result.Ok();
+        }
+
+        // A retry can outlive its admission. Quartz keys are reused by the next sync for this library.
+        if (command.ExpectedCreatedAt is { } expected && queueItem.CreatedAt != expected)
+        {
+            _telemetry.LibrarySyncCancellationProcessed(queueItem, Result.Ok(), false, queueItem.Status, noOp: true);
             return Result.Ok();
         }
 
