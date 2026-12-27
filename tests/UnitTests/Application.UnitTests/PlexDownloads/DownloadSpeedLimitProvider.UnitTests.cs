@@ -174,6 +174,46 @@ public class DownloadSpeedLimitProviderUnitTests : BaseUnitTest
     }
 
     [Test]
+    [Arguments(false, 0L)]
+    [Arguments(false, 40960L)]
+    [Arguments(true, 0L)]
+    public void ShouldReleaseRemovedManualLimitsForExistingSubscribers_WhenReplacingSettings(bool reset, long grant)
+    {
+        // Arrange
+        var settings = new UserSettings();
+        settings.ServerSettings.SetDownloadSpeedLimit("first", 20);
+        settings.ServerSettings.SetDownloadSpeedLimit("second", 10);
+        var replacement = new UserSettings();
+        replacement.ServerSettings.SetDownloadSpeedLimit("second", 10);
+        using var sut = new DownloadSpeedLimitProvider(settings);
+        if (grant > 0)
+            sut.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["first"] = grant });
+        var first = new List<long>();
+        var second = new List<long>();
+        using var firstSubscription = sut.GetEffectiveDownloadSpeedLimitObservable("first").Subscribe(first.Add);
+        using var secondSubscription = sut.GetEffectiveDownloadSpeedLimitObservable("second").Subscribe(second.Add);
+        first.ShouldBe([20480L]);
+        second.ShouldBe([10240L]);
+
+        // Act
+        if (reset)
+            settings.Reset();
+        else
+            settings.UpdateSettings(replacement);
+
+        // Assert
+        first.ShouldBe([20480L, grant]);
+        second.ShouldBe(reset ? [10240L, 0L] : [10240L]);
+        if (reset)
+            settings.ServerSettings.Data.ShouldBeEmpty();
+        else
+        {
+            var remaining = settings.ServerSettings.Data.ShouldHaveSingleItem();
+            (remaining.MachineIdentifier, remaining.DownloadSpeedLimit).ShouldBe(("second", 10));
+        }
+    }
+
+    [Test]
     [Arguments(0L)]
     [Arguments(-1L)]
     public void ShouldRejectNonPositiveScheduledLimitsWithoutPublishingAPartialAllocation_WhenPublishingAllocation(
