@@ -162,8 +162,7 @@ Use available framework skills for gaps in .NET, EF Core, FastEndpoints, Quartz,
 - Use the .NET tools MCP `dotnet_ef` with `MigrationsAdd`, the active worktree, owning project and correct context (`ReaparrDbContext` versus `AuthDbContext`). Do not hand-author schema migrations or snapshots.
 - A generated migration's `Up` or `Down` method may be manually extended with reviewed `migrationBuilder.Sql(...)` statements only for deterministic data backfills or transformations that EF Core cannot generate. Keep schema operations, designer files, and model snapshots generated-only.
 - For authorized migration removal use `dotnet_ef` with `MigrationsRemove`, not manual file deletion. Follow the settled SQLite startup recovery policy in root `AGENTS.md`.
-- After migration generation or an allowed SQL backfill edit, inspect the migration and run native diagnostics on every changed model, configuration, and migration file.
-- Verify data backfills against both an upgrade from the preceding schema and creation of a fresh database.
+- Inspect the generated migration and any allowed SQL backfill edit. For requested migration validation, cover changed models, configuration and migrations; test backfills on both an upgrade from the preceding schema and a fresh database.
 
 ### Background Jobs
 
@@ -250,7 +249,7 @@ New backend code files use the owning project's root namespace, never a folder-d
 
 ## Run and Test Commands
 
-Do not run `dotnet build` or project build commands solely to discover errors. Use `lsp` diagnostics and targeted native checks first. Build-related execution is allowed when it is part of running tests or the requested application workflow.
+Apply root `AGENTS.md` **Verification scope** first. Reading tests and updating callers or fixtures is implementation. Runner discovery and the checks below are for requested validation, not prerequisites for review. Do not build solely to discover errors; build only as needed by the requested operation.
 
 ### .NET test runner MCP
 
@@ -262,8 +261,10 @@ Use the mounted .NET test runner MCP (`dotnet_test_runner_mcp`) for discovery an
 
 ## Verification Gates
 
-- Finish related edits before checking. Use scoped language-server and Rider diagnostics for changed code and affected consumers. Resolve relevant warnings and errors including warnings promoted to errors; exclude disabled rules and suggestions unless requested. Keep unrelated failures separate.
-- For changed C# files including fixtures, run JetBrains InspectCode scoped to each solution-relative path (`--include='<path>'`, `--severity=WARNING`), retaining SARIF under `/tmp`. Recheck affected diagnostics after fixes. No whole-solution sweep for a local change.
-- For changed behavior exercise the affected operations and callers through **.NET test runner MCP**. Use actual validators, valid production-shaped fixtures and the owning test harness. Include hosted scenarios when the changed boundary requires them. Broaden only for uncovered risk or a requested wider run. Do not weaken assertions to force green.
-- Report completed checks and any unavailable diagnostics or uncovered runtime paths. Passing tests do not clear diagnostics, and a build or an inspection does not establish behavior.
+Choose by the requested evidence, not as a sequence:
+
+- **Behavior:** select affected operations and callers through **.NET test runner MCP**. Use actual validators, production-shaped fixtures and the owning harness. Include hosted scenarios only for boundaries the requested checks must exercise. Do not weaken assertions to force green.
+- **Diagnostics:** use scoped language-server or Rider diagnostics. Include promoted warnings; exclude disabled rules and suggestions unless requested. Keep unrelated failures separate.
+- **InspectCode:** only for a requested inspection. Scope JetBrains InspectCode to the relevant solution-relative paths (`--include='<path>'`, `--severity=WARNING`), retaining SARIF under `/tmp`. No whole-solution sweep for a local change.
+- Report actual coverage and gaps. Passing tests do not clear diagnostics, and a build or inspection does not establish behavior.
 

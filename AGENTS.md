@@ -21,11 +21,11 @@ Reaparr is a cross-platform Plex media downloader hosted on GitHub: https://gith
 
 ## Keeping guidance current
 
-- Edit the source in `.skillshare/skills/`, not the generated `.agents/skills/` links. Global instructions own permissions and tool restrictions; this file owns project workflow, umbrella skills own shared layer conventions and verification, specialists own domain invariants and test harnesses. Link to the owner instead of copying its rules. Prefer a maintained source and its tests over long templates, version numbers or copied enum lists.
+- Edit the source in `.skillshare/skills/`, not the generated `.agents/skills/` links. Global instructions own permissions and tool restrictions; this file owns project workflow and verification scope, umbrella skills own layer conventions and check selection, specialists own domain invariants and test harnesses. Link to the owner instead of copying its rules. Prefer a maintained source and its tests over long templates, version numbers or copied enum lists.
 - When an authorized change replaces an architecture, removes a documented pattern, changes a shared contract or invalidates a canonical example, update the affected guidance and routing in the same change. Check only affected owners and consumers, not every skill for a local fix. During read-only work report drift without editing.
 - Learn from corrections: apply one-off choices locally. An explicit lasting instruction needs no repetition. For a recurring correction use `recall` to find candidates, confirm the user's own words in independent sessions, and check current implementation and any later reversal. A suggestion from an agent or approval of one fix is not a standing preference. If ambiguous, keep it local. Never store transcripts, personal identifiers, credentials or private examples in guidance.
 - If the rule exists but was missed, fix its trigger, conflicting example or ownership rather than adding another copy. For genuinely new guidance capture the decision, reason and exception in the narrowest owner during authorized instruction maintenance; otherwise propose it. Keep mechanical policy in existing analyzer config, not a second prose checklist. No global changes, new tooling or policy expansion by implication.
-- For changed guidance, exercise relevant cases in `.skillshare/evaluations.md` (maintenance only), run `skillshare audit -p --no-tui` and check `skillshare diff -p --no-tui`. For new or renamed skills preview `skillshare sync -p --dry-run --no-tui`, then sync the project without force if only intended links change. Never overwrite local target work.
+- When guidance validation is requested, exercise relevant cases in `.skillshare/evaluations.md` (maintenance only), run `skillshare audit -p --no-tui` and check `skillshare diff -p --no-tui`. For new or renamed skills preview `skillshare sync -p --dry-run --no-tui`, then sync the project without force if only intended links change. Never overwrite local target work.
 
 ---
 
@@ -39,17 +39,19 @@ Reaparr is a cross-platform Plex media downloader hosted on GitHub: https://gith
 - Match existing naming conventions and folder layout.
 - Prefer `==` or `is` for canonical internal string comparisons. Normalize external representations at their owning boundary; reserve case-insensitive matching for external contracts that require it rather than scattering `string.Equals` or `StringComparison.OrdinalIgnoreCase` through internal code.
 - Avoid breaking public APIs unless explicitly coordinated.
-- **Do not commit automatically.** The user reviews committed work carefully; only create commits when explicitly asked to commit. Plans should include verification checkpoints, not per-task commit steps.
+- **Do not commit automatically.** Only create commits when explicitly asked. Plan the requested changes, not automatic check or commit steps.
 - **Never edit `README.md` or `CHANGELOG.md` without explicit user permission to edit that file.** The CI/CD release pipeline generates `CHANGELOG.md` from commit messages.
 
 ---
 
 ## Verification scope
 
-- Use the smallest check that exercises the change. A full regression workflow requires an explicit user request. Finishing an edit, changing a test or calling a check “final” does not authorize a broader run.
-- If the user pauses verification, stop running checks and keep the pause in effect across turns until the user lifts it. A later request for a specific check authorizes only that check, not a general resumption.
-- A smoke deployment covers the required deployment checks and the requested behavior on the smoke target. Even checking every server there does not authorize a local regression run.
-- Report unrelated failures separately. Do not investigate, rerun or fix them unless the user asks.
+**Default: implement for review, then stop.** Read source, callers, existing tests and supplied failures; update the implementation, affected consumers and tests together. A review alone is static and read-only. Do not add validation todos, launch checks in the background or ask to validate at every handoff. State what changed and whether it was validated.
+
+- Skills describe **how** to check, not permission to execute. Defer test discovery, diagnostics, InspectCode, builds, lint, typechecks, unit/integration tests, Cypress and browser checks until requested. Apply this to feedback rounds and delegated work too. Preserve required generation, permissions and operational safeguards.
+- **Validate the changes:** after all edits, select the smallest non-overlapping checks for the accumulated changes and affected callers. Reuse passing results unless relevant inputs changed or the user requests a rerun. A named check authorizes only that scope. A full regression workflow requires an explicit request.
+- **Fix and deploy for smoke testing:** perform the required deployment, startup and identity checks and exercise the requested feature on `Reaparr-Dev-TEST`. Report and stop. No separate local validation, even for multiple servers or when implementation and deployment share a request.
+- A pause persists across turns until lifted. A specific request is a one-time exception, not permission for subsequent rounds. Report unrelated failures separately without investigating, rerunning or fixing them.
 
 ## Safety constraints
 
@@ -77,7 +79,7 @@ Use the active worktree's project and overrides for effective configuration. `Di
 
 **SQLite startup recovery is settled policy.** If the existing database is corrupt, cannot open, or cannot migrate, preserve the current `ReaparrDbContextManager` behavior: back up the database and available WAL/SHM files to the configured backup location, reset only after backup succeeds, and continue startup with a fresh database. Do not recommend or implement replacing this flow with a fail-stop/manual-restore requirement or in-place repair.
 
-Follow **.NET test runner MCP** in `reaparr-backend` for test discovery, selection and execution. Never run backend tests through an IDE run configuration.
+For authorized backend tests, follow **.NET test runner MCP** in `reaparr-backend` for discovery, selection and execution. Never run backend tests through an IDE run configuration.
 
 ### Frontend (`src/AppHost/ClientApp/`)
 

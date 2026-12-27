@@ -178,11 +178,11 @@ Wait for the complete batch response before editing. Record the commit choice an
 For approved fixes only, load the relevant Reaparr skills, inspect the affected code, callers, and tests, and implement the smallest change within the approved scope using native tools. Process recognized severities in order `Critical` → `Major` → `Minor` → `Trivial` → `Info` → `None`, preserving thread order within each severity; keep unknown severities visible and respect dependencies.
 
 - Preserve existing architecture and unrelated local changes. If the approved change is already present, inapplicable, or unsafe, leave the code and thread untouched and report why.
-- Include relevant regression coverage. Follow the owning skill's scoped verification gates before committing; leave full pipeline gates to CI.
+- Include relevant regression coverage. Commit grouping does not authorize local checks. Batch any requested checks once after the round's edits, before pushing, under root **Verification scope**. Leave full pipeline gates to CI.
 - If a fix requires an unapproved design or expanded scope, leave it blocked and unresolved. Continue independent approved fixes without another question batch.
 - Load `reaparr-git-commit`. Before the first commit, confirm the branch and remote PR head still match the recorded starting SHA and no unrelated local commits would be pushed.
 - **Separate:** commit each implemented finding with its regression tests before editing the next finding, even when they touch the same file. **Grouped:** combine only related approved fixes in the same commit scope. For each commit, stage explicit paths or isolated hunks, check the staged scope, and record the SHA against its finding numbers.
-- Push once without force. When pipeline repair is also authorized, include the approved review commits and verified CI repairs in the same push after the current run is terminal and all failures have been handled (`reaparr-autofix-pr` Phase 4). Do not push per job. If there are no implemented fixes, skip delivery. If the branch diverged or the push is rejected, report the blocker without rewriting history or switching branches.
+- Push once without force. When pipeline repair is also authorized, include the approved review commits and CI repairs in the same push after the current run is terminal and all failures have been handled (`reaparr-autofix-pr` Phase 4). Do not push per job. If there are no implemented fixes, skip delivery. If the branch diverged or the push is rejected, report the blocker without rewriting history or switching branches.
 
 ### Step 7: Resolve Each Processed Thread
 

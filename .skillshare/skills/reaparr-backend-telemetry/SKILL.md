@@ -12,7 +12,7 @@ Load `reaparr-backend` first. Load the relevant backend unit/integration-test sk
 1. Read the affected `ITelemetry` contract, matching `Telemetry` partial, business caller, and regression tests. Trace the actual result type and persistence/job boundary before choosing an event or outcome. Current source takes precedence over this architectural guide; do not restore an old signature from examples here.
 2. State the fact being recorded, its owner, counting unit, emission point, and suppression cases. Separate intent, accepted work, persisted outcome, and execution attempts. Reuse an existing event when its contract fits.
 3. Keep the caller minimal: pass its existing DTO/entity/result into the facade. Implement explicit property projection and outcome classification inside `Telemetry`; migrate every affected caller/test in a clean cutover.
-4. Verify the changed semantics at the native SDK seam and the relevant business boundary. Distinguish isolated tests, hosted execution, actual ingestion, and packaged/deployed evidence.
+4. Design coverage at the native SDK seam and the relevant business boundary. Distinguish isolated tests, hosted execution, actual ingestion, and packaged/deployed evidence.
 
 Completion means every changed emission has a defined meaning and owner, consumers are migrated, credential exclusions and correlation are preserved, and the report names exactly which verification ran. A local passing test is not ingestion or deployment proof.
 
@@ -112,7 +112,7 @@ For a reported incident, correlate the deployed version, time window, operation 
 
 For coverage claims, first check which release channels actually shipped the change. Measure browser-session propagation on browser-originated work, not all scheduled jobs. Follow one real interaction through its matching event, trace and logs; unrelated samples with similar timestamps do not prove correlation.
 
-For changes, use the smallest relevant checks after all related edits:
+For requested validation, select evidence within root `AGENTS.md` **Verification scope**:
 
 - Facade tests capture native SDK arguments: exact event, outcome, selected values, identity/context, credential absence, and zero emissions on suppressed paths. Include successful envelopes carrying unhealthy/incomplete payloads.
 - Feature tests verify result/state transitions and emission timing, not just mock forwarding. Assert no duplicate constituent events, no completion before persistence, and preserved business results when SDK admission fails.

@@ -97,10 +97,10 @@ Preserve these unless the user explicitly asks to change behavior and the relate
 ## Change Workflow
 
 1. Inspect `tools/Build/README.md` before behavior changes.
-2. Use native repository reads, searches, diagnostics, and project commands first.
+2. Trace the existing command and workflow through native repository tools.
 3. Keep command classes thin; put behavior in workflows or shared helpers.
 4. For an option, update settings, CI forwarding and workflow behavior. For a RID, check catalog, AppHost publish profiles and packaging/launch behavior. Flag any README changes that need permission.
-5. Update affected tests and run the relevant Build selections through the Reaparr test runner MCP.
+5. Update affected tests. For requested validation, select the relevant Build tests through `reaparr-backend` **.NET test runner MCP**.
 
 ## Common Mistakes
 

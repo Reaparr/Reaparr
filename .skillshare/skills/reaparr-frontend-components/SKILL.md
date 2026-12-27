@@ -109,7 +109,7 @@ Extract a cohesive section with independent interactions, repeated markup or a c
 
 ## Responsive & Narrow Rows
 
-Use Quasar breakpoints (`$q.screen`) when the interaction needs a different layout. Keep the same essential actions and status visible on small screens. Verify long translations, truncated names, keyboard access and scrolling; don't duplicate subscriptions or requests for hidden variants.
+Use Quasar breakpoints (`$q.screen`) when the interaction needs a different layout. Keep the same essential actions and status visible on small screens. Account for long translations, truncated names, keyboard access and scrolling; don't duplicate subscriptions or requests for hidden variants.
 
 See `src/components/Views/Downloads/DownloadsTable.vue` — the desktop `QTreeTable` renders only when `!$q.screen.lt.md`, while `$q.screen.lt.md` renders a `QVirtualScroll` of `download-card` rows (`:virtual-scroll-item-size` for stable row height). Keep the mobile rows compact (small icons, short metrics, one action row) rather than scaling the desktop columns.
 

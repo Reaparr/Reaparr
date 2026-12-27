@@ -207,7 +207,7 @@ Protect these contracts:
 - bearer/query-key authentication and integration ownership
 - Episode-only torrent acceptance
 
-Run the narrowest affected class first, then the owning test project. For callback or performance fixes, tests are insufficient: exercise the real Sonarr setup and observe both callbacks.
+For requested tests select the narrowest affected cases through `reaparr-backend`; do not automatically run the owning project. Only claim live Sonarr callback or performance verification after an authorized real setup check observing both callbacks.
 
 ## Source Map
 

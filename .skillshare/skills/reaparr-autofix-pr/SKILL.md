@@ -7,7 +7,7 @@ description: Use on a Reaparr branch that already has an open PR when GitHub CI 
 
 ## Purpose
 
-Repair an already-open Reaparr pull request until its GitHub Actions pipeline is green.
+Use this loop only for an explicitly requested end-to-end CI repair on an open PR. For a reported failure or ordinary fix, follow root **Verification scope** and hand back the edits for review. Monitoring replacement CI is part of the requested pipeline loop; running local validation is a separate choice.
 
 This skill assumes:
 
@@ -25,8 +25,8 @@ The operating loop is evidence-driven and batch-oriented:
 4. diagnose all independent proven root causes from the current run before pushing; do not wait for unrelated jobs to finish before starting an evidenced repair;
 5. perform a bounded failure-family sweep for equivalent occurrences;
 6. fix the complete proven repair batch, using separate focused commits when appropriate;
-7. complete the bounded local verification defined below; use existing CI evidence instead of rerunning a failing baseline;
-8. push the verified commit batch once;
+7. batch any explicitly requested local checks as defined below; use existing CI evidence instead of rerunning a failing baseline;
+8. push the repair batch once;
 9. start job-level monitoring on the new SHA immediately and repeat until green or genuinely blocked.
 
 Minimize expensive workflow runs without sacrificing evidence or verification. Commit granularity and push granularity are independent: keep commits focused, but normally push all verified repairs from one completed run together.
@@ -35,16 +35,16 @@ Minimize expensive workflow runs without sacrificing evidence or verification. C
 
 ## Mandatory CI-Driven Execution Contract
 
-Use this sequence: **bind current SHA → read failed CI evidence → trace source → repair the complete batch → one bounded verification pass → commit and push once → watch replacement CI**.
+Use this sequence: **bind current SHA → read failed CI evidence → trace source → repair the complete batch → any requested local checks → commit and push once → watch replacement CI**.
 
 - **Evidence first:** the failed CI run is the reproduction. When its logs/artifacts and source establish the cause, proceed directly to the fix. A local pre-fix reproduction is not a prerequisite.
 - **Failure ledger:** keep a concise entry for each failed job: run/SHA, first causal error, supporting source/artifact, repair paths, and verification outcome. Every repair and diagnostic command must answer a question in that ledger.
-- **Bounded verification:** finish all related implementation and test edits first. Then choose the smallest test/check that directly covers each changed behavior. Execute it once; a completed result remains valid until a relevant edit invalidates it.
-- **CI owns full gates:** full test projects, solution-wide builds, frontend suites, Cypress matrices, coverage, Docker, and desktop builds run in the replacement workflow. Run a full gate locally only when the user explicitly requests it or a specific unresolved CI diagnosis cannot be answered by a narrower check. Mere local availability, shared-file changes, or a desire for extra confidence is not justification.
+- **Bounded verification:** apply root **Verification scope**. Only run local checks when explicitly requested, once after related edits. Reuse completed results until a relevant change invalidates them.
+- **CI owns full gates:** full test projects, solution-wide builds, frontend suites, Cypress matrices, coverage, Docker, and desktop builds run in the replacement workflow. Run a full gate locally only when the user explicitly requests it. Mere local availability, shared-file changes, or a desire for extra confidence is not justification.
 - **One timeout is enough:** before launching a local diagnostic or verification, set and record a finite execution timeout, or use tooling with a known finite limit. On expiry or runner unavailability, record incomplete verification and return to the repair/push/CI sequence. Do not extend the limit, switch runners, invoke direct executables, or add suites solely to obtain a local green result. Report the limitation; replacement CI must prove the gate.
 - **Local failures are not new scope:** inspect their evidence once to distinguish an introduced repair regression from an unrelated issue. Correct an introduced regression, then rerun only the invalidated check. An unrelated local failure does not authorize repository repairs or a new investigation; record it and let the replacement CI establish whether it is pipeline-relevant.
 - **Preserve the harness:** retain existing imports, test isolation attributes, cancellation behavior, and fixtures unless changing them is the evidenced repair. Review the complete repair diff before committing; accidental harness changes must be restored.
-- **After push, watch CI:** do not repeat already verified checks. Start repairs and their focused verification as individual jobs fail on the new SHA; green ends pipeline work immediately.
+- **After push, watch CI:** start repairs as individual jobs fail on the new SHA, without per-job local checks. Green ends pipeline work immediately.
 
 Before any local validation command, state the failed CI job, the changed behavior it verifies, and why the selected scope is minimal. If these cannot be named, omit the command. A permission denial still requires authorization for the underlying operation; this contract never authorizes another execution path.
 
@@ -238,11 +238,11 @@ Start each evidenced repair immediately. Accumulate focused commits locally as f
    - compare workflow matrices against files/projects that actually exist;
    - inspect equivalent insert, serialization, or mock setup patterns;
 5. implement the smallest root-cause fixes for all proven occurrences;
-6. select and execute the smallest behavior-covering checks under the execution contract;
-7. record passed, failed, timed-out, or unavailable outcomes; leave complete gate execution to replacement CI;
-8. inspect required diagnostics and the complete repair diff, preserving unrelated harness behavior;
+6. for requested local validation only, select the smallest checks under the execution contract after the repair batch;
+7. record deferred, passed, failed, timed-out or unavailable outcomes; leave complete gate execution to replacement CI;
+8. inspect available CI evidence and the complete repair diff, preserving unrelated harness behavior;
 9. create separate focused Reaparr-conformant commits for independent root causes;
-10. after bounded verification and all current-run diagnoses are complete, push the commit batch once without force;
+10. after all current-run diagnoses and any requested local checks, push the commit batch once without force;
 11. verify the PR head SHA updated to the final pushed commit;
 12. restart Phase 2 monitoring for that new exact SHA;
 13. inspect every job in the replacement run and repeat only for newly evidenced failures.
@@ -251,7 +251,7 @@ Automatic commit/push is part of this loop. Do not ask for confirmation for each
 
 ### Selecting Local Verification
 
-This section is not a command checklist. Read the affected package scripts/project configuration and choose only the command needed for the failed job and changed behavior.
+Only for explicitly requested local checks. Read the affected package scripts/project configuration and choose only the command needed for the requested evidence.
 
 - **Test failure:** run the exact failing method, parameterized cases, class, or frontend test file that covers the repair. Use the repository-approved TUnit test tooling or Bun/Vitest/Cypress route. CI already supplies pre-fix failure evidence.
 - **Type/lint/build failure:** run the narrowest relevant compiler, typecheck, or lint check after editing. Run solution-wide compilation locally only when the demonstrated failure cannot be verified more narrowly.
@@ -273,7 +273,7 @@ Before every automatic repair commit:
 - include no AI attribution;
 - do not amend a pushed commit.
 
-Use separate commits for independent root causes unless one change necessarily fixes them together. Push the complete diagnosed batch once after recording bounded verification outcomes. A documented local timeout does not require a full-suite rerun before pushing; the replacement workflow is the full-gate verifier.
+Use separate commits for independent root causes unless one change necessarily fixes them together. Push the complete diagnosed batch once, recording any local checks as deferred or with their actual outcomes. A documented local timeout does not require a full-suite rerun before pushing; the replacement workflow is the full-gate verifier.
 
 ### Pre-push consistency checks
 
@@ -282,7 +282,7 @@ Before pushing the batch:
 - verify every workflow matrix project/path exists and every removed or renamed project is absent;
 - verify changed workflow references, local actions, reusable workflows, package scripts, and artifact names are internally consistent;
 - search for equivalent occurrences of each demonstrated defect family;
-- run `git diff --check`, inspect every staged diff, and confirm unrelated working-tree changes remain unstaged;
+- inspect every staged diff and confirm unrelated working-tree changes remain unstaged;
 - record each selected local check's outcome and the complete gates intentionally delegated to replacement CI.
 
 ## Phase 5 — Evaluate Every Replacement Run
