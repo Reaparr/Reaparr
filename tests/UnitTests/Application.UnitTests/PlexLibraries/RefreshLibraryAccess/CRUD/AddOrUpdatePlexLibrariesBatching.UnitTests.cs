@@ -159,6 +159,7 @@ public class AddOrUpdatePlexLibrariesBatchingUnitTests : BaseUnitTest<AddOrUpdat
             },
         };
         using var caller = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        var callerToken = caller.Token;
         var reads = new LibraryReadCounter { CancelOnPendingSyncRead = caller };
         var name = db.DatabaseName;
         SetupDependencies(builder =>
@@ -174,7 +175,7 @@ public class AddOrUpdatePlexLibrariesBatchingUnitTests : BaseUnitTest<AddOrUpdat
                     It.Is<InvalidateLibraryComparisonJobsCommand>(c =>
                         c.PlexLibraryIds.SequenceEqual(new[] { revoked.Id })
                     ),
-                    It.Is<CancellationToken>(t => t.CanBeCanceled && t != caller.Token && !t.IsCancellationRequested)
+                    It.Is<CancellationToken>(t => t.CanBeCanceled && t != callerToken && !t.IsCancellationRequested)
                 )
             )
             .ReturnsAsync(Result.Ok())
@@ -187,7 +188,7 @@ public class AddOrUpdatePlexLibrariesBatchingUnitTests : BaseUnitTest<AddOrUpdat
         ]);
 
         // Act
-        var result = await pipeline.ExecuteAsync(request, () => Sut.ExecuteAsync(request, caller.Token), caller.Token);
+        var result = await pipeline.ExecuteAsync(request, () => Sut.ExecuteAsync(request, callerToken), callerToken);
 
         // Assert
         caller.IsCancellationRequested.ShouldBeTrue();
