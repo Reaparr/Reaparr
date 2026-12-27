@@ -67,6 +67,10 @@ public class TorrentAddFailureIntegrationTests : BaseIntegrationTests
             };
         });
         var dbContext = container.DbContext;
+        await dbContext.PlexServers.ExecuteUpdateAsync(
+            x => x.SetProperty(s => s.OwnedOverride, false),
+            CancellationToken
+        );
         var integration = await dbContext.RadarrIntegrations.SingleAsync(CancellationToken);
         var movie = await dbContext.PlexMovies.SingleAsync(CancellationToken);
         await dbContext.DownloadTaskMovie.ExecuteUpdateAsync(
