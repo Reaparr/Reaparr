@@ -460,7 +460,7 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
         var failedKey = first.Value.ShouldNotBeNull().ToKey();
         var expected = hasWaitingFile ? files.Single(x => x.Id != failedKey.Id).ToKey() : failedKey;
         (await IDbContext.SetDownloadStatus(failedKey, failure, DownloadStatus.Queued)).ShouldBe(1);
-        active = [failedKey];
+        active.Add(failedKey);
         var deadline = _clock.GetUtcNow() + TimeSpan.FromMinutes(1);
 
         // Act: the listener sends one check. The failed job remains visible through the first wakeup.
@@ -475,7 +475,7 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
             var secondCheck = await _clock.NextTimerAsync();
             secondCheck.DueTime.ShouldBeGreaterThan(TimeSpan.Zero);
             started.ToArray().ShouldBe([failedKey]);
-            active = [];
+            active.Clear();
             _clock.Advance(secondCheck.DueTime);
             _clock.GetUtcNow().ShouldBeLessThan(deadline);
             secondCheck.Fire();
