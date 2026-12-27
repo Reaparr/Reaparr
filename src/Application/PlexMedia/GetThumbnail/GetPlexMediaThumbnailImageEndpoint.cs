@@ -109,18 +109,6 @@ public sealed class GetPlexMediaThumbnailImageEndpoint : Endpoint<GetPlexMediaTh
         HttpContext.Response.Headers.AccessControlAllowHeaders = "*";
 #pragma warning restore ASP0015
 
-        // Generate ETag based on the unique thumbnail parameters
-        var etag = $"\"v2-{req.PlexServerId}-{req.PlexKey}-{req.MetaDataKey}-{req.Width}x{req.Height}\"";
-        HttpContext.Response.Headers.ETag = etag;
-
-        // Check If-None-Match header for conditional request (304 Not Modified)
-        var ifNoneMatch = HttpContext.Request.Headers.IfNoneMatch.ToString();
-        if (!string.IsNullOrEmpty(ifNoneMatch) && ifNoneMatch == etag)
-        {
-            await Send.NotModifiedAsync(ct);
-            return;
-        }
-
         var plexServerId = req.PlexServerId;
 
         var token = await _dbContext.GetAutomaticPlexServerTokenAsync(plexServerId, ct);
@@ -136,6 +124,15 @@ public sealed class GetPlexMediaThumbnailImageEndpoint : Endpoint<GetPlexMediaTh
                     .AddPlex401UnauthorizedError(),
                 ct
             );
+            return;
+        }
+
+        // Revalidate access before allowing the client to reuse a cached thumbnail.
+        var etag = $"\"v2-{plexServerId}-{req.PlexKey}-{req.MetaDataKey}-{req.Width}x{req.Height}\"";
+        if (HttpContext.Request.Headers.IfNoneMatch.ToString() == etag)
+        {
+            HttpContext.Response.Headers.ETag = etag;
+            await Send.NotModifiedAsync(ct);
             return;
         }
 
@@ -235,6 +232,19 @@ public sealed class GetPlexMediaThumbnailImageEndpoint : Endpoint<GetPlexMediaTh
                 return;
             }
 
+            await using var stream = await response.Content.ReadAsStreamAsync(ct);
+            using var buffer = System.Buffers.MemoryPool<byte>.Shared.Rent(65536);
+            var read = await stream.ReadAsync(buffer.Memory, ct);
+            if (read == 0)
+            {
+                HttpContext.Response.Headers.CacheControl = "no-store";
+                await Send.FluentResult(
+                    Result.Fail("No thumbnail image content returned by Plex").Add404NotFoundError(),
+                    ct
+                );
+                return;
+            }
+
             var contentLength = response.Content.Headers.ContentLength;
 
             if (contentLength.HasValue)
@@ -242,11 +252,14 @@ public sealed class GetPlexMediaThumbnailImageEndpoint : Endpoint<GetPlexMediaTh
                 HttpContext.Response.ContentLength = contentLength.Value;
             }
 
+            HttpContext.Response.Headers.ETag = etag;
             HttpContext.Response.ContentType = contentType;
 
-            // Stream directly to response without buffering
-            await using var stream = await response.Content.ReadAsStreamAsync(ct);
-            await stream.CopyToAsync(HttpContext.Response.Body, ct);
+            do
+            {
+                await HttpContext.Response.Body.WriteAsync(buffer.Memory[..read], ct);
+                read = await stream.ReadAsync(buffer.Memory, ct);
+            } while (read > 0);
         }
         catch (HttpRequestException ex)
         {

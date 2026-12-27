@@ -67,6 +67,92 @@ public class GetPhotoSourceRootsQueryUnitTests : BaseCommandUnitTest<GetPhotoSou
     }
 
     [Test]
+    public async Task ShouldKeepRecursiveTotalsWithTheirRoot_WhenEqualTitlesSpanPagesAndServers()
+    {
+        // Arrange
+        await SetupDatabase(71024, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexPhotoLibraryCount = 1;
+            config.PhotoAlbumCount = 1;
+            config.PhotoCount = 4;
+        });
+        var db = IDbContext;
+        var roots = await db.PlexPhotoFolders.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        roots.Count.ShouldBe(2);
+        var first = roots[0];
+        roots[1].PlexServerId.ShouldNotBe(first.PlexServerId);
+        roots[1].SourceRootPath.ShouldBe(first.SourceRootPath);
+        var second = new PlexPhotoFolder
+        {
+            PlexLibraryId = first.PlexLibraryId,
+            PlexServerId = first.PlexServerId,
+            RelativePath = string.Empty,
+            Title = first.Title,
+            RootIdentityKey = "id:2",
+            PlexApiLocationId = 2,
+            SourceRootPath = "/second/photos",
+            IsActive = true,
+        };
+        db.PlexPhotoFolders.Add(second);
+        await db.SaveChangesAsync(CancellationToken);
+        var children = new[] { first, second }
+            .Select(root => new PlexPhotoFolder
+            {
+                PlexLibraryId = root.PlexLibraryId,
+                PlexServerId = root.PlexServerId,
+                ParentId = root.Id,
+                Title = "Family",
+                RelativePath = "Family",
+            })
+            .ToArray();
+        db.PlexPhotoFolders.AddRange(children);
+        await db.SaveChangesAsync(CancellationToken);
+        var assetIds = await db
+            .PlexPhotoMediaData.Where(x => x.PlexLibraryId == first.PlexLibraryId)
+            .OrderBy(x => x.Id)
+            .Select(x => x.Id)
+            .ToArrayAsync(CancellationToken);
+        assetIds.Length.ShouldBe(4);
+        int[] folderIds = [first.Id, children[0].Id, second.Id, children[1].Id];
+        long[] sizes = [10, 20, 40, 80];
+        for (var i = 0; i < assetIds.Length; i++)
+        {
+            var id = assetIds[i];
+            var folderId = folderIds[i];
+            var size = sizes[i];
+            (
+                await db
+                    .PlexPhotoMediaData.Where(x => x.Id == id)
+                    .ExecuteUpdateAsync(
+                        x => x.SetProperty(a => a.PlexPhotoFolderId, folderId).SetProperty(a => a.Size, size),
+                        CancellationToken
+                    )
+            ).ShouldBe(1);
+        }
+
+        // Act and Assert
+        await CheckPageAsync(1, SortDirection.Asc, first.Id, 30L);
+        await CheckPageAsync(2, SortDirection.Asc, second.Id, 120L);
+        await CheckPageAsync(1, SortDirection.Desc, second.Id, 120L);
+        await CheckPageAsync(2, SortDirection.Desc, first.Id, 30L);
+
+        async Task CheckPageAsync(int page, SortDirection direction, int rootId, long bytes)
+        {
+            var result = await TestHandlerExecuteAsync<PhotoFolderPageDTO>(
+                new GetPhotoSourceRootsQueryCommand(first.PlexLibraryId, page, 1, SortType.Title, direction)
+            );
+            result.IsSuccess.ShouldBeTrue();
+            result.Errors.ShouldBeEmpty();
+            (result.Value.Page, result.Value.PageSize, result.Value.TotalCount).ShouldBe((page, 1, 2));
+            var item = result.Value.Items.ShouldHaveSingleItem();
+            (item.Id, item.PlexLibraryId, item.Title, item.RecursiveAssetCount, item.RecursiveAssetBytes).ShouldBe(
+                (rootId, first.PlexLibraryId, first.Title, 2, bytes)
+            );
+        }
+    }
+
+    [Test]
     public async Task ShouldReturnAValidEmptyPageWhenNoActiveRootsRemain()
     {
         // Arrange

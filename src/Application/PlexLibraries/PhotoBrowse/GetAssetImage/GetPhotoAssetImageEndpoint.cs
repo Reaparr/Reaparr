@@ -169,7 +169,7 @@ public sealed class GetPhotoAssetImageEndpoint : Endpoint<GetPhotoAssetImageRequ
         try
         {
             using var response = await client.GetAsync(upstreamUrl, HttpCompletionOption.ResponseHeadersRead, ct);
-            if (!response.IsSuccessStatusCode)
+            if (!response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.NoContent)
             {
                 await SendUpstreamFailureAsync(response.StatusCode, ct);
                 return;
@@ -187,14 +187,26 @@ public sealed class GetPhotoAssetImageEndpoint : Endpoint<GetPhotoAssetImageRequ
                 return;
             }
 
+            await using var stream = await response.Content.ReadAsStreamAsync(ct);
+            using var buffer = System.Buffers.MemoryPool<byte>.Shared.Rent(65536);
+            var read = await stream.ReadAsync(buffer.Memory, ct);
+            if (read == 0)
+            {
+                await SendUpstreamFailureAsync(HttpStatusCode.NoContent, ct);
+                return;
+            }
+
             HttpContext.Response.Headers.ETag = etag.ToString();
             HttpContext.Response.Headers.CacheControl = _responseCacheControl;
             HttpContext.Response.Headers.Vary = HeaderNames.Cookie;
             HttpContext.Response.ContentType = contentType;
             HttpContext.Response.ContentLength = null;
 
-            await using var stream = await response.Content.ReadAsStreamAsync(ct);
-            await stream.CopyToAsync(HttpContext.Response.Body, ct);
+            do
+            {
+                await HttpContext.Response.Body.WriteAsync(buffer.Memory[..read], ct);
+                read = await stream.ReadAsync(buffer.Memory, ct);
+            } while (read > 0);
         }
         catch (HttpRequestException exception) when (!ct.IsCancellationRequested)
         {
