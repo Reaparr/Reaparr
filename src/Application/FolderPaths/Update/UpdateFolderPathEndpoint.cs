@@ -19,16 +19,20 @@ public class UpdateFolderPathEndpointRequestValidator : Validator<UpdateFolderPa
                 RuleFor(x => x.FolderPathDTO.FolderType)
                     .IsInEnum()
                     .NotEqual(FolderType.None)
-                    .NotEqual(FolderType.Unknown);
-                RuleFor(x => x.FolderPathDTO.MediaType)
-                    .IsInEnum()
-                    .NotEqual(PlexMediaType.Unknown)
-                    .Must(
-                        (request, mediaType) =>
-                            request.FolderPathDTO.FolderType == FolderType.DownloadFolder
-                            || mediaType != PlexMediaType.None
-                    )
-                    .WithMessage("Media type can only be None for download folders.");
+                    .NotEqual(FolderType.Unknown)
+                    .DependentRules(() =>
+                    {
+                        RuleFor(x => x.FolderPathDTO.MediaType)
+                            .Cascade(CascadeMode.Stop)
+                            .IsInEnum()
+                            .NotEqual(PlexMediaType.Unknown)
+                            .Must(
+                                (request, mediaType) =>
+                                    request.FolderPathDTO.FolderType == FolderType.DownloadFolder
+                                    || mediaType.IsDestinationFolderType(request.FolderPathDTO.FolderType)
+                            )
+                            .WithMessage("The media type must match the destination folder type.");
+                    });
             });
     }
 }
@@ -68,9 +72,8 @@ public class UpdateFolderPathEndpoint : Endpoint<UpdateFolderPathEndpointRequest
     {
         _log.Here().DebugApiCall(HttpContext, req);
         var folderPath = req.FolderPathDTO.ToModel();
-        var folderPathDb = await _dbContext
-            .FolderPaths.AsTracking()
-            .FirstOrDefaultAsync(x => x.Id == folderPath.Id, ct);
+        var target = _dbContext.FolderPaths.Where(x => x.Id == folderPath.Id);
+        var folderPathDb = await target.SingleOrDefaultAsync(ct);
 
         if (folderPathDb is null)
         {
@@ -78,15 +81,27 @@ public class UpdateFolderPathEndpoint : Endpoint<UpdateFolderPathEndpointRequest
             return;
         }
 
-        if (!folderPathDb.HasSameRole(folderPath) && !await CanChangeRoleAsync(folderPath))
+        const string roleError = "The folder role is required by a default or assigned owner.";
+        var editable = target.Where(x =>
+            x.FolderType == folderPathDb.FolderType && x.MediaType == folderPathDb.MediaType
+        );
+        if (!folderPathDb.HasSameRole(folderPath))
         {
-            await Send.FluentResult(
-                ResultExtensions.Create400BadRequestResult(
-                    "The folder role is required by a default or assigned owner."
-                ),
-                ct
-            );
-            return;
+            // Owners may be hidden during a server deletion that can still be rolled back.
+            var libraries = _dbContext.PlexLibraries.IgnoreIsEnabledAndDeletionStateFilters();
+            editable = editable.Where(x => !libraries.Any(library => library.DefaultDestinationId == x.Id));
+            if (folderPath.FolderType != FolderType.DownloadFolder)
+                editable = editable.Where(x =>
+                    !_dbContext.SonarrIntegrations.Any(owner => owner.DownloadFolderId == x.Id)
+                    && !_dbContext.RadarrIntegrations.Any(owner => owner.DownloadFolderId == x.Id)
+                );
+
+            // Default resolvers use IDs 1–7 regardless of the stored role; reserved IDs 8–10 remain editable.
+            if (folderPath.Id <= PlexMediaType.Games.ToDefaultDestinationFolderId() || !await editable.AnyAsync(ct))
+            {
+                await Send.FluentResult(ResultExtensions.Create400BadRequestResult(roleError), ct);
+                return;
+            }
         }
 
         var folderPathResults = await _commandExecutor.Send(
@@ -101,42 +116,29 @@ public class UpdateFolderPathEndpoint : Endpoint<UpdateFolderPathEndpointRequest
         }
 
         var observation = folderPathResults.Value.Single();
-        var changed = !folderPathDb.Equals(folderPath);
-        _dbContext.Entry(folderPathDb).CurrentValues.SetValues(folderPath);
-        await _dbContext.SaveChangesAsync(ct);
-
-        if (changed)
+        if (!folderPathDb.Equals(folderPath))
         {
-            _telemetry.FolderPathChanged(folderPathDb, TelemetryAction.Update);
+            // Recheck the role and ownership in the write itself, without locking SQLite during filesystem I/O.
+            var updated = await editable.ExecuteUpdateAsync(
+                setters =>
+                    setters
+                        .SetProperty(x => x.DisplayName, folderPath.DisplayName)
+                        .SetProperty(x => x.DirectoryPath, folderPath.DirectoryPath)
+                        .SetProperty(x => x.FolderType, folderPath.FolderType)
+                        .SetProperty(x => x.MediaType, folderPath.MediaType),
+                ct
+            );
+            if (updated == 0)
+            {
+                var error = await target.AnyAsync(ct)
+                    ? ResultExtensions.Create400BadRequestResult(roleError)
+                    : ResultExtensions.EntityNotFound(nameof(FolderPath), folderPath.Id);
+                await Send.FluentResult(error, ct);
+                return;
+            }
+            _telemetry.FolderPathChanged(folderPath, TelemetryAction.Update);
         }
 
         await Send.FluentResult(Result.Ok(observation.FolderPath.ToDTO(observation.DirectoryExists)), ct);
     }
-
-    private async Task<bool> CanChangeRoleAsync(FolderPath folderPath)
-    {
-        // Default resolvers use these IDs regardless of the stored role; reserved IDs 8–10 remain editable.
-        if (
-            folderPath.Id >= FolderTypeDefaults.DefaultDownloadFolderId
-            && folderPath.Id <= PlexMediaType.Games.ToDefaultDestinationFolderId()
-        )
-            return false;
-
-        // A library destination keeps its assigned role; editing its name or path remains supported.
-        if (
-            await _dbContext
-                .PlexLibraries.IgnoreIsEnabledFilter()
-                .AnyAsync(x => x.DefaultDestinationId == folderPath.Id)
-        )
-            return false;
-
-        if (folderPath.FolderType == FolderType.DownloadFolder)
-            return true;
-
-        return !await IsAssignedDownloadFolderAsync(folderPath.Id);
-    }
-
-    private async Task<bool> IsAssignedDownloadFolderAsync(int folderPathId) =>
-        await _dbContext.SonarrIntegrations.AnyAsync(x => x.DownloadFolderId == folderPathId)
-        || await _dbContext.RadarrIntegrations.AnyAsync(x => x.DownloadFolderId == folderPathId);
 }

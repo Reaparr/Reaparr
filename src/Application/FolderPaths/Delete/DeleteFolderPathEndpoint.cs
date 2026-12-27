@@ -44,7 +44,9 @@ public class DeleteFolderPathEndpoint : Endpoint<DeleteFolderPathEndpointRequest
                 var folder = db.FolderPaths.Where(x => x.Id == req.Id);
                 var owner = await folder
                     .Select(x =>
-                        db.PlexLibraries.IgnoreIsEnabledFilter().Any(library => library.DefaultDestinationId == x.Id)
+                        db
+                            .PlexLibraries.IgnoreIsEnabledAndDeletionStateFilters()
+                            .Any(library => library.DefaultDestinationId == x.Id)
                             ? "a Plex library"
                         : db.SonarrIntegrations.Any(integration => integration.DownloadFolderId == x.Id)
                             ? "a Sonarr integration"
@@ -53,6 +55,8 @@ public class DeleteFolderPathEndpoint : Endpoint<DeleteFolderPathEndpointRequest
                         : null
                     )
                     .SingleOrDefaultAsync(token);
+                if (owner is null && await HasUnresolvedDestinationAsync(db, req.Id, token))
+                    owner = "a pending download";
                 return (Owner: owner, Count: owner is null ? await folder.ExecuteDeleteAsync(token) : 0);
             },
             ct
@@ -80,5 +84,26 @@ public class DeleteFolderPathEndpoint : Endpoint<DeleteFolderPathEndpointRequest
         _telemetry.FolderPathDeleted(req.Id, deletedCount);
 
         await Send.FluentResult(Result.Ok(), ct);
+    }
+
+    private static async Task<bool> HasUnresolvedDestinationAsync(IReaparrDbContext db, int id, CancellationToken ct)
+    {
+        // DownloadJob pins the selected path at startup. DirectoryMeta is a JSON-converted value.
+        var directories = Candidates(db.DownloadTaskMovieFile)
+            .Concat(Candidates(db.DownloadTaskTvShowEpisodeFile))
+            .Concat(Candidates(db.DownloadTaskMusicTrackFiles))
+            .Concat(Candidates(db.DownloadTaskPhotoImageFiles))
+            .Concat(Candidates(db.DownloadTaskOtherVideoFiles));
+        await foreach (var directory in directories.AsAsyncEnumerable().WithCancellation(ct))
+            if (!directory.KeepCompletedInDownloadFolder && string.IsNullOrEmpty(directory.DestinationRootPath))
+                return true;
+        return false;
+
+        IQueryable<DownloadTaskDirectory> Candidates<T>(IQueryable<T> files)
+            where T : DownloadTaskFileBase =>
+            files
+                .IgnoreQueryFilters()
+                .Where(x => x.DestinationFolderPathId == id && x.DownloadStatus != DownloadStatus.Completed)
+                .Select(x => x.DirectoryMeta);
     }
 }

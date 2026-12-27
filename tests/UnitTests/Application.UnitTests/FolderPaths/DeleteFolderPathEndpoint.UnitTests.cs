@@ -1,3 +1,5 @@
+using Reaparr.Data;
+
 namespace Reaparr.Application.UnitTests;
 
 public class DeleteFolderPathEndpointUnitTests
@@ -44,9 +46,154 @@ public class DeleteFolderPathEndpointUnitTests
     }
 
     [Test]
-    [Arguments(true)]
-    [Arguments(false)]
-    public async Task ShouldRefuseDeletionWithoutChangingLibraryAssignment_WhenDestinationIsAssigned(bool enabled)
+    [Arguments(PlexMediaType.Movie, "pending")]
+    [Arguments(PlexMediaType.OtherVideos, "pending")]
+    [Arguments(PlexMediaType.Movie, "pinned")]
+    [Arguments(PlexMediaType.Movie, "completed")]
+    [Arguments(PlexMediaType.Movie, "retained")]
+    public async Task ShouldBlockDeletionOnlyWhileDownloadNeedsSelectedFolder(PlexMediaType type, string scenario)
+    {
+        var movie = type == PlexMediaType.Movie;
+        await SetupDatabase(44217, config =>
+        {
+            config.PlexMovieLibraryCount = config.MovieDownloadTasksCount = movie ? 1 : 0;
+            config.PlexOtherVideoLibraryCount =
+                config.OtherVideoDownloadTasksCount =
+                config.OtherVideoFileDownloadTasksCount =
+                    movie ? 0 : 1;
+        });
+        var db = IDbContext;
+        var folder = new FolderPath(
+            movie ? FolderType.MovieFolder : FolderType.OtherVideosFolder,
+            "Selected",
+            "/media/selected"
+        )
+        {
+            Id = 11,
+            MediaType = type,
+        };
+        db.FolderPaths.Add(folder);
+        await db.SaveChangesAsync(CancellationToken);
+        DownloadTaskFileBase file = movie
+            ? await db.DownloadTaskMovieFile.SingleAsync(CancellationToken)
+            : await db.DownloadTaskOtherVideoFiles.SingleAsync(CancellationToken);
+        file.DestinationFolderPathId = folder.Id;
+        file.DirectoryMeta.DestinationRootPath = scenario == "pinned" ? folder.DirectoryPath : string.Empty;
+        file.DirectoryMeta.KeepCompletedInDownloadFolder = scenario == "retained";
+        file.DownloadStatus = scenario == "completed" ? DownloadStatus.Completed : DownloadStatus.Queued;
+        db.Entry(file).State = EntityState.Modified;
+        await db.SaveChangesAsync(CancellationToken);
+        var key = file.ToKey();
+        var pending = scenario == "pending";
+        var initial = (await db.GetDownloadTaskFileAsync(key, CancellationToken)).ShouldNotBeNull();
+        initial.DestinationFolderPathId.ShouldBe(11);
+        initial.DirectoryMeta.ShouldBe(file.DirectoryMeta);
+        (await db.GetDestinationFolder(file.PlexLibraryId))
+            .ShouldNotBeNull()
+            .Id.ShouldBe(type.ToDefaultDestinationFolderId());
+        if (!pending)
+            Mock.Mock<ITelemetry>().Setup(x => x.FolderPathDeleted(11, 1)).Verifiable(Times.Once());
+
+        var outcome = await TestEndpointHandleAsync(new DeleteFolderPathEndpointRequest(11));
+
+        outcome.IsValid.ShouldBeTrue();
+        outcome.StatusCode.ShouldBe(pending ? StatusCodes.Status400BadRequest : StatusCodes.Status200OK);
+        var response = outcome.Response.ShouldNotBeNull();
+        response.IsSuccess.ShouldBe(!pending);
+        if (pending)
+            response.Errors.ShouldHaveSingleItem().Message.ShouldContain("pending download");
+        else
+            response.Errors.ShouldBeEmpty();
+        using var read = IDbContext;
+        (
+            await read.FolderPaths.AnyAsync(
+                x => x.Id == 11 && x.DirectoryPath == folder.DirectoryPath,
+                CancellationToken
+            )
+        ).ShouldBe(pending);
+        var saved = (await read.GetDownloadTaskFileAsync(key, CancellationToken)).ShouldNotBeNull();
+        saved.DownloadStatus.ShouldBe(file.DownloadStatus);
+        saved.DirectoryMeta.ShouldBe(file.DirectoryMeta);
+        if (pending)
+            saved.DestinationFolderPathId.ShouldBe(11);
+        (await read.GetDestinationFolder(file.PlexLibraryId))
+            .ShouldNotBeNull()
+            .Id.ShouldBe(type.ToDefaultDestinationFolderId());
+        Mock.Mock<ITelemetry>().Verify();
+        Mock.Mock<ITelemetry>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ShouldRollbackDeletionWithoutReportingTelemetry_WhenDeleteFails()
+    {
+        // Arrange
+        await SetupDatabase(44216, config => config.PlexMovieLibraryCount = 1);
+        await using var db = (ReaparrDbContext)IDbContext;
+        var target = new FolderPath(FolderType.MovieFolder, "Delete target", "/movies/shared")
+        {
+            Id = 11,
+            MediaType = PlexMediaType.Movie,
+        };
+        var control = new FolderPath(FolderType.MovieFolder, "Assigned", "/movies/shared")
+        {
+            Id = 12,
+            MediaType = PlexMediaType.Movie,
+        };
+        db.FolderPaths.AddRange(target, control);
+        await db.SaveChangesAsync(CancellationToken);
+        var libraryId = await db
+            .PlexLibraries.Where(x => x.Type == PlexMediaType.Movie)
+            .Select(x => x.Id)
+            .SingleAsync(CancellationToken);
+        await db
+            .PlexLibraries.Where(x => x.Id == libraryId)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.DefaultDestinationId, control.Id), CancellationToken);
+        var table = db.Model.FindEntityType(typeof(FolderPath))!.GetTableName()!;
+        // FAIL keeps the deletion in the transaction until the endpoint rolls it back.
+        var sql =
+            $"CREATE TRIGGER RejectFolderDelete AFTER DELETE ON \"{table}\" WHEN OLD.Id = 11 BEGIN SELECT RAISE(FAIL, 'folder write failed'); END;";
+        await db.Database.ExecuteSqlRawAsync(sql, CancellationToken);
+        await AssertFoldersAsync();
+
+        // Act
+        var outcome = await TestEndpointHandleAsync(new DeleteFolderPathEndpointRequest(target.Id));
+
+        // Assert
+        outcome.IsValid.ShouldBeTrue();
+        outcome.StatusCode.ShouldBe(StatusCodes.Status500InternalServerError);
+        var response = outcome.Response.ShouldNotBeNull();
+        response.IsSuccess.ShouldBeFalse();
+        response.Errors.ShouldHaveSingleItem().Message.ShouldContain("folder write failed");
+        await AssertFoldersAsync();
+        Mock.Mock<ITelemetry>().Verify(x => x.FolderPathDeleted(It.IsAny<int>(), It.IsAny<int>()), Times.Never());
+
+        async Task AssertFoldersAsync()
+        {
+            using var read = IDbContext;
+            var rows = await read
+                .FolderPaths.Where(x => x.Id == 11 || x.Id == 12)
+                .OrderBy(x => x.Id)
+                .ToListAsync(CancellationToken);
+            rows.Select(x => (x.Id, x.DisplayName, x.DirectoryPath, x.FolderType, x.MediaType))
+                .ShouldBe([
+                    (11, "Delete target", "/movies/shared", FolderType.MovieFolder, PlexMediaType.Movie),
+                    (12, "Assigned", "/movies/shared", FolderType.MovieFolder, PlexMediaType.Movie),
+                ]);
+            (
+                await read.PlexLibraries.SingleAsync(x => x.Id == libraryId, CancellationToken)
+            ).DefaultDestinationId.ShouldBe(12);
+        }
+    }
+
+    [Test]
+    [Arguments(true, PlexServerDeletionState.Active)]
+    [Arguments(false, PlexServerDeletionState.Active)]
+    [Arguments(true, PlexServerDeletionState.Pending)]
+    [Arguments(false, PlexServerDeletionState.Failed)]
+    public async Task ShouldRefuseDeletionWithoutChangingLibraryAssignment_WhenDestinationIsAssigned(
+        bool enabled,
+        PlexServerDeletionState serverState
+    )
     {
         // Arrange
         await SetupDatabase(44211, o => o.PlexMovieLibraryCount = 1);
@@ -73,19 +220,42 @@ public class DeleteFolderPathEndpointUnitTests
                 CancellationToken
             );
 
+        var serverId = await db.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
+        await db
+            .PlexServers.Where(x => x.Id == serverId)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.DeletionState, serverState), CancellationToken);
+        (await db.PlexLibraries.AnyAsync(x => x.Id == libraryId, CancellationToken)).ShouldBe(
+            enabled && serverState == PlexServerDeletionState.Active
+        );
+
         // Act
         var outcome = await TestEndpointHandleAsync(new DeleteFolderPathEndpointRequest(11));
 
         // Assert
+        outcome.IsValid.ShouldBeTrue();
         outcome.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
         var response = outcome.Response.ShouldNotBeNull();
         response.IsSuccess.ShouldBeFalse();
         response.Errors.ShouldHaveSingleItem().Message.ShouldContain("Plex library");
         var retained = await db
-            .PlexLibraries.IgnoreIsEnabledFilter()
+            .PlexLibraries.IgnoreQueryFilters()
             .SingleAsync(x => x.Id == libraryId, CancellationToken);
-        (retained.DefaultDestinationId, retained.IsEnabled).ShouldBe((11, enabled));
-        (await db.FolderPaths.SingleAsync(x => x.Id == 11, CancellationToken)).DirectoryPath.ShouldBe("/movies/custom");
+        (retained.PlexServerId, retained.DefaultDestinationId, retained.IsEnabled).ShouldBe((serverId, 11, enabled));
+        await db
+            .PlexServers.IgnoreQueryFilters()
+            .Where(x => x.Id == serverId)
+            .ExecuteUpdateAsync(
+                s => s.SetProperty(x => x.DeletionState, PlexServerDeletionState.Active),
+                CancellationToken
+            );
+        await db
+            .PlexLibraries.IgnoreIsEnabledFilter()
+            .Where(x => x.Id == libraryId)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsEnabled, true), CancellationToken);
+        var folder = (await db.GetDestinationFolder(libraryId)).ShouldNotBeNull();
+        (folder.Id, folder.DirectoryPath, folder.FolderType, folder.MediaType).ShouldBe(
+            (11, "/movies/custom", FolderType.MovieFolder, PlexMediaType.Movie)
+        );
         Mock.Mock<ITelemetry>().Verify(x => x.FolderPathDeleted(It.IsAny<int>(), It.IsAny<int>()), Times.Never);
     }
 

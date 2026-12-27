@@ -124,6 +124,10 @@ public class CreateFolderPathEndpointRequestUnitTests
     [Arguments(0, FolderType.Unknown, PlexMediaType.Movie, "FolderPathDto.FolderType")]
     [Arguments(0, (FolderType)999, PlexMediaType.Movie, "FolderPathDto.FolderType")]
     [Arguments(0, FolderType.MovieFolder, PlexMediaType.None, "FolderPathDto.MediaType")]
+    [Arguments(0, FolderType.MovieFolder, PlexMediaType.TvShow, "FolderPathDto.MediaType")]
+    [Arguments(0, FolderType.TvShowFolder, PlexMediaType.Movie, "FolderPathDto.MediaType")]
+    [Arguments(0, FolderType.MusicFolder, PlexMediaType.MusicAlbum, "FolderPathDto.MediaType")]
+    [Arguments(0, FolderType.PhotosFolder, PlexMediaType.PhotoImage, "FolderPathDto.MediaType")]
     [Arguments(0, FolderType.DownloadFolder, PlexMediaType.Unknown, "FolderPathDto.MediaType")]
     [Arguments(0, FolderType.MovieFolder, (PlexMediaType)6, "FolderPathDto.MediaType")]
     public async Task ShouldRejectInvalidIdentityOrRoleBeforeCreatingFolder(

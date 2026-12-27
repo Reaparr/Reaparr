@@ -20,16 +20,20 @@ public class CreateFolderPathEndpointRequestValidator : Validator<CreateFolderPa
                 RuleFor(x => x.FolderPathDto!.FolderType)
                     .IsInEnum()
                     .NotEqual(FolderType.None)
-                    .NotEqual(FolderType.Unknown);
-                RuleFor(x => x.FolderPathDto!.MediaType)
-                    .IsInEnum()
-                    .NotEqual(PlexMediaType.Unknown)
-                    .Must(
-                        (request, mediaType) =>
-                            request.FolderPathDto!.FolderType == FolderType.DownloadFolder
-                            || mediaType != PlexMediaType.None
-                    )
-                    .WithMessage("Media type can only be None for download folders.");
+                    .NotEqual(FolderType.Unknown)
+                    .DependentRules(() =>
+                    {
+                        RuleFor(x => x.FolderPathDto!.MediaType)
+                            .Cascade(CascadeMode.Stop)
+                            .IsInEnum()
+                            .NotEqual(PlexMediaType.Unknown)
+                            .Must(
+                                (request, mediaType) =>
+                                    request.FolderPathDto!.FolderType == FolderType.DownloadFolder
+                                    || mediaType.IsDestinationFolderType(request.FolderPathDto.FolderType)
+                            )
+                            .WithMessage("The media type must match the destination folder type.");
+                    });
             });
     }
 }
