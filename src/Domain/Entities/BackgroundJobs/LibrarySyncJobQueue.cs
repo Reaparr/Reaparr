@@ -63,6 +63,10 @@ public class LibrarySyncJobQueue
     [Column(Order = 11)]
     public bool ResumePending { get; init; }
 
+    /// <summary>The account update that still needs to cancel this admission after revoking access.</summary>
+    [Column(Order = 12)]
+    public int? PendingCancellationAccountId { get; init; }
+
     #endregion
 
     #region Relationships

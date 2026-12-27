@@ -682,7 +682,7 @@ public class ReaparrDbContextMigrationUnitTests : BaseUnitTest
             CancellationToken
         );
         // The shared database also contains Identity and pre-existing legacy tables.
-        // This migration predates notification integrations, server deletion state and deferred sync resumption.
+        // This migration predates notification integrations, server deletion state and both sync retry markers.
         var modelTables = ensureCreatedSchema
             .Schema.Tables.Where(x => !x.StartsWith("QRTZ_", StringComparison.Ordinal))
             .Except(["IntegrationsApprise", "IntegrationsWebhook"])
@@ -709,7 +709,7 @@ public class ReaparrDbContextMigrationUnitTests : BaseUnitTest
         var expectedColumns = ensureCreatedSchema
             .Schema.Columns.Where(x => modelTables.Contains(x.Table))
             .Where(x => x.Table != "PlexServers" || x.Name != "DeletionState")
-            .Where(x => x.Table != "BackgroundJobLibrarySyncJobQueues" || x.Name != "ResumePending")
+            .Where(x => x.Table != "BackgroundJobLibrarySyncJobQueues" || x.Name is not ("ResumePending" or "PendingCancellationAccountId"))
             .Where(x =>
                 x.Table != "PlexAccounts"
                 || x.Name
@@ -967,7 +967,7 @@ public class ReaparrDbContextMigrationUnitTests : BaseUnitTest
         await migrator.MigrateAsync("20261223225136_AddPlexServerDeletionState", CancellationToken);
 
         // Act
-        await migrator.MigrateAsync("AddLibrarySyncResumePending", CancellationToken);
+        await migrator.MigrateAsync("AddPendingSyncCancellationAccount", CancellationToken);
 
         // Assert
         using var migrated = IDbContext;
@@ -977,6 +977,40 @@ public class ReaparrDbContextMigrationUnitTests : BaseUnitTest
         job.Status.ShouldBe(LibrarySyncJobStatus.Cancelled);
         job.ForceMediaRefresh.ShouldBeTrue();
         job.ResumePending.ShouldBeFalse();
+    }
+
+    [Test]
+    public async Task ShouldPreserveExistingSyncAdmissionsWithoutRequestingCancellation_WhenAddingRetryState()
+    {
+        // Arrange
+        await SetupDatabase(59309, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
+        });
+        using var context = IDbContext;
+        var library = await context.PlexLibraries.SingleAsync(CancellationToken);
+        var database = ((DbContext)context).Database;
+        var migrator = database.GetService<IMigrator>();
+        await migrator.MigrateAsync("20261223225136_AddPlexServerDeletionState", CancellationToken);
+        await database.ExecuteSqlAsync(
+            $"""
+            INSERT INTO "BackgroundJobLibrarySyncJobQueues" ("PlexServerId", "PlexLibraryId", "Priority", "Status", "CreatedAt", "IsServerOffline", "ForceMediaRefresh")
+            VALUES ({library.PlexServerId}, {library.Id}, 1, 'Processing', {DateTime.UnixEpoch}, 0, 1)
+            """,
+            CancellationToken
+        );
+
+        // Act
+        await migrator.MigrateAsync("AddPendingSyncCancellationAccount", CancellationToken);
+
+        // Assert
+        var admission = await context.LibrarySyncJobQueues.SingleAsync(CancellationToken);
+        (admission.PlexServerId, admission.PlexLibraryId, admission.Status, admission.CreatedAt).ShouldBe(
+            (library.PlexServerId, library.Id, LibrarySyncJobStatus.Processing, DateTime.UnixEpoch)
+        );
+        admission.ForceMediaRefresh.ShouldBeTrue();
+        admission.PendingCancellationAccountId.ShouldBeNull();
     }
 
     [Test]

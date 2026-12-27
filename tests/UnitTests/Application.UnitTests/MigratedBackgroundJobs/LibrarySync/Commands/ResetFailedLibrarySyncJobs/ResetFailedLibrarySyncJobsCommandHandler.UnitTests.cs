@@ -434,6 +434,9 @@ public class ResetFailedLibrarySyncJobsCommandHandlerUnitTests : BaseUnitTest<Re
             CompletedAt = DateTime.UtcNow,
             ErrorMessage = "Server connection timed out",
             IsServerOffline = true,
+            PendingCancellationAccountId = await dbContext
+                .PlexAccounts.Select(x => x.Id)
+                .SingleAsync(CancellationToken),
         };
 
         await dbContext.LibrarySyncJobQueues.AddAsync(failedItem, CancellationToken);
@@ -458,6 +461,7 @@ public class ResetFailedLibrarySyncJobsCommandHandlerUnitTests : BaseUnitTest<Re
         updatedItem.CompletedAt.ShouldBeNull();
         updatedItem.ErrorMessage.ShouldBeNull();
         updatedItem.IsServerOffline.ShouldBeFalse();
+        updatedItem.PendingCancellationAccountId.ShouldBeNull();
     }
 
     [Test]
