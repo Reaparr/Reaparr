@@ -364,7 +364,8 @@ public sealed class DownloadOutputPaths(IFile file)
                 if (owner.DirectDownloadSnapshot is { FileName.Length: > 0 } snapshot)
                 {
                     Protect(snapshot.FileName);
-                    Protect(snapshot.FileName + snapshot.DownloadingFileExtension, owner.Id);
+                    if (!sharedPhoto)
+                        Protect(snapshot.FileName + snapshot.DownloadingFileExtension, owner.Id);
                 }
             }
         }

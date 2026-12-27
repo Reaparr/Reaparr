@@ -60,6 +60,84 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldRemoveSharedSnapshotPartial_OnlyWhenBothPhotosAreSelected(bool selectBoth)
+    {
+        // Arrange
+        await SetupDatabase(88124, config =>
+        {
+            config.PlexPhotoLibraryCount = 1;
+            config.PhotoFolderDownloadTasksCount = 2;
+            config.PhotoImageDownloadTasksCount = 1;
+        });
+        var db = IDbContext;
+        var photos = await db
+            .DownloadTaskPhotoImageFiles.AsTracking()
+            .OrderBy(x => x.Id)
+            .ToArrayAsync(CancellationToken);
+        photos.Length.ShouldBe(2);
+        foreach (var photo in photos)
+        {
+            photo.DirectoryMeta.PhotoFolder = "Trips";
+            photo.FileName = "lake.jpg";
+            photo.DownloadStatus = DownloadStatus.Paused;
+            photo.DataTotal = 4;
+            photo.DataReceived = 2;
+            photo.DirectDownloadSnapshot = CreateSnapshot(photo.DownloadFilePath.RemoveReapTempSuffix());
+            db.Entry(photo).State = EntityState.Modified;
+        }
+        await db.SaveChangesAsync(CancellationToken);
+        var partial = photos[0].DownloadFilePath;
+        var plain = partial.RemoveReapTempSuffix();
+        photos[1].DownloadFilePath.ShouldBe(partial);
+        photos[1].DestinationFilePath.ShouldNotBe(photos[0].DestinationFilePath);
+        var keys = photos.Select(x => x.ToKey()).ToList();
+        byte[] retained = [11, 12, 13, 14];
+        byte[] bytes = [21, 22];
+        SetupFileSystem(fs =>
+        {
+            fs.AddFile(plain, new MockFileData(retained));
+            fs.AddFile(partial, new MockFileData(bytes));
+        });
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        foreach (var key in keys)
+            dispatcher
+                .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Stopped, CancellationToken.None))
+                .Returns(Task.CompletedTask)
+                .Verifiable(selectBoth ? Times.Once() : Times.Never());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(
+            new DeleteDownloadTaskFilesCommand(selectBoth ? keys : [keys[0]]) { PartialsOnly = true }
+        );
+
+        // Assert
+        (result.IsSuccess, result.Errors.Count).ShouldBe((true, 0));
+        var file = Mock.Container.Resolve<IFile>();
+        (await file.ReadAllBytesAsync(plain, CancellationToken)).ShouldBe(retained);
+        if (selectBoth)
+            file.Exists(partial).ShouldBeFalse();
+        else
+            (await file.ReadAllBytesAsync(partial, CancellationToken)).ShouldBe(bytes);
+        using var after = IDbContext;
+        var saved = await after.DownloadTaskPhotoImageFiles.OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+        saved.Select(x => (x.ToKey(), x.ParentId)).ShouldBe(photos.Select(x => (x.ToKey(), x.ParentId)));
+        foreach (var photo in saved)
+        {
+            (photo.DownloadStatus, photo.DataReceived).ShouldBe(
+                selectBoth ? (DownloadStatus.Stopped, 0L) : (DownloadStatus.Paused, 2L)
+            );
+            if (selectBoth)
+                photo.DirectDownloadSnapshot.ShouldBeNull();
+            else
+                photo.DirectDownloadSnapshot.ShouldNotBeNull().FileName.ShouldBe(plain);
+        }
+        dispatcher.Verify();
+        dispatcher.VerifyNoOtherCalls();
+    }
+
+    [Test]
     [Arguments(false, false)]
     [Arguments(true, false)]
     [Arguments(true, true)]
