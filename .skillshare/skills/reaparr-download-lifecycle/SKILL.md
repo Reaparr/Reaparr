@@ -52,7 +52,7 @@ Start with the selected root and its actual downloadable leaves. `DownloadTaskKe
 
 ## Verification cases
 
-Select cases affected by the change through the layer test skills. Use controlled ordering rather than delays:
+Use these cases to design coverage. For requested execution follow the layer test skills within root **Verification scope**. Use controlled ordering rather than delays:
 
 - Mixed selections and zero new tasks; two checks for one server versus independent servers; a paused or disabled server and an active key already in transfer.
 - Pause during client selection, a stale sibling resume after a second pause, and completion racing cancellation. Check persisted bytes, surviving files, losing updates and absence of duplicate notifications.

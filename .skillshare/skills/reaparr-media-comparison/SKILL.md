@@ -369,9 +369,9 @@ After changing comparison DTOs or enums, follow root `AGENTS.md` **API generatio
 
 ## Troubleshooting Comparison Badges
 
-### First check the live API payload
+### Trace the API payload
 
-Follow `reaparr-frontend` **Browser Verification**. Check the actual `/api/PlexMedia` request scope and the target row in `mediaList[]` (server, library, rating key, ID and `comparisonId`). If the request is correct but the payload is wrong, trace projection and comparison data before changing Vue or Pinia.
+Use existing request evidence or, for requested browser checks, `reaparr-frontend` **Browser Verification**. Check the `/api/PlexMedia` request scope and the target row in `mediaList[]` (server, library, rating key, ID and `comparisonId`). If the request is correct but the payload is wrong, trace projection and comparison data before changing Vue or Pinia.
 
 ### "Everything Shows NotCompared"
 

@@ -1,15 +1,13 @@
 ---
 name: reaparr-backend-warnings-autofix
-description: Use when fixing Reaparr backend compiler warnings, analyzer warnings, Rider warnings, or warnings promoted to errors. Default to every project and file in the solution, including closed and unchanged files. Present an exact warning-count overview before fixes; exclude suggestions, hints, info, and weak warnings. Requires Rider semantic refactorings before manual repairs, file-owned subagents, and complete final warning coverage; not runtime log warnings or general failing-test repair.
+description: Use for Reaparr backend compiler, analyzer or Rider warnings, including warnings promoted to errors. Distinguish fixing reported warnings from a requested warning inventory or validation. Not runtime log warnings or general failing-test repair.
 ---
 
 # Reaparr Backend Warnings Autofix
 
 ## Objective
 
-Fix the requested warning inventory quickly, with minimal behavior-preserving changes. Parallelize investigation and edits; serialize validation. Completion means verified resolution of the requested diagnostics, not suppression or a prettier warning count.
-
-**Fix everything first; validate last.** After initial inventory collection, finish fixes for **all in-scope warnings** and all related caller/test edits before running any tests, builds, lint, diagnostic refreshes, or InspectCode checks. This applies to the coordinator and every subagent: no per-file, per-worker, or per-batch validation between fixes. Read-only source/reference investigation may continue. If any requested fix is blocked, finish reachable edits, report the blocker, and keep validation pending rather than testing a partial fix set.
+Apply root `AGENTS.md` **Verification scope**. For supplied warnings, use that evidence and make minimal behavior-preserving fixes for review. Do not collect a new inventory or claim a clean result. A request to find warnings authorizes the scoped baseline, not a post-edit scan. Only enter step 4 for requested validation, after all related edits are integrated.
 
 Load `reaparr-backend` first. Load `reaparr-backend-unit-tests` or `reaparr-backend-integration-tests` before touching their tests; load other specialist skills only for the affected behavior. Repository instructions and current configuration remain authoritative; this skill does not authorize additional scope or tool access.
 
@@ -26,7 +24,7 @@ Load `reaparr-backend` first. Load `reaparr-backend-unit-tests` or `reaparr-back
 - Read each tool's current schema before first use, then reuse known-good tools. Pass the absolute solution root as `rootFolder` wherever supported and solution-relative file paths. Never rely on the focused IDE window or infer argument names from prose examples.
 - Open the target file through Rider (`open_file_in_editor`) before applying a refactoring or patch. Use `rename_refactoring` and `change_api_signature` for renames and signature changes, and `apply_patch` (Codex apply_patch or unified diff format) for targeted edits, scoped to the exact file and location. Do not invent action names or use ambiguous whole-file matching for repeated fixes.
 - Refactorings and patches are implementation-time edits, not permission to refresh the diagnostic inventory between fixes. Re-resolve a symbol's location when preceding edits invalidate it; do not reuse stale coordinates or line numbers.
-- Use `mcp__rider_get_file_problems` with `errorsOnly: false`, or `lint_files` with explicit file paths, to inspect the full file manifest required below. Apply the warning-only severity filter to every response. Run inventory diagnostics only for initial collection and final validation, not after each fix.
+- For a requested inventory or validation use `mcp__rider_get_file_problems` with `errorsOnly: false`, or `lint_files` with explicit file paths, to inspect the requested manifest. Apply the warning-only severity filter to every response. Do not refresh after each fix.
 - A failed project/scope inspection, timeout, or response such as “No source files found” does **not** mean Rider File Problems is unavailable or the solution is clean. Continue with explicit per-file Rider diagnostics across the complete manifest. If batch responses are partial or omit file outcomes without documented clean-result semantics, resolve those paths through smaller batches or individual File Problems calls; do not retry an unchanged failing scope by habit.
 - Stop affected warning work only when no supported Rider diagnostic route can inspect the required files. Report the exact unavailable operation and uncovered files/projects, not “Rider unavailable” when only the project-wide tool failed. Native enumeration may supplement the manifest; it does not replace Rider warning evidence. An absent or unsafe automated fix still permits manual repair in the second pass.
  
@@ -44,7 +42,7 @@ These are the route-specific traps that waste the most time in this repository:
 
 ## Autonomous execution
 
-- Start immediately from the requested scope and available evidence. Own discovery, prioritization, delegation, implementation, and final verification end to end; do not stop after a plan, worker handoff, or completed batch.
+- Start from the requested scope and available evidence. Own the complete implementation and any expressly requested inventory or validation; do not stop after a plan, worker handoff, or partial batch.
 - Use your best engineering judgment for routine choices: infer intent from current contracts, callers, tests, configuration, and established patterns. Choose the smallest behavior-preserving fix when several equivalent solutions exist. Resolve uncertain technical facts through tools or focused subagent investigation, not questions to the user.
 - Do not ask permission to begin, continue, delegate, select files, choose an equivalent implementation, or run already-authorized final checks. Do not ask for information available in the repository or tool output. Brief progress statements are optional; they must not become approval gates.
 - Escalate only a material decision that evidence cannot resolve safely: genuinely ambiguous required behavior, a necessary out-of-scope/API/dependency/configuration change, destructive action requiring consent, or an enforced permission blocker. Ask one focused question with a recommendation through the question tool; bundle related decisions and continue independent permitted work.
@@ -52,9 +50,11 @@ These are the route-specific traps that waste the most time in this repository:
 
 ## 1. Establish the inventory once
 
+For a supplied list, record the reported diagnostics and continue to step 2. The collection and baseline requirements below apply only to a requested warning scan.
+
 - Use the user's supplied diagnostics, saved CI/build output, or existing Rider diagnostics. A reported warning is evidence: do not rerun its producer just to reproduce it. Retain other diagnostic sources as evidence, but use Rider for this workflow's investigation.
-- **Default scope is the entire .NET solution.** Unless the user explicitly names a narrower scope, inventory every solution project and its participating source/project/configuration files, including production, contracts, tests, shared/linked sources, and build/tooling projects. Include closed, unchanged, and previously clean files. Frontend-only code outside the .NET solution and runtime log messages remain outside this skill.
-- Enumerate all projects through Rider's solution/project model and derive an explicit project-to-file manifest from their participating files. Supplement missing enumeration with the current solution/project definitions and native file discovery, accounting for linked/shared files and project include/exclude rules. Reconcile the manifest against every solution project; do not substitute a sample, open editors, changelists, or whichever files a broken project inspection happened to return. Generated-source warnings remain accounted for under the existing generator/ownership policy.
+- **Scope follows the request.** For an explicit solution inventory include every solution project and its participating source/project/configuration files, including production, contracts, tests, shared/linked sources, and build/tooling projects. Include closed, unchanged, and previously clean files. Frontend-only code outside the .NET solution and runtime log messages remain outside this skill.
+- Enumerate in-scope projects through Rider's solution/project model and derive an explicit project-to-file manifest from their participating files. Supplement missing enumeration with the current solution/project definitions and native file discovery, accounting for linked/shared files and project include/exclude rules. Reconcile the manifest against the requested scope; do not substitute a sample, open editors, changelists, or whichever files a broken project inspection happened to return. Generated-source warnings remain accounted for under the existing generator/ownership policy.
 - Maintain a coverage ledger alongside the warning ledger: project, file, diagnostic source, completed/partial/timed-out/unsupported/uninspected status, and observed eligible warning count. Inspect every manifest entry through supported Rider File Problems tooling or a solution/scope inspection with explicit equivalent coverage. Finish all batches; do not stop after the first warning group, a fixed file count, or the open-file subset.
 - Keep one compact warning ledger: diagnostic source and ID (or exact message when no ID is supplied), effective severity, project/file/location, message, root-cause group, owner, status, and final evidence. Count unique warning occurrences, not unique rule IDs: deduplicate repeated reports of the same source, rule/message, project/file, and location, while preserving distinct locations. Keep compiler/analyzer and IDE inspection inventories and totals distinct; do not sum overlapping sources into a supposedly unique combined total.
 - Read the relevant `.editorconfig`, `Directory.Build.props`, and owning project configuration when the rule's activation or severity matters. Warnings promoted to errors remain in scope. Fix a blocking compiler error only when necessary for the requested warning work; unrelated failures remain separately reported.
@@ -93,8 +93,7 @@ exact actions and safety reasoning to the coordinator's Rider mutation owner.
 Do not begin manual repairs until the coordinator closes the global
 refactoring pass. Then finish remaining implementation/test edits within owned files. Skip
 tests, builds, lint, diagnostic refreshes, formatters, and InspectCode.
-The coordinator validates only after ALL in-scope warning fixes and related
-edits are integrated, not when an individual worker or batch finishes.
+Only the coordinator runs requested checks, after all related edits are integrated.
 Do not commit or change warning configuration.
 Return: Exact files changed, diagnostics addressed, reasoning, behavior risk,
 affected callers/tests, unresolved items, and suggested targeted verification.
@@ -131,16 +130,16 @@ Apply a repeated fix across an owned slice only after checking its assumptions a
 
 **Exit:** All in-scope warning fixes and related caller/test edits are integrated, with no workers still editing the validation scope. If a requested fix remains blocked, report it and leave the final validation gate pending.
 
-## 4. Validate after all fixes, across the complete scope
+## 4. Validate only when requested
 
-Enter this phase only after the entire requested warning inventory is fixed in source. Do not alternate warning batches with test runs. If another loaded workflow suggests intermediate tests, use this final-only gate for this warning-remediation task, subject to higher-priority instructions.
+Otherwise hand back the changes for review. For a requested check, apply only the corresponding steps below to the authorized scope. Do not alternate warning batches with test runs.
 
 The coordinator runs the final gate; workers do not launch competing checks against shared `bin/` and `obj/` outputs.
 
-1. Refresh Rider diagnostics across the **entire original requested-scope manifest**, not just changed files, open editors, known warning locations, or affected callers. Reconcile added/deleted/linked files and include any new participating files; keep coverage totals explicit. Use the same File Problems fallback when project-wide inspection fails. Apply the baseline severity filter: suggestions, hints, info, and weak warnings neither require fixes nor block completion. Check all remaining warnings and introduced errors/warnings, and verify original non-Rider diagnostic sources when required. If eligible warnings remain or new related errors/warnings appear, finish the entire correction set using safe Rider semantic refactorings before manual repairs; keep tests pending until the diagnostic gate is clean.
-2. For behavior changes use `reaparr-backend` **.NET test runner MCP** and the owning test skill to cover affected callers. Do not replace diagnostics with a build.
-3. Follow the `reaparr-backend` InspectCode gate for all changed C# files, including tests and fixtures. Keep the scoped SARIF output under `/tmp`.
-4. If validation finds a new issue caused by the change, fix that cause and recheck invalidated evidence, including all files whose diagnostic coverage could be affected. Retain still-valid per-file results only when the correction cannot affect them; completion still requires full manifest coverage. Diagnose unrelated failures separately; do not rerun unchanged failures or unchanged timed-out scopes by habit.
+1. For Rider verification, refresh the requested files. For an explicit whole-inventory check, cover the full manifest including added/deleted/linked files, not just open editors. Use the same File Problems fallback and baseline severity filter. Distinguish introduced errors and warnings from existing ones.
+2. For requested behavioral tests use `reaparr-backend` **.NET test runner MCP** and the owning test skill. Do not replace diagnostics with a build.
+3. For an explicit InspectCode request follow `reaparr-backend` **Verification Gates**.
+4. After authorized corrections, recheck only invalidated evidence. Retain still-valid per-file results. Report unrelated failures without pursuing them.
 5. Reconcile every warning and coverage ledger entry against final evidence. An edit, an empty partial response, “No source files found,” a timeout, an omitted file outcome, or an unavailable analyzer is not a pass. Name every remaining unverified file/project and the diagnostic operation required.
 
 **Exit:** Report remaining warnings across the complete requested scope. Claim “all solution warnings fixed” only when every solution project and participating manifest entry has complete final coverage and the eligible remaining-warning count is **zero**. Any residual warning, blocked fix, or coverage gap means the solution-wide task remains incomplete, even if every edited/open file is clean.
@@ -149,7 +148,7 @@ The coordinator runs the final gate; workers do not launch competing checks agai
 
 Keep the final response short:
 
-- Initial/final project and file coverage totals, baseline/resolved/remaining warning-occurrence counts per diagnostic source, and files changed. Label subset results as subset results.
+- Files changed and reported diagnostics addressed. For requested scans include observed project/file coverage and warning counts per diagnostic source. Label subset results as subset results.
 - Exact diagnostic/test/InspectCode checks exercised and their observed outcomes; distinguish a failed project-wide tool from successful File Problems coverage.
 - Remaining warnings, unrelated failures, approval blockers, and unverified coverage.
 - Skills used. No commits, pushes, dependency/configuration changes, or unrelated cleanup unless explicitly requested.

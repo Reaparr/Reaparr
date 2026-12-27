@@ -61,7 +61,7 @@ Keep `ShouldExpectedBehavior_WhenCondition` names and ensure each name accuratel
 
 ### 4. Establish regression evidence
 
-Identify the observable failure from the report, CI evidence or source. Reproduce once before editing only when the cause is unclear. Do not create a second worktree or revert user changes for red proof. Verify affected scenarios after all related edits.
+Identify the observable failure from the report, CI evidence or source. Do not create a second worktree, revert user changes or start a run just to obtain red proof.
 
 ### 5. Act once through the real boundary
 
@@ -79,9 +79,9 @@ For asynchronous work:
 - treat the completion signal as permission to assert, not as proof of final behavior;
 - assert the complete exact final snapshot after convergence.
 
-### 7. Verify narrowly
+### 7. When validation is requested
 
-Follow `reaparr-backend` **Verification Gates** and **.NET test runner MCP**. Select affected hosted scenarios, including consumers of any shared integration fixture change.
+Follow `reaparr-backend` **Verification Gates** and **.NET test runner MCP**. Within the requested scope select affected hosted scenarios, including consumers of shared integration fixture changes.
 
 ## Every-Crossed-Boundary Assertion Contract
 
@@ -249,18 +249,16 @@ Reject tests that:
 - weaken assertions, extend timeouts, serialize tests, or add retries to mask a root cause;
 - duplicate existing coverage without killing a distinct plausible defect.
 
-## Definition of Done
+## Test design for review
 
-All conditions are mandatory:
+Check the test source for:
 
 - complete hosted behavior and boundary matrix produced;
 - affected scenarios checked for gaps and duplication;
 - every retained test has a counterfactual defect it kills;
 - every distinct observable success/early-return/mutation path covered;
 - risky failures covered and omissions justified;
-- regression evidence distinguished from the post-fix hosted result;
+- regression evidence distinguished from any post-fix hosted result;
 - exact response, error count, target-state identities/relationships, convergence, and every crossed-boundary effect asserted;
 - plausible wrong-branch non-effects asserted;
-- no weak legacy tests, unused expectations, assertion helpers, sleeps, stale names, or status-only tests remain;
-- changed C# files have zero diagnostics;
-- targeted test/class execution passes.
+- no weak legacy tests, unused expectations, assertion helpers, sleeps, stale names, or status-only tests remaining.

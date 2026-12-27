@@ -126,12 +126,12 @@ Use `generateResultDTO` for successful responses and `generateFailedResultDTO` f
 - `describe`: `'StoreName.methodName()'` or `'StoreName - Behavior Group'`
 - `test`: `'Should <verb phrase> when <condition>'`
 
-## Commands
+## Requested Vitest runs
 
-From ClientApp, discover affected files with `bun run vitest list --config vitest.config.ts --filesOnly <filter>`. Pass the returned paths to `bun run unit-test`, including affected callers. For example:
+Apply root `AGENTS.md` **Verification scope** before discovery. From ClientApp, discover affected files with `bun run vitest list --config vitest.config.ts --filesOnly <filter>`. Pass the selected paths to `bun run unit-test`, including affected callers within scope. For example:
 
 ```bash
 bun run unit-test tests/nuxt/conversion/download-actions.conversion.test.ts
 ```
 
-Check the selected files and completed results; no matches is not a pass. Reserve the unfiltered script for genuinely shared changes without a narrower verifier or an explicit suite request.
+Check the selected files and completed results; no matches is not a pass. Reserve the unfiltered script for an explicit suite request.

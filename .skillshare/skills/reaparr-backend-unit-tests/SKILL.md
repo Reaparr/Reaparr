@@ -61,7 +61,7 @@ Snapshot only rows relevant to the named scenario. Do not snapshot unrelated tab
 
 ### 4. Establish regression evidence
 
-Use the reported failure, CI evidence or a clear source path to identify the assertion that detects the defect. Reproduce once before editing only when the cause is unclear. Do not create another worktree or revert user changes for red proof. Verify affected tests after all related edits.
+Use the reported failure, CI evidence or a clear source path to identify the assertion that detects the defect. Do not create another worktree, revert user changes or start a run just to obtain red proof.
 
 ### 5. Implement with project harnesses
 
@@ -75,9 +75,9 @@ Use the reported failure, CI evidence or a clear source path to identify the ass
 - Use `SetupDatabase`, `SetupFileSystem`, `SetupDependencies`, `SetAppBuildInfo`, and existing shared helpers before creating local infrastructure.
 - Keep scenario setup, mock contracts, and assertions visible in the test. Assertion helpers are not allowed.
 
-### 6. Verify narrowly
+### 6. When validation is requested
 
-Follow `reaparr-backend` **Verification Gates** and **.NET test runner MCP**. Select the changed behavior and affected callers, including consumers of any shared fixture change.
+Follow `reaparr-backend` **Verification Gates** and **.NET test runner MCP**. Within the requested scope select the changed behavior and affected callers, including consumers of shared fixture changes.
 
 ## Assertion Contract
 
@@ -247,17 +247,15 @@ Rejected because:
 - Match the actual runtime response type, not only the OpenAPI type.
 - Register only missing non-standard services through the endpoint helper's `extraServices` parameter.
 
-## Definition of Done
+## Test design for review
 
-All conditions are mandatory:
+Check the test source for:
 
 - complete behavior matrix produced;
 - affected cases and callers checked for gaps and duplication;
 - each retained test has a clear counterfactual defect it kills;
 - every distinct observable success/early-return/mutation path covered;
 - risky failure paths covered and omissions justified;
-- regression evidence identified separately from the post-fix test result;
+- regression evidence identified separately from any post-fix test result;
 - exact result, target-state, collection, interaction, and non-interaction assertions present;
-- no unused expected values, broad contract matchers, stale names, assertion helpers, duplicate coverage, or success-only tests remain;
-- changed files have zero diagnostics;
-- targeted test/class execution passes.
+- no unused expected values, broad contract matchers, stale names, assertion helpers, duplicate coverage, or success-only tests remaining.

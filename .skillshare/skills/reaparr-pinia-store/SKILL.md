@@ -42,4 +42,4 @@ Keep in-flight snapshot buffers, indexes and subscription handles scoped to the 
 - File name: `<name>Store.ts` in `src/store/`
 - Barrel export: add `export * from './<name>Store';` to `src/store/index.ts`
 
-Check aliases in `nuxt.config.ts`. Test through `reaparr-frontend-unit-tests`: count actual requests, delay a response past a newer event and check state after reset where relevant.
+Check aliases in `nuxt.config.ts`. For test design follow `reaparr-frontend-unit-tests`: count actual requests, delay a response past a newer event and check state after reset where relevant.

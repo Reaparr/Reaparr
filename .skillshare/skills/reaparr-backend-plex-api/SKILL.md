@@ -82,7 +82,7 @@ See `src/PlexApi/PlexLibrary/GetLibraryMedia/GetLibraryMediaTotalsCommand.cs` fo
   - Wrong path, content type, parameter, `required` list, or enum naming (`x-enum-varnames` with double-quoted `PascalCase` names, keeping `enum` wire values unchanged) belongs in `OpenPlexApi.Specification`.
   - Generator template or mapping issues belong in the upstream `OpenPlexApi.CSharp.SDK` repository. Inspect its generation configuration and release workflow at the matching revision, then consume the released package through Reaparr's pin.
   - Never patch generated C# or vendor a local SDK copy inside Reaparr.
-- On an `OpenPlexApi` NuGet upgrade, update the version pin in `src/PlexApi/PlexApi.csproj` and solution `packages.lock.json` files together, align any renamed enum members/models, and run `Reaparr.PlexApi.UnitTests` and affected caller tests. Update this skill if the maintained pattern changes.
+- On an `OpenPlexApi` NuGet upgrade, update the version pin in `src/PlexApi/PlexApi.csproj` and solution `packages.lock.json` files together and align any renamed enum members/models. Update this skill if the maintained pattern changes. For requested validation select the affected Plex API and caller tests through `reaparr-backend`.
 
 ## Verify at the wire and the caller
 

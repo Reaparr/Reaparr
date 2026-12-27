@@ -5,15 +5,15 @@ description: Use when a user requests a Reaparr codebase audit, ten actionable i
 
 # Reaparr Codebase Improvements
 
-Find up to ten improvements that **users would notice and materially benefit from in realistic use**. A confirmed bug alone is not enough. Apply the user-impact gate before ranking: **bugs first, performance second, general improvements third**. The user chooses the work; the agent owns implementation and verification.
+Find up to ten improvements that **users would notice and materially benefit from in realistic use**. A confirmed bug alone is not enough. Apply the user-impact gate before ranking: **bugs first, performance second, general improvements third**.
 
-**Flow:** Discover -> challenge findings -> preflight verification -> present choices -> implement one fix -> verify -> review -> commit -> next fix.
+**Default:** discover, challenge findings, present choices, implement selected fixes and hand back for review under root **Verification scope**. The per-ID verification and commit procedure below applies only to an explicitly selected delivery mode. It is not the default for a fix request.
 
 ## Non-negotiable rules
 
-- **Evidence before proposals; selection before edits; verification and review before commits.** Invoking this skill authorizes read-only investigation, not implementation. The only repository write allowed before selection is recording an explicit denial in root-level `IMPROVEMENTS.MD`.
+- **Evidence before proposals; selection before edits.** Invoking this skill authorizes read-only investigation, not implementation. The only repository write allowed before selection is recording an explicit denial in root-level `IMPROVEMENTS.MD`.
 - Consent names specific IDs, remedies, dependencies, and verification limits. Fix approval does not authorize extra scope. Defer separately authorizes the issue handling below; pushing and opening PRs require separate authorization.
-- Keep one approved fix active. Complete its implementation, checks, review, and **one local commit** before editing the next fix. Preserve unrelated user work and unselected changes, including in shared files.
+- Keep one approved fix active at a time. In review-first mode, accumulate selected edits without running checks or committing between fixes. Preserve unrelated user work and unselected changes, including in shared files.
 - Use repository instructions, relevant Reaparr skills, approved tool routes, and enforced permissions. This workflow requires no helper scripts, Python, paid service, or external-model service. A denied operation stays denied across tools and agents.
 - Use the host's todo tool for execution status, not as a substitute for consent. Keep blocked or unverified changes uncommitted. The stop conditions below govern interruptions.
 - Ten is a ceiling, not a target. Prefer one consequential finding or none over a padded shortlist. Never ask the user to triage minor issues.
@@ -41,7 +41,7 @@ Keep one compact working record in host session/artifact storage. It holds:
 - **Candidates:** user promise, reference and affected outcomes, first divergence, recovery, residual cost, supporting evidence, and unresolved assumptions.
 - **Decisions:** stable ID -> approved/deferred/denied/details/pending; exact remedy, dependencies, agreed checks/limits, review mode, execution status, observed issue links and commit hashes.
 
-Use todos for investigation, decisions, and one item per approved fix through its commit. Do not duplicate these records in several repository documents. When repository rules require a written plan, create **one compact temporary batch plan after selection** in the prescribed location, with a section per selected ID. Update the current section as needed rather than routinely creating a plan file for each small fix. **Never stage or commit generated workflow plans.** Retain them while the batch is in progress or blocked; clean them up at batch completion as described in section 6. README and CHANGELOG files remain untouched unless explicitly requested.
+Use todos for investigation, decisions and one item per approved fix through the requested handoff. Do not duplicate these records in several repository documents. When repository rules require a written plan, create **one compact temporary batch plan after selection** in the prescribed location, with a section per selected ID. Update the current section as needed rather than routinely creating a plan file for each small fix. **Never stage or commit generated workflow plans.** Retain them while the batch is in progress or blocked; clean them up at batch completion as described in section 6. README and CHANGELOG files remain untouched unless explicitly requested.
 
 **Done when:** scope, exclusions, known tool limits, and the working record are explicit. Missing access is a coverage limit, not evidence of a defect.
 
@@ -109,7 +109,7 @@ Rank bugs by harm, confidence and reach, then performance, then concrete general
 | External-service check | Behavior with a running, identified Plex/Sonarr/Radarr version and reachable callbacks. |
 | Packaging or benchmark check | The specific startup/platform or measured scale claim that tests cannot establish. |
 
-List which checks are required versus optional. If a required fixture, credential, permission, reviewer, or runtime is missing, resolve material alternatives through the question tool **before selection**: supply/provision an isolated fixture, explicitly accept a narrower verification claim where adequate, or leave the item blocked/deferred. Disclose provisioning side effects and obtain authorization; do not use production services by default. Never silently replace a required live check with mocks or call hosted tests live compatibility proof. A missing verifier is not itself a code bug.
+Identify limits from existing evidence. Do not provision fixtures or block implementation for a deferred check. If requested proof requires unavailable access or a different remedy, resolve material alternatives through the question tool before that work. Disclose side effects and obtain authorization; do not use production services by default. Never silently replace a required live check with mocks or call hosted tests live compatibility proof.
 
 Assign stable IDs after the highest known ID from this run or available prior records. Once presented, IDs stay fixed. Previously proposed work retains its ID and status rather than becoming a newly discovered finding.
 
@@ -123,7 +123,7 @@ Each card contains:
 2. **Evidence:** exact repository-relative file/lines or symbols, relevant callers/tests, trigger proof, and the protection checked during the challenge pass.
 3. **Fix and boundary:** smallest complete remedy, affected consumers, and behavior intentionally unchanged.
 4. **Tradeoffs:** compatibility, migrations, dependencies, abstractions, deployment actions and mutually exclusive remedies. Nothing required is hidden as an implementation detail.
-5. **Proof plan:** name the observable invariant, the required proof route, and any limit that affects consent. Distinguish available evidence from checks that would run only if selected.
+5. **Proof plan:** name the observable invariant, a proof route, and any limit that affects consent. Distinguish available evidence from checks that would run only if requested.
 6. **Classification, priority, confidence, risk and effort:** small/medium/large scope, not invented time estimates; include the review route defined below.
 
 Define a **recommended set by exact IDs**. Give the reason to do each now rather than leave it alone. Ease of implementation, a ready test fixture, or space left in the file budget is not a reason to recommend a fix.
@@ -132,41 +132,39 @@ Define a **recommended set by exact IDs**. Give the reason to do each now rather
 
 ## 4. Obtain explicit decisions
 
-Use the native question tool. For a full batch, submit **ten separate single-select proposal questions in one call**, followed by the review/commit question last. A smaller supported batch gets one question per item. Respect explicit tool question-count limits, using the fewest calls; an options limit is not a question-count limit.
+Use the native question tool. For a full batch, submit **ten separate single-select proposal questions in one call**. A smaller supported batch gets one question per item. Respect explicit tool question-count limits, using the fewest calls; an options limit is not a question-count limit.
 
 Each proposal question is self-contained with four options:
 
 | Option | Authorization |
 |---|---|
-| **Fix Ixx** | Approve the disclosed remedy, dependencies, regression coverage and agreed verification/review route. |
+| **Fix Ixx** | Approve the disclosed remedy, dependencies and regression coverage for review. No execution or commit permission by itself. |
 | **Defer Ixx** | Leave code unchanged; authorize creating a Reaparr/Reaparr GitHub issue through `gh`, or reusing an existing matching issue. |
 | **Deny Ixx** | Record the denial in `IMPROVEMENTS.MD` and exclude that underlying problem/remedy from future proposals. |
 | **Details Ixx** | Explain or investigate read-only, then ask again for Fix/Defer/Deny. No implementation authority. |
 
-The final question is: **“Would you like to review each fix before it is committed, or should I complete all selected fixes without review pauses?”** No preselected answer:
+The default is **implement for review**. Ask the final delivery question only when the user requests the per-fix commit workflow and has not specified its mode. Describe the checks and approval boundary explicitly, with no preselected answer:
 
-- **Review each fix:** implement, verify and perform technical review; then show this fix's changes and wait for explicit approval to commit it before starting the next.
-- **Implement all selected fixes:** authorize implementation, verification, technical review and one local commit per explicitly selected fix without human review pauses.
+- **Review each fix before validation and commit:** show the implementation for feedback first. Wait for explicit approval to run the disclosed checks and commit this fix before starting the next.
+- **Validate and commit each fix without pauses:** authorize the disclosed checks, technical review and one local commit per selected fix without human review pauses.
 
-Record the answers in the decision ledger. A default/recommendation, silence, dismissal or timeout is not consent. Do not preselect Fix/Defer when the UI cannot distinguish untouched defaults from submitted choices. An unanswered workflow mode blocks source edits; Fix alone does not authorize commits. With no selected fixes, the workflow choice authorizes nothing.
+Record the answers in the decision ledger. A default/recommendation, silence, dismissal or timeout is not consent. Do not preselect Fix/Defer when the UI cannot distinguish untouched defaults from submitted choices. Fix alone authorizes neither checks nor commits. With no selected fixes, the workflow choice authorizes nothing.
 
 Explicit free-text selections, including “fix I02 and I07” or “implement the recommended set” when its exact IDs were already listed, are valid. Do not replay selection questions already answered. Other IDs remain pending, not denied or deferred; they need not block the explicitly selected set once its boundaries and workflow mode are resolved. “All the safe ones” without a defined set is ambiguous: ask a focused clickable question.
 
 A material remedy/dependency/verification change needs fresh approval for the added or changed scope. Record the original approval separately from the pending decision. Save explicit denials and handle explicit deferrals even when implementation approval is incomplete. Question tool unavailable: provide the report and exact missing capability; make no source edits or assumed selections.
 
-## 5. Implement, verify, review and commit one ID
+## 5. Implement the selected fixes
 
-Check the selected round's projected changed-file budget before editing. Add a todo for every approved ID in execution order, approved prerequisites first. Keep only the current fix active through its commit. Read current implementation, relevant callers, canonical tests, and actual model/harness contracts before editing; check mutability, identities, response types and fixture APIs instead of guessing them.
-
-For the selected ID, **before editing**, resolve the exact fixtures, test selectors, tools and required review route. Confirm the agreed proof is achievable. If it is not, use the existing stop conditions: preserve the original decision and ask before narrowing the claim or provisioning anything.
+Check the selected round's projected changed-file budget before editing. Add a todo for every approved ID in execution order, approved prerequisites first. Read current implementation, relevant callers, canonical tests, and actual model/harness contracts before editing; check mutability, identities, response types and fixture APIs instead of guessing them.
 
 Implement only the selected remedy and necessary callers/contracts/regressions. Preserve unrelated changes. A bug test must distinguish the demonstrated wrong outcome from the correct one at a consumer-visible seam; mock echoes, wiring-only assertions, source-text checks, bare not-throw and arbitrary test-count targets are not proof.
 
-### Verification
+**Review handoff:** by default finish the selected edits, report the changes by ID and stop. For a later validation request, batch the smallest meaningful checks across the accumulated changes, including interactions between fixes. Stop after the requested work. The commit and post-commit steps apply only to approved delivery workflows.
 
-Finish all related implementation/test edits before final validation, following host rules; do not require pre-fix execution when the host disallows it. Use the preflighted route and smallest meaningful checks. Broaden for shared contracts, failures or uncovered behavior—not to inflate totals or repeat valid evidence. LSP “OK” is supplementary, not a substitute for compilation and behavioral evidence. Do not weaken tests or diagnostics to get a pass.
+### Requested verification
 
-For fixes sharing a flow, assign a targeted **composition check** to the last relevant fix before its commit. For example, a changed start-switch flow should still work with a later changed pause handler. At batch end, run an additional cross-fix check only if a real interaction gap remains; do not automatically rerun every suite.
+Resolve selectors only for authorized checks, after all related implementation and test edits. For the per-fix review mode, obtain the user's feedback and approval first. Reuse valid evidence and cover a shared flow once at its last relevant change. Do not weaken tests or diagnostics to get a pass.
 
 Record per ID: original failure/invariant -> exact check/scenario -> observed result -> limits. Prefer this over a headline test count. Use actual browsers for changed UI and runtime checks for claims deterministic tests cannot establish. Report compilation, test and tool failures distinctly.
 
@@ -176,7 +174,7 @@ Self-review every fix before committing: does it solve the original example, res
 
 Require a **read-only independent review for high-risk changes**: destructive writes/files, download-job lifecycle, authentication/ownership, concurrency, migrations, or shared state/contracts with broad consumer impact. The reviewer checks the approved scope, diff, regression proof, surrounding protections and remaining risks. The implementer verifies findings against source; the reviewer cannot authorize extra scope. A local low-risk correction needs self-review, not an automatic reviewer fan-out. Use host-provided review capabilities; if required independent review is unavailable, apply the preflighted, explicitly agreed alternative or stop for a decision. Do not claim self-review was independent.
 
-Address relevant review findings and rerun only affected checks before committing. A passing test is not a review waiver. Technical review applies in both workflow modes; human approval is additionally required only in **Review each fix** mode. Show that human the focused diff/walkthrough, affected files, tradeoffs and observed proof, then use the question tool for commit approval or feedback.
+Address relevant review findings and rerun only invalidated, authorized checks before committing. A passing test is not a review waiver. Technical review applies in both delivery modes. In per-fix review mode present the focused changes and tradeoffs before validation; material changes require renewed approval.
 
 ### Commit and advance
 
@@ -189,14 +187,14 @@ When verified, technically reviewed and commit-authorized, refresh and report th
 | Finding disproved or behavior already correct | Explain and record the correction; leave behavior unchanged. This is not a user denial. |
 | Added scope, dependency, changed acceptance criteria or mutually exclusive remedy | Keep original consent recorded; pause this fix and obtain the exact missing decision. |
 | Required edits cannot be completed | Mark **implementation blocked**, name the prerequisite and finish reachable work for this ID. |
-| Edits complete but a required check is unavailable/failing | Mark **implemented but unverified; completion blocked on verification**. No commit or claim of completion. |
+| An explicitly requested check is unavailable/failing | Report the implementation separately from the failed or blocked verification. Do not commit under a gated delivery workflow. |
 | Required technical/human review or commit operation unavailable/denied | Preserve changes, record the blocker and pause the queue. No equivalent-tool bypass. |
 
 A blocked item never authorizes starting the next fix; pause any todo the tool advances automatically. Report what was tried and the exact required action. If a final composition check reveals a gap after commits, pause batch completion, identify the owning remedy, and obtain any necessary scope/commit-plan approval; do not silently combine fixes or rewrite history.
 
 ## 6. Close the batch and decide whether to continue
 
-After all selected fixes are verified, reviewed, committed and their todos done, preserve the final decisions, proof, limits and commit hashes in the host working record. Then **trash this batch's generated plan** using repository-approved trash tooling and verify the file is gone before asking whether to continue. Keep plans for blocked or unfinished batches and leave unrelated plans untouched. Report a cleanup failure rather than claiming the batch plan was removed.
+At the requested handoff, preserve the decisions, actual evidence, limits and any commit hashes in the host working record. Then **trash this batch's generated plan** using repository-approved trash tooling and verify the file is gone. Keep plans for blocked or unfinished batches and leave unrelated plans untouched. Report a cleanup failure rather than claiming the batch plan was removed.
 
 Report briefly:
 

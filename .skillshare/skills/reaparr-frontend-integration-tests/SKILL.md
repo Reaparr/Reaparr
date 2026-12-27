@@ -146,9 +146,9 @@ Replace sleeps with a request alias or visible UI condition. If a hub message is
 
 ## Selecting a check
 
-Follow **Verification scope** in root `AGENTS.md` before starting Cypress.
+Follow **Verification scope** in root `AGENTS.md`. Editing a scenario does not start Cypress or a browser check. For requested verification:
 
-1. For a minor correction, check only the affected scenario. If the runner cannot isolate it, use a focused browser check instead. If that is unavailable, report the gap. Never commit focused or skipped tests.
+1. Check only the affected scenario. If the runner cannot isolate it and a browser check meets the request, use that instead. Otherwise report the gap. Never commit focused or skipped tests.
 2. Run an entire Cypress spec only when the user explicitly requests that scope. Editing a spec does not require running all its workflows. For an authorized spec run use `cypress:ci --spec <path>`, the equivalent against a valid existing build, or the matching CI job. Distinguish browser-specific results.
 3. Reuse `.output/public` when only Cypress files changed and the build matches the current app and environment. Serve it with the same settings as `static-server` without regenerating. Rebuild only if the authorized check needs it and app inputs changed or the build's origin is uncertain.
 
@@ -163,5 +163,4 @@ For checks within the authorized scope, confirm the following and report what wa
 - validation, request/response, refresh, and final visible state are asserted where relevant;
 - SignalR updates are simulated through hub-publishing commands;
 - no arbitrary sleeps or broad exception suppression were added;
-- native diagnostics and lint report no errors for changed specs;
 - duplicate or obsolete specs are removed when the workflow has been consolidated.

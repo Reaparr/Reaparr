@@ -17,7 +17,7 @@ Use the tooling and verification rules in `reaparr-backend` and the matching tes
 
 ## Goal
 
-Identify, fix, and verify all failing backend tests under both `tests/UnitTests/` and `tests/IntegrationTests/`. Fix root causes rather than suppressing failures, weakening assertions, adding retries, or making test behavior non-deterministic.
+Fix the reported failures for review. Follow root `AGENTS.md` **Verification scope**: repairing a test does not request its execution. Fix root causes rather than suppressing failures, weakening assertions, adding retries, or making test behavior non-deterministic.
 
 A named failure, class, project or supplied set of failures defines the scope unless the user asks for a wider sweep. For a whole-backend repair, address unit failures before integration failures. Do not expand a focused fix into unrelated cleanup.
 
@@ -27,16 +27,16 @@ Follow `reaparr-backend` **.NET test runner MCP**. Do not infer results from IDE
 
 ### Run discipline — mandatory
 
-Test execution is for obtaining a failure inventory and validating a specific fix; it is **not** a substitute for diagnosis.
+The following applies only to requested failure discovery or validation. Test execution is **not** a substitute for diagnosis.
 
-- Reuse current failure output. Group failures by cause, then verify the fixed behavior and affected callers together. Do not repeat the suite between batches.
+- Reuse current failure output. Group failures by cause. When validating, check the fixed behavior and affected callers together within scope. Do not repeat the suite between batches.
 - Never run test projects concurrently. .NET builds write shared `bin/` and `obj/` outputs in this repository; parallel runs can cause file-lock errors and missing-artifact failures that are infrastructure noise, not product-test failures.
 - Run at most one test command at a time. Do not launch another until its result has returned or it has timed out.
 - A timeout is not a pass. Recover available failure details, then use runner discovery to partition the required scope into smaller selections. Report any missing coverage.
 - Check the runner's outcome, executed selection and explicit failure details; do not invent totals from inconsistent counters.
 - Do not edit production or shared-test infrastructure while merely trying to expose more exception text. Read the relevant test, implementation, and registrations first. Diagnostic-only edits must be reverted before any fix is proposed.
 
-For **whole-backend repair only**, use `list_test_projects` and `list_tests_summary` to establish coverage. Use `run_all_tests` for a missing solution-wide failure inventory and for final verification of the entire requested suite. Include both unit and integration projects.
+For an explicitly requested whole-backend run, use `list_test_projects` and `list_tests_summary` to establish coverage and `run_all_tests` for the requested inventory or validation. Include both unit and integration projects. A request for an inventory does not also request a second run after edits.
 
 ## Workflow
 
@@ -80,21 +80,15 @@ For each failure group:
 - For Quartz contexts whose result is asserted, use a property-capable mock (`SetupProperty`) so production `SetResult(...)` calls are observable.
 - Use the owning test skill's harness and assertion contract. For a failing handler test also load `reaparr-command-handler-patterns`; verify the validator and handler together.
 
-### 4. Validate the requested scope
+### 4. Validate only when requested
 
-1. Discover the exact failing selector with `find_tests`. After related fixes run backend diagnostics, then that selection plus affected callers and consumers of shared helpers. Don't turn a single reported failure into a solution-wide inventory.
+1. Discover the exact failing selector with `find_tests`. Run the requested selection through `reaparr-backend` **.NET test runner MCP**. Don't turn a single reported failure into a solution-wide inventory or add a diagnostic pass.
 2. For asynchronous jobs, prove completion through the contract’s observable terminal signal (for example, a terminal patch/result), then query persistence through a newly resolved DbContext. Scheduler idleness alone does not prove all queued status persistence completed, and a long-lived EF context may return a stale tracked entity.
 3. For failures retained by `run_tests`, use `get_failure_details` with the run ID before considering another execution. Separate runner or build failures from product failures.
 
-## Completion Criteria
+## Handoff
 
-Do not claim completion until:
-
-- All tests in the requested scope have completed successfully, with any class-by-class coverage identified separately;
-- No task is marked complete while its required verification is failing, partial, or timed out;
-- The diagnostic gates in `reaparr-backend` are satisfied for the changes;
-- Diagnostic-only edits and rejected hypotheses are reverted;
-- The final response distinguishes project-level passes from class-level verification and names the root causes, exact files changed, exact verified counts, timeouts, and unverified scope.
+Revert diagnostic-only edits and rejected hypotheses. Report the root causes, changed files and validation status. When checks were requested, distinguish project-level passes from class-level results and name actual counts, timeouts and uncovered scope. Never report a failed, partial or timed-out run as passing.
 
 A focused passing test proves only that focused scope. A successful build proves compilation only. Neither permits an “all tests pass” claim.
 
