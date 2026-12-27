@@ -55,9 +55,23 @@ public class CreatePlexServerConnectionEndpointUnitTests
     }
 
     [Test]
-    [Arguments("[::1]")]
-    [Arguments("::1")]
-    public async Task ShouldCreateUntestedLocalConnection_WhenIpv6UrlUsesDefaultHttpsPort(string address)
+    [Arguments("[::1]", "[::1]", false, true, PlexConnectionTypes.Local)]
+    [Arguments("::1", "[::1]", false, true, PlexConnectionTypes.Local)]
+    [Arguments("fc00::1", "[fc00::1]", false, true, PlexConnectionTypes.Local)]
+    [Arguments("fd12::1", "[fd12::1]", false, true, PlexConnectionTypes.Local)]
+    [Arguments("2001:db8::1", "[2001:db8::1]", false, true, PlexConnectionTypes.Public)]
+    [Arguments("127.0.0.2", "127.0.0.2", true, false, PlexConnectionTypes.Local)]
+    [Arguments("127.255.255.255", "127.255.255.255", true, false, PlexConnectionTypes.Local)]
+    [Arguments("128.0.0.1", "128.0.0.1", true, false, PlexConnectionTypes.Public)]
+    [Arguments("edge.PLEX.DIRECT", "edge.PLEX.DIRECT", false, false, PlexConnectionTypes.PlexRelay)]
+    [Arguments("edge.plex.direct.test", "edge.plex.direct.test", false, false, PlexConnectionTypes.Public)]
+    public async Task ShouldClassifyUntestedCustomConnectionByHost_WhenUsingDefaultHttpsPort(
+        string address,
+        string host,
+        bool ipv4,
+        bool ipv6,
+        PlexConnectionTypes type
+    )
     {
         await SetupDatabase(44813, config =>
         {
@@ -68,7 +82,8 @@ public class CreatePlexServerConnectionEndpointUnitTests
         var before = await db.PlexServerConnections.OrderBy(x => x.Id).ToListAsync(CancellationToken);
         var serverId = before.Last().PlexServerId;
         before.First().PlexServerId.ShouldNotBe(serverId);
-        var request = Request(serverId) with { Address = address };
+        var url = $"https://{host}/plex/";
+        var request = Request(serverId) with { Address = address, Url = $"  {url}  " };
 
         var response = await TestEndpointHandleAsync(request);
 
@@ -82,7 +97,9 @@ public class CreatePlexServerConnectionEndpointUnitTests
         var value = result.Value.ShouldNotBeNull();
         value.Id.ShouldBeGreaterThan(0);
         before.ShouldNotContain(x => x.Id == value.Id);
-        var expected = (serverId, "https", address, 443, "https://[::1]/plex/", true, true, false, false, true);
+        var local = type == PlexConnectionTypes.Local;
+        var relay = type == PlexConnectionTypes.PlexRelay;
+        var expected = (serverId, "https", address, 443, url, true, local, relay, ipv4, ipv6);
         (
             value.PlexServerId,
             value.Protocol,
@@ -95,8 +112,8 @@ public class CreatePlexServerConnectionEndpointUnitTests
             value.IPv4,
             value.IPv6
         ).ShouldBe(expected);
-        value.Type.ShouldBe(PlexConnectionTypes.Local);
-        value.IsPlexTvConnection.ShouldBeFalse();
+        value.Type.ShouldBe(type);
+        value.IsPlexTvConnection.ShouldBe(relay);
         value.ChosenConnection.ShouldBeFalse();
         value.LatestConnectionStatus.ShouldBeNull();
         using var verify = IDbContext;
@@ -132,8 +149,11 @@ public class CreatePlexServerConnectionEndpointUnitTests
                             && c.PlexServerId == serverId
                             && c.IsCustom
                             && c.Url == value.Url
-                            && c.IPv6
-                            && c.Local
+                            && c.IPv4 == ipv4
+                            && c.IPv6 == ipv6
+                            && c.Local == local
+                            && c.Relay == relay
+                            && c.Type == type
                         ),
                         null
                     ),

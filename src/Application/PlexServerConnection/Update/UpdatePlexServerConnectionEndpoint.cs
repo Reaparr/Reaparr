@@ -96,7 +96,7 @@ public class UpdatePlexServerConnectionEndpoint
             Port = req.Port,
             Url = url,
             Local = url.IsLocalUrl(),
-            Relay = req.Address.Contains("plex.direct"),
+            Relay = req.Address.IsPlexDirectHost(),
             IPv4 = req.Address.IsIpv4(),
             IPv6 = req.Address.IsIPv6(),
             PlexServerId = existing.PlexServerId,

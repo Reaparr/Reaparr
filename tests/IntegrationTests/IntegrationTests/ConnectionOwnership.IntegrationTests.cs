@@ -102,6 +102,7 @@ public class ConnectionOwnershipIntegrationTests : BaseIntegrationTests
             Address = "127.0.0.42",
             Port = 32401,
             Url = "https://127.0.0.42:32401",
+            Local = true,
             IPv4 = true,
             IPv6 = false,
         };
@@ -150,7 +151,7 @@ public class ConnectionOwnershipIntegrationTests : BaseIntegrationTests
         );
         value.ChosenConnection.ShouldBeFalse();
         value.IsPlexTvConnection.ShouldBeFalse();
-        value.Type.ShouldBe(PlexConnectionTypes.Public);
+        value.Type.ShouldBe(PlexConnectionTypes.Local);
         value.LatestConnectionStatus.ShouldBeNull();
         var after = await ReadStateAsync(container);
         after.Connections.ShouldBe([.. before.Connections.Select(x => x.Id == custom.Id ? expected : x)]);

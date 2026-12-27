@@ -102,9 +102,23 @@ public class CheckAllConnectionsStatusByPlexServerHandler
         bool changed;
         try
         {
-            var reconciliationResult = await _dbContext.ExecuteTransactionAsync(
+            var reconciliationResult = await _dbContext.ExecuteTransactionAsync<(
+                List<PlexServerStatus> Statuses,
+                List<Result<PlexServerStatus>> Failures,
+                bool HasCurrentProbeResult,
+                bool Online,
+                bool Changed
+            )?>(
                 async (dbContext, transactionToken) =>
                 {
+                    var enabled = await dbContext
+                        .PlexServers.IgnoreIsEnabledFilter()
+                        .Where(x => x.Id == plexServerId)
+                        .Select(x => (bool?)x.IsEnabled)
+                        .SingleOrDefaultAsync(CancellationToken.None);
+                    if (enabled is null)
+                        return null;
+
                     var currentConnections = await dbContext
                         .PlexServerConnections.AsTracking()
                         .Include(x => x.LatestConnectionStatus)
@@ -151,11 +165,11 @@ public class CheckAllConnectionsStatusByPlexServerHandler
 
                     var online = hasSuccessfulCurrentProbe ? await dbContext.IsServerOnline(plexServerId) : wasOnline;
                     return (
-                        Statuses: reconciledStatuses,
-                        Failures: currentProbeFailures,
-                        HasCurrentProbeResult: hasSuccessfulCurrentProbe,
-                        Online: online,
-                        Changed: wasOnline != online && !await dbContext.IsServerDisabled(plexServerId)
+                        reconciledStatuses,
+                        currentProbeFailures,
+                        hasSuccessfulCurrentProbe,
+                        online,
+                        wasOnline != online && enabled.Value
                     );
                 },
                 cancellationToken
@@ -163,7 +177,10 @@ public class CheckAllConnectionsStatusByPlexServerHandler
             if (reconciliationResult.IsCancelledOrFailed)
                 return reconciliationResult.ToResult<List<PlexServerStatus>>().LogIfFailed();
 
-            (statuses, failures, hasCurrentProbeResult, currentOnlineStatus, changed) = reconciliationResult.Value;
+            if (reconciliationResult.Value is not { } reconciliation)
+                return ResultExtensions.EntityNotFound(nameof(plexServerId), plexServerId).LogIfFailed();
+
+            (statuses, failures, hasCurrentProbeResult, currentOnlineStatus, changed) = reconciliation;
             if (changed)
                 await _eventPublisher.PublishAsync(
                     new ServerOnlineStatusChangedNotification(plexServerId, currentOnlineStatus),
@@ -175,10 +192,12 @@ public class CheckAllConnectionsStatusByPlexServerHandler
         {
             gate.Release();
         }
+        // A failed sibling does not roll back health already committed for current connections.
+        if (failures.Count == 0 || hasCurrentProbeResult)
+            await _notificationHubService.SendRefreshNotificationAsync([RefreshDataType.PlexServerConnection]);
+
         if (failures.Count > 0)
             return Result.Merge(failures.ToArray()).ToResult().LogIfFailed();
-
-        await _notificationHubService.SendRefreshNotificationAsync([RefreshDataType.PlexServerConnection]);
 
         if (!hasCurrentProbeResult && statuses.Count == 0)
             return Result.Ok(statuses);

@@ -38,10 +38,9 @@ public class CheckConnectionStatusByIdCommandHandler
         // Create a dedicated DbContext for this handler to support parallel execution
         using var dbContext = await _dbContextFactory.CreateAsync();
 
-        var plexServerConnection = await dbContext.PlexServerConnections.GetAsync(
-            command.PlexServerConnectionId,
-            cancellationToken
-        );
+        var plexServerConnection = await dbContext
+            .QueryConnectionsForActiveServers()
+            .GetAsync(command.PlexServerConnectionId, cancellationToken);
 
         if (plexServerConnection is null)
         {

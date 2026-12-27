@@ -559,7 +559,101 @@ public class CheckAllConnectionsStatusByPlexServerCommandUnitTests
         // Assert
         result.IsFailed.ShouldBeTrue();
         result.Errors.Count.ShouldBe(1);
-        result.Errors.Single().Message.ShouldBe("current connection failed");
+        result.Errors.Single().ShouldBeSameAs(failure.Errors.Single());
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ShouldRefreshCommittedHealthAndPreserveFailure_WhenOnlyOneCurrentProbeSucceeds()
+    {
+        await SetupDatabase(523201, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexServerConnectionPerServerCount = 2;
+        });
+        using var db = IDbContext;
+        var connections = await db.PlexServerConnections.OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+        var target = connections[0];
+        var other = connections[1];
+        other.PlexServerId.ShouldBe(target.PlexServerId);
+        var before = DateTime.UnixEpoch;
+        (
+            await db.PlexServerStatuses.ExecuteUpdateAsync(
+                s =>
+                    s.SetProperty(x => x.IsSuccessful, true)
+                        .SetProperty(x => x.LastChecked, before)
+                        .SetProperty(x => x.StatusCode, 200)
+                        .SetProperty(x => x.StatusMessage, "Online"),
+                CancellationToken
+            )
+        ).ShouldBe(2);
+        var probe = new PlexServerStatus
+        {
+            PlexServerId = target.PlexServerId,
+            PlexServerConnectionId = target.Id,
+            PlexServerConnection = target,
+            LastChecked = before.AddMinutes(1),
+            StatusCode = 503,
+            StatusMessage = "Offline",
+            IsSuccessful = false,
+        };
+        var failure = new Error("Second probe failed");
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(new CheckConnectionStatusByIdCommand(target.Id, 7), CancellationToken))
+            .ReturnsAsync(Result.Ok(probe))
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x => x.Send(new CheckConnectionStatusByIdCommand(other.Id, 7), CancellationToken))
+            .ReturnsAsync(Result.Fail<PlexServerStatus>(failure))
+            .Verifiable(Times.Once());
+        var hub = Mock.Mock<INotificationHubService>();
+        hub.Setup(x =>
+                x.SendRefreshNotificationAsync(
+                    It.Is<List<RefreshDataType>>(types =>
+                        types.SequenceEqual(new[] { RefreshDataType.PlexServerConnection })
+                    )
+                )
+            )
+            .Returns(async () =>
+            {
+                using var observer = IDbContext;
+                var saved = await observer
+                    .PlexServerStatuses.OrderBy(x => x.PlexServerConnectionId)
+                    .ToListAsync(CancellationToken);
+                saved
+                    .Select(x =>
+                        (
+                            x.PlexServerId,
+                            x.PlexServerConnectionId,
+                            x.IsSuccessful,
+                            x.StatusCode,
+                            x.StatusMessage,
+                            x.LastChecked
+                        )
+                    )
+                    .ShouldBe([
+                        (target.PlexServerId, target.Id, false, 503, "Offline", probe.LastChecked),
+                        (other.PlexServerId, other.Id, true, 200, "Online", before),
+                    ]);
+            })
+            .Verifiable(Times.Once());
+
+        var result = await Sut.ExecuteAsync(
+            new CheckAllConnectionsStatusByPlexServerCommand(target.PlexServerId, 7),
+            CancellationToken
+        );
+
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Single().ShouldBeSameAs(failure);
+        result.ValueOrDefault.ShouldBeNull();
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+        hub.Verify();
+        hub.VerifyNoOtherCalls();
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
     }
 
     [Test]

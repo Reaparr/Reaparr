@@ -3,6 +3,50 @@ namespace Reaparr.Application.UnitTests;
 public class CheckConnectionStatusByIdCommandUnitTests : BaseCommandUnitTest<CheckConnectionStatusByIdCommand>
 {
     [Test]
+    [Arguments(PlexServerDeletionState.Pending)]
+    [Arguments(PlexServerDeletionState.Deleting)]
+    [Arguments(PlexServerDeletionState.Failed)]
+    public async Task ShouldSkipProbeAndProgress_WhenServerHasLeftTheActiveCatalog(PlexServerDeletionState state)
+    {
+        await SetupDatabase(57239, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexServerConnectionPerServerCount = 1;
+        });
+        using var db = IDbContext;
+        var connection = await db.PlexServerConnections.SingleAsync(CancellationToken);
+        var status = await db.PlexServerStatuses.SingleAsync(CancellationToken);
+        status.PlexServerConnectionId.ShouldBe(connection.Id);
+        (
+            await db.PlexServers.ExecuteUpdateAsync(s => s.SetProperty(x => x.DeletionState, state), CancellationToken)
+        ).ShouldBe(1);
+
+        var result = await TestHandlerExecuteAsync<PlexServerStatus>(
+            new CheckConnectionStatusByIdCommand(connection.Id)
+        );
+
+        result.IsFailed.ShouldBeTrue();
+        result.Has404NotFoundError().ShouldBeTrue();
+        result
+            .Errors.Single()
+            .Message.ShouldBe($"The entity of type PlexServerConnection with id {connection.Id} could not be found");
+        result.ValueOrDefault.ShouldBeNull();
+        var saved = await db.PlexServerStatuses.SingleAsync(CancellationToken);
+        (
+            saved.Id,
+            saved.PlexServerConnectionId,
+            saved.IsSuccessful,
+            saved.StatusCode,
+            saved.StatusMessage,
+            saved.LastChecked
+        ).ShouldBe(
+            (status.Id, connection.Id, status.IsSuccessful, status.StatusCode, status.StatusMessage, status.LastChecked)
+        );
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<IProgressHubService>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldReturnProbeWithoutChangingExistingStatus_WhenConnectionAlreadyHasStatus()
     {
         // Arrange

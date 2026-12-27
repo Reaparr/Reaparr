@@ -6,6 +6,10 @@ public static partial class DbContextExtensions
 {
     private static readonly ILogger _log = LogFactory.Create(typeof(DbContextExtensions));
 
+    // Manual checks allow disabled servers, but deletion claims hide connections before the cascade runs.
+    public static IQueryable<PlexServerConnection> QueryConnectionsForActiveServers(this IReaparrDbContext dbContext) =>
+        dbContext.PlexServers.IgnoreIsEnabledFilter().SelectMany(server => server.PlexServerConnections);
+
     public static async Task<Result<PlexServerConnection>> ChoosePlexServerConnection(
         this IReaparrDbContext dbContext,
         int plexServerId,

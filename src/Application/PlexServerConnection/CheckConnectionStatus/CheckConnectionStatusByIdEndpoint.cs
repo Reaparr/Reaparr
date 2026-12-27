@@ -76,8 +76,8 @@ public class CheckConnectionStatusByIdEndpoint : Endpoint<CheckConnectionStatusB
             )>(
                 async (db, token) =>
                 {
-                    var connection = await db
-                        .PlexServerConnections.AsTracking()
+                    var connection = await db.QueryConnectionsForActiveServers()
+                        .AsTracking()
                         .Include(x => x.LatestConnectionStatus)
                         .SingleOrDefaultAsync(
                             x => x.Id == status.PlexServerConnectionId && x.PlexServerId == status.PlexServerId,
