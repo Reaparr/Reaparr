@@ -241,6 +241,7 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
     [Arguments(19, 32, 8, 4)]
     [Arguments(32, 20, 8, 4, false, true)]
     [Arguments(32, 20, 8, 4, false, false, true)]
+    [Arguments(32, 20, 8, 4, false, false, true, true)]
     public async Task ShouldFinishDownload_WhenResumeArtifactIsPartialOrAlreadyRenamed(
         int partialLength,
         long availableSpace,
@@ -248,7 +249,8 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
         long secondPosition,
         bool renamed = false,
         bool interrupted = false,
-        bool legacy = false
+        bool legacy = false,
+        bool conflictingPartial = false
     )
     {
         // Arrange
@@ -261,9 +263,15 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
         );
         if (renamed)
             await fileSystem.File.WriteAllBytesAsync(snapshot.FileName, [.. Enumerable.Repeat((byte)7, 31)]);
+        if (conflictingPartial)
+            await fileSystem.File.WriteAllBytesAsync(
+                task.DownloadFilePath,
+                [.. Enumerable.Repeat((byte)91, 32)],
+                CancellationToken
+            );
         var restart = partialLength < 16 + secondPosition;
         var remainingBytes = restart ? 32 : 32 - firstPosition - secondPosition;
-        var directoryHandler = new EnsureDownloadDirectoryCommandHandler(fileSystem.Path, fileSystem.Directory);
+        var directoryHandler = Mock.Create<EnsureDownloadDirectoryCommandHandler>();
         Mock.Mock<IDownloadManagerSettings>().Setup(x => x.DownloadSegments).Returns(1);
         var key = task.ToKey();
         var downloader = new Mock<IDownloadService>(MockBehavior.Strict);
@@ -311,7 +319,20 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
             .ReturnsAsync(Result.Ok())
             .Verifiable(restart ? Times.Once() : Times.Never());
         var interruption = new HttpIOException(HttpRequestError.ResponseEnded, "The response ended prematurely.");
-        if (interrupted)
+        Result? reported = null;
+        if (conflictingPartial)
+        {
+            Mock.Mock<IDownloadTaskUpdateDispatcher>()
+                .Setup(x =>
+                    x.OnStatusChangedAsync(key, DownloadStatus.Error, It.IsAny<Result>(), CancellationToken.None)
+                )
+                .Callback<DownloadTaskKey, DownloadStatus, Result, CancellationToken>(
+                    (_, _, failure, _) => reported = failure
+                )
+                .Returns(Task.CompletedTask)
+                .Verifiable(Times.Once());
+        }
+        else if (interrupted)
         {
             Mock.Mock<IDownloadTaskUpdateDispatcher>()
                 .Setup(x =>
@@ -340,7 +361,7 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
                     It.IsAny<DirectDownloadSnapshot>()
                 )
             )
-            .Verifiable(interrupted ? Times.Never() : Times.Once());
+            .Verifiable(interrupted || conflictingPartial ? Times.Never() : Times.Once());
         downloader
             .Setup(x =>
                 x.DownloadFileTaskAsync(
@@ -401,7 +422,35 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
         var result = await sut.Start(key, CancellationToken);
 
         // Assert
-        if (interrupted)
+        if (conflictingPartial)
+        {
+            result.IsFailed.ShouldBeTrue();
+            result.IsCancelled.ShouldBeFalse();
+            result.Errors.ShouldHaveSingleItem().Message.ShouldContain("Both completed and partial files exist");
+            result.Reasons.OfType<VerifiedDownload>().ShouldBeEmpty();
+            reported.ShouldNotBeNull().Errors.ShouldBe(result.Errors);
+            (await fileSystem.File.ReadAllBytesAsync(snapshot.FileName, CancellationToken)).ShouldBe(output);
+            (await fileSystem.File.ReadAllBytesAsync(task.DownloadFilePath, CancellationToken)).ShouldBe(
+                Enumerable.Repeat((byte)91, 32).ToArray()
+            );
+            fileSystem.File.Exists(task.DownloadFilePath.RemoveReapTempSuffix()).ShouldBeFalse();
+            Mock.Mock<IDownloadTaskUpdateDispatcher>()
+                .Verify(
+                    x =>
+                        x.OnProgressUpdated(
+                            It.IsAny<DownloadTaskKey>(),
+                            It.IsAny<DownloadTaskProgress>(),
+                            It.IsAny<DirectDownloadSnapshot?>()
+                        ),
+                    Times.Never()
+                );
+            Mock.Mock<IDownloadTaskUpdateDispatcher>()
+                .Verify(
+                    x => x.OnStatusChangedAsync(key, DownloadStatus.DownloadFinished, It.IsAny<CancellationToken>()),
+                    Times.Never()
+                );
+        }
+        else if (interrupted)
         {
             result.IsFailed.ShouldBeTrue();
             result.Errors.Count.ShouldBe(1);
@@ -440,7 +489,7 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
                 )
             ).ShouldBe(output);
         }
-        if (legacy)
+        if (legacy && !conflictingPartial)
             fileSystem.File.Exists(snapshot.FileName).ShouldBeFalse();
         if (renamed || legacy)
             fileSystem.File.Exists(snapshot.FileName + snapshot.DownloadingFileExtension).ShouldBeFalse();
@@ -468,6 +517,7 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
     [Test]
     [Arguments(ResumeSpaceScenario.Partial, 19, 20)]
     [Arguments(ResumeSpaceScenario.ShortArtifact, 31, 32)]
+    [Arguments(ResumeSpaceScenario.ShrunkAfterPreflight, 20, 32)]
     [Arguments(ResumeSpaceScenario.Fresh, 31, 32)]
     [Arguments(ResumeSpaceScenario.NoChunks, 31, 32)]
     [Arguments(ResumeSpaceScenario.NoRanges, 31, 32)]
@@ -487,6 +537,7 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
         var dbContext = IDbContext;
         var taskId = task.Id;
         var savedSnapshot = CreateSpaceSnapshot(snapshot, scenario);
+        var shrunk = scenario == ResumeSpaceScenario.ShrunkAfterPreflight;
         await dbContext
             .DownloadTaskMovieFile.Where(x => x.Id == taskId)
             .ExecuteUpdateAsync(x => x.SetProperty(p => p.DirectDownloadSnapshot, savedSnapshot), CancellationToken);
@@ -494,7 +545,7 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
             snapshot.FileName + snapshot.DownloadingFileExtension,
             CancellationToken
         );
-        var directoryHandler = new EnsureDownloadDirectoryCommandHandler(fileSystem.Path, fileSystem.Directory);
+        var directoryHandler = Mock.Create<EnsureDownloadDirectoryCommandHandler>();
         var downloader = new Mock<IDownloadService>(MockBehavior.Strict);
         downloader.As<IAsyncDisposable>().Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask);
         Mock.Mock<IDownloadManagerSettings>().Setup(x => x.DownloadSegments).Returns(1);
@@ -511,6 +562,28 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
                 )
             )
             .Verifiable(Times.Once());
+        if (shrunk)
+        {
+            before.Length.ShouldBe(32);
+            Mock.Mock<ICommandExecutor>()
+                .Setup(x => x.Send(new EnsureDownloadDirectoryCommand(task.DownloadDirectory, 20), CancellationToken))
+                .Returns<EnsureDownloadDirectoryCommand, CancellationToken>(
+                    async (command, ct) =>
+                    {
+                        var check = await directoryHandler.ExecuteAsync(command, ct);
+                        check.IsSuccess.ShouldBeTrue();
+                        await fileSystem.File.WriteAllBytesAsync(task.DownloadFilePath, before[..20], ct);
+                        return check;
+                    }
+                )
+                .Verifiable(Times.Once());
+            Mock.Mock<IDownloadSpeedLimitProvider>()
+                .Setup(x => x.GetEffectiveDownloadSpeedLimitObservable(It.IsAny<string>()))
+                .Returns(Observable.Return(0L));
+            Mock.Mock<IDownloadTaskUpdateDispatcher>()
+                .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Downloading, CancellationToken.None))
+                .Returns(Task.CompletedTask);
+        }
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
                 x.Send(
@@ -548,13 +621,17 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.Single().Message.ShouldContain("not enough space");
+        result
+            .Errors.ShouldHaveSingleItem()
+            .ShouldBeOfType<DownloadDirectoryStorageError>()
+            .Message.ShouldContain("not enough space");
+        result.Reasons.OfType<VerifiedDownload>().ShouldBeEmpty();
         (
             await fileSystem.File.ReadAllBytesAsync(
                 snapshot.FileName + snapshot.DownloadingFileExtension,
                 CancellationToken
             )
-        ).ShouldBe(before);
+        ).ShouldBe(shrunk ? before[..20] : before);
         fileSystem.File.Exists(snapshot.FileName).ShouldBeFalse();
         var persisted = await dbContext.GetDownloadTaskFileAsync(key, CancellationToken);
         persisted.ShouldNotBeNull();
@@ -570,6 +647,13 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
                 x => x.OnStatusChangedAsync(key, DownloadStatus.Downloading, It.IsAny<CancellationToken>()),
+                shrunk ? Times.Once() : Times.Never()
+            );
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Verify(x => x.ResetProgressAsync(key, It.IsAny<long>(), It.IsAny<CancellationToken>()), Times.Never());
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Verify(
+                x => x.OnStatusChangedAsync(key, DownloadStatus.DownloadFinished, It.IsAny<CancellationToken>()),
                 Times.Never()
             );
         Mock.Mock<ICommandExecutor>().Verify();
@@ -580,6 +664,7 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
     {
         Partial,
         ShortArtifact,
+        ShrunkAfterPreflight,
         Fresh,
         NoChunks,
         NoRanges,
