@@ -95,24 +95,37 @@ public class CheckQueuedPlexLibraryToSyncCommandHandler : ICommandHandler<CheckQ
 
             var nextLibrary = serverGroup.OrderBy(x => x.Priority).First();
 
-            if (await ScheduleLibrarySyncJob(nextLibrary, cancellationToken))
+            for (var attempt = 0; attempt < 2; attempt++)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                await ScheduleLibrarySyncJob(nextLibrary, cancellationToken);
+                if (cancellationToken.IsCancellationRequested)
+                    return ResultExtensions.TaskIsCancelled(nameof(CheckQueuedPlexLibraryToSyncCommand));
+
+                var scheduled = await ScheduleLibrarySyncJob(nextLibrary, cancellationToken);
+                if (scheduled.IsCancelled)
+                    return scheduled;
+                if (scheduled.IsSuccess)
+                    break;
             }
         }
 
         return Result.Ok();
     }
 
-    // True means scheduling failed and the claim was released, so a fresh claim can be attempted.
-    private async Task<bool> ScheduleLibrarySyncJob(LibrarySyncJobQueue admission, CancellationToken cancellationToken)
+    // Only return a retryable failure if this dispatcher holds no claim.
+    private async Task<Result> ScheduleLibrarySyncJob(
+        LibrarySyncJobQueue admission,
+        CancellationToken cancellationToken
+    )
     {
         var serverId = admission.PlexServerId;
         var libraryId = admission.PlexLibraryId;
         var jobKey = LibrarySyncJob.GetJobKey(serverId, libraryId);
 
-        if (await _scheduler.IsQueued(jobKey, cancellationToken))
+        var lookup = await Result.Try(() => _scheduler.IsQueued(jobKey, cancellationToken));
+        if (lookup.IsCancelledOrFailed)
+            return lookup.LogIfFailed().ToResult();
+
+        if (lookup.Value)
         {
             var serverName = await _dbContext.GetPlexServerNameById(serverId);
             var libraryName = await _dbContext.GetPlexLibraryNameById(libraryId);
@@ -124,7 +137,7 @@ public class CheckQueuedPlexLibraryToSyncCommandHandler : ICommandHandler<CheckQ
                     libraryName,
                     libraryId
                 );
-            return false;
+            return Result.Ok();
         }
 
         var request = _dbContext.LibrarySyncJobQueues.Where(x =>
@@ -149,7 +162,7 @@ public class CheckQueuedPlexLibraryToSyncCommandHandler : ICommandHandler<CheckQ
                 cancellationToken
             );
         if (claimed != 1)
-            return false;
+            return Result.Ok();
 
         var scheduleResult = await Result.Try(() =>
             _scheduler.ExecuteJob<LibrarySyncJob, LibrarySyncJobPayload>(
@@ -172,11 +185,15 @@ public class CheckQueuedPlexLibraryToSyncCommandHandler : ICommandHandler<CheckQ
                     CancellationToken.None
                 );
             scheduleResult.LogIfFailed();
-            return released == 1 && scheduleResult.IsFailed && !scheduleResult.IsCancelled;
+            if (scheduleResult.IsCancelled && cancellationToken.IsCancellationRequested)
+                return scheduleResult.ToResult();
+            return released == 1 && scheduleResult.IsFailed && !scheduleResult.IsCancelled
+                ? scheduleResult.ToResult()
+                : Result.Ok();
         }
 
         _log.Here()
             .Debug("Scheduled library sync job for server {ServerId} and library {LibraryId}", serverId, libraryId);
-        return false;
+        return Result.Ok();
     }
 }

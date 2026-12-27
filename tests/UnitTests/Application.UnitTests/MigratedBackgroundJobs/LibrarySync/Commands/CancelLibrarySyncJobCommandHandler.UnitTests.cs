@@ -547,7 +547,9 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
     }
 
     [Test]
-    public async Task ShouldCancelOnlyTargetedLibrary_AndAdvanceQueue()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldCancelOnlyTargetedLibrary_AndAdvanceQueue(bool claimedBeforeDeletion)
     {
         // Arrange
         await SetupDatabase(3103, config =>
@@ -558,6 +560,8 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
 
         var dbContext = IDbContext;
         var libraries = dbContext.PlexLibraries.OrderBy(x => x.Id).ToList();
+        var createdAt = new DateTime(2026, 10, 3, 12, 0, 0, DateTimeKind.Utc);
+        var startedAt = createdAt.AddMinutes(1);
         await dbContext.LibrarySyncJobQueues.AddRangeAsync(
             libraries
                 .Select(
@@ -568,7 +572,7 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
                             PlexLibraryId = library.Id,
                             Priority = index + 1,
                             Status = LibrarySyncJobStatus.Queued,
-                            CreatedAt = DateTime.UtcNow,
+                            CreatedAt = createdAt,
                         }
                 )
                 .ToList(),
@@ -592,12 +596,26 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
             .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
             .ReturnsAsync("test-scheduler");
         Mock.Mock<IScheduler>()
-            .Setup(x => x.Interrupt(jobKey, It.IsAny<CancellationToken>()))
+            .Setup(x => x.Interrupt(jobKey, CancellationToken))
             .ReturnsAsync(false)
             .Verifiable(Times.Exactly(2));
         Mock.Mock<IScheduler>()
-            .Setup(x => x.DeleteJob(jobKey, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(true)
+            .Setup(x => x.DeleteJob(jobKey, CancellationToken))
+            .Returns(async () =>
+            {
+                if (claimedBeforeDeletion)
+                    (
+                        await dbContext
+                            .LibrarySyncJobQueues.Where(x => x.PlexLibraryId == targetLibrary.Id)
+                            .ExecuteUpdateAsync(
+                                s =>
+                                    s.SetProperty(x => x.Status, LibrarySyncJobStatus.Processing)
+                                        .SetProperty(x => x.StartedAt, startedAt),
+                                CancellationToken
+                            )
+                    ).ShouldBe(1);
+                return true;
+            })
             .Verifiable(Times.Once());
         Mock.Mock<IScheduler>()
             .Setup(x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), It.IsAny<CancellationToken>()))
@@ -627,15 +645,22 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
         var queueItems = await dbContext
             .LibrarySyncJobQueues.AsNoTracking()
             .OrderBy(x => x.PlexLibraryId)
-            .Select(x => new { x.PlexLibraryId, x.Status })
             .ToListAsync(CancellationToken);
-        queueItems.ShouldBe([
-            new { PlexLibraryId = targetLibrary.Id, Status = LibrarySyncJobStatus.Cancelled },
-            new { PlexLibraryId = retainedLibrary.Id, Status = LibrarySyncJobStatus.Queued },
-        ]);
+        queueItems
+            .Select(x => (x.PlexLibraryId, x.Priority, x.Status, x.CreatedAt))
+            .ShouldBe([
+                (targetLibrary.Id, 1, LibrarySyncJobStatus.Cancelled, createdAt),
+                (retainedLibrary.Id, 2, LibrarySyncJobStatus.Queued, createdAt),
+            ]);
+        queueItems[0].StartedAt.ShouldBe(claimedBeforeDeletion ? startedAt : null);
+        queueItems[0].CompletedAt.ShouldNotBeNull();
+        queueItems[1].StartedAt.ShouldBeNull();
+        queueItems[1].CompletedAt.ShouldBeNull();
         Mock.Mock<IScheduler>().Verify();
         Mock.Mock<INotificationHubService>().Verify();
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
         Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
     }
 
     [Test]

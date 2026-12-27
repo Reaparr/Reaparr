@@ -430,6 +430,122 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
     }
 
     [Test]
+    [Arguments("unavailable")]
+    [Arguments("transient")]
+    [Arguments("cancelled")]
+    public async Task ShouldPreserveUnclaimedWorkAndRespectCancellation_WhenInitialQuartzLookupFails(string failure)
+    {
+        // Arrange
+        await SetupDatabase(55215, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
+        });
+        var db = IDbContext;
+        var libraries = await db.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        libraries.Select(x => x.PlexServerId).Distinct().Count().ShouldBe(2);
+        var createdAt = new DateTime(2026, 12, 21, 12, 0, 0, DateTimeKind.Utc);
+        db.LibrarySyncJobQueues.AddRange(
+            libraries.Select(x => new LibrarySyncJobQueue
+            {
+                PlexServerId = x.PlexServerId,
+                PlexLibraryId = x.Id,
+                CreatedAt = createdAt,
+                Priority = 1,
+                Status = LibrarySyncJobStatus.Queued,
+                ForceMediaRefresh = true,
+            })
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        await db.PlexServerStatuses.ExecuteUpdateAsync(
+            s => s.SetProperty(x => x.IsSuccessful, true),
+            CancellationToken
+        );
+        var before = await db
+            .LibrarySyncJobQueues.AsNoTracking()
+            .OrderBy(x => x.PlexLibraryId)
+            .ToListAsync(CancellationToken);
+        before
+            .Select(x => (x.PlexServerId, x.PlexLibraryId, x.Status, x.StartedAt))
+            .ShouldBe(libraries.Select(x => (x.PlexServerId, x.Id, LibrarySyncJobStatus.Queued, (DateTime?)null)));
+        var keys = libraries.Select(x => LibrarySyncJob.GetJobKey(x.PlexServerId, x.Id)).ToList();
+        var lookups = new List<JobKey>();
+        var scheduled = new List<(JobKey Job, JobKey Trigger, LibrarySyncJobPayload Payload)>();
+        var scheduler = Mock.Mock<IScheduler>();
+        scheduler
+            .Setup(x => x.Exists(It.IsAny<JobKey>(), CancellationToken))
+            .Returns(
+                (JobKey key, CancellationToken _) =>
+                {
+                    lookups.Add(key);
+                    if (lookups.Count == 1 || (key.Equals(lookups[0]) && failure == "unavailable"))
+                        return ValueTask.FromException<bool>(
+                            failure == "cancelled"
+                                ? new OperationCanceledException("Lookup cancelled")
+                                : new InvalidOperationException("Scheduler unavailable")
+                        );
+                    return ValueTask.FromResult(false);
+                }
+            );
+        scheduler
+            .Setup(x =>
+                x.ScheduleJob(
+                    It.IsAny<IJobDetail>(),
+                    It.IsAny<ITrigger>(),
+                    It.IsAny<ScheduleJobOptions>(),
+                    CancellationToken
+                )
+            )
+            .Callback<IJobDetail, ITrigger, ScheduleJobOptions, CancellationToken>(
+                (job, trigger, _, _) =>
+                    scheduled.Add((job.Key, trigger.JobKey, job.JobDataMap.GetPayload<LibrarySyncJobPayload>()!))
+            )
+            .ReturnsAsync(DateTimeOffset.UnixEpoch);
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new CheckQueuedPlexLibraryToSyncCommand());
+
+        // Assert
+        var cancelled = failure == "cancelled";
+        (result.IsSuccess, result.IsCancelled, result.Errors.Count).ShouldBe(
+            (!cancelled, cancelled, cancelled ? 1 : 0)
+        );
+        var firstKey = lookups.First();
+        keys.ShouldContain(firstKey);
+        var otherKey = keys.Single(x => !x.Equals(firstKey));
+        lookups.ShouldBe(
+            failure switch
+            {
+                "cancelled" => [firstKey],
+                "transient" => [firstKey, firstKey, firstKey, otherKey, otherKey],
+                _ => [firstKey, firstKey, otherKey, otherKey],
+            }
+        );
+        var after = await db
+            .LibrarySyncJobQueues.AsNoTracking()
+            .OrderBy(x => x.PlexLibraryId)
+            .ToListAsync(CancellationToken);
+        after
+            .Select(x => (x.PlexServerId, x.PlexLibraryId, x.CreatedAt, x.Priority, x.ForceMediaRefresh))
+            .ShouldBe(
+                before.Select(x => (x.PlexServerId, x.PlexLibraryId, x.CreatedAt, x.Priority, x.ForceMediaRefresh))
+            );
+        var expected = new List<(JobKey Job, JobKey Trigger, LibrarySyncJobPayload Payload)>();
+        foreach (var row in after)
+        {
+            var key = LibrarySyncJob.GetJobKey(row.PlexServerId, row.PlexLibraryId);
+            var admitted = !cancelled && (failure == "transient" || key.Equals(otherKey));
+            row.Status.ShouldBe(admitted ? LibrarySyncJobStatus.Processing : LibrarySyncJobStatus.Queued);
+            row.StartedAt.HasValue.ShouldBe(admitted);
+            row.CompletedAt.ShouldBeNull();
+            if (admitted)
+                expected.Add((key, key, new LibrarySyncJobPayload(row.PlexServerId, row.PlexLibraryId)));
+        }
+        scheduled.OrderBy(x => x.Job.Name).ShouldBe(expected.OrderBy(x => x.Job.Name));
+    }
+
+    [Test]
     [Arguments(false, false, false)]
     [Arguments(false, false, true)]
     [Arguments(false, true, false)]
