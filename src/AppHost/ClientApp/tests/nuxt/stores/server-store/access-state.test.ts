@@ -145,6 +145,27 @@ describe('ServerStore access state getters', () => {
 		expect(connectionStore.isServerInspectionRunning(serverId)).toBe(false);
 	});
 
+	test('Should require both grants on one enabled account for effective library access', () => {
+		// Arrange
+		const store = useAccountStore();
+		store.accounts = [
+			generatePlexAccount({ id: 1, partialData: { isEnabled: true, plexServerAccess: [101], plexLibraryAccess: [] } }),
+			generatePlexAccount({ id: 2, partialData: { isEnabled: true, plexServerAccess: [102], plexLibraryAccess: [201] } }),
+		];
+		expect(store.getHasAccountServerAccess(101)).toBe(true);
+		expect(store.getHasAccountLibraryAccess(201)).toBe(true);
+		expect(store.getHasAccountLibraryAccess(201, 101)).toBe(false);
+
+		// Act
+		const owner = store.getAccount(2)!;
+		owner.plexServerAccess.push(101);
+
+		// Assert
+		expect(store.getHasAccountLibraryAccess(201, 101)).toBe(true);
+		owner.isEnabled = false;
+		expect(store.getHasAccountLibraryAccess(201, 101)).toBe(false);
+	});
+
 	test.each([
 		{
 			scenario: 'an enabled account has server access but no library access',

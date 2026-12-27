@@ -240,10 +240,8 @@ const isLibraryInaccessible = computed(() => {
 		return false;
 	}
 
-	const library = libraryStore.getLibrary(props.libraryId);
-	return !library
-		|| !accountStore.getHasAccountServerAccess(library.plexServerId)
-		|| !accountStore.getHasAccountLibraryAccess(library.id);
+	const current = get(library);
+	return !current || !accountStore.getHasAccountLibraryAccess(current.id, current.plexServerId);
 });
 const syncQueue = computed(() => libraryStore.getLibrarySyncQueue(props.libraryId));
 const syncQueueKey = computed(() => {

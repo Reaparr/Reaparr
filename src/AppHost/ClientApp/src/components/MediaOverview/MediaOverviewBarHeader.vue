@@ -149,8 +149,7 @@ const hasLibraryAccess = computed(() => {
 	const currentServer = get(server);
 	return !!currentLibrary
 		&& !!currentServer
-		&& accountStore.getHasAccountServerAccess(currentServer.id)
-		&& accountStore.getHasAccountLibraryAccess(currentLibrary.id);
+		&& accountStore.getHasAccountLibraryAccess(currentLibrary.id, currentServer.id);
 });
 const mediaMetaData = computed<IMediaOverviewMetadata>(() => {
 	const currentLibrary = get(library);

@@ -159,18 +159,11 @@ export const useAccountStore = defineStore(StoreNames.AccountStore, () => {
 
 			return false;
 		},
-		/**
-     * Checks if there is any enabled account that has access to the library.
-     * @param plexLibraryId
-     */
-		getHasAccountLibraryAccess(plexLibraryId: number): boolean {
-			for (const account of state.accounts.filter((x) => x.isEnabled)) {
-				if (account.plexLibraryAccess.includes(plexLibraryId)) {
-					return true;
-				}
-			}
-
-			return false;
+		// A library grant can outlive its server grant. Effective access requires both on the same account.
+		getHasAccountLibraryAccess(plexLibraryId: number, plexServerId?: number): boolean {
+			return state.accounts.some((account) => account.isEnabled
+				&& account.plexLibraryAccess.includes(plexLibraryId)
+				&& (plexServerId === undefined || account.plexServerAccess.includes(plexServerId)));
 		},
 		$reset() {
 			refreshSubscription?.unsubscribe();

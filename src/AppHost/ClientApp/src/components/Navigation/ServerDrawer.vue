@@ -54,7 +54,7 @@
 					clickable
 					:class="{
 						'active-library-item': isActiveLibrary(library.id),
-						'inaccessible-item-text': !hasLibraryAccess(server.id, library.id),
+						'inaccessible-item-text': !accountStore.getHasAccountLibraryAccess(library.id, server.id),
 					}"
 					:data-cy="`server-drawer-library-${library.id}`"
 					active-class="text-orange"
@@ -69,7 +69,7 @@
 						<span
 							:class="{
 								'active-library-text': isActiveLibrary(library.id),
-								'inaccessible-item-text': !hasLibraryAccess(server.id, library.id),
+								'inaccessible-item-text': !accountStore.getHasAccountLibraryAccess(library.id, server.id),
 							}">
 							{{ libraryStore.getLibraryName(library.id) }}
 						</span>
@@ -139,10 +139,6 @@ const serverConnectionStore = useServerConnectionStore();
 const accountStore = useAccountStore();
 
 // Check if a library is currently active based on route
-function hasLibraryAccess(serverId: number, libraryId: number): boolean {
-	return accountStore.getHasAccountServerAccess(serverId)
-		&& accountStore.getHasAccountLibraryAccess(libraryId);
-}
 function isActiveLibrary(libraryId: number): boolean {
 	const currentLibraryId = route.params.libraryId ?? route.params.id;
 	return currentLibraryId !== undefined && Number(currentLibraryId) === libraryId;
