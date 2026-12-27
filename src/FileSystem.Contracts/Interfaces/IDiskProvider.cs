@@ -10,6 +10,8 @@ public interface IDiskProvider
 
     Result<List<DirectoryInfo>> GetDirectoryInfos(string path);
 
+    (long AvailableFreeSpace, long TotalSize) GetWindowsDirectoryCapacity(string path);
+
     List<DriveInfo> GetAllMounts();
 
     string GetVolumeName(DriveInfo mountInfo);

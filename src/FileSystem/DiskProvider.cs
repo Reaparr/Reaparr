@@ -1,4 +1,7 @@
-﻿namespace Reaparr.FileSystem;
+﻿using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+namespace Reaparr.FileSystem;
 
 public sealed class DiskProvider : IDiskProvider
 {
@@ -96,6 +99,28 @@ public sealed class DiskProvider : IDiskProvider
             return Result.Fail(new ExceptionalError(e)).LogError();
         }
     }
+
+    public (long AvailableFreeSpace, long TotalSize) GetWindowsDirectoryCapacity(string path)
+    {
+        if (!GetDiskFreeSpaceEx(path, out var available, out var total, out _))
+        {
+            var error = new Win32Exception(Marshal.GetLastWin32Error());
+            if (error.NativeErrorCode == 5)
+                throw new UnauthorizedAccessException(error.Message, error);
+            throw new IOException(error.Message, error);
+        }
+
+        return ((long)available, (long)total);
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetDiskFreeSpaceEx(
+        string lpDirectoryName,
+        out ulong lpFreeBytesAvailableToCaller,
+        out ulong lpTotalNumberOfBytes,
+        out ulong lpTotalNumberOfFreeBytes
+    );
 
     public List<DriveInfo> GetAllMounts()
     {
