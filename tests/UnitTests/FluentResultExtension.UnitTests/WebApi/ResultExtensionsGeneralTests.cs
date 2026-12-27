@@ -5,6 +5,26 @@ namespace Reaparr.FluentResultExtension.UnitTests;
 public class ResultExtensionsGeneralTests
 {
     [Test]
+    public void ShouldPreserveExplicitTimeoutWithoutReclassifyingTaskCancellation_WhenMappingApiFailures()
+    {
+        // Arrange
+        var timeout = ResultExtensions.Create408RequestTimeoutError("Plex request timed out");
+        var cancelled = Result.Fail(new ExceptionalError(new TaskCanceledException("Cancelled by caller")));
+
+        // Act
+        var response = timeout.ToResultDTO();
+        var cancelledResponse = cancelled.ToResultDTO();
+
+        // Assert
+        (response.IsSuccess, response.StatusCode).ShouldBe((false, HttpCodes.Status408RequestTimeout));
+        response.Errors.Single().Message.ShouldBe("Plex request timed out");
+        cancelled.IsCancelled.ShouldBeTrue();
+        cancelledResponse.IsSuccess.ShouldBeFalse();
+        cancelledResponse.StatusCode.ShouldNotBe(HttpCodes.Status408RequestTimeout);
+        cancelledResponse.Errors.Single().Message.ShouldBe("Cancelled by caller");
+    }
+
+    [Test]
     public void ShouldNotFindStatusCode_WhenGivenAnInvalidHasStatusCode()
     {
         // Arrange

@@ -86,6 +86,10 @@ public static class ResultDTOMapper
         if (result.Has404NotFoundError())
             return StatusCodes.Status404NotFound;
 
+        // Only an explicit timeout is a 408, not a caller-cancelled task.
+        if (result.HasStatusCode(StatusCodes.Status408RequestTimeout))
+            return StatusCodes.Status408RequestTimeout;
+
         // Status Code 409 Conflict
         if (result.HasStatusCode(StatusCodes.Status409Conflict))
             return StatusCodes.Status409Conflict;
