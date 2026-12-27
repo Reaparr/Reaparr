@@ -558,7 +558,7 @@ function onTableAction({ action, data }: { action: DownloadActions; data: IDownl
 
 	const reportFailure = () => {
 		if (action === DownloadActions.Start && get(canResume)) {
-			showErrorNotification(t('components.downloads-table.start-paused', { serverName: props.plexServer.name }), 5000);
+			showErrorNotification(t('components.downloads-table.start-paused', { serverName: serverStore.getServerName(props.plexServer.id) }), 5000);
 			return;
 		}
 		showErrorNotification(t('components.downloads-table.action-unconfirmed', { title: data.title }), 5000);
@@ -620,7 +620,7 @@ function clearCompletedByServer() {
 	}
 
 	set(clearCompletedLoading, true);
-	const reportFailure = () => showErrorNotification(t('components.downloads-table.clear-unconfirmed', { serverName: props.plexServer.name }), 5000);
+	const reportFailure = () => showErrorNotification(t('components.downloads-table.clear-unconfirmed', { serverName: serverStore.getServerName(props.plexServer.id) }), 5000);
 	useSubscription(
 		downloadStore.executeDownloadCommand(DownloadActions.Clear, [], props.plexServer.id)
 			.pipe(finalize(() => set(clearCompletedLoading, false)))
