@@ -71,16 +71,17 @@ internal static class RevokeServerLibraryLinks
         if (revoked.Count == 0 && retryAccountId is null)
             return Result.Ok();
 
-        var affectedIds = revoked.SelectMany(x => x.Data).Select(x => x.PlexLibraryId).ToHashSet();
-        if (retryAccountId is not null)
-        {
-            var pending = await db
+        // Identity replacement marks every active admission before removing grants. Never fall back to
+        // cancelling by library alone when that admission has since been replaced.
+        var pending = retryAccountId is null
+            ? null
+            : await db
                 .LibrarySyncJobQueues.Where(x => x.PendingCancellationAccountId == retryAccountId)
                 .Where(x => x.Status == LibrarySyncJobStatus.Queued || x.Status == LibrarySyncJobStatus.Processing)
-                .Select(x => x.PlexLibraryId)
-                .ToListAsync(cancellationToken);
-            affectedIds.UnionWith(pending);
-        }
+                .Select(x => new { x.PlexLibraryId, x.CreatedAt })
+                .ToDictionaryAsync(x => x.PlexLibraryId, x => x.CreatedAt, cancellationToken);
+        var affectedIds = pending?.Keys.ToHashSet()
+            ?? revoked.SelectMany(x => x.Data).Select(x => x.PlexLibraryId).ToHashSet();
         if (affectedIds.Count == 0)
             return Result.Ok();
         var resolvedIds = await db
@@ -94,27 +95,36 @@ internal static class RevokeServerLibraryLinks
         affectedIds.ExceptWith(resolvedIds);
         foreach (var libraryId in affectedIds)
         {
-            var cancellation = await executor.Send(new CancelLibrarySyncJobCommand(libraryId), cancellationToken);
+            var cancellation = await executor.Send(
+                new CancelLibrarySyncJobCommand(libraryId) { ExpectedCreatedAt = pending?[libraryId] },
+                cancellationToken
+            );
             if (cancellation.IsCancelledOrFailed)
             {
                 result.WithErrors(cancellation.LogIfFailed().Errors);
                 if (cancellation.IsCancelled)
                     break;
             }
-            else if (retryAccountId is not null)
+            else if (pending is not null)
                 resolvedIds.Add(libraryId);
         }
-        if (retryAccountId is not null && resolvedIds.Count > 0)
+        if (pending is not null)
         {
-            // Forget successful interruptions and libraries that regained access, never a failed or unattempted job.
-            await db
-                .LibrarySyncJobQueues.Where(x =>
-                    x.PendingCancellationAccountId == retryAccountId && resolvedIds.Contains(x.PlexLibraryId)
-                )
-                .ExecuteUpdateAsync(
-                    s => s.SetProperty(x => x.PendingCancellationAccountId, (int?)null),
-                    CancellationToken.None
-                );
+            // Only clear markers on the admissions we actually observed, including those that regained access.
+            foreach (var group in resolvedIds.GroupBy(id => pending[id]))
+            {
+                var ids = group.ToArray();
+                await db
+                    .LibrarySyncJobQueues.Where(x =>
+                        x.PendingCancellationAccountId == retryAccountId
+                        && x.CreatedAt == group.Key
+                        && ids.Contains(x.PlexLibraryId)
+                    )
+                    .ExecuteUpdateAsync(
+                        s => s.SetProperty(x => x.PendingCancellationAccountId, (int?)null),
+                        CancellationToken.None
+                    );
+            }
         }
         return result;
     }

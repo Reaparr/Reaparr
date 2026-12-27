@@ -76,6 +76,45 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
     }
 
     [Test]
+    [Arguments(LibrarySyncJobStatus.Queued)]
+    [Arguments(LibrarySyncJobStatus.Processing)]
+    public async Task ShouldLeaveReplacementAdmissionUntouched_WhenRetryTargetsEarlierSync(LibrarySyncJobStatus status)
+    {
+        // Arrange
+        await SetupDatabase(3110, config => config.PlexMovieLibraryCount = 1);
+        using var db = IDbContext;
+        var library = await db.PlexLibraries.SingleAsync(CancellationToken);
+        var observed = DateTime.UnixEpoch;
+        var replacement = observed.AddMinutes(1);
+        db.LibrarySyncJobQueues.Add(
+            new LibrarySyncJobQueue
+            {
+                PlexServerId = library.PlexServerId,
+                PlexLibraryId = library.Id,
+                Priority = 1,
+                Status = status,
+                CreatedAt = replacement,
+            }
+        );
+        await db.SaveChangesAsync(CancellationToken);
+
+        // Act
+        var result = await TestHandlerExecuteAsync(
+            new CancelLibrarySyncJobCommand(library.Id) { ExpectedCreatedAt = observed }
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        var current = await db.LibrarySyncJobQueues.SingleAsync(CancellationToken);
+        (current.PlexLibraryId, current.CreatedAt, current.Status).ShouldBe((library.Id, replacement, status));
+        current.CompletedAt.ShouldBeNull();
+        Mock.Mock<IScheduler>().VerifyNoOtherCalls();
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldCancelProcessingJob_WhenQuartzInterruptCompletesExecution()
     {
         // Arrange
@@ -132,7 +171,9 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
             .Verifiable(Times.Once());
 
         // Act
-        var result = await TestHandlerExecuteAsync(new CancelLibrarySyncJobCommand(library.Id));
+        var result = await TestHandlerExecuteAsync(
+            new CancelLibrarySyncJobCommand(library.Id) { ExpectedCreatedAt = createdAt }
+        );
 
         // Assert
         result.IsSuccess.ShouldBeTrue();

@@ -215,6 +215,18 @@ public class UpdatePlexAccountByIdEndpointUnitTests
         var libraries = await db.PlexLibraries.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken);
         var exclusive = libraries[0];
         var shared = libraries[1];
+        foreach (var id in libraries)
+            db.LibrarySyncJobQueues.Add(
+                new LibrarySyncJobQueue
+                {
+                    PlexServerId = serverId,
+                    PlexLibraryId = id,
+                    Priority = 1,
+                    Status = LibrarySyncJobStatus.Queued,
+                    CreatedAt = DateTime.UnixEpoch,
+                }
+            );
+        await db.SaveChangesAsync(CancellationToken);
         (
             await db
                 .PlexAccountLibraries.Where(x => x.PlexAccountId == control.Id && x.PlexLibraryId == exclusive)
@@ -248,7 +260,12 @@ public class UpdatePlexAccountByIdEndpointUnitTests
         var revoke = replaceIdentity && !failUnlink;
         var executor = Mock.Mock<ICommandExecutor>();
         executor
-            .Setup(x => x.Send(new CancelLibrarySyncJobCommand(exclusive), CancellationToken.None))
+            .Setup(x =>
+                x.Send(
+                    new CancelLibrarySyncJobCommand(exclusive) { ExpectedCreatedAt = DateTime.UnixEpoch },
+                    CancellationToken.None
+                )
+            )
             .ReturnsAsync(Result.Ok())
             .Verifiable(revoke ? Times.Once() : Times.Never());
         executor
@@ -370,12 +387,18 @@ public class UpdatePlexAccountByIdEndpointUnitTests
             PlexAccountDTO = account.ToDTO() with { Uuid = "new-identity", AuthenticationToken = "new-token" },
         };
         var executor = Mock.Mock<ICommandExecutor>();
+        var failedCommand = new CancelLibrarySyncJobCommand(failed) { ExpectedCreatedAt = DateTime.UnixEpoch };
         executor
-            .SetupSequence(x => x.Send(new CancelLibrarySyncJobCommand(failed), CancellationToken.None))
+            .SetupSequence(x => x.Send(failedCommand, CancellationToken.None))
             .ReturnsAsync(Result.Fail("Sync did not stop"))
             .ReturnsAsync(Result.Ok());
         executor
-            .Setup(x => x.Send(new CancelLibrarySyncJobCommand(completed), CancellationToken.None))
+            .Setup(x =>
+                x.Send(
+                    new CancelLibrarySyncJobCommand(completed) { ExpectedCreatedAt = DateTime.UnixEpoch },
+                    CancellationToken.None
+                )
+            )
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
         executor
@@ -417,7 +440,7 @@ public class UpdatePlexAccountByIdEndpointUnitTests
         result.Value.ShouldNotBeNull().Uuid.ShouldBe(saved.Uuid);
         (await pending.AnyAsync(CancellationToken)).ShouldBeFalse();
         executor.Verify(
-            x => x.Send(new CancelLibrarySyncJobCommand(failed), CancellationToken.None),
+            x => x.Send(failedCommand, CancellationToken.None),
             restoreAccess ? Times.Once() : Times.Exactly(2)
         );
         executor.Verify();
