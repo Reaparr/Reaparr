@@ -8,6 +8,7 @@ public class GetDashTranscodeDecisionCommandValidator : AbstractValidator<GetDas
     public GetDashTranscodeDecisionCommandValidator()
     {
         RuleFor(x => x.PlexServerId).GreaterThan(0);
+        RuleFor(x => x.PlexLibraryId).GreaterThan(0);
         RuleFor(x => x.DecisionRequest).NotNull();
         RuleFor(x => x.TranscodeSessionId).NotEmpty();
         RuleFor(x => x.PlexSessionId).NotEmpty();
@@ -41,7 +42,11 @@ public class GetDashTranscodeDecisionCommandHandler
         CancellationToken cancellationToken
     )
     {
-        var tokenResult = await _dbContext.GetPlexServerTokenAsync(command.PlexServerId, cancellationToken);
+        var tokenResult = await _dbContext.GetPlexLibraryTokenAsync(
+            command.PlexServerId,
+            command.PlexLibraryId,
+            cancellationToken
+        );
         if (tokenResult.IsCancelledOrFailed)
             return tokenResult.ToResult();
 
@@ -51,16 +56,14 @@ public class GetDashTranscodeDecisionCommandHandler
         if (connectionResult.IsCancelledOrFailed)
             return connectionResult.ToResult();
 
-        using var client = _plexApiClientFactory.CreateClient(
-            token.AuthToken,
-            new PlexApiClientOptions
-            {
-                ConnectionUrl = connectionResult.Value.Url,
-                Timeout = 30,
-                RetryCount = 0,
-                ClientId = command.ClientIdentifier,
-            }
-        );
+        var options = new PlexApiClientOptions
+        {
+            ConnectionUrl = connectionResult.Value.Url,
+            Timeout = 30,
+            RetryCount = 0,
+            ClientId = command.ClientIdentifier,
+        };
+        using var client = _plexApiClientFactory.CreateClient(token.AuthToken, options);
 
         // Plex takes positions, not IDs. The server may have reordered versions since this file was queued.
         var selection = command.DecisionRequest;
@@ -87,14 +90,27 @@ public class GetDashTranscodeDecisionCommandHandler
                 .EntityNotFound("Plex media part", $"{ratingKey}/{selection.PlexApiMediaId}/{selection.PlexApiPartId}")
                 .LogWarning();
 
+        // Access can change while metadata is in flight. Keep the same account and use its current token.
+        var decisionToken = await _dbContext.GetPlexLibraryTokenAsync(
+            command.PlexServerId,
+            command.PlexLibraryId,
+            cancellationToken,
+            token.PlexAccountId
+        );
+        if (decisionToken.IsCancelledOrFailed)
+            return decisionToken.ToResult();
+
+        using var refreshedClient = decisionToken.Value.AuthToken == token.AuthToken
+            ? null
+            : _plexApiClientFactory.CreateClient(decisionToken.Value.AuthToken, options);
         var makeDecisionRequest = command.ToMakeDecisionRequest(mediaIndex, partIndex);
         var debugDecisionUrl = new Url(connectionResult.Value.Url)
             .AppendPathSegment("video/:/transcode/universal/decision")
-            .ApplyDashTranscodeQueryParams(makeDecisionRequest, token.AuthToken)
+            .ApplyDashTranscodeQueryParams(makeDecisionRequest, "[redacted]")
             .ToString();
 
         _log.Here().Information("Requesting Plex transcode decision URL: {Url}", debugDecisionUrl);
-        var decisionResponse = await client
+        var decisionResponse = await (refreshedClient ?? client)
             .Transcoder.MakeDecisionAsync(
                 makeDecisionRequest.TranscodeType,
                 xPlexProduct: makeDecisionRequest.Product,
@@ -129,7 +145,7 @@ public class GetDashTranscodeDecisionCommandHandler
             )
             .ToResponse();
         if (decisionResponse.IsCancelledOrFailed)
-            return await HandlePlexFailureAsync(decisionResponse.ToResult(), token, cancellationToken);
+            return await HandlePlexFailureAsync(decisionResponse.ToResult(), decisionToken.Value, cancellationToken);
 
         var mediaContainer = decisionResponse.Value.MediaContainer;
         if (mediaContainer is null)
@@ -150,6 +166,7 @@ public class GetDashTranscodeDecisionCommandHandler
         {
             MediaIndex = mediaIndex,
             PartIndex = partIndex,
+            PlexAccountId = token.PlexAccountId,
             GeneralDecisionCode = mediaContainer.GeneralDecisionCode?.ToString() ?? "unknown",
             GeneralDecisionText = mediaContainer.GeneralDecisionText ?? "unknown",
             TranscodeDecisionCode = mediaContainer.TranscodeDecisionCode?.ToString() ?? "unknown",

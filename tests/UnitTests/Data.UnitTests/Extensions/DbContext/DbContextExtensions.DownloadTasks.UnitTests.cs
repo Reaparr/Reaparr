@@ -936,6 +936,7 @@ public class DbContextExtensionsDownloadTasksUnitTests : BaseUnitTest
         var seed = await SetupDatabase(561231, config =>
         {
             config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
             config.PlexServerConnectionPerServerCount = 0;
             config.PlexAccountCount = 1;
         });
@@ -968,7 +969,7 @@ public class DbContextExtensionsDownloadTasksUnitTests : BaseUnitTest
         var fileLocationUrl = "/library/parts/123/file.mkv";
 
         // Act
-        var result = await db.GetDownloadUrl(server.Id, fileLocationUrl, CancellationToken);
+        var result = await db.GetDownloadUrl(server.Id, db.PlexLibraries.Single().Id, fileLocationUrl, CancellationToken);
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
@@ -994,7 +995,7 @@ public class DbContextExtensionsDownloadTasksUnitTests : BaseUnitTest
         (await db.PlexAccountServers.SingleAsync(CancellationToken)).PlexServerId.ShouldBe(server.Id);
 
         // Act
-        var result = await db.GetDownloadUrl(server.Id, "/file", CancellationToken);
+        var result = await db.GetDownloadUrl(server.Id, 1, "/file", CancellationToken);
 
         // Assert
         result.IsFailed.ShouldBeTrue();
@@ -1009,6 +1010,7 @@ public class DbContextExtensionsDownloadTasksUnitTests : BaseUnitTest
         await SetupDatabase(335522, config =>
         {
             config.PlexServerCount = 2;
+            config.PlexMovieLibraryCount = 1;
             config.PlexServerConnectionPerServerCount = 1;
             config.PlexAccountCount = 1;
         });
@@ -1018,6 +1020,7 @@ public class DbContextExtensionsDownloadTasksUnitTests : BaseUnitTest
         var target = access[0];
         var control = access[1];
         target.PlexServerId.ShouldNotBe(control.PlexServerId);
+        var library = await db.PlexLibraries.SingleAsync(x => x.PlexServerId == target.PlexServerId, CancellationToken);
         db.PlexAccountServers.Remove(target);
         await db.SaveChangesAsync(CancellationToken);
         var connection = await db
@@ -1026,11 +1029,11 @@ public class DbContextExtensionsDownloadTasksUnitTests : BaseUnitTest
         connection.IsOnline.ShouldBeTrue();
 
         // Act
-        var result = await db.GetDownloadUrl(target.PlexServerId, "/file", CancellationToken);
+        var result = await db.GetDownloadUrl(target.PlexServerId, library.Id, "/file", CancellationToken);
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.Single().Message.ShouldContain("authenticationToken");
+        result.Errors.Single().Message.ShouldContain($"No authorized Plex account for library {library.Id} on server {target.PlexServerId}");
         result.HasPlex401UnauthorizedError().ShouldBeTrue();
         result.Has401UnauthorizedError().ShouldBeFalse();
         var remaining = await db.PlexAccountServers.SingleAsync(CancellationToken);

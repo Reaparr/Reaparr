@@ -23,7 +23,11 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
 
         // Act
         var result = await sut.ExecuteAsync(
-            new GetDirectDownloadUrlCommand(downloadTask.PlexServerId, downloadTask.FileLocationUrl),
+            new GetDirectDownloadUrlCommand(
+                downloadTask.PlexServerId,
+                downloadTask.PlexLibraryId,
+                downloadTask.FileLocationUrl
+            ),
             CancellationToken
         );
 
@@ -64,7 +68,11 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
 
         // Act
         var executeTask = sut.ExecuteAsync(
-            new GetDirectDownloadUrlCommand(downloadTask.PlexServerId, downloadTask.FileLocationUrl),
+            new GetDirectDownloadUrlCommand(
+                downloadTask.PlexServerId,
+                downloadTask.PlexLibraryId,
+                downloadTask.FileLocationUrl
+            ),
             CancellationToken
         );
 
@@ -86,6 +94,69 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
     }
 
     [Test]
+    [Arguments("shared", "secondary")]
+    [Arguments("owner-only", "owner")]
+    [Arguments("revoked", null)]
+    public async Task ShouldUseOnlyCurrentLibraryGrantsForBothProbesAndTransfer(string access, string? expectedToken)
+    {
+        // Arrange
+        await SetupDatabase(90215, config =>
+        {
+            config.PlexAccountCount = 2;
+            config.PlexServerCount = 1;
+            config.MovieDownloadTasksCount = 1;
+            config.PlexTvShowLibraryCount = 1;
+        });
+        var file = await IDbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var secondary = await IDbContext.PlexAccounts.OrderBy(x => x.Id).LastAsync(CancellationToken);
+        await IDbContext
+            .PlexAccounts.Where(x => x.Id == secondary.Id)
+            .ExecuteUpdateAsync(update => update.SetProperty(x => x.IsMain, false), CancellationToken);
+        await IDbContext.PlexAccountServers.ExecuteUpdateAsync(
+            update =>
+                update.SetProperty(x => x.AuthToken, x => x.PlexAccountId == secondary.Id ? "secondary" : "owner"),
+            CancellationToken
+        );
+        if (access != "shared")
+        {
+            var removed = await IDbContext
+                .PlexAccountLibraries.Where(x =>
+                    x.PlexLibraryId == file.PlexLibraryId && (access == "revoked" || x.PlexAccountId == secondary.Id)
+                )
+                .ExecuteDeleteAsync(CancellationToken);
+            removed.ShouldBe(access == "revoked" ? 2 : 1);
+        }
+        var handler = new SequenceStatusCodeHandler(HttpStatusCode.Forbidden, HttpStatusCode.OK);
+        using var client = new HttpClient(handler);
+        Mock.Mock<IHttpClientFactory>().Setup(x => x.CreateClient(It.IsAny<string>())).Returns(client);
+
+        // Act
+        var result = await CreateSut()
+            .ExecuteAsync(
+                new GetDirectDownloadUrlCommand(file.PlexServerId, file.PlexLibraryId, file.FileLocationUrl),
+                CancellationToken
+            );
+
+        // Assert
+        if (expectedToken is null)
+        {
+            result.IsFailed.ShouldBeTrue();
+            result.Errors.Count.ShouldBe(1);
+            result.HasPlex401UnauthorizedError().ShouldBeTrue();
+            handler.RequestCount.ShouldBe(0);
+            Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
+            return;
+        }
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        handler.Tokens.ShouldBe([expectedToken, expectedToken]);
+        result.Value.PlexServerToken.AuthToken.ShouldBe(expectedToken);
+        var query = System.Web.HttpUtility.ParseQueryString(new Uri(result.Value.DownloadUrl).Query);
+        query["X-Plex-Token"].ShouldBe(expectedToken);
+        query["download"].ShouldBe("1");
+    }
+
+    [Test]
     public async Task ShouldAppendDownloadQuery_WhenInitialProbeIsForbidden()
     {
         // Arrange
@@ -103,7 +174,11 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
 
         // Act
         var result = await sut.ExecuteAsync(
-            new GetDirectDownloadUrlCommand(downloadTask.PlexServerId, downloadTask.FileLocationUrl),
+            new GetDirectDownloadUrlCommand(
+                downloadTask.PlexServerId,
+                downloadTask.PlexLibraryId,
+                downloadTask.FileLocationUrl
+            ),
             CancellationToken
         );
 
@@ -150,7 +225,11 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
 
         // Act
         var result = await sut.ExecuteAsync(
-            new GetDirectDownloadUrlCommand(downloadTask.PlexServerId, downloadTask.FileLocationUrl),
+            new GetDirectDownloadUrlCommand(
+                downloadTask.PlexServerId,
+                downloadTask.PlexLibraryId,
+                downloadTask.FileLocationUrl
+            ),
             CancellationToken
         );
 
@@ -192,7 +271,10 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
         Mock.Mock<IHttpClientFactory>().Setup(x => x.CreateClient(It.IsAny<string>())).Returns(client);
 
         var result = await CreateSut()
-            .ExecuteAsync(new GetDirectDownloadUrlCommand(file.PlexServerId, file.FileLocationUrl), CancellationToken);
+            .ExecuteAsync(
+                new GetDirectDownloadUrlCommand(file.PlexServerId, file.PlexLibraryId, file.FileLocationUrl),
+                CancellationToken
+            );
 
         handler.RequestCount.ShouldBe(2);
         Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
@@ -233,7 +315,11 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
 
         // Act
         var result = await sut.ExecuteAsync(
-            new GetDirectDownloadUrlCommand(downloadTask.PlexServerId, downloadTask.FileLocationUrl),
+            new GetDirectDownloadUrlCommand(
+                downloadTask.PlexServerId,
+                downloadTask.PlexLibraryId,
+                downloadTask.FileLocationUrl
+            ),
             CancellationToken
         );
 
@@ -260,7 +346,11 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
 
         // Act
         var result = await sut.ExecuteAsync(
-            new GetDirectDownloadUrlCommand(downloadTask.PlexServerId, downloadTask.FileLocationUrl),
+            new GetDirectDownloadUrlCommand(
+                downloadTask.PlexServerId,
+                downloadTask.PlexLibraryId,
+                downloadTask.FileLocationUrl
+            ),
             CancellationToken
         );
 
@@ -294,7 +384,11 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
 
         // Act
         var result = await sut.ExecuteAsync(
-            new GetDirectDownloadUrlCommand(downloadTask.PlexServerId, downloadTask.FileLocationUrl),
+            new GetDirectDownloadUrlCommand(
+                downloadTask.PlexServerId,
+                downloadTask.PlexLibraryId,
+                downloadTask.FileLocationUrl
+            ),
             CancellationToken
         );
 
@@ -322,21 +416,27 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
         });
 
         var downloadTask = await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
+        var accounts = await IDbContext.PlexAccounts.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var secondary = accounts[0];
+        var owner = accounts[1];
+        await IDbContext
+            .PlexAccounts.Where(x => x.Id == secondary.Id)
+            .ExecuteUpdateAsync(update => update.SetProperty(x => x.IsMain, false), CancellationToken);
+        var removed = await IDbContext
+            .PlexAccountLibraries.Where(x => x.PlexAccountId == secondary.Id)
+            .ExecuteDeleteAsync(CancellationToken);
+        removed.ShouldBe(1);
         var accountsBefore = await IDbContext
             .PlexAccountServers.OrderBy(x => x.PlexAccountId)
             .Select(x => new { x.PlexAccountId, x.AuthToken })
             .ToListAsync(CancellationToken);
-        var selectedAccount = await IDbContext.GetPlexServerTokenAsync(downloadTask.PlexServerId, CancellationToken);
-        selectedAccount.IsSuccess.ShouldBeTrue();
-        selectedAccount.Errors.Count.ShouldBe(0);
-        var selectedDisplayName = selectedAccount.Value.PlexAccountDisplayName;
         SetupHttpClientFactory(HttpStatusCode.Unauthorized);
         Mock.Mock<IEventPublisher>()
             .Setup(x =>
                 x.PublishAsync(
                     It.Is<PlexAccountInvalidatedNotification>(notification =>
-                        notification.PlexAccountId == selectedAccount.Value.PlexAccountId
-                        && notification.PlexAccountDisplayName == selectedDisplayName
+                        notification.PlexAccountId == owner.Id
+                        && notification.PlexAccountDisplayName == owner.DisplayName
                     ),
                     Mode.WaitForAll,
                     CancellationToken
@@ -349,7 +449,11 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
 
         // Act
         var result = await sut.ExecuteAsync(
-            new GetDirectDownloadUrlCommand(downloadTask.PlexServerId, downloadTask.FileLocationUrl),
+            new GetDirectDownloadUrlCommand(
+                downloadTask.PlexServerId,
+                downloadTask.PlexLibraryId,
+                downloadTask.FileLocationUrl
+            ),
             CancellationToken
         );
 
@@ -393,7 +497,11 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
 
         // Act
         var result = await sut.ExecuteAsync(
-            new GetDirectDownloadUrlCommand(downloadTask.PlexServerId, downloadTask.FileLocationUrl),
+            new GetDirectDownloadUrlCommand(
+                downloadTask.PlexServerId,
+                downloadTask.PlexLibraryId,
+                downloadTask.FileLocationUrl
+            ),
             CancellationToken
         );
 
@@ -430,7 +538,11 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
 
         // Act
         var result = await sut.ExecuteAsync(
-            new GetDirectDownloadUrlCommand(downloadTask.PlexServerId, downloadTask.FileLocationUrl),
+            new GetDirectDownloadUrlCommand(
+                downloadTask.PlexServerId,
+                downloadTask.PlexLibraryId,
+                downloadTask.FileLocationUrl
+            ),
             CancellationToken
         );
 
@@ -465,7 +577,11 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
 
         // Act
         var executeTask = sut.ExecuteAsync(
-            new GetDirectDownloadUrlCommand(downloadTask.PlexServerId, downloadTask.FileLocationUrl),
+            new GetDirectDownloadUrlCommand(
+                downloadTask.PlexServerId,
+                downloadTask.PlexLibraryId,
+                downloadTask.FileLocationUrl
+            ),
             CancellationToken
         );
 
@@ -507,7 +623,10 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
         if (fallback)
             handler.DefaultProbeResult.SetResult(HttpStatusCode.Forbidden);
         var execution = CreateSut()
-            .ExecuteAsync(new GetDirectDownloadUrlCommand(file.PlexServerId, file.FileLocationUrl), caller.Token);
+            .ExecuteAsync(
+                new GetDirectDownloadUrlCommand(file.PlexServerId, file.PlexLibraryId, file.FileLocationUrl),
+                caller.Token
+            );
         await Task.WhenAll(handler.DefaultProbeStarted.Task, handler.FallbackProbeStarted.Task)
             .WaitAsync(CancellationToken);
         var selected = fallback ? handler.FallbackProbeResult : handler.DefaultProbeResult;
@@ -554,7 +673,11 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
 
         // Act
         var result = await sut.ExecuteAsync(
-            new GetDirectDownloadUrlCommand(downloadTask.PlexServerId, downloadTask.FileLocationUrl),
+            new GetDirectDownloadUrlCommand(
+                downloadTask.PlexServerId,
+                downloadTask.PlexLibraryId,
+                downloadTask.FileLocationUrl
+            ),
             CancellationToken
         );
 
@@ -586,7 +709,8 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
     {
         private readonly Queue<HttpStatusCode> _statuses = new(statuses);
 
-        public int RequestCount { get; private set; }
+        public List<string?> Tokens { get; } = [];
+        public int RequestCount => Tokens.Count;
         public string? InitialBody { get; init; }
         public string? FallbackBody { get; init; }
 
@@ -595,7 +719,7 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
             CancellationToken cancellationToken
         )
         {
-            RequestCount++;
+            Tokens.Add(System.Web.HttpUtility.ParseQueryString(request.RequestUri!.Query)["X-Plex-Token"]);
 
             if (_statuses.Count == 0)
             {

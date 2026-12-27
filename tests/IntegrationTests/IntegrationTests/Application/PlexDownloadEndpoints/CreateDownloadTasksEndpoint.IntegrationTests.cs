@@ -718,6 +718,11 @@ public class CreateDownloadTasksEndpointIntegrationTests : BaseIntegrationTests
         fileDto.Result.IsSuccess.ShouldBeTrue();
         fileDto.Result.Errors.Count.ShouldBe(0);
         fileDto.Result.Value.ShouldNotBeNull().Id.ShouldBe(files[0].Id);
+        var token = await finalContext.PlexAccountServers.Select(x => x.AuthToken).SingleAsync(CancellationToken);
+        System.Web.HttpUtility.ParseQueryString(new Uri(fileDto.Result.Value.DownloadUrl).Query)["X-Plex-Token"].ShouldBe(token);
+        var revoked = await finalContext.PlexAccountLibraries.Where(x => x.PlexLibraryId == library.Id)
+            .ExecuteDeleteAsync(CancellationToken);
+        revoked.ShouldBe(1);
 
         var detailUrl = $"{ApiRoutes.DownloadController}/detail/{files[0].Id}";
         using var detail = await client.GetAsync($"{detailUrl}?type=PhotoAsset", CancellationToken);
@@ -726,6 +731,7 @@ public class CreateDownloadTasksEndpointIntegrationTests : BaseIntegrationTests
         var task = body.RootElement.GetProperty("value");
         task.GetProperty("id").GetGuid().ShouldBe(files[0].Id);
         task.GetProperty("downloadTaskType").GetString().ShouldBe("PhotoAsset");
+        task.GetProperty("downloadUrl").GetString().ShouldBeEmpty();
         foreach (var invalid in new[] { "PhotoImage", "13", "Movie,TvShow", "Movie&type=TvShow" })
         {
             using var rejected = await client.GetAsync($"{detailUrl}?type={invalid}", CancellationToken);

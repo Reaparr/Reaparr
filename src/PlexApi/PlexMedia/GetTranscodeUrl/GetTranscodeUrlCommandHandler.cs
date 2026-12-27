@@ -47,21 +47,27 @@ public class GetTranscodeUrlCommandHandler : ICommandHandler<GetTranscodeUrlComm
         var plexServerConnection = plexServerConnectionResult.Value;
         var plexServer = plexServerConnection.PlexServer;
 
-        var tokenResult = await _dbContext.GetPlexServerTokenAsync(plexServerId, cancellationToken);
-        if (tokenResult.IsFailed)
+        var plexLibraryId = command.DownloadTaskKey.PlexLibraryId;
+        var decision = new GetDashTranscodeDecisionCommand(plexServerId, plexLibraryId, command.DecisionRequest);
+        var decisionResult = await _commandExecutor.Send(decision, cancellationToken);
+        if (decisionResult.IsCancelledOrFailed)
+            return decisionResult.ToResult();
+
+        var decisionSummary = decisionResult.Value;
+        // The manifest belongs to the account that opened this session. Never switch accounts mid-session.
+        var tokenResult = await _dbContext.GetPlexLibraryTokenAsync(
+            plexServerId,
+            plexLibraryId,
+            cancellationToken,
+            decisionSummary.PlexAccountId
+        );
+        if (tokenResult.IsCancelledOrFailed)
         {
             _log.Here().Error("Could not find a valid token for server {ServerName}", plexServer?.Name ?? "Unknown");
             return tokenResult.ToResult();
         }
 
         var token = tokenResult.Value.AuthToken;
-
-        var decision = new GetDashTranscodeDecisionCommand(plexServerId, command.DecisionRequest);
-        var decisionResult = await _commandExecutor.Send(decision, cancellationToken);
-        if (decisionResult.IsCancelledOrFailed)
-            return decisionResult.ToResult();
-
-        var decisionSummary = decisionResult.Value;
         var playbackSessionId = Guid.NewGuid().ToString();
         var playbackId = Guid.NewGuid().ToString();
 

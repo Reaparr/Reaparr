@@ -665,7 +665,10 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         var executor = Mock.Mock<ICommandExecutor>();
         executor
             .Setup(x =>
-                x.Send(new GetDirectDownloadUrlCommand(task.PlexServerId, task.FileLocationUrl), CancellationToken)
+                x.Send(
+                    new GetDirectDownloadUrlCommand(task.PlexServerId, task.PlexLibraryId, task.FileLocationUrl),
+                    CancellationToken
+                )
             )
             .ReturnsAsync(
                 Result.Ok(
@@ -2934,7 +2937,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         await SetupDatabase(99987, config =>
         {
             config.PlexServerCount = 1;
-            config.PlexAccountCount = 1;
+            config.PlexAccountCount = 2;
             config.MovieDownloadTasksCount = 1;
         });
 
@@ -2957,6 +2960,30 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
 
         SetupSpeedLimitMocks(serverMachineIdentifier);
         SetupCommandExecutor();
+        var secondary = await IDbContext.PlexAccounts.OrderBy(x => x.Id).LastAsync(CancellationToken);
+        await IDbContext
+            .PlexAccounts.Where(x => x.Id == secondary.Id)
+            .ExecuteUpdateAsync(update => update.SetProperty(x => x.IsMain, false), CancellationToken);
+        await IDbContext.PlexAccountServers.ExecuteUpdateAsync(
+            update =>
+                update.SetProperty(x => x.AuthToken, x => x.PlexAccountId == secondary.Id ? "secondary" : "owner"),
+            CancellationToken
+        );
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<GetDirectDownloadUrlCommand>(), It.IsAny<CancellationToken>()))
+            .Returns<ICommand<Result<GetDirectDownloadUrlResult>>, CancellationToken>(
+                async (request, ct) =>
+                {
+                    var command = request.ShouldBeOfType<GetDirectDownloadUrlCommand>();
+                    var url = await IDbContext.GetDownloadUrl(
+                        command.PlexServerId,
+                        command.PlexLibraryId,
+                        command.FileLocationUrl,
+                        ct
+                    );
+                    return url.Map(x => new GetDirectDownloadUrlResult(x.DownloadUrl, x.plexServerToken));
+                }
+            );
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
                 x.OnStatusChangedAsync(
@@ -3043,6 +3070,12 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         var startTask = sut.Start(downloadTask.ToKey(), CancellationToken);
         var timer = await clock.NextTimerAsync(CancellationToken);
         timer.DueTime.ShouldBe(TimeSpan.FromSeconds(3));
+        var removed = await IDbContext
+            .PlexAccountLibraries.Where(x =>
+                x.PlexLibraryId == downloadTask.PlexLibraryId && x.PlexAccountId == secondary.Id
+            )
+            .ExecuteDeleteAsync(CancellationToken);
+        removed.ShouldBe(1);
         timer.Advance(TimeSpan.FromMilliseconds(2999));
         downloadServiceMock.Verify(
             x => x.DownloadFileTaskAsync(It.IsAny<DownloadPackage>(), It.IsAny<CancellationToken>()),
@@ -3066,6 +3099,16 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         resumedPackages.Count.ShouldBe(1);
         resumedPackages[0].SaveProgress.ShouldBe(package.SaveProgress);
         resumedPackages[0].Chunks.Single().Position.ShouldBe(package.Chunks.Single().Position);
+        downloadServiceMock.Verify(
+            x =>
+                x.DownloadFileTaskAsync(
+                    It.Is<string>(url => url.Contains("X-Plex-Token=secondary")),
+                    It.IsAny<string>(),
+                    It.IsAny<CancellationToken>()
+                ),
+            Times.Once()
+        );
+        resumedPackages[0].Urls.Single().ShouldContain("X-Plex-Token=owner");
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x => x.Send(It.IsAny<GetDirectDownloadUrlCommand>(), It.IsAny<CancellationToken>()),

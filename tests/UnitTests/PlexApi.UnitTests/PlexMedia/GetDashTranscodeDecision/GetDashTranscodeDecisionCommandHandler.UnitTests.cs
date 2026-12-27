@@ -2,7 +2,6 @@ using System.Net;
 using LukeHagar.PlexAPI.SDK.Models.Components;
 using Moq.Protected;
 using Reaparr.Application.Contracts;
-using Reaparr.Data.Contracts;
 using Reaparr.PlexApi.Contracts;
 using Serilog.Events;
 using Serilog.Sinks.TestCorrelator;
@@ -11,8 +10,8 @@ namespace Reaparr.PlexApi.UnitTests;
 
 public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetDashTranscodeDecisionCommandHandler>
 {
-    private static GetDashTranscodeDecisionCommand CreateCommand(int plexServerId) =>
-        new(plexServerId, new TranscodeDecisionRequest(56828, 71, 83));
+    private GetDashTranscodeDecisionCommand CreateCommand(int plexServerId) =>
+        new(plexServerId, IDbContext.PlexLibraries.Single().Id, new TranscodeDecisionRequest(56828, 71, 83));
 
     private IDisposable SetupFactory(
         HttpStatusCode status,
@@ -68,6 +67,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         {
             config.PlexServerCount = 1;
             config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
         });
         var server = await IDbContext.PlexServers.SingleAsync(CancellationToken);
         var paths = new List<string>();
@@ -99,7 +99,11 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
     public async Task ShouldReturnFailedResult_WhenPlexServerHasNoToken()
     {
         // Arrange
-        await SetupDatabase(4101, config => config.PlexServerCount = 1);
+        await SetupDatabase(4101, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 1;
+        });
         var dbContext = IDbContext;
 
         var plexServer = await dbContext.PlexServers.FirstOrDefaultAsync(CancellationToken);
@@ -112,7 +116,8 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.ShouldContain(x => x.Message.Contains("authenticationToken"));
+        result.Errors.Count.ShouldBe(1);
+        result.HasPlex401UnauthorizedError().ShouldBeTrue();
         Mock.Mock<IEventPublisher>()
             .Verify(
                 x =>
@@ -140,6 +145,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         {
             config.PlexServerCount = 1;
             config.PlexAccountCount = 2;
+            config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
         var plexServer = await dbContext.PlexServers.SingleAsync(CancellationToken);
@@ -160,13 +166,14 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
             .PlexAccountServers.Include(x => x.PlexAccount)
             .OrderBy(x => x.PlexAccountId)
             .ToListAsync(CancellationToken);
-        var selectedAccount = await dbContext.GetPlexServerTokenAsync(plexServer.Id, CancellationToken);
-        selectedAccount.IsSuccess.ShouldBeTrue();
-        selectedAccount.Errors.Count.ShouldBe(0);
-        var selectedAccountServer = accountServers.First(x => !x.PlexAccount!.IsMain);
-        var otherAccountServer = accountServers.Single(x => x.PlexAccountId != selectedAccountServer.PlexAccountId);
-        var selectedAccountId = selectedAccount.Value.PlexAccountId;
-        var selectedDisplayName = selectedAccount.Value.PlexAccountDisplayName;
+        var otherAccountServer = accountServers.Single(x => x.PlexAccountId == selectedId);
+        var selectedAccountServer = accountServers.Single(x => x.PlexAccountId != selectedId);
+        var removed = await dbContext
+            .PlexAccountLibraries.Where(x => x.PlexAccountId == selectedId)
+            .ExecuteDeleteAsync(CancellationToken);
+        removed.ShouldBe(1);
+        var selectedAccountId = selectedAccountServer.PlexAccountId;
+        var selectedDisplayName = selectedAccountServer.PlexAccount!.DisplayName;
         var savedAccountStates = await dbContext
             .PlexAccounts.OrderBy(x => x.Id)
             .Select(x => new
@@ -248,6 +255,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         {
             config.PlexServerCount = 1;
             config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
         var plexServer = await dbContext.PlexServers.SingleAsync(CancellationToken);
@@ -282,6 +290,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         {
             config.PlexServerCount = 1;
             config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
         var plexServer = await dbContext.PlexServers.SingleAsync(CancellationToken);
@@ -324,6 +333,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         {
             config.PlexServerCount = 1;
             config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
         });
         var server = await IDbContext.PlexServers.SingleAsync(CancellationToken);
         const string reason = "You have too many active streams.";
@@ -359,6 +369,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         {
             config.PlexServerCount = 1;
             config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
 
@@ -389,6 +400,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         {
             config.PlexServerCount = 1;
             config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
 
@@ -434,6 +446,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         {
             config.PlexServerCount = 1;
             config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
 
@@ -563,6 +576,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         {
             config.PlexServerCount = 1;
             config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
 
@@ -592,6 +606,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         {
             config.PlexServerCount = 1;
             config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
 
@@ -652,6 +667,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         {
             config.PlexServerCount = 1;
             config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
 
@@ -685,6 +701,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         {
             config.PlexServerCount = 1;
             config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
 
@@ -718,6 +735,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         {
             config.PlexServerCount = 1;
             config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
 
@@ -757,6 +775,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         {
             config.PlexServerCount = 1;
             config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
 
@@ -791,6 +810,7 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
         {
             config.PlexServerCount = 1;
             config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
         });
         var dbContext = IDbContext;
 

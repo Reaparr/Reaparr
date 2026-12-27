@@ -10,7 +10,7 @@ internal sealed class PlexPassRequiredError() : Error("Downloading requires a Re
 /// </summary>
 public record GetDirectDownloadUrlResult(string DownloadUrl, PlexServerToken PlexServerToken);
 
-public record GetDirectDownloadUrlCommand(int PlexServerId, string FileLocationUrl)
+public record GetDirectDownloadUrlCommand(int PlexServerId, int PlexLibraryId, string FileLocationUrl)
     : ICommand<Result<GetDirectDownloadUrlResult>>;
 
 public class GetDirectDownloadUrlCommandValidator : AbstractValidator<GetDirectDownloadUrlCommand>
@@ -18,6 +18,7 @@ public class GetDirectDownloadUrlCommandValidator : AbstractValidator<GetDirectD
     public GetDirectDownloadUrlCommandValidator()
     {
         RuleFor(x => x.PlexServerId).GreaterThan(0);
+        RuleFor(x => x.PlexLibraryId).GreaterThan(0);
         RuleFor(x => x.FileLocationUrl).NotEmpty();
     }
 }
@@ -52,6 +53,7 @@ public class GetDirectDownloadUrlCommandHandler
     {
         var downloadUrlResult = await _dbContext.GetDownloadUrl(
             command.PlexServerId,
+            command.PlexLibraryId,
             command.FileLocationUrl,
             cancellationToken
         );

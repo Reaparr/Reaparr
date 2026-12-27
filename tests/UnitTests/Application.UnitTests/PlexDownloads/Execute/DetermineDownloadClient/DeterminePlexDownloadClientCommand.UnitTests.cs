@@ -58,7 +58,9 @@ public class DeterminePlexDownloadClientCommandUnitTests : BaseCommandUnitTest<D
             .Setup(x =>
                 x.Send(
                     It.Is<GetDashTranscodeDecisionCommand>(c =>
-                        c.PlexServerId == downloadTask.PlexServerId && c.DecisionRequest == selection
+                        c.PlexServerId == downloadTask.PlexServerId
+                        && c.PlexLibraryId == downloadTask.PlexLibraryId
+                        && c.DecisionRequest == selection
                     ),
                     It.IsAny<CancellationToken>()
                 )
@@ -69,6 +71,7 @@ public class DeterminePlexDownloadClientCommandUnitTests : BaseCommandUnitTest<D
                     {
                         MediaIndex = 1,
                         PartIndex = 2,
+                        PlexAccountId = 1,
                         GeneralDecisionCode = "1000",
                         GeneralDecisionText = "Direct play",
                         TranscodeDecisionCode = "1000",
@@ -118,7 +121,9 @@ public class DeterminePlexDownloadClientCommandUnitTests : BaseCommandUnitTest<D
             .Setup(x =>
                 x.Send(
                     It.Is<GetDashTranscodeDecisionCommand>(c =>
-                        c.PlexServerId == downloadTask.PlexServerId && c.DecisionRequest == selection
+                        c.PlexServerId == downloadTask.PlexServerId
+                        && c.PlexLibraryId == downloadTask.PlexLibraryId
+                        && c.DecisionRequest == selection
                     ),
                     It.IsAny<CancellationToken>()
                 )
@@ -129,6 +134,7 @@ public class DeterminePlexDownloadClientCommandUnitTests : BaseCommandUnitTest<D
                     {
                         MediaIndex = 1,
                         PartIndex = 2,
+                        PlexAccountId = 1,
                         GeneralDecisionCode = "1000",
                         GeneralDecisionText = "Transcode",
                         TranscodeDecisionCode = "1001",
@@ -178,7 +184,9 @@ public class DeterminePlexDownloadClientCommandUnitTests : BaseCommandUnitTest<D
             .Setup(x =>
                 x.Send(
                     It.Is<GetDashTranscodeDecisionCommand>(c =>
-                        c.PlexServerId == downloadTask.PlexServerId && c.DecisionRequest == selection
+                        c.PlexServerId == downloadTask.PlexServerId
+                        && c.PlexLibraryId == downloadTask.PlexLibraryId
+                        && c.DecisionRequest == selection
                     ),
                     It.IsAny<CancellationToken>()
                 )

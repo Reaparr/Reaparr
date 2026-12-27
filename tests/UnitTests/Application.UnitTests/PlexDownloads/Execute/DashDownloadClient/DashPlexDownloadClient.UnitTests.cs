@@ -905,7 +905,9 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
     }
 
     [Test]
-    public async Task ShouldReturnFailedResult_WhenGetDashDownloadUrlFails()
+    [Arguments(false, DownloadStatus.SourceUnavailable)]
+    [Arguments(true, DownloadStatus.AuthError)]
+    public async Task ShouldReturnFailedResult_WhenGetDashDownloadUrlFails(bool missingGrant, DownloadStatus expected)
     {
         await SetupDatabase(12003, config =>
         {
@@ -916,7 +918,10 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
 
         var downloadTask = await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
 
-        SetupCommandExecutor(Result.Fail<GetTranscodeUrlResult>("Could not get DASH URL"));
+        var failure = missingGrant
+            ? Result.Fail("No authorized Plex account").AddPlex401UnauthorizedError()
+            : Result.Fail("Could not get DASH URL");
+        SetupCommandExecutor(failure.ToResult<GetTranscodeUrlResult>());
 
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
@@ -957,6 +962,19 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         var result = await sut.Start(downloadTask.ToKey(), CancellationToken);
 
         result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        result.HasPlex401UnauthorizedError().ShouldBe(missingGrant);
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Verify(
+                x =>
+                    x.OnStatusChangedAsync(
+                        downloadTask.ToKey(),
+                        expected,
+                        It.Is<Result>(r => r.HasPlex401UnauthorizedError() == missingGrant),
+                        CancellationToken.None
+                    ),
+                Times.Once()
+            );
         dashWrapperMock.Verify(x => x.StartAsync(It.IsAny<DashMpdCliOptions>()), Times.Never());
         Mock.Mock<ICommandExecutor>()
             .Verify(

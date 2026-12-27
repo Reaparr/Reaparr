@@ -140,18 +140,23 @@ public static partial class DbContextExtensions
         this IReaparrDbContext dbContext,
         int plexServerId,
         int plexLibraryId,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        int? plexAccountId = null
     )
     {
-        var token = await dbContext
-            .PlexAccountServers.WhereHasSyncToken()
-            .Where(link => link.PlexServerId == plexServerId && link.PlexServer!.IsEnabled)
+        var accounts = dbContext.PlexAccountServers.WhereHasSyncToken();
+        if (plexAccountId.HasValue)
+            accounts = accounts.Where(link => link.PlexAccountId == plexAccountId.Value);
+
+        var token = await accounts
             .Where(link =>
-                dbContext.PlexAccountLibraries.Any(access =>
-                    access.PlexAccountId == link.PlexAccountId
-                    && access.PlexServerId == link.PlexServerId
+                link.PlexServerId == plexServerId
+                && link.PlexServer!.IsEnabled
+                && dbContext.PlexAccountLibraries.Any(access =>
+                    access.PlexServerId == plexServerId
                     && access.PlexLibraryId == plexLibraryId
-                    && access.PlexLibrary!.PlexServerId == link.PlexServerId
+                    && access.PlexLibrary!.PlexServerId == plexServerId
+                    && access.PlexAccountId == link.PlexAccountId
                 )
             )
             .OrderBy(link => link.PlexAccount!.IsMain)
@@ -169,7 +174,7 @@ public static partial class DbContextExtensions
 
         return Result
             .Fail(
-                "No eligible account has access to PlexLibrary {PlexLibraryId} on PlexServer {PlexServerId}",
+                "No authorized Plex account for library {PlexLibraryId} on server {PlexServerId}. Refresh library access.",
                 plexLibraryId,
                 plexServerId
             )
