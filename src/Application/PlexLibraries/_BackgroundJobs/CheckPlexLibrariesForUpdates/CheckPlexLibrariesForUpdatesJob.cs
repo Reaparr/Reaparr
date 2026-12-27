@@ -87,7 +87,7 @@ public class CheckPlexLibrariesForUpdatesJob : IJob
 
                 // Deferred grants persist ResumePending. A later cancellation can supersede the in-memory report.
                 var pending = _dbContext.LibrarySyncJobQueues.WherePendingSync(FrozenSet<int>.Empty);
-                var libraryIds = await _dbContext.ToListInIdBatchesAsync<int, int>(
+                var libraryIds = await _dbContext.ToListInIdBatchesAsync(
                     refreshedIds,
                     (db, ids) =>
                         db
