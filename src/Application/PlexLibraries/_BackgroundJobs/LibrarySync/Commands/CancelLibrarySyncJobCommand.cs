@@ -1,6 +1,6 @@
 namespace Reaparr.Application;
 
-public record CancelLibrarySyncJobCommand(int PlexLibraryId) : ICommand<Result>
+public record CancelLibrarySyncJobCommand(int PlexLibraryId, bool UserInitiated = false) : ICommand<Result>
 {
     public DateTime? ExpectedCreatedAt { get; init; }
 }
@@ -108,7 +108,8 @@ public class CancelLibrarySyncJobCommandHandler : ICommandHandler<CancelLibraryS
             _telemetry.LibrarySyncCancellationProcessed(queueItem, completionResult, interrupted);
             return completionResult.LogIfFailed();
         }
-        // CreatedAt identifies this queue admission; do not cancel a newer request.
+        // A full refresh can promote a queued request without changing its admission timestamp.
+        var cancelQueuedRequest = command.UserInitiated && queueItem.Status == LibrarySyncJobStatus.Queued;
         // The dispatcher may have claimed this admission before we deleted its pending trigger.
         // Without evidence of the claim, leave a later execution alone.
         var canReconcileProcessing = queueItem.Status == LibrarySyncJobStatus.Processing || interrupted || deleted;
@@ -117,16 +118,27 @@ public class CancelLibrarySyncJobCommandHandler : ICommandHandler<CancelLibraryS
                 x.PlexServerId == serverId && x.PlexLibraryId == plexLibraryId && x.CreatedAt == createdAt
             )
             .Where(x =>
-                x.Status == LibrarySyncJobStatus.Queued
-                || (canReconcileProcessing && x.Status == LibrarySyncJobStatus.Processing)
+                (
+                    x.Status == LibrarySyncJobStatus.Queued
+                    && (!cancelQueuedRequest || x.ForceMediaRefresh == queueItem.ForceMediaRefresh)
+                ) || (canReconcileProcessing && x.Status == LibrarySyncJobStatus.Processing)
             )
             .ExecuteUpdateAsync(
                 s =>
+                {
                     s.SetProperty(x => x.Status, LibrarySyncJobStatus.Cancelled)
                         .SetProperty(x => x.CompletedAt, DateTime.UtcNow)
                         .SetProperty(x => x.ErrorMessage, (string?)null)
                         .SetProperty(x => x.IsServerOffline, false)
-                        .SetProperty(x => x.ResumePending, false),
+                        .SetProperty(x => x.ResumePending, false);
+
+                    // A suspended or already started reset must still run on retry. Check for a claim during the wait.
+                    if (cancelQueuedRequest && queueItem.ForceMediaRefresh)
+                        s.SetProperty(
+                            x => x.ForceMediaRefresh,
+                            x => x.Status != LibrarySyncJobStatus.Queued && x.ForceMediaRefresh
+                        );
+                },
                 cancellationToken: CancellationToken.None
             );
         if (cancelled != 1)

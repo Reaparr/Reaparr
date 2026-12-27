@@ -31,6 +31,7 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
                 CompletedAt = completedAt,
                 ErrorMessage = "Retained sync history",
                 IsServerOffline = true,
+                ForceMediaRefresh = true,
             }
         );
         await dbContext.SaveChangesAsync(CancellationToken);
@@ -59,13 +60,14 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
         );
 
         // Act
-        var result = await TestHandlerExecuteAsync(new CancelLibrarySyncJobCommand(library.Id));
+        var result = await TestHandlerExecuteAsync(new CancelLibrarySyncJobCommand(library.Id, UserInitiated: true));
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
         var retainedHistory = await dbContext.LibrarySyncJobQueues.AsNoTracking().SingleAsync(CancellationToken);
         retainedHistory.Status.ShouldBe(status);
+        retainedHistory.ForceMediaRefresh.ShouldBeTrue();
         retainedHistory.ResumePending.ShouldBeFalse();
         retainedHistory.CompletedAt.ShouldBe(completedAt);
         retainedHistory.ErrorMessage.ShouldBe("Retained sync history");
@@ -115,7 +117,9 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
     }
 
     [Test]
-    public async Task ShouldCancelProcessingJob_WhenQuartzInterruptCompletesExecution()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldCancelProcessingJob_WhenQuartzInterruptCompletesExecution(bool userInitiated)
     {
         // Arrange
         await SetupDatabase(3104, config =>
@@ -138,6 +142,7 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
                 StartedAt = startedAt,
                 ErrorMessage = "Stale processing details",
                 IsServerOffline = true,
+                ForceMediaRefresh = true,
             },
             CancellationToken
         );
@@ -172,7 +177,9 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
 
         // Act
         var result = await TestHandlerExecuteAsync(
-            new CancelLibrarySyncJobCommand(library.Id) { ExpectedCreatedAt = createdAt }
+            userInitiated
+                ? new CancelLibrarySyncJobCommand(library.Id, UserInitiated: true)
+                : new CancelLibrarySyncJobCommand(library.Id) { ExpectedCreatedAt = createdAt }
         );
 
         // Assert
@@ -181,6 +188,7 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
         var updatedQueueItem = await dbContext.LibrarySyncJobQueues.AsNoTracking().SingleAsync(CancellationToken);
         updatedQueueItem.PlexLibraryId.ShouldBe(library.Id);
         updatedQueueItem.Status.ShouldBe(LibrarySyncJobStatus.Cancelled);
+        updatedQueueItem.ForceMediaRefresh.ShouldBeTrue();
         updatedQueueItem.CreatedAt.ShouldBe(createdAt);
         updatedQueueItem.StartedAt.ShouldBe(startedAt);
         updatedQueueItem.CompletedAt.ShouldNotBeNull();
@@ -384,7 +392,7 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
                 IsServerOffline = true,
             }
         );
-        var command = new CancelLibrarySyncJobCommand(library.Id);
+        var command = new CancelLibrarySyncJobCommand(library.Id, UserInitiated: true);
         var jobKey = LibrarySyncJob.GetJobKey(library.PlexServerId, library.Id, createdAt);
         Mock.Mock<IScheduler>()
             .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
@@ -427,6 +435,7 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
         updatedQueueItem.PlexLibraryId.ShouldBe(library.Id);
         updatedQueueItem.Status.ShouldBe(LibrarySyncJobStatus.Cancelled);
         updatedQueueItem.CreatedAt.ShouldBe(queueItem.CreatedAt);
+        updatedQueueItem.ForceMediaRefresh.ShouldBeFalse();
         updatedQueueItem.StartedAt.ShouldBeNull();
         updatedQueueItem.CompletedAt.ShouldNotBeNull();
         updatedQueueItem.ErrorMessage.ShouldBeNull();
@@ -437,7 +446,10 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
     }
 
     [Test]
-    public async Task ShouldNotCancelNewerProcessingExecution_WhenQueuedJobIsClaimedAfterDeletion()
+    [Arguments(LibrarySyncJobStatus.Processing, false)]
+    [Arguments(LibrarySyncJobStatus.Queued, false)]
+    [Arguments(LibrarySyncJobStatus.Queued, true)]
+    public async Task ShouldPreserveNewerWork_WhenQueuedJobChangesDuringCancellation(LibrarySyncJobStatus nextStatus, bool promoteInPlace)
     {
         // Arrange
         await SetupDatabase(3107, config =>
@@ -448,7 +460,8 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
         var dbContext = IDbContext;
         var library = dbContext.PlexLibraries.Single();
         var createdAt = new DateTime(2026, 10, 3, 12, 0, 0, DateTimeKind.Utc);
-        var startedAt = createdAt.AddMinutes(1);
+        var nextAdmission = nextStatus == LibrarySyncJobStatus.Queued && !promoteInPlace ? createdAt.AddMinutes(1) : createdAt;
+        DateTime? startedAt = nextStatus == LibrarySyncJobStatus.Processing ? createdAt.AddMinutes(1) : null;
         await dbContext.LibrarySyncJobQueues.AddAsync(
             new LibrarySyncJobQueue
             {
@@ -457,6 +470,7 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
                 Priority = 1,
                 Status = LibrarySyncJobStatus.Queued,
                 CreatedAt = createdAt,
+                ForceMediaRefresh = !promoteInPlace,
             },
             CancellationToken
         );
@@ -485,7 +499,9 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
                         )
                         .ExecuteUpdateAsync(
                             s =>
-                                s.SetProperty(x => x.Status, LibrarySyncJobStatus.Processing)
+                                s.SetProperty(x => x.Status, nextStatus)
+                                    .SetProperty(x => x.CreatedAt, nextAdmission)
+                                    .SetProperty(x => x.ForceMediaRefresh, true)
                                     .SetProperty(x => x.StartedAt, startedAt),
                             CancellationToken.None
                         );
@@ -495,15 +511,16 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
             .Verifiable(Times.Once());
 
         // Act
-        var result = await TestHandlerExecuteAsync(new CancelLibrarySyncJobCommand(library.Id));
+        var result = await TestHandlerExecuteAsync(new CancelLibrarySyncJobCommand(library.Id, UserInitiated: true));
 
         // Assert
         result.IsFailed.ShouldBeTrue();
         result.IsCancelled.ShouldBeFalse();
         result.Errors.Count.ShouldBe(1);
         var retainedExecution = await dbContext.LibrarySyncJobQueues.AsNoTracking().SingleAsync(CancellationToken);
-        retainedExecution.Status.ShouldBe(LibrarySyncJobStatus.Processing);
-        retainedExecution.CreatedAt.ShouldBe(createdAt);
+        retainedExecution.Status.ShouldBe(nextStatus);
+        retainedExecution.CreatedAt.ShouldBe(nextAdmission);
+        retainedExecution.ForceMediaRefresh.ShouldBeTrue();
         retainedExecution.StartedAt.ShouldBe(startedAt);
         retainedExecution.CompletedAt.ShouldBeNull();
         Mock.Mock<IScheduler>().Verify(x => x.Interrupt(jobKey, It.IsAny<CancellationToken>()), Times.Exactly(2));
@@ -513,7 +530,9 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
     }
 
     [Test]
-    public async Task ShouldCancelProcessingJob_WhenDeletionRaceInterruptsExecution()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldCancelProcessingJob_WhenDeletionRaceInterruptsExecution(bool claimedDuringWait)
     {
         // Arrange
         await SetupDatabase(3101, config =>
@@ -530,13 +549,14 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
             PlexServerId = library.PlexServerId,
             PlexLibraryId = library.Id,
             Priority = 1,
-            Status = LibrarySyncJobStatus.Processing,
+            Status = claimedDuringWait ? LibrarySyncJobStatus.Queued : LibrarySyncJobStatus.Processing,
             CreatedAt = createdAt,
-            StartedAt = startedAt,
+            StartedAt = claimedDuringWait ? null : startedAt,
+            ForceMediaRefresh = true,
         };
         await dbContext.LibrarySyncJobQueues.AddAsync(queueItem, CancellationToken);
         await dbContext.SaveChangesAsync(CancellationToken);
-        var command = new CancelLibrarySyncJobCommand(library.Id);
+        var command = new CancelLibrarySyncJobCommand(library.Id, UserInitiated: true);
         var jobKey = LibrarySyncJob.GetJobKey(library.PlexServerId, library.Id, createdAt);
 
         Mock.Mock<IScheduler>()
@@ -548,7 +568,15 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
             .ReturnsAsync(true);
         Mock.Mock<IScheduler>()
             .Setup(x => x.DeleteJob(jobKey, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(false)
+            .Returns(async () =>
+            {
+                if (claimedDuringWait)
+                    await dbContext.LibrarySyncJobQueues.ExecuteUpdateAsync(
+                        s => s.SetProperty(x => x.Status, LibrarySyncJobStatus.Processing).SetProperty(x => x.StartedAt, startedAt),
+                        CancellationToken
+                    );
+                return false;
+            })
             .Verifiable(Times.Once());
         Mock.Mock<IScheduler>()
             .Setup(x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), It.IsAny<CancellationToken>()))
@@ -583,6 +611,7 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
         updatedQueueItem.CompletedAt.ShouldNotBeNull();
         updatedQueueItem.ErrorMessage.ShouldBeNull();
         updatedQueueItem.IsServerOffline.ShouldBeFalse();
+        updatedQueueItem.ForceMediaRefresh.ShouldBeTrue();
         Mock.Mock<IScheduler>().Verify(x => x.Interrupt(jobKey, It.IsAny<CancellationToken>()), Times.Exactly(2));
         Mock.Mock<IScheduler>().Verify();
         Mock.Mock<ITelemetry>()
@@ -606,9 +635,11 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ShouldCancelOnlyTargetedLibrary_AndAdvanceQueue(bool claimedBeforeDeletion)
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task ShouldCancelOnlyTargetedLibrary_AndAdvanceQueue(bool userInitiated, bool claimedBeforeDeletion)
     {
         // Arrange
         await SetupDatabase(3103, config =>
@@ -632,6 +663,7 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
                             Priority = index + 1,
                             Status = LibrarySyncJobStatus.Queued,
                             CreatedAt = createdAt,
+                            ForceMediaRefresh = true,
                         }
                 )
                 .ToList(),
@@ -644,11 +676,11 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
         var queueItemsBeforeCancellation = await dbContext
             .LibrarySyncJobQueues.AsNoTracking()
             .OrderBy(x => x.PlexLibraryId)
-            .Select(x => new { x.PlexLibraryId, x.Status })
+            .Select(x => new { x.PlexLibraryId, x.Status, x.ForceMediaRefresh })
             .ToListAsync(CancellationToken);
         queueItemsBeforeCancellation.ShouldBe([
-            new { PlexLibraryId = targetLibrary.Id, Status = LibrarySyncJobStatus.Queued },
-            new { PlexLibraryId = retainedLibrary.Id, Status = LibrarySyncJobStatus.Queued },
+            new { PlexLibraryId = targetLibrary.Id, Status = LibrarySyncJobStatus.Queued, ForceMediaRefresh = true },
+            new { PlexLibraryId = retainedLibrary.Id, Status = LibrarySyncJobStatus.Queued, ForceMediaRefresh = true },
         ]);
         var jobKey = LibrarySyncJob.GetJobKey(targetLibrary.PlexServerId, targetLibrary.Id, createdAt);
         Mock.Mock<IScheduler>()
@@ -696,7 +728,7 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
             .Verifiable(Times.Once());
 
         // Act
-        var result = await TestHandlerExecuteAsync(new CancelLibrarySyncJobCommand(targetLibrary.Id));
+        var result = await TestHandlerExecuteAsync(new CancelLibrarySyncJobCommand(targetLibrary.Id, userInitiated));
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
@@ -711,8 +743,10 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
                 (targetLibrary.Id, 1, LibrarySyncJobStatus.Cancelled, createdAt),
                 (retainedLibrary.Id, 2, LibrarySyncJobStatus.Queued, createdAt),
             ]);
+        queueItems[0].ForceMediaRefresh.ShouldBe(!userInitiated || claimedBeforeDeletion);
         queueItems[0].StartedAt.ShouldBe(claimedBeforeDeletion ? startedAt : null);
         queueItems[0].CompletedAt.ShouldNotBeNull();
+        queueItems[1].ForceMediaRefresh.ShouldBeTrue();
         queueItems[1].StartedAt.ShouldBeNull();
         queueItems[1].CompletedAt.ShouldBeNull();
         Mock.Mock<IScheduler>().Verify();

@@ -36,7 +36,10 @@ public class CancelLibrarySyncEndpoint : Endpoint<CancelLibrarySyncEndpointReque
     {
         _log.Here().DebugApiCall(HttpContext, req);
 
-        var result = await _commandExecutor.Send(new CancelLibrarySyncJobCommand(req.PlexLibraryId), ct);
+        var result = await _commandExecutor.Send(
+            new CancelLibrarySyncJobCommand(req.PlexLibraryId, UserInitiated: true),
+            ct
+        );
 
         await Send.FluentResult(result, ct);
     }
