@@ -150,19 +150,8 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                 ensureDirectoryStopwatch.ElapsedMilliseconds
             );
 
-        if (ensureDirectoryResult.IsCancelled)
-            return ensureDirectoryResult;
-
-        if (ensureDirectoryResult.IsFailed)
-        {
-            var status =
-                DownloadDirectoryAccessDeniedError.IsAccessDenied(ensureDirectoryResult)
-                || ensureDirectoryResult.HasError<DownloadDirectoryInvalidPathError>()
-                    ? Domain.DownloadStatus.Paused
-                    : Domain.DownloadStatus.StorageError;
-            await SetDownloadStatusAsync(status, ensureDirectoryResult);
-            return ensureDirectoryResult;
-        }
+        if (ensureDirectoryResult.IsCancelledOrFailed)
+            return await DirectoryFailureAsync(ensureDirectoryResult);
 
         _reservation = await _outputs.TryReserveAsync(_dbContext, downloadTask, cancellationToken);
         if (_reservation is null)
@@ -330,21 +319,22 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                                 return failure;
                             }
 
+                            // A shortened file can still cover the saved offsets, but Downloader restarts it.
+                            var lostResumeSavings =
+                                requiredBytes.Value < downloadTask.DataTotal && artifact.Value < downloadTask.DataTotal;
+                            if (lostResumeSavings || (attempt > 0 && artifact.Value < 0))
+                            {
+                                var space = await EnsureDownloadDirectoryAsync(
+                                    downloadTask,
+                                    downloadTask.DataTotal,
+                                    token
+                                );
+                                if (space.IsCancelledOrFailed)
+                                    return await DirectoryFailureAsync(space);
+                            }
+
                             if (artifact.Value < 0)
                             {
-                                // A file may disappear between preflight and a transport retry. Never reuse the
-                                // smaller resume-space estimate or clear saved progress on an inaccessible drive.
-                                if (attempt > 0 || requiredBytes.Value < downloadTask.DataTotal)
-                                {
-                                    var space = await EnsureDownloadDirectoryAsync(
-                                        downloadTask,
-                                        downloadTask.DataTotal,
-                                        token
-                                    );
-                                    if (!space.IsSuccess)
-                                        return space;
-                                }
-
                                 var reset = await _downloadTaskUpdateDispatcher.ResetProgressAsync(
                                     downloadTaskKey,
                                     downloadTask.DataTotal,
@@ -470,6 +460,20 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
             );
 
         return result;
+
+        async Task<Result> DirectoryFailureAsync(Result failure)
+        {
+            if (!failure.IsCancelled)
+            {
+                var status =
+                    DownloadDirectoryAccessDeniedError.IsAccessDenied(failure)
+                    || failure.HasError<DownloadDirectoryInvalidPathError>()
+                        ? Domain.DownloadStatus.Paused
+                        : Domain.DownloadStatus.StorageError;
+                await SetDownloadStatusAsync(status, failure);
+            }
+            return failure;
+        }
     }
 
     private async Task PublishAccountInvalidatedFor401Async(
@@ -823,7 +827,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         var completedExists = _file.Exists(completedFilePath);
         var partialExists = _file.Exists(partialPath);
         // The move job consumes the temporary path first. Never verify one file and hand off another.
-        if (completedExists && partialExists)
+        if ((completedExists && partialExists) || (legacyPath is not null && _file.Exists(downloadFilePath)))
             return Result
                 .Fail<long>($"Both completed and partial files exist for {_filename}; refusing to move either.")
                 .LogError();

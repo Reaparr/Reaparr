@@ -1,6 +1,11 @@
 namespace Reaparr.Application;
 
-public record EnsureDownloadDirectoryCommand(string Directory, long FileSize) : ICommand<Result>;
+public record EnsureDownloadDirectoryCommand(string Directory, long FileSize) : ICommand<Result>
+{
+    // Portable task paths can represent Windows volumes that would be relative names on a Unix host.
+    internal static bool IsValidRoot(string path, bool isWindows) =>
+        path.IsValidDownloadRoot() && (isWindows || path.StartsWith('/'));
+}
 
 public class EnsureDownloadDirectoryCommandValidator : AbstractValidator<EnsureDownloadDirectoryCommand>
 {
@@ -73,10 +78,20 @@ public class EnsureDownloadDirectoryCommandHandler : ICommandHandler<EnsureDownl
     private readonly IPath _path;
     private readonly IDirectory _directory;
 
-    public EnsureDownloadDirectoryCommandHandler(IPath path, IDirectory directory)
+    private readonly IAppBuildInfo _appBuildInfo;
+    private readonly IDiskProvider _diskProvider;
+
+    public EnsureDownloadDirectoryCommandHandler(
+        IPath path,
+        IDirectory directory,
+        IAppBuildInfo appBuildInfo,
+        IDiskProvider diskProvider
+    )
     {
         _path = path;
         _directory = directory;
+        _appBuildInfo = appBuildInfo;
+        _diskProvider = diskProvider;
     }
 
     public Task<Result> ExecuteAsync(EnsureDownloadDirectoryCommand command, CancellationToken cancellationToken)
@@ -84,7 +99,7 @@ public class EnsureDownloadDirectoryCommandHandler : ICommandHandler<EnsureDownl
         var directory = command.Directory;
         var fileSize = command.FileSize;
 
-        if (!directory.IsValidDownloadRoot())
+        if (!EnsureDownloadDirectoryCommand.IsValidRoot(directory, _appBuildInfo.IsWindows))
             return Task.FromResult(Result.Fail(new DownloadDirectoryInvalidPathError(directory)).LogError());
 
         var createDirectoryResult = Result.Try(() => _directory.CreateDirectory(directory));
@@ -109,7 +124,7 @@ public class EnsureDownloadDirectoryCommandHandler : ICommandHandler<EnsureDownl
         if (fileSize == 0)
             return Task.FromResult(Result.Ok());
 
-        var availableSpace = _path.GetAvailableSpaceByDirectory(directory);
+        var availableSpace = _path.GetAvailableSpaceByDirectory(directory, _appBuildInfo, _diskProvider);
         if (availableSpace.IsFailed)
         {
             if (availableSpace.Errors.Any(error => error is InvalidCapacityPathError))

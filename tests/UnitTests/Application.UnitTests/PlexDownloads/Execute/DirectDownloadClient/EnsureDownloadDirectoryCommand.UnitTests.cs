@@ -126,10 +126,15 @@ public class EnsureDownloadDirectoryCommandUnitTests : BaseCommandUnitTest<Ensur
     [Arguments("relative/downloads")]
     [Arguments("/downloads/bad\0path")]
     [Arguments(@"\\server\..\Movies")]
-    public async Task ShouldRejectInvalidDirectoryWithoutRetrying(string directory)
+    [Arguments(@"C:\Media/Movies/Example", 0L)]
+    [Arguments(@"C:\Media/Movies/Example", 1024L)]
+    [Arguments(@"\\server\share/Movies/Example", 0L)]
+    [Arguments(@"\\server\share/Movies/Example", 1024L)]
+    public async Task ShouldRejectInvalidDirectoryWithoutRetrying(string directory, long fileSize = 0)
     {
         // Arrange
-        var command = new EnsureDownloadDirectoryCommand(directory, 0);
+        SetAppBuildInfo(build => build.CurrentOS = OperatingSystemPlatform.Linux);
+        var command = new EnsureDownloadDirectoryCommand(directory, fileSize);
 
         // Act
         var result = await TestHandlerExecuteAsync(command);
@@ -142,17 +147,20 @@ public class EnsureDownloadDirectoryCommandUnitTests : BaseCommandUnitTest<Ensur
             .Message.ShouldContain(directory);
         Mock.Mock<IDirectory>().Verify(x => x.CreateDirectory(It.IsAny<string>()), Times.Never());
         Mock.Mock<IPath>().VerifyGet(x => x.FileSystem, Times.Never());
+        Mock.Mock<IDiskProvider>().Verify(x => x.GetWindowsDirectoryCapacity(It.IsAny<string>()), Times.Never());
     }
 
     [Test]
-    public async Task ShouldExplainHowToResume_WhenDirectoryAccessIsDenied()
+    [Arguments(0L)]
+    [Arguments(100L)]
+    public async Task ShouldExplainHowToResume_WhenDirectoryAccessIsDenied(long size)
     {
         // Arrange
         const string directory = "/downloads/denied";
         Mock.Mock<IDirectory>().Setup(x => x.CreateDirectory(directory)).Throws(new UnauthorizedAccessException());
 
         // Act
-        var result = await TestHandlerExecuteAsync(new EnsureDownloadDirectoryCommand(directory, 100));
+        var result = await TestHandlerExecuteAsync(new EnsureDownloadDirectoryCommand(directory, size));
 
         // Assert
         result.IsFailed.ShouldBeTrue();
@@ -162,6 +170,7 @@ public class EnsureDownloadDirectoryCommandUnitTests : BaseCommandUnitTest<Ensur
         error.Message.ShouldContain("resume");
         Mock.Mock<IDirectory>().Verify(x => x.CreateDirectory(directory), Times.Once());
         Mock.Mock<IPath>().VerifyGet(x => x.FileSystem, Times.Never());
+        Mock.Mock<IDiskProvider>().Verify(x => x.GetWindowsDirectoryCapacity(It.IsAny<string>()), Times.Never());
     }
 
     [Test]
@@ -171,11 +180,11 @@ public class EnsureDownloadDirectoryCommandUnitTests : BaseCommandUnitTest<Ensur
         var directory = Path.Combine(Path.GetTempPath(), "downloads", "Movies");
         var command = new EnsureDownloadDirectoryCommand(directory, 1_000_000);
         var failure = new IOException("Volume unavailable");
-        var root = OperatingSystem.IsWindows() ? Path.GetPathRoot(directory)! : directory;
+        SetAppBuildInfo(build => build.CurrentOS = OperatingSystemPlatform.Linux);
         var drive = new Mock<IDriveInfo>(MockBehavior.Strict);
         drive.SetupGet(x => x.AvailableFreeSpace).Throws(failure);
         Mock.Mock<IDirectory>().Setup(x => x.CreateDirectory(directory)).Returns(new Mock<IDirectoryInfo>().Object);
-        Mock.Mock<IPath>().Setup(x => x.FileSystem.DriveInfo.New(root)).Returns(drive.Object);
+        Mock.Mock<IPath>().Setup(x => x.FileSystem.DriveInfo.New(directory)).Returns(drive.Object);
 
         // Act
         var result = await TestHandlerExecuteAsync(command);
@@ -194,11 +203,11 @@ public class EnsureDownloadDirectoryCommandUnitTests : BaseCommandUnitTest<Ensur
     {
         // Arrange
         var directory = Path.Combine(Path.GetTempPath(), "downloads", "restricted");
-        var root = OperatingSystem.IsWindows() ? Path.GetPathRoot(directory)! : directory;
+        SetAppBuildInfo(build => build.CurrentOS = OperatingSystemPlatform.Linux);
         var drive = new Mock<IDriveInfo>(MockBehavior.Strict);
         drive.SetupGet(x => x.AvailableFreeSpace).Throws(new UnauthorizedAccessException());
         Mock.Mock<IDirectory>().Setup(x => x.CreateDirectory(directory)).Returns(new Mock<IDirectoryInfo>().Object);
-        Mock.Mock<IPath>().Setup(x => x.FileSystem.DriveInfo.New(root)).Returns(drive.Object);
+        Mock.Mock<IPath>().Setup(x => x.FileSystem.DriveInfo.New(directory)).Returns(drive.Object);
 
         // Act
         var result = await TestHandlerExecuteAsync(new EnsureDownloadDirectoryCommand(directory, 1));
@@ -210,6 +219,37 @@ public class EnsureDownloadDirectoryCommandUnitTests : BaseCommandUnitTest<Ensur
         error.Message.ShouldContain("resume");
         Mock.Mock<IDirectory>().Verify(x => x.CreateDirectory(directory), Times.Once());
         drive.VerifyGet(x => x.AvailableFreeSpace, Times.Once());
+    }
+
+    [Test]
+    [Arguments(@"C:\Media\Movies", 99L)]
+    [Arguments(@"C:\Media\Movies", 100L)]
+    [Arguments(@"\\server\share\Downloads", 99L)]
+    [Arguments(@"\\server\share\Downloads", 100L)]
+    public async Task ShouldUseTheSelectedWindowsVolumeForAdmission(string directory, long available)
+    {
+        // Arrange
+        SetAppBuildInfo(build => build.CurrentOS = OperatingSystemPlatform.Windows);
+        Mock.Mock<IDirectory>().Setup(x => x.CreateDirectory(directory)).Returns(new Mock<IDirectoryInfo>().Object);
+        var disk = Mock.Mock<IDiskProvider>();
+        disk.Setup(x => x.GetWindowsDirectoryCapacity(directory + @"\")).Returns((available, 500L));
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new EnsureDownloadDirectoryCommand(directory, 100));
+
+        // Assert
+        result.IsSuccess.ShouldBe(available == 100);
+        if (available == 100)
+            result.Errors.ShouldBeEmpty();
+        else
+            result
+                .Errors.ShouldHaveSingleItem()
+                .ShouldBeOfType<DownloadDirectoryStorageError>()
+                .Reasons.ShouldHaveSingleItem()
+                .Message.ShouldBe($"There is not enough space available in root directory {directory}");
+        Mock.Mock<IDirectory>().Verify(x => x.CreateDirectory(directory), Times.Once());
+        disk.Verify(x => x.GetWindowsDirectoryCapacity(directory + @"\"), Times.Once());
+        Mock.Mock<IPath>().VerifyGet(x => x.FileSystem, Times.Never());
     }
 
     [Test]

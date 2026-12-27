@@ -302,14 +302,19 @@ public class DownloadJob : IJob
     )
     {
         // Keep a usable staging root pinned to its partial, even if the configured folder changed.
-        if (!downloadTask.DirectoryMeta.DownloadRootPath.IsValidDownloadRoot())
+        if (
+            !EnsureDownloadDirectoryCommand.IsValidRoot(
+                downloadTask.DirectoryMeta.DownloadRootPath,
+                OperatingSystem.IsWindows()
+            )
+        )
         {
             var integration = (
                 downloadTask.SonarrIntegrationId,
                 downloadTask.RadarrIntegrationId
             ).ToIntegrationIdentity();
             var downloadFolder = await _dbContext.GetDownloadFolder(integration);
-            if (!downloadFolder.DirectoryPath.IsValidDownloadRoot())
+            if (!EnsureDownloadDirectoryCommand.IsValidRoot(downloadFolder.DirectoryPath, OperatingSystem.IsWindows()))
                 return Result.Fail<DownloadTaskFileBase>(
                     new DownloadDirectoryInvalidPathError(downloadFolder.DirectoryPath)
                 );
