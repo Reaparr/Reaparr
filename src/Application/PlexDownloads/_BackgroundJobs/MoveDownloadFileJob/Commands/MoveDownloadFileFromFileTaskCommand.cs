@@ -227,7 +227,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler
                     downloadFilePath = movedInDownloadsPath!;
                     _telemetry.SetMoveDownloadFileSourcePath(moveActivity, downloadFilePath);
                 }
-                else if (destinationExists && !staged)
+                else if (!keepInDownloads && destinationExists && !staged)
                 {
                     var destinationSizeResult = GetFileLength(destinationPath);
                     if (destinationSizeResult.IsFailed)
@@ -354,7 +354,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler
                     return await ErrorDownloadTask(key, length.ToResult());
                 // Older workers resume directly into the published destination. Never expose staged bytes as its offset.
                 downloadTask.CurrentFileTransferBytesOffset = 0;
-                startingOffset = downloadTask.FileDataTransferred = length.Value;
+                startingOffset = length.Value;
             }
             else if (isResumingMove)
             {

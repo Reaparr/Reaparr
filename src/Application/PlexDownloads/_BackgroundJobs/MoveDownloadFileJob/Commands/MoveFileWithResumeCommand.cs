@@ -248,8 +248,11 @@ public class MoveFileWithResumeCommandHandler : ICommandHandler<MoveFileWithResu
                         );
 
                     var writeResult = await Result.Try(async Task () =>
-                        await writeStream.WriteAsync(buffer, 0, bytesRead, cancellationToken)
-                    );
+                    {
+                        await writeStream.WriteAsync(buffer, 0, bytesRead, cancellationToken);
+                        // A completed write may still be buffered. Finish it before publishing a resumable offset.
+                        await writeStream.FlushAsync(CancellationToken.None);
+                    });
 
                     if (writeResult.IsFailed)
                     {

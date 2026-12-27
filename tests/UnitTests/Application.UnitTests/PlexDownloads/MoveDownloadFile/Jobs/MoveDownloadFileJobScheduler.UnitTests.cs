@@ -498,6 +498,37 @@ public class MoveDownloadFileJobSchedulerUnitTests : BaseUnitTest<MoveDownloadFi
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldReturnOriginalFailureWithoutScheduling_WhenJobInspectionThrows(bool cancelled)
+    {
+        // Arrange
+        var key = new DownloadTaskKey
+        {
+            Type = DownloadTaskType.MovieData,
+            Id = Guid.Parse("12ca27ec-ed7c-4159-8e51-a456ee103178"),
+            PlexServerId = 1,
+            PlexLibraryId = 1,
+        };
+        var jobKey = MoveDownloadFileJob.GetJobKey(key.Id);
+        Exception failure = cancelled
+            ? new OperationCanceledException(CancellationToken)
+            : new IOException("Quartz store unavailable");
+        var scheduler = Mock.Mock<IScheduler>();
+        scheduler.Setup(x => x.Exists(jobKey, CancellationToken)).ThrowsAsync(failure);
+
+        // Act
+        var result = await Sut.StartMoveDownloadFileJob(key, CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBe(cancelled);
+        result.Errors.ShouldHaveSingleItem().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(failure);
+        scheduler.Verify(x => x.Exists(jobKey, CancellationToken), Times.Once());
+        scheduler.VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldFail_WhenStaleJobDeletionFails()
     {
         // Arrange — the stale job exists with a completed trigger, but Quartz refuses to delete it.
@@ -550,6 +581,95 @@ public class MoveDownloadFileJobSchedulerUnitTests : BaseUnitTest<MoveDownloadFi
                     ),
                 Times.Never()
             );
+    }
+
+    [Test]
+    [Arguments(TriggerState.None, true)]
+    [Arguments(TriggerState.Complete, true)]
+    [Arguments(TriggerState.Normal, false)]
+    [Arguments(TriggerState.Blocked, false)]
+    [Arguments(TriggerState.Executing, false)]
+    public async Task ShouldResumeOnceUnlessInitialFiringIsActive_WhenRetrySharesRevision(
+        TriggerState initialState,
+        bool needsResume
+    )
+    {
+        var key = new DownloadTaskKey
+        {
+            Type = DownloadTaskType.MovieData,
+            Id = Guid.Parse("af2d752a-5168-41ec-ae39-39607b39354a"),
+            PlexServerId = 1,
+            PlexLibraryId = 1,
+        };
+        var jobKey = MoveDownloadFileJob.GetJobKey(key.Id);
+        var payload = new MoveDownloadFileJobPayload(key, 17);
+        var detail = JobBuilder
+            .Create<MoveDownloadFileJob>()
+            .WithIdentity(jobKey)
+            .UsingJobData(payload.ToJobDataMap())
+            .Build();
+        var next = DateTimeOffset.UtcNow.AddMinutes(1);
+        var retry = new TriggerHeader(
+            new TriggerKey($"{jobKey.Name}_Retry_previousFire", jobKey.Group),
+            jobKey,
+            null,
+            "SIMPLE",
+            TriggerState.Normal,
+            next,
+            null,
+            next,
+            null,
+            null,
+            5,
+            null,
+            null,
+            0
+        );
+        var scheduler = Mock.Mock<IScheduler>();
+        scheduler.Setup(x => x.Exists(jobKey, CancellationToken)).ReturnsAsync(true);
+        scheduler
+            .Setup(x => x.QueryTriggers(It.Is<TriggerQuery>(q => q.Job == jobKey), CancellationToken))
+            .ReturnsAsync(new PagedResult<TriggerHeader>([retry], false));
+        scheduler.Setup(x => x.GetJobDetail(jobKey, CancellationToken)).ReturnsAsync(detail);
+        scheduler
+            .Setup(x => x.GetTriggerState(new TriggerKey(jobKey.Name, jobKey.Group), CancellationToken))
+            .ReturnsAsync(initialState)
+            .Verifiable(Times.Once());
+        ITrigger? resume = null;
+        scheduler
+            .Setup(x => x.ScheduleJob(It.IsAny<ITrigger>(), It.IsAny<ScheduleJobOptions>(), CancellationToken))
+            .Callback<ITrigger, ScheduleJobOptions, CancellationToken>((trigger, _, _) => resume = trigger)
+            .ReturnsAsync(DateTimeOffset.UtcNow)
+            .Verifiable(needsResume ? Times.Once() : Times.Never());
+
+        var result = await Sut.StartMoveDownloadFileJob(key, CancellationToken, 17);
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        detail.JobDataMap.GetPayload<MoveDownloadFileJobPayload>().ShouldBe(payload);
+        if (needsResume)
+        {
+            resume.ShouldNotBeNull();
+            resume.JobKey.ShouldBe(jobKey);
+            resume.Key.ShouldBe(new TriggerKey($"{jobKey.Name}_Resume_17", jobKey.Group));
+            resume.StartTimeUtc.ShouldBeLessThanOrEqualTo(DateTimeOffset.UtcNow);
+            resume.JobDataMap.GetPayload<MoveDownloadFileJobPayload>().ShouldBe(payload);
+            resume.JobDataMap.ContainsKey(MoveDownloadFileJob.RetryCountKey).ShouldBeFalse();
+        }
+        else
+            resume.ShouldBeNull();
+        scheduler.Verify();
+        scheduler.Verify(x => x.DeleteJob(It.IsAny<JobKey>(), It.IsAny<CancellationToken>()), Times.Never());
+        scheduler.Verify(
+            x =>
+                x.ScheduleJob(
+                    It.IsAny<IJobDetail>(),
+                    It.IsAny<ITrigger>(),
+                    It.IsAny<ScheduleJobOptions>(),
+                    It.IsAny<CancellationToken>()
+                ),
+            Times.Never()
+        );
     }
 
     [Test]

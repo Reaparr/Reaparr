@@ -220,9 +220,7 @@ public class MoveDownloadFileJob : IJob
                     new CleanUpDownloadTaskFoldersCommand(downloadTaskKey),
                     CancellationToken.None
                 );
-                if (completionResult.IsCancelledOrFailed)
-                    return Result.Merge(completionResult, cleanupResult);
-                if (cleanupResult.IsCancelled)
+                if (completionResult.IsCancelled || cleanupResult.IsCancelled)
                 {
                     _log.Here()
                         .Warning(
@@ -230,10 +228,17 @@ public class MoveDownloadFileJob : IJob
                             nameof(MoveDownloadFileJob),
                             downloadTaskKey
                         );
+                    // Merging a cancellation would mask a failure and bypass the failure continuation.
+                    var other = cleanupResult.IsCancelled ? completionResult : cleanupResult;
+                    if (other.IsFailed && !other.IsCancelled)
+                        return other;
+
                     await QueueNextAsync();
-                    return cleanupResult;
+                    return completionResult.IsCancelled ? completionResult : cleanupResult;
                 }
 
+                if (completionResult.IsFailed)
+                    return Result.Merge(completionResult, cleanupResult);
                 if (cleanupResult.IsFailed)
                 {
                     cleanupResult.LogError();
