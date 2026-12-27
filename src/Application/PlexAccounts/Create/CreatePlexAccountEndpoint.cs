@@ -1,7 +1,7 @@
 namespace Reaparr.Application;
 
 /// <summary>
-/// Creates an <see cref="PlexAccount"/> in the Database and performs an QueueInspectPlexServerByPlexAccountIdJob().
+/// Creates a Plex account and starts server discovery for enabled accounts.
 /// </summary>
 /// <returns>Returns the created <see cref="PlexAccount"/> as a DTO</returns>
 public record CreatePlexAccountEndpointRequest
@@ -183,7 +183,8 @@ public class CreatePlexAccountEndpoint : Endpoint<CreatePlexAccountEndpointReque
 
         await Send.FluentResult(result, model => model.ToDTO(), ct);
 
-        // Return the Ok result and then kick off the inspecting job
+        if (!plexAccountDb.IsEnabled)
+            return;
         var inspectResult = await _commandExecutor.Send(
             new InspectAllPlexServersByAccountIdCommand(plexAccountDb.Id),
             ct

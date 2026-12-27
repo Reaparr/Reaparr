@@ -396,15 +396,28 @@ public class ValidatePlexCredentialsEndpointUnitTests
     }
 
     [Test]
-    public async Task ShouldReturnFailedResult_WhenCommandExecutionFails()
+    [Arguments(StatusCodes.Status500InternalServerError, "Command execution failed")]
+    [Arguments(StatusCodes.Status408RequestTimeout, "Plex request timed out")]
+    public async Task ShouldReturnFailedResult_WhenCommandExecutionFails(int status, string message)
     {
         // Arrange
         var seed = new Seed(203964);
         var testAccountDTO = FakeData.GetPlexAccount(seed).Generate().ToDTO();
-
+        var command = new PlexSignInCommand
+        {
+            ClientId = testAccountDTO.ClientId,
+            Username = testAccountDTO.Username,
+            Password = testAccountDTO.Password,
+            VerificationCode = testAccountDTO.VerificationCode,
+        };
+        var failure = (
+            status == StatusCodes.Status408RequestTimeout
+                ? ResultExtensions.Create408RequestTimeoutError(message)
+                : Result.Fail(message)
+        ).ToResult<PlexSignInCommandResult>();
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<PlexSignInCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Fail("Command execution failed"))
+            .Setup(x => x.Send(command, CancellationToken))
+            .ReturnsAsync(failure)
             .Verifiable(Times.Once());
 
         // Act
@@ -424,11 +437,15 @@ public class ValidatePlexCredentialsEndpointUnitTests
         var result = endpointResult.Response;
         result.ShouldNotBeNull();
         result.IsSuccess.ShouldBeFalse();
-        result.Errors.ShouldNotBeEmpty();
-        result.Errors.ShouldHaveSingleItem();
-        result.Errors[0].Message.ShouldBe("Command execution failed");
+        (endpointResult.StatusCode, result.StatusCode).ShouldBe((status, status));
+        result.Errors.Single().Message.ShouldBe(message);
         result.Value.ShouldBeNull();
-
         Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.PlexAuthenticationProcessed(TelemetryAuthenticationMethod.Credentials, null, failure, null),
+                Times.Once()
+            );
     }
 }

@@ -4,9 +4,10 @@ public class CreatePlexAccountEndpointUnitTests
     : BaseEndpointUnitTest<CreatePlexAccountEndpoint, CreatePlexAccountEndpointRequest, ResultDTO<PlexAccountDTO>>
 {
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task CreatePlexAccountAsync_ShouldSuccessResult_WhenAccountIsValid(bool inspectionFails)
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    [Arguments(false, false)]
+    public async Task CreatePlexAccountAsync_ShouldSuccessResult_WhenAccountIsValid(bool enabled, bool inspectionFails)
     {
         // Arrange
         var seed = new Seed(352);
@@ -18,7 +19,7 @@ public class CreatePlexAccountEndpointUnitTests
             DisplayName = newAccount.DisplayName,
             Username = newAccount.Username,
             Password = newAccount.Password,
-            IsEnabled = newAccount.IsEnabled,
+            IsEnabled = enabled,
             IsMain = newAccount.IsMain,
             IsValidated = newAccount.IsValidated,
             ValidatedAt = newAccount.ValidatedAt,
@@ -37,7 +38,7 @@ public class CreatePlexAccountEndpointUnitTests
         commands
             .Setup(x => x.Send(It.IsAny<InspectAllPlexServersByAccountIdCommand>(), CancellationToken))
             .ReturnsAsync(inspectionFails ? Result.Fail("Inspection failed") : Result.Ok())
-            .Verifiable(Times.Once());
+            .Verifiable(enabled ? Times.Once() : Times.Never());
         var notifications = Mock.Mock<INotificationHubService>();
         notifications
             .Setup(x => x.SendPlexServerDiscoveryFailedAsync(It.Is<int>(id => id > 0)))
@@ -55,6 +56,7 @@ public class CreatePlexAccountEndpointUnitTests
         var account = result.Value.ShouldNotBeNull();
         var createdAccount = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
         createdAccount.Id.ShouldBeGreaterThan(0);
+        (account.IsEnabled, createdAccount.IsEnabled).ShouldBe((enabled, enabled));
         (account.Id, account.Uuid, account.DisplayName).ShouldBe(
             (createdAccount.Id, newAccount.Uuid, newAccount.DisplayName)
         );
@@ -70,13 +72,15 @@ public class CreatePlexAccountEndpointUnitTests
         commands.Verify();
         commands.Verify(
             x => x.Send(new InspectAllPlexServersByAccountIdCommand(createdAccount.Id), CancellationToken),
-            Times.Once()
+            enabled ? Times.Once() : Times.Never()
         );
+        commands.VerifyNoOtherCalls();
         notifications.Verify();
         notifications.Verify(
             x => x.SendPlexServerDiscoveryFailedAsync(createdAccount.Id),
             inspectionFails ? Times.Once : Times.Never
         );
+        notifications.VerifyNoOtherCalls();
         Mock.Mock<ITelemetry>()
             .Verify(
                 x =>

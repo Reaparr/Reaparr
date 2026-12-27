@@ -427,16 +427,27 @@ public class ValidatePlexTokenEndpointUnitTests
     }
 
     [Test]
-    public async Task ShouldReturnFailedResult_WhenCommandExecutionFails()
+    [Arguments(StatusCodes.Status503ServiceUnavailable, "Plex unavailable")]
+    [Arguments(StatusCodes.Status408RequestTimeout, "Plex request timed out")]
+    public async Task ShouldReturnFailedResult_WhenCommandExecutionFails(int status, string message)
     {
         // Arrange
         await SetupDatabase(203961, config => config.PlexAccountCount = 1);
         using var db = IDbContext;
+        var validatedAt = new DateTime(2026, 12, 21, 12, 0, 0, DateTimeKind.Utc);
+        await db.PlexAccounts.ExecuteUpdateAsync(
+            s =>
+                s.SetProperty(x => x.ValidatedAt, validatedAt)
+                    .SetProperty(x => x.SubscriptionStatus, PlexSubscriptionStatus.PlexPass),
+            CancellationToken
+        );
         var account = await db.PlexAccounts.SingleAsync(CancellationToken);
         account.IsValidated.ShouldBeTrue();
-        var failure = ResultExtensions
-            .Create503ServiceUnavailableResult("Plex unavailable")
-            .ToResult<ValidatePlexTokenCommandResult>();
+        var failure = (
+            status == StatusCodes.Status408RequestTimeout
+                ? ResultExtensions.Create408RequestTimeoutError(message)
+                : ResultExtensions.Create503ServiceUnavailableResult(message)
+        ).ToResult<ValidatePlexTokenCommandResult>();
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(new ValidatePlexTokenCommand(account.GetAuthToken), CancellationToken))
             .ReturnsAsync(failure)
@@ -453,16 +464,18 @@ public class ValidatePlexTokenEndpointUnitTests
         );
 
         // Assert
-        endpointResult.StatusCode.ShouldBe(StatusCodes.Status503ServiceUnavailable);
+        endpointResult.IsValid.ShouldBeTrue();
+        endpointResult.StatusCode.ShouldBe(status);
         var result = endpointResult.Response.ShouldNotBeNull();
-        result.IsSuccess.ShouldBeFalse();
+        (result.IsSuccess, result.StatusCode).ShouldBe((false, status));
         result.Value.ShouldBeNull();
-        result.Errors.Single().Message.ShouldBe("Plex unavailable");
+        result.Errors.Single().Message.ShouldBe(message);
         var after = await db.PlexAccounts.AsNoTracking().SingleAsync(CancellationToken);
         (after.GetAuthToken, after.IsValidated, after.ValidatedAt, after.SubscriptionStatus).ShouldBe(
-            (account.GetAuthToken, true, account.ValidatedAt, account.SubscriptionStatus)
+            (account.GetAuthToken, true, (DateTime?)validatedAt, PlexSubscriptionStatus.PlexPass)
         );
         Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
         Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
         Mock.Mock<ITelemetry>().Verify(x => x.PlexAuthenticationProcessed(account.Id, failure, null), Times.Once());
     }

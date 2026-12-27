@@ -32,11 +32,17 @@ public class UpdatePlexAccountByIdEndpointRequestValidator : Validator<UpdatePle
 public class UpdatePlexAccountByIdEndpoint : Endpoint<UpdatePlexAccountByIdEndpointRequest, ResultDTO<PlexAccountDTO>>
 {
     private readonly IReaparrDbContext _dbContext;
+    private readonly ICommandExecutor _commandExecutor;
     private readonly ITelemetry _telemetry;
 
-    public UpdatePlexAccountByIdEndpoint(IReaparrDbContext dbContext, ITelemetry telemetry)
+    public UpdatePlexAccountByIdEndpoint(
+        IReaparrDbContext dbContext,
+        ICommandExecutor commandExecutor,
+        ITelemetry telemetry
+    )
     {
         _dbContext = dbContext;
+        _commandExecutor = commandExecutor;
         _telemetry = telemetry;
     }
 
@@ -55,37 +61,73 @@ public class UpdatePlexAccountByIdEndpoint : Endpoint<UpdatePlexAccountByIdEndpo
     public override async Task HandleAsync(UpdatePlexAccountByIdEndpointRequest req, CancellationToken ct)
     {
         var plexAccountDTO = req.PlexAccountDTO!;
-        var accountInDb = await _dbContext
-            .PlexAccounts.AsTracking()
-            .IncludeServerAndLibraryAccessForActiveServers()
-            .GetAsync(plexAccountDTO.Id, ct);
+        var update = await _dbContext.ExecuteTransactionAsync<(
+            PlexAccount? Account,
+            bool Duplicate,
+            RefreshPlexServerAccessRapport? Revoked
+        )>(
+            async (db, token) =>
+            {
+                var current = await db
+                    .PlexAccounts.AsTracking()
+                    .IncludeServerAndLibraryAccessForActiveServers()
+                    .GetAsync(plexAccountDTO.Id, token);
+                if (current is null)
+                    return (null, false, null);
 
-        if (accountInDb == null)
+                var replacingIdentity = current.Uuid != plexAccountDTO.Uuid;
+                if (replacingIdentity && await db.PlexAccounts.AnyAsync(x => x.Uuid == plexAccountDTO.Uuid, token))
+                    return (null, true, null);
+
+                var updated = plexAccountDTO.ToModel();
+                updated.SubscriptionStatus =
+                    !replacingIdentity && current.GetAuthToken == updated.GetAuthToken
+                        ? current.SubscriptionStatus
+                        : PlexSubscriptionStatus.Unknown;
+                db.Entry(current).CurrentValues.SetValues(updated);
+                await db.SaveChangesAsync(token);
+                if (!replacingIdentity)
+                    return (current, false, null);
+
+                // The old identity's grants are not evidence of access for its replacement.
+                var revoked = await RevokeServerLibraryLinks.RemoveAllAsync(db, current, null, token);
+                return (updated, false, revoked);
+            },
+            ct
+        );
+        if (update.IsCancelledOrFailed)
         {
-            await Send.FluentResult(ResultExtensions.EntityNotFound(nameof(PlexAccount), plexAccountDTO.Id), ct);
+            await Send.FluentResult(update.LogIfFailed().ToResult(), ct);
             return;
         }
 
-        if (
-            accountInDb.Uuid != plexAccountDTO.Uuid
-            && await _dbContext.PlexAccounts.AnyAsync(x => x.Uuid == plexAccountDTO.Uuid, CancellationToken.None)
-        )
+        var (account, duplicate, removed) = update.Value;
+        if (duplicate)
         {
             var badResult = ResultExtensions.Create400BadRequestResult("An account with the same UUID already exists");
             await Send.FluentResult(badResult.LogWarning(), ct);
             return;
         }
 
-        var updated = plexAccountDTO.ToModel();
-        updated.SubscriptionStatus =
-            accountInDb.GetAuthToken == updated.GetAuthToken
-                ? accountInDb.SubscriptionStatus
-                : PlexSubscriptionStatus.Unknown;
+        if (account is null)
+        {
+            await Send.FluentResult(ResultExtensions.EntityNotFound(nameof(PlexAccount), plexAccountDTO.Id), ct);
+            return;
+        }
 
-        _dbContext.Entry(accountInDb).CurrentValues.SetValues(updated);
-        await _dbContext.SaveChangesAsync(ct);
-
-        _telemetry.PlexAccountChanged(TelemetryAction.Update, accountInDb.Id, accountInDb);
-        await Send.FluentResult(Result.Ok(accountInDb.ToDTO()), ct);
+        _telemetry.PlexAccountChanged(TelemetryAction.Update, account.Id, account);
+        if (removed is { Access.Count: > 0 })
+        {
+            var cancellation = await RevokeServerLibraryLinks.CancelSyncJobsWithoutEnabledAccessAsync(
+                _dbContext,
+                _commandExecutor,
+                removed.RevokedLibraryAccess,
+                CancellationToken.None
+            );
+            cancellation.LogIfFailed();
+            var rebuild = await _commandExecutor.Send(new QueueMediaOverviewRebuildCommand(), CancellationToken.None);
+            rebuild.LogIfFailed();
+        }
+        await Send.FluentResult(Result.Ok(account.ToDTO()), ct);
     }
 }
