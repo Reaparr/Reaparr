@@ -572,6 +572,85 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
     }
 
     [Test]
+    [Arguments("", "")]
+    [Arguments("X-Integration-Secret", "")]
+    [Arguments("", "unused")]
+    public async Task ShouldOmitIncompleteHeadersFromProbesAndDelivery_WithoutAffectingOtherWebhooks(
+        string name,
+        string value
+    )
+    {
+        // Arrange
+        await SetupDatabase(68739);
+        var db = IDbContext;
+        var plain = new WebhookIntegration
+        {
+            Id = Guid.NewGuid(),
+            DisplayName = "Plain",
+            Enabled = true,
+            Url = "https://receiver.test/plain",
+            HeaderName = name,
+            HeaderValue = value,
+            DisabledEvents = [],
+        };
+        var authenticated = new WebhookIntegration
+        {
+            Id = Guid.NewGuid(),
+            DisplayName = "Authenticated",
+            Enabled = true,
+            Url = "https://receiver.test/authenticated",
+            HeaderName = "X-Integration-Secret",
+            HeaderValue = "test",
+            DisabledEvents = [],
+        };
+        db.WebhookNotificationIntegrations.AddRange(plain, authenticated);
+        await db.SaveChangesAsync(CancellationToken);
+        var receipts = Channel.CreateUnbounded<(HttpMethod Method, string Path, string? Secret, string? Body)>();
+        using var receiver = new DelegateReceiver(
+            async (request, token) =>
+            {
+                var secret = request.Headers.TryGetValues("X-Integration-Secret", out var values)
+                    ? values.Single()
+                    : null;
+                var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(token);
+                await receipts.Writer.WriteAsync(
+                    (request.Method, request.RequestUri!.AbsolutePath, secret, body),
+                    token
+                );
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            }
+        );
+        using var dispatcher = CreateDispatcher(new DispatchClock(), receiver);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+
+        // Act
+        await dispatcher.CheckDestinationsOnStartupAsync(deadline.Token);
+        dispatcher.GetStartupCheck(plain).ShouldNotBeNull().Status.ShouldBe(TestConnectionStatus.Success);
+        dispatcher.GetStartupCheck(authenticated).ShouldNotBeNull().Status.ShouldBe(TestConnectionStatus.Success);
+        await dispatcher.SetupAsync(deadline.Token);
+        dispatcher.TrackInstanceReady().ShouldBeTrue();
+        var received = new Dictionary<(HttpMethod, string), (string? Secret, string? Body)>();
+        for (var i = 0; i < 4; i++)
+        {
+            var request = await receipts.Reader.ReadAsync(deadline.Token);
+            received.Add((request.Method, request.Path), (request.Secret, request.Body));
+        }
+        await dispatcher.StopAsync(CancellationToken);
+
+        // Assert
+        received[(HttpMethod.Head, "/plain")].ShouldBe((null, null));
+        received[(HttpMethod.Head, "/authenticated")].ShouldBe(("test", null));
+        var direct = received[(HttpMethod.Post, "/plain")];
+        direct.Secret.ShouldBeNull();
+        received[(HttpMethod.Post, "/authenticated")].ShouldBe(("test", direct.Body));
+        using var json = JsonDocument.Parse(direct.Body.ShouldNotBeNull());
+        json.RootElement.GetProperty("eventType").GetString().ShouldBe("instance.ready");
+        json.RootElement.GetProperty("eventId").GetGuid().ShouldNotBe(Guid.Empty);
+        receipts.Reader.TryRead(out _).ShouldBeFalse();
+    }
+
+    [Test]
     public async Task ShouldSendTheSameEnvelopeToIndependentWebhookAndAppriseDestinations()
     {
         // Arrange

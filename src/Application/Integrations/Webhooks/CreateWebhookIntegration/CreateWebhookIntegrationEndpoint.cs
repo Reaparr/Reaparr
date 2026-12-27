@@ -49,8 +49,8 @@ public sealed class CreateWebhookIntegrationEndpoint
             DisplayName = req.DisplayName,
             Url = req.Url,
             Enabled = req.Enabled,
-            HeaderName = req.HeaderName,
-            HeaderValue = req.HeaderValue,
+            HeaderName = string.IsNullOrEmpty(req.HeaderName) ? null : req.HeaderName,
+            HeaderValue = string.IsNullOrEmpty(req.HeaderValue) ? null : req.HeaderValue,
             DisabledEvents = req.DisabledEvents,
         };
 
