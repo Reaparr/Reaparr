@@ -444,6 +444,7 @@ public class CleanupLibrarySyncJobQueueCommandHandlerUnitTests : BaseCommandUnit
         var db = IDbContext;
         var libraries = await db.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
         await db.PlexAccountServers.ExecuteDeleteAsync(CancellationToken);
+        var accountId = await db.PlexAccounts.Select(x => x.Id).SingleAsync(CancellationToken);
 
         var createdAt = new DateTime(2026, 3, 1, 0, 0, 0, DateTimeKind.Utc);
         var startedAt = createdAt.AddHours(1);
@@ -469,6 +470,7 @@ public class CleanupLibrarySyncJobQueueCommandHandlerUnitTests : BaseCommandUnit
                     CreatedAt = createdAt,
                     StartedAt = startedAt,
                     IsServerOffline = true,
+                    PendingCancellationAccountId = accountId,
                 },
             ],
             CancellationToken
@@ -508,6 +510,7 @@ public class CleanupLibrarySyncJobQueueCommandHandlerUnitTests : BaseCommandUnit
         var requeuedProcessing = rows.Single(x => x.PlexLibraryId == libraries[1].Id);
         requeuedProcessing.Status.ShouldBe(LibrarySyncJobStatus.Queued);
         requeuedProcessing.Priority.ShouldBe(2);
+        requeuedProcessing.PendingCancellationAccountId.ShouldBe(accountId);
         requeuedProcessing.CreatedAt.ShouldBeGreaterThan(createdAt);
         requeuedProcessing.StartedAt.ShouldBeNull();
         requeuedProcessing.CompletedAt.ShouldBeNull();
