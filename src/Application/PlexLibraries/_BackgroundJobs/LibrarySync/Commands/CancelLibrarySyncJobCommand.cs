@@ -74,6 +74,7 @@ public class CancelLibrarySyncJobCommandHandler : ICommandHandler<CancelLibraryS
         var createdAt = queueItem.CreatedAt;
         var jobKey = LibrarySyncJob.GetJobKey(serverId, plexLibraryId);
 
+        var deleted = false;
         var interrupted = await _scheduler.Interrupt(jobKey, cancellationToken);
         if (interrupted)
         {
@@ -87,7 +88,7 @@ public class CancelLibrarySyncJobCommandHandler : ICommandHandler<CancelLibraryS
         else
         {
             // Deleting a scheduled job does not interrupt an execution that started in the meantime.
-            await _scheduler.DeleteJob(jobKey, cancellationToken);
+            deleted = await _scheduler.DeleteJob(jobKey, cancellationToken);
             interrupted = await _scheduler.Interrupt(jobKey, cancellationToken);
         }
 
@@ -98,9 +99,9 @@ public class CancelLibrarySyncJobCommandHandler : ICommandHandler<CancelLibraryS
             return completionResult.LogIfFailed();
         }
         // CreatedAt identifies this queue admission; do not cancel a newer request.
-        // Only reconcile processing work that was already observed or successfully interrupted.
-        // Cancellation has already been accepted; persist and inspect its outcome independently of the request token.
-        var canReconcileProcessing = queueItem.Status == LibrarySyncJobStatus.Processing || interrupted;
+        // The dispatcher may have claimed this admission before we deleted its pending trigger.
+        // Without evidence of the claim, leave a later execution alone.
+        var canReconcileProcessing = queueItem.Status == LibrarySyncJobStatus.Processing || interrupted || deleted;
         var cancelled = await _dbContext
             .LibrarySyncJobQueues.Where(x =>
                 x.PlexServerId == serverId && x.PlexLibraryId == plexLibraryId && x.CreatedAt == createdAt
