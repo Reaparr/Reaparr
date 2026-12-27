@@ -518,6 +518,7 @@ public class TorznabEndpointIntegrationTests : BaseIntegrationTests
         });
         await using var db = container.ReaparrDbContext;
         DbContextConnections.EnableWriteAheadLogging(db.Database.GetDbConnection());
+        await db.PlexServers.ExecuteUpdateAsync(x => x.SetProperty(s => s.OwnedOverride, false), CancellationToken);
         var integration = await db.RadarrIntegrations.SingleAsync(CancellationToken);
         var library = await db.PlexLibraries.SingleAsync(CancellationToken);
         var movies = await db
