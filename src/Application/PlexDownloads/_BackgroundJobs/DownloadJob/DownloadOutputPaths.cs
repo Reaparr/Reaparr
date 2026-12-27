@@ -269,9 +269,10 @@ public sealed class DownloadOutputPaths(IFile file)
                 ? Path.GetFullPath(snapshot.FileName + snapshot.DownloadingFileExtension)
                 : null;
             if (
-                fileTask.DownloadStatus != DownloadStatus.Stopped
-                && (fileTask.DataReceived > 0 || saved is not null || fileTask.DownloadStatus == DownloadStatus.Downloading
-                    || fileTask.DownloadTaskPhase == DownloadTaskPhase.FileTransfer)
+                fileTask.DataReceived > 0
+                || saved is not null
+                || fileTask.DownloadStatus == DownloadStatus.Downloading
+                || fileTask.DownloadTaskPhase == DownloadTaskPhase.FileTransfer
             )
             {
                 var current = Path.GetFullPath(fileTask.DownloadFilePath);

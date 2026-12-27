@@ -2,6 +2,63 @@ namespace Reaparr.Application.UnitTests;
 
 public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<DeleteDownloadTaskFilesCommand>
 {
+    private static DirectDownloadSnapshot CreateSnapshot(string plainPath) =>
+        new Downloader.DownloadPackage
+        {
+            Status = Downloader.DownloadStatus.Stopped,
+            Urls = ["http://plex/partial"],
+            FileName = plainPath,
+            DownloadingFileExtension = FilePathExtensions.TempDownloadFileSuffix,
+            TotalFileSize = 4,
+            SaveProgress = 50,
+            IsSupportDownloadInRange = true,
+            Chunks = [new Downloader.Chunk(0, 3) { Id = "first", Position = 2 }],
+        }.ToSnapshot();
+
+    [Test]
+    [Arguments(2, false, true)]
+    [Arguments(0, true, true)]
+    [Arguments(0, false, false)]
+    public async Task ShouldOnlyRemoveOwnedPartial_WhenTransferAlreadyStopped(
+        long received,
+        bool hasSnapshot,
+        bool removePartial
+    )
+    {
+        // Arrange
+        await SetupDatabase(84034, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var task = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+        var plain = task.DownloadFilePath.RemoveReapTempSuffix();
+        task.DownloadStatus = DownloadStatus.Stopped;
+        task.DataTotal = 4;
+        task.DataReceived = received;
+        task.DirectDownloadSnapshot = hasSnapshot ? CreateSnapshot(plain) : null;
+        await db.SaveChangesAsync(CancellationToken);
+        byte[] retained = [11, 12, 13, 14];
+        byte[] partial = [21, 22];
+        SetupFileSystem(fs =>
+        {
+            fs.AddFile(plain, new MockFileData(retained));
+            fs.AddFile(task.DownloadFilePath, new MockFileData(partial));
+        });
+
+        // Act
+        var result = await TestHandlerExecuteAsync(
+            new DeleteDownloadTaskFilesCommand([task.ToKey()]) { PartialsOnly = true }
+        );
+
+        // Assert
+        (result.IsSuccess, result.Errors.Count).ShouldBe((true, 0));
+        var file = Mock.Container.Resolve<IFile>();
+        (await file.ReadAllBytesAsync(plain, CancellationToken)).ShouldBe(retained);
+        if (removePartial)
+            file.Exists(task.DownloadFilePath).ShouldBeFalse();
+        else
+            (await file.ReadAllBytesAsync(task.DownloadFilePath, CancellationToken)).ShouldBe(partial);
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
+    }
+
     [Test]
     [Arguments(false, false)]
     [Arguments(true, false)]
