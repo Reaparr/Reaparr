@@ -350,9 +350,13 @@ public class UpdatePlexAccountByIdEndpointUnitTests
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ShouldRetryOnlyUnfinishedCancellations_WhenSavingTheReplacementAgain(bool restoreAccess)
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task ShouldRetryOnlyUnfinishedCancellations_WhenSavingTheReplacementAgain(
+        bool restoreAccess,
+        bool restart
+    )
     {
         // Arrange
         await SetupDatabase(93224, config =>
@@ -426,6 +430,26 @@ public class UpdatePlexAccountByIdEndpointUnitTests
         (await db.PlexAccountServers.AnyAsync(CancellationToken)).ShouldBeFalse();
         var pending = db.LibrarySyncJobQueues.Where(x => x.PendingCancellationAccountId == account.Id);
         (await pending.Select(x => x.PlexLibraryId).SingleAsync(CancellationToken)).ShouldBe(failed);
+        if (restart)
+        {
+            var recoveredAt = DateTime.UnixEpoch.AddHours(1);
+            await db
+                .LibrarySyncJobQueues.Where(x => x.Status == LibrarySyncJobStatus.Processing)
+                .ResetJobsToQueuedAsync(CancellationToken, createdAt: recoveredAt);
+            var recovered = await pending.SingleAsync(CancellationToken);
+            (recovered.PlexLibraryId, recovered.Status, recovered.CreatedAt).ShouldBe(
+                (failed, LibrarySyncJobStatus.Queued, recoveredAt)
+            );
+            executor
+                .Setup(x =>
+                    x.Send(
+                        new CancelLibrarySyncJobCommand(failed) { ExpectedCreatedAt = recoveredAt },
+                        CancellationToken.None
+                    )
+                )
+                .ReturnsAsync(Result.Ok())
+                .Verifiable(Times.Once());
+        }
         if (restoreAccess)
         {
             db.PlexAccountServers.Add(server);
@@ -441,7 +465,7 @@ public class UpdatePlexAccountByIdEndpointUnitTests
         (await pending.AnyAsync(CancellationToken)).ShouldBeFalse();
         executor.Verify(
             x => x.Send(failedCommand, CancellationToken.None),
-            restoreAccess ? Times.Once() : Times.Exactly(2)
+            restoreAccess || restart ? Times.Once() : Times.Exactly(2)
         );
         executor.Verify();
         executor.VerifyNoOtherCalls();
