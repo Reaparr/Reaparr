@@ -130,6 +130,8 @@ describe('Downloads page', () => {
 	it('Should explain a rejected Start on mobile and allow a manual retry after Resume', () => {
 		cy.viewport(390, 844);
 		cy.basePageSetup({ seed: 47029, plexAccountCount: 1, plexServerCount: 1, movieDownloadTask: 1, tvShowDownloadTask: 0, isLoggedIn: true }).then((data) => {
+			data.settings.debugSettings.maskServerNames = true;
+			data.settings.debugSettings.aliasServerNames = false;
 			const server = data.plexServers[0]!;
 			server.isDownloadsPausedByUser = true;
 			const task = data.serverDownloadProgress[0]!.downloads[0]!;
@@ -158,6 +160,7 @@ describe('Downloads page', () => {
 			cy.visit(route('/downloads'));
 			cy.wait(['@pausedServer', '@pausedQueue']);
 			cy.getCy('download-mobile-list').should('be.visible');
+			cy.get('.download-server-header__title .title').should('have.text', '**MASKED**');
 			cy.getCy(`column-status-${task.id}`).should('have.text', DownloadStatus.Paused);
 			const start = `column-actions-start-${task.id}`;
 			cy.getCy(start).should('be.visible').click();
@@ -165,7 +168,8 @@ describe('Downloads page', () => {
 			cy.getCy(`column-actions-stop-${task.id}`).should('be.disabled');
 			cy.then(() => held.resolve(undefined));
 			cy.wait('@start').its('response.statusCode').should('eq', 400);
-			cy.contains('.q-notification', `Downloads are paused on ${server.name}. Resume downloads`).should('be.visible');
+			cy.contains('.q-notification', 'Downloads are paused on **MASKED**. Resume downloads')
+				.should('be.visible').and('not.contain.text', server.name);
 			cy.getCy(start).find('.q-spinner').should('not.exist');
 			cy.getCy(`column-actions-stop-${task.id}`).should('not.be.disabled');
 			cy.getCy(`resume-server-${server.id}`).click();
@@ -694,6 +698,9 @@ describe('Downloads page', () => {
 		cy.basePageSetup({
 			seed: 47094, plexAccountCount: 1, plexServerCount: 1, plexMovieLibraryCount: 1, movieDownloadTask: 2,
 		}).then((data) => {
+			data.settings.debugSettings.maskServerNames = true;
+			data.settings.debugSettings.aliasServerNames = true;
+			const serverName = data.plexServers[0]!.name;
 			const queue = cloneDeep(data.serverDownloadProgress);
 			const completed = queue[0]!.downloads[0]!;
 			const retained = queue[0]!.downloads[1]!;
@@ -734,7 +741,12 @@ describe('Downloads page', () => {
 			cy.getCy('clear-completed-by-server-button').first().scrollIntoView().should('be.visible').click();
 			cy.getCy('confirmation-dialog-confirmation-button').click();
 			cy.wait('@clear').its('response.statusCode').should('equal', 503);
-			cy.contains('.q-notification', `Could not confirm that completed downloads were cleared on ${data.plexServers[0]!.name}`).should('be.visible');
+			cy.get('.download-server-header__title .title').invoke('text').then((text) => {
+				const alias = text.trim();
+				expect(alias).not.to.be.oneOf(['', '**MASKED**', serverName]);
+				cy.contains('.q-notification', `Could not confirm that completed downloads were cleared on ${alias}.`)
+					.should('be.visible').and('not.contain.text', serverName);
+			});
 			cy.getCy('alert-dialog').should('not.exist');
 			cy.getCy('confirmation-dialog').should('be.visible');
 			cy.getCy(`column-title-${completed.id}`).should('exist');
