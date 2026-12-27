@@ -66,27 +66,46 @@ public class AuthenticationCookiePipelineIntegrationTests : BaseIntegrationTests
         formData.Add(new StringContent(DefaultUserAppCredentials.DefaultUsername), "Username");
         formData.Add(new StringContent(DefaultUserAppCredentials.DefaultPassword), "Password");
         formData.Add(new StringContent("false"), "RememberMe");
-        var loginResponse = await loginClient.PostAsync(ApiRoutes.LoginEndpoint, formData);
-        loginResponse.IsSuccessStatusCode.ShouldBeTrue();
-        var cookie = GetCookiePair(GetSingleAuthenticationCookie(loginResponse));
-
-        using var logoutClient = CreateUnauthenticatedClient(container);
-        logoutClient.DefaultRequestHeaders.Add("Cookie", cookie);
+        using var loginResponse = await loginClient.PostAsync(ApiRoutes.LoginEndpoint, formData, CancellationToken);
+        loginResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var login = (await loginResponse.Content.ReadFromJsonAsync<BaseResultDTO>(CancellationToken)).ShouldNotBeNull();
+        (login.IsSuccess, login.Errors.Count).ShouldBe((true, 0));
+        var statusUrl = ApiRoutes.AuthenticatedController + "/status";
+        using var before = await loginClient.GetAsync(statusUrl, CancellationToken);
+        before.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var authenticated = (
+            await before.Content.ReadFromJsonAsync<ResultDTO<UserClaimsDTO>>(CancellationToken)
+        ).ShouldNotBeNull();
+        (authenticated.IsSuccess, authenticated.Errors.Count).ShouldBe((true, 0));
+        var user = authenticated.Value.ShouldNotBeNull();
+        (user.IsLoggedIn, user.UserName).ShouldBe((true, DefaultUserAppCredentials.DefaultUsername));
+        user.Claims.ShouldContain(ClaimTypes.Name);
 
         // Act
-        var logoutResponse = await logoutClient.PostAsync(ApiRoutes.LogOutEndpoint, content: null);
+        using var logoutResponse = await loginClient.PostAsync(
+            ApiRoutes.LogOutEndpoint,
+            content: null,
+            CancellationToken
+        );
 
         // Assert
-        logoutResponse.IsSuccessStatusCode.ShouldBeTrue();
+        logoutResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var logout = (
+            await logoutResponse.Content.ReadFromJsonAsync<ResultDTO<string>>(CancellationToken)
+        ).ShouldNotBeNull();
+        (logout.IsSuccess, logout.Errors.Count, logout.Value).ShouldBe((true, 0, "Logout successful"));
         var deletedCookie = GetSingleAuthenticationCookie(logoutResponse);
         var deletedHeader = Microsoft.Net.Http.Headers.SetCookieHeaderValue.Parse(deletedCookie);
         deletedHeader.Value.ToString().ShouldBeEmpty();
         deletedHeader.Expires.ShouldNotBeNull();
         deletedHeader.Expires.Value.ShouldBeLessThan(DateTimeOffset.UtcNow);
 
-        using var unauthenticatedClient = CreateUnauthenticatedClient(container);
-        var statusResponse = await unauthenticatedClient.GetAsync(ApiRoutes.AuthenticatedController + "/status");
+        using var statusResponse = await loginClient.GetAsync(statusUrl, CancellationToken);
         statusResponse.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        var anonymous = (
+            await statusResponse.Content.ReadFromJsonAsync<BaseResultDTO>(CancellationToken)
+        ).ShouldNotBeNull();
+        (anonymous.IsSuccess, anonymous.Errors.Count).ShouldBe((false, 1));
     }
 
     [Test]
