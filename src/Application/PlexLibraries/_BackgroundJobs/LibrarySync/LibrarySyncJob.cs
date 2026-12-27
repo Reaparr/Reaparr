@@ -83,6 +83,16 @@ public class LibrarySyncJob : IJob
                     .Include(x => x.PlexServer)
                     .Where(x => x.PlexServerId == _serverId && x.PlexLibraryId == _libraryId)
                     .FirstOrDefaultAsync(CancellationToken.None);
+                if (
+                    queueItem is not null
+                    && !context.JobDetail.Key.Equals(GetJobKey(_serverId, _libraryId, queueItem.CreatedAt))
+                )
+                {
+                    shouldDispatch = false;
+                    context.SetResult(JobStatus.Cancelled);
+                    return Result.Ok();
+                }
+
                 var queueStatus = queueItem?.Status ?? LibrarySyncJobStatus.Unknown;
                 var parentServerDisabled = queueItem?.PlexServer?.IsEnabled == false;
                 if (

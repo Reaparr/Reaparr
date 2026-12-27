@@ -8,16 +8,19 @@ namespace Reaparr.Application.UnitTests;
 [NotInParallel]
 public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
 {
+    private static readonly DateTime _createdAt = new(2026, 10, 17, 12, 0, 0, DateTimeKind.Utc);
+
     private static Mock<IJobExecutionContext> SetupJobContext(
         int serverId,
         int libraryId,
+        DateTime createdAt,
         CancellationToken cancellationToken = default
     )
     {
         var payload = new LibrarySyncJobPayload(serverId, libraryId).ToJobDataMap();
         var jobDetail = new Mock<IJobDetail>();
         jobDetail.SetupGet(x => x.JobDataMap).Returns(payload);
-        jobDetail.SetupGet(x => x.Key).Returns(LibrarySyncJob.GetJobKey(serverId, libraryId, DateTime.UnixEpoch));
+        jobDetail.SetupGet(x => x.Key).Returns(LibrarySyncJob.GetJobKey(serverId, libraryId, createdAt));
         var context = new Mock<IJobExecutionContext>();
         context.SetupGet(x => x.JobDetail).Returns(jobDetail.Object);
         context.SetupGet(x => x.MergedJobDataMap).Returns(payload);
@@ -128,7 +131,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
                 x => x.SetProperty(y => y.Status, LibrarySyncJobStatus.Processing),
                 CancellationToken
             );
-            var context = SetupJobContext(library.PlexServerId, library.Id, CancellationToken);
+            var context = SetupJobContext(library.PlexServerId, library.Id, row.CreatedAt, CancellationToken);
             await Sut.Execute(context.Object, CancellationToken);
             var after = await db.LibrarySyncJobQueues.SingleAsync(CancellationToken);
             var current = await db
@@ -187,7 +190,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         var libraries = await dbContext.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
         var library = libraries[0];
         var nextLibrary = libraries[1];
-        var createdAt = new DateTime(2026, 10, 17, 12, 0, 0, DateTimeKind.Utc);
+        var createdAt = _createdAt;
         dbContext.LibrarySyncJobQueues.AddRange(
             libraries.Select(
                 (item, index) =>
@@ -215,7 +218,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
             new { PlexLibraryId = library.Id, Status = LibrarySyncJobStatus.Processing },
             new { PlexLibraryId = nextLibrary.Id, Status = LibrarySyncJobStatus.Queued },
         ]);
-        var context = SetupJobContext(library.PlexServerId, library.Id);
+        var context = SetupJobContext(library.PlexServerId, library.Id, _createdAt);
         var unexpectedException = new InvalidOperationException("Refresh failed unexpectedly");
         var refreshResult = expectedStatus switch
         {
@@ -357,7 +360,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         var library = libraries[0];
         var otherLibrary = libraries[1];
         library.PlexServerId.ShouldNotBe(otherLibrary.PlexServerId);
-        var startedAt = new DateTime(2026, 10, 17, 12, 0, 0, DateTimeKind.Utc);
+        var startedAt = _createdAt;
         dbContext.LibrarySyncJobQueues.AddRange(
             libraries.Select(item => new LibrarySyncJobQueue
             {
@@ -387,7 +390,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         using var otherSyncLease = await coordinator.AcquireLibrarySyncLeaseAsync(cancellationToken);
         var rebuildTask = coordinator.AcquireRebuildLeaseAsync(cancellationToken);
         rebuildTask.IsCompleted.ShouldBeFalse();
-        var context = SetupJobContext(library.PlexServerId, library.Id, cancellationToken);
+        var context = SetupJobContext(library.PlexServerId, library.Id, startedAt, cancellationToken);
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
                 x.Send(
@@ -473,7 +476,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         var libraries = await dbContext.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
         var library = libraries[0];
         var nextLibrary = libraries[1];
-        var startedAt = new DateTime(2026, 10, 17, 12, 0, 0, DateTimeKind.Utc);
+        var startedAt = _createdAt;
         dbContext.LibrarySyncJobQueues.AddRange(
             libraries.Select(
                 (item, index) =>
@@ -495,7 +498,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         );
         var cancellation = new CancellationTokenSource();
         var cancellationToken = cancellation.Token;
-        var context = SetupJobContext(library.PlexServerId, library.Id, cancellationToken);
+        var context = SetupJobContext(library.PlexServerId, library.Id, startedAt, cancellationToken);
         Mock.Mock<IMediaOverviewRebuildCoordinator>()
             .Setup(x => x.AcquireLibrarySyncLeaseAsync(cancellationToken))
             .Returns(
@@ -600,7 +603,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
                 PlexLibraryId = library.Id,
                 Priority = 1,
                 Status = LibrarySyncJobStatus.Processing,
-                CreatedAt = new DateTime(2026, 10, 17, 12, 0, 0, DateTimeKind.Utc),
+                CreatedAt = _createdAt,
             }
         );
         await dbContext.SaveChangesAsync(CancellationToken);
@@ -608,7 +611,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
             x => x.SetProperty(y => y.IsSuccessful, true),
             CancellationToken
         );
-        var context = SetupJobContext(library.PlexServerId, library.Id);
+        var context = SetupJobContext(library.PlexServerId, library.Id, _createdAt);
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
                 x.Send(
@@ -674,7 +677,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         });
         var dbContext = IDbContext;
         var library = await dbContext.PlexLibraries.SingleAsync(CancellationToken);
-        var startedAt = new DateTime(2026, 10, 17, 12, 0, 0, DateTimeKind.Utc);
+        var startedAt = _createdAt;
         var completedAt = startedAt.AddMinutes(5);
         dbContext.LibrarySyncJobQueues.Add(
             new LibrarySyncJobQueue
@@ -689,7 +692,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
             }
         );
         await dbContext.SaveChangesAsync(CancellationToken);
-        var context = SetupJobContext(library.PlexServerId, library.Id);
+        var context = SetupJobContext(library.PlexServerId, library.Id, _createdAt);
 
         SetupBeginJob();
         // Act
@@ -715,6 +718,46 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldLeaveReplacementProcessing_WhenOlderAdmissionFires(bool serverEnabled)
+    {
+        await SetupDatabase(55114, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
+        });
+        var db = IDbContext;
+        var library = await db.PlexLibraries.SingleAsync(CancellationToken);
+        var replacement = _createdAt.AddMinutes(1);
+        db.LibrarySyncJobQueues.Add(
+            new LibrarySyncJobQueue
+            {
+                PlexServerId = library.PlexServerId,
+                PlexLibraryId = library.Id,
+                Priority = 1,
+                Status = LibrarySyncJobStatus.Processing,
+                CreatedAt = replacement,
+            }
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        await db.PlexServers.ExecuteUpdateAsync(x => x.SetProperty(y => y.IsEnabled, serverEnabled), CancellationToken);
+        var context = SetupJobContext(library.PlexServerId, library.Id, _createdAt);
+        SetupBeginJob();
+
+        await Sut.Execute(context.Object, CancellationToken);
+
+        var after = await db.LibrarySyncJobQueues.IgnoreIsEnabledFilter().AsNoTracking().SingleAsync(CancellationToken);
+        after.CreatedAt.ShouldBe(replacement);
+        after.Status.ShouldBe(LibrarySyncJobStatus.Processing);
+        after.StartedAt.ShouldBeNull();
+        context.Object.Result.ShouldBeOfType<BackgroundJobResult>().Status.ShouldBe(JobStatus.Cancelled);
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<IMediaOverviewRebuildCoordinator>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldPersistFailureAndContinueQueue_WhenLeaseAcquisitionThrows()
     {
         // Arrange
@@ -733,7 +776,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
                 PlexLibraryId = library.Id,
                 Priority = 1,
                 Status = LibrarySyncJobStatus.Processing,
-                CreatedAt = new DateTime(2026, 10, 17, 12, 0, 0, DateTimeKind.Utc),
+                CreatedAt = _createdAt,
             }
         );
         await dbContext.SaveChangesAsync(CancellationToken);
@@ -741,7 +784,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
             x => x.SetProperty(y => y.IsSuccessful, true),
             CancellationToken
         );
-        var context = SetupJobContext(library.PlexServerId, library.Id);
+        var context = SetupJobContext(library.PlexServerId, library.Id, _createdAt);
         Mock.Mock<IMediaOverviewRebuildCoordinator>()
             .Setup(x => x.AcquireLibrarySyncLeaseAsync(It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("Lease failed"))
@@ -803,7 +846,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         });
         var dbContext = IDbContext;
         var library = await dbContext.PlexLibraries.SingleAsync(CancellationToken);
-        var createdAt = new DateTime(2026, 10, 17, 12, 0, 0, DateTimeKind.Utc);
+        var createdAt = _createdAt;
         dbContext.LibrarySyncJobQueues.Add(
             new LibrarySyncJobQueue
             {
@@ -821,7 +864,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
             x => x.SetProperty(y => y.IsSuccessful, false),
             CancellationToken
         );
-        var context = SetupJobContext(library.PlexServerId, library.Id);
+        var context = SetupJobContext(library.PlexServerId, library.Id, _createdAt);
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
                 x.Send(
@@ -879,7 +922,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         });
         var dbContext = IDbContext;
         var library = await dbContext.PlexLibraries.SingleAsync(CancellationToken);
-        var startedAt = new DateTime(2026, 10, 17, 12, 0, 0, DateTimeKind.Utc);
+        var startedAt = _createdAt;
         dbContext.LibrarySyncJobQueues.Add(
             new LibrarySyncJobQueue
             {
@@ -898,7 +941,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         var cancellation = new CancellationTokenSource();
         var cancellationToken = cancellation.Token;
         await cancellation.CancelAsync();
-        var context = SetupJobContext(library.PlexServerId, library.Id, cancellationToken);
+        var context = SetupJobContext(library.PlexServerId, library.Id, startedAt, cancellationToken);
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
                 x.Send(
@@ -967,7 +1010,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         });
         var dbContext = IDbContext;
         var library = await dbContext.PlexLibraries.SingleAsync(CancellationToken);
-        var startedAt = new DateTime(2026, 10, 17, 12, 0, 0, DateTimeKind.Utc);
+        var startedAt = _createdAt;
         dbContext.LibrarySyncJobQueues.Add(
             new LibrarySyncJobQueue
             {
@@ -983,7 +1026,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         await dbContext
             .PlexLibraries.Where(x => x.Id == library.Id)
             .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsEnabled, false), CancellationToken);
-        var context = SetupJobContext(library.PlexServerId, library.Id);
+        var context = SetupJobContext(library.PlexServerId, library.Id, _createdAt);
         SetupBeginJob();
 
         // Act
@@ -1013,7 +1056,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         });
         var dbContext = IDbContext;
         var library = await dbContext.PlexLibraries.SingleAsync(CancellationToken);
-        var startedAt = new DateTime(2026, 10, 17, 12, 0, 0, DateTimeKind.Utc);
+        var startedAt = _createdAt;
         dbContext.LibrarySyncJobQueues.Add(
             new LibrarySyncJobQueue
             {
@@ -1029,7 +1072,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         await dbContext
             .PlexServers.Where(x => x.Id == library.PlexServerId)
             .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsEnabled, false), CancellationToken);
-        var context = SetupJobContext(library.PlexServerId, library.Id);
+        var context = SetupJobContext(library.PlexServerId, library.Id, _createdAt);
         SetupBeginJob();
 
         // Act
@@ -1062,7 +1105,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         });
         var dbContext = IDbContext;
         var library = await dbContext.PlexLibraries.SingleAsync(CancellationToken);
-        var startedAt = new DateTime(2026, 10, 17, 12, 0, 0, DateTimeKind.Utc);
+        var startedAt = _createdAt;
         dbContext.LibrarySyncJobQueues.Add(
             new LibrarySyncJobQueue
             {
@@ -1080,7 +1123,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
             CancellationToken
         );
         var leaseRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var context = SetupJobContext(library.PlexServerId, library.Id);
+        var context = SetupJobContext(library.PlexServerId, library.Id, _createdAt);
         Mock.Mock<IMediaOverviewRebuildCoordinator>()
             .Setup(x => x.AcquireLibrarySyncLeaseAsync(It.IsAny<CancellationToken>()))
             .Returns(
@@ -1140,7 +1183,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         });
         var dbContext = IDbContext;
         var library = await dbContext.PlexLibraries.SingleAsync(CancellationToken);
-        var startedAt = new DateTime(2026, 10, 17, 12, 0, 0, DateTimeKind.Utc);
+        var startedAt = _createdAt;
         dbContext.LibrarySyncJobQueues.Add(
             new LibrarySyncJobQueue
             {
@@ -1199,7 +1242,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
             .Setup(x => x.SendRefreshNotificationAsync(It.IsAny<List<RefreshDataType>>()))
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
-        var context = SetupJobContext(library.PlexServerId, library.Id, CancellationToken);
+        var context = SetupJobContext(library.PlexServerId, library.Id, startedAt, CancellationToken);
         SetupBeginJob();
 
         // Act
@@ -1256,7 +1299,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         });
         var dbContext = IDbContext;
         var library = await dbContext.PlexLibraries.SingleAsync(CancellationToken);
-        var startedAt = new DateTime(2026, 10, 17, 12, 0, 0, DateTimeKind.Utc);
+        var startedAt = _createdAt;
         dbContext.LibrarySyncJobQueues.Add(
             new LibrarySyncJobQueue
             {
@@ -1286,7 +1329,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         database.Setup(x => x.Dispose());
         SetupDependencies(builder => builder.RegisterInstance(database.Object).As<IReaparrDbContext>());
 
-        var context = SetupJobContext(library.PlexServerId, library.Id);
+        var context = SetupJobContext(library.PlexServerId, library.Id, _createdAt);
         Mock.Mock<INotificationHubService>()
             .Setup(x =>
                 x.SendRefreshNotificationAsync(
@@ -1341,7 +1384,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         });
         var dbContext = IDbContext;
         var library = await dbContext.PlexLibraries.SingleAsync(CancellationToken);
-        var startedAt = new DateTime(2026, 10, 17, 12, 0, 0, DateTimeKind.Utc);
+        var startedAt = _createdAt;
         dbContext.LibrarySyncJobQueues.Add(
             new LibrarySyncJobQueue
             {
@@ -1385,7 +1428,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
                 }
             )
             .Verifiable(Times.Once());
-        var context = SetupJobContext(library.PlexServerId, library.Id);
+        var context = SetupJobContext(library.PlexServerId, library.Id, _createdAt);
         Mock.Mock<INotificationHubService>()
             .Setup(x =>
                 x.SendRefreshNotificationAsync(
