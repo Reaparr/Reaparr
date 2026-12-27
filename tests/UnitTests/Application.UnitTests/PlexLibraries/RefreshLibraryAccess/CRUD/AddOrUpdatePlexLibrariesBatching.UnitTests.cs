@@ -134,6 +134,78 @@ public class AddOrUpdatePlexLibrariesBatchingUnitTests : BaseUnitTest<AddOrUpdat
     }
 
     [Test]
+    public async Task ShouldFinishRevocationCleanup_WhenPendingSyncReadIsCancelledAfterInterruptionFails()
+    {
+        // Arrange
+        await SetupDatabase(5004, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 2;
+        });
+        using var db = IDbContext;
+        var accountId = await db.PlexAccounts.Select(x => x.Id).SingleAsync(CancellationToken);
+        var libraries = await db.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var retained = libraries[0];
+        var revoked = libraries[1];
+        var links = db.PlexAccountLibraries.Where(x => x.PlexAccountId == accountId).OrderBy(x => x.PlexLibraryId);
+        (await links.Select(x => x.PlexLibraryId).ToListAsync(CancellationToken)).ShouldBe([retained.Id, revoked.Id]);
+        var request = new AddOrUpdatePlexLibrariesCommand
+        {
+            PlexAccountId = accountId,
+            SuccessfulServerLibraries = new Dictionary<int, List<PlexLibrary>>
+            {
+                [retained.PlexServerId] = new List<PlexLibrary> { retained }.ToApiLibraries(DateTime.UnixEpoch),
+            },
+        };
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        var reads = new LibraryReadCounter { CancelOnPendingSyncRead = caller };
+        var name = db.DatabaseName;
+        SetupDependencies(builder =>
+            builder.Register(_ => CreateMeasuredContext(name, reads)).As<IReaparrDbContext>().SingleInstance()
+        );
+        Mock.SetupCommand(() => new CancelLibrarySyncJobCommand(revoked.Id))
+            .ReturnsAsync(Result.Fail("Sync interruption failed"))
+            .Verifiable(Times.Once());
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x =>
+                x.Send(
+                    It.Is<InvalidateLibraryComparisonJobsCommand>(c =>
+                        c.PlexLibraryIds.SequenceEqual(new[] { revoked.Id })
+                    ),
+                    It.Is<CancellationToken>(t => t.CanBeCanceled && t != caller.Token && !t.IsCancellationRequested)
+                )
+            )
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        Mock.SetupCommand(() => new ScheduleAffectedLibraryComparisonJobsCommand(revoked.Id))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        var pipeline = new ValidationPipeline<AddOrUpdatePlexLibrariesCommand, Result<List<PlexLibraryAccessRapport>>>([
+            new AddOrUpdatePlexLibrariesValidator(),
+        ]);
+
+        // Act
+        var result = await pipeline.ExecuteAsync(request, () => Sut.ExecuteAsync(request, caller.Token), caller.Token);
+
+        // Assert
+        caller.IsCancellationRequested.ShouldBeTrue();
+        result
+            .Errors.ShouldHaveSingleItem()
+            .ShouldBeOfType<ExceptionalError>()
+            .Exception.ShouldBeAssignableTo<OperationCanceledException>();
+        (await links.Select(x => x.PlexLibraryId).ToListAsync(CancellationToken)).ShouldBe([retained.Id]);
+        var history = await db.PlexLibraryAccessHistoryEvents.SingleAsync(
+            x => x.State == PlexAccessState.Revoked,
+            CancellationToken
+        );
+        (history.PlexAccountId, history.PlexLibraryId).ShouldBe((accountId, (int?)revoked.Id));
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+    }
+
+    [Test]
     [Arguments(1)]
     [Arguments(5)]
     public async Task ShouldReadRevokedTitlesOncePerServerIncludingDisabledLibraries(int revokedCount)
@@ -392,6 +464,7 @@ public class AddOrUpdatePlexLibrariesBatchingUnitTests : BaseUnitTest<AddOrUpdat
         public int LibraryReads { get; private set; }
         public int OwnershipReads { get; private set; }
         public int DistinctHistoryReads { get; private set; }
+        public CancellationTokenSource? CancelOnPendingSyncRead { get; init; }
 
         public override InterceptionResult<DbDataReader> ReaderExecuting(
             DbCommand command,
@@ -403,7 +476,7 @@ public class AddOrUpdatePlexLibrariesBatchingUnitTests : BaseUnitTest<AddOrUpdat
             return result;
         }
 
-        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
             DbCommand command,
             CommandEventData eventData,
             InterceptionResult<DbDataReader> result,
@@ -411,7 +484,15 @@ public class AddOrUpdatePlexLibrariesBatchingUnitTests : BaseUnitTest<AddOrUpdat
         )
         {
             CountRead(command);
-            return ValueTask.FromResult(result);
+            if (
+                CancelOnPendingSyncRead is not null
+                && command.CommandText.Contains("FROM \"BackgroundJobLibrarySyncJobQueues\"", StringComparison.Ordinal)
+            )
+            {
+                await CancelOnPendingSyncRead.CancelAsync();
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            return result;
         }
 
         private void CountRead(DbCommand command)

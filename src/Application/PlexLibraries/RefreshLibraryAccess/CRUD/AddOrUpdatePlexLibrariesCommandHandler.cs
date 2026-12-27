@@ -294,6 +294,8 @@ public class AddOrUpdatePlexLibrariesCommandHandler
             _log.Here().InformationMsg(rapport.ToString());
 
         var newLibraryIds = newPlexLibraries.Select(x => x.Id).ToHashSet();
+        // The deleted links cannot be rediscovered if the caller cancels the pending-sync read.
+        var comparisons = await ReconcileComparisonsAsync(rapportList, newLibraryIds, bookkeepingToken);
         // A failed interruption for a revoked library must not strand unrelated restored grants.
         var canQueueSync = !syncCancelled && (cleanup is null || !cancellationToken.IsCancellationRequested);
         if (!command.DeferLibrarySync && canQueueSync)
@@ -322,13 +324,25 @@ public class AddOrUpdatePlexLibrariesCommandHandler
                     ),
                     cancellationToken
                 );
-                if (queueResult.IsCancelled && syncErrors.Count == 0)
-                    return queueResult.LogIfFailed().ToResult<List<PlexLibraryAccessRapport>>();
-                // Persisted grants and revocations still invalidate comparisons when sync admission fails.
-                if (queueResult.IsFailed)
+                if (queueResult.IsCancelledOrFailed)
                     syncErrors.AddRange(queueResult.Errors);
             }
         }
+
+        if (comparisons.IsCancelledOrFailed)
+            syncErrors.AddRange(comparisons.Errors);
+        if (syncErrors.Count > 0)
+            return Result.Fail<List<PlexLibraryAccessRapport>>(syncErrors).LogIfFailed();
+
+        return Result.Ok(rapportList);
+    }
+
+    private async Task<Result> ReconcileComparisonsAsync(
+        List<PlexLibraryAccessRapport> rapportList,
+        HashSet<int> newLibraryIds,
+        CancellationToken bookkeepingToken
+    )
+    {
         var affectedLibraryIds = rapportList
             .SelectMany(x => x.Data)
             .Where(x => x.State is PlexAccessState.Granted or PlexAccessState.Revoked)
@@ -343,9 +357,7 @@ public class AddOrUpdatePlexLibrariesCommandHandler
                 bookkeepingToken
             );
             if (invalidationResult.IsCancelledOrFailed)
-                return Result
-                    .Fail<List<PlexLibraryAccessRapport>>(syncErrors.Concat(invalidationResult.Errors))
-                    .LogIfFailed();
+                return invalidationResult;
         }
 
         foreach (var libraryId in affectedLibraryIds)
@@ -355,15 +367,10 @@ public class AddOrUpdatePlexLibrariesCommandHandler
                 bookkeepingToken
             );
             if (comparisonResult.IsCancelledOrFailed)
-                return Result
-                    .Fail<List<PlexLibraryAccessRapport>>(syncErrors.Concat(comparisonResult.Errors))
-                    .LogIfFailed();
+                return comparisonResult;
         }
 
-        if (syncErrors.Count > 0)
-            return Result.Fail<List<PlexLibraryAccessRapport>>(syncErrors).LogIfFailed();
-
-        return Result.Ok(rapportList);
+        return Result.Ok();
     }
 
     private Task<Dictionary<(int PlexServerId, string Uuid), PlexLibrary>> LoadExistingLibrariesAsync(
