@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Reaparr.FileSystem;
 using Reaparr.FileSystem.Contracts;
 
@@ -45,6 +47,85 @@ public class DiskProviderIntegrationTests : BaseIntegrationTests
         finally
         {
             File.SetUnixFileMode(directory.FullName, previous);
+        }
+    }
+
+    [Test]
+    public async Task ShouldListAccessibleDirectory_WhenAncestorEnumerationIsDenied()
+    {
+        // Arrange
+        using var container = await CreateContainer(new Seed(44834));
+        using var client = container.GetApiClient();
+        await client.SignIn();
+        var parent = Directory.CreateDirectory(Path.Combine(container.TestFileSystemRootPath, "private-parent"));
+        var readable = parent.CreateSubdirectory("Shared Movies");
+        var child = readable.CreateSubdirectory("Visible");
+        var file = Path.Combine(readable.FullName, "notes.txt");
+        await File.WriteAllTextAsync(file, "preserve", CancellationToken);
+        DirectorySecurity? permissions = null;
+        FileSystemAccessRule? denyListing = null;
+        UnixFileMode mode = default;
+        if (OperatingSystem.IsWindows())
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            permissions = parent.GetAccessControl(AccessControlSections.Access);
+            denyListing = new FileSystemAccessRule(
+                identity.User!,
+                FileSystemRights.ListDirectory,
+                AccessControlType.Deny
+            );
+            permissions.AddAccessRule(denyListing);
+            parent.SetAccessControl(permissions);
+        }
+        else
+        {
+            mode = File.GetUnixFileMode(parent.FullName);
+            File.SetUnixFileMode(parent.FullName, UnixFileMode.UserExecute);
+        }
+
+        try
+        {
+            if (!OperatingSystem.IsWindows() && parent.CanRead())
+            {
+                Skip.Test("This process can bypass directory permissions");
+                return;
+            }
+            Should.Throw<UnauthorizedAccessException>(() => parent.GetDirectories());
+            Directory.GetDirectories(readable.FullName).ShouldBe([child.FullName]);
+
+            // Act
+            var response = await client.GETAsync<
+                GetFolderPathDirectoryEndpoint,
+                GetFolderPathDirectoryRequest,
+                ResultDTO<FileSystemDTO>
+            >(new GetFolderPathDirectoryRequest(readable.FullName));
+
+            // Assert
+            response.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            response.Result.IsSuccess.ShouldBeTrue();
+            response.Result.Errors.ShouldBeEmpty();
+            var listing = response.Result.Value.ShouldNotBeNull();
+            listing.Parent.ShouldBe(parent.FullName + Path.DirectorySeparatorChar);
+            var current = listing.Current.ShouldNotBeNull();
+            (current.Name, current.Path, current.HasReadPermission, current.HasWritePermission).ShouldBe(
+                (readable.Name, readable.FullName + Path.DirectorySeparatorChar, true, true)
+            );
+            var visible = listing.Directories.ShouldHaveSingleItem();
+            (visible.Name, visible.Path, visible.HasReadPermission, visible.HasWritePermission).ShouldBe(
+                (child.Name, child.FullName + Path.DirectorySeparatorChar, true, true)
+            );
+            listing.Files.ShouldBeEmpty();
+            (await File.ReadAllTextAsync(file, CancellationToken)).ShouldBe("preserve");
+        }
+        finally
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                permissions!.RemoveAccessRuleSpecific(denyListing!);
+                parent.SetAccessControl(permissions);
+            }
+            else
+                File.SetUnixFileMode(parent.FullName, mode);
         }
     }
 

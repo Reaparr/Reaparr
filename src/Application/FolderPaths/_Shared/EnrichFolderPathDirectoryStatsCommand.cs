@@ -29,12 +29,19 @@ public class EnrichFolderPathDirectoryStatsCommandHandler
 {
     private readonly IAppBuildInfo _appBuildInfo;
     private readonly IDirectory _directory;
+    private readonly IDiskProvider _diskProvider;
     private readonly ILogger _log;
 
-    public EnrichFolderPathDirectoryStatsCommandHandler(IAppBuildInfo appBuildInfo, IDirectory directory, ILogger log)
+    public EnrichFolderPathDirectoryStatsCommandHandler(
+        IAppBuildInfo appBuildInfo,
+        IDirectory directory,
+        IDiskProvider diskProvider,
+        ILogger log
+    )
     {
         _appBuildInfo = appBuildInfo;
         _directory = directory;
+        _diskProvider = diskProvider;
         _log = log.ForContext<EnrichFolderPathDirectoryStatsCommandHandler>();
     }
 
@@ -49,19 +56,25 @@ public class EnrichFolderPathDirectoryStatsCommandHandler
             var exists = _directory.Exists(folderPath.DirectoryPath);
             long? freeBytes = null;
             long? totalBytes = null;
-            if (exists)
             // A missing drive should not prevent returning the folder configuration.
+            if (exists)
             {
-                var capacityResult = Result.Try(() =>
+                Result<(long AvailableFreeSpace, long TotalSize)> capacityResult;
+                if (_appBuildInfo.IsWindows)
                 {
-                    var drivePath = _appBuildInfo.IsWindows
-                        ? _directory.GetDirectoryRoot(folderPath.DirectoryPath)
-                        : folderPath.DirectoryPath;
-                    if (_appBuildInfo.IsWindows && drivePath.StartsWith(@"\\", StringComparison.Ordinal))
-                        return IPathExtensions.GetNetworkCapacity(folderPath.DirectoryPath);
-                    var drive = _directory.FileSystem.DriveInfo.New(drivePath);
-                    return (drive.AvailableFreeSpace, drive.TotalSize);
-                });
+                    var path = IPathExtensions.GetWindowsCapacityPath(folderPath.DirectoryPath);
+                    capacityResult = path is null
+                        ? Result.Fail(new InvalidCapacityPathError(folderPath.DirectoryPath))
+                        : Result.Try(() => _diskProvider.GetWindowsDirectoryCapacity(path));
+                }
+                else
+                {
+                    capacityResult = Result.Try(() =>
+                    {
+                        var drive = _directory.FileSystem.DriveInfo.New(folderPath.DirectoryPath);
+                        return (drive.AvailableFreeSpace, drive.TotalSize);
+                    });
+                }
                 if (capacityResult.IsSuccess)
                 {
                     freeBytes = capacityResult.Value.AvailableFreeSpace;
