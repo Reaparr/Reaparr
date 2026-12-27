@@ -641,6 +641,14 @@
             "action-unconfirmed": "Die Änderung an „{title}“ konnte nicht bestätigt werden. Prüfe vor einem erneuten Versuch die Warteschlange.",
             "start-paused": "Downloads auf {serverName} sind pausiert. Setze die Downloads auf dem Server fort, bevor du diese Aufgabe startest.",
             "clear-unconfirmed": "Es konnte nicht bestätigt werden, dass abgeschlossene Downloads auf {serverName} entfernt wurden. Prüfe vor einem erneuten Versuch die Warteschlange.",
+            "queue": {
+                "downloaded": "{received} / {total} heruntergeladen",
+                "eta": "Restzeit ~{time}",
+                "if-resumed": "Restzeit ~{time} bei Fortsetzung",
+                "unknown": "Restzeit —",
+                "complete": "Download abgeschlossen",
+                "tooltip": "Zeit für den Download der gesamten Warteschlange von Plex. Es wird angenommen, dass pausierte und fehlgeschlagene Downloads erfolgreich fortgesetzt werden. Wartezeiten sowie das Zusammenführen und Verschieben von Dateien sind nicht enthalten."
+            },
             "toggle-server": "{action} {serverName}",
             "expand": "Erweitern",
             "collapse": "Reduzieren",

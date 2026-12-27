@@ -33,6 +33,15 @@ interface PendingDownloadSnapshot {
 	patches: DownloadPatchMessagePackDTO[];
 }
 
+type FileProgress = Pick<DownloadProgressDTO, 'id' | 'status' | 'dataReceived' | 'dataTotal' | 'downloadSpeed'>;
+
+interface ServerQueueProgress {
+	received: number;
+	total: number;
+	activeId: string | null;
+	speeds: number[];
+}
+
 const EMPTY_SELECTION_KEYS: IPTreeTableSelectionKeys = Object.freeze({});
 
 export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
@@ -44,6 +53,7 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 	const state = reactive<IDownloadsStoreState>(cloneDeep(defaultState));
 	let pendingSnapshot: PendingDownloadSnapshot | null = null;
 	let refreshSubscription: Subscription | undefined;
+	const queueProgress = reactive(new Map<number, ServerQueueProgress>());
 
 	const signalRStore = useSignalrStore();
 	const serverStore = useServerStore();
@@ -142,6 +152,7 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 			const i = state.serverDownloads.findIndex((x) => x.id === serverDownloadProgress.id);
 			if (i === -1) {
 				state.serverDownloads.push(serverDownloadProgress);
+				rebuildQueueProgress(serverDownloadProgress);
 				actions.setupSelection(serverDownloadProgress.id);
 				return;
 			}
@@ -153,6 +164,7 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 			downloads.splice(0, downloads.length, ...values(existingById));
 			existing.downloads = downloads;
 			downloadNodeIndexCache.delete(downloads);
+			rebuildQueueProgress(existing);
 		},
 		updateDownloadPatch(patch: DownloadPatchMessagePackDTO): void {
 			if (!patch || serverStore.isDeleted(patch.serverId)) return;
@@ -254,10 +266,12 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 			state.serverDownloads = state.serverDownloads.filter((row) => row.id !== serverId);
 			state.selected = state.selected.filter((row) => row.plexServerId !== serverId);
 			Reflect.deleteProperty(state.latestPatchSequenceByServer, serverId);
+			queueProgress.delete(serverId);
 		},
 		$reset() {
 			refreshSubscription?.unsubscribe();
 			pendingSnapshot = null;
+			queueProgress.clear();
 			Object.assign(state, cloneDeep(defaultState));
 		},
 	};
@@ -284,6 +298,11 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 		if (state.initialSnapshot !== 'ready') state.initialSnapshot = downloads ? 'ready' : 'failed';
 		if (downloads !== null) {
 			state.serverDownloads = downloads.downloads.filter((row) => !serverStore.isDeleted(row.id));
+			const serverIds = new Set(state.serverDownloads.map((server) => server.id));
+			for (const id of queueProgress.keys()) {
+				if (!serverIds.has(id)) queueProgress.delete(id);
+			}
+			for (const server of state.serverDownloads) rebuildQueueProgress(server);
 			for (const [serverId, sequence] of Object.entries(downloads.patchSequenceByServer)) {
 				const id = Number(serverId);
 				if (serverStore.isDeleted(id)) continue;
@@ -295,12 +314,72 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 		if (missingNodes && downloads !== null) actions.fetchDownloadList().subscribe();
 	}
 
+	// File moves report disk speed and their own percentage, not work remaining on Plex.
+	function downloadedBytes(file: FileProgress): number {
+		switch (file.status) {
+			case DownloadStatus.DownloadFinished:
+			case DownloadStatus.Moving:
+			case DownloadStatus.MovePaused:
+			case DownloadStatus.AutoMovePaused:
+			case DownloadStatus.MoveError:
+			case DownloadStatus.MoveFinished:
+			case DownloadStatus.Completed:
+				return file.dataTotal;
+			default:
+				return Math.min(file.dataReceived, file.dataTotal);
+		}
+	}
+
+	function sampleSpeed(progress: ServerQueueProgress, file: FileProgress): void {
+		if (file.status !== DownloadStatus.Downloading || file.downloadSpeed <= 0 || file.dataReceived >= file.dataTotal) {
+			if (progress.activeId === file.id) progress.activeId = null;
+			// A paused or failed file may retain its Plex speed in the initial snapshot.
+			if (!progress.speeds.length && file.downloadSpeed > 0 && file.dataReceived > 0 && downloadedBytes(file) < file.dataTotal) {
+				progress.speeds.push(file.downloadSpeed);
+			}
+			return;
+		}
+		if (progress.activeId !== file.id) {
+			progress.activeId = file.id;
+			progress.speeds = [];
+		}
+		// The dispatcher coalesces progress roughly once per second.
+		progress.speeds.push(file.downloadSpeed);
+		if (progress.speeds.length > 5) progress.speeds.shift();
+	}
+
+	function rebuildQueueProgress(server: ServerDownloadProgressDTO): void {
+		const previous = queueProgress.get(server.id);
+		const progress: ServerQueueProgress = { received: 0, total: 0, activeId: null, speeds: previous?.speeds ?? [] };
+		function visit(rows: DownloadProgressDTO[]): void {
+			for (const file of rows) {
+				if (file.children.length) {
+					visit(file.children);
+					continue;
+				}
+				progress.total += file.dataTotal;
+				progress.received += downloadedBytes(file);
+				if (file.downloadSpeed <= 0) continue;
+				if (previous?.activeId === file.id && file.status === DownloadStatus.Downloading && file.dataReceived < file.dataTotal) {
+					progress.activeId = file.id;
+					if (progress.speeds.at(-1) === file.downloadSpeed) continue;
+				}
+				sampleSpeed(progress, file);
+			}
+		}
+		visit(server.downloads);
+		queueProgress.set(server.id, progress);
+	}
+
 	function applyDownloadPatch(patch: DownloadPatchMessagePackDTO): boolean {
 		const server = state.serverDownloads.find((item) => item.id === patch.serverId);
 		if (!server) return false;
 		const downloads = server.downloads ?? [];
 		if (patch.upserts.length === 0) {
-			if (patch.deletedIds.length > 0) removeDeletedInPlace(downloads, new Set(patch.deletedIds));
+			if (patch.deletedIds.length > 0) {
+				removeDeletedInPlace(downloads, new Set(patch.deletedIds));
+				rebuildQueueProgress(server);
+			}
 			downloadNodeIndexCache.delete(downloads);
 			return true;
 		}
@@ -311,9 +390,16 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 			removeDeletedInPlace(downloads, deletedNodeIds);
 			for (const id of deletedNodeIds) nodeIndex.delete(id);
 		}
+		// Only structural changes require a full walk. Ordinary ticks adjust the changed leaves.
+		const progress = deletedNodeIds.size ? undefined : queueProgress.get(server.id);
 		for (const upsert of patch.upserts) {
 			const existing = nodeIndex.get(upsert.id);
 			if (!existing) continue;
+			if (progress && !existing.children.length) {
+				progress.total += upsert.dataTotal - existing.dataTotal;
+				progress.received += downloadedBytes(upsert) - downloadedBytes(existing);
+				sampleSpeed(progress, upsert);
+			}
 			if (existing.status !== upsert.status) existing.status = upsert.status;
 			if (existing.percentage !== upsert.percentage) existing.percentage = upsert.percentage;
 			if (existing.dataReceived !== upsert.dataReceived) existing.dataReceived = upsert.dataReceived;
@@ -321,6 +407,7 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 			if (existing.downloadSpeed !== upsert.downloadSpeed) existing.downloadSpeed = upsert.downloadSpeed;
 			if (existing.timeRemaining !== upsert.timeRemaining) existing.timeRemaining = upsert.timeRemaining;
 		}
+		if (!progress) rebuildQueueProgress(server);
 		return true;
 	}
 
@@ -391,6 +478,17 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 
 	// Getters
 	const getters = {
+		getServerQueueSummary(serverId: number) {
+			const progress = queueProgress.get(serverId);
+			if (!progress) return null;
+			const { received, total, activeId, speeds } = progress;
+			const speed = activeId === null ? speeds.at(-1) ?? 0 : sum(speeds) / speeds.length;
+			return {
+				received, total,
+				seconds: speed > 0 ? Math.ceil((total - received) / speed) : null,
+				ifResumed: activeId === null,
+			};
+		},
 		getDownloadsByServerId: (serverId = 0): DownloadProgressDTO[] => {
 			if (serverId === 0) {
 				return state.serverDownloads.flatMap((x) => x.downloads);
