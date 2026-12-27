@@ -15,7 +15,7 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261227124056_AddLibrarySyncResumePending";
+    public override string LastMigrationId => "20261227131215_AddPendingSyncCancellationAccount";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1158,6 +1158,10 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                 b.Property<bool>("IsServerOffline")
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(6);
+
+                b.Property<int?>("PendingCancellationAccountId")
+                    .HasColumnType("INTEGER")
+                    .HasColumnOrder(12);
 
                 b.Property<int>("Priority")
                     .HasColumnType("INTEGER")

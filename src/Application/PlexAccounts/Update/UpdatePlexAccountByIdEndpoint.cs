@@ -89,7 +89,14 @@ public class UpdatePlexAccountByIdEndpoint : Endpoint<UpdatePlexAccountByIdEndpo
                 if (!replacingIdentity)
                     return (current, false, null);
 
-                // The old identity's grants are not evidence of access for its replacement.
+                // A repeat update cannot rediscover these admissions once the old identity's grants are gone.
+                var grants = db.PlexAccountLibraries.IgnoreQueryFilters().Where(x => x.PlexAccountId == current.Id);
+                await db
+                    .LibrarySyncJobQueues.Where(x =>
+                        x.Status == LibrarySyncJobStatus.Queued || x.Status == LibrarySyncJobStatus.Processing
+                    )
+                    .Where(x => grants.Any(g => g.PlexLibraryId == x.PlexLibraryId && g.PlexServerId == x.PlexServerId))
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.PendingCancellationAccountId, current.Id), token);
                 var revoked = await RevokeServerLibraryLinks.RemoveAllAsync(db, current, null, token);
                 return (updated, false, revoked);
             },
@@ -116,18 +123,26 @@ public class UpdatePlexAccountByIdEndpoint : Endpoint<UpdatePlexAccountByIdEndpo
         }
 
         _telemetry.PlexAccountChanged(TelemetryAction.Update, account.Id, account);
+        var cancellation = await RevokeServerLibraryLinks.CancelSyncJobsWithoutEnabledAccessAsync(
+            _dbContext,
+            _commandExecutor,
+            removed?.RevokedLibraryAccess ?? [],
+            CancellationToken.None,
+            retryAccountId: account.Id
+        );
         if (removed is { Access.Count: > 0 })
         {
-            var cancellation = await RevokeServerLibraryLinks.CancelSyncJobsWithoutEnabledAccessAsync(
-                _dbContext,
-                _commandExecutor,
-                removed.RevokedLibraryAccess,
-                CancellationToken.None
-            );
-            cancellation.LogIfFailed();
             var rebuild = await _commandExecutor.Send(new QueueMediaOverviewRebuildCommand(), CancellationToken.None);
             rebuild.LogIfFailed();
         }
-        await Send.FluentResult(Result.Ok(account.ToDTO()), ct);
+        var response = Result.Ok(account.ToDTO());
+        if (cancellation.IsCancelledOrFailed)
+        {
+            var error = new Error(
+                "Account saved and access revoked, but library sync cancellation is incomplete. Retry the update to finish cleanup."
+            );
+            response.WithError(error.CausedBy(cancellation.Errors)).LogIfFailed();
+        }
+        await Send.FluentResult(response, ct);
     }
 }

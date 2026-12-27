@@ -64,14 +64,26 @@ internal static class RevokeServerLibraryLinks
         IReaparrDbContext db,
         ICommandExecutor executor,
         IReadOnlyCollection<PlexLibraryAccessRapport> revoked,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        int? retryAccountId = null
     )
     {
-        if (revoked.Count == 0)
+        if (revoked.Count == 0 && retryAccountId is null)
             return Result.Ok();
 
-        var affectedIds = revoked.SelectMany(x => x.Data).Select(x => x.PlexLibraryId).ToArray();
-        var retainedIds = await db
+        var affectedIds = revoked.SelectMany(x => x.Data).Select(x => x.PlexLibraryId).ToHashSet();
+        if (retryAccountId is not null)
+        {
+            var pending = await db
+                .LibrarySyncJobQueues.Where(x => x.PendingCancellationAccountId == retryAccountId)
+                .Where(x => x.Status == LibrarySyncJobStatus.Queued || x.Status == LibrarySyncJobStatus.Processing)
+                .Select(x => x.PlexLibraryId)
+                .ToListAsync(cancellationToken);
+            affectedIds.UnionWith(pending);
+        }
+        if (affectedIds.Count == 0)
+            return Result.Ok();
+        var resolvedIds = await db
             .PlexLibraries.WhereCanSync(db)
             .Where(x => affectedIds.Contains(x.Id))
             .Select(x => x.Id)
@@ -79,7 +91,8 @@ internal static class RevokeServerLibraryLinks
 
         // The links are already gone. A later refresh won't rediscover these revocations.
         var result = Result.Ok();
-        foreach (var libraryId in affectedIds.Except(retainedIds))
+        affectedIds.ExceptWith(resolvedIds);
+        foreach (var libraryId in affectedIds)
         {
             var cancellation = await executor.Send(new CancelLibrarySyncJobCommand(libraryId), cancellationToken);
             if (cancellation.IsCancelledOrFailed)
@@ -88,6 +101,20 @@ internal static class RevokeServerLibraryLinks
                 if (cancellation.IsCancelled)
                     break;
             }
+            else if (retryAccountId is not null)
+                resolvedIds.Add(libraryId);
+        }
+        if (retryAccountId is not null && resolvedIds.Count > 0)
+        {
+            // Forget successful interruptions and libraries that regained access, never a failed or unattempted job.
+            await db
+                .LibrarySyncJobQueues.Where(x =>
+                    x.PendingCancellationAccountId == retryAccountId && resolvedIds.Contains(x.PlexLibraryId)
+                )
+                .ExecuteUpdateAsync(
+                    s => s.SetProperty(x => x.PendingCancellationAccountId, (int?)null),
+                    CancellationToken.None
+                );
         }
         return result;
     }

@@ -333,6 +333,98 @@ public class UpdatePlexAccountByIdEndpointUnitTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldRetryOnlyUnfinishedCancellations_WhenSavingTheReplacementAgain(bool restoreAccess)
+    {
+        // Arrange
+        await SetupDatabase(93224, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 2;
+        });
+        using var db = IDbContext;
+        var account = await db.PlexAccounts.SingleAsync(CancellationToken);
+        var server = await db.PlexAccountServers.SingleAsync(CancellationToken);
+        var links = await db.PlexAccountLibraries.OrderBy(x => x.PlexLibraryId).ToListAsync(CancellationToken);
+        links
+            .Select(x => (x.PlexAccountId, x.PlexServerId))
+            .ShouldBe([(account.Id, server.PlexServerId), (account.Id, server.PlexServerId)]);
+        var failed = links[0].PlexLibraryId;
+        var completed = links[1].PlexLibraryId;
+        foreach (var link in links)
+            db.LibrarySyncJobQueues.Add(
+                new LibrarySyncJobQueue
+                {
+                    PlexServerId = server.PlexServerId,
+                    PlexLibraryId = link.PlexLibraryId,
+                    Status = LibrarySyncJobStatus.Processing,
+                    CreatedAt = DateTime.UnixEpoch,
+                    Priority = 1,
+                }
+            );
+        await db.SaveChangesAsync(CancellationToken);
+        var request = new UpdatePlexAccountByIdEndpointRequest
+        {
+            PlexAccountDTO = account.ToDTO() with { Uuid = "new-identity", AuthenticationToken = "new-token" },
+        };
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .SetupSequence(x => x.Send(new CancelLibrarySyncJobCommand(failed), CancellationToken.None))
+            .ReturnsAsync(Result.Fail("Sync did not stop"))
+            .ReturnsAsync(Result.Ok());
+        executor
+            .Setup(x => x.Send(new CancelLibrarySyncJobCommand(completed), CancellationToken.None))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x => x.Send(new QueueMediaOverviewRebuildCommand(), CancellationToken.None))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+
+        // Act
+        var first = await TestEndpointHandleAsync(request);
+
+        // Assert
+        first.IsValid.ShouldBeTrue();
+        var partial = first.Response.ShouldNotBeNull();
+        (first.StatusCode, partial.StatusCode, partial.IsSuccess).ShouldBe((500, 500, false));
+        var error = partial.Errors.Single();
+        error.Message.ShouldContain("Account saved");
+        error.Reasons.Single().Message.ShouldBe("Sync did not stop");
+        var saved = partial.Value.ShouldNotBeNull();
+        (saved.Id, saved.Uuid, saved.AuthenticationToken).ShouldBe((account.Id, "new-identity", "new-token"));
+        saved.PlexLibraryAccess.ShouldBeEmpty();
+        saved.PlexServerAccess.ShouldBeEmpty();
+        var persisted = await db.PlexAccounts.SingleAsync(CancellationToken);
+        (persisted.Uuid, persisted.AuthenticationToken).ShouldBe((saved.Uuid, saved.AuthenticationToken));
+        (await db.PlexAccountLibraries.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await db.PlexAccountServers.AnyAsync(CancellationToken)).ShouldBeFalse();
+        var pending = db.LibrarySyncJobQueues.Where(x => x.PendingCancellationAccountId == account.Id);
+        (await pending.Select(x => x.PlexLibraryId).SingleAsync(CancellationToken)).ShouldBe(failed);
+        if (restoreAccess)
+        {
+            db.PlexAccountServers.Add(server);
+            db.PlexAccountLibraries.Add(links[0]);
+            await db.SaveChangesAsync(CancellationToken);
+            (await db.PlexLibraries.WhereCanSync(db).Select(x => x.Id).SingleAsync(CancellationToken)).ShouldBe(failed);
+        }
+
+        var retry = await TestEndpointHandleAsync(request);
+        var result = retry.Response.ShouldNotBeNull();
+        (retry.StatusCode, result.IsSuccess, result.Errors.Count).ShouldBe((StatusCodes.Status200OK, true, 0));
+        result.Value.ShouldNotBeNull().Uuid.ShouldBe(saved.Uuid);
+        (await pending.AnyAsync(CancellationToken)).ShouldBeFalse();
+        executor.Verify(
+            x => x.Send(new CancelLibrarySyncJobCommand(failed), CancellationToken.None),
+            restoreAccess ? Times.Once() : Times.Exactly(2)
+        );
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldRejectAnotherAccountsUuidWithoutChangingEitherAccount()
     {
         // Arrange
