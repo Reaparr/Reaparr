@@ -1,4 +1,5 @@
 using System.Text;
+using System.Threading.Channels;
 using Reaparr.Environment;
 
 namespace Reaparr.AppHost.UnitTests;
@@ -177,7 +178,7 @@ public class DesktopSingleInstanceCoordinatorUnitTests : BaseUnitTest<DesktopSin
         using var primary = CreateSut(instanceName, appBaseDirectory: "/opt/reaparr/dev");
         using var secondary = CreateSut(instanceName, appBaseDirectory: "/opt/reaparr/dev");
         using var other = CreateSut(instanceName, appBaseDirectory: "/opt/reaparr/release");
-        using var received = new SemaphoreSlim(0);
+        var received = Channel.CreateUnbounded<bool>();
         var otherSignals = 0;
         other
             .StartListener(
@@ -193,7 +194,7 @@ public class DesktopSingleInstanceCoordinatorUnitTests : BaseUnitTest<DesktopSin
             .StartListener(
                 _ =>
                 {
-                    received.Release();
+                    received.Writer.TryWrite(true);
                     return Task.FromResult(Result.Ok());
                 },
                 CancellationToken
@@ -206,12 +207,12 @@ public class DesktopSingleInstanceCoordinatorUnitTests : BaseUnitTest<DesktopSin
             var result = await secondary.SignalPrimaryInstanceAsync(CancellationToken);
             result.IsSuccess.ShouldBeTrue();
             result.Errors.ShouldBeEmpty();
-            (await received.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken)).ShouldBeTrue();
+            (await received.Reader.ReadAsync(CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(5), CancellationToken)).ShouldBeTrue();
         }
 
         // Assert
         otherSignals.ShouldBe(0);
-        received.CurrentCount.ShouldBe(0);
+        received.Reader.TryRead(out _).ShouldBeFalse();
     }
 
     [Test]
