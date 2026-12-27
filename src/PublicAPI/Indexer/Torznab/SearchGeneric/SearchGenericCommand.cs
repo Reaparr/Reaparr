@@ -56,7 +56,9 @@ public class SearchGenericCommandHandler : ICommandHandler<SearchGenericCommand,
         var accessibleLibraryIds = await _dbContext.GetAccessibleLibraryIds(onlineServerIds);
         IQueryable<TorznabFeedItemProjection>? query = null;
 
-        if (request.IncludesMovies)
+        var episodeOnly =
+            request.TvdbId > 0 || request.Season.HasValue || request.Episode > 0 || request.AirDate.HasValue;
+        if (request.IncludesMovies && !episodeOnly)
         {
             if (accessibleLibraryIds.Count > 0)
             {
@@ -95,6 +97,7 @@ public class SearchGenericCommandHandler : ICommandHandler<SearchGenericCommand,
                     tvShowCandidates.Select(tvShow => tvShow.Id).Contains(x.TvShowId)
                 );
 
+                episodeCandidates = episodeCandidates.ApplyEpisodeSelector(request);
                 var episodeRows = _dbContext
                     .PlexTvShowEpisodeData.Where(x =>
                         episodeCandidates.Select(episode => episode.Id).Contains(x.PlexTvShowEpisodeId)
