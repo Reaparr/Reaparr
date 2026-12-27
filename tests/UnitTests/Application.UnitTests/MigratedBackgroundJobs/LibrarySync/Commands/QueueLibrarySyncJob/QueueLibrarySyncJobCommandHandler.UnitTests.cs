@@ -228,6 +228,7 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
             StartedAt = DateTime.UtcNow,
             CompletedAt = DateTime.UtcNow.AddHours(-4),
             ErrorMessage = "Test error",
+            ForceMediaRefresh = true,
         };
 
         await dbContext.LibrarySyncJobQueues.AddAsync(failedItem, CancellationToken);
@@ -244,9 +245,11 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
-        var queueItem = await IDbContext.LibrarySyncJobQueues.IgnoreQueryFilters().FirstAsync(CancellationToken);
+        result.Errors.Count.ShouldBe(0);
+        var queueItem = await dbContext.LibrarySyncJobQueues.SingleAsync(CancellationToken);
         queueItem.Status.ShouldBe(LibrarySyncJobStatus.Queued);
         queueItem.PlexLibraryId.ShouldBe(library.Id);
+        queueItem.ForceMediaRefresh.ShouldBeTrue();
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x => x.Send(It.IsAny<CheckQueuedPlexLibraryToSyncCommand>(), It.IsAny<CancellationToken>()),
