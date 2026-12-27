@@ -1,3 +1,5 @@
+using Reaparr.Data;
+
 namespace Reaparr.Application.UnitTests;
 
 public class SendNotificationResultHandlerUnitTests : BaseUnitTest<SendNotificationResultHandler>
@@ -31,6 +33,47 @@ public class SendNotificationResultHandlerUnitTests : BaseUnitTest<SendNotificat
         var ids = await db.Notifications.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken);
         delivered.Order().ShouldBe(ids);
         hub.Verify();
+    }
+
+    [Test]
+    public async Task ShouldRollBackEntireBatchWithoutPublishing_WhenSecondNotificationInsertFails()
+    {
+        // Arrange
+        await SetupDatabase(53114);
+        await using var db = (ReaparrDbContext)IDbContext;
+        var created = new DateTime(2025, 6, 12, 10, 23, 45, DateTimeKind.Utc);
+        db.Notifications.Add(
+            new Notification
+            {
+                Id = 9010,
+                Message = "Existing",
+                Hidden = true,
+                Level = NotificationLevel.Warning,
+                CreatedAt = created,
+            }
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        var table = db.Model.FindEntityType(typeof(Notification))!.GetTableName()!;
+        var sql = $"""
+            CREATE TRIGGER RejectSecondNotification BEFORE INSERT ON "{table}"
+            WHEN NEW.Message = 'Second' AND EXISTS (SELECT 1 FROM "{table}" WHERE Message = 'First')
+            BEGIN SELECT RAISE(ABORT, 'second notification rejected'); END;
+            """;
+        await db.Database.ExecuteSqlRawAsync(sql, CancellationToken);
+        var notification = new SendNotificationResult(Result.Fail("First").WithError("Second"));
+
+        // Act
+        var error = await Should.ThrowAsync<DbUpdateException>(() => Sut.HandleAsync(notification, CancellationToken));
+
+        // Assert
+        error.GetBaseException().Message.ShouldContain("second notification rejected");
+        using var after = IDbContext;
+        var row = await after.Notifications.SingleAsync(CancellationToken);
+        (row.Id, row.Message, row.Hidden, row.Level, row.CreatedAt).ShouldBe(
+            (9010, "Existing", true, NotificationLevel.Warning, created)
+        );
+        Mock.Mock<INotificationHubService>()
+            .Verify(x => x.SendNotificationAsync(It.IsAny<Notification>()), Times.Never());
     }
 
     [Test]
