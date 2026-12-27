@@ -66,19 +66,6 @@ public class UpdateRadarrIntegrationEndpoint : Endpoint<UpdateRadarrIntegrationR
         var url = req.Url.Trim().TrimEnd('/');
         var apiKey = req.ApiKey.Trim();
         var category = req.Category.Trim();
-        if (
-            !await _dbContext.FolderPaths.AnyAsync(
-                x => x.Id == req.DownloadFolderId && x.FolderType == FolderType.DownloadFolder,
-                ct
-            )
-        )
-        {
-            await Send.FluentResult(
-                ResultExtensions.Create400BadRequestResult("The selected download folder is invalid."),
-                ct
-            );
-            return;
-        }
 
         var hasConflict = await _dbContext.RadarrIntegrations.AnyAsync(
             x => x.Id != integration.Id && (x.DisplayName == name || x.Category == category || x.BaseUrl == url),
@@ -121,7 +108,12 @@ public class UpdateRadarrIntegrationEndpoint : Endpoint<UpdateRadarrIntegrationR
         integration.RadarrApiKey = apiKey;
         integration.Category = category;
         integration.DownloadFolderId = req.DownloadFolderId;
-        await _dbContext.SaveChangesAsync(ct);
+        var save = await _dbContext.SaveIntegrationWithDownloadFolderAsync(integration.DownloadFolderId, ct);
+        if (save.IsCancelledOrFailed)
+        {
+            await Send.FluentResult(save, ct);
+            return;
+        }
 
         var updatedConfiguration = integration.ToDTO();
         var configurationChanged = originalConfiguration != updatedConfiguration;
