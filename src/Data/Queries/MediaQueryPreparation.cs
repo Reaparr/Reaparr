@@ -38,6 +38,15 @@ internal static class MediaQueryPreparation
                 if (sort.Field == SortType.Title.ToSortValue())
                     sort.Field = nameof(BasePlexMedia.SearchTitle);
 
+        // Descending snapshot reads reverse the entire rank, including its media-ID tie-breaker.
+        if (
+            options.Sort.Count == 1
+            && options.Sort[0].Field.ToSortType() is not (SortType.ComparisonState or SortType.AudioQuality)
+        )
+            options.Sort.Add(new SortNode { Field = nameof(BaseEntity.Id), Descending = options.Sort[0].Descending });
+        else if (filter.MediaType == PlexMediaType.PhotoAlbum)
+            options.Sort.Add(new SortNode { Field = nameof(PlexPhotoAlbum.Id), Descending = false });
+
         return (options, libraryIds, hasUserFilters);
     }
 

@@ -67,7 +67,7 @@ public sealed class GetMovieMediaByTypeCommandHandler
             .WhereStreamLanguagesMatch(_dbContext, filter)
             .WhereSearchTitleContains(filter.SearchTerms);
         var sortType = options.Sort[0].Field.ToSortType();
-        if (options.Sort.Any(sort => sort.Field.ToSortType() == SortType.ComparisonState))
+        if (options.SortsByComparison())
         {
             var candidatesResult = await LoadComparisonCandidatesAsync(
                 movieQuery.ProjectMovieComparisonCandidates(),

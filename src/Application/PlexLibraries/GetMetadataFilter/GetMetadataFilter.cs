@@ -65,16 +65,18 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
 
         if (req.PlexLibraryId > 0)
         {
-            var plexLibrary = await _dbContext.PlexLibraries.IgnoreQueryFilters().GetAsync(req.PlexLibraryId, ct);
+            var plexLibrary = await _dbContext
+                .PlexLibraries.IgnoreIsEnabledFilter()
+                .Where(x => x.Id == req.PlexLibraryId)
+                .Select(x => new { x.Type, IsEnabled = x.IsEnabled && x.PlexServer!.IsEnabled })
+                .SingleOrDefaultAsync(CancellationToken.None);
             if (plexLibrary is null)
             {
                 await Send.FluentResult(ResultExtensions.EntityNotFound(nameof(PlexLibrary), req.PlexLibraryId), ct);
                 return;
             }
 
-            // A disabled library has no browsable media. Return an empty filter
-            // response so the frontend can show the disabled-library alert instead
-            // of treating this as a server error.
+            // Disabled libraries and servers have no browsable media.
             if (!plexLibrary.IsEnabled)
             {
                 await Send.FluentResult(
@@ -123,7 +125,7 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
                     .Distinct()
                     .ToListAsync(ct);
 
-            var qualities = await GetQualitiesForMediaType(req.MediaType, [req.PlexLibraryId], ct);
+            var qualities = await GetQualitiesForMediaType(plexLibrary.Type, [req.PlexLibraryId], ct);
             var languages = await GetLanguagesForMediaType(plexLibrary.Type, [req.PlexLibraryId], ct);
 
             await Send.FluentResult(
@@ -372,7 +374,7 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
         if (mediaType == PlexMediaType.Movie)
         {
             var qualities = await _dbContext
-                .PlexMovieData.Where(x => libraryIds.Contains(x.PlexLibraryId))
+                .PlexMovieData.Where(x => libraryIds.Contains(x.PlexLibraryId) && x.VideoQuality > VideoQuality.Unknown)
                 .GroupBy(x => x.VideoQuality)
                 .Select(g => g.Key)
                 .ToListAsync(ct);
@@ -383,7 +385,9 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
         if (mediaType == PlexMediaType.TvShow)
         {
             var qualities = await _dbContext
-                .PlexTvShowMediaQualities.Where(x => libraryIds.Contains(x.PlexLibraryId))
+                .PlexTvShowMediaQualities.Where(x =>
+                    libraryIds.Contains(x.PlexLibraryId) && x.VideoQuality > VideoQuality.Unknown
+                )
                 .GroupBy(x => x.VideoQuality)
                 .Select(g => g.Key)
                 .ToListAsync(ct);
@@ -394,7 +398,9 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
         if (mediaType == PlexMediaType.OtherVideos)
         {
             var qualities = await _dbContext
-                .PlexOtherVideoData.Where(x => libraryIds.Contains(x.PlexLibraryId))
+                .PlexOtherVideoData.Where(x =>
+                    libraryIds.Contains(x.PlexLibraryId) && x.VideoQuality > VideoQuality.Unknown
+                )
                 .GroupBy(x => x.VideoQuality)
                 .Select(g => g.Key)
                 .ToListAsync(ct);

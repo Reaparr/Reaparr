@@ -142,6 +142,142 @@ public class GetAllMediaByTypeEndpointIntegrationTests : BaseIntegrationTests
     }
 
     [Test]
+    public async Task ShouldKeepDescendingTitleTiesOnDistinctPages_WhenSnapshotsAreBuiltBetweenRequests()
+    {
+        // Arrange
+        var seed = new Seed(29107);
+        using var container = await CreateContainer(seed, config =>
+        {
+            config.HttpClientOptions = (handler, _) => handler.SetupIdentityRequest(seed);
+            config.DatabaseOptions = data =>
+            {
+                data.PlexAccountCount = 1;
+                data.PlexMovieLibraryCount = 2;
+                data.MovieCount = 1;
+                data.PlexTvShowLibraryCount = 2;
+                data.TvShowCount = data.TvShowSeasonCount = data.TvShowEpisodeCount = 1;
+                data.PlexMusicLibraryCount = 2;
+                data.MusicArtistCount = data.MusicAlbumCount = data.MusicTrackCount = 1;
+                data.PlexOtherVideoLibraryCount = 2;
+                data.OtherVideoCount = 1;
+                data.PlexPhotoLibraryCount = 2;
+                data.PhotoAlbumCount = data.PhotoCount = 1;
+            };
+        });
+        using var context = container.DbContext;
+        using var client = container.GetApiClient();
+        await client.SignIn();
+        var executor = container.Resolve<ICommandExecutor>();
+
+        await SetTiedTitlesAsync(context.PlexMovies);
+        await SetTiedTitlesAsync(context.PlexTvShows);
+        await SetTiedTitlesAsync(context.PlexMusicArtists);
+        await SetTiedTitlesAsync(context.PlexOtherVideos);
+        await context.PlexPhotoAlbums.ExecuteUpdateAsync(
+            x => x.SetProperty(a => a.Title, "Holiday").SetProperty(a => a.SearchTitle, "holiday"),
+            CancellationToken
+        );
+        await context.PlexPhotoMediaData.ExecuteUpdateAsync(x => x.SetProperty(a => a.Size, 100L), CancellationToken);
+
+        // Act and Assert
+        await CheckPagesAsync(
+            PlexMediaType.Movie,
+            context.PlexMovies,
+            context.MediaOverviewMovieSnapshots.OrderBy(x => x.TitleRank).Select(x => x.PlexMovieId),
+            client
+        );
+        await CheckPagesAsync(
+            PlexMediaType.TvShow,
+            context.PlexTvShows,
+            context.MediaOverviewTvShowSnapshots.OrderBy(x => x.TitleRank).Select(x => x.PlexTvShowId),
+            client
+        );
+        await CheckPagesAsync(
+            PlexMediaType.MusicArtist,
+            context.PlexMusicArtists,
+            context.MediaOverviewMusicArtistSnapshots.OrderBy(x => x.TitleRank).Select(x => x.PlexArtistId),
+            client
+        );
+        await CheckPagesAsync(
+            PlexMediaType.OtherVideos,
+            context.PlexOtherVideos,
+            context.MediaOverviewOtherVideoSnapshots.OrderBy(x => x.TitleRank).Select(x => x.PlexOtherVideoId),
+            client
+        );
+        await CheckPagesAsync(
+            PlexMediaType.PhotoAlbum,
+            context.PlexPhotoAlbums,
+            context.MediaOverviewPhotoAlbumSnapshots.OrderBy(x => x.TitleRank).Select(x => x.PlexPhotoAlbumId),
+            client
+        );
+
+        Task<int> SetTiedTitlesAsync<T>(IQueryable<T> rows)
+            where T : BasePlexMedia =>
+            rows.ExecuteUpdateAsync(
+                x =>
+                    x.SetProperty(a => a.Title, "Holiday")
+                        .SetProperty(a => a.SearchTitle, "holiday")
+                        .SetProperty(a => a.MediaSize, 100L),
+                CancellationToken
+            );
+
+        async Task CheckPagesAsync<T>(
+            PlexMediaType type,
+            IQueryable<T> rows,
+            IQueryable<int> rankedIds,
+            HttpClient apiClient
+        )
+            where T : BaseEntity
+        {
+            var ids = await rows.OrderBy(x => x.Id).Select(x => x.Id).ToArrayAsync(CancellationToken);
+            ids.Length.ShouldBe(2);
+            (await rankedIds.ToArrayAsync(CancellationToken)).ShouldBeEmpty();
+            var first = await GetPageAsync(type, 1, ids[1], apiClient);
+            var rebuilt = await executor.Send(new RebuildMediaOverviewCommand([type]), CancellationToken);
+            rebuilt.IsSuccess.ShouldBeTrue();
+            rebuilt.Errors.ShouldBeEmpty();
+            (await rankedIds.ToArrayAsync(CancellationToken)).ShouldBe(ids);
+            var second = await GetPageAsync(type, 2, ids[0], apiClient);
+            second.QueryHash.ShouldBe(first.QueryHash);
+            second.MediaList.Single().PlexLibraryId.ShouldNotBe(first.MediaList.Single().PlexLibraryId);
+        }
+
+        async Task<PlexMediaStatisticsDTO> GetPageAsync(
+            PlexMediaType type,
+            int number,
+            int expectedId,
+            HttpClient apiClient
+        )
+        {
+            var response = await apiClient.GETAsync<
+                GetAllMediaByTypeEndpoint,
+                GetAllMediaByTypeRequest,
+                ResultDTO<PlexMediaStatisticsDTO>
+            >(
+                new GetAllMediaByTypeRequest
+                {
+                    MediaType = type,
+                    Page = number,
+                    PageSize = 1,
+                    Sort = "title:desc",
+                }
+            );
+            response.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            response.Result.IsSuccess.ShouldBeTrue();
+            response.Result.Errors.ShouldBeEmpty();
+            var page = response.Result.Value.ShouldNotBeNull();
+            page.QueryHash.ShouldNotBeNullOrEmpty();
+            (page.Page, page.PageSize, page.TotalCount, page.MediaCount, page.MediaSize, page.TotalMediaSize).ShouldBe(
+                (number, 1, 2, 2, 200L, 200L)
+            );
+            page.NavigationIndexes.Select(x => (x.Label, x.Index)).ShouldBe([("H", 0)]);
+            var item = page.MediaList.ShouldHaveSingleItem();
+            (item.Id, item.Type, item.Title, item.SortIndex).ShouldBe((expectedId, type, "Holiday", number));
+            return page;
+        }
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task ShouldPageAllLibrariesByNormalizedTitle_WhenSortIsOmitted(bool useSnapshot)
