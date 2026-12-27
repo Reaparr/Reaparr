@@ -83,7 +83,7 @@ describe('PhotoBrowsingStore - bounded viewer sequence', () => {
 		}
 	});
 
-	test('Should keep the refreshed asset active while fetching a new neighbor and honor newer navigation', async () => {
+	test.each(['image first', 'page first', 'navigate', 'resize'])('Should load the refreshed photo independently of its wraparound page: %s', async (scenario) => {
 		// Arrange
 		const items = Array.from({ length: 100 }, (_, index) => asset(index + 1));
 		setupAssets(items);
@@ -91,6 +91,8 @@ describe('PhotoBrowsingStore - bounded viewer sequence', () => {
 		await subscribeSpyTo(store.activate(route(), owner)).onComplete();
 		await subscribeSpyTo(store.openAsset(items[1]!, 1)).onComplete();
 		const neighbor = new Subject<ResultDTO<PhotoAssetPageDTO>>();
+		const preview = new Subject<string>();
+		const images = vi.mocked(useMediaStore().getPhotoImageUrl).mockClear().mockReturnValueOnce(preview);
 		const refreshed = [{ ...items[1]!, title: 'Updated' }, items[0]!, ...items.slice(2)];
 		vi.mocked(plexPhotoApi.getPhotoAssetsEndpoint).mockImplementation((query) => query?.page === 1
 			? of(generateResultDTO({ items: refreshed, page: 1, pageSize: 100, totalCount: 101, totalBytes: 101 }))
@@ -99,19 +101,37 @@ describe('PhotoBrowsingStore - bounded viewer sequence', () => {
 		// Act
 		const refresh = subscribeSpyTo(store.loadCurrent(true));
 		expect(neighbor.observed).toBe(true);
+		expect(preview.observed).toBe(true);
+		expect(images).toHaveBeenCalledWith(refreshed[0]);
 		expect(store.index).toBe(0);
-		expect(store.slides.find((slide) => slide.index === store.index)?.asset.title).toBe('Updated');
+		expect(store.slides[0]?.asset.title).toBe('Updated');
 		expect(store.inspectionIdentity).toEqual({ libraryId: 7, assetId: 2 });
-		await subscribeSpyTo(store.showAsset(1)).onComplete();
+		if (scenario === 'image first') {
+			preview.next('fresh-2');
+			preview.complete();
+			expect(store.slides[0]).toMatchObject({ url: 'fresh-2', loading: false, error: false });
+		}
+		if (scenario === 'navigate') await subscribeSpyTo(store.showAsset(1)).onComplete();
+		if (scenario === 'resize') await subscribeSpyTo(store.resizeImages()).onComplete();
 		neighbor.next(generateResultDTO({ items: [asset(101)], page: 2, pageSize: 100, totalCount: 101, totalBytes: 101 }));
 		neighbor.complete();
+		if (scenario !== 'image first') {
+			preview.next('fresh-2');
+			preview.complete();
+		}
 		await refresh.onComplete();
 
 		// Assert
-		expect(store.index).toBe(1);
-		expect(store.current?.id).toBe(1);
-		expect(store.slides.find((slide) => slide.index === store.index)?.url).toBe('image-1');
-		expect(store.inspectionIdentity).toEqual({ libraryId: 7, assetId: 1 });
+		const navigated = scenario === 'navigate';
+		const expectedId = navigated ? 1 : 2;
+		expect(store.index).toBe(navigated ? 1 : 0);
+		expect(store.current?.id).toBe(expectedId);
+		expect(store.inspectionIdentity).toEqual({ libraryId: 7, assetId: expectedId });
+		expect(store.slides.find((slide) => slide.index === store.index)?.url).toBe(navigated ? 'image-1' : scenario === 'resize' ? 'image-2' : 'fresh-2');
+		if (!navigated) {
+			expect(store.slides.find((slide) => slide.index === 100)?.url).toBe('image-101');
+			expect(images.mock.calls.filter(([photo]) => photo.id === 2)).toHaveLength(scenario === 'resize' ? 2 : 1);
+		}
 	});
 
 	test('restores the last viewed overview focus and clears it when acknowledged', async () => {

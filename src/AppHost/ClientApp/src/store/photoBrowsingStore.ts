@@ -1962,10 +1962,11 @@ export const usePhotoBrowsingStore = defineStore(StoreNames.PhotoBrowsingStore, 
 		for (const old of state.slides) releaseSlideUrl(old);
 		slideVersions.clear();
 		state.index = index;
+		state.count = assetSequenceCount();
 		selectViewerAsset(asset);
 		// Never expose an old neighbor at the new index while its adjacent page loads.
 		state.slides = [{ asset, index, url: '', loading: true, error: false }];
-		return loadViewerWindow(context, index, assetSequenceCount(), ++viewerGeneration);
+		return loadViewerWindow(context, index, state.count, ++viewerGeneration);
 	}
 
 	function reloadViewerImages(): Observable<void> {
@@ -2078,7 +2079,9 @@ export const usePhotoBrowsingStore = defineStore(StoreNames.PhotoBrowsingStore, 
 			.filter((overviewIndex) => !overviewItemAtValue(overviewIndex))
 			.map((overviewIndex) => actions.requestRange(overviewIndex, overviewIndex + 1));
 		const fetch$ = requests.length > 0 ? forkJoin(requests).pipe(map(() => undefined)) : of(undefined);
-		return fetch$.pipe(
+		// Refresh already has the current asset. Keep its live slide when the neighbors arrive first.
+		const foreground = context.force && requests.length > 0 ? state.slides[0] : undefined;
+		const window$ = fetch$.pipe(
 			takeUntil(viewerRangeCancel$),
 			switchMap(() => {
 				if (generation !== viewerGeneration || !isCurrentContext(context)) return of(undefined);
@@ -2109,12 +2112,13 @@ export const usePhotoBrowsingStore = defineStore(StoreNames.PhotoBrowsingStore, 
 				}
 				state.slides = assets.map(({ asset, index: slideIndex }) => {
 					const existing = state.slides.find((candidate) => slideKey(candidate.asset) === slideKey(asset));
+					if (existing && existing === foreground) return existing;
 					return existing
 						? { ...existing, asset, index: slideIndex }
 						: { asset, index: slideIndex, url: '', loading: true, error: false };
 				});
 				const loads = state.slides
-					.filter((slide) => slide.loading || !slide.url)
+					.filter((slide) => slide !== foreground && (slide.loading || !slide.url))
 					.map((slide) => loadSlide(slide, nextSlideVersion(slideKey(slide.asset))));
 				return loads.length > 0 ? forkJoin(loads).pipe(map(() => undefined)) : of(undefined);
 			}),
@@ -2124,6 +2128,10 @@ export const usePhotoBrowsingStore = defineStore(StoreNames.PhotoBrowsingStore, 
 			}),
 			finalize(() => { if (generation === viewerGeneration) state.navigating = false; }),
 		);
+		if (!foreground) return window$;
+		// Resizing cancels the preview, not the pending page, and vice versa.
+		const preview$ = loadSlide(foreground, nextSlideVersion(slideKey(foreground.asset)));
+		return forkJoin([preview$.pipe(startWith('')), window$.pipe(startWith(undefined))]).pipe(map(() => undefined));
 	}
 
 	function overviewItemAtValue(index: number): PhotoOverviewItem | null {
