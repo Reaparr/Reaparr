@@ -22,49 +22,52 @@ public class MoveDownloadFileJobScheduler : IMoveDownloadFileScheduler
 
         var jobKey = MoveDownloadFileJob.GetJobKey(downloadTaskKey.Id);
         var payload = new MoveDownloadFileJobPayload(downloadTaskKey, resumeRevision);
-        var existed = await _scheduler.Exists(jobKey, cancellationToken);
-        if (await _scheduler.IsJobScheduledOrExecuting(jobKey, cancellationToken))
+        return await Result.Try(async Task<Result> () =>
         {
-            _log.Here()
-                .Debug(
-                    "{MoveDownloadFileJobName} with {JobKey} is already scheduled",
-                    nameof(MoveDownloadFileJob),
-                    jobKey
-                );
-            return await ResumeExistingAsync();
-        }
+            var existed = await _scheduler.Exists(jobKey, cancellationToken);
+            if (await _scheduler.IsJobScheduledOrExecuting(jobKey, cancellationToken))
+            {
+                _log.Here()
+                    .Debug(
+                        "{MoveDownloadFileJobName} with {JobKey} is already scheduled",
+                        nameof(MoveDownloadFileJob),
+                        jobKey
+                    );
+                return await ResumeExistingAsync();
+            }
 
-        if (existed)
-        {
-            var deleted = await _scheduler.DeleteJob(jobKey, cancellationToken);
-            if (!deleted && await _scheduler.Exists(jobKey, cancellationToken))
-                return Result.Fail("Failed to delete stale Quartz job {JobKey}", jobKey).LogWarning();
-        }
+            if (existed)
+            {
+                var deleted = await _scheduler.DeleteJob(jobKey, cancellationToken);
+                if (!deleted && await _scheduler.Exists(jobKey, cancellationToken))
+                    return Result.Fail("Failed to delete stale Quartz job {JobKey}", jobKey).LogWarning();
+            }
 
-        var schedulingResult = await _scheduler.ExecuteJob<MoveDownloadFileJob, MoveDownloadFileJobPayload>(
-            jobKey,
-            payload,
-            cancellationToken: cancellationToken
-        );
-        var skipped = schedulingResult.IsSuccess && schedulingResult.Value == DateTimeOffset.MinValue;
-        if (skipped || schedulingResult.HasException<ObjectAlreadyExistsException>())
-        {
-            // A competing request scheduled the same job after our existence check but before the schedule call.
-            if (!await _scheduler.IsJobScheduledOrExecuting(jobKey, cancellationToken))
-                return skipped
-                    ? Result.Fail("Quartz job {JobKey} exists but is not queued or executing", jobKey).LogWarning()
-                    : schedulingResult.LogIfFailed().ToResult();
-            _log.Here()
-                .Debug(
-                    "{MoveDownloadFileJobName} with {JobKey} was scheduled by a competing request",
-                    nameof(MoveDownloadFileJob),
-                    jobKey
-                );
-            return await ResumeExistingAsync();
-        }
+            var schedulingResult = await _scheduler.ExecuteJob<MoveDownloadFileJob, MoveDownloadFileJobPayload>(
+                jobKey,
+                payload,
+                cancellationToken: cancellationToken
+            );
+            var skipped = schedulingResult.IsSuccess && schedulingResult.Value == DateTimeOffset.MinValue;
+            if (skipped || schedulingResult.HasException<ObjectAlreadyExistsException>())
+            {
+                // A competing request scheduled the same job after our existence check but before the schedule call.
+                if (!await _scheduler.IsJobScheduledOrExecuting(jobKey, cancellationToken))
+                    return skipped
+                        ? Result.Fail("Quartz job {JobKey} exists but is not queued or executing", jobKey).LogWarning()
+                        : schedulingResult.LogIfFailed().ToResult();
+                _log.Here()
+                    .Debug(
+                        "{MoveDownloadFileJobName} with {JobKey} was scheduled by a competing request",
+                        nameof(MoveDownloadFileJob),
+                        jobKey
+                    );
+                return await ResumeExistingAsync();
+            }
 
-        schedulingResult.LogIfFailed();
-        return schedulingResult.ToResult();
+            schedulingResult.LogIfFailed();
+            return schedulingResult.ToResult();
+        });
 
         async Task<Result> ResumeExistingAsync()
         {
@@ -75,7 +78,13 @@ public class MoveDownloadFileJobScheduler : IMoveDownloadFileScheduler
             // with one trigger per pause so competing Starts cannot queue duplicate resumes.
             var detail = await _scheduler.GetJobDetail(jobKey, cancellationToken);
             if (detail?.JobDataMap.GetPayload<MoveDownloadFileJobPayload>() == payload)
-                return Result.Ok();
+            {
+                // Retries inherit the job payload but cannot authorize a manual resume.
+                var initial = new TriggerKey(jobKey.Name, jobKey.Group);
+                var state = await _scheduler.GetTriggerState(initial, cancellationToken);
+                if (state is TriggerState.Normal or TriggerState.Blocked or TriggerState.Executing)
+                    return Result.Ok();
+            }
             var trigger = TriggerBuilder
                 .Create()
                 .WithIdentity($"{jobKey.Name}_Resume_{resumeRevision}", jobKey.Group)

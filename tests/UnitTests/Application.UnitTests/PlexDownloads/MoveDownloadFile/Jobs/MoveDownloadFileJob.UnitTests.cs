@@ -52,6 +52,10 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
     [Arguments(PlexMediaType.PhotoImage, "cleanup-failure")]
     [Arguments(PlexMediaType.OtherVideos, "cleanup-failure")]
     [Arguments(PlexMediaType.Movie, "post-commit-failure")]
+    [Arguments(PlexMediaType.Movie, "failed-completion-cancelled-cleanup")]
+    [Arguments(PlexMediaType.Movie, "cancelled-completion-failed-cleanup")]
+    [Arguments(PlexMediaType.Movie, "cancelled-completion")]
+    [Arguments(PlexMediaType.Movie, "shared-directory")]
     [Arguments(PlexMediaType.Movie, "retry")]
     [Arguments(PlexMediaType.Episode, "retry")]
     [Arguments(PlexMediaType.MusicTrack, "retry")]
@@ -78,8 +82,11 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
     )
     {
         // Arrange
+        var sharedDirectory = scenario == "shared-directory";
         await SetupDatabase(11001, c =>
         {
+            if (sharedDirectory)
+                c.PlexServerCount = 2;
             c.MovieDownloadTasksCount = family == PlexMediaType.Movie ? 2 : 0;
             c.TvShowDownloadTasksCount = family == PlexMediaType.Episode ? 1 : 0;
             c.TvShowSeasonDownloadTasksCount = family == PlexMediaType.Episode ? 1 : 0;
@@ -154,6 +161,23 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
             "move-destination"
         );
         control.DirectoryMeta.DownloadRootPath = paths.DefaultDownloadsDestinationFolder;
+        if (sharedDirectory)
+        {
+            var library = await dbContext.PlexLibraries.SingleAsync(
+                x => x.PlexServerId != target.PlexServerId && x.Type == PlexMediaType.Movie,
+                CancellationToken
+            );
+            var parentId = control.ToParentKey()!.Id;
+            var parent = await dbContext
+                .DownloadTaskMovie.AsTracking()
+                .SingleAsync(x => x.Id == parentId, CancellationToken);
+            parent.PlexServerId = control.PlexServerId = library.PlexServerId;
+            parent.PlexLibraryId = control.PlexLibraryId = library.Id;
+            control.DirectoryMeta.DownloadRootPath = Path.Combine(paths.DefaultDownloadsDestinationFolder, ".");
+            control.DirectoryMeta.MovieFolder = target.DirectoryMeta.MovieFolder;
+            control.FileName = "other-server.mkv";
+            control.DownloadStatus = DownloadStatus.Queued;
+        }
         target.DataReceived = 0;
         byte[] bytes = [1, 2, 3, 4];
         target.DataTotal = bytes.LongLength;
@@ -226,7 +250,8 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
                 scenario == "already-moved" ? expectedDestination : target.DownloadFilePath,
                 new MockFileData(bytes)
             );
-            fs.AddFile(control.DownloadFilePath, new MockFileData(controlBytes));
+            if (!sharedDirectory)
+                fs.AddFile(control.DownloadFilePath, new MockFileData(controlBytes));
         });
         var fs = Mock.Container.Resolve<IFileSystem>();
         (
@@ -236,6 +261,17 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
             )
         ).ShouldBe(bytes);
         (await dbContext.GetDownloadTaskStatusAsync(key, CancellationToken)).ShouldBe(target.DownloadStatus);
+        if (sharedDirectory)
+        {
+            var sibling = (
+                await dbContext.GetDownloadTaskFileAsync(control.ToKey(), CancellationToken)
+            ).ShouldNotBeNull();
+            sibling.PlexServerId.ShouldNotBe(key.PlexServerId);
+            sibling.PlexLibraryId.ShouldNotBe(key.PlexLibraryId);
+            sibling.DownloadDirectory.ShouldNotBe(target.DownloadDirectory);
+            Path.GetFullPath(sibling.DownloadDirectory).ShouldBe(Path.GetFullPath(target.DownloadDirectory));
+            fs.Directory.GetFiles(target.DownloadDirectory).ShouldBe([target.DownloadFilePath]);
+        }
         using var cancellation = new CancellationTokenSource();
         Action cancel = cancellation.Cancel;
         var token = scenario == "late-cancellation" ? cancellation.Token : CancellationToken.None;
@@ -301,8 +337,10 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
                 (c, ct) =>
                     scenario switch
                     {
-                        "cleanup-failure" => Task.FromResult(Result.Fail("cleanup unavailable")),
-                        "cleanup-cancelled" => Task.FromResult(
+                        "cleanup-failure" or "cancelled-completion-failed-cleanup" => Task.FromResult(
+                            Result.Fail("cleanup unavailable")
+                        ),
+                        "cleanup-cancelled" or "failed-completion-cancelled-cleanup" => Task.FromResult(
                             ResultExtensions.TaskIsCancelled(nameof(CleanUpDownloadTaskFoldersCommand))
                         ),
                         _ => Mock.Create<CleanUpDownloadTaskFoldersCommandHandler>().ExecuteAsync(c, ct),
@@ -330,7 +368,9 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
             )
             .Returns((Activity?)null)
             .Verifiable(Times.Once());
-        if (scenario == "post-commit-failure")
+        var completionFailed = scenario is "post-commit-failure" or "failed-completion-cancelled-cleanup";
+        var completionCancelled = scenario is "cancelled-completion" or "cancelled-completion-failed-cleanup";
+        if (completionFailed || completionCancelled)
             Mock.Mock<ITelemetry>()
                 .Setup(x =>
                     x.DownloadLifecycleChanged(
@@ -341,7 +381,12 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
                         It.IsAny<DateTime>()
                     )
                 )
-                .Throws(new InvalidOperationException("completion telemetry failed"));
+                .Throws(
+                    completionCancelled
+                        ? new OperationCanceledException("completion cancelled")
+                        : new InvalidOperationException("completion telemetry failed")
+                )
+                .Verifiable(Times.Once());
 
         // Act
         await Sut.Execute(context, context.CancellationToken);
@@ -354,9 +399,13 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
             await Sut.Execute(replay, token);
             replay.Result.ShouldBeNull();
         }
-        if (scenario is "cleanup-failure" or "post-commit-failure")
-            context.Result.ShouldBeOfType<BackgroundJobResult>().Status.ShouldBe(JobStatus.Failed);
-        else if (scenario == "cleanup-cancelled")
+        if (completionFailed || scenario is "cleanup-failure" or "cancelled-completion-failed-cleanup")
+        {
+            var outcome = context.Result.ShouldBeOfType<BackgroundJobResult>();
+            outcome.Status.ShouldBe(JobStatus.Failed);
+            outcome.ErrorSummary.ShouldBe(completionFailed ? "completion telemetry failed" : "cleanup unavailable");
+        }
+        else if (scenario is "cleanup-cancelled" or "cancelled-completion")
             context.Result.ShouldBeOfType<BackgroundJobResult>().Status.ShouldBe(JobStatus.Cancelled);
         else
             context.Result.ShouldBeNull();
@@ -376,7 +425,13 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
         fs.File.Exists(target.DownloadFilePath).ShouldBeFalse();
         fs.Directory.Exists(target.DownloadDirectory)
             .ShouldBe(
-                scenario is "keep" or "cleanup-failure" or "cleanup-cancelled"
+                scenario
+                    is "keep"
+                        or "cleanup-failure"
+                        or "cleanup-cancelled"
+                        or "failed-completion-cancelled-cleanup"
+                        or "cancelled-completion-failed-cleanup"
+                    || sharedDirectory
                     || family is PlexMediaType.Episode or PlexMediaType.PhotoImage
             );
         fs.Directory.Exists(Path.Combine(paths.DefaultDownloadsDestinationFolder, category)).ShouldBeTrue();
@@ -390,7 +445,13 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
             retained.Percentage,
             retained.DirectoryMeta
         ).ShouldBe(controlBefore);
-        (await fs.File.ReadAllBytesAsync(control.DownloadFilePath, CancellationToken)).ShouldBe(controlBytes);
+        if (sharedDirectory)
+        {
+            retained.ToKey().ShouldBe(control.ToKey());
+            fs.Directory.GetFileSystemEntries(target.DownloadDirectory).ShouldBeEmpty();
+        }
+        else
+            (await fs.File.ReadAllBytesAsync(control.DownloadFilePath, CancellationToken)).ShouldBe(controlBytes);
         foreach (var ancestor in ancestorKeys)
         {
             var containsQueuedControl =
@@ -419,6 +480,11 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
         Mock.Mock<IMoveDownloadFileQueue>().Verify();
         Mock.Mock<IEventPublisher>().Verify();
         Mock.Mock<ITelemetry>().Verify();
+        Moq.Mock.Get(context.Scheduler)
+            .Verify(
+                x => x.ScheduleJob(It.IsAny<ITrigger>(), It.IsAny<ScheduleJobOptions>(), It.IsAny<CancellationToken>()),
+                Times.Never()
+            );
     }
 
     [Test]
@@ -682,8 +748,11 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<IMoveDownloadFileQueue>().Verify();
         Mock.Mock<IEventPublisher>().Verify();
-        Moq.Mock.Get(context.Scheduler)
-            .Verify(
+        var scheduler = Moq.Mock.Get(context.Scheduler);
+        if (scenario == "cancelled")
+            scheduler.VerifyNoOtherCalls();
+        else
+            scheduler.Verify(
                 x =>
                     x.ScheduleJob(
                         It.Is<ITrigger>(t =>
@@ -693,7 +762,7 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
                         It.IsAny<ScheduleJobOptions>(),
                         token
                     ),
-                scenario == "cancelled" ? Times.Never() : Times.Once()
+                Times.Once()
             );
     }
 
