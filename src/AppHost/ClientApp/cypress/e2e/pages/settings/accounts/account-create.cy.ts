@@ -35,6 +35,42 @@ describe('Add Plex account to Reaparr', () => {
 		});
 	});
 
+	it('Should save a disabled account without opening server discovery', () => {
+		cy.getPageData().then(({ plexAccounts }) => {
+			const account = generatePlexAccount({
+				id: 99,
+				partialData: { displayName: 'Disabled account', username: 'disabled-user', isEnabled: false, isValidated: true, is2Fa: false },
+			});
+			const accounts = [...plexAccounts];
+			cy.intercept('POST', PlexAccountPaths.createPlexAccountEndpoint(), (req) => {
+				expect(req.body).to.include({ displayName: account.displayName, isEnabled: false, isValidated: true });
+				const created = { ...account, ...req.body, id: account.id };
+				accounts.push(created);
+				req.reply({ statusCode: 201, body: generateResultDTO(created) });
+			}).as('createDisabled');
+			cy.intercept('GET', PlexAccountPaths.getAllPlexAccountsEndpoint(), (req) => {
+				req.reply({ body: generateResultDTO(accounts) });
+			}).as('reloadAccounts');
+			cy.getCy('account-overview-add-account').click();
+			cy.getCy('account-form-is-enabled').should('have.attr', 'aria-checked', 'true').click();
+			cy.getCy('account-form-is-enabled').should('have.attr', 'aria-checked', 'false');
+			cy.getCy('account-form-display-name-input').type(account.displayName);
+			cy.getCy('account-form-username-input').type(account.username);
+			cy.getCy('account-form-password-input').type('disabled-test-password');
+			cy.validatePlexCredentialsEndpoint({ partialData: account }).as('validateDisabled');
+			cy.getCy('account-dialog-validate-button').click();
+			cy.wait('@validateDisabled');
+			cy.get('@createDisabled.all').should('have.length', 0);
+			cy.getCy('account-dialog-save-button').should('be.enabled').click();
+			cy.wait('@createDisabled').its('response.statusCode').should('eq', 201);
+			cy.wait('@reloadAccounts');
+			cy.getCy('account-dialog-form').should('not.exist');
+			cy.getCy('account-card-id-99').should('be.visible').and('contain.text', 'Disabled');
+			cy.getCy('check-server-connection-dialog').should('not.exist');
+			cy.get('@createDisabled.all').should('have.length', 1);
+		});
+	});
+
 	it('Should keep the account draft open after a failed save and close after retry succeeds', () => {
 		const account: PlexAccountDTO = generatePlexAccount({
 			id: 99,
