@@ -641,6 +641,14 @@
             "action-unconfirmed": "Nie można potwierdzić zmiany dla „{title}”. Sprawdź kolejkę przed ponowną próbą.",
             "start-paused": "Pobieranie na serwerze {serverName} jest wstrzymane. Wznów pobieranie na serwerze przed uruchomieniem tego zadania.",
             "clear-unconfirmed": "Nie można potwierdzić usunięcia ukończonych pobrań na serwerze {serverName}. Sprawdź kolejkę przed ponowną próbą.",
+            "queue": {
+                "downloaded": "Pobrano {received} / {total}",
+                "eta": "Pozostało ~{time}",
+                "if-resumed": "Po wznowieniu pozostało ~{time}",
+                "unknown": "Pozostało —",
+                "complete": "Pobieranie zakończone",
+                "tooltip": "Czas pobierania całej kolejki z serwera Plex przy założeniu, że wstrzymane i nieudane pobrania zostaną pomyślnie wznowione. Nie obejmuje czasu oczekiwania, scalania ani przenoszenia plików."
+            },
             "toggle-server": "{action} {serverName}",
             "expand": "Rozwiń",
             "collapse": "Zwiń",

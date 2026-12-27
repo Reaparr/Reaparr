@@ -42,6 +42,60 @@ describe('DownloadStore.updateDownloadPatch()', () => {
 		setActivePinia(createPinia());
 	});
 
+	test('Should count nested files once and preserve remaining work when a completed file is cleared', () => {
+		const store = useDownloadStore();
+		const gb = 1_000_000_000;
+		const active = {
+			...createDownload('active'), status: DownloadStatus.Downloading, dataReceived: 18 * gb,
+			dataTotal: 20 * gb, downloadSpeed: 10_000_000, timeRemaining: 200,
+		};
+		const season = createDownload('season', [active,
+			{ ...createDownload('failed'), status: DownloadStatus.Error, dataReceived: 2 * gb, dataTotal: 10 * gb },
+			{ ...createDownload('paused'), status: DownloadStatus.Paused, dataTotal: 10 * gb },
+		]);
+		const show = { ...createDownload('show', [season]), status: DownloadStatus.Downloading, downloadSpeed: 999_999_999 };
+		store.updateServerDownloadProgress({ id: 7, downloadableTasksCount: 5, downloads: [
+			show, { ...createDownload('queued'), dataTotal: 40 * gb },
+			{ ...createDownload('done'), status: DownloadStatus.Completed, dataTotal: 20 * gb },
+		] });
+		const before = { received: 40 * gb, total: 100 * gb, seconds: 6000, ifResumed: false };
+		expect(store.getServerQueueSummary(7)).toEqual(before);
+		store.setAllSelectedDownloadTasks(7, true);
+		expect(store.getServerQueueSummary(7)).toEqual(before);
+		store.updateDownloadPatch(createPatch({ deletedIds: ['done'] }));
+		expect(store.getServerQueueSummary(7)).toEqual({ ...before, received: 20 * gb, total: 80 * gb });
+
+		store.updateDownloadPatch(createPatch({ sequence: 2, upserts: [
+			{ ...active, parentId: 'season', dataReceived: 19 * gb, downloadSpeed: 30_000_000 },
+			{ ...show, parentId: '', dataReceived: 21 * gb, dataTotal: 40 * gb },
+		] }));
+		expect(store.getServerQueueSummary(7)).toEqual({ ...before, received: 21 * gb, total: 80 * gb, seconds: 2950 });
+	});
+
+	test('Should keep recent rates local to the active file and remember the last positive rate only for its server', () => {
+		const store = useDownloadStore();
+		const first = createDownload('first');
+		const next = createDownload('next');
+		store.updateServerDownloadProgress({ id: 7, downloadableTasksCount: 2, downloads: [first, next] });
+		store.updateServerDownloadProgress({ id: 8, downloadableTasksCount: 1, downloads: [createDownload('other')] });
+		const tick = (sequence: number, downloadSpeed: number, status = DownloadStatus.Downloading) => store.updateDownloadPatch(createPatch({
+			sequence, upserts: [{ ...first, parentId: '', dataReceived: 20, status, downloadSpeed }],
+		}));
+		[100, 1, 2, 3, 4, 5].forEach((speed, i) => tick(i + 1, speed));
+		expect(store.getServerQueueSummary(7)).toMatchObject({ seconds: 60, ifResumed: false });
+		tick(7, 0, DownloadStatus.Paused);
+		tick(6, 90);
+		expect(store.getServerQueueSummary(7)).toMatchObject({ seconds: 36, ifResumed: true });
+		expect(store.getServerQueueSummary(8)?.seconds).toBeNull();
+		store.updateDownloadPatch(createPatch({ sequence: 8, upserts: [
+			{ ...next, parentId: '', status: DownloadStatus.Downloading, downloadSpeed: 20 },
+		] }));
+		expect(store.getServerQueueSummary(7)).toMatchObject({ seconds: 9, ifResumed: false });
+		store.$reset();
+		store.updateServerDownloadProgress({ id: 7, downloadableTasksCount: 1, downloads: [createDownload('fresh')] });
+		expect(store.getServerQueueSummary(7)?.seconds).toBeNull();
+	});
+
 	test('Should update only patched fields while preserving unrelated tree references', () => {
 		// Arrange
 		const downloadStore = useDownloadStore();

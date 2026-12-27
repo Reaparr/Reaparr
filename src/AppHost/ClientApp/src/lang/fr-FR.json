@@ -642,6 +642,14 @@
             "action-unconfirmed": "Impossible de confirmer la modification de « {title} ». Vérifiez la file d’attente avant de réessayer.",
             "start-paused": "Les téléchargements sont en pause sur {serverName}. Reprenez les téléchargements sur le serveur avant de démarrer cette tâche.",
             "clear-unconfirmed": "Impossible de confirmer le retrait des téléchargements terminés sur {serverName}. Vérifiez la file d’attente avant de réessayer.",
+            "queue": {
+                "downloaded": "{received} / {total} téléchargés",
+                "eta": "Temps restant ~{time}",
+                "if-resumed": "Temps restant ~{time} en cas de reprise",
+                "unknown": "Temps restant —",
+                "complete": "Téléchargement terminé",
+                "tooltip": "Durée de téléchargement de toute la file depuis Plex, en supposant que les téléchargements en pause ou en échec reprennent avec succès. Les temps d’attente, de fusion et de déplacement sont exclus."
+            },
             "toggle-server": "{action} {serverName}",
             "expand": "Développer",
             "collapse": "Réduire",

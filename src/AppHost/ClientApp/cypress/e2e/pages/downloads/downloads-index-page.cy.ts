@@ -465,6 +465,53 @@ describe('Downloads page', () => {
 		});
 	});
 
+	it('Should keep the whole queue visible and live while collapsed on desktop and mobile', () => {
+		cy.viewport(1280, 800);
+		cy.basePageSetup({
+			seed: 774, plexAccountCount: 1, plexServerCount: 1, plexMovieLibraryCount: 1, movieDownloadTask: 3, tvShowDownloadTask: 0,
+		}).then((data) => {
+			const server = cloneDeep(data.serverDownloadProgress[0]!);
+			const [active, waiting, done] = server.downloads;
+			Object.assign(active!, {
+				status: DownloadStatus.Downloading, dataReceived: 20e9, dataTotal: 22e9, downloadSpeed: 10e6, timeRemaining: 200,
+			});
+			waiting!.dataTotal = 58e9;
+			Object.assign(done!, { status: DownloadStatus.Completed, dataTotal: 20e9 });
+			cy.intercept('GET', DownloadPaths.getAllDownloadTasksEndpoint(), generateResultDTO({
+				downloads: [server], patchSequenceByServer: {},
+			}));
+			cy.visit(route('/downloads'));
+			const summary = () => cy.getCy(`server-queue-summary-${server.id}`).should('be.visible');
+			summary().should(($summary) => {
+				const header = $summary.closest('.download-server-header')[0]!;
+				const bounds = header.getBoundingClientRect();
+				const name = header.querySelector('.download-server-header__name')!.getBoundingClientRect();
+				const progress = $summary[0]!.getBoundingClientRect();
+				expect(progress.left).to.be.closeTo(bounds.left, 1);
+				expect(progress.right).to.be.at.most(name.left);
+				expect(name.left + name.width / 2).to.be.closeTo(bounds.left + bounds.width / 2, 1);
+			});
+			cy.getCy(`tree-select-${active!.id}`).click();
+			cy.getCy('toggle-download-table-button').click();
+			summary().should('contain.text', '40 GB / 100 GB').and('contain.text', 'ETA ~1h 40m');
+			cy.hubPublish('download', MessageTypes.DownloadPatch, toDownloadPatchMessagePackTuple({
+				serverId: server.id, sequence: 1, deletedIds: [done!.id], upserts: [],
+			}));
+			summary().should('contain.text', '20 GB / 80 GB').and('contain.text', 'ETA ~1h 40m');
+			cy.viewport(375, 750);
+			cy.hubPublish('download', MessageTypes.DownloadPatch, toDownloadPatchMessagePackTuple({
+				serverId: server.id, sequence: 2, deletedIds: [],
+				upserts: [{ ...active!, parentId: '', status: DownloadStatus.Paused, dataReceived: 21e9, downloadSpeed: 0 }],
+			}));
+			summary().should('contain.text', '21 GB / 80 GB downloaded').and('contain.text', 'ETA ~1h 38m if resumed')
+				.should(($summary) => {
+					const bounds = $summary[0]!.getBoundingClientRect();
+					expect(bounds.left).to.be.at.least(0);
+					expect(bounds.right).to.be.at.most(375);
+				});
+			cy.getCy('download-mobile-list').should('not.be.visible');
+		});
+	});
 	it('Should update the download task row when the download process is updated', () => {
 		cy.basePageSetup({
 			plexAccountCount: 1,

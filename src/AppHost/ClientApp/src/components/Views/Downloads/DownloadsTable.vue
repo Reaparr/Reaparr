@@ -21,14 +21,19 @@
 						@click.stop="$emit('delete-selected', plexServer.id, selectedIds)" />
 				</div>
 				<!-- Download Server Title -->
-				<QCol class="download-server-header__title row items-center">
-					<QStatus :value="serverConnectionStore.isServerConnected(plexServer.id)" />
-					<span
-						class="title q-ml-md"
-						:class="{ 'inaccessible-item-text': !accountStore.getHasAccountServerAccess(plexServer.id) }">
-						{{ serverStore.getServerName(plexServer.id) }}
-					</span>
-				</QCol>
+				<div class="download-server-header__title">
+					<div class="download-server-header__name row items-center no-wrap">
+						<QStatus :value="serverConnectionStore.isServerConnected(plexServer.id)" />
+						<span
+							class="title q-ml-md ellipsis"
+							:class="{ 'inaccessible-item-text': !accountStore.getHasAccountServerAccess(plexServer.id) }">
+							{{ serverStore.getServerName(plexServer.id) }}
+						</span>
+					</div>
+					<ServerQueueSummary
+						:server-id="plexServer.id"
+						:compact="!$q.screen.lt.md" />
+				</div>
 				<QCol
 					cols="auto"
 					class="download-server-header__actions q-py-none q-ml-auto">
@@ -665,53 +670,83 @@ defineEmits<{
 }
 
 .download-server-header {
-  position: relative;
+  min-width: 0;
   min-height: 44px;
+  gap: 0.5rem 1rem;
+}
+
+.download-server-header__selection {
+  align-self: flex-start;
 }
 
 .download-server-header__title {
-  position: absolute;
-  top: 50%;
-  left: 50%;
   display: flex;
+  min-width: 0;
+  flex: 1 1 24rem;
+  flex-wrap: wrap;
   align-items: center;
-  padding-inline: 16px;
-  transform: translate(-50%, -50%);
-  flex-wrap: nowrap;
+  gap: 0.25rem 1rem;
+
+  > .row {
+    min-width: 0;
+    max-width: 100%;
+  }
+}
+
+.download-server-header__actions {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .download-server-header__buttons {
   gap: 0.5rem;
+
+  > .col-auto {
+    max-width: 100%;
+  }
+}
+
+.download-server-header--waiting .download-server-header__actions {
+  flex-basis: 100%;
 }
 
 @media (min-width: $breakpoint-md-min) {
-  .download-server-header--selected,
-  .download-server-header--waiting {
+  .download-server-header.row {
     display: grid;
-    grid-template-columns: 1fr auto 1fr;
+    grid-template-columns: minmax(0, 1fr) fit-content(28%) minmax(0, 1fr);
+    gap: 0.125rem 0.75rem;
+  }
 
-    .download-server-header__title {
-      position: static;
-      grid-column: 2;
-      min-width: 0;
-      transform: none;
+  .download-server-header__title {
+    display: contents;
+  }
 
-      .title {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-    }
+  .download-server-header__name {
+    grid-area: 1 / 2;
+    justify-self: center;
+  }
 
+  .download-server-header__selection,
+  .download-server-header .server-queue-summary {
+    grid-column: 1;
+    min-width: 0;
+  }
+
+  .download-server-header__actions {
+    grid-area: 1 / 3;
+  }
+
+  .download-server-header--selected {
+    .download-server-header__name,
     .download-server-header__actions {
-      min-width: max-content;
+      grid-row: 1 / 3;
     }
   }
 
   .download-server-header--waiting .download-server-header__actions {
     grid-column: 1 / -1;
-    min-width: 0;
-    max-width: 100%;
+    grid-row: auto;
+    order: 1;
   }
 }
 
@@ -721,29 +756,14 @@ defineEmits<{
 }
 
 @media (max-width: $breakpoint-sm-max) {
-  .download-server-header {
-    min-width: 0;
-    gap: 0.5rem;
-    flex-wrap: wrap;
+  .download-server-header__title,
+  .download-server-header__selection {
+    flex-basis: 100%;
   }
 
   .download-server-header__title {
-    position: static;
-    min-width: 0;
-    padding-inline: 0;
-    transform: none;
-    flex-wrap: wrap;
-
-    .title {
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-  }
-
-  .download-server-header__selection {
-    flex-basis: 100%;
+    flex-direction: column;
+    align-items: flex-start;
   }
 
   .download-server-header .q-btn {
