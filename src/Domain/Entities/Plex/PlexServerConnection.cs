@@ -63,7 +63,7 @@ public class PlexServerConnection : BaseEntity
     public bool IsOnline => LatestConnectionStatus?.IsSuccessful ?? false;
 
     [NotMapped]
-    public bool IsPlexTvConnection => Url.Contains(".plex.direct");
+    public bool IsPlexTvConnection => Url.ParseHttpUrl()?.Host.IsPlexDirectHost() == true;
 
     public bool IsHttps => Protocol.Equals("https", StringComparison.OrdinalIgnoreCase);
 

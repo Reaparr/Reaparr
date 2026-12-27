@@ -317,9 +317,15 @@ public class UpdatePlexServerConnectionEndpointUnitTests
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ShouldPublishTelemetryOnlyForChanges_WhenSavingCustomConnection(bool changed)
+    [Arguments("unchanged.example.com", false, false)]
+    [Arguments("changed.example.com", true, false)]
+    [Arguments("changed.PLEX.DIRECT", true, true)]
+    [Arguments("changed.plex.direct.example.com", true, false)]
+    public async Task ShouldPublishTelemetryOnlyForChanges_WhenSavingCustomConnection(
+        string address,
+        bool changed,
+        bool relay
+    )
     {
         // Arrange
         await SetupDatabase(44805, config =>
@@ -351,7 +357,6 @@ public class UpdatePlexServerConnectionEndpointUnitTests
             update => update.SetProperty(x => x.PreferredConnectionId, connection.Id),
             CancellationToken
         );
-        var address = changed ? "changed.example.com" : connection.Address;
         var url = $"https://{address}:32400";
         var request = new UpdatePlexServerConnectionEndpointRequest
         {
@@ -374,7 +379,9 @@ public class UpdatePlexServerConnectionEndpointUnitTests
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
         var value = result.Value.ShouldNotBeNull();
-        var expected = (connection.Id, serverId, "https", address, 32400, url, false, false, false, false, true);
+        value.IsPlexTvConnection.ShouldBe(relay);
+        value.Type.ShouldBe(relay ? PlexConnectionTypes.PlexRelay : PlexConnectionTypes.Public);
+        var expected = (connection.Id, serverId, "https", address, 32400, url, false, relay, false, false, true);
         (
             stored.Id,
             stored.PlexServerId,

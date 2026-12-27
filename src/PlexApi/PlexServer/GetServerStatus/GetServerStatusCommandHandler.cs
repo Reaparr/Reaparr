@@ -16,10 +16,10 @@ public class GetServerStatusCommandHandler : ICommandHandler<GetServerStatusComm
     public async Task<Result<PlexServerStatus>> ExecuteAsync(GetServerStatusCommand command, CancellationToken ct)
     {
         var target = await _dbContext
-            .PlexServerConnections.IgnoreQueryFilters([nameof(PlexServer.IsEnabled)])
+            .QueryConnectionsForActiveServers()
             .Where(x => x.Id == command.PlexServerConnectionId)
             .Select(x => new { Connection = x, x.PlexServer!.MachineIdentifier })
-            .FirstOrDefaultAsync(CancellationToken.None);
+            .FirstOrDefaultAsync(ct);
 
         if (target is null)
             return ResultExtensions.EntityNotFound(nameof(PlexServerConnection), command.PlexServerConnectionId);

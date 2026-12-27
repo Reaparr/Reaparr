@@ -7,23 +7,48 @@ namespace Reaparr.PlexApi.UnitTests;
 public class GetServerStatusCommandHandlerUnitTests : BaseUnitTest<GetServerStatusCommandHandler>
 {
     [Test]
-    public async Task ShouldReturnNotFound_WhenConnectionDoesNotExist()
+    [Arguments(PlexServerDeletionState.Active)]
+    [Arguments(PlexServerDeletionState.Pending)]
+    [Arguments(PlexServerDeletionState.Deleting)]
+    [Arguments(PlexServerDeletionState.Failed)]
+    public async Task ShouldReturnNotFoundWithoutContactingPlex_WhenConnectionOrActiveOwnerIsMissing(
+        PlexServerDeletionState state
+    )
     {
         // Arrange
         await SetupDatabase(9401, config =>
         {
-            config.PlexServerCount = 0;
+            config.PlexServerCount = 1;
+            config.PlexServerConnectionPerServerCount = 1;
         });
+        using var db = IDbContext;
+        var connection = await db.PlexServerConnections.SingleAsync(CancellationToken);
+        var id = connection.Id;
+        if (state == PlexServerDeletionState.Active)
+            id++;
+        else
+            (
+                await db.PlexServers.ExecuteUpdateAsync(
+                    s => s.SetProperty(x => x.DeletionState, state),
+                    CancellationToken
+                )
+            ).ShouldBe(1);
 
         // Act
         var result = await Sut.ExecuteAsync(
-            new GetServerStatusCommand { PlexServerConnectionId = 9999, ProgressAction = null },
+            new GetServerStatusCommand { PlexServerConnectionId = id, ProgressAction = null },
             CancellationToken
         );
 
         // Assert
         result.IsFailed.ShouldBeTrue();
         result.Has404NotFoundError().ShouldBeTrue();
+        result
+            .Errors.Single()
+            .Message.ShouldBe($"The entity of type PlexServerConnection with id {id} could not be found");
+        result.ValueOrDefault.ShouldBeNull();
+        (await db.PlexServerConnections.SingleAsync(CancellationToken)).Id.ShouldBe(connection.Id);
+        Mock.Mock<IPlexApiClientFactory>().VerifyNoOtherCalls();
     }
 
     [Test]

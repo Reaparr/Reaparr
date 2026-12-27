@@ -28,6 +28,13 @@ public static partial class StringExtensions
 
     private static readonly string[] _articles = ["a", "an", "the", "and"];
 
+    // A readable directory need not grant list access to every ancestor. Casing is best effort only.
+    private static readonly EnumerationOptions _casingOptions = new()
+    {
+        IgnoreInaccessible = true,
+        AttributesToSkip = FileAttributes.None,
+    };
+
     public static string GetActualCasing(this string path)
     {
         if (!OperatingSystem.IsWindows() || path.StartsWith("\\"))
@@ -42,7 +49,7 @@ public static partial class StringExtensions
         var fileName = fileInfo.Name;
 
         if (dirInfo != null && fileInfo.Exists)
-            fileName = dirInfo.GetFiles(fileInfo.Name)[0].Name;
+            fileName = dirInfo.EnumerateFiles(fileName, _casingOptions).FirstOrDefault()?.Name ?? fileName;
 
         return Path.Combine(GetProperCapitalization(dirInfo), fileName);
     }
@@ -98,7 +105,8 @@ public static partial class StringExtensions
         var folderName = dirInfo.Name;
 
         if (dirInfo.Exists)
-            folderName = parentDirInfo.GetDirectories(dirInfo.Name)[0].Name;
+            folderName = parentDirInfo.EnumerateDirectories(folderName, _casingOptions).FirstOrDefault()?.Name
+                ?? folderName;
 
         return Path.Combine(GetProperCapitalization(parentDirInfo), folderName);
     }
@@ -205,6 +213,9 @@ public static partial class StringExtensions
     public static StringContent ToStringContent(this string json) =>
         new(json, Encoding.UTF8, ContentType.ApplicationJson);
 
+    public static bool IsPlexDirectHost(this string host) =>
+        host.TrimEnd('.').EndsWith(".plex.direct", StringComparison.OrdinalIgnoreCase);
+
     public static bool IsLocalUrl(this string url)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
@@ -212,8 +223,7 @@ public static partial class StringExtensions
             return false; // Invalid URL
         }
 
-        // Check if the hostname is "localhost" or "127.0.0.1" (IPv4 loopback)
-        if (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || uri.Host.Equals("127.0.0.1"))
+        if (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
@@ -231,13 +241,14 @@ public static partial class StringExtensions
                     || // 172.16.x.x - 172.31.x.x
                     (bytes[0] == 192 && bytes[1] == 168)
                     || // 192.168.x.x
-                    ipAddress.Equals(IPAddress.Loopback); // 127.0.0.1
+                    bytes[0] == 127; // 127.x.x.x
             }
 
             // Check if it's an IPv6 local or loopback address
             if (ipAddress.AddressFamily == AddressFamily.InterNetworkV6)
             {
-                return ipAddress.IsIPv6LinkLocal
+                return ipAddress.IsIPv6UniqueLocal
+                    || ipAddress.IsIPv6LinkLocal
                     || // fe80::/10 range
                     ipAddress.IsIPv6SiteLocal
                     || // fec0::/10 range (deprecated but sometimes still used)

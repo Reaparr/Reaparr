@@ -73,6 +73,31 @@ public class PlexServerConnectionSelectionUnitTests
                 (704, "http://second.plex.direct:32400", false, true),
             ]
         );
+        // Only the DNS suffix identifies a Plex host, not a path segment or a lookalike hostname.
+        yield return SelectionCase(
+            706,
+            0,
+            [
+                (705, "http://edge.PLEX.DIRECT:32400", false, true),
+                (706, "http://direct.example.test:32400", false, true),
+            ]
+        );
+        yield return SelectionCase(
+            708,
+            0,
+            [
+                (707, "http://edge.plex.direct:32400", false, true),
+                (708, "http://direct.example.test:32400/archive.plex.direct/", false, true),
+            ]
+        );
+        yield return SelectionCase(
+            710,
+            0,
+            [
+                (709, "http://edge.plex.direct.:32400", false, true),
+                (710, "http://edge.plex.direct.example.test:32400", false, true),
+            ]
+        );
         // With no direct connection, preserve the first-online fallback.
         yield return SelectionCase(
             801,

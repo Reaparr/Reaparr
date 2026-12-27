@@ -551,7 +551,17 @@ public class CheckConnectionStatusByIdEndpointUnitTests
     }
 
     [Test]
-    public async Task ShouldReturnNotFoundWithoutSaving_WhenConnectionDisappearsDuringProbe()
+    [Arguments(false, PlexServerDeletionState.Active)]
+    [Arguments(false, PlexServerDeletionState.Pending)]
+    [Arguments(false, PlexServerDeletionState.Deleting)]
+    [Arguments(false, PlexServerDeletionState.Failed)]
+    [Arguments(true, PlexServerDeletionState.Pending)]
+    [Arguments(true, PlexServerDeletionState.Deleting)]
+    [Arguments(true, PlexServerDeletionState.Failed)]
+    public async Task ShouldReturnNotFoundWithoutSaving_WhenConnectionOrOwnerDisappearsDuringProbe(
+        bool batch,
+        PlexServerDeletionState state
+    )
     {
         // Arrange
         await SetupDatabase(57234, config =>
@@ -559,41 +569,124 @@ public class CheckConnectionStatusByIdEndpointUnitTests
             config.PlexServerCount = 1;
             config.PlexServerConnectionPerServerCount = 1;
         });
-        var db = IDbContext;
+        using var db = IDbContext;
         var connection = await db.PlexServerConnections.SingleAsync(CancellationToken);
-        Mock.SetupCommand(It.IsAny<CheckConnectionStatusByIdCommand>)
-            .Returns(
-                async (CheckConnectionStatusByIdCommand _, CancellationToken token) =>
-                {
-                    await db.PlexServerConnections.Where(x => x.Id == connection.Id).ExecuteDeleteAsync(token);
-                    return Result.Ok(
-                        new PlexServerStatus
-                        {
-                            IsSuccessful = true,
-                            StatusCode = 200,
-                            StatusMessage = "OK",
-                            LastChecked = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-                            PlexServerId = connection.PlexServerId,
-                            PlexServerConnectionId = connection.Id,
-                        }
-                    );
-                }
+        var previous = DateTime.UnixEpoch;
+        (
+            await db.PlexServerStatuses.ExecuteUpdateAsync(
+                s =>
+                    s.SetProperty(x => x.IsSuccessful, false)
+                        .SetProperty(x => x.LastChecked, previous)
+                        .SetProperty(x => x.StatusCode, 503)
+                        .SetProperty(x => x.StatusMessage, "Offline"),
+                CancellationToken
             )
+        ).ShouldBe(1);
+        var originalId = await db.PlexServerStatuses.Select(x => x.Id).SingleAsync(CancellationToken);
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(new CheckConnectionStatusByIdCommand(connection.Id), CancellationToken))
+            .Returns(async () =>
+            {
+                using var deletion = IDbContext;
+                if (state == PlexServerDeletionState.Active)
+                    (
+                        await deletion
+                            .PlexServerConnections.Where(x => x.Id == connection.Id)
+                            .ExecuteDeleteAsync(CancellationToken)
+                    ).ShouldBe(1);
+                else
+                    (
+                        await deletion
+                            .PlexServers.Where(x => x.Id == connection.PlexServerId)
+                            .ExecuteUpdateAsync(s => s.SetProperty(x => x.DeletionState, state), CancellationToken)
+                    ).ShouldBe(1);
+                return Result.Ok(
+                    new PlexServerStatus
+                    {
+                        IsSuccessful = true,
+                        StatusCode = 200,
+                        StatusMessage = "OK",
+                        LastChecked = previous.AddMinutes(1),
+                        PlexServerId = connection.PlexServerId,
+                        PlexServerConnectionId = connection.Id,
+                        PlexServerConnection = connection,
+                    }
+                );
+            })
             .Verifiable(Times.Once());
-        Mock.Mock<ITelemetry>()
-            .Setup(x => x.ConnectionCheckFinished(connection.Id, It.Is<Result<PlexServerStatus>>(r => r.IsFailed)))
-            .Verifiable(Times.Once());
+        var telemetry = Mock.Mock<ITelemetry>();
+        telemetry
+            .Setup(x =>
+                x.ConnectionCheckFinished(
+                    connection.Id,
+                    It.Is<Result<PlexServerStatus>>(r => r.IsFailed && r.Errors.Count == 1 && r.ValueOrDefault == null)
+                )
+            )
+            .Verifiable(batch ? Times.Never() : Times.Once());
 
-        // Act
-        var response = await TestEndpointHandleAsync(
-            new CheckConnectionStatusByIdRequest(connection.Id),
-            RegisterPublisher
-        );
+        if (batch)
+        {
+            var checker = Mock.Create<CheckAllConnectionsStatusByPlexServerHandler>();
+            var result = await checker.ExecuteAsync(
+                new CheckAllConnectionsStatusByPlexServerCommand(connection.PlexServerId),
+                CancellationToken
+            );
+            result.IsFailed.ShouldBeTrue();
+            result.Has404NotFoundError().ShouldBeTrue();
+            result.Errors.Count.ShouldBe(1);
+            result.ValueOrDefault.ShouldBeNull();
+        }
+        else
+        {
+            var response = await TestEndpointHandleAsync(
+                new CheckConnectionStatusByIdRequest(connection.Id),
+                RegisterPublisher
+            );
+            response.IsValid.ShouldBeTrue();
+            response.StatusCode.ShouldBe(StatusCodes.Status404NotFound);
+            var body = (
+                await JsonSerializer.DeserializeAsync<BaseResultDTO>(
+                    response.Endpoint.HttpContext.Response.Body,
+                    DefaultJsonSerializerOptions.ConfigStandard,
+                    CancellationToken
+                )
+            ).ShouldNotBeNull();
+            body.IsSuccess.ShouldBeFalse();
+            body.Errors.Single()
+                .Message.ShouldBe(
+                    $"The entity of type PlexServerConnection with id {connection.Id} could not be found"
+                );
+        }
 
-        // Assert
-        response.StatusCode.ShouldBe(StatusCodes.Status404NotFound);
-        (await db.PlexServerStatuses.CountAsync(CancellationToken)).ShouldBe(0);
-        Mock.Mock<ICommandExecutor>().Verify();
-        Mock.Mock<ITelemetry>().Verify();
+        using var verify = IDbContext;
+        (
+            await verify.PlexServers.IgnoreIsEnabledAndDeletionStateFilters().SingleAsync(CancellationToken)
+        ).DeletionState.ShouldBe(state);
+        if (state == PlexServerDeletionState.Active)
+        {
+            (await verify.PlexServerConnections.CountAsync(CancellationToken)).ShouldBe(0);
+            (await verify.PlexServerStatuses.CountAsync(CancellationToken)).ShouldBe(0);
+        }
+        else
+        {
+            (await verify.PlexServerConnections.SingleAsync(CancellationToken)).Id.ShouldBe(connection.Id);
+            var saved = await verify.PlexServerStatuses.SingleAsync(CancellationToken);
+            (
+                saved.Id,
+                saved.PlexServerId,
+                saved.PlexServerConnectionId,
+                saved.IsSuccessful,
+                saved.StatusCode,
+                saved.StatusMessage,
+                saved.LastChecked
+            ).ShouldBe((originalId, connection.PlexServerId, connection.Id, false, 503, "Offline", previous));
+        }
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+        telemetry.Verify();
+        telemetry.VerifyNoOtherCalls();
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
     }
 }
