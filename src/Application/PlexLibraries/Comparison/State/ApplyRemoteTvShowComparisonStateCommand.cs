@@ -86,10 +86,10 @@ public class ApplyRemoteTvShowComparisonStateCommandHandler
             return Result.Ok();
         }
 
-        var itemIds = items.Select(x => x.Id).ToHashSet();
+        var showIds = items.Where(x => x.Type == PlexMediaType.TvShow).Select(x => x.Id).ToHashSet();
 
         var showHits = await _dbContext.ToListInIdBatchesAsync(
-            itemIds,
+            showIds,
             (db, batch) =>
                 db
                     .PlexTvShowComparisons.Where(x =>
@@ -109,7 +109,7 @@ public class ApplyRemoteTvShowComparisonStateCommandHandler
         var showHitLookup = showHits.GroupBy(x => x.RemotePlexMediaId).ToDictionary(g => g.Key, g => g.ToList());
 
         var episodeHits = await _dbContext.ToListInIdBatchesAsync(
-            itemIds,
+            showIds,
             (db, batch) =>
                 from comparison in db.PlexEpisodeComparisons
                 join episode in db.PlexTvShowEpisodes on comparison.RemotePlexMediaId equals episode.Id
@@ -137,14 +137,27 @@ public class ApplyRemoteTvShowComparisonStateCommandHandler
                 }
             );
 
-        for (var i = 0; i < items.Count; i++)
+        ILookup<int, PlexMediaComparisonHitState>? hitsByEpisode = null;
+        foreach (var item in items)
         {
-            var showId = items[i].Id;
+            if (item.Type == PlexMediaType.Episode)
+            {
+                hitsByEpisode ??= episodeHits.ToLookup(x => x.RemotePlexMediaId, x => x.HitState);
+                item.SetComparisonState(
+                    !hitsByEpisode.Contains(item.Id) ? PlexMediaComparisonState.Missing
+                    : hitsByEpisode[item.Id].Contains(PlexMediaComparisonHitState.HigherQuality)
+                        ? PlexMediaComparisonState.HigherQuality
+                    : PlexMediaComparisonState.Owned
+                );
+                continue;
+            }
+
+            var showId = item.Id;
             var hasShowHit = showHitLookup.TryGetValue(showId, out var showHitsForItem);
 
             if (!hasShowHit)
             {
-                items[i].SetComparisonState(PlexMediaComparisonState.Missing);
+                item.SetComparisonState(PlexMediaComparisonState.Missing);
                 continue;
             }
 
@@ -152,22 +165,21 @@ public class ApplyRemoteTvShowComparisonStateCommandHandler
                 x.HitState == PlexMediaComparisonHitState.HigherQuality
             );
 
-            var remoteEpisodeCount = items[i].GrandChildCount;
+            var remoteEpisodeCount = item.GrandChildCount;
             episodeHitLookup.TryGetValue(showId, out var episodeHitSummary);
             var matchedEpisodeCount = episodeHitSummary?.MatchedCount ?? 0;
             var hasPartialMissingChildren = remoteEpisodeCount > 0 && matchedEpisodeCount < remoteEpisodeCount;
             var totalHigherQuality = showHigherQualityCount + (episodeHitSummary?.HigherQualityCount ?? 0);
 
-            items[i]
-                .SetComparisonState(
-                    (hasPartialMissingChildren, totalHigherQuality > 0) switch
-                    {
-                        (true, true) => PlexMediaComparisonState.PartialAndHigherQuality,
-                        (true, false) => PlexMediaComparisonState.Partial,
-                        (false, true) => PlexMediaComparisonState.HigherQuality,
-                        _ => PlexMediaComparisonState.Owned,
-                    }
-                );
+            item.SetComparisonState(
+                (hasPartialMissingChildren, totalHigherQuality > 0) switch
+                {
+                    (true, true) => PlexMediaComparisonState.PartialAndHigherQuality,
+                    (true, false) => PlexMediaComparisonState.Partial,
+                    (false, true) => PlexMediaComparisonState.HigherQuality,
+                    _ => PlexMediaComparisonState.Owned,
+                }
+            );
         }
 
         return Result.Ok();

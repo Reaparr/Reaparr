@@ -108,6 +108,89 @@ public class GetMediaDetailByIdMusicBatchingUnitTests
     }
 
     [Test]
+    public async Task ShouldSelectTheBestPartOfEachMusicVersion_WhenOneVersionHasSeveralParts()
+    {
+        // Arrange
+        var seed = await SetupDatabase(62514, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexMusicLibraryCount = 1;
+            config.MusicArtistCount = 1;
+            config.MusicAlbumCount = 1;
+            config.MusicTrackCount = 1;
+        });
+        var db = IDbContext;
+        var track = await db.PlexMusicTracks.SingleAsync(CancellationToken);
+        var original = await db.PlexMusicTrackData.SingleAsync(CancellationToken);
+        await db.PlexMusicTrackData.ExecuteUpdateAsync(
+            x =>
+                x.SetProperty(p => p.AudioCodec, "mp3")
+                    .SetProperty(p => p.AudioBitrateKbps, 128)
+                    .SetProperty(p => p.AudioQuality, AudioQuality.MP3_128Kbps)
+                    .SetProperty(p => p.Container, "mp3"),
+            CancellationToken
+        );
+        var parts = FakeData
+            .GetPlexMusicTrackMediaData(seed)
+            .RuleFor(x => x.Id, _ => 0)
+            .RuleFor(x => x.PlexTrackId, _ => track.Id)
+            .RuleFor(x => x.PlexLibraryId, _ => track.PlexLibraryId)
+            .RuleFor(x => x.PlexServerId, _ => track.PlexServerId)
+            .RuleFor(x => x.PlexApiRatingKey, _ => track.PlexApiRatingKey)
+            .RuleFor(x => x.AudioCodec, _ => "mp3")
+            .RuleFor(x => x.Container, _ => "mp3");
+        var best = parts.RuleFor(x => x.PlexApiMediaId, _ => original.PlexApiMediaId).Generate();
+        best.PartIndex = 1;
+        best.AudioBitrateKbps = 320;
+        best.AudioQuality = AudioQuality.MP3_320KbpsPlus;
+        var alternative = parts.RuleFor(x => x.PlexApiMediaId, _ => original.PlexApiMediaId + 1).Generate();
+        alternative.AudioBitrateKbps = 192;
+        alternative.AudioQuality = AudioQuality.MP3_192Kbps;
+        db.PlexMusicTrackData.AddRange(best, alternative);
+        await db.SaveChangesAsync(CancellationToken);
+        var artist = await db
+            .PlexMusicArtists.Include(x => x.Albums)
+                .ThenInclude(x => x.Tracks)
+            .SingleAsync(CancellationToken);
+        artist.Albums.ShouldHaveSingleItem().Tracks.ShouldHaveSingleItem().Id.ShouldBe(track.Id);
+        (
+            await db
+                .PlexMusicTrackData.OrderBy(x => x.PlexApiMediaId)
+                .ThenBy(x => x.PartIndex)
+                .Select(x => x.AudioBitrateKbps)
+                .ToArrayAsync(CancellationToken)
+        ).ShouldBe([128, 320, 192]);
+        SetupMusicComparison(artist);
+
+        // Act
+        var response = await TestEndpointHandleAsync(
+            new GetMediaDetailByIdEndpointRequest(artist.Id, PlexMediaType.MusicArtist)
+        );
+
+        // Assert
+        response.IsValid.ShouldBeTrue();
+        response.StatusCode.ShouldBe(200);
+        var result = response.Response.ShouldNotBeNull();
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        var item = result.Value.ShouldNotBeNull().Children.ShouldHaveSingleItem().Children.ShouldHaveSingleItem();
+        item.Id.ShouldBe(track.Id);
+        item.MediaData.OrderBy(x => x.Id)
+            .Select(x => (x.Id, x.PlexApiMediaId, x.PlexApiPartId, x.AudioQuality))
+            .ShouldBe([
+                (original.Id, original.PlexApiMediaId, original.PlexApiPartId, AudioQuality.MP3_128Kbps),
+                (best.Id, original.PlexApiMediaId, best.PlexApiPartId, AudioQuality.MP3_320KbpsPlus),
+                (alternative.Id, original.PlexApiMediaId + 1, alternative.PlexApiPartId, AudioQuality.MP3_192Kbps),
+            ]);
+        item.Qualities.Select(x => (x.DataId, x.MediaId, x.MediaDataType, x.AudioQuality, x.VideoQuality))
+            .ShouldBe([
+                (best.Id, track.Id, PlexMediaType.MusicTrack, AudioQuality.MP3_320KbpsPlus, VideoQuality.Unknown),
+                (alternative.Id, track.Id, PlexMediaType.MusicTrack, AudioQuality.MP3_192Kbps, VideoQuality.Unknown),
+            ]);
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
     public async Task ShouldKeepTrackQueryCountConstant_WhenSelectedAlbumCountGrows()
     {
         // Arrange

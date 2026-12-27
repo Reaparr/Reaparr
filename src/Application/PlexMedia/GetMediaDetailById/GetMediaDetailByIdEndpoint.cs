@@ -66,6 +66,7 @@ public class GetMediaDetailByIdEndpoint : Endpoint<GetMediaDetailByIdEndpointReq
                 .PlexMovies.Include(x => x.PlexServer)
                 .IncludePlexLibrary()
                 .IncludeMediaData()
+                .Include(x => x.Genres)
                 .FirstOrDefaultAsync(x => x.Id == req.PlexMediaId, ct);
             if (plexMovie is null)
             {
@@ -79,7 +80,7 @@ public class GetMediaDetailByIdEndpoint : Endpoint<GetMediaDetailByIdEndpointReq
         }
         else if (req.Type == PlexMediaType.TvShow)
         {
-            var plexTvShowResult = GetPlexTvShow(req.PlexMediaId);
+            var plexTvShowResult = await GetPlexTvShow(req.PlexMediaId, ct);
             if (plexTvShowResult.IsFailed)
             {
                 await Send.FluentResult(plexTvShowResult, ct);
@@ -118,6 +119,7 @@ public class GetMediaDetailByIdEndpoint : Endpoint<GetMediaDetailByIdEndpointReq
         {
             var plexOtherVideo = await _dbContext
                 .PlexOtherVideos.Include(x => x.MediaDataList)
+                .Include(x => x.Genres)
                 .FirstOrDefaultAsync(x => x.Id == req.PlexMediaId, ct);
             if (plexOtherVideo is null)
             {
@@ -129,26 +131,29 @@ public class GetMediaDetailByIdEndpoint : Endpoint<GetMediaDetailByIdEndpointReq
         }
     }
 
-    private Result<PlexTvShow> GetPlexTvShow(int plexTvShowId)
+    private async Task<Result<PlexTvShow>> GetPlexTvShow(int plexTvShowId, CancellationToken ct)
     {
-        var plexTvShow = _dbContext.PlexTvShows.FirstOrDefault(x => x.Id == plexTvShowId);
+        var plexTvShow = await _dbContext
+            .PlexTvShows.Include(x => x.Genres)
+            .Include(x => x.Qualities)
+            .Include(x => x.Seasons.OrderBy(s => s.SortIndex).ThenBy(s => s.Id))
+                .ThenInclude(x => x.Qualities)
+            .Include(x => x.Seasons)
+                .ThenInclude(x => x.Episodes.OrderBy(e => e.SortIndex).ThenBy(e => e.Id))
+                    .ThenInclude(x => x.MediaDataList)
+            .FirstOrDefaultAsync(x => x.Id == plexTvShowId, ct);
 
         if (plexTvShow is null)
             return ResultExtensions.EntityNotFound(nameof(PlexTvShow), plexTvShowId).LogError();
 
-        plexTvShow.Seasons = _dbContext
-            .PlexTvShowSeason.Where(x => x.TvShowId == plexTvShowId)
-            .Take(plexTvShow.ChildCount)
-            .ToList();
-
-        plexTvShow.Seasons = plexTvShow.Seasons.OrderBy(x => x.SortIndex).ToList();
-
+        // Incremental sync can add descendants without refreshing their parents' cached counts.
+        plexTvShow.ChildCount = plexTvShow.Seasons.Count;
+        plexTvShow.GrandChildCount = 0;
         foreach (var season in plexTvShow.Seasons)
-            season.Episodes = _dbContext
-                .PlexTvShowEpisodes.Include(x => x.MediaDataList)
-                .Where(x => x.TvShowSeasonId == season.Id)
-                .Take(season.ChildCount)
-                .ToList();
+        {
+            season.ChildCount = season.Episodes.Count;
+            plexTvShow.GrandChildCount += season.ChildCount;
+        }
 
         return Result.Ok(plexTvShow);
     }
