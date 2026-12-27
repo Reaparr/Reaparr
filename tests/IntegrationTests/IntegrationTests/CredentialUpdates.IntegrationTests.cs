@@ -191,6 +191,16 @@ public class CredentialUpdatesIntegrationTests : BaseIntegrationTests
             })
             .SingleAsync();
         before.UserName.ShouldBe(DefaultUserAppCredentials.DefaultUsername);
+        using var originalResponse = await client.GetAsync(ApiRoutes.AuthenticatedController, CancellationToken);
+        originalResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var originalProfile = (
+            await originalResponse.Content.ReadFromJsonAsync<ResultDTO<AppCredentialsDTO>>(CancellationToken)
+        ).ShouldNotBeNull();
+        (originalProfile.IsSuccess, originalProfile.Errors.Count).ShouldBe((true, 0));
+        var original = originalProfile.Value.ShouldNotBeNull();
+        (original.UserName, original.IsDefaultCredentials).ShouldBe((DefaultUserAppCredentials.DefaultUsername, true));
+        original.Password.ShouldNotBeNullOrWhiteSpace();
+        original.Password.ShouldNotBe(DefaultUserAppCredentials.DefaultPassword);
         var username = changeUsername ? "replacement-user" : DefaultUserAppCredentials.DefaultUsername;
         var password = changePassword ? "Replacement-password-43!" : DefaultUserAppCredentials.DefaultPassword;
         var request = new UpdateCredentialsEndpointRequest
@@ -232,6 +242,19 @@ public class CredentialUpdatesIntegrationTests : BaseIntegrationTests
         updatedLoginResult.ShouldNotBeNull();
         updatedLoginResult.IsSuccess.ShouldBeTrue();
         updatedLoginResult.Errors.Count.ShouldBe(0);
+        using var profileResponse = await updatedLoginClient.GetAsync(
+            ApiRoutes.AuthenticatedController,
+            CancellationToken
+        );
+        profileResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var profile = (
+            await profileResponse.Content.ReadFromJsonAsync<ResultDTO<AppCredentialsDTO>>(CancellationToken)
+        ).ShouldNotBeNull();
+        (profile.IsSuccess, profile.Errors.Count).ShouldBe((true, 0));
+        var updated = profile.Value.ShouldNotBeNull();
+        (updated.UserName, updated.IsDefaultCredentials).ShouldBe((username, false));
+        updated.Password.ShouldNotBeNullOrWhiteSpace();
+        updated.Password.ShouldNotBe(password);
         using var oldLoginClient = container.GetApiClient();
         oldLoginClient.DefaultRequestHeaders.Remove("Authorization");
         var oldLoginResponse = await LoginAsync(
