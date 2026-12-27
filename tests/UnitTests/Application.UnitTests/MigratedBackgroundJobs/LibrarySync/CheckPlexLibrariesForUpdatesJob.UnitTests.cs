@@ -365,6 +365,102 @@ public class CheckPlexLibrariesForUpdatesJobUnitTests : BaseUnitTest<CheckPlexLi
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldRespectRepeatCancellation_WhenCheckingRestoredLibraries(bool grantStillInReport)
+    {
+        // Arrange
+        await SetupDatabase(4510, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 2;
+        });
+        using var db = IDbContext;
+        var accountId = await db.PlexAccounts.Select(x => x.Id).SingleAsync(CancellationToken);
+        var libraries = await db.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var cancelled = libraries[0];
+        var restored = libraries[1];
+        await db.PlexLibraries.ExecuteUpdateAsync(
+            s =>
+                s.SetProperty(x => x.Outdated, x => x.Id == cancelled.Id)
+                    .SetProperty(x => x.SyncedAt, DateTime.UnixEpoch),
+            CancellationToken
+        );
+        var report = new PlexLibraryAccessRapport("account", cancelled.PlexServerId, "server");
+        foreach (var library in libraries)
+        {
+            db.LibrarySyncJobQueues.Add(
+                new LibrarySyncJobQueue
+                {
+                    PlexServerId = library.PlexServerId,
+                    PlexLibraryId = library.Id,
+                    Priority = 1,
+                    Status = LibrarySyncJobStatus.Cancelled,
+                    CreatedAt = DateTime.UnixEpoch,
+                    ResumePending = true,
+                }
+            );
+            if (grantStillInReport)
+                report.AddGranted(library.Id, library.Title);
+            else
+                report.AddUpdated(library.Id, library.Title);
+        }
+        await db.SaveChangesAsync(CancellationToken);
+        var jobs = db.LibrarySyncJobQueues.OrderBy(x => x.PlexLibraryId);
+        (await jobs.ToListAsync(CancellationToken))
+            .Select(x => (x.PlexLibraryId, x.Status, x.ResumePending))
+            .ShouldBe([
+                (cancelled.Id, LibrarySyncJobStatus.Cancelled, true),
+                (restored.Id, LibrarySyncJobStatus.Cancelled, true),
+            ]);
+        var cancel = Mock.Create<CancelLibrarySyncJobCommandHandler>();
+        var queue = Mock.Create<QueueLibrarySyncJobCommandHandler>();
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x =>
+                x.Send(
+                    It.Is<RefreshLibraryAccessCommand>(c =>
+                        c.PlexAccountId == accountId && c.PlexServerId == cancelled.PlexServerId && c.DeferLibrarySync
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(Result.Ok(new PlexLibraryAccessRefreshResponse { Reports = [report], OfflineServers = [] }))
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x => x.Send(It.IsAny<QueueLibrarySyncJobCommand>(), CancellationToken))
+            .Returns(
+                (ICommand<Result> request, CancellationToken ct) =>
+                    queue.ExecuteAsync((QueueLibrarySyncJobCommand)request, ct)
+            )
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x => x.Send(It.IsAny<CheckQueuedPlexLibraryToSyncCommand>(), CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        SetupBeginJob();
+        var context = SetupJobContext(CancellationToken);
+
+        // Act: cancel after the grant commits, before this check or the next one admits the jobs.
+        var result = await cancel.ExecuteAsync(new CancelLibrarySyncJobCommand(cancelled.Id), CancellationToken);
+        await Sut.Execute(context, CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        context.Result.ShouldBeOfType<BackgroundJobResult>().Status.ShouldBe(JobStatus.Completed);
+        (await jobs.ToListAsync(CancellationToken))
+            .Select(x => (x.PlexLibraryId, x.Status, x.ResumePending))
+            .ShouldBe([
+                (cancelled.Id, LibrarySyncJobStatus.Cancelled, false),
+                (restored.Id, LibrarySyncJobStatus.Queued, false),
+            ]);
+        executor.Verify();
+        Mock.Mock<IScheduler>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldResumePendingAndRestoredLibrariesWithoutReactivatingUserCancellations()
     {
         // Arrange
@@ -399,6 +495,7 @@ public class CheckPlexLibrariesForUpdatesJobUnitTests : BaseUnitTest<CheckPlexLi
                     CreatedAt = DateTime.UtcNow,
                     Priority = 1,
                     Status = statuses[i],
+                    ResumePending = i == 2,
                 }
             );
             if (i == 2)
@@ -432,7 +529,7 @@ public class CheckPlexLibrariesForUpdatesJobUnitTests : BaseUnitTest<CheckPlexLi
             .ShouldNotBeNull()
             .PlexLibraryIds.Order()
             .ShouldBe([libraries[0].Id, libraries[1].Id, libraries[2].Id, libraries[4].Id]);
-        submitted.CancelledLibraryIdsToResume.ShouldNotBeNull().Order().ShouldBe([libraries[2].Id, libraries[4].Id]);
+        submitted.CancelledLibraryIdsToResume.ShouldNotBeNull().ShouldBeEmpty();
         executor.Verify();
     }
 

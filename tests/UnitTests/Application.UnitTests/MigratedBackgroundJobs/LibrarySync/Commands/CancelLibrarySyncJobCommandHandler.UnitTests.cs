@@ -26,6 +26,7 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
                 PlexLibraryId = library.Id,
                 Priority = 1,
                 Status = status,
+                ResumePending = status == LibrarySyncJobStatus.Cancelled,
                 CreatedAt = completedAt.AddMinutes(-1),
                 CompletedAt = completedAt,
                 ErrorMessage = "Retained sync history",
@@ -39,6 +40,7 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
             {
                 x.PlexLibraryId,
                 x.Status,
+                x.ResumePending,
                 x.CompletedAt,
                 x.ErrorMessage,
                 x.IsServerOffline,
@@ -49,6 +51,7 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
             {
                 PlexLibraryId = library.Id,
                 Status = status,
+                ResumePending = status == LibrarySyncJobStatus.Cancelled,
                 CompletedAt = (DateTime?)completedAt,
                 ErrorMessage = (string?)"Retained sync history",
                 IsServerOffline = true,
@@ -63,9 +66,11 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
         result.Errors.Count.ShouldBe(0);
         var retainedHistory = await dbContext.LibrarySyncJobQueues.AsNoTracking().SingleAsync(CancellationToken);
         retainedHistory.Status.ShouldBe(status);
+        retainedHistory.ResumePending.ShouldBeFalse();
         retainedHistory.CompletedAt.ShouldBe(completedAt);
         retainedHistory.ErrorMessage.ShouldBe("Retained sync history");
         retainedHistory.IsServerOffline.ShouldBeTrue();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
         Mock.Mock<IScheduler>().VerifyNoOtherCalls();
         Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
     }
@@ -634,7 +639,13 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
     }
 
     [Test]
-    public async Task ShouldPreserveNewerTerminalHistory_WhenSuccessorCompletesDuringCancellation()
+    [Arguments(LibrarySyncJobStatus.Completed, true)]
+    [Arguments(LibrarySyncJobStatus.Cancelled, true)]
+    [Arguments(LibrarySyncJobStatus.Cancelled, false)]
+    public async Task ShouldPreserveTerminalHistory_WhenJobFinishesDuringCancellation(
+        LibrarySyncJobStatus terminalStatus,
+        bool isSuccessor
+    )
     {
         // Arrange
         await SetupDatabase(3108, config =>
@@ -645,7 +656,7 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
         var dbContext = IDbContext;
         var library = dbContext.PlexLibraries.Single();
         var createdAt = new DateTime(2026, 10, 3, 12, 0, 0, DateTimeKind.Utc);
-        var successorCreatedAt = createdAt.AddMinutes(2);
+        var successorCreatedAt = isSuccessor ? createdAt.AddMinutes(2) : createdAt;
         var successorStartedAt = successorCreatedAt.AddSeconds(1);
         var successorCompletedAt = successorCreatedAt.AddMinutes(1);
         await dbContext.LibrarySyncJobQueues.AddAsync(
@@ -699,7 +710,8 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
             await dbContext.LibrarySyncJobQueues.ExecuteUpdateAsync(
                 s =>
                     s.SetProperty(x => x.CreatedAt, successorCreatedAt)
-                        .SetProperty(x => x.Status, LibrarySyncJobStatus.Completed)
+                        .SetProperty(x => x.Status, terminalStatus)
+                        .SetProperty(x => x.ResumePending, terminalStatus == LibrarySyncJobStatus.Cancelled)
                         .SetProperty(x => x.StartedAt, successorStartedAt)
                         .SetProperty(x => x.CompletedAt, successorCompletedAt),
                 CancellationToken
@@ -717,7 +729,8 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
         var retainedHistory = await dbContext.LibrarySyncJobQueues.AsNoTracking().SingleAsync(CancellationToken);
         retainedHistory.PlexServerId.ShouldBe(library.PlexServerId);
         retainedHistory.PlexLibraryId.ShouldBe(library.Id);
-        retainedHistory.Status.ShouldBe(LibrarySyncJobStatus.Completed);
+        retainedHistory.Status.ShouldBe(terminalStatus);
+        retainedHistory.ResumePending.ShouldBe(isSuccessor && terminalStatus == LibrarySyncJobStatus.Cancelled);
         retainedHistory.CreatedAt.ShouldBe(successorCreatedAt);
         retainedHistory.CompletedAt.ShouldBe(successorCompletedAt);
         retainedHistory.StartedAt.ShouldBe(successorStartedAt);
@@ -728,7 +741,7 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
                         It.Is<LibrarySyncJobQueue>(q => q.PlexLibraryId == library.Id && q.CreatedAt == createdAt),
                         It.Is<ResultBase>(r => r.IsSuccess && r.Errors.Count == 0),
                         false,
-                        LibrarySyncJobStatus.Completed,
+                        terminalStatus,
                         true
                     ),
                 Times.Once()
