@@ -155,7 +155,7 @@ public class LifecycleCommandOwnershipUnitTests : BaseUnitTest
         // Arrange
         await SetupDatabase(71602);
         var probe = new ContextProbe();
-        var context = CreateJobContext(new LibrarySyncJobPayload(1, 1));
+        var context = CreateJobContext(new LibrarySyncJobPayload(1, 1), DateTime.UnixEpoch);
         SetupRealCommandPipeline(probe, [typeof(CheckQueuedPlexLibraryToSyncCommandHandler)], builder =>
             builder.RegisterType<LibrarySyncJobListener>().SingleInstance()
         );
@@ -191,6 +191,7 @@ public class LifecycleCommandOwnershipUnitTests : BaseUnitTest
             x => x.SetProperty(y => y.IsEnabled, true),
             CancellationToken
         );
+        var createdAt = DateTime.UtcNow;
         setupContext.LibrarySyncJobQueues.Add(
             new LibrarySyncJobQueue
             {
@@ -198,7 +199,7 @@ public class LifecycleCommandOwnershipUnitTests : BaseUnitTest
                 PlexLibraryId = library.Id,
                 Priority = 1,
                 Status = LibrarySyncJobStatus.Processing,
-                CreatedAt = DateTime.UtcNow,
+                CreatedAt = createdAt,
             }
         );
         await setupContext.SaveChangesAsync(CancellationToken);
@@ -273,7 +274,7 @@ public class LifecycleCommandOwnershipUnitTests : BaseUnitTest
             .Setup(x => x.TrackLibrarySyncCompletedAsync(library.Id))
             .ReturnsAsync(true)
             .Verifiable(Times.Once());
-        var jobContext = CreateJobContext(new LibrarySyncJobPayload(library.PlexServerId, library.Id));
+        var jobContext = CreateJobContext(new LibrarySyncJobPayload(library.PlexServerId, library.Id), createdAt);
         await using (var scope = Mock.Container.BeginLifetimeScope())
         {
             // Act
@@ -349,11 +350,13 @@ public class LifecycleCommandOwnershipUnitTests : BaseUnitTest
         Mock.Container.Resolve<IServiceProvider>().UseMessaging();
     }
 
-    private static Mock<IJobExecutionContext> CreateJobContext(LibrarySyncJobPayload payload)
+    private static Mock<IJobExecutionContext> CreateJobContext(LibrarySyncJobPayload payload, DateTime createdAt)
     {
         var data = payload.ToJobDataMap();
         var jobDetail = new Mock<IJobDetail>();
-        jobDetail.SetupGet(x => x.Key).Returns(LibrarySyncJob.GetJobKey(payload.ServerId, payload.LibraryId));
+        jobDetail
+            .SetupGet(x => x.Key)
+            .Returns(LibrarySyncJob.GetJobKey(payload.ServerId, payload.LibraryId, createdAt));
         jobDetail.SetupGet(x => x.JobDataMap).Returns(data);
         var context = new Mock<IJobExecutionContext>();
         context.SetupGet(x => x.JobDetail).Returns(jobDetail.Object);

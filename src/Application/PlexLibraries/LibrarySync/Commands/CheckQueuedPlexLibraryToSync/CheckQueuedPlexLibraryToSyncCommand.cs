@@ -119,7 +119,7 @@ public class CheckQueuedPlexLibraryToSyncCommandHandler : ICommandHandler<CheckQ
     {
         var serverId = admission.PlexServerId;
         var libraryId = admission.PlexLibraryId;
-        var jobKey = LibrarySyncJob.GetJobKey(serverId, libraryId);
+        var jobKey = LibrarySyncJob.GetJobKey(serverId, libraryId, admission.CreatedAt);
 
         var lookup = await Result.Try(() => _scheduler.IsQueued(jobKey, cancellationToken));
         if (lookup.IsCancelledOrFailed)

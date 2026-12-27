@@ -58,7 +58,7 @@ public class CancelLibrarySyncJobCommandHandler : ICommandHandler<CancelLibraryS
             return Result.Ok();
         }
 
-        // A retry can outlive its admission. Quartz keys are reused by the next sync for this library.
+        // A retry can outlive its admission.
         if (command.ExpectedCreatedAt is { } expected && queueItem.CreatedAt != expected)
         {
             _telemetry.LibrarySyncCancellationProcessed(queueItem, Result.Ok(), false, queueItem.Status, noOp: true);
@@ -82,7 +82,7 @@ public class CancelLibrarySyncJobCommandHandler : ICommandHandler<CancelLibraryS
 
         var serverId = queueItem.PlexServerId;
         var createdAt = queueItem.CreatedAt;
-        var jobKey = LibrarySyncJob.GetJobKey(serverId, plexLibraryId);
+        var jobKey = LibrarySyncJob.GetJobKey(serverId, plexLibraryId, createdAt);
 
         var deleted = false;
         var interrupted = await _scheduler.Interrupt(jobKey, cancellationToken);

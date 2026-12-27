@@ -38,8 +38,11 @@ public class LibrarySyncJob : IJob
         _notifications = notifications;
     }
 
-    public static JobKey GetJobKey(int serverId, int libraryId) =>
-        new($"{nameof(JobTypes.LibrarySyncJob)}_{serverId}_{libraryId}", nameof(JobTypes.LibrarySyncJob));
+    public static JobKey GetJobKey(int serverId, int libraryId, DateTime createdAt) =>
+        new(
+            $"{nameof(JobTypes.LibrarySyncJob)}_{serverId}_{libraryId}_{createdAt.Ticks}",
+            nameof(JobTypes.LibrarySyncJob)
+        );
 
     public async ValueTask Execute(IJobExecutionContext context, CancellationToken cancellationToken = default)
     {

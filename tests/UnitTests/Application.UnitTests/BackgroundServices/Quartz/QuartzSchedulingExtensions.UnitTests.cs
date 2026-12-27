@@ -11,7 +11,7 @@ public class QuartzSchedulingExtensionsUnitTests : BaseUnitTest
     public async Task ShouldScheduleRecoverableTypedJobWithMatchingTrigger_WhenJobIsMissing(bool delayed)
     {
         // Arrange
-        var key = LibrarySyncJob.GetJobKey(17, 42);
+        var key = LibrarySyncJob.GetJobKey(17, 42, DateTime.UnixEpoch);
         var payload = new LibrarySyncJobPayload(17, 42);
         var before = DateTimeOffset.UtcNow;
         DateTimeOffset? executeAt = delayed ? before.AddHours(2) : null;
@@ -81,7 +81,7 @@ public class QuartzSchedulingExtensionsUnitTests : BaseUnitTest
     public async Task ShouldReturnSentinelWithoutScheduling_WhenSingleJobAlreadyExists()
     {
         // Arrange
-        var key = LibrarySyncJob.GetJobKey(17, 42);
+        var key = LibrarySyncJob.GetJobKey(17, 42, DateTime.UnixEpoch);
         var scheduler = Mock.Mock<IScheduler>();
         scheduler.Setup(x => x.Exists(key, CancellationToken)).ReturnsAsync(true).Verifiable(Times.Once());
 
@@ -146,7 +146,7 @@ public class QuartzSchedulingExtensionsUnitTests : BaseUnitTest
     public async Task ShouldReturnOriginalSchedulerExceptionAsFailure_WhenSingleJobSchedulingFails(bool cancelled)
     {
         // Arrange
-        var key = LibrarySyncJob.GetJobKey(17, 42);
+        var key = LibrarySyncJob.GetJobKey(17, 42, DateTime.UnixEpoch);
         Exception exception = cancelled
             ? new OperationCanceledException("schedule cancelled")
             : new SchedulerException("schedule rejected");
@@ -191,9 +191,9 @@ public class QuartzSchedulingExtensionsUnitTests : BaseUnitTest
     )
     {
         // Arrange
-        var existingKey = LibrarySyncJob.GetJobKey(17, 41);
-        var firstKey = LibrarySyncJob.GetJobKey(17, 42);
-        var secondKey = LibrarySyncJob.GetJobKey(18, 43);
+        var existingKey = LibrarySyncJob.GetJobKey(17, 41, DateTime.UnixEpoch);
+        var firstKey = LibrarySyncJob.GetJobKey(17, 42, DateTime.UnixEpoch);
+        var secondKey = LibrarySyncJob.GetJobKey(18, 43, DateTime.UnixEpoch);
         var existingPayload = new LibrarySyncJobPayload(17, 41);
         var firstPayload = new LibrarySyncJobPayload(17, 42);
         var secondPayload = new LibrarySyncJobPayload(18, 43);
@@ -283,7 +283,7 @@ public class QuartzSchedulingExtensionsUnitTests : BaseUnitTest
     public async Task ShouldSkipBulkScheduling_WhenBatchIsEmptyOrEveryJobExists(bool typed, bool existing)
     {
         // Arrange
-        var key = LibrarySyncJob.GetJobKey(17, 42);
+        var key = LibrarySyncJob.GetJobKey(17, 42, DateTime.UnixEpoch);
         var payload = new LibrarySyncJobPayload(17, 42);
         var scheduler = Mock.Mock<IScheduler>();
         if (existing)
@@ -325,7 +325,7 @@ public class QuartzSchedulingExtensionsUnitTests : BaseUnitTest
     public async Task ShouldPropagateOriginalException_WhenBatchSchedulingFails(bool typed, bool cancelled)
     {
         // Arrange
-        var key = LibrarySyncJob.GetJobKey(17, 42);
+        var key = LibrarySyncJob.GetJobKey(17, 42, DateTime.UnixEpoch);
         var payload = new LibrarySyncJobPayload(17, 42);
         Exception exception = cancelled
             ? new OperationCanceledException("batch cancelled")
@@ -370,8 +370,8 @@ public class QuartzSchedulingExtensionsUnitTests : BaseUnitTest
     )
     {
         // Arrange
-        var duplicateKey = LibrarySyncJob.GetJobKey(17, 42);
-        var remainingKey = LibrarySyncJob.GetJobKey(17, 43);
+        var duplicateKey = LibrarySyncJob.GetJobKey(17, 42, DateTime.UnixEpoch);
+        var remainingKey = LibrarySyncJob.GetJobKey(17, 43, DateTime.UnixEpoch);
         Exception unexpectedException = cancelled
             ? new OperationCanceledException("fallback cancelled")
             : new SchedulerException("fallback rejected");
@@ -433,7 +433,7 @@ public class QuartzSchedulingExtensionsUnitTests : BaseUnitTest
     public async Task ShouldPropagateLookupExceptionWithoutScheduling_WhenExistenceLookupFails(int overload)
     {
         // Arrange
-        var key = LibrarySyncJob.GetJobKey(17, 42);
+        var key = LibrarySyncJob.GetJobKey(17, 42, DateTime.UnixEpoch);
         var payload = new LibrarySyncJobPayload(17, 42);
         var exception = new SchedulerException("lookup rejected");
         var scheduler = Mock.Mock<IScheduler>();

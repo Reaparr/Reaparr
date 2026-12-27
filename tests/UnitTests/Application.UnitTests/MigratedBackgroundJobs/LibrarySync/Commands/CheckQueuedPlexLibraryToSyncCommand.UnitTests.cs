@@ -45,8 +45,8 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
             libraries.Select(x => new { PlexLibraryId = x.Id, Status = LibrarySyncJobStatus.Queued }).ToList()
         );
 
-        var firstKey = LibrarySyncJob.GetJobKey(firstLibrary.PlexServerId, firstLibrary.Id);
-        var secondKey = LibrarySyncJob.GetJobKey(secondLibrary.PlexServerId, secondLibrary.Id);
+        var firstKey = LibrarySyncJob.GetJobKey(firstLibrary.PlexServerId, firstLibrary.Id, createdAt);
+        var secondKey = LibrarySyncJob.GetJobKey(secondLibrary.PlexServerId, secondLibrary.Id, createdAt);
         var firstCheckReachedClaim = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseFirstCheck = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var firstKeyChecks = 0;
@@ -194,7 +194,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
 
         foreach (var library in libraries.Where(x => selectedIds.Contains(x.Id)))
         {
-            var jobKey = LibrarySyncJob.GetJobKey(library.PlexServerId, library.Id);
+            var jobKey = LibrarySyncJob.GetJobKey(library.PlexServerId, library.Id, createdAt);
             Mock.Mock<IScheduler>()
                 .Setup(x => x.Exists(jobKey, CancellationToken))
                 .ReturnsAsync(false)
@@ -263,7 +263,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         Mock.Mock<IScheduler>().Verify();
         foreach (var library in libraries.Where(x => !selectedIds.Contains(x.Id)))
         {
-            var jobKey = LibrarySyncJob.GetJobKey(library.PlexServerId, library.Id);
+            var jobKey = LibrarySyncJob.GetJobKey(library.PlexServerId, library.Id, createdAt);
             Mock.Mock<IScheduler>().Verify(x => x.Exists(jobKey, It.IsAny<CancellationToken>()), Times.Never());
         }
     }
@@ -469,7 +469,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         before
             .Select(x => (x.PlexServerId, x.PlexLibraryId, x.Status, x.StartedAt))
             .ShouldBe(libraries.Select(x => (x.PlexServerId, x.Id, LibrarySyncJobStatus.Queued, (DateTime?)null)));
-        var keys = libraries.Select(x => LibrarySyncJob.GetJobKey(x.PlexServerId, x.Id)).ToList();
+        var keys = libraries.Select(x => LibrarySyncJob.GetJobKey(x.PlexServerId, x.Id, createdAt)).ToList();
         var lookups = new List<JobKey>();
         var scheduled = new List<(JobKey Job, JobKey Trigger, LibrarySyncJobPayload Payload)>();
         var scheduler = Mock.Mock<IScheduler>();
@@ -534,7 +534,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         var expected = new List<(JobKey Job, JobKey Trigger, LibrarySyncJobPayload Payload)>();
         foreach (var row in after)
         {
-            var key = LibrarySyncJob.GetJobKey(row.PlexServerId, row.PlexLibraryId);
+            var key = LibrarySyncJob.GetJobKey(row.PlexServerId, row.PlexLibraryId, row.CreatedAt);
             var admitted = !cancelled && (failure == "transient" || key.Equals(otherKey));
             row.Status.ShouldBe(admitted ? LibrarySyncJobStatus.Processing : LibrarySyncJobStatus.Queued);
             row.StartedAt.HasValue.ShouldBe(admitted);
@@ -599,7 +599,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
                 StartedAt = (DateTime?)null,
             }
         );
-        var jobKey = LibrarySyncJob.GetJobKey(library.PlexServerId, library.Id);
+        var jobKey = LibrarySyncJob.GetJobKey(library.PlexServerId, library.Id, createdAt);
         var lookupCount = 0;
         Mock.Mock<IScheduler>()
             .Setup(x => x.Exists(jobKey, CancellationToken))
@@ -719,7 +719,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         var lookupCount = 0;
         var reachedLookup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var resumeLookup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var jobKey = LibrarySyncJob.GetJobKey(library.PlexServerId, library.Id);
+        var jobKey = LibrarySyncJob.GetJobKey(library.PlexServerId, library.Id, createdAt);
         Mock.Mock<IScheduler>()
             .Setup(x => x.Exists(jobKey, CancellationToken))
             .Returns(async () =>
@@ -813,6 +813,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         });
         var dbContext = IDbContext;
         var library = await dbContext.PlexLibraries.SingleAsync(CancellationToken);
+        var createdAt = DateTime.UtcNow;
         dbContext.LibrarySyncJobQueues.Add(
             new LibrarySyncJobQueue
             {
@@ -820,7 +821,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
                 PlexLibraryId = library.Id,
                 Priority = 1,
                 Status = LibrarySyncJobStatus.Queued,
-                CreatedAt = DateTime.UtcNow,
+                CreatedAt = createdAt,
             }
         );
         await dbContext.SaveChangesAsync(CancellationToken);
@@ -844,7 +845,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
                 StartedAt = (DateTime?)null,
             }
         );
-        var jobKey = LibrarySyncJob.GetJobKey(library.PlexServerId, library.Id);
+        var jobKey = LibrarySyncJob.GetJobKey(library.PlexServerId, library.Id, createdAt);
         var triggerKey = new TriggerKey(jobKey.Name, jobKey.Group);
         Mock.Mock<IScheduler>()
             .Setup(x => x.Exists(jobKey, CancellationToken))
@@ -966,7 +967,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
             setters => setters.SetProperty(x => x.IsSuccessful, true),
             CancellationToken
         );
-        var jobKey = LibrarySyncJob.GetJobKey(library.PlexServerId, library.Id);
+        var jobKey = LibrarySyncJob.GetJobKey(library.PlexServerId, library.Id, createdAt);
         var lookupCount = 0;
         Mock.Mock<IScheduler>()
             .Setup(x => x.Exists(jobKey, CancellationToken))
@@ -1041,7 +1042,17 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
             setters => setters.SetProperty(x => x.IsSuccessful, true),
             CancellationToken
         );
-        var enabledKey = LibrarySyncJob.GetJobKey(libraries[0].PlexServerId, libraries[0].Id);
+        var admissions = await dbContext
+            .LibrarySyncJobQueues.AsNoTracking()
+            .OrderBy(x => x.PlexLibraryId)
+            .ToListAsync(CancellationToken);
+        var enabledAdmission = admissions.Single(x => x.PlexLibraryId == libraries[0].Id);
+        var skippedAdmission = admissions.Single(x => x.PlexLibraryId == libraries[1].Id);
+        var enabledKey = LibrarySyncJob.GetJobKey(
+            enabledAdmission.PlexServerId,
+            enabledAdmission.PlexLibraryId,
+            enabledAdmission.CreatedAt
+        );
         Mock.Mock<IScheduler>()
             .Setup(x => x.Exists(enabledKey, CancellationToken))
             .ReturnsAsync(false)
@@ -1087,7 +1098,11 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
             .Verify(
                 x =>
                     x.Exists(
-                        LibrarySyncJob.GetJobKey(libraries[1].PlexServerId, libraries[1].Id),
+                        LibrarySyncJob.GetJobKey(
+                            skippedAdmission.PlexServerId,
+                            skippedAdmission.PlexLibraryId,
+                            skippedAdmission.CreatedAt
+                        ),
                         It.IsAny<CancellationToken>()
                     ),
                 Times.Never()
@@ -1134,7 +1149,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
             setters => setters.SetProperty(x => x.IsSuccessful, true),
             CancellationToken
         );
-        var enabledKey = LibrarySyncJob.GetJobKey(libraries[0].PlexServerId, libraries[0].Id);
+        var enabledKey = LibrarySyncJob.GetJobKey(libraries[0].PlexServerId, libraries[0].Id, startedAt);
         Mock.Mock<IScheduler>()
             .Setup(x => x.Exists(enabledKey, CancellationToken))
             .ReturnsAsync(false)
@@ -1209,8 +1224,18 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
             setters => setters.SetProperty(x => x.IsSuccessful, true),
             CancellationToken
         );
+        var admissions = await dbContext
+            .LibrarySyncJobQueues.AsNoTracking()
+            .OrderBy(x => x.PlexServerId)
+            .ToListAsync(CancellationToken);
         var enabledLibrary = libraries.Single(x => x.PlexServerId == servers[1].Id);
-        var enabledKey = LibrarySyncJob.GetJobKey(enabledLibrary.PlexServerId, enabledLibrary.Id);
+        var enabledAdmission = admissions.Single(x => x.PlexLibraryId == enabledLibrary.Id);
+        var disabledAdmission = admissions.Single(x => x.PlexServerId == libraries[0].PlexServerId);
+        var enabledKey = LibrarySyncJob.GetJobKey(
+            enabledAdmission.PlexServerId,
+            enabledAdmission.PlexLibraryId,
+            enabledAdmission.CreatedAt
+        );
         Mock.Mock<IScheduler>()
             .Setup(x => x.Exists(enabledKey, CancellationToken))
             .ReturnsAsync(false)
@@ -1254,7 +1279,11 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
             .Verify(
                 x =>
                     x.Exists(
-                        LibrarySyncJob.GetJobKey(libraries[0].PlexServerId, libraries[0].Id),
+                        LibrarySyncJob.GetJobKey(
+                            disabledAdmission.PlexServerId,
+                            disabledAdmission.PlexLibraryId,
+                            disabledAdmission.CreatedAt
+                        ),
                         It.IsAny<CancellationToken>()
                     ),
                 Times.Never()
