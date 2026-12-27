@@ -268,13 +268,17 @@ public class TorznabEndpointIntegrationTests : BaseIntegrationTests
     }
 
     [Test]
-    [Arguments("season=00&ep=1", true, "0:1")]
-    [Arguments("season=00", false, "0:1,0:2")]
-    [Arguments("season=00&ep=0", false, "0:1,0:2")]
-    [Arguments("ep=1", true, "0:1,1:1,2:1")]
-    [Arguments("season=1&ep=1", true, "1:1")]
-    [Arguments("", false, "0:1,0:2,1:1,1:2,2:1,2:2")]
+    [Arguments("tvsearch&cat=5000", "season=00&ep=1", true, "0:1")]
+    [Arguments("tvsearch&cat=5000", "season=00", false, "0:1,0:2")]
+    [Arguments("tvsearch&cat=5000", "season=00&ep=0", false, "0:1,0:2")]
+    [Arguments("tvsearch&cat=5000", "ep=1", true, "0:1,1:1,2:1")]
+    [Arguments("tvsearch&cat=5000", "season=1&ep=1", true, "1:1")]
+    [Arguments("tvsearch&cat=5000", "", false, "0:1,0:2,1:1,1:2,2:1,2:2")]
+    [Arguments("search", "season=00&ep=1", false, "0:1")]
+    [Arguments("search", "ep=1", false, "0:1,1:1,2:1")]
+    [Arguments("search", "season=1", true, "1:1,1:2")]
     public async Task ShouldPreserveSeasonSelection_WhenSonarrSearchesEpisodes(
+        string queryType,
         string selectors,
         bool includeShowId,
         string expectedEpisodeSelectors
@@ -292,6 +296,8 @@ public class TorznabEndpointIntegrationTests : BaseIntegrationTests
                 x.TvShowSeasonCount = 3;
                 x.TvShowEpisodeCount = 2;
                 x.SonarrIntegrationCount = 1;
+                x.PlexMovieLibraryCount = 1;
+                x.MovieCount = 1;
             };
         });
         await container.DbContext.PlexTvShowSeason.ExecuteUpdateAsync(
@@ -302,7 +308,7 @@ public class TorznabEndpointIntegrationTests : BaseIntegrationTests
         var show = await container.DbContext.PlexTvShows.SingleAsync(CancellationToken);
         var showSelector = includeShowId ? $"&tvdbid={show.Guid_TVDB!.Value}" : string.Empty;
         var route = $"/api/public/integrations/{integration.Id}/indexer/api";
-        var url = $"{route}?t=tvsearch&cat=5000&limit=50&apikey={integration.TorznabApiKey}&{selectors}{showSelector}";
+        var url = $"{route}?t={queryType}&limit=50&apikey={integration.TorznabApiKey}&{selectors}{showSelector}";
         var expected = expectedEpisodeSelectors.Split(',');
         var client = container.GetApiClient();
 

@@ -2,6 +2,23 @@ namespace Reaparr.PublicAPI;
 
 public static class TorznabFeedItemQueryExtensions
 {
+    internal static IQueryable<PlexTvShowEpisode> ApplyEpisodeSelector(
+        this IQueryable<PlexTvShowEpisode> episodes,
+        TorznabRequest request
+    )
+    {
+        if (request.AirDate is { } airDate)
+            return episodes.Where(x =>
+                x.OriginallyAvailableAt.HasValue && DateOnly.FromDateTime(x.OriginallyAvailableAt.Value) == airDate
+            );
+
+        if (request.Season is { } season)
+            episodes = episodes.Where(x => x.TvShowSeason!.SeasonNumber == season);
+        if (request.Episode > 0)
+            episodes = episodes.Where(x => x.EpisodeNumber == request.Episode);
+        return episodes;
+    }
+
     internal static Task<(int Total, List<TorznabFeedItemProjection> Rows)> ReadPageAsync(
         this IQueryable<TorznabFeedItemProjection> query,
         IReaparrDbContext db,

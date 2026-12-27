@@ -366,6 +366,9 @@ public class SearchGenericCommandUnitTests : BaseCommandUnitTest<SearchGenericCo
         {
             config.PlexServerCount = 1;
             config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 1;
+            config.IncludeMultiPartMovies = false;
             config.PlexTvShowLibraryCount = 1;
             config.TvShowCount = 2;
             config.TvShowSeasonCount = 1;
@@ -378,8 +381,9 @@ public class SearchGenericCommandUnitTests : BaseCommandUnitTest<SearchGenericCo
             .OrderBy(x => x.Id)
             .Select(x => x.GetFileName)
             .ToListAsync(CancellationToken);
-        expectedTitles.ShouldNotBeEmpty();
-        var command = CreateCommand(tvdbId: target.Guid_TVDB!.Value, includeMovies: false);
+        expectedTitles.Count.ShouldBe(1);
+        (await dbContext.PlexMovieData.CountAsync(CancellationToken)).ShouldBe(1);
+        var command = CreateCommand(tvdbId: target.Guid_TVDB!.Value);
 
         // Act
         var result = await ExecuteCommandAsync(command);

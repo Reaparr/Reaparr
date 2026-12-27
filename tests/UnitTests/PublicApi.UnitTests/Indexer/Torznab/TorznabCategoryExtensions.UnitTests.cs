@@ -171,6 +171,25 @@ public class TorznabCategoryExtensionsUnitTests
     }
 
     [Test]
+    public void ShouldKeepEpisodeGenres_WhenResolutionIsUnknown()
+    {
+        // Arrange
+        var projection = CreateProjection() with
+        {
+            MediaType = PlexMediaType.Episode,
+            VideoResolution = VideoQuality.Unknown,
+            Source = ReleaseSource.None,
+            GenreTypes = [PlexGenreType.Anime, PlexGenreType.Documentary],
+        };
+
+        // Act
+        var categories = projection.ToTorznabCategories();
+
+        // Assert
+        categories.ShouldBe([TorznabCategoryId.TV, TorznabCategoryId.TV_Anime, TorznabCategoryId.TV_Documentary]);
+    }
+
+    [Test]
     public void ShouldAppendAllMatchingCategories_WhenMovieHasMultipleModifiers()
     {
         // Arrange
