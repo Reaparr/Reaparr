@@ -152,6 +152,8 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
         var primary = resources.Single(x => (string?)x["clientIdentifier"] == "client-1-anon");
         var connections = (Newtonsoft.Json.Linq.JArray)primary["connections"]!;
         connections.Add(connections[0].DeepClone());
+        resources.Single(x => (string?)x["clientIdentifier"] == "client-2-anon")["connections"] =
+            new Newtonsoft.Json.Linq.JArray(connections[0].DeepClone(), connections[0].DeepClone());
         resources.Single(x => (string?)x["clientIdentifier"] == "client-3-anon")["accessToken"] = null;
         resources.Add(Newtonsoft.Json.Linq.JObject.Parse("""{"provides":""}"""));
         using var fixture = SetCallMock(
@@ -175,7 +177,11 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
             .Value.Servers.Single(x => x.PlexServer.MachineIdentifier == "client-1-anon")
             .PlexServer.PlexServerConnections.Select(x => x.Url)
             .ToList();
-        urls.Count.ShouldBe(urls.Distinct().Count());
+        urls.ShouldBe(["http://192.0.2.1:32400", "http://198.51.100.1:32400", "http://203.0.113.1:28535"]);
+        result
+            .Value.Servers.Single(x => x.PlexServer.MachineIdentifier == "client-2-anon")
+            .PlexServer.PlexServerConnections.Single()
+            .Url.ShouldBe("http://192.0.2.1:32400");
     }
 
     [Test]
@@ -296,7 +302,7 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
     }
 
     [Test]
-    public async Task ShouldRemoveDuplicateConnections_WhenMultipleServersHaveTheSameConnection()
+    public async Task ShouldKeepOneCopyPerServer_WhenMultipleServersHaveTheSameConnection()
     {
         // Arrange
         await SetupDatabase(1234, config => config.PlexAccountCount = 1);
@@ -333,15 +339,18 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
         result.Value.Servers.Count.ShouldBe(serverCount);
-
-        var connections = result.Value.Servers.SelectMany(x => x.PlexServer.PlexServerConnections).ToList();
-
-        connections.Select(connection => connection.Url).ShouldBeUnique();
+        foreach (var server in result.Value.Servers)
+        {
+            var connections = server.PlexServer.PlexServerConnections;
+            connections.Select(connection => connection.Url).ShouldBeUnique();
+            connections.Count(connection => connection.Url == testConnection.Uri).ShouldBe(1);
+        }
     }
 
     [Test]
-    public async Task ShouldRemoveDuplicateConnectionsFromRealResponse_WhenMultipleServersHaveTheSameConnection()
+    public async Task ShouldKeepEachServersHttpAndHttpsConnections_WhenMergingResourceViews()
     {
         // Arrange
         await SetupDatabase(1234, config => config.PlexAccountCount = 1);
@@ -363,11 +372,13 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
 
         var server = result.Value.Servers.Single(x => x.PlexServer.MachineIdentifier == "client-1-anon");
         server.AccessToken.AccessToken.ShouldBe("token-1-anon");
-        server.PlexServer.PlexServerConnections.Count.ShouldBe(6);
-        server.PlexServer.PlexServerConnections.Count(x => x.IsHttps).ShouldBe(3);
-        var connections = result.Value.Servers.SelectMany(x => x.PlexServer.PlexServerConnections).ToList();
-
-        connections.Select(connection => connection.Url).ShouldBeUnique();
+        result
+            .Value.Servers.OrderBy(x => x.PlexServer.MachineIdentifier)
+            .Select(x => x.PlexServer.PlexServerConnections)
+            .Select(connections => (connections.Count, connections.Count(x => x.IsHttps)))
+            .ShouldBe([(6, 3), (4, 2), (2, 1), (4, 2)]);
+        foreach (var entry in result.Value.Servers)
+            entry.PlexServer.PlexServerConnections.Select(x => x.Url).ShouldBeUnique();
     }
 
     [Test]
@@ -438,8 +449,7 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
             .ToList();
         var expectedIds = expectedServers.Select(x => x.ClientIdentifier).Order().ToArray();
         var expectedUrls = expectedServers
-            .SelectMany(x => x.Connections)
-            .Select(x => x.Uri)
+            .SelectMany(server => server.Connections.Select(connection => (server.ClientIdentifier, connection.Uri)))
             .Distinct()
             .Order()
             .ToArray();
@@ -458,8 +468,12 @@ public class GetAccessiblePlexServersUnitTests : BaseUnitTest<GetAccessiblePlexS
             .Order()
             .ShouldBe(expectedIds.Append("second-view-only").Order());
 
-        var connections = result.Value.Servers.SelectMany(x => x.PlexServer.PlexServerConnections);
-        connections.Select(x => x.Url).Order().ShouldBe(expectedUrls);
+        result
+            .Value.Servers.SelectMany(x =>
+                x.PlexServer.PlexServerConnections.Select(c => (x.PlexServer.MachineIdentifier, c.Url))
+            )
+            .Order()
+            .ShouldBe(expectedUrls);
     }
 
     [Test]

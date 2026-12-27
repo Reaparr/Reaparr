@@ -110,20 +110,9 @@ public static class MoqExtensions
     public static IReturnsResult<T> ReturnOk<T>(this ISetup<T, Task<Result<T>>> mock)
         where T : class => mock.ReturnsAsync(Result.Ok());
 
-    public static void SetupIdentityRequest(this Mock<HttpMessageHandler> mock, Seed seed, string uri = "")
+    public static void SetupIdentityRequest(this Mock<HttpMessageHandler> mock, Seed seed)
     {
-        if (string.IsNullOrEmpty(uri))
-        {
-            mock.SetupRequest(r => r.RequestUri!.AbsoluteUri.Contains("identity"))
-                .ReturnsAsync(
-                    (HttpRequestMessage req, CancellationToken _) =>
-                        FakePlexApiData.GetPlexServerIdentityResponse(HttpStatusCode.OK, seed, req).RawResponse
-                );
-            return;
-        }
-
-        var uriBuilder = new UriBuilder(uri) { Path = "/identity" };
-        mock.SetupRequest(HttpMethod.Get, uriBuilder.Uri)
+        mock.SetupRequest(r => r.RequestUri!.AbsoluteUri.Contains("identity"))
             .ReturnsAsync(
                 (HttpRequestMessage req, CancellationToken _) =>
                     FakePlexApiData.GetPlexServerIdentityResponse(HttpStatusCode.OK, seed, req).RawResponse

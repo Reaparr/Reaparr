@@ -34,7 +34,10 @@ public class GetServerStatusCommandHandlerUnitTests : BaseUnitTest<GetServerStat
         {
             config.PlexServerCount = 1;
         });
-        var connection = await IDbContext.PlexServerConnections.FirstAsync(CancellationToken);
+        var connection = await IDbContext
+            .PlexServerConnections.Include(x => x.PlexServer)
+            .FirstAsync(CancellationToken);
+        var machineIdentifier = connection.PlexServer.ShouldNotBeNull().MachineIdentifier;
         var attempts = 0;
         using var fixture = SetIdentityResponse(
             (request, _) =>
@@ -48,7 +51,7 @@ public class GetServerStatusCommandHandlerUnitTests : BaseUnitTest<GetServerStat
                     new HttpResponseMessage(HttpStatusCode.OK)
                     {
                         Content = new StringContent(
-                            """{"MediaContainer":{"size":0,"claimed":true,"machineIdentifier":"machine-1","version":"1.41.0"}}""",
+                            $$$"""{"MediaContainer":{"size":0,"claimed":true,"machineIdentifier":"{{{machineIdentifier}}}","version":"1.41.0"}}""",
                             Encoding.UTF8,
                             "application/json"
                         ),
@@ -74,6 +77,50 @@ public class GetServerStatusCommandHandlerUnitTests : BaseUnitTest<GetServerStat
         result.Value.IsSuccessful.ShouldBeTrue();
         result.Value.StatusCode.ShouldBe(200);
         result.Value.StatusMessage.ShouldBe("The Plex server is online!");
+        result.Value.PlexServerId.ShouldBe(connection.PlexServerId);
+        result.Value.PlexServerConnectionId.ShouldBe(connection.Id);
+        result.Value.PlexServerConnection.ShouldNotBeNull().Url.ShouldBe(connection.Url);
+    }
+
+    [Test]
+    [Arguments("""{"MediaContainer":{"machineIdentifier":"different-server"}}""")]
+    [Arguments("""{"MediaContainer":{"machineIdentifier":" "}}""")]
+    [Arguments("""{"MediaContainer":{"claimed":true}}""")]
+    [Arguments("""{}""")]
+    public async Task ShouldReportOffline_WhenIdentityDoesNotIdentifyTheSavedServer(string body)
+    {
+        // Arrange
+        await SetupDatabase(9407, config => config.PlexServerConnectionPerServerCount = 1);
+        var connection = await IDbContext.PlexServerConnections.SingleAsync(CancellationToken);
+        var attempts = 0;
+        using var fixture = SetIdentityResponse(
+            (request, _) =>
+            {
+                attempts++;
+                request.Headers.Contains("X-Plex-Token").ShouldBeFalse();
+                request.RequestUri!.Query.ShouldNotContain("X-Plex-Token");
+                return Task.FromResult(
+                    new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(body, Encoding.UTF8, "application/json"),
+                    }
+                );
+            }
+        );
+
+        // Act
+        var result = await Sut.ExecuteAsync(
+            new GetServerStatusCommand { PlexServerConnectionId = connection.Id, ProgressAction = null },
+            CancellationToken
+        );
+
+        // Assert
+        attempts.ShouldBe(1);
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        result.Value.IsSuccessful.ShouldBeFalse();
+        result.Value.StatusCode.ShouldBe(502);
+        result.Value.StatusMessage.ShouldBe("The connection did not return the expected Plex server identity.");
         result.Value.PlexServerId.ShouldBe(connection.PlexServerId);
         result.Value.PlexServerConnectionId.ShouldBe(connection.Id);
         result.Value.PlexServerConnection.ShouldNotBeNull().Url.ShouldBe(connection.Url);

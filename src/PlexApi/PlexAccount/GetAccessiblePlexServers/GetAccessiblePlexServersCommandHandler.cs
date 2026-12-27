@@ -172,7 +172,11 @@ public class GetAccessiblePlexServersCommandHandler
     {
         var uniqueConnections = new HashSet<string>();
         foreach (var server in servers)
+        {
+            // Different servers can advertise the same private address on separate networks.
+            uniqueConnections.Clear();
             server.Connections.RemoveAll(connection => !uniqueConnections.Add(connection.Uri));
+        }
     }
 
     private sealed record PlexDevicesDiscovery(
