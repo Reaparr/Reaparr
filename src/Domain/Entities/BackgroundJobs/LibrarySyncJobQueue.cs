@@ -57,6 +57,12 @@ public class LibrarySyncJobQueue
     [Column(Order = 10)]
     public bool ForceMediaRefresh { get; init; }
 
+    /// <summary>
+    /// A restored access grant is waiting for deferred admission of this cancelled job.
+    /// </summary>
+    [Column(Order = 11)]
+    public bool ResumePending { get; init; }
+
     #endregion
 
     #region Relationships

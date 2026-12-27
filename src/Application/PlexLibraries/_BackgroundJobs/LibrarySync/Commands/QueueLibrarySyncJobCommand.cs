@@ -152,7 +152,8 @@ public class QueueLibrarySyncJobCommandHandler : ICommandHandler<QueueLibrarySyn
                 || (
                     item.Status == LibrarySyncJobStatus.Cancelled
                     && (
-                        command.CancelledLibraryIdsToResume is null
+                        item.ResumePending
+                        || command.CancelledLibraryIdsToResume is null
                         || command.CancelledLibraryIdsToResume.Contains(library.Id)
                     )
                 )
