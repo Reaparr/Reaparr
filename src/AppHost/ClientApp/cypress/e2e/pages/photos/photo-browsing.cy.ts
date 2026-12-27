@@ -613,7 +613,19 @@ describe('Photos browsing', () => {
 	it('keeps the displayed photo, counter and download aligned when a publication reorders the viewer', () => {
 		setupPage();
 		const assets = [{ ...asset, id: 502, title: 'Alpine trail' }, asset, { ...asset, id: 503, title: 'City lights' }];
+		const last = { ...asset, id: 504, title: 'Dune' };
 		setupPhotoApi(assets);
+		let release!: () => void;
+		const pending = new Cypress.Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let requested = false;
+		cy.intercept({ method: 'GET', pathname: '/api/PlexPhoto/assets', query: { page: '2' } }, (request) => {
+			requested = true;
+			return pending.then(() => request.reply({ statusCode: 200, ...headers,
+				body: generateResultDTO({ items: [last], page: 2, pageSize: 100, totalCount: 101, totalBytes: 101 * asset.size }),
+			}));
+		}).as('refreshedNeighbor');
 		let queues: LibrarySyncJobQueueDTO[] = [];
 		cy.intercept('GET', PlexLibraryPaths.getLibrarySyncStatusEndpoint(), (request) => {
 			request.reply({ statusCode: 200, body: generateResultDTO(queues), ...headers });
@@ -627,21 +639,25 @@ describe('Photos browsing', () => {
 		cy.getCy('photo-viewer-image').should('have.attr', 'alt', 'Beach photo');
 		cy.getCy('photo-viewer-counter').should('have.attr', 'aria-label', '2 / 3');
 		cy.then(() => {
-			assets.splice(0, 1, { ...asset, id: 504, title: 'Dune' });
+			assets.splice(0, 2, last, { ...asset, title: 'Beach sunrise' });
+			assets.push(...Array.from({ length: 98 }, (_, index) => ({ ...asset, id: 505 + index, title: `Cliff ${index}` })));
 			queues = [generateLibrarySyncJobQueue({ plexLibraryId: libraryId, plexServerId: serverId, status: LibrarySyncJobStatus.Completed, completedAt: '2026-01-03T00:00:00Z' })];
 			cy.hubPublishJobStatusUpdate(JobTypes.LibrarySyncJob, JobStatus.Completed, queues[0]);
 		});
 		cy.wait('@photoAssets');
-		cy.getCy('photo-viewer-counter').should('have.attr', 'aria-label', '1 / 3');
-		cy.getCy('photo-viewer-image').should('have.attr', 'alt', 'Beach photo');
+		cy.wrap(null).should(() => expect(requested).to.equal(true));
+		cy.getCy('photo-viewer-counter').should('have.attr', 'aria-label', '1 / 101');
+		cy.getCy('photo-viewer-image').should('have.attr', 'alt', 'Beach sunrise').and('have.prop', 'naturalWidth', 6000);
+		cy.then(() => release());
+		cy.wait('@refreshedNeighbor');
 		cy.getCy('photo-viewer-previous').click();
 		cy.getCy('photo-viewer-image').should('have.attr', 'alt', 'Dune');
-		cy.getCy('photo-viewer-counter').should('have.attr', 'aria-label', '3 / 3');
+		cy.getCy('photo-viewer-counter').should('have.attr', 'aria-label', '101 / 101');
 		cy.getCy('photo-viewer-download').click();
 		cy.wait('@refreshedPreview').its('request.body.downloadMedias.0').should('deep.include', { plexLibraryId: libraryId, mediaIds: [504] });
 		cy.getCy('download-confirmation-cancel').click();
 		cy.getCy('photo-viewer-next').click();
-		cy.getCy('photo-viewer-image').should('have.attr', 'alt', 'Beach photo');
+		cy.getCy('photo-viewer-image').should('have.attr', 'alt', 'Beach sunrise');
 		cy.getCy('photo-viewer-next').click();
 		cy.getCy('photo-viewer-image').should('have.attr', 'alt', 'City lights');
 	});
