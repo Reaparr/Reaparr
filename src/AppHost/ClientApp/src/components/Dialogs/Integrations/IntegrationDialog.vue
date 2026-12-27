@@ -197,7 +197,7 @@
 						block
 						cy="integration-delete"
 						:loading="notificationTransport ? deletingNotification : store.isDeleting"
-						@click="dialogStore.openDialog(DialogType.IntegrationDeleteConfirmationDialog)" />
+						@click="openDeleteDialog" />
 				</QCol>
 				<QCol class="col-12 col-sm">
 					<BaseButton
@@ -237,6 +237,7 @@
 		:title="$t('confirmation.delete-integration.title', { name: notificationItem?.displayName ?? store.detail?.name ?? '' })"
 		:text="deleteText"
 		:warning="notificationTransport ? '' : $t('confirmation.delete-integration.warning', { type: store.detail?.type ?? '' })"
+		:error-message="deleteError"
 		:confirm-label="$t('general.commands.delete')"
 		:confirm-loading="notificationTransport ? deletingNotification : store.isDeleting"
 		:disable-cancel="notificationTransport ? deletingNotification : store.isDeleting"
@@ -281,6 +282,7 @@ const isSavingForSetup = ref(false);
 const notificationTransport = ref<IntegrationType.Apprise | IntegrationType.Webhook | null>(null);
 const notificationItem = shallowRef<AppriseIntegrationDTO | WebhookIntegrationDTO | null>(null);
 const notificationError = ref('');
+const deleteError = ref('');
 const notificationDetailInvalidated = new Subject<void>();
 const notificationForm = useTemplateRef<{ submit: () => void; checkConnection: () => Promise<void>; saving: boolean; checkingConnection: boolean }>('notificationForm');
 const deletingNotification = ref(false);
@@ -402,6 +404,10 @@ function open(event: unknown): void {
 	if (integration) useSubscription(store.openEdit(integration).subscribe());
 	else store.openAdd();
 }
+function openDeleteDialog(): void {
+	set(deleteError, '');
+	dialogStore.openDialog(DialogType.IntegrationDeleteConfirmationDialog);
+}
 function deleteIntegration() {
 	const notification = get(notificationItem);
 	const transport = get(notificationTransport);
@@ -423,10 +429,11 @@ function deleteIntegration() {
 	}
 	const integration = store.detail;
 	if (!integration) return;
+	set(deleteError, '');
 	telemetry.integrationDeleteRequested(integration);
 	useSubscription(store.delete().subscribe((result) => {
 		if (!result?.isSuccess) {
-			showErrorNotification($t('confirmation.delete-integration.unconfirmed', { name: integration.name }), 5000);
+			set(deleteError, $t('confirmation.delete-integration.unconfirmed', { name: integration.name }));
 			return;
 		}
 		dialogStore.closeDialog(DialogType.IntegrationDeleteConfirmationDialog);
