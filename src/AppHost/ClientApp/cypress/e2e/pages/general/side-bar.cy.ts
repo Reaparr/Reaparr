@@ -48,6 +48,34 @@ describe('Side bar', () => {
 		});
 	});
 
+	it('Should warn when the library and server grants belong to different accounts', () => {
+		cy.basePageSetup({
+			seed: 201,
+			plexAccountCount: 2,
+			plexServerCount: 1,
+			plexMovieLibraryCount: 1,
+			plexTvShowLibraryCount: 0,
+			override: {
+				plexAccounts: (accounts) => accounts.map((account, index) => ({
+					...account,
+					isEnabled: true,
+					plexServerAccess: index === 0 ? account.plexServerAccess : [],
+					plexLibraryAccess: index === 1 ? account.plexLibraryAccess : [],
+				})),
+			},
+		});
+		cy.visitEmptyPage();
+		cy.getPageData().then(({ plexServers, plexLibraries }) => {
+			const server = plexServers[0]!;
+			const library = plexLibraries[0]!;
+			cy.getCy(`server-drawer-item-${server.id}`).find('.server-name-text').should('not.have.class', 'inaccessible-item-text').click();
+			cy.getCy(`server-drawer-library-${library.id}`).should('have.class', 'inaccessible-item-text').click();
+			cy.location('pathname').should('eq', `/movies/${library.id}`);
+			cy.getCy('media-overview-inaccessible-library-banner').should('be.visible');
+			cy.getCy('media-overview-bar-header').find('.inaccessible-library-title').should('be.visible').and('contain.text', library.title);
+		});
+	});
+
 	it('Should strike through a server when all of its libraries are inaccessible', () => {
 		cy.basePageSetup({
 			plexAccountCount: 1,
