@@ -42,8 +42,6 @@ public class ConfigManager : IConfigManager
 
     public Result Setup()
     {
-        _userSettings.SettingsUpdated.Subscribe(_ => SaveConfig());
-
         _log.Here()
             .Information(
                 "Checking if {ConfigFileName} exists at {ConfigDirectory}",
@@ -85,6 +83,8 @@ public class ConfigManager : IConfigManager
 
             _log.Here().Debug("Directory: {ConfigDirectory} created!", _pathProvider.ConfigDirectory);
         }
+
+        _userSettings.SettingsUpdated.Subscribe(_ => SaveConfig());
 
         if (!ConfigFileExists())
         {
@@ -184,56 +184,61 @@ public class ConfigManager : IConfigManager
         return readResult;
     }
 
-    private Result MigrateLegacyFileNames()
-    {
-        try
-        {
-            var configDirectory = _pathProvider.ConfigDirectory;
-
-            if (!_directory.Exists(configDirectory))
-                return Result.Fail("Config directory does not exist").LogFatal();
-
-            var oldConfigPath = _path.Combine(configDirectory, "PlexRipperSettings.json");
-            var newConfigPath = _pathProvider.ConfigFileLocation;
-
-            if (_file.Exists(oldConfigPath) && !_file.Exists(newConfigPath))
+    private Result MigrateLegacyFileNames() =>
+        Result.Try(
+            () =>
             {
-                _log.Here().Information("Renaming legacy config file {Old} -> {New}", oldConfigPath, newConfigPath);
-                _file.Move(oldConfigPath, newConfigPath);
-            }
+                var configDirectory = _pathProvider.ConfigDirectory;
 
-            var oldDbPath = _path.Combine(configDirectory, "PlexRipperDB.db");
-            var newDbPath = _pathProvider.DatabasePath;
+                if (!_directory.Exists(configDirectory))
+                    return Result.Fail("Config directory does not exist").LogFatal();
 
-            if (_file.Exists(oldDbPath) && !_file.Exists(newDbPath))
+                var oldConfigPath = _path.Combine(configDirectory, "PlexRipperSettings.json");
+                var newConfigPath = _pathProvider.ConfigFileLocation;
+
+                if (_file.Exists(oldConfigPath) && !_file.Exists(newConfigPath))
+                {
+                    _log.Here().Information("Renaming legacy config file {Old} -> {New}", oldConfigPath, newConfigPath);
+                    _file.Move(oldConfigPath, newConfigPath);
+                }
+
+                var oldDbPath = _path.Combine(configDirectory, "PlexRipperDB.db");
+                var newDbPath = _pathProvider.DatabasePath;
+
+                if (_file.Exists(oldDbPath))
+                {
+                    // A separate active database must never inherit the legacy database's journal.
+                    if (_file.Exists(newDbPath))
+                        return Result.Ok();
+
+                    _log.Here().Information("Renaming legacy database file {Old} -> {New}", oldDbPath, newDbPath);
+                    _file.Move(oldDbPath, newDbPath);
+                }
+
+                var oldWalPath = oldDbPath + "-wal";
+                var newWalPath = _pathProvider.DatabasePath + "-wal";
+                if (_file.Exists(oldWalPath) && !_file.Exists(newWalPath))
+                {
+                    _log.Here().Information("Renaming legacy database WAL file {Old} -> {New}", oldWalPath, newWalPath);
+                    _file.Move(oldWalPath, newWalPath);
+                }
+
+                var oldShmPath = oldDbPath + "-shm";
+                var newShmPath = _pathProvider.DatabasePath + "-shm";
+                if (_file.Exists(oldShmPath) && !_file.Exists(newShmPath))
+                {
+                    _log.Here().Information("Renaming legacy database SHM file {Old} -> {New}", oldShmPath, newShmPath);
+                    _file.Move(oldShmPath, newShmPath);
+                }
+
+                return Result.Ok();
+            },
+            e =>
             {
-                _log.Here().Information("Renaming legacy database file {Old} -> {New}", oldDbPath, newDbPath);
-                _file.Move(oldDbPath, newDbPath);
+                _log.Here().Error(e, "Failed legacy file rename: {Message}", e.Message);
+                return new ExceptionalError(e);
             }
-
-            var oldWalPath = oldDbPath + "-wal";
-            var newWalPath = _pathProvider.DatabasePath + "-wal";
-            if (_file.Exists(oldWalPath) && !_file.Exists(newWalPath))
-            {
-                _log.Here().Information("Renaming legacy database WAL file {Old} -> {New}", oldWalPath, newWalPath);
-                _file.Move(oldWalPath, newWalPath);
-            }
-
-            var oldShmPath = oldDbPath + "-shm";
-            var newShmPath = _pathProvider.DatabasePath + "-shm";
-            if (_file.Exists(oldShmPath) && !_file.Exists(newShmPath))
-            {
-                _log.Here().Information("Renaming legacy database SHM file {Old} -> {New}", oldShmPath, newShmPath);
-                _file.Move(oldShmPath, newShmPath);
-            }
-        }
-        catch (Exception e)
-        {
-            _log.Here().Error(e, "Failed legacy file rename: {Message}", e.Message);
-        }
-
-        return Result.Ok();
-    }
+        );
 
     #endregion
 }
