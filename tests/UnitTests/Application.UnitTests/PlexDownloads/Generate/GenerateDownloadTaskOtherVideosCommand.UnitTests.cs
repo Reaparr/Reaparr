@@ -111,7 +111,7 @@ public class GenerateDownloadTaskOtherVideosCommandUnitTests
         file.DirectoryMeta.MusicArtistFolder.ShouldBe(string.Empty);
         file.DirectoryMeta.MusicAlbumFolder.ShouldBe(string.Empty);
         file.DirectoryMeta.PhotoFolder.ShouldBe(string.Empty);
-        file.DestinationFolderPathId.ShouldBe(savedFolder ? folder.Id : (int?)null);
+        file.DestinationFolderPathId.ShouldBe(savedFolder ? folder.Id : null);
         var log = await dbContext.DownloadTaskOtherVideoFileLogs.SingleAsync(CancellationToken);
         log.DownloadTaskFileId.ShouldBe(file.Id);
         log.DownloadTaskOtherVideoId.ShouldBe(task.Id);
