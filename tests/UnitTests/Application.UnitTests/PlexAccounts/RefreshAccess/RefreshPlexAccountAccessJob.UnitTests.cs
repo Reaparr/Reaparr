@@ -40,10 +40,7 @@ public class RefreshPlexAccountAccessJobUnitTests : BaseUnitTest<RefreshPlexAcco
         SetupBeginJob();
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
-                x.Send(
-                    It.Is<RefreshPlexAccountAccessCommand>(command => command.Trigger == TelemetryTrigger.Scheduled),
-                    CancellationToken.None
-                )
+                x.Send(new RefreshPlexAccountAccessCommand(0, TelemetryTrigger.Scheduled), CancellationToken.None)
             )
             .ReturnsAsync(Result.Ok(new List<RefreshPlexAccountAccessRapportDTO>()))
             .Verifiable(Times.Once());
@@ -68,12 +65,7 @@ public class RefreshPlexAccountAccessJobUnitTests : BaseUnitTest<RefreshPlexAcco
         var exception = new OperationCanceledException(cancellationToken);
         ResultBase? capturedResult = null;
         Mock.Mock<ICommandExecutor>()
-            .Setup(x =>
-                x.Send(
-                    It.Is<RefreshPlexAccountAccessCommand>(command => command.Trigger == TelemetryTrigger.Scheduled),
-                    cancellationToken
-                )
-            )
+            .Setup(x => x.Send(new RefreshPlexAccountAccessCommand(0, TelemetryTrigger.Scheduled), cancellationToken))
             .ThrowsAsync(exception)
             .Verifiable(Times.Once());
         Mock.Mock<ITelemetry>()
@@ -112,10 +104,7 @@ public class RefreshPlexAccountAccessJobUnitTests : BaseUnitTest<RefreshPlexAcco
             .ToResult<List<RefreshPlexAccountAccessRapportDTO>>();
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
-                x.Send(
-                    It.Is<RefreshPlexAccountAccessCommand>(command => command.Trigger == TelemetryTrigger.Scheduled),
-                    CancellationToken.None
-                )
+                x.Send(new RefreshPlexAccountAccessCommand(0, TelemetryTrigger.Scheduled), CancellationToken.None)
             )
             .ReturnsAsync(cancellation)
             .Verifiable(Times.Once());
@@ -142,13 +131,12 @@ public class RefreshPlexAccountAccessJobUnitTests : BaseUnitTest<RefreshPlexAcco
     {
         // Arrange
         var context = SetupJobContext();
-        var failure = Result.Fail<List<RefreshPlexAccountAccessRapportDTO>>("Refresh failed");
+        var failure = Result
+            .Ok<List<RefreshPlexAccountAccessRapportDTO>>([new(17, "Successful account")])
+            .WithError("Refresh failed");
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
-                x.Send(
-                    It.Is<RefreshPlexAccountAccessCommand>(command => command.Trigger == TelemetryTrigger.Scheduled),
-                    CancellationToken.None
-                )
+                x.Send(new RefreshPlexAccountAccessCommand(0, TelemetryTrigger.Scheduled), CancellationToken.None)
             )
             .ReturnsAsync(failure)
             .Verifiable(Times.Once());
@@ -178,10 +166,7 @@ public class RefreshPlexAccountAccessJobUnitTests : BaseUnitTest<RefreshPlexAcco
         var capturedResult = (ResultBase?)null;
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
-                x.Send(
-                    It.Is<RefreshPlexAccountAccessCommand>(command => command.Trigger == TelemetryTrigger.Scheduled),
-                    CancellationToken.None
-                )
+                x.Send(new RefreshPlexAccountAccessCommand(0, TelemetryTrigger.Scheduled), CancellationToken.None)
             )
             .ThrowsAsync(exception)
             .Verifiable(Times.Once());
@@ -218,10 +203,7 @@ public class RefreshPlexAccountAccessJobUnitTests : BaseUnitTest<RefreshPlexAcco
         var capturedResult = (ResultBase?)null;
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
-                x.Send(
-                    It.Is<RefreshPlexAccountAccessCommand>(command => command.Trigger == TelemetryTrigger.Scheduled),
-                    CancellationToken.None
-                )
+                x.Send(new RefreshPlexAccountAccessCommand(0, TelemetryTrigger.Scheduled), CancellationToken.None)
             )
             .ThrowsAsync(exception)
             .Verifiable(Times.Once());

@@ -188,6 +188,151 @@ public class UpdatePlexAccountByIdEndpointUnitTests
     }
 
     [Test]
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task ShouldRevokeOnlyReplacedIdentityGrants_WhenSavingValidatedCredentials(
+        bool replaceIdentity,
+        bool failUnlink
+    )
+    {
+        // Arrange
+        await SetupDatabase(93223, config =>
+        {
+            config.PlexAccountCount = 2;
+            config.PlexServerCount = 1;
+            config.PlexMovieLibraryCount = 2;
+        });
+        using var db = IDbContext;
+        await db.PlexAccounts.ExecuteUpdateAsync(
+            s => s.SetProperty(x => x.SubscriptionStatus, PlexSubscriptionStatus.PlexPass),
+            CancellationToken
+        );
+        var accounts = await db.PlexAccounts.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var control = accounts[0];
+        var original = accounts[1];
+        var serverId = await db.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
+        var libraries = await db.PlexLibraries.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken);
+        var exclusive = libraries[0];
+        var shared = libraries[1];
+        (
+            await db
+                .PlexAccountLibraries.Where(x => x.PlexAccountId == control.Id && x.PlexLibraryId == exclusive)
+                .ExecuteDeleteAsync(CancellationToken)
+        ).ShouldBe(1);
+        var before = await db.PlexAccountServers.OrderBy(x => x.PlexAccountId).ToListAsync(CancellationToken);
+        before
+            .Select(x => (x.PlexAccountId, x.PlexServerId))
+            .ShouldBe([(control.Id, serverId), (original.Id, serverId)]);
+        var links = await db
+            .PlexAccountLibraries.OrderBy(x => x.PlexAccountId)
+            .ThenBy(x => x.PlexLibraryId)
+            .ToListAsync(CancellationToken);
+        links
+            .Select(x => (x.PlexAccountId, x.PlexLibraryId))
+            .ShouldBe([(control.Id, shared), (original.Id, exclusive), (original.Id, shared)]);
+        if (failUnlink)
+            await ((DbContext)db).Database.ExecuteSqlRawAsync(
+                "CREATE TRIGGER RejectServerUnlink BEFORE DELETE ON PlexAccountServers "
+                    + "BEGIN SELECT RAISE(ABORT, 'Injected server unlink failure'); END;",
+                CancellationToken
+            );
+        var dto = original.ToDTO() with
+        {
+            Uuid = replaceIdentity ? "external-id" : original.Uuid,
+            PlexId = replaceIdentity ? 123 : original.PlexId,
+            AuthenticationToken = "replacement-token",
+            PlexServerAccess = [serverId],
+            PlexLibraryAccess = [exclusive, shared],
+        };
+        var revoke = replaceIdentity && !failUnlink;
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(new CancelLibrarySyncJobCommand(exclusive), CancellationToken.None))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(revoke ? Times.Once() : Times.Never());
+        executor
+            .Setup(x => x.Send(new QueueMediaOverviewRebuildCommand(), CancellationToken.None))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(revoke ? Times.Once() : Times.Never());
+
+        // Act
+        var response = await TestEndpointHandleAsync(new UpdatePlexAccountByIdEndpointRequest { PlexAccountDTO = dto });
+
+        // Assert
+        response.IsValid.ShouldBeTrue();
+        var result = response.Response.ShouldNotBeNull();
+        var status = failUnlink ? StatusCodes.Status500InternalServerError : StatusCodes.Status200OK;
+        (response.StatusCode, result.StatusCode, result.IsSuccess, result.Errors.Count).ShouldBe(
+            (status, status, !failUnlink, failUnlink ? 1 : 0)
+        );
+        if (failUnlink)
+            result.Value.ShouldBeNull();
+        else
+        {
+            var saved = result.Value.ShouldNotBeNull();
+            (saved.Id, saved.Uuid, saved.PlexId, saved.SubscriptionStatus).ShouldBe(
+                (original.Id, dto.Uuid, dto.PlexId, PlexSubscriptionStatus.Unknown)
+            );
+            saved.PlexServerAccess.ShouldBe(revoke ? [] : [serverId]);
+            saved.PlexLibraryAccess.Order().ShouldBe(revoke ? [] : libraries);
+        }
+        using var after = IDbContext;
+        var persisted = await after.PlexAccounts.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        persisted
+            .Select(x => (x.Id, x.Uuid, x.PlexId, x.GetAuthToken, x.SubscriptionStatus))
+            .ShouldBe([
+                (control.Id, control.Uuid, control.PlexId, control.GetAuthToken, PlexSubscriptionStatus.PlexPass),
+                failUnlink
+                    ? (
+                        original.Id,
+                        original.Uuid,
+                        original.PlexId,
+                        original.GetAuthToken,
+                        PlexSubscriptionStatus.PlexPass
+                    )
+                    : (original.Id, dto.Uuid, dto.PlexId, dto.AuthenticationToken, PlexSubscriptionStatus.Unknown),
+            ]);
+        var grants = await after
+            .PlexAccountServers.IgnoreQueryFilters()
+            .OrderBy(x => x.PlexAccountId)
+            .ToListAsync(CancellationToken);
+        grants
+            .Select(x => (x.PlexAccountId, x.PlexServerId, x.AuthToken))
+            .ShouldBe(
+                before
+                    .Where(x => !revoke || x.PlexAccountId == control.Id)
+                    .Select(x => (x.PlexAccountId, x.PlexServerId, x.AuthToken))
+            );
+        var remaining = await after
+            .PlexAccountLibraries.IgnoreQueryFilters()
+            .OrderBy(x => x.PlexAccountId)
+            .ThenBy(x => x.PlexLibraryId)
+            .ToListAsync(CancellationToken);
+        remaining
+            .Select(x => (x.PlexAccountId, x.PlexServerId, x.PlexLibraryId))
+            .ShouldBe(
+                links
+                    .Where(x => !revoke || x.PlexAccountId == control.Id)
+                    .Select(x => (x.PlexAccountId, x.PlexServerId, x.PlexLibraryId))
+            );
+        (await after.PlexLibraryAccessHistoryEvents.AnyAsync(CancellationToken)).ShouldBeFalse();
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+        var telemetry = Mock.Mock<ITelemetry>();
+        telemetry.Verify(
+            x =>
+                x.PlexAccountChanged(
+                    TelemetryAction.Update,
+                    original.Id,
+                    It.Is<PlexAccount?>(a => a != null && a.Id == original.Id && a.Uuid == dto.Uuid)
+                ),
+            failUnlink ? Times.Never() : Times.Once()
+        );
+        telemetry.VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldRejectAnotherAccountsUuidWithoutChangingEitherAccount()
     {
         // Arrange

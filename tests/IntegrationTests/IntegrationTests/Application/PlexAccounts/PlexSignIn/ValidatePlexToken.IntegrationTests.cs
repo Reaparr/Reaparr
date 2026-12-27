@@ -13,7 +13,12 @@ public class ValidatePlexTokenIntegrationTests : BaseIntegrationTests
         var checkedAt = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
         using var container = await CreateContainer(93207, config =>
         {
-            config.DatabaseOptions = options => options.PlexAccountCount = 1;
+            config.DatabaseOptions = options =>
+            {
+                options.PlexAccountCount = 1;
+                options.PlexServerCount = 1;
+                options.PlexMovieLibraryCount = 1;
+            };
             config.OverrideServices = builder =>
                 builder
                     .Register(_ =>
@@ -88,10 +93,27 @@ public class ValidatePlexTokenIntegrationTests : BaseIntegrationTests
         beforeUpdate.IsValidated.ShouldBeFalse();
         beforeUpdate.ValidatedAt.ShouldBeNull();
         beforeUpdate.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.PlexPass);
+        (draft.Uuid, draft.PlexId).ShouldBe(("external-id", 123L));
+        beforeUpdate.Uuid.ShouldBe(account.Uuid);
+        beforeUpdate.Uuid.ShouldNotBe(draft.Uuid);
+        var library = await db.PlexLibraries.SingleAsync(CancellationToken);
+        var grant = await db.PlexAccountServers.SingleAsync(CancellationToken);
+        var link = await db.PlexAccountLibraries.SingleAsync(CancellationToken);
+        (grant.PlexAccountId, grant.PlexServerId).ShouldBe((account.Id, library.PlexServerId));
+        (link.PlexAccountId, link.PlexServerId, link.PlexLibraryId).ShouldBe(
+            (account.Id, library.PlexServerId, library.Id)
+        );
         using var response = await client.PutAsJsonAsync(
             ApiRoutes.PlexAccountController,
             account.ToDTO() with
             {
+                Uuid = draft.Uuid,
+                PlexId = draft.PlexId,
+                ClientId = draft.ClientId,
+                Username = draft.Username,
+                Title = draft.Title,
+                Email = draft.Email,
+                AuthenticationToken = string.Empty,
                 CustomAuthenticationToken = draft.CustomAuthenticationToken,
                 IsValidated = draft.IsValidated,
                 ValidatedAt = draft.ValidatedAt,
@@ -111,11 +133,18 @@ public class ValidatePlexTokenIntegrationTests : BaseIntegrationTests
         result.IsSuccess.ShouldBeTrue();
         result.Errors.ShouldBeEmpty();
         result.Value.ShouldNotBeNull().Id.ShouldBe(account.Id);
+        (result.Value.Uuid, result.Value.PlexId).ShouldBe((draft.Uuid, draft.PlexId));
+        result.Value.PlexServerAccess.ShouldBeEmpty();
+        result.Value.PlexLibraryAccess.ShouldBeEmpty();
+        (await db.PlexAccountServers.IgnoreQueryFilters().AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await db.PlexAccountLibraries.IgnoreQueryFilters().AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await db.PlexLibraryAccessHistoryEvents.AnyAsync(CancellationToken)).ShouldBeFalse();
         // Replacing a token invalidates the old subscription; the client cannot set its replacement.
         result.Value.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Unknown);
         validatedTokens.ShouldBe([replacement]);
         var saved = await db.PlexAccounts.AsNoTracking().SingleAsync(CancellationToken);
         saved.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Unknown);
+        (saved.Uuid, saved.PlexId).ShouldBe((draft.Uuid, draft.PlexId));
         (saved.Id, saved.GetAuthToken, saved.IsValidated, saved.ValidatedAt).ShouldBe(
             (account.Id, replacement, true, checkedAt)
         );

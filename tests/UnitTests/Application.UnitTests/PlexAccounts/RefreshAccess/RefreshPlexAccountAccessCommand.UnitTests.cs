@@ -946,8 +946,14 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
     {
         // Arrange
         SetupDependencies(builder => builder.RegisterInstance(TimeProvider.System).As<TimeProvider>());
-        await SetupDatabase(77604, config => config.PlexAccountCount = includeSuccessfulAccount ? 2 : 1);
+        await SetupDatabase(77604, config =>
+        {
+            config.PlexAccountCount = includeSuccessfulAccount ? 2 : 1;
+            config.PlexServerCount = 1;
+            config.PlexServerConnectionPerServerCount = 0;
+        });
         var dbContext = IDbContext;
+        var server = await dbContext.PlexServers.SingleAsync(CancellationToken);
         await dbContext.PlexAccounts.ExecuteUpdateAsync(
             x => x.SetProperty(a => a.IsValidated, false).SetProperty(a => a.ValidatedAt, (DateTime?)null),
             CancellationToken
@@ -973,6 +979,8 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
         foreach (var account in accounts)
         {
             var isTarget = account.Id == targetId;
+            var report = new RefreshPlexServerAccessRapport(account.Id, account.DisplayName);
+            report.AddUpdated(server.Id, server.Name);
             var validation = new ValidatePlexTokenCommandResult
             {
                 SubscriptionStatus = PlexSubscriptionStatus.Unknown,
@@ -1007,7 +1015,7 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
                 .ReturnsAsync(
                     isTarget && failingStage == "server"
                         ? failureResult.ToResult<RefreshPlexServerAccessRapport>()
-                        : Result.Ok(new RefreshPlexServerAccessRapport(account.Id, account.DisplayName))
+                        : Result.Ok(report)
                 )
                 .Verifiable(isTarget && failingStage == "validation" ? Times.Never() : Times.Once());
             Mock.Mock<ICommandExecutor>()
@@ -1062,7 +1070,7 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
                 )
             )
             .Callback<RefreshPlexServerAccessRapport, PlexLibraryAccessRefreshResponse>(
-                (server, library) => published.Add((server, library))
+                (serverReport, library) => published.Add((serverReport, library))
             )
             .Verifiable(includeSuccessfulAccount ? Times.Once() : Times.Never());
         if (includeSuccessfulAccount)
@@ -1085,7 +1093,25 @@ public class RefreshPlexAccountAccessCommandUnitTests : BaseCommandUnitTest<Refr
         // Assert
         result.IsCancelled.ShouldBe(cancelled);
         if (!cancelled)
+        {
             result.IsFailed.ShouldBeTrue();
+            var reports = result.ValueOrDefault.ShouldNotBeNull();
+            if (includeSuccessfulAccount)
+            {
+                var success = accounts.Single(x => x.Id == successfulId);
+                var report = reports.Single();
+                (report.PlexAccountId, report.PlexAccountName).ShouldBe((success.Id, success.DisplayName));
+                var row = report.Access.Single();
+                (row.PlexServerId, row.PlexServerName, row.State).ShouldBe(
+                    (server.Id, server.Name, PlexAccessState.Updated)
+                );
+                row.LibraryAccess.ShouldBeEmpty();
+                row.LibraryRefreshFailed.ShouldBeFalse();
+                row.IsServerOffline.ShouldBeFalse();
+            }
+            else
+                reports.ShouldBeEmpty();
+        }
         result.Errors.ShouldBe([failure]);
         var after = await dbContext.PlexAccounts.OrderBy(x => x.Id).ToListAsync(CancellationToken);
         after.Select(x => x.Id).ShouldBe(accounts.Select(x => x.Id));
