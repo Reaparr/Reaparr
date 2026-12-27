@@ -317,6 +317,57 @@ public class UpdateFolderPathEndpointUnitTests
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldMergeIndependentEdits_WhenAnotherWriterChangesTheOtherFieldDuringEnrichment(bool rename)
+    {
+        // Arrange
+        await SetupDatabase(44213);
+        using var db = IDbContext;
+        var before = await db.FolderPaths.SingleAsync(x => x.Id == 2, CancellationToken);
+        const string name = "Renamed movies";
+        const string directory = "/tmp/moved-movies";
+        var request = Request(
+            before.Id,
+            before.FolderType,
+            before.MediaType,
+            rename ? name : before.DisplayName,
+            rename ? before.DirectoryPath : directory
+        );
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(It.IsAny<EnrichFolderPathDirectoryStatsCommand>(), CancellationToken))
+            .Returns(
+                async (EnrichFolderPathDirectoryStatsCommand command, CancellationToken token) =>
+                {
+                    using var writer = IDbContext;
+                    var target = writer.FolderPaths.Where(x => x.Id == before.Id);
+                    var changed = rename
+                        ? await target.ExecuteUpdateAsync(s => s.SetProperty(x => x.DirectoryPath, directory), token)
+                        : await target.ExecuteUpdateAsync(s => s.SetProperty(x => x.DisplayName, name), token);
+                    changed.ShouldBe(1);
+                    return Result.Ok<List<FolderPathStorageObservation>>([
+                        new(command.FolderPaths.Single(), true, 10, 20),
+                    ]);
+                }
+            )
+            .Verifiable(Times.Once());
+
+        // Act
+        var outcome = await TestEndpointHandleAsync(request);
+
+        // Assert
+        outcome.IsValid.ShouldBeTrue();
+        outcome.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        var result = outcome.Response.ShouldNotBeNull();
+        (result.IsSuccess, result.Errors.Count, result.Value.ShouldNotBeNull().Id).ShouldBe((true, 0, before.Id));
+        var saved = await db.FolderPaths.SingleAsync(x => x.Id == before.Id, CancellationToken);
+        (saved.DisplayName, saved.DirectoryPath, saved.FolderType, saved.MediaType).ShouldBe(
+            (name, directory, before.FolderType, before.MediaType)
+        );
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
     [Arguments("library")]
     [Arguments("sonarr")]
     [Arguments("radarr")]
