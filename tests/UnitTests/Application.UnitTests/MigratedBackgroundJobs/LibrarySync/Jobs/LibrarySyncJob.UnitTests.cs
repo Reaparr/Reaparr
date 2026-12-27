@@ -17,7 +17,7 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
         var payload = new LibrarySyncJobPayload(serverId, libraryId).ToJobDataMap();
         var jobDetail = new Mock<IJobDetail>();
         jobDetail.SetupGet(x => x.JobDataMap).Returns(payload);
-        jobDetail.SetupGet(x => x.Key).Returns(LibrarySyncJob.GetJobKey(serverId, libraryId));
+        jobDetail.SetupGet(x => x.Key).Returns(LibrarySyncJob.GetJobKey(serverId, libraryId, DateTime.UnixEpoch));
         var context = new Mock<IJobExecutionContext>();
         context.SetupGet(x => x.JobDetail).Returns(jobDetail.Object);
         context.SetupGet(x => x.MergedJobDataMap).Returns(payload);

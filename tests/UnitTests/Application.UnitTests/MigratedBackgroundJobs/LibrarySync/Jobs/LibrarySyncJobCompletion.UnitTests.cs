@@ -6,6 +6,8 @@ namespace Reaparr.Application.UnitTests;
 [NotInParallel]
 public class LibrarySyncJobCompletionUnitTests : BaseUnitTest<LibrarySyncJob>
 {
+    private static readonly DateTime _createdAt = new(2026, 10, 22, 11, 0, 0, DateTimeKind.Utc);
+
     private void SetupBeginJob()
     {
         Mock.Mock<ITelemetry>()
@@ -57,7 +59,7 @@ public class LibrarySyncJobCompletionUnitTests : BaseUnitTest<LibrarySyncJob>
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<ScheduleAffectedLibraryComparisonJobsCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Ok());
-        var nextKey = LibrarySyncJob.GetJobKey(next.PlexServerId, next.Id);
+        var nextKey = LibrarySyncJob.GetJobKey(next.PlexServerId, next.Id, _createdAt);
         Mock.Mock<IScheduler>().Setup(x => x.Exists(nextKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
         Mock.Mock<IScheduler>()
             .Setup(x =>
@@ -197,7 +199,7 @@ public class LibrarySyncJobCompletionUnitTests : BaseUnitTest<LibrarySyncJob>
                         PlexLibraryId = library.Id,
                         Priority = index + 1,
                         Status = index == 0 ? LibrarySyncJobStatus.Processing : LibrarySyncJobStatus.Queued,
-                        CreatedAt = new DateTime(2026, 10, 22, 11, 0, 0, DateTimeKind.Utc),
+                        CreatedAt = _createdAt,
                     }
             )
         );
@@ -250,7 +252,7 @@ public class LibrarySyncJobCompletionUnitTests : BaseUnitTest<LibrarySyncJob>
         var payload = new LibrarySyncJobPayload(library.PlexServerId, library.Id).ToJobDataMap();
         var jobDetail = new Mock<IJobDetail>();
         jobDetail.SetupGet(x => x.JobDataMap).Returns(payload);
-        jobDetail.SetupGet(x => x.Key).Returns(LibrarySyncJob.GetJobKey(library.PlexServerId, library.Id));
+        jobDetail.SetupGet(x => x.Key).Returns(LibrarySyncJob.GetJobKey(library.PlexServerId, library.Id, _createdAt));
         var context = new Mock<IJobExecutionContext>();
         context.SetupGet(x => x.JobDetail).Returns(jobDetail.Object);
         context.SetupGet(x => x.MergedJobDataMap).Returns(payload);

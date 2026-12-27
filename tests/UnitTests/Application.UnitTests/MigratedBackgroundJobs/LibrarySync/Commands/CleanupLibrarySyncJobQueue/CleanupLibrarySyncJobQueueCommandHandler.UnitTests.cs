@@ -116,8 +116,8 @@ public class CleanupLibrarySyncJobQueueCommandHandlerUnitTests : BaseCommandUnit
 
         var staleJobKeys = new[]
         {
-            LibrarySyncJob.GetJobKey(server.Id, libraries[1].Id),
-            LibrarySyncJob.GetJobKey(server.Id, libraries[2].Id),
+            LibrarySyncJob.GetJobKey(server.Id, libraries[1].Id, createdAt),
+            LibrarySyncJob.GetJobKey(server.Id, libraries[2].Id, createdAt),
             new JobKey("orphaned-library-sync", nameof(JobTypes.LibrarySyncJob)),
         };
         var scheduler = Mock.Mock<IScheduler>();
@@ -286,7 +286,7 @@ public class CleanupLibrarySyncJobQueueCommandHandlerUnitTests : BaseCommandUnit
         );
         await dbContext.SaveChangesAsync(CancellationToken);
 
-        var staleJobKey = LibrarySyncJob.GetJobKey(server.Id, libraries[0].Id);
+        var staleJobKey = LibrarySyncJob.GetJobKey(server.Id, libraries[0].Id, createdAt);
         var scheduler = Mock.Mock<IScheduler>();
         scheduler
             .Setup(x => x.QueryJobs(It.IsAny<JobQuery>(), CancellationToken))
@@ -396,7 +396,7 @@ public class CleanupLibrarySyncJobQueueCommandHandlerUnitTests : BaseCommandUnit
         );
         await dbContext.SaveChangesAsync(CancellationToken);
 
-        var staleJobKey = LibrarySyncJob.GetJobKey(server.Id, library.Id);
+        var staleJobKey = LibrarySyncJob.GetJobKey(server.Id, library.Id, createdAt);
         var scheduler = Mock.Mock<IScheduler>();
         scheduler
             .Setup(x => x.QueryJobs(It.IsAny<JobQuery>(), CancellationToken))
