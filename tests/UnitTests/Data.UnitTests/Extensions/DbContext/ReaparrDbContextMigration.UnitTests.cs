@@ -682,7 +682,7 @@ public class ReaparrDbContextMigrationUnitTests : BaseUnitTest
             CancellationToken
         );
         // The shared database also contains Identity and pre-existing legacy tables.
-        // This migration predates notification integrations and server deletion state.
+        // This migration predates notification integrations, server deletion state and deferred sync resumption.
         var modelTables = ensureCreatedSchema
             .Schema.Tables.Where(x => !x.StartsWith("QRTZ_", StringComparison.Ordinal))
             .Except(["IntegrationsApprise", "IntegrationsWebhook"])
@@ -709,6 +709,7 @@ public class ReaparrDbContextMigrationUnitTests : BaseUnitTest
         var expectedColumns = ensureCreatedSchema
             .Schema.Columns.Where(x => modelTables.Contains(x.Table))
             .Where(x => x.Table != "PlexServers" || x.Name != "DeletionState")
+            .Where(x => x.Table != "BackgroundJobLibrarySyncJobQueues" || x.Name != "ResumePending")
             .Where(x =>
                 x.Table != "PlexAccounts"
                 || x.Name
@@ -937,6 +938,45 @@ public class ReaparrDbContextMigrationUnitTests : BaseUnitTest
         (await context.PlexServers.AnyAsync(CancellationToken)).ShouldBeFalse();
         (await context.PlexLibraries.AnyAsync(CancellationToken)).ShouldBeFalse();
         (await ReadForeignKeyViolationCountAsync(connection, CancellationToken)).ShouldBe(0);
+    }
+
+    [Test]
+    public async Task ShouldLeaveExistingCancellationsStopped_WhenAddingPendingSyncResumption()
+    {
+        // Arrange
+        await SetupDatabase(59309, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
+        });
+        using var context = IDbContext;
+        var library = await context.PlexLibraries.SingleAsync(CancellationToken);
+        context.LibrarySyncJobQueues.Add(
+            new LibrarySyncJobQueue
+            {
+                PlexServerId = library.PlexServerId,
+                PlexLibraryId = library.Id,
+                Status = LibrarySyncJobStatus.Cancelled,
+                CreatedAt = DateTime.UnixEpoch,
+                Priority = 1,
+                ForceMediaRefresh = true,
+            }
+        );
+        await context.SaveChangesAsync(CancellationToken);
+        var migrator = ((DbContext)context).Database.GetService<IMigrator>();
+        await migrator.MigrateAsync("20261223225136_AddPlexServerDeletionState", CancellationToken);
+
+        // Act
+        await migrator.MigrateAsync("AddLibrarySyncResumePending", CancellationToken);
+
+        // Assert
+        using var migrated = IDbContext;
+        var job = await migrated.LibrarySyncJobQueues.SingleAsync(CancellationToken);
+        job.PlexLibraryId.ShouldBe(library.Id);
+        job.PlexServerId.ShouldBe(library.PlexServerId);
+        job.Status.ShouldBe(LibrarySyncJobStatus.Cancelled);
+        job.ForceMediaRefresh.ShouldBeTrue();
+        job.ResumePending.ShouldBeFalse();
     }
 
     [Test]

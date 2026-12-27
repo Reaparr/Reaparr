@@ -58,6 +58,7 @@ public class AddOrUpdatePlexLibrariesCommandHandler
         List<PlexLibraryAccessRapport> rapportList = [];
         List<PlexLibrary> newPlexLibraries = [];
         HashSet<int> changedPlexLibraryIds = [];
+        HashSet<int> grantedIds = [];
         var refreshRunId = Guid.NewGuid();
         List<IError> syncErrors = [];
 
@@ -184,6 +185,7 @@ public class AddOrUpdatePlexLibrariesCommandHandler
                     );
 
                     rapport.AddGranted(plexLibraryId, incomingPlexLibrary.Name);
+                    grantedIds.Add(plexLibraryId);
                 }
                 else
                 {
@@ -260,7 +262,27 @@ public class AddOrUpdatePlexLibrariesCommandHandler
 
         await AddHistoryEventsAsync(rapportList, plexAccount, refreshRunId, bookkeepingToken);
 
-        await _dbContext.SaveChangesAsync(bookkeepingToken);
+        if (command.DeferLibrarySync && grantedIds.Count > 0 && existingLibraries.Count > 0)
+        {
+            // A later server can cancel the check before admission. Commit the intent with the grant.
+            var saveResult = await _dbContext.ExecuteTransactionOnceAsync(
+                async (db, ct) =>
+                {
+                    await db.SaveChangesAsync(ct);
+                    await db
+                        .LibrarySyncJobQueues.Where(x =>
+                            x.Status == LibrarySyncJobStatus.Cancelled && grantedIds.Contains(x.PlexLibraryId)
+                        )
+                        .ExecuteUpdateAsync(s => s.SetProperty(x => x.ResumePending, true), ct);
+                },
+                bookkeepingToken
+            );
+            if (saveResult.IsCancelledOrFailed)
+                return saveResult.LogIfFailed().ToResult<List<PlexLibraryAccessRapport>>();
+        }
+        else
+            await _dbContext.SaveChangesAsync(bookkeepingToken);
+
         _telemetry.LibraryAccessChanged(plexAccountId, refreshRunId, rapportList);
 
         foreach (var rapport in rapportList)
@@ -270,7 +292,6 @@ public class AddOrUpdatePlexLibrariesCommandHandler
         var newLibraryIds = newPlexLibraries.Select(x => x.Id).ToHashSet();
         if (!command.DeferLibrarySync && syncErrors.Count == 0)
         {
-            var grantedIds = rapportList.SelectMany(x => x.GetGranted).Select(x => x.PlexLibraryId).ToHashSet();
             if (existingLibraries.Count > 0)
             {
                 var refreshedIds = rapportList

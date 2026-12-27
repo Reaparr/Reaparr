@@ -24,7 +24,7 @@ public static class DbSetExtensionsLibrarySyncJobQueue
         query.Where(x =>
             x.Status == LibrarySyncJobStatus.Failed
             || x.Status == LibrarySyncJobStatus.Queued
-            || (x.Status == LibrarySyncJobStatus.Cancelled && grantedIds.Contains(x.PlexLibraryId))
+            || (x.Status == LibrarySyncJobStatus.Cancelled && (x.ResumePending || grantedIds.Contains(x.PlexLibraryId)))
         );
 
     /// <summary>
@@ -70,7 +70,8 @@ public static class DbSetExtensionsLibrarySyncJobQueue
                     .SetProperty(y => y.StartedAt, (DateTime?)null)
                     .SetProperty(y => y.CompletedAt, (DateTime?)null)
                     .SetProperty(y => y.ErrorMessage, (string?)null)
-                    .SetProperty(y => y.IsServerOffline, false),
+                    .SetProperty(y => y.IsServerOffline, false)
+                    .SetProperty(y => y.ResumePending, false),
             token
         );
     }
