@@ -12,6 +12,12 @@
 		<template #default>
 			<div>
 				<p>{{ confirmationText.text }}</p>
+				<QAlert
+					v-if="errorMessage"
+					type="error"
+					role="alert">
+					{{ errorMessage }}
+				</QAlert>
 				<p
 					v-if="confirmationText.warning"
 					class="text-center">
@@ -44,11 +50,13 @@ const props = withDefaults(defineProps<{
 	title: string;
 	text: string;
 	warning?: string;
+	errorMessage?: string;
 	confirmLabel?: string;
 	confirmLoading?: boolean;
 	disableCancel?: boolean;
 }>(), {
 	warning: '',
+	errorMessage: '',
 	id: 0,
 	confirmLabel: '',
 	confirmLoading: false,

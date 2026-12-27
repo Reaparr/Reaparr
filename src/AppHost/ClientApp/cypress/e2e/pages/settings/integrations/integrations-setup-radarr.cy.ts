@@ -651,9 +651,17 @@ describe('Radarr integrations', () => {
 		cy.getCy('confirmation-dialog').should('be.visible');
 		cy.getCy('confirmation-dialog-confirmation-button').click();
 		cy.wait('@deleteRadarr').its('response.statusCode').should('eq', 503);
-		cy.contains('.q-notification', `Could not confirm deletion of “${updatedName}”. Refresh the integration list before retrying.`).should('be.visible');
-		cy.getCy('confirmation-dialog').should('be.visible').and('contain.text', updatedName);
-		cy.getCy('confirmation-dialog-cancel-button').should('not.be.disabled');
+		cy.getCy('confirmation-dialog')
+			.should('be.visible')
+			.and('contain.text', `Delete ${updatedName}?`)
+			.and('contain.text', 'If Radarr is offline or cleanup fails')
+			.contains('[role="alert"]', `Could not confirm deletion of “${updatedName}”. Refresh the integration list before retrying.`)
+			.should('be.visible');
+		cy.getCy('confirmation-dialog-cancel-button').should('not.be.disabled').click();
+		cy.getCy('confirmation-dialog').should('not.exist');
+		cy.getCy('integration-delete').click();
+		cy.getCy('confirmation-dialog').should('be.visible').and('contain.text', `Delete ${updatedName}?`);
+		cy.getCy('confirmation-dialog').find('[role="alert"]').should('not.exist');
 		cy.get('@deleteRadarr.all').should('have.length', 1);
 		cy.getCy('confirmation-dialog-confirmation-button').should('not.be.disabled').click();
 		cy.getCy('confirmation-dialog').find('.q-spinner').should('exist');

@@ -752,12 +752,17 @@ describe('Sonarr integrations', () => {
 		cy.getCy('confirmation-dialog').should('be.visible');
 		cy.getCy('confirmation-dialog-confirmation-button').click();
 		cy.wait('@deleteSonarr').its('response.statusCode').should('eq', 503);
-		cy.contains('.q-notification', `Could not confirm deletion of “${updatedName}”. Refresh the integration list before retrying.`).should('be.visible');
-		cy.getCy('confirmation-dialog').should('be.visible').and('contain.text', updatedName);
+		cy.getCy('confirmation-dialog')
+			.should('be.visible')
+			.and('contain.text', `Delete ${updatedName}?`)
+			.and('contain.text', 'If Sonarr is offline or cleanup fails')
+			.contains('[role="alert"]', `Could not confirm deletion of “${updatedName}”. Refresh the integration list before retrying.`)
+			.should('be.visible');
 		cy.getCy('confirmation-dialog-cancel-button').should('not.be.disabled');
 		cy.get('@deleteSonarr.all').should('have.length', 1);
 		cy.getCy('confirmation-dialog-confirmation-button').should('not.be.disabled').click();
 		cy.getCy('confirmation-dialog').find('.q-spinner').should('exist');
+		cy.getCy('confirmation-dialog').find('[role="alert"]').should('not.exist');
 		cy.getCy('confirmation-dialog-cancel-button').should('be.disabled');
 		cy.wait('@deleteSonarr').then(({ request, response }) => {
 			expect(request.method).to.equal('DELETE');
