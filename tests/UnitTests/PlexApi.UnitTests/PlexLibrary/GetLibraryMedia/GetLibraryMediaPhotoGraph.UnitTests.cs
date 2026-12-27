@@ -18,7 +18,12 @@ public sealed class GetLibraryMediaPhotoGraphUnitTests : BaseCommandUnitTest<Get
             .Setup(x =>
                 x.CreateClientAsync(
                     library.PlexServerId,
-                    new PlexApiClientOptions { PlexLibraryId = library.Id, Timeout = 30, RetryCount = 1 },
+                    new PlexApiClientOptions
+                    {
+                        PlexLibraryId = library.Id,
+                        Timeout = 30,
+                        RetryCount = 1,
+                    },
                     It.IsAny<CancellationToken>()
                 )
             )

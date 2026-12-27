@@ -194,7 +194,10 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseCommandUnit
         var executor = Mock.Mock<ICommandExecutor>();
         var progress = Mock.Mock<ILibrarySyncProgressStore>();
         var sections = executor.Setup(x =>
-            x.Send(new GetLibrarySectionsCommand(library.PlexServerId) { PlexLibraryId = library.Id }, CancellationToken)
+            x.Send(
+                new GetLibrarySectionsCommand(library.PlexServerId) { PlexLibraryId = library.Id },
+                CancellationToken
+            )
         );
         if (duringTotals)
         {
@@ -250,7 +253,12 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseCommandUnit
         selected.PlexServerId = 0;
         var executor = Mock.Mock<ICommandExecutor>();
         executor
-            .Setup(x => x.Send(new GetLibrarySectionsCommand(original.PlexServerId) { PlexLibraryId = original.Id }, CancellationToken))
+            .Setup(x =>
+                x.Send(
+                    new GetLibrarySectionsCommand(original.PlexServerId) { PlexLibraryId = original.Id },
+                    CancellationToken
+                )
+            )
             .ReturnsAsync(Result.Ok(new List<PlexLibrary> { unrelated, selected }))
             .Verifiable(Times.Once());
         executor
@@ -626,7 +634,12 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseCommandUnit
                 .Setup(x =>
                     x.CreateClientAsync(
                         library.PlexServerId,
-                        new PlexApiClientOptions { PlexLibraryId = library.Id, Timeout = 30, RetryCount = 1 },
+                        new PlexApiClientOptions
+                        {
+                            PlexLibraryId = library.Id,
+                            Timeout = 30,
+                            RetryCount = 1,
+                        },
                         CancellationToken
                     )
                 )

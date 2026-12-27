@@ -299,6 +299,90 @@ Deferred proposals, requests for details, and unanswered questions do not belong
 - **Affected code:** `src/AppHost/ClientApp/src/components/Dialogs/AccountDialog/AccountDialog.vue`, `AccountForm.vue`, `AccountTokenValidateDialog.vue`, and account dialog tests.
 - **Reason:** Not provided.
 
+## I221 — 2026-12-25 — Prevent late download admission after server pause
+
+- **Problem:** A queue check that started before the server was paused can schedule a download after the pause command has already checked for active jobs.
+- **Proposed fix:** Recheck the server pause flag at queue handoff and worker admission, including before client start, while preserving file progress and resume eligibility.
+- **Affected code:** `src/Application/PlexDownloads/Queue/DownloadQueue.cs`, `src/Application/PlexDownloads/_BackgroundJobs/DownloadJob/DownloadJob.cs`, and queue and worker regression tests.
+- **Reason:** Not provided.
+
+## I227 — 2026-12-25 — Block bulk actions during photo selection
+
+- **Problem:** While Select All reads additional pages, Download can submit the previous selection and completion can overwrite newer row choices.
+- **Proposed fix:** Disable bulk Download and row checkboxes during selection and deselection, keeping Clear and individual downloads available.
+- **Affected code:** `PhotoBrowser.vue`, `MediaOverviewBar.vue`, `MediaOverviewTable.vue`, and `photoBrowsingStore.ts`.
+- **Reason:** Not provided.
+
+## I229 — 2026-12-25 — Reconcile photo Select All after refresh
+
+- **Problem:** The header can still show every photo selected after a refresh adds unselected photos.
+- **Proposed fix:** Invalidate full-selection status after successful replacement without selecting arrivals or discarding explicit choices.
+- **Affected code:** `photoBrowsingStore.ts` (`flushPendingRefresh`, `mergePage`) and `MediaOverviewTable.vue`.
+- **Reason:** Not provided.
+
+## I230 — 2026-12-25 — Restore the visible photo range after retry
+
+- **Problem:** Retrying a failed later page can reload page one but leave the current viewport empty until the user scrolls.
+- **Proposed fix:** Request the active range again after invalidation while retaining position, cancellation and deduplication.
+- **Affected code:** `PhotoBrowser.vue`, `photoBrowsingStore.ts`, `MediaOverviewTable.vue`, and `PosterTable.vue`.
+- **Reason:** Not provided.
+
+## I233 — 2026-12-25 — Correct custom desktop packaging examples
+
+- **Problem:** The documented Releases commands omit preservation and hit the cleanup guard after publishing.
+- **Proposed fix:** Match CI's preservation flag in both recipes and explain cleanup limits and stale files.
+- **Affected code:** `tools/Build/README.md`, `DesktopCiPackageCommand.CreateCiSettings`, and `DesktopPackageWorkflow` tests.
+- **Reason:** Not provided.
+
+## I234 — 2026-12-25 — Preserve successful queue mutations when refresh fails
+
+- **Problem:** A failed queue read after successful deletion or clearing can leave a retryable confirmation open.
+- **Proposed fix:** Return the mutation outcome, release the relevant selection on success and warn separately about stale rows.
+- **Affected code:** `downloadStore.refreshAfterSuccessfulCommand`, `DownloadsTable.vue`, `src/AppHost/ClientApp/src/pages/downloads/index.vue`.
+- **Reason:** Not provided.
+
+## I235 — 2026-12-25 — Explain unconfirmed or empty download creation
+
+- **Problem:** Rejected creation gives no feedback and a successful zero count can show a positive placeholder.
+- **Proposed fix:** Warn when creation is unconfirmed and give a neutral message when nothing new was added.
+- **Affected code:** `downloadStore.downloadMedia`, `translateDownloadNotification`, download creation tests.
+- **Reason:** Not provided.
+
+## I236 — 2026-12-25 — Wait for saved integration details before editing
+
+- **Problem:** Slow or failed Sonarr/Radarr reads expose a blank editor whose inputs can be overwritten by a late response.
+- **Proposed fix:** Show loading and retry states, exposing fields and actions only after the selected detail loads.
+- **Affected code:** `integrationStore.openEdit`, `IntegrationDialog.vue`, integration request ownership tests.
+- **Reason:** Not provided.
+
+## I237 — 2026-12-25 — Finish integration setup after missed progress
+
+- **Problem:** A successful setup response can leave the Sonarr/Radarr stepper running if the final progress event is missed.
+- **Proposed fix:** Complete the open attempt from its own configured response and prevent late events undoing completion.
+- **Affected code:** `integrationStore.setupIntegration`, `IntegrationSetupDialog.vue`, integration setup browser tests.
+- **Reason:** Not provided.
+
+## I251 — 2026-12-26 — Exclude split releases from automated grabs
+
+- **Problem:** Grabbing one advertised part of a movie or episode can queue the whole Plex version while Sonarr or Radarr tracks only the requested file.
+- **Proposed fix:** Exclude split versions from automated search and RSS before counting and paging, reject stale grabs at torrent generation and admission, and preserve manual downloads and independent single-file versions.
+- **Affected code:** `src/PublicAPI/Indexer/Torznab/`, `TorznabFeedItemQueryExtensions`, `DownloadTorrentEndpoint`, `AddTorrentEndpoint`, and the hosted Torznab and torrent identity tests.
+- **Reason:** Not provided.
+
+## I260 — 2026-12-27 — Preserve air dates in transcoded TV filenames
+
+- **Problem:** Transcoding two date-based episodes from the same season can give both the same filename, allowing the second move to replace the first completed episode.
+- **Proposed fix:** Preserve the full air date when cleaning transcoded TV filenames, including when a series year precedes the date, without changing movie naming or move behavior.
+- **Affected code:** `DashOutputFileNameCleaner`, `DashPlexDownloadClient`, and the DASH naming and hosted download tests.
+- **Reason:** Not provided.
+
+## I261 — 2026-12-27 — Protect another owner's completed file during torrent removal
+
+- **Problem:** When two integrations share a download folder, removing a queued grab with file deletion enabled can delete the other integration's completed file before import.
+- **Proposed fix:** Preserve files claimed by surviving completed movie or episode tasks during explicit torrent removal while still deleting exclusively owned files and partials.
+- **Affected code:** `DeleteTorrentEndpoint`, `StopDownloadTaskCommandHandler`, `DeleteDownloadTaskFilesCommandHandler`, `DownloadOutputPaths`, and the hosted torrent identity and state tests.
+- **Reason:** Not provided.
+
 ## Record format
 
 For each denial, record:

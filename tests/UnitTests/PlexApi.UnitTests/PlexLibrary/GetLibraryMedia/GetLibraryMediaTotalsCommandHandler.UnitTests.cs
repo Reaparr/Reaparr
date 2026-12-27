@@ -14,7 +14,9 @@ public class GetLibraryMediaTotalsCommandUnitTests : BaseUnitTest<GetLibraryMedi
             .Setup(x =>
                 x.CreateClientAsync(
                     library.PlexServerId,
-                    It.Is<PlexApiClientOptions>(options => options.PlexLibraryId == library.Id && options.RetryCount == 1),
+                    It.Is<PlexApiClientOptions>(options =>
+                        options.PlexLibraryId == library.Id && options.RetryCount == 1
+                    ),
                     It.IsAny<CancellationToken>()
                 )
             )

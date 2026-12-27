@@ -100,9 +100,10 @@ public class GetDashTranscodeDecisionCommandHandler
         if (decisionToken.IsCancelledOrFailed)
             return decisionToken.ToResult();
 
-        using var refreshedClient = decisionToken.Value.AuthToken == token.AuthToken
-            ? null
-            : _plexApiClientFactory.CreateClient(decisionToken.Value.AuthToken, options);
+        using var refreshedClient =
+            decisionToken.Value.AuthToken == token.AuthToken
+                ? null
+                : _plexApiClientFactory.CreateClient(decisionToken.Value.AuthToken, options);
         var makeDecisionRequest = command.ToMakeDecisionRequest(mediaIndex, partIndex);
         var debugDecisionUrl = new Url(connectionResult.Value.Url)
             .AppendPathSegment("video/:/transcode/universal/decision")

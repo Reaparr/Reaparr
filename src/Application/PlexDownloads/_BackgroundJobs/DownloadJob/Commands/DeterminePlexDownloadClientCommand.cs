@@ -53,7 +53,11 @@ public class DeterminePlexDownloadClientCommandHandler
             return Result.Ok(PlexDownloadClientType.Direct);
 
         var decisionResult = await _commandExecutor.Send(
-            new GetDashTranscodeDecisionCommand(plexServerId, command.DownloadTaskKey.PlexLibraryId, command.DecisionRequest),
+            new GetDashTranscodeDecisionCommand(
+                plexServerId,
+                command.DownloadTaskKey.PlexLibraryId,
+                command.DecisionRequest
+            ),
             cancellationToken
         );
 

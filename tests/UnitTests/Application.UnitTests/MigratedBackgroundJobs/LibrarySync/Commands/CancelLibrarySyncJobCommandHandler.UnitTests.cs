@@ -449,7 +449,10 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
     [Arguments(LibrarySyncJobStatus.Processing, false)]
     [Arguments(LibrarySyncJobStatus.Queued, false)]
     [Arguments(LibrarySyncJobStatus.Queued, true)]
-    public async Task ShouldPreserveNewerWork_WhenQueuedJobChangesDuringCancellation(LibrarySyncJobStatus nextStatus, bool promoteInPlace)
+    public async Task ShouldPreserveNewerWork_WhenQueuedJobChangesDuringCancellation(
+        LibrarySyncJobStatus nextStatus,
+        bool promoteInPlace
+    )
     {
         // Arrange
         await SetupDatabase(3107, config =>
@@ -460,7 +463,8 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
         var dbContext = IDbContext;
         var library = dbContext.PlexLibraries.Single();
         var createdAt = new DateTime(2026, 10, 3, 12, 0, 0, DateTimeKind.Utc);
-        var nextAdmission = nextStatus == LibrarySyncJobStatus.Queued && !promoteInPlace ? createdAt.AddMinutes(1) : createdAt;
+        var nextAdmission =
+            nextStatus == LibrarySyncJobStatus.Queued && !promoteInPlace ? createdAt.AddMinutes(1) : createdAt;
         DateTime? startedAt = nextStatus == LibrarySyncJobStatus.Processing ? createdAt.AddMinutes(1) : null;
         await dbContext.LibrarySyncJobQueues.AddAsync(
             new LibrarySyncJobQueue
@@ -572,7 +576,9 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
             {
                 if (claimedDuringWait)
                     await dbContext.LibrarySyncJobQueues.ExecuteUpdateAsync(
-                        s => s.SetProperty(x => x.Status, LibrarySyncJobStatus.Processing).SetProperty(x => x.StartedAt, startedAt),
+                        s =>
+                            s.SetProperty(x => x.Status, LibrarySyncJobStatus.Processing)
+                                .SetProperty(x => x.StartedAt, startedAt),
                         CancellationToken
                     );
                 return false;
@@ -676,11 +682,26 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
         var queueItemsBeforeCancellation = await dbContext
             .LibrarySyncJobQueues.AsNoTracking()
             .OrderBy(x => x.PlexLibraryId)
-            .Select(x => new { x.PlexLibraryId, x.Status, x.ForceMediaRefresh })
+            .Select(x => new
+            {
+                x.PlexLibraryId,
+                x.Status,
+                x.ForceMediaRefresh,
+            })
             .ToListAsync(CancellationToken);
         queueItemsBeforeCancellation.ShouldBe([
-            new { PlexLibraryId = targetLibrary.Id, Status = LibrarySyncJobStatus.Queued, ForceMediaRefresh = true },
-            new { PlexLibraryId = retainedLibrary.Id, Status = LibrarySyncJobStatus.Queued, ForceMediaRefresh = true },
+            new
+            {
+                PlexLibraryId = targetLibrary.Id,
+                Status = LibrarySyncJobStatus.Queued,
+                ForceMediaRefresh = true,
+            },
+            new
+            {
+                PlexLibraryId = retainedLibrary.Id,
+                Status = LibrarySyncJobStatus.Queued,
+                ForceMediaRefresh = true,
+            },
         ]);
         var jobKey = LibrarySyncJob.GetJobKey(targetLibrary.PlexServerId, targetLibrary.Id, createdAt);
         Mock.Mock<IScheduler>()

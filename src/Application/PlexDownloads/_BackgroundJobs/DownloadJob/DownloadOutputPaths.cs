@@ -256,7 +256,8 @@ public sealed class DownloadOutputPaths(IFile file)
                 || Path.GetFileName(fileTask.FileName) != fileTask.FileName
             )
                 continue;
-            var movePartial = fileTask.DownloadStatus
+            var movePartial =
+                fileTask.DownloadStatus
                 is DownloadStatus.Moving
                     or DownloadStatus.MovePaused
                     or DownloadStatus.AutoMovePaused
@@ -264,7 +265,9 @@ public sealed class DownloadOutputPaths(IFile file)
             var destinationRoot = fileTask.DirectoryMeta.DestinationRootPath;
             if (movePartial)
                 AddStage(overwrite: false);
-            var category = Path.GetFullPath(fileTask.DirectoryMeta.GetDownloadCategoryDirectory(fileTask.DownloadTaskType));
+            var category = Path.GetFullPath(
+                fileTask.DirectoryMeta.GetDownloadCategoryDirectory(fileTask.DownloadTaskType)
+            );
             var saved = snapshot is { Chunks.Count: > 0 }
                 ? Path.GetFullPath(snapshot.FileName + snapshot.DownloadingFileExtension)
                 : null;
