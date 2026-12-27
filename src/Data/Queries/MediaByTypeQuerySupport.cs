@@ -42,6 +42,12 @@ internal static class MediaByTypeQuerySupport
             PageSize = filter.PageSize,
         };
 
+    internal static bool SortsByComparison(this QueryOptions options)
+    {
+        var field = SortType.ComparisonState.ToSortValue();
+        return options.Sort.Exists(sort => sort.Field == field);
+    }
+
     internal static async Task<Result<List<MediaComparisonCandidate>>> LoadComparisonCandidatesAsync(
         IQueryable<MediaComparisonCandidate> query,
         ICommandExecutor executor,
@@ -68,7 +74,7 @@ internal static class MediaByTypeQuerySupport
         if (filter.ComparisonState is { } comparisonState)
             candidates.RemoveAll(candidate => candidate.Item.ComparisonId != comparisonState.ToComparisonId());
 
-        if (options.Sort.All(sort => sort.Field.ToSortType() != SortType.ComparisonState))
+        if (!options.SortsByComparison())
             return Result.Ok(candidates);
 
         var sorts = options

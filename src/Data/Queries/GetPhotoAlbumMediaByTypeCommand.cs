@@ -1,5 +1,4 @@
 using FlexQuery.NET;
-using FlexQuery.NET.Models.Paging;
 using Reaparr.Application.Contracts;
 using static Reaparr.Data.MediaByTypeQuerySupport;
 
@@ -51,8 +50,6 @@ public sealed class GetPhotoAlbumMediaByTypeCommandHandler
             if (sort.Field == SortType.Title.ToSortValue())
                 sort.Field = nameof(PlexPhotoAlbum.Title);
         }
-
-        options.Sort.Add(new SortNode { Field = nameof(PlexPhotoAlbum.Id), Descending = false });
 
         var albums = _dbContext.PlexPhotoAlbums.ApplyFilter(options).WhereSearchTitleContains(filter.SearchTerms);
         var albumQuery = albums

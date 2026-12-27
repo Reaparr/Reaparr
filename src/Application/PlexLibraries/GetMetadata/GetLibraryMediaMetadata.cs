@@ -75,17 +75,26 @@ public class GetLibraryMediaMetadata : Endpoint<GetLibraryMediaMetadataRequest, 
         _log.Here().DebugApiCall(HttpContext, req);
         if (req.PlexLibraryId > 0)
         {
-            // First, verify the library exists
-            var plexLibrary = await _dbContext.PlexLibraries.IgnoreQueryFilters().GetAsync(req.PlexLibraryId, ct);
+            var plexLibrary = await _dbContext
+                .PlexLibraries.IgnoreIsEnabledFilter()
+                .Where(x => x.Id == req.PlexLibraryId)
+                .Select(x => new
+                {
+                    x.Type,
+                    IsEnabled = x.IsEnabled && x.PlexServer!.IsEnabled,
+                    x.MediaCount,
+                    x.ActorsCount,
+                    x.CountriesCount,
+                    x.GenresCount,
+                })
+                .SingleOrDefaultAsync(CancellationToken.None);
             if (plexLibrary is null)
             {
                 await Send.FluentResult(ResultExtensions.EntityNotFound(nameof(PlexLibrary), req.PlexLibraryId), ct);
                 return;
             }
 
-            // A disabled library has no browsable media. Return an empty metadata
-            // response so the frontend can show the disabled-library alert instead
-            // of treating this as a server error.
+            // Disabled libraries and servers keep their sort capabilities but have no browsable media.
             if (!plexLibrary.IsEnabled)
             {
                 await Send.FluentResult(
@@ -126,7 +135,7 @@ public class GetLibraryMediaMetadata : Endpoint<GetLibraryMediaMetadataRequest, 
                 select new PlexCountryDTO { Id = c.Id, Name = c.Name }
             ).ToListAsync(ct);
 
-            var isAudioLibrary = req.MediaType.IsMusicType() || plexLibrary.Type.IsMusicType();
+            var isAudioLibrary = plexLibrary.Type.IsMusicType();
             var genres = isAudioLibrary
                 ? await (
                     from lg in _dbContext.PlexLibraryGenresAudio
@@ -141,7 +150,7 @@ public class GetLibraryMediaMetadata : Endpoint<GetLibraryMediaMetadataRequest, 
                     select new PlexGenreDTO { Id = g.Id, Name = g.Name }
                 ).ToListAsync(ct);
 
-            var uniqueQualities = await GetQualitiesForMediaType(req.MediaType, [req.PlexLibraryId], ct);
+            var uniqueQualities = await GetQualitiesForMediaType(plexLibrary.Type, [req.PlexLibraryId], ct);
 
             var mediaMetadataDTO = new PlexMediaMetadataDTO
             {

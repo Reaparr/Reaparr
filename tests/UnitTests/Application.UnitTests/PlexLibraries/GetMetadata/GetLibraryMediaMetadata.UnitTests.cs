@@ -4,9 +4,13 @@ public class GetLibraryMediaMetadataUnitTests
     : BaseEndpointUnitTest<GetLibraryMediaMetadata, GetLibraryMediaMetadataRequest, PlexMediaMetadataDTO>
 {
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ShouldReturnExactOtherVideoQualityCounts_WhenBrowsingMetadata(bool allLibraries)
+    [Arguments(false, PlexMediaType.None)]
+    [Arguments(false, PlexMediaType.OtherVideos)]
+    [Arguments(true, PlexMediaType.OtherVideos)]
+    public async Task ShouldReturnExactOtherVideoQualityCounts_WhenBrowsingMetadata(
+        bool allLibraries,
+        PlexMediaType requestedType
+    )
     {
         // Arrange
         await SetupDatabase(8239, cfg =>
@@ -47,7 +51,7 @@ public class GetLibraryMediaMetadataUnitTests
         var request = new GetLibraryMediaMetadataRequest
         {
             PlexLibraryId = allLibraries ? 0 : targetId,
-            MediaType = PlexMediaType.OtherVideos,
+            MediaType = requestedType,
             FilterOwnedMedia = true,
             FilterOfflineMedia = true,
         };
@@ -95,7 +99,7 @@ public class GetLibraryMediaMetadataUnitTests
         await fixture.DisableLibraryAsync(libraries[1]);
         var request = new GetLibraryMediaMetadataRequest
         {
-            MediaType = PlexMediaType.Movie,
+            MediaType = allLibraries ? PlexMediaType.Movie : PlexMediaType.MusicArtist,
             PlexLibraryId = allLibraries ? 0 : libraries[0].Id,
             ExcludeRoles = true,
         };
@@ -462,6 +466,66 @@ public class GetLibraryMediaMetadataUnitTests
         root["errors"]!.AsArray().Count.ShouldBe(0);
         var capabilities = root["value"]!["supportedSorts"]!.AsArray();
         capabilities.Select(field => field!.GetValue<string>()).ShouldBe(expected);
+    }
+
+    [Test]
+    public async Task ShouldKeepOnlySortCapabilities_WhenAnEnabledLibraryHasADisabledServer()
+    {
+        // Arrange
+        await SetupDatabase(8257, config =>
+            MetadataScopeTestFixture.ConfigureVideoSeed(config, PlexMediaType.Movie, 2)
+        );
+        var context = IDbContext;
+        var libraries = await context.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        libraries.Count.ShouldBe(2);
+        var fixture = new MetadataScopeTestFixture(context, CancellationToken);
+        var rows = await fixture.AddVideoMetadataAsync(libraries, "disabled-parent");
+        await fixture.SetVideoQualitiesAsync(
+            PlexMediaType.Movie,
+            libraries,
+            [VideoQuality.FullHD, VideoQuality.UHD_4K]
+        );
+        var target = libraries[0];
+        target.IsEnabled.ShouldBeTrue();
+        target.MediaCount.ShouldBe(1);
+        (
+            await context.PlexLibraryActors.SingleAsync(x => x.PlexLibraryId == target.Id, CancellationToken)
+        ).PlexActorId.ShouldBe(rows.Actors[0].Id);
+        (
+            await context
+                .PlexServers.Where(x => x.Id == target.PlexServerId)
+                .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsEnabled, false), CancellationToken)
+        ).ShouldBe(1);
+
+        // Act
+        var result = await TestEndpointHandleAsync(
+            new GetLibraryMediaMetadataRequest { PlexLibraryId = target.Id, MediaType = PlexMediaType.Movie }
+        );
+
+        // Assert
+        result.IsValid.ShouldBeTrue();
+        result.StatusCode.ShouldBe(200);
+        var response = (await ReadMetadataResponseAsync(result.Endpoint.HttpContext.Response.Body)).ShouldNotBeNull();
+        response.IsSuccess.ShouldBeTrue();
+        response.Errors.Count.ShouldBe(0);
+        var value = response.Value.ShouldNotBeNull();
+        (value.MediaCount, value.RoleCount, value.CountryCount, value.GenreCount, value.QualityCount).ShouldBe(
+            (0, 0, 0, 0, 0)
+        );
+        value.Roles.ShouldBeEmpty();
+        value.Countries.ShouldBeEmpty();
+        value.Genres.ShouldBeEmpty();
+        value.Qualities.ShouldBeEmpty();
+        value.SupportedSorts.ShouldBe([
+            SortType.Title,
+            SortType.Year,
+            SortType.AddedAt,
+            SortType.UpdatedAt,
+            SortType.Duration,
+            SortType.MediaSize,
+            SortType.VideoQuality,
+            SortType.ComparisonState,
+        ]);
     }
 
     private async Task<ResultDTO<PlexMediaMetadataDTO>?> ReadMetadataResponseAsync(Stream body)

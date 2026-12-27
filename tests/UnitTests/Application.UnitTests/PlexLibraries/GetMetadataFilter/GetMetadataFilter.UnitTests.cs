@@ -4,13 +4,16 @@ public class GetMetadataFilterUnitTests
     : BaseEndpointUnitTest<GetMetadataFilter, GetMetadataFilterRequest, ResultDTO<PlexMediaFilterMetadataDTO>>
 {
     [Test]
-    [Arguments(PlexMediaType.Movie, false)]
-    [Arguments(PlexMediaType.Movie, true)]
-    [Arguments(PlexMediaType.OtherVideos, false)]
-    [Arguments(PlexMediaType.OtherVideos, true)]
+    [Arguments(PlexMediaType.Movie, false, PlexMediaType.None)]
+    [Arguments(PlexMediaType.Movie, false, PlexMediaType.Movie)]
+    [Arguments(PlexMediaType.Movie, true, PlexMediaType.Movie)]
+    [Arguments(PlexMediaType.OtherVideos, false, PlexMediaType.None)]
+    [Arguments(PlexMediaType.OtherVideos, false, PlexMediaType.OtherVideos)]
+    [Arguments(PlexMediaType.OtherVideos, true, PlexMediaType.OtherVideos)]
     public async Task ShouldReturnOnlyScopedDistinctQualities_WhenBrowsingMetadata(
         PlexMediaType mediaType,
-        bool allLibraries
+        bool allLibraries,
+        PlexMediaType requestedType
     )
     {
         // Arrange
@@ -54,7 +57,7 @@ public class GetMetadataFilterUnitTests
         var request = new GetMetadataFilterRequest
         {
             PlexLibraryId = allLibraries ? 0 : targetId,
-            MediaType = mediaType,
+            MediaType = requestedType,
         };
 
         // Act
@@ -709,6 +712,79 @@ public class GetMetadataFilterUnitTests
         filterMetadata.Qualities.ShouldBe([VideoQuality.FullHD.ToId()]);
         filterMetadata.AudioLanguages.ShouldBe(expectedIndexes.Select(index => codes[index]));
         filterMetadata.SubtitleLanguages.ShouldBe(expectedIndexes.Select(index => codes[index]));
+    }
+
+    [Test]
+    [Arguments(PlexMediaType.Movie)]
+    [Arguments(PlexMediaType.TvShow)]
+    [Arguments(PlexMediaType.OtherVideos)]
+    public async Task ShouldOfferOnlySelectableQualityIds_WhenResolutionIsMissing(PlexMediaType mediaType)
+    {
+        // Arrange
+        await SetupDatabase(8258, config => MetadataScopeTestFixture.ConfigureVideoSeed(config, mediaType, 4));
+        var context = IDbContext;
+        var libraries = await context.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        libraries.Count.ShouldBe(4);
+        await new MetadataScopeTestFixture(context, CancellationToken).SetVideoQualitiesAsync(
+            mediaType,
+            libraries,
+            [VideoQuality.FullHD, VideoQuality.Unknown, VideoQuality.None, VideoQuality.FullHD]
+        );
+
+        foreach (var libraryId in new[] { 0, libraries[1].Id, libraries[2].Id })
+        {
+            // Act
+            var result = await TestEndpointHandleAsync(
+                new GetMetadataFilterRequest { PlexLibraryId = libraryId, MediaType = mediaType }
+            );
+
+            // Assert
+            result.IsValid.ShouldBeTrue();
+            result.StatusCode.ShouldBe(200);
+            var response = result.Response.ShouldNotBeNull();
+            response.IsSuccess.ShouldBeTrue();
+            response.Errors.Count.ShouldBe(0);
+            response.Value.ShouldNotBeNull().Qualities.ShouldBe(libraryId == 0 ? new[] { 7 } : []);
+        }
+    }
+
+    [Test]
+    public async Task ShouldHideDirectFilters_WhenOnlyTheParentServerIsDisabled()
+    {
+        // Arrange
+        await SetupDatabase(8259, config =>
+            MetadataScopeTestFixture.ConfigureVideoSeed(config, PlexMediaType.Movie, 1)
+        );
+        var context = IDbContext;
+        var library = await context.PlexLibraries.SingleAsync(CancellationToken);
+        library.IsEnabled.ShouldBeTrue();
+        var fixture = new MetadataScopeTestFixture(context, CancellationToken);
+        await fixture.AddVideoMetadataAsync([library], "disabled-parent");
+        await fixture.SetVideoQualitiesAsync(PlexMediaType.Movie, [library], [VideoQuality.FullHD]);
+        (
+            await context.PlexServers.ExecuteUpdateAsync(x => x.SetProperty(y => y.IsEnabled, false), CancellationToken)
+        ).ShouldBe(1);
+
+        // Act
+        var result = await TestEndpointHandleAsync(
+            new GetMetadataFilterRequest { PlexLibraryId = library.Id, MediaType = PlexMediaType.Movie }
+        );
+
+        // Assert
+        result.IsValid.ShouldBeTrue();
+        result.StatusCode.ShouldBe(200);
+        var response = result.Response.ShouldNotBeNull();
+        response.IsSuccess.ShouldBeTrue();
+        response.Errors.Count.ShouldBe(0);
+        var filters = response.Value.ShouldNotBeNull();
+        filters.Roles.ShouldBeEmpty();
+        filters.Countries.ShouldBeEmpty();
+        filters.Genres.ShouldBeEmpty();
+        filters.Qualities.ShouldBeEmpty();
+        filters.AudioLanguages.ShouldBeEmpty();
+        filters.SubtitleLanguages.ShouldBeEmpty();
+        filters.LyricsLanguages.ShouldBeEmpty();
+        filters.LanguageEquivalents.ShouldBeEmpty();
     }
 
     [Test]

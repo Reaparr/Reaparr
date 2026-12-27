@@ -64,7 +64,7 @@ public sealed class GetMusicArtistMediaByTypeCommandHandler
             .PlexMusicArtists.WhereStreamLanguagesMatch(_dbContext, filter)
             .ApplyFilter(options)
             .WhereSearchTitleContains(filter.SearchTerms);
-        var sortByComparison = options.Sort.Any(sort => sort.Field.ToSortType() == SortType.ComparisonState);
+        var sortByComparison = options.SortsByComparison();
         if (sortByComparison || filter.ComparisonState.HasValue)
         {
             var comparisonQuery = sortByComparison
