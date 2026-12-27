@@ -264,7 +264,7 @@ export const useAccountDialogStore = defineStore(StoreNames.AccountDialogStore, 
 			return saveRequest.pipe(
 				tap((result) => {
 					if (result.isSuccess && ownsDialog(session, accountId)) {
-						if (state.isNewAccount && result.value) {
+						if (state.isNewAccount && result.value?.isEnabled) {
 							dialogStore.openCheckServerConnectionsDialog({ accountId: result.value.id });
 						}
 						dialogStore.closeDialog(DialogType.AccountDialog);

@@ -29,12 +29,13 @@ describe('AccountDialogStore.saveAccount()', () => {
 		capture.mockClear();
 	});
 
-	test('Should preserve a failed create draft and close only after a successful retry', async () => {
+	test.each([true, false])('Should retry a failed create and inspect only enabled accounts (enabled: %s)', async (isEnabled) => {
 		// Arrange
 		const account = generatePlexAccount({
 			id: 99,
 			partialData: {
 				displayName: 'Retry account',
+				isEnabled,
 				is2Fa: false,
 				isValidated: true,
 				password: 'create-password',
@@ -43,6 +44,7 @@ describe('AccountDialogStore.saveAccount()', () => {
 		});
 		const accountDialogStore = useAccountDialogStore();
 		accountDialogStore.openDialog({ accountId: 0 });
+		accountDialogStore.isEnabled = isEnabled;
 		accountDialogStore.displayName = account.displayName;
 		accountDialogStore.username = account.username;
 		accountDialogStore.password = account.password;
@@ -97,8 +99,9 @@ describe('AccountDialogStore.saveAccount()', () => {
 		expect(successfulSave.getFirstValue()).toEqual(successfulResult);
 		expect(closeDialogSpy).toHaveBeenCalledWith(DialogType.AccountDialog);
 		expect(accountDialogStore.savingLoading).toBe(false);
-		expect(inspections).toHaveBeenCalledTimes(1);
-		expect(inspections).toHaveBeenCalledWith({ accountId: account.id });
+		expect(useAccountStore().getAccount(account.id)?.isEnabled).toBe(isEnabled);
+		expect(inspections).toHaveBeenCalledTimes(isEnabled ? 1 : 0);
+		if (isEnabled) expect(inspections).toHaveBeenCalledWith({ accountId: account.id });
 		expect(capture.mock.calls).toEqual([
 			[FrontendTelemetryEvent.FrontendAccountInteraction, {
 				action: FrontendTelemetryAction.ValidateCredentials,
