@@ -317,7 +317,7 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
                 .Setup(x =>
                     x.OnStatusChangedAsync(
                         key,
-                        DownloadStatus.Error,
+                        DownloadStatus.ServerUnreachable,
                         It.Is<Result>(r => r.Errors.OfType<ExceptionalError>().Single().Exception == interruption),
                         CancellationToken.None
                     )
