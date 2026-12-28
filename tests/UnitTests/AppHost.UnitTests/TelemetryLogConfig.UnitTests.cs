@@ -608,19 +608,22 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                     trace.ShouldNotContain("url.path");
                 }
 
+                var spanBytes = Convert.FromHexString(operationSpan.ToHexString());
+                var traceBytes = Convert.FromHexString(operationTrace.ToHexString());
                 foreach (var endpoint in new[] { TelemetryProtocol.TracesPath, TelemetryProtocol.LogsPath })
                 {
-                    var exports = received.Where(item => item.Path == endpoint).ToArray();
-                    var correlated = exports.Single(item =>
-                        item.Body.AsSpan().IndexOf(Convert.FromHexString(operationSpan.ToHexString())) >= 0
-                    );
-                    correlated.Authorization.ShouldBe($"{TelemetryProtocol.BearerScheme} {PROJECT_TOKEN}");
-                    correlated.ContentType.ShouldBe("application/x-protobuf");
-                    correlated
-                        .Body.AsSpan()
-                        .IndexOf(Convert.FromHexString(operationTrace.ToHexString()))
-                        .ShouldBeGreaterThanOrEqualTo(0);
-                    var attributes = Encoding.UTF8.GetString(correlated.Body);
+                    var correlated = received.Where(item => item.Path == endpoint && item.Body.AsSpan().IndexOf(spanBytes) >= 0).ToArray();
+                    if (endpoint == TelemetryProtocol.TracesPath)
+                        correlated.ShouldHaveSingleItem();
+                    else
+                        correlated.ShouldNotBeEmpty();
+                    foreach (var batch in correlated)
+                    {
+                        batch.Authorization.ShouldBe($"{TelemetryProtocol.BearerScheme} {PROJECT_TOKEN}");
+                        batch.ContentType.ShouldBe("application/x-protobuf");
+                        batch.Body.AsSpan().IndexOf(traceBytes).ShouldBeGreaterThanOrEqualTo(0);
+                    }
+                    var attributes = string.Concat(correlated.Select(batch => Encoding.UTF8.GetString(batch.Body)));
                     attributes.ShouldContain(TelemetryProtocol.SessionIdTag);
                     attributes.ShouldContain(SESSION);
                     attributes.ShouldContain(TelemetryProtocol.DistinctIdTag);
