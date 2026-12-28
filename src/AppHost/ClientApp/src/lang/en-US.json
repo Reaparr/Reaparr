@@ -567,7 +567,6 @@
 			"resume-failed": "Could not confirm that downloads resumed on {serverName}. Check the queue before retrying.",
 			"pause": "Pause",
 			"resume": "Resume",
-			"start": "Start",
 			"paused-manually": "Paused manually",
 			"scheduled-pause": "Paused by schedule",
 			"no-start": "No scheduled start",

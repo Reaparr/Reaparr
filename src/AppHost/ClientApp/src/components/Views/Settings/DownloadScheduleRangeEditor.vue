@@ -121,6 +121,8 @@ import {
 	type DownloadScheduleRange,
 } from '@composables/download-schedule';
 
+type Mode = 'limited' | 'unlimited' | 'paused';
+
 const props = defineProps<{
 	range: DownloadScheduleRange;
 	days: string[];
@@ -135,7 +137,6 @@ const emit = defineEmits<{
 	preview: [limit: number | null | undefined];
 }>();
 
-type Mode = 'limited' | 'unlimited' | 'paused';
 const mode = ref<Mode>('paused');
 const limit = ref<number | null>(null);
 const limitGlow = useTemplateRef('limitGlow');

@@ -58,6 +58,7 @@ import type { DownloadScheduleDTO } from '@dto';
 import type { DownloadScheduleDays } from '@composables/download-schedule';
 
 type ScheduleSave = { policy: DownloadScheduleDTO; action: 'toggle' | 'apply' | 'reset' };
+
 const saveRequests = new Subject<ScheduleSave>();
 const failedSave = shallowRef<ScheduleSave>();
 const saveState = ref<'idle' | ScheduleSave['action'] | 'saved'>('idle');

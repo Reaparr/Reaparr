@@ -563,7 +563,6 @@
             "resume-failed": "Nie można potwierdzić wznowienia pobierania na serwerze {serverName}. Sprawdź kolejkę przed ponowną próbą.",
             "pause": "Pauza",
             "resume": "Wznów",
-            "start": "Rozpocznij",
             "paused-manually": "Wstrzymano ręcznie",
             "scheduled-pause": "Wstrzymano zgodnie z harmonogramem",
             "no-start": "Brak zaplanowanego startu",

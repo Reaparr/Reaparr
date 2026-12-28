@@ -563,7 +563,6 @@
             "resume-failed": "Impossible de confirmer la reprise des téléchargements sur {serverName}. Vérifiez la file d’attente avant de réessayer.",
             "pause": "Pause",
             "resume": "Reprendre",
-            "start": "Début",
             "paused-manually": "En pause manuelle",
             "scheduled-pause": "En pause selon le planning",
             "no-start": "Aucun démarrage prévu",
