@@ -43,7 +43,8 @@
         "line-41": "Wir laden deine Kriegsverbrechen bei WikiLeaks hoch…",
         "line-42": "Wir unterziehen die Faktenchecker einem Faktencheck…",
         "line-43": "Wir erzeugen Beweise, die zu unserem Fazit passen…",
-        "line-44": "Open Source ist bloß unbezahlte Arbeit…"
+        "line-44": "Open Source ist bloß unbezahlte Arbeit…",
+        "failed": "Reaparr konnte nicht geladen werden. Laden Sie die Seite erneut, um es noch einmal zu versuchen."
     },
     "components": {
         "download-schedule": {

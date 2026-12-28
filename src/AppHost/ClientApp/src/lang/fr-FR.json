@@ -43,7 +43,8 @@
         "line-41": "On envoie vos crimes de guerre à WikiLeaks…",
         "line-42": "On vérifie les faits des vérificateurs de faits…",
         "line-43": "On fabrique les preuves qui confirment notre conclusion…",
-        "line-44": "L’open source, c’est juste du boulot non payé…"
+        "line-44": "L’open source, c’est juste du boulot non payé…",
+        "failed": "Impossible de charger Reaparr. Rafraîchissez la page pour réessayer."
     },
     "components": {
         "download-schedule": {

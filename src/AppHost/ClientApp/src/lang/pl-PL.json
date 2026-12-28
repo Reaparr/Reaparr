@@ -43,7 +43,8 @@
         "line-41": "Wysyłamy twoje zbrodnie wojenne do WikiLeaks…",
         "line-42": "Sprawdzamy fakty u tych, którzy sprawdzają fakty…",
         "line-43": "Produkujemy dowody na poparcie naszej tezy…",
-        "line-44": "Open source to po prostu robota za darmo…"
+        "line-44": "Open source to po prostu robota za darmo…",
+        "failed": "Nie udało się załadować Reaparr. Odśwież stronę, aby spróbować ponownie."
     },
     "components": {
         "download-schedule": {
