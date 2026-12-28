@@ -796,8 +796,11 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                 using var response = await http.GetAsync(app.Urls.Single() + PROBE_PATH, CancellationToken);
                 response.StatusCode.ShouldBe(System.Net.HttpStatusCode.NoContent);
                 await app.Services.GetRequiredService<IPostHogClient>().FlushAsync();
+                var tracer = app.Services.GetService<TracerProvider>();
                 if (!configured || forcedOff)
-                    app.Services.GetService<TracerProvider>().ShouldBeNull();
+                    tracer.ShouldBeNull();
+                else
+                    tracer.ShouldNotBeNull().ForceFlush().ShouldBeTrue();
                 await logger.DisposeAsync();
                 received.ShouldBeEmpty();
                 user.Verify(x => x.GetTelemetryId(), Times.Never());
