@@ -93,6 +93,10 @@ public partial class BaseUnitTest
     private void SetDefaultBuilder(ContainerBuilder builder)
     {
         builder.Register<ILogger>((_, _) => LogFactory.Create()).SingleInstance().ExternallyOwned();
+        builder
+            .Register(_ => (_fileSystem ??= new MockFileSystem()).DirectoryInfo)
+            .As<IDirectoryInfoFactory>()
+            .SingleInstance();
         builder.RegisterType<DownloadOutputPaths>().SingleInstance();
         builder.RegisterType<ServerDownloadCalendar>().AsSelf().As<IServerDownloadCalendar>().SingleInstance();
         builder

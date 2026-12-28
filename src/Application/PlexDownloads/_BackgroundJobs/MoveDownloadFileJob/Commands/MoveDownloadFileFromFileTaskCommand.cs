@@ -196,14 +196,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler
                     movedInDownloadsExists
                     && (
                         keepInDownloads
-                        || (
-                            destinationExists
-                            && MoveFileWithResumeCommandHandler.PathsMatch(
-                                _path,
-                                movedInDownloadsPath!,
-                                destinationPath
-                            )
-                        )
+                        || (destinationExists && _outputs.PathsMatch(movedInDownloadsPath!, destinationPath))
                     )
                 )
                 {
@@ -231,9 +224,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler
                             key.Id
                         );
 
-                    await PersistFinishedMoveAsync();
-                    _log.Here().Debug("Move marked finished via renamed downloads file for {DownloadTaskId}", key.Id);
-                    return Result.Ok(new MovedDownloadFile(movedInDownloadsPath!, movedInDownloadsSizeResult.Value));
+                    return await PersistFinishedMoveAsync(movedInDownloadsPath!, movedInDownloadsSizeResult.Value);
                 }
 
                 if (movedInDownloadsExists)
@@ -271,10 +262,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler
                             key.Id
                         );
 
-                    await PersistFinishedMoveAsync();
-                    _log.Here()
-                        .Debug("Move marked finished via existing destination file for {DownloadTaskId}", key.Id);
-                    return Result.Ok(new MovedDownloadFile(destinationPath, destinationSizeResult.Value));
+                    return await PersistFinishedMoveAsync(destinationPath, destinationSizeResult.Value);
                 }
                 else
                 {
@@ -287,7 +275,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler
             else if (!keepInDownloads)
             {
                 var plain = downloadFilePath.RemoveReapTempSuffix();
-                if (_file.Exists(plain) && !MoveFileWithResumeCommandHandler.PathsMatch(_path, plain, destinationPath))
+                if (_file.Exists(plain) && !_outputs.PathsMatch(plain, destinationPath))
                     return await ErrorDownloadTask(
                         key,
                         Result.Fail(
@@ -337,14 +325,13 @@ public class MoveDownloadFileFromFileTaskCommandHandler
                 if (staged)
                     _file.Delete(stagingPath!);
 
-                await PersistFinishedMoveAsync();
                 _log.Here()
                     .Debug(
                         "Keep-in-downloads rename succeeded for {DownloadTaskId}: {TargetPath}",
                         key.Id,
                         targetInDownloads
                     );
-                return new MovedDownloadFile(targetInDownloads, finalBytes);
+                return await PersistFinishedMoveAsync(targetInDownloads, finalBytes);
             }
 
             // Ensure destination directory exists
@@ -484,27 +471,25 @@ public class MoveDownloadFileFromFileTaskCommandHandler
                 // After publication the destination, not staging, backs the full checkpoint, even on a full-prefix retry.
                 var published = moveResult.HasError<MoveSourceDeletionError>();
                 if (published)
-                {
                     downloadTask.CurrentFileTransferBytesOffset = downloadTask.FileDataTransferred =
                         downloadTask.DataTotal;
+                if (published || downloadTask.FileDataTransferred > startingOffset)
+                {
                     downloadTask.FileTransferSpeed = 0;
                     downloadTask.TimeRemaining = 0;
-                }
-                if (published || downloadTask.FileDataTransferred > startingOffset)
                     await _dbContext.UpdateDownloadFileTransferProgress(
                         key,
                         downloadTask.ToFileTransferProgress(),
                         CancellationToken.None
                     );
+                }
                 return await ErrorDownloadTask(key, moveResult);
             }
 
             _log.Here().Debug("Resumable move completed successfully for {DownloadTaskId}", key.Id);
             var finalLength = _file.FileSystem.FileInfo.New(destinationPath).Length;
 
-            await PersistFinishedMoveAsync();
-            _log.Here().Debug("Move finished for {DownloadTaskId}: {DestinationPath}", key.Id, destinationPath);
-            return new MovedDownloadFile(destinationPath, finalLength);
+            return await PersistFinishedMoveAsync(destinationPath, finalLength);
         }
         catch (OperationCanceledException)
         {
@@ -520,7 +505,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler
             return await ErrorDownloadTask(key, Result.Fail(new ExceptionalError(ex)));
         }
 
-        async Task PersistFinishedMoveAsync()
+        async Task<Result<MovedDownloadFile>> PersistFinishedMoveAsync(string path, long finalBytes)
         {
             // The file is already published. A late cancellation must not leave it resumable.
             downloadTask.CurrentFileTransferBytesOffset = downloadTask.DataTotal;
@@ -534,7 +519,27 @@ public class MoveDownloadFileFromFileTaskCommandHandler
                 DownloadStatus.MoveFinished,
                 CancellationToken.None
             );
+            // Dispatch can log a failed write without throwing. Only a committed move can be completed by the job.
+            var status = await _dbContext.GetDownloadStatusAsync(key);
+            if (status != DownloadStatus.MoveFinished)
+            {
+                if (
+                    status
+                    is null
+                        or DownloadStatus.Stopped
+                        or DownloadStatus.Deleted
+                        or DownloadStatus.Completed
+                        or DownloadStatus.MovePaused
+                        or DownloadStatus.AutoMovePaused
+                )
+                    return ResultExtensions.TaskIsCancelled(nameof(MoveDownloadFileFromFileTaskCommandHandler));
+
+                var failure = Result.Fail("Could not persist MoveFinished for download task {DownloadTaskId}", key.Id);
+                return status == DownloadStatus.Moving ? await ErrorDownloadTask(key, failure) : failure;
+            }
             moveDownloadFileProgress?.OnNext(progress);
+            _log.Here().Debug("Move finished for {DownloadTaskId}: {DestinationPath}", key.Id, path);
+            return new MovedDownloadFile(path, finalBytes);
         }
 
         async Task PersistInterruptedMoveAsync()
