@@ -56,7 +56,7 @@ public class DbContextExtensionsPlexAccountUnitTests : BaseUnitTest
         result.ValueOrDefault.ShouldBeNull();
         var error = result.Errors.Single();
         error.Message.ShouldBe($"The entity of type PlexAccount with id {requested} could not be found");
-        error.Metadata[Reaparr.FluentResultExtensions.ResultExtensions.StatusCodeName].ShouldBe(404);
+        error.Metadata[ResultExtensions.StatusCodeName].ShouldBe(404);
     }
 
     [Test]
