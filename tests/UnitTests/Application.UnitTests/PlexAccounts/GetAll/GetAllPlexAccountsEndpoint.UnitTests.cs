@@ -180,7 +180,7 @@ public class GetAllPlexAccountsEndpointUnitTests
         {
             config.PlexAccountCount = 2;
             config.PlexServerCount = 2;
-            config.PlexMovieLibraryCount = 1;
+            config.PlexMovieLibraryCount = 2;
         });
         var db = IDbContext;
         var accounts = await db.PlexAccounts.OrderBy(x => x.Id).ToListAsync(CancellationToken);
@@ -195,6 +195,12 @@ public class GetAllPlexAccountsEndpointUnitTests
             .OrderBy(x => x.Id)
             .Select(x => x.Id)
             .ToListAsync(CancellationToken);
+        var removed = await db
+            .PlexAccountLibraries.Where(x =>
+                x.PlexAccountId == accounts[1].Id && x.PlexLibraryId == activeLibraryIds[0]
+            )
+            .ExecuteDeleteAsync(CancellationToken);
+        removed.ShouldBe(1);
 
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<ValidatePlexTokenCommand>(), It.IsAny<CancellationToken>()))
@@ -216,8 +222,9 @@ public class GetAllPlexAccountsEndpointUnitTests
         {
             dto.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Unknown);
             dto.PlexServerAccess.ShouldBe([activeServer.Id]);
-            dto.PlexLibraryAccess.ShouldBe(activeLibraryIds);
         }
+        resultList[0].PlexLibraryAccess.Order().ShouldBe(activeLibraryIds);
+        resultList[1].PlexLibraryAccess.ShouldBe([activeLibraryIds[1]]);
 
         Mock.Mock<ICommandExecutor>().Verify();
     }

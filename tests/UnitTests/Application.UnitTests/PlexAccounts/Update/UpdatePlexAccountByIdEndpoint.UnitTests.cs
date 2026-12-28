@@ -128,7 +128,37 @@ public class UpdatePlexAccountByIdEndpointUnitTests
     }
 
     [Test]
-    public async Task ShouldEmitAccountChangedTelemetry_WhenAccountIsUpdated()
+    [Arguments("")]
+    [Arguments("unused-token")]
+    public async Task ShouldRejectValidatedCredentialReplacementWithoutEffectiveToken(string customToken)
+    {
+        await SetupDatabase(93225, config => config.PlexAccountCount = 1);
+        var original = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
+        var dto = original.ToDTO() with
+        {
+            Uuid = "replacement-identity",
+            IsValidated = true,
+            AuthenticationToken = string.Empty,
+            CustomAuthenticationToken = customToken,
+        };
+
+        var result = await TestEndpointHandleAsync(new UpdatePlexAccountByIdEndpointRequest { PlexAccountDTO = dto });
+
+        result.IsValid.ShouldBeFalse();
+        result.ValidationErrors.Single().PropertyName.ShouldBe("PlexAccountDTO.AuthenticationToken");
+        result.Response.ShouldBeNull();
+        var saved = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
+        (saved.Uuid, saved.GetAuthToken, saved.IsValidated).ShouldBe(
+            (original.Uuid, original.GetAuthToken, original.IsValidated)
+        );
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<ITelemetry>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldEmitAccountChangedTelemetry_WhenAccountIsUpdated(bool validated)
     {
         // Arrange
         await SetupDatabase(93219, config =>
@@ -143,12 +173,23 @@ public class UpdatePlexAccountByIdEndpointUnitTests
         var original = accounts[1];
         var serverId = await db.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
         var libraryId = await db.PlexLibraries.Select(x => x.Id).SingleAsync(CancellationToken);
+        var grant = await db.PlexAccountServers.SingleAsync(x => x.PlexAccountId == original.Id, CancellationToken);
+        var checkedAt = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
         var dto = original.ToDTO() with
         {
             DisplayName = "renamed",
+            IsValidated = !validated,
+            ValidatedAt = validated ? null : checkedAt.AddDays(-1),
             PlexServerAccess = [serverId + 1],
             PlexLibraryAccess = [],
         };
+        DateTime? validatedAt = validated ? checkedAt : null;
+        await db
+            .PlexAccounts.Where(x => x.Id == original.Id)
+            .ExecuteUpdateAsync(
+                p => p.SetProperty(x => x.IsValidated, validated).SetProperty(x => x.ValidatedAt, validatedAt),
+                CancellationToken
+            );
 
         // Act
         var response = await TestEndpointHandleAsync(new UpdatePlexAccountByIdEndpointRequest { PlexAccountDTO = dto });
@@ -160,6 +201,7 @@ public class UpdatePlexAccountByIdEndpointUnitTests
         (result.IsSuccess, result.Errors.Count, result.StatusCode).ShouldBe((true, 0, StatusCodes.Status200OK));
         var account = result.Value.ShouldNotBeNull();
         (account.Id, account.DisplayName).ShouldBe((original.Id, "renamed"));
+        (account.IsValidated, account.ValidatedAt).ShouldBe((validated, validatedAt));
         account.PlexServerAccess.ShouldBe([serverId]);
         account.PlexLibraryAccess.ShouldBe([libraryId]);
         using var after = IDbContext;
@@ -167,6 +209,20 @@ public class UpdatePlexAccountByIdEndpointUnitTests
         saved
             .Select(x => (x.Id, x.DisplayName))
             .ShouldBe([(control.Id, control.DisplayName), (original.Id, "renamed")]);
+        (saved[0].IsValidated, saved[0].ValidatedAt).ShouldBe((control.IsValidated, control.ValidatedAt));
+        (saved[1].IsValidated, saved[1].ValidatedAt).ShouldBe((validated, validatedAt));
+        var token = await after.GetPlexServerTokenAsync(serverId, original.Id, CancellationToken);
+        token.IsSuccess.ShouldBe(validated);
+        if (validated)
+        {
+            token.Errors.ShouldBeEmpty();
+            (token.Value.AuthToken, token.Value.PlexAccountId).ShouldBe((grant.AuthToken, original.Id));
+        }
+        else
+        {
+            token.ValueOrDefault.ShouldBeNull();
+            token.Errors.Single().Message.ShouldContain("is not validated");
+        }
         var servers = await after.PlexAccountServers.OrderBy(x => x.PlexAccountId).ToListAsync(CancellationToken);
         servers
             .Select(x => (x.PlexAccountId, x.PlexServerId))

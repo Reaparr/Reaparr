@@ -2857,7 +2857,7 @@ public class TelemetryUnitTests : BaseUnitTest
                 (_, name, properties, _, _, _) => events.Add((name, properties!))
             )
             .Returns(true)
-            .Verifiable(Times.Exactly(12));
+            .Verifiable(Times.Exactly(13));
         using var telemetry = new Telemetry(
             client.Object,
             Mock.Container.Resolve<IAppBuildInfo>(),
@@ -2894,8 +2894,14 @@ public class TelemetryUnitTests : BaseUnitTest
             TelemetryAuthenticationMethod.GenerateToken,
             12,
             Result
-                .Fail("verification required")
+                .Fail<PlexSignInCommandResult>("verification required")
                 .WithError(new PlexError("verification required") { Code = PlexErrorCodes.EnterVerificationCode })
+                .AddPlex401UnauthorizedError()
+        );
+        telemetry.PlexAuthenticationProcessed(
+            TelemetryAuthenticationMethod.GenerateToken,
+            12,
+            Result.Fail<PlexSignInCommandResult>("unauthorized").AddPlex401UnauthorizedError()
         );
         telemetry.PlexAuthenticationProcessed(
             TelemetryAuthenticationMethod.GenerateToken,
@@ -2926,6 +2932,7 @@ public class TelemetryUnitTests : BaseUnitTest
                 nameof(TelemetryOutcome.Cancelled),
                 nameof(TelemetryOutcome.Succeeded),
                 nameof(TelemetryOutcome.NotRequired),
+                nameof(TelemetryOutcome.Rejected),
                 nameof(TelemetryOutcome.Rejected),
                 nameof(TelemetryOutcome.Cancelled),
                 nameof(TelemetryOutcome.Cancelled),

@@ -227,6 +227,102 @@ public class RefreshPlexAccountAccessEndpointIntegrationTestsIntegrationTests : 
     }
 
     [Test]
+    [Arguments("bulk")]
+    [Arguments("disabled")]
+    [Arguments("missing")]
+    public async Task ShouldRefreshOnlySelectedAccounts_WhenDisabledAccountSharesAccess(string selection)
+    {
+        var validations = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var container = await CreateContainer(22457, config =>
+        {
+            config.DatabaseOptions = x =>
+            {
+                x.PlexAccountCount = 2;
+                x.PlexServerCount = 1;
+                x.PlexMovieLibraryCount = 1;
+            };
+            config.HttpClientOptions = (handler, _) =>
+                handler
+                    .SetupRequest(HttpMethod.Get, "https://plex.tv/api/v2/user")
+                    .ReturnsAsync(
+                        (HttpRequestMessage request, CancellationToken _) =>
+                        {
+                            validations.Enqueue(request.Headers.GetValues("X-Plex-Token").Single());
+                            return FakePlexApiData.GetPlexUnauthorizedResponseMessage(request);
+                        }
+                    );
+        });
+        using var client = container.GetApiClient();
+        await client.SignIn();
+        using var db = container.DbContext;
+        var disabledId = await db.PlexAccounts.MaxAsync(x => x.Id, CancellationToken);
+        await db
+            .PlexAccounts.Where(x => x.Id == disabledId)
+            .ExecuteUpdateAsync(p => p.SetProperty(x => x.IsEnabled, false), CancellationToken);
+        var accounts = await db.PlexAccounts.AsNoTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        accounts.Select(x => (x.IsValidated, x.IsEnabled)).ShouldBe([(true, true), (true, false)]);
+        accounts[1].GetAuthToken.ShouldNotBe(accounts[0].GetAuthToken);
+        var server = await db.PlexServers.SingleAsync(CancellationToken);
+        var library = await db.PlexLibraries.SingleAsync(CancellationToken);
+        var target = selection switch
+        {
+            "bulk" => accounts[0],
+            "disabled" => accounts[1],
+            _ => null,
+        };
+        var requested = selection switch
+        {
+            "bulk" => 0,
+            "disabled" => accounts[1].Id,
+            _ => accounts[1].Id + 1,
+        };
+        var hub = (MockNotificationHubService)container.Resolve<INotificationHubService>();
+        var previousRefreshes = hub.RefreshNotificationList.Count;
+
+        var response = await client.GETAsync<
+            RefreshPlexAccountAccessEndpoint,
+            RefreshPlexAccountAccessEndpointRequest,
+            ResultDTO<List<RefreshPlexAccountAccessRapportDTO>>
+        >(new RefreshPlexAccountAccessEndpointRequest(requested));
+
+        response.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (response.Result.StatusCode, response.Result.IsSuccess, response.Result.Errors.Count).ShouldBe((200, true, 0));
+        var reports = response.Result.Value.ShouldNotBeNull();
+        if (target is null)
+        {
+            reports.ShouldBeEmpty();
+            validations.ShouldBeEmpty();
+            hub.RefreshNotificationList.Skip(previousRefreshes).ShouldBeEmpty();
+        }
+        else
+        {
+            validations.ToArray().ShouldBe([target.GetAuthToken]);
+            var report = reports.Single();
+            (report.PlexAccountId, report.PlexAccountName).ShouldBe((target.Id, target.DisplayName));
+            var revoked = report.Access.Single();
+            (revoked.PlexServerId, revoked.State).ShouldBe((server.Id, PlexAccessState.Revoked));
+            var lost = revoked.LibraryAccess.Single();
+            (lost.PlexServerId, lost.PlexLibraryId, lost.State).ShouldBe(
+                (server.Id, library.Id, PlexAccessState.Revoked)
+            );
+        }
+        using var after = container.DbContext;
+        var saved = await after.PlexAccounts.AsNoTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        saved
+            .Select(x => (x.Id, x.IsEnabled, x.IsValidated, x.ValidatedAt))
+            .ShouldBe(
+                accounts.Select(x => (x.Id, x.IsEnabled, x.Id != target?.Id, x.Id == target?.Id ? null : x.ValidatedAt))
+            );
+        var survivors = accounts.Where(x => x.Id != target?.Id).ToList();
+        var grants = await after.PlexAccountServers.OrderBy(x => x.PlexAccountId).ToListAsync(CancellationToken);
+        grants.Select(x => (x.PlexAccountId, x.PlexServerId)).ShouldBe(survivors.Select(x => (x.Id, server.Id)));
+        var links = await after.PlexAccountLibraries.OrderBy(x => x.PlexAccountId).ToListAsync(CancellationToken);
+        links
+            .Select(x => (x.PlexAccountId, x.PlexServerId, x.PlexLibraryId))
+            .ShouldBe(survivors.Select(x => (x.Id, server.Id, library.Id)));
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task ShouldCancelQueuedSyncOnlyAfterLastGrantIsLost_WhenOneAccountIsRejected(bool shared)

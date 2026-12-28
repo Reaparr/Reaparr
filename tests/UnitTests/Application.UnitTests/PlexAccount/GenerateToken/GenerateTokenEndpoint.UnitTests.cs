@@ -8,17 +8,20 @@ public class GenerateTokenEndpointUnitTests
     >
 {
     [Test]
-    public async Task ShouldGenerateToken_WhenSignInIsSuccessful()
+    [Arguments("")]
+    [Arguments("123456")]
+    public async Task ShouldGenerateToken_WhenSignInIsSuccessful(string verificationCode)
     {
         // Arrange
-        var seed = await SetupDatabase(2305, config => config.PlexAccountCount = 1);
-        var plexAccount = await IDbContext.PlexAccounts.FirstAsync(CancellationToken);
+        await SetupDatabase(2305, config => config.PlexAccountCount = 2);
+        var plexAccount = await IDbContext.PlexAccounts.OrderBy(x => x.Id).LastAsync(CancellationToken);
+        const string generated = "generated-token";
 
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<PlexSignInCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() =>
             {
-                var x = FakeData.GetPlexAccount(seed).Generate();
+                var x = plexAccount;
                 return Result.Ok(
                     new PlexSignInCommandResult
                     {
@@ -29,7 +32,7 @@ public class GenerateTokenEndpointUnitTests
                         Title = x.Title,
                         PlexId = x.PlexId,
                         Uuid = x.Uuid,
-                        AuthenticationToken = x.AuthenticationToken,
+                        AuthenticationToken = generated,
                         IsValidated = x.IsValidated,
                         ValidatedAt = x.ValidatedAt,
                         Is2Fa = x.Is2Fa,
@@ -40,7 +43,7 @@ public class GenerateTokenEndpointUnitTests
 
         // Act
         var endpointResult = await TestEndpointHandleAsync(
-            new GeneratePlexTokenEndpointRequest { PlexAccountId = plexAccount.Id, VerificationCode = "" }
+            new GeneratePlexTokenEndpointRequest { PlexAccountId = plexAccount.Id, VerificationCode = verificationCode }
         );
         var result = endpointResult.Response;
 
@@ -50,23 +53,46 @@ public class GenerateTokenEndpointUnitTests
         var value = result.Value;
         value.ShouldNotBeNull();
         value.IsUnAuthorized.ShouldBeFalse();
-        var authToken = value.PlexAuthToken;
-        authToken.ShouldNotBeEmpty();
-        authToken.ShouldNotBe(plexAccount.AuthenticationToken);
+        value.NeedsVerificationCode.ShouldBeFalse();
+        value.PlexAuthToken.ShouldBe(generated);
+        (endpointResult.StatusCode, result.StatusCode, result.Errors.Count).ShouldBe((200, 200, 0));
+        var expectedCode = verificationCode == string.Empty ? plexAccount.VerificationCode : verificationCode;
+        Mock.Mock<ICommandExecutor>()
+            .Verify(
+                x =>
+                    x.Send(
+                        It.Is<PlexSignInCommand>(c =>
+                            c.Username == plexAccount.Username
+                            && c.Password == plexAccount.Password
+                            && c.ClientId == plexAccount.ClientId
+                            && c.VerificationCode == expectedCode
+                        ),
+                        CancellationToken
+                    ),
+                Times.Once()
+            );
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        var saved = await IDbContext.PlexAccounts.SingleAsync(x => x.Id == plexAccount.Id, CancellationToken);
+        (saved.AuthenticationToken, saved.VerificationCode, saved.Is2Fa).ShouldBe(
+            (plexAccount.AuthenticationToken, plexAccount.VerificationCode, plexAccount.Is2Fa)
+        );
     }
 
     [Test]
-    public async Task ShouldReturnAVerificationCodeResponse_WhenThePlexAPIRespondsWithA2faResponse()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldReturnAVerificationCodeResponse_WhenThePlexAPIRespondsWithA2faResponse(bool unauthorized)
     {
         // Arrange
         await SetupDatabase(232432, config => config.PlexAccountCount = 1);
         var plexAccount = await IDbContext.PlexAccounts.FirstAsync(CancellationToken);
 
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<PlexSignInCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(
-                Result.Fail(new PlexError("Enter verification code") { Code = PlexErrorCodes.EnterVerificationCode })
-            );
+        var failure = Result.Fail<PlexSignInCommandResult>(
+            new PlexError("Enter verification code") { Code = PlexErrorCodes.EnterVerificationCode }
+        );
+        if (unauthorized)
+            failure.AddPlex401UnauthorizedError();
+        Mock.SetupCommand(It.IsAny<PlexSignInCommand>).ReturnsAsync(failure);
 
         // Act
         var endpointResult = await TestEndpointHandleAsync(
@@ -82,18 +108,35 @@ public class GenerateTokenEndpointUnitTests
         value.IsUnAuthorized.ShouldBeFalse();
         value.NeedsVerificationCode.ShouldBeTrue();
         value.PlexAuthToken.ShouldBeEmpty();
+        (endpointResult.StatusCode, result.StatusCode, result.Errors.Count).ShouldBe((200, 200, 0));
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x =>
+                    x.PlexAuthenticationProcessed(
+                        TelemetryAuthenticationMethod.GenerateToken,
+                        plexAccount.Id,
+                        failure,
+                        null
+                    ),
+                Times.Once()
+            );
     }
 
     [Test]
-    public async Task ShouldNotReturnA401Response_WhenThePlexAPIRespondsWithA401Response()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldNotReturnA401Response_WhenThePlexAPIRespondsWithA401Response(bool plexRejection)
     {
         // Arrange
         await SetupDatabase(433222, config => config.PlexAccountCount = 1);
         var plexAccount = await IDbContext.PlexAccounts.FirstAsync(CancellationToken);
 
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<PlexSignInCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Fail(new PlexError("Unauthorized")).Add401UnauthorizedError());
+        var failure = Result.Fail<PlexSignInCommandResult>(new PlexError("Unauthorized"));
+        if (plexRejection)
+            failure.AddPlex401UnauthorizedError();
+        else
+            failure.Add401UnauthorizedError();
+        Mock.SetupCommand(It.IsAny<PlexSignInCommand>).ReturnsAsync(failure);
 
         // Act
         var endpointResult = await TestEndpointHandleAsync(
@@ -109,6 +152,22 @@ public class GenerateTokenEndpointUnitTests
         value.IsUnAuthorized.ShouldBeTrue();
         value.NeedsVerificationCode.ShouldBeFalse();
         value.PlexAuthToken.ShouldBeEmpty();
+        (endpointResult.StatusCode, result.StatusCode, result.Errors.Count).ShouldBe((200, 200, 0));
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x =>
+                    x.PlexAuthenticationProcessed(
+                        TelemetryAuthenticationMethod.GenerateToken,
+                        plexAccount.Id,
+                        failure,
+                        null
+                    ),
+                Times.Once()
+            );
+        var saved = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
+        (saved.AuthenticationToken, saved.IsValidated, saved.ValidatedAt).ShouldBe(
+            (plexAccount.AuthenticationToken, plexAccount.IsValidated, plexAccount.ValidatedAt)
+        );
     }
 
     [Test]
