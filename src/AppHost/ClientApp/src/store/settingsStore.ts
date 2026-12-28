@@ -99,6 +99,7 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 	};
 	const state = reactive<SettingsModelDTO>(cloneDeep(defaultState));
 	const loaded = ref(false);
+	const telemetryEnabled = ref<boolean | undefined>(undefined);
 	let settingsUpdated = new Subject<SettingsModelDTO>();
 	let settingsUpdatedSubscription: Subscription | null = null;
 	let unsubscribeStoreChanges: (() => void) | null = null;
@@ -149,6 +150,7 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 		saveSettings: (): Observable<SettingsModelDTO | null> => serializeSettingsWrite(() => settingsApi.updateUserSettingsEndpoint(state).pipe(switchMap((settingsResult) => of(settingsResult?.value ?? null)), tap((settings) => {
 			if (settings) {
 				actions.setSettingsState(settings);
+				set(telemetryEnabled, !settings.generalSettings.telemetryDisabledByEnvironment && settings.generalSettings.shareUsageAndErrorReports);
 			}
 		}))),
 		saveDownloadSchedule(schedule: DownloadScheduleDTO): Observable<boolean> {
@@ -234,6 +236,7 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 		},
 		$reset() {
 			set(loaded, false);
+			set(telemetryEnabled, undefined);
 			refreshSubscription?.unsubscribe();
 			tearDownAutoSave();
 			confirmedSettings = undefined;
@@ -257,6 +260,7 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 		try {
 			actions.setSettingsState(merged);
 			set(loaded, true);
+			set(telemetryEnabled, !confirmedSettings.generalSettings.telemetryDisabledByEnvironment && confirmedSettings.generalSettings.shareUsageAndErrorReports);
 		} finally {
 			applyingSnapshot = false;
 		}
@@ -343,6 +347,7 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 		} else {
 			confirmedSettings = submitted;
 		}
+		set(telemetryEnabled, !confirmedSettings.generalSettings.telemetryDisabledByEnvironment && confirmedSettings.generalSettings.shareUsageAndErrorReports);
 	}
 
 	function serializeSettingsWrite<T>(operationFactory: () => Observable<T>): Observable<T> {
@@ -411,6 +416,7 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 			return mode === 'alias' && id && id > 0 ? nameAlias(category, id) : '**MASKED**';
 		},
 		hasLoadedSettings: computed(() => get(loaded)),
+		isTelemetryEnabled: computed(() => get(telemetryEnabled)),
 		getMediaQuerySettingsChanged: () => mediaQuerySettingsChanged.asObservable(),
 		confirmedDownloadSchedule: computed(() => state.downloadManagerSettings.downloadSchedule),
 		debugMode: computed(() => state.debugSettings.debugModeEnabled),

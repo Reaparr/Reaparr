@@ -1,8 +1,9 @@
-import type { CaptureResult, CapturedNetworkRequest } from 'posthog-js';
+import client, { type CaptureResult, type CapturedNetworkRequest, type PostHogConfig } from 'posthog-js';
 import type { Router } from 'vue-router';
+import type { Subscription } from 'rxjs';
 import { watch } from 'vue';
 import { telemetryApi } from '@api';
-import { useGlobalStore } from '@store';
+import { useGlobalStore, useSettingsStore } from '@store';
 import type { BrowserTelemetryBootstrapDTO } from '@dto';
 import { defineNuxtPlugin } from '#app';
 import { createTelemetry } from '@composables/telemetry/createTelemetry';
@@ -521,30 +522,47 @@ function getBackendHostname(baseUrl: string): string | undefined {
 
 export default defineNuxtPlugin({
 	name: 'reaparr-telemetry',
-	dependsOn: ['posthog-client'],
 	setup(nuxtApp) {
-		const moduleClient = usePostHog();
-		nuxtApp.provide('telemetry', createTelemetry(moduleClient?.__loaded ? moduleClient : undefined));
-		if (!moduleClient?.__loaded) return;
-		const client = moduleClient;
-		// Stored consent from an earlier document must not admit anonymous startup events.
-		client.opt_out_capturing();
+		let activeIdentity: string | undefined;
+		nuxtApp.provide('telemetry', createTelemetry({
+			capture: (event, properties) => activeIdentity ? client.capture(event, properties) : undefined,
+		}));
+		const { publicKey, host, uiHost } = useRuntimeConfig().public.posthog;
+		if (!publicKey) return;
 
 		const router = nuxtApp.$router as Router;
 		const globalStore = useGlobalStore();
-		let activeIdentity: string | undefined;
+		const settingsStore = useSettingsStore();
 
-		// Native collectors remain opt-out until the public startup bootstrap supplies the existing UUID.
-		// Keep captured DOM text/attributes masked while retaining structural interaction metadata.
-		client.set_config({
-			// Install in the browser: Nuxt serializes the module's clientConfig as runtime data.
+		// Even a previously opted-in SDK can request remote configuration at init. Wait for Reaparr first.
+		const config: Partial<PostHogConfig> = {
+			api_host: host,
+			ui_host: uiHost,
+			capture_pageview: false,
+			capture_exceptions: false,
+			capture_performance: { web_vitals: true },
+			autocapture: false,
+			disable_session_recording: true,
+			advanced_disable_feature_flags: true,
+			disable_surveys: true,
+			disable_surveys_automatic_display: true,
+			disable_product_tours: true,
+			disable_web_experiments: true,
+			disable_conversations: true,
+			opt_out_capturing_by_default: true,
+			person_profiles: 'identified_only',
+			tracing_headers: [],
+			disable_capture_url_hashes: false,
+			ip: true,
+			save_referrer: false,
+			save_campaign_params: false,
 			rewriteRequestPath: (url) => {
 				url.pathname = url.pathname
 					.replace(/\/e\/i\/v0\/e\/$/, '/e/submit/')
 					.replace(/\/e\/e\/$/, '/e/submit-batch/');
 				return url;
 			},
-			before_send: (result) => sanitizeCapture(result, router),
+			before_send: (result) => activeIdentity ? sanitizeCapture(result, router) : null,
 			mask_all_text: true,
 			mask_all_element_attributes: true,
 			session_recording: {
@@ -564,9 +582,12 @@ export default defineNuxtPlugin({
 				// Quasar's combined stylesheet exceeds rrweb's default 10,000-rule budget.
 				inlineStylesheetBudgetRules: 20000,
 			},
-		});
+		};
 
 		function enableCapture(bootstrap: BrowserTelemetryBootstrapDTO): void {
+			if (activeIdentity === bootstrap.distinctId) return;
+			if (client.__loaded) client.set_config(config);
+			else client.init(publicKey, config);
 			const identityChanged = client.get_distinct_id() !== bootstrap.distinctId;
 			if (identityChanged) client.reset();
 			client.unregister('environment');
@@ -583,6 +604,7 @@ export default defineNuxtPlugin({
 				$process_person_profile: true,
 				$geoip_disable: false,
 			});
+			activeIdentity = bootstrap.distinctId;
 			client.opt_in_capturing({ captureEventName: false });
 			const releaseProperties = { $app_version: bootstrap.releaseVersion, build_date: bootstrap.buildDate };
 			if (identityChanged) client.identify(bootstrap.distinctId, releaseProperties);
@@ -592,24 +614,58 @@ export default defineNuxtPlugin({
 			client.set_config({ tracing_headers: backendHostname ? [backendHostname] : [] });
 			client.startExceptionAutocapture(exceptionAutocaptureConfig);
 			client.startSessionRecording();
-			activeIdentity = bootstrap.distinctId;
 			client.capture('$pageview');
 		}
 
-		let bootstrapRequestStarted = false;
+		let bootstrapSubscription: Subscription | undefined;
+
+		function disableCapture(): void {
+			bootstrapSubscription?.unsubscribe();
+			bootstrapSubscription = undefined;
+			if (!activeIdentity) return;
+			activeIdentity = undefined;
+			client.opt_out_capturing();
+			client.stopSessionRecording();
+			client.stopExceptionAutocapture();
+			client.set_config({
+				autocapture: false,
+				capture_pageleave: false,
+				capture_exceptions: false,
+				capture_performance: false,
+				disable_session_recording: true,
+				rageclick: false,
+				capture_dead_clicks: false,
+				capture_heatmaps: false,
+				tracing_headers: [],
+			});
+		}
+
+		function refreshBootstrap(): void {
+			if (!globalStore.config.baseUrl) return;
+			bootstrapSubscription?.unsubscribe();
+			bootstrapSubscription = telemetryApi.getBrowserTelemetryBootstrapEndpoint({ handleErrorsLocally: true }).subscribe({
+				next: (result) => {
+					if (result.isSuccess && result.value?.distinctId) enableCapture(result.value);
+					else disableCapture();
+				},
+				error: disableCapture,
+			});
+		}
+
 		watch(
 			() => globalStore.config.baseUrl,
 			(baseUrl) => {
-				if (!baseUrl || bootstrapRequestStarted) return;
-				bootstrapRequestStarted = true;
-				telemetryApi.getBrowserTelemetryBootstrapEndpoint({ handleErrorsLocally: true }).subscribe({
-					next: (result) => {
-						if (result.isSuccess && result.value) enableCapture(result.value);
-					},
-					error: () => undefined,
-				});
+				if (baseUrl) refreshBootstrap();
 			},
 			{ immediate: true, flush: 'sync' },
+		);
+
+		watch(
+			() => settingsStore.isTelemetryEnabled,
+			(enabled) => {
+				if (enabled === false) disableCapture();
+				else if (enabled === true && !activeIdentity) refreshBootstrap();
+			},
 		);
 
 		router.afterEach((to, from, failure) => {
