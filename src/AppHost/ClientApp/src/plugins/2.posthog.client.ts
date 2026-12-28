@@ -83,6 +83,11 @@ function isCredentialProperty(name: string): boolean {
 	return key.endsWith('token') || key.endsWith('apikey') || credentialPropertyNames[key] === true;
 }
 
+function isSensitiveQueryParam(name: string): boolean {
+	const key = normalizedPropertyName(name);
+	return key === 'q' || key === 'query' || key === 'search' || key === 'filter' || key === 'directory' || key.endsWith('path');
+}
+
 function hasPlexAccountContext(element?: Element): boolean {
 	if (!element) return false;
 	const ownContext = element.getAttribute('data-cy');
@@ -107,10 +112,10 @@ function looksLikeUrl(value: string): boolean {
 		|| trimmed.startsWith('#');
 }
 
-/** Redact credential parameters without dropping repeated diagnostic values or nested URLs. */
+/** Redact credential, account, search, and path parameters without dropping repeated diagnostic values or nested URLs. */
 function redactParameters(parameters: URLSearchParams): void {
 	for (const key of [...parameters.keys()]) {
-		if (isCredentialProperty(key) || plexAccountPropertyNames[normalizedPropertyName(key)]) {
+		if (isCredentialProperty(key) || plexAccountPropertyNames[normalizedPropertyName(key)] || isSensitiveQueryParam(key)) {
 			parameters.set(key, '[redacted]');
 			continue;
 		}
