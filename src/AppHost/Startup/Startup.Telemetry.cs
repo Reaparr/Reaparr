@@ -26,6 +26,7 @@ public static partial class Startup
 
                 options.HostUrl = new Uri(appBuildInfo.TelemetryHost, UriKind.Absolute);
                 options.ProjectToken = appBuildInfo.TelemetryProjectToken;
+                options.BeforeSend = Telemetry.SanitizeExceptionEvent;
             });
         services.AddPostHog();
 

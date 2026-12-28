@@ -80,14 +80,16 @@ Before reducing coverage further, name the question that remains answerable and 
 
 ## Identity, configuration, and privacy
 
+**Diagnostic usefulness is a requirement of every privacy change**, including exception reporting, HTTP tracing and operational logs. Remove sensitive values while retaining as much safe evidence as possible. A maintainer or AI agent should be able to identify what failed, locate the relevant code in the affected release and follow the operation across errors, traces and logs. Preserve native PostHog stack rendering and source-map resolution. When free text or raw values are unsafe, prefer typed error codes, route templates, timings and readable log templates with safe structured fields. State any remaining diagnostic loss explicitly; never restore sensitive data to close a gap.
+
 - Preserve the existing UUID returned by `IUserService.GetTelemetryId`. `Boot` initializes telemetry after the application account is ready; the facade caches the ID rather than querying per event. Do not substitute a Plex account ID, runtime ID, or new anonymous identity.
 - Ingestion host/token are immutable build configuration. Preserve `HasValidTelemetry` eligibility and non-transmitting unconfigured builds across analytics, logs, and traces. Do not introduce runtime ingestion overrides.
 - Current configuration belongs in native person properties; history and effective operation context belong on events/spans. Initialization publishes the current settings snapshot; the existing `SettingsUpdated` signal refreshes properties and emits `SettingsChanged`.
 - Use existing DTOs/mutation owners. Snapshot values are actual non-secret values, including names, IDs, URLs, paths, and IPs where applicable—not non-default booleans, hashes, or anonymized substitutes. Preserve structured values and explicit false/zero/null values where the DTO contract includes them.
 - Do not add a per-setting enum/default registry or a second settings comparison model. The existing publication path is signal-driven, not proof of a field-level diff or no-op suppression. Changing those semantics requires an explicit task.
 - Inspect DTO projection and mutable-state timing when adding settings fields; publish committed state, not a reused mutable 'before' object. Credentials must be deliberately excluded from new analytics, profile, exception-context, and replay payloads.
-- Preserve current Serilog/`IsUnmasked` behavior, including export. Operational logs may contain sensitive values under the maintainer's accepted policy; do not add a separate always-masked remote sink or silently rewrite native exception messages.
-- Frontend/browser SDK and replay are a later boundary. Preserve backend session correlation; do not implement browser work incidentally. The agreed replay direction is every eligible session with inputs and credential-bearing UI masked.
+- Preserve current Serilog/`IsUnmasked` behavior, including export. Native PostHog exception filtering does not rewrite local exceptions, logs or Seq events.
+- Browser capture and replay have separate masking boundaries. Preserve backend session correlation; do not implement browser work incidentally.
 
 ## Correlation and native error ownership
 
@@ -96,6 +98,8 @@ Before reducing coverage further, name the question that remains answerable and 
 Quartz helpers carry traceparent, tracestate, and session context in existing job metadata. `BeginJob` starts a consumer activity from that parent and enriches log context with job key/fire-instance identity. Unparented jobs must not inherit the scheduler's unrelated ambient activity; disposable scopes restore context. Retain existing task IDs, library IDs, refresh-run IDs, and operation identities rather than introducing a second correlation system.
 
 Unexpected exceptions use native SDK exception capture through the facade. Expected rejection/cancellation is an outcome, not automatically an error-tracking exception. Request middleware preserves the original exception and excludes ordinary request-abort cancellation. Automatic HTTP instrumentation does not separately record exceptions where explicit error ownership is configured; preserve the ingestion-host exclusion to avoid tracing telemetry's own outbound traffic.
+
+Keep `Telemetry.SanitizeExceptionEvent` registered as the SDK's `BeforeSend` hook. The facade selects application properties; remove sensitive SDK fields from outbound `$exception` events in place rather than rebuilding the native schema. Preserve types and causes, ordered application and dependency frames (`in_app` distinguishes Reaparr), source basenames and positions, operation, HTTP status and correlation. Prefer typed failure details such as HRESULT, network error categories and JSON offsets over free text. Use matched route templates only, never the raw request path. Exclude messages, free-form stacks, absolute paths, source excerpts and arbitrary data throughout the chain, including account failures. Review new fields on SDK upgrades and check the serialized native batch when changing the SDK or filter.
 
 Before diagnosing a missing span, check `Startup.Telemetry.cs`. The proxy path and outbound ingestion/asset destinations are excluded. `RoutineRequestProcessor` removes account-sensitive URL data and suppresses selected fast, successful GET/HEAD spans (including scheduled identity probes, polling, health and static assets). Do not generalize that filter to slow or failed operations.
 

@@ -85,7 +85,7 @@ public class TelemetryContextMiddlewareUnitTests : BaseUnitTest
         var cancellation = new OperationCanceledException("transport aborted");
         var context = new DefaultHttpContext { RequestAborted = new CancellationToken(requestCancelled) };
         context.Request.Method = HttpMethods.Get;
-        context.Request.Path = "/api/work";
+        context.Request.Path = "/api/work/private-unmatched-path";
         var middleware = new TelemetryContextMiddleware(_ => Task.FromException(cancellation));
 
         // Act
@@ -103,7 +103,7 @@ public class TelemetryContextMiddlewareUnitTests : BaseUnitTest
         thrown.ShouldBeSameAs(cancellation);
         Mock.Mock<ITelemetry>()
             .Verify(
-                x => x.HttpRequestFailed(cancellation, HttpMethods.Get, "/api/work"),
+                x => x.HttpRequestFailed(cancellation, HttpMethods.Get, null),
                 requestCancelled ? Times.Never() : Times.Once()
             );
     }

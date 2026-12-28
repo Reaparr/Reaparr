@@ -148,16 +148,15 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
     /// <summary>
     /// Captures an unexpected request exception with the HTTP method and matched route supplied by middleware.
     /// </summary>
-    public void HttpRequestFailed(Exception exception, string method, string? route) =>
-        Capture(
-            TelemetryProtocol.ExceptionEvent,
-            new Dictionary<string, object>
-            {
-                [TelemetryProperty.HttpMethod] = method,
-                [TelemetryProperty.HttpRoute] = route!,
-            },
-            exception: exception
-        );
+    public void HttpRequestFailed(Exception exception, string method, string? route)
+    {
+        var properties = new Dictionary<string, object> { [TelemetryProperty.HttpMethod] = method };
+        if (route is not null)
+            properties[TelemetryProperty.HttpRoute] = route.Contains(ApiRoutes.PlexAccountController, StringComparison.OrdinalIgnoreCase)
+                ? ApiRoutes.PlexAccountController
+                : route;
+        Capture(TelemetryProtocol.ExceptionEvent, properties, exception: exception);
+    }
 
     /// <summary>
     /// Enriches the current request activity and scoped logs with the cached identity and optional browser session.
@@ -325,22 +324,7 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
             if (exception is not null)
             {
                 Activity.Current?.SetStatus(ActivityStatusCode.Error);
-                // Account failures can embed names or credentials anywhere in the exception chain.
-                if (
-                    properties.GetValueOrDefault(TelemetryProperty.HttpRoute) is string route
-                    && route.Contains(ApiRoutes.PlexAccountController, StringComparison.OrdinalIgnoreCase)
-                )
-                {
-                    properties[TelemetryProperty.HttpRoute] = ApiRoutes.PlexAccountController;
-                    exception = new InvalidOperationException(exception.GetType().FullName);
-                }
-                else if (
-                    properties.GetValueOrDefault(TelemetryProperty.Stage) is nameof(TelemetryActivity.PlexAccessRefresh)
-                    || PlexAccountPrivacy.ContainsAccountData(exception)
-                )
-                    exception = new InvalidOperationException(exception.GetType().FullName);
-                else
-                    AddTextOnlyStackTraces(exception, properties);
+                AddExceptionDiagnostics(exception, properties);
                 return _client.CaptureException(exception, _telemetryId, properties, groups: null, flags: null);
             }
 
@@ -355,33 +339,6 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
                 );
         });
         return captureResult is { IsSuccess: true, Value: true };
-    }
-
-    private static void AddTextOnlyStackTraces(Exception exception, Dictionary<string, object> properties)
-    {
-        List<object>? traces = null;
-        Collect(exception, 0);
-        if (traces is not null)
-            properties[TelemetryProperty.ExceptionStackTraces] = traces;
-
-        void Collect(Exception current, int depth)
-        {
-            // Polly can set stack text without throwing the wrapper. PostHog only reads runtime frames.
-            if (current.TargetSite is null && current.StackTrace is { Length: > 0 } text)
-                (traces ??= []).Add(new { type = current.GetType().FullName, stack_trace = text });
-
-            // Match the native SDK's exception depth limit.
-            if (depth >= 4)
-                return;
-
-            if (current is AggregateException aggregate)
-            {
-                foreach (var inner in aggregate.InnerExceptions)
-                    Collect(inner, depth + 1);
-            }
-            else if (current.InnerException is { } cause)
-                Collect(cause, depth + 1);
-        }
     }
 
     /// <summary>

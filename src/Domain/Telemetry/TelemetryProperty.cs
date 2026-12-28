@@ -9,7 +9,6 @@ public static partial class TelemetryProperty
     public const string Action = "action";
     public const string Outcome = "outcome";
     public const string Stage = "stage";
-    public const string ExceptionStackTraces = "exception_stack_traces";
     public const string CallerFile = "caller_file";
     public const string CallerMember = "caller_member";
     public const string CallerLine = "caller_line";
@@ -55,4 +54,9 @@ public static partial class TelemetryProperty
     public const string HttpMethod = "http_method";
     public const string HttpRoute = "http_route";
     public const string HttpStatusCode = "http_status_code";
+    public const string HResult = "hresult";
+    public const string HttpRequestError = "http_request_error";
+    public const string SocketError = "socket_error";
+    public const string JsonLine = "json_line";
+    public const string JsonBytePosition = "json_byte_position";
 }

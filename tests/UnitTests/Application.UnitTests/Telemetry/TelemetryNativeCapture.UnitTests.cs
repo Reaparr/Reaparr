@@ -50,6 +50,8 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
             {
                 ProjectToken = "phc_test",
                 HostUrl = new Uri("https://telemetry.example.test"),
+                BeforeSend = Telemetry.SanitizeExceptionEvent,
+                SuperProperties = { ["retry_count"] = 2 },
                 EnableCompression = false,
             },
             httpClientFactory: factory.Object
@@ -84,7 +86,19 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
             .Start();
         const string session = "0197af2c-8533-71b3-a351-80da30db084a";
         activity.SetTag(TelemetryProtocol.SessionIdTag, session);
-        var exception = CreateException();
+        var formatFailure = Should.Throw<FormatException>(() => int.Parse("private-input-text", System.Globalization.CultureInfo.InvariantCulture));
+        var exception = new AggregateException(
+            CreateException(),
+            new HttpRequestException(
+                HttpRequestError.ConnectionError,
+                "private-request-text",
+                new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionRefused),
+                HttpStatusCode.ServiceUnavailable
+            ),
+            new JsonException("private-json-text", "$.private-field", 0, 37),
+            formatFailure
+        );
+        exception.Data["command"] = "private-command-text";
         var seed = new Seed(1824);
         var server = FakeData.GetPlexServer(seed).Generate();
         var connection = FakeData.GetPlexServerConnections(seed, plexServerId: server.Id).Generate();
@@ -223,19 +237,52 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
         error.GetProperty(TelemetryProtocol.SpanId).GetString().ShouldBe(activity.SpanId.ToHexString());
         error.GetProperty(TelemetryProtocol.SessionId).GetString().ShouldBe(session);
         error.GetProperty(TelemetryProperty.Stage).GetString().ShouldBe(nameof(TelemetryActivity.Download));
+        error.GetProperty("retry_count").GetInt32().ShouldBe(2);
         error.GetProperty("caller_file").GetString().ShouldBe("TelemetryNativeCapture.UnitTests.cs");
         error
             .GetProperty("caller_member")
             .GetString()
             .ShouldBe(nameof(ShouldExportNativeSettingsProfilesAndOriginalExceptionChains_WhenTelemetryIsConfigured));
         error.GetProperty("caller_line").GetInt32().ShouldBeGreaterThan(0);
-        var exceptions = error.GetProperty("$exception_list").EnumerateArray().ToArray();
+        error.GetProperty(TelemetryProperty.HttpStatusCode).GetInt32().ShouldBe(503);
+        error.GetProperty(TelemetryProperty.HResult).GetInt32().ShouldBe(exception.HResult);
+        error.GetProperty(TelemetryProperty.HttpRequestError).GetString().ShouldBe(nameof(HttpRequestError.ConnectionError));
+        error.GetProperty(TelemetryProperty.SocketError).GetString().ShouldBe(nameof(System.Net.Sockets.SocketError.ConnectionRefused));
+        error.GetProperty(TelemetryProperty.JsonLine).GetInt64().ShouldBe(0L);
+        error.GetProperty(TelemetryProperty.JsonBytePosition).GetInt64().ShouldBe(37L);
+        error.GetProperty(TelemetryProtocol.ExceptionType).GetString().ShouldBe(typeof(AggregateException).FullName);
+        var exceptions = error.GetProperty(TelemetryProtocol.ExceptionList).EnumerateArray().ToArray();
         exceptions
             .Select(item => item.GetProperty("type").GetString())
             .ShouldContain(typeof(InvalidOperationException).FullName);
         exceptions.Select(item => item.GetProperty("type").GetString()).ShouldContain(typeof(IOException).FullName);
-        error.GetRawText().ShouldContain("root-exception-text");
-        error.GetRawText().ShouldContain("inner-exception-text");
+        exceptions.Select(item => item.GetProperty("type").GetString()).ShouldContain(typeof(HttpRequestException).FullName);
+        foreach (var item in exceptions)
+            item.GetProperty("value").GetString().ShouldBe(item.GetProperty("type").GetString());
+        var cause = exceptions.Single(item => item.GetProperty("type").GetString() == typeof(InvalidOperationException).FullName);
+        cause.GetProperty("mechanism").GetProperty("type").GetString().ShouldBe("chained");
+        cause.GetProperty("stacktrace").GetProperty("type").GetString().ShouldBe("raw");
+        var frames = cause.GetProperty("stacktrace").GetProperty("frames").EnumerateArray().ToArray();
+        var sourceFrame = frames.Single(frame => frame.GetProperty("function").GetString() == nameof(CreateException));
+        sourceFrame.GetProperty("in_app").GetBoolean().ShouldBeTrue();
+        sourceFrame.GetProperty("platform").GetString().ShouldBe("custom");
+        sourceFrame.GetProperty("lang").GetString().ShouldBe("dotnet");
+        var formatFrames = exceptions
+            .Single(item => item.GetProperty("type").GetString() == typeof(FormatException).FullName)
+            .GetProperty("stacktrace").GetProperty("frames").EnumerateArray().ToArray();
+        formatFrames.ShouldContain(frame => !frame.GetProperty("in_app").GetBoolean()
+            && frame.GetProperty("module").GetString()!.StartsWith("System.", StringComparison.Ordinal));
+        formatFrames.ShouldContain(frame => frame.GetProperty("in_app").GetBoolean());
+        sourceFrame.GetProperty("filename").GetString().ShouldBe("TelemetryNativeCapture.UnitTests.cs");
+        sourceFrame.GetProperty("lineno").GetInt32().ShouldBeGreaterThan(0);
+        var payload = error.GetRawText();
+        foreach (var sensitive in new[]
+        {
+            "root-exception-text", "inner-exception-text", "private-request-text", "private-command-text",
+            "private-json-text", "private-field", "private-input-text",
+            "$exception_message", "$exception_personURL", "abs_path", "pre_context", "context_line", "post_context",
+        })
+            payload.ShouldNotContain(sensitive);
         Mock.Mock<IUserService>().Verify();
     }
 

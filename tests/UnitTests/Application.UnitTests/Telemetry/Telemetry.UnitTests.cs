@@ -1325,9 +1325,7 @@ public class TelemetryUnitTests : BaseUnitTest
         terminal.Status.ShouldBe(JobStatus.Failed);
         terminal.ErrorSummary.ShouldBe(failure.Message);
         var captured = captures.Single();
-        captured.Exception.Message.ShouldBe(failure.GetType().FullName);
-        captured.Exception.InnerException.ShouldBeNull();
-        captured.Properties.ShouldNotContainKey(TelemetryProperty.ExceptionStackTraces);
+        captured.Exception.ShouldBeSameAs(failure);
         var worker = captured.Activity.ShouldNotBeNull();
         worker.OperationName.ShouldBe(nameof(TelemetryActivity.PlexAccessRefresh));
         worker.Kind.ShouldBe(ActivityKind.Consumer);
@@ -1368,7 +1366,7 @@ public class TelemetryUnitTests : BaseUnitTest
     }
 
     [Test]
-    public async Task ShouldPreserveStackText_WhenNestedCancellationHasNoRuntimeFrames()
+    public async Task ShouldKeepStackTextLocal_WhenNestedCancellationHasNoRuntimeFrames()
     {
         // Arrange
         SetAppBuildInfo(build =>
@@ -1428,11 +1426,8 @@ public class TelemetryUnitTests : BaseUnitTest
         // Assert
         var properties = captured.ShouldNotBeNull();
         properties[TelemetryProperty.Stage].ShouldBe(nameof(TelemetryActivity.Download));
-        var traces = JsonSerializer.SerializeToElement(properties[TelemetryProperty.ExceptionStackTraces]);
-        var trace = traces.EnumerateArray().Single();
-        trace.GetProperty("type").GetString().ShouldBe(typeof(OperationCanceledException).FullName);
-        trace.GetProperty("stack_trace").GetString().ShouldBe(expectedStack);
-        trace.GetRawText().ShouldNotContain("Password=private");
+        properties.ShouldNotContainKey("exception_stack_traces");
+        wrapper.StackTrace.ShouldBe(expectedStack);
         user.Verify();
         client.Verify();
     }

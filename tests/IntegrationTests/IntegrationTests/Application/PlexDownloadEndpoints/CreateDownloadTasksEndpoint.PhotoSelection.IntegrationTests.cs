@@ -45,6 +45,7 @@ public class CreateDownloadTasksEndpointPhotoSelectionIntegrationTests : BaseInt
                     {
                         ProjectToken = buildInfo.TelemetryProjectToken,
                         HostUrl = new Uri(buildInfo.TelemetryHost),
+                        BeforeSend = Telemetry.SanitizeExceptionEvent,
                         EnableCompression = false,
                     },
                     httpClientFactory: factory.Object
