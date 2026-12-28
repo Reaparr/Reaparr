@@ -37,7 +37,7 @@ public class ValidatePlexServerConnectionEndpoint
         Description(x =>
             x.Produces(StatusCodes.Status200OK, typeof(ResultDTO<ServerIdentityDTO>))
                 .Produces(StatusCodes.Status400BadRequest, typeof(BaseResultDTO))
-                .Produces(StatusCodes.Status408RequestTimeout, typeof(BaseResultDTO))
+                .Produces(StatusCodes.Status504GatewayTimeout, typeof(BaseResultDTO))
                 .Produces(StatusCodes.Status500InternalServerError, typeof(BaseResultDTO))
         );
     }

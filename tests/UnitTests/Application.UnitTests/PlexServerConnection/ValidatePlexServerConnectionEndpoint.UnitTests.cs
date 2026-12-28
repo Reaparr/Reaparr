@@ -82,7 +82,7 @@ public class ValidatePlexServerConnectionEndpointUnitTests
     }
 
     [Test]
-    public async Task ShouldReturnRequestTimeout_WhenHttpIpv6ConnectionTimesOut()
+    public async Task ShouldReturnGatewayTimeout_WhenHttpIpv6ConnectionTimesOut()
     {
         const string url = "http://[2001:db8::42]:32400";
         var timeout = ResultExtensions
@@ -99,11 +99,13 @@ public class ValidatePlexServerConnectionEndpointUnitTests
         var response = await TestEndpointHandleAsync(new ValidatePlexServerConnectionEndpointRequest { Url = url });
 
         response.IsValid.ShouldBeTrue();
-        response.StatusCode.ShouldBe(StatusCodes.Status408RequestTimeout);
+        response.StatusCode.ShouldBe(StatusCodes.Status504GatewayTimeout);
         var result = response.Response.ShouldNotBeNull();
-        result.StatusCode.ShouldBe(StatusCodes.Status408RequestTimeout);
+        result.StatusCode.ShouldBe(StatusCodes.Status504GatewayTimeout);
         result.IsSuccess.ShouldBeFalse();
-        result.Errors.Single().Message.ShouldBe("Plex request timed out");
+        var error = result.Errors.Single();
+        error.Message.ShouldBe("Plex request timed out");
+        error.Metadata[ResultExtensions.StatusCodeName].ToString().ShouldBe("408");
         result.Successes.ShouldBeEmpty();
         result.Value.ShouldBeNull();
         executor.Verify();
