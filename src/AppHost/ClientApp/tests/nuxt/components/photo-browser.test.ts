@@ -292,7 +292,7 @@ describe('PhotoBrowser - unified route context', () => {
 		expect(navigation.replace).toHaveBeenCalledWith({ query: { view: 'folders' } });
 	});
 
-	test('Should retain original photo search telemetry while normalizing the navigation query', async () => {
+	test('Should omit photo search text from telemetry while normalizing the navigation query', async () => {
 		// Arrange
 		const query = '  "夏の  写真" café  ';
 		navigation.route.query = { view: 'assets' };
@@ -306,7 +306,11 @@ describe('PhotoBrowser - unified route context', () => {
 		// Act
 		await wrapper.get('[data-cy="test-submit-search"]').trigger('click');
 		// Assert
-		expect(searchCapture).toHaveBeenCalledWith('FrontendPhotoInteraction', expect.objectContaining({ query, library_id: 4 }));
+		expect(searchCapture).toHaveBeenCalledExactlyOnceWith('FrontendPhotoInteraction', {
+			action: 'Search',
+			library_id: 4,
+			has_query: true,
+		});
 		expect(navigation.replace).toHaveBeenCalledWith({ query: { view: 'assets', q: '"夏の  写真" café' } });
 	});
 
