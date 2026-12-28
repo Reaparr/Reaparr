@@ -197,21 +197,18 @@ public class GetAllMediaByTypeEndpointUnitTests
             )
             .Verifiable(Times.Once());
         MediaQueryTelemetryDTO? telemetryRequest = null;
-        string? telemetryFilter = null;
         Result<PlexMediaStatisticsDTO>? telemetryResult = null;
         Mock.Mock<ITelemetry>()
             .Setup(x =>
                 x.MediaQueryFinished(
                     It.IsAny<MediaQueryTelemetryDTO>(),
-                    It.IsAny<string?>(),
                     It.IsAny<Result<PlexMediaStatisticsDTO>>()
                 )
             )
-            .Callback<MediaQueryTelemetryDTO, string?, Result<PlexMediaStatisticsDTO>>(
-                (request, filter, result) =>
+            .Callback<MediaQueryTelemetryDTO, Result<PlexMediaStatisticsDTO>>(
+                (request, result) =>
                 {
                     telemetryRequest = request;
-                    telemetryFilter = filter;
                     telemetryResult = result;
                 }
             )
@@ -250,9 +247,8 @@ public class GetAllMediaByTypeEndpointUnitTests
         telemetryRequest.PlexLibraryId.ShouldBe(17);
         telemetryRequest.Page.ShouldBe(2);
         telemetryRequest.PageSize.ShouldBe(30);
-        telemetryRequest.Search.ShouldBe("  Alpha   Beta  ");
+        telemetryRequest.HasQuery.ShouldBeTrue();
         telemetryRequest.Sort.ShouldBe("title:desc");
-        telemetryFilter.ShouldBe(string.Empty);
         telemetryResult.ShouldNotBeNull().IsSuccess.ShouldBeTrue();
         telemetryResult.Errors.Count.ShouldBe(0);
         telemetryResult.Value.TotalCount.ShouldBe(2);

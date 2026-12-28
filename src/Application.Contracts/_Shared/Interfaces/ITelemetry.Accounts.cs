@@ -81,7 +81,7 @@ public partial interface ITelemetry
     /// <summary>
     /// Records a Plex server alias change.
     /// </summary>
-    void PlexServerAliasChanged(int serverId, string machineIdentifier, string alias);
+    void PlexServerAliasChanged(int serverId, bool hasAlias);
 
     /// <summary>
     /// Records a server inspection request.

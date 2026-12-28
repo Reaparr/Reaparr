@@ -9,7 +9,7 @@ public class GetDownloadPreviewEndpointUnitTests
     : BaseEndpointUnitTest<GetDownloadPreviewEndpoint, DownloadPreviewRequest, DownloadPreviewContainerDTO>
 {
     [Test]
-    public async Task ShouldProjectPreviewHierarchyAndCaptureActualReport_WhenPreviewSucceeds()
+    public async Task ShouldReturnPreviewHierarchyButCaptureOnlyTotals_WhenPreviewSucceeds()
     {
         // Arrange
         SetAppBuildInfo(build =>
@@ -210,27 +210,16 @@ public class GetDownloadPreviewEndpointUnitTests
             nameof(PlexMediaType.TvShow),
         ]);
         properties[TelemetryProperty.Downloads.DestinationFolderPathId].ShouldBe(17);
-        properties[TelemetryProperty.Downloads.CustomDestinationFolderPath].ShouldBe("/downloads");
+        properties[TelemetryProperty.Downloads.IsCustomDestination].ShouldBe(true);
+        properties.ShouldNotContainKey("custom_destination_folder_path");
         properties[TelemetryProperty.Downloads.PreviewCount].ShouldBe(2);
         properties[TelemetryProperty.Downloads.PreviewTotalSize].ShouldBe(movie.Size + show.Size);
         properties[TelemetryProperty.Downloads.PreviewTotalChildren].ShouldBe(movie.ChildCount + show.ChildCount);
-        var report = (
-            (IEnumerable<Dictionary<string, object>>)properties[TelemetryProperty.Downloads.Report]
-        ).ToArray();
-        report
-            .Select(x =>
-                (
-                    (int)x[TelemetryProperty.Downloads.ReportId],
-                    (string)x[TelemetryProperty.Downloads.ReportTitle],
-                    (long)x[TelemetryProperty.Downloads.ReportSize],
-                    (int)x[TelemetryProperty.Downloads.ReportChildCount],
-                    (string)x[TelemetryProperty.Downloads.ReportMediaType]
-                )
-            )
-            .ShouldBe([
-                (movie.Id, movie.Title, movie.Size, movie.ChildCount, movie.MediaType.ToString()),
-                (show.Id, show.Title, show.Size, show.ChildCount, show.MediaType.ToString()),
-            ]);
+        properties.ShouldNotContainKey("report");
+        var payload = JsonSerializer.Serialize(properties);
+        payload.ShouldNotContain(movie.Title);
+        payload.ShouldNotContain(show.Title);
+        payload.ShouldNotContain(request.CustomDestinationFolderPath);
         Mock.Mock<ICommandExecutor>().Verify();
         user.Verify();
         client.Verify();
@@ -249,7 +238,7 @@ public class GetDownloadPreviewEndpointUnitTests
     }
 
     [Test]
-    public async Task ShouldReturnNoOpPreviewAndCaptureEmptyReport_WhenNoMediaIsEligible()
+    public async Task ShouldReturnNoOpPreviewAndCaptureZeroTotals_WhenNoMediaIsEligible()
     {
         // Arrange
         SetAppBuildInfo(build =>
@@ -355,12 +344,12 @@ public class GetDownloadPreviewEndpointUnitTests
         ((IEnumerable<string>)properties[TelemetryProperty.Downloads.SelectedMediaTypes]).ShouldBe([
             nameof(PlexMediaType.Movie),
         ]);
-        properties[TelemetryProperty.Downloads.CustomDestinationFolderPath].ShouldBe(string.Empty);
+        properties[TelemetryProperty.Downloads.IsCustomDestination].ShouldBe(false);
         properties.ContainsKey(TelemetryProperty.Downloads.DestinationFolderPathId).ShouldBeFalse();
         properties[TelemetryProperty.Downloads.PreviewCount].ShouldBe(0);
         properties[TelemetryProperty.Downloads.PreviewTotalSize].ShouldBe(0L);
         properties[TelemetryProperty.Downloads.PreviewTotalChildren].ShouldBe(0);
-        ((IEnumerable<Dictionary<string, object>>)properties[TelemetryProperty.Downloads.Report]).ShouldBeEmpty();
+        properties.ShouldNotContainKey("report");
         Mock.Mock<ICommandExecutor>().Verify();
         user.Verify();
         client.Verify();
@@ -494,7 +483,7 @@ public class GetDownloadPreviewEndpointUnitTests
         properties.ContainsKey(TelemetryProperty.Downloads.PreviewCount).ShouldBeFalse();
         properties.ContainsKey(TelemetryProperty.Downloads.PreviewTotalSize).ShouldBeFalse();
         properties.ContainsKey(TelemetryProperty.Downloads.PreviewTotalChildren).ShouldBeFalse();
-        properties.ContainsKey(TelemetryProperty.Downloads.Report).ShouldBeFalse();
+        properties.ShouldNotContainKey("report");
         Mock.Mock<ICommandExecutor>().Verify();
         user.Verify();
         client.Verify();
@@ -535,15 +524,7 @@ public class GetDownloadPreviewEndpointUnitTests
                     x.DownloadPreviewFinished(
                         It.IsAny<DownloadPreviewRequest>(),
                         It.IsAny<ResultBase>(),
-                        It.IsAny<
-                            IReadOnlyCollection<(
-                                int Id,
-                                string Title,
-                                long Size,
-                                int ChildCount,
-                                PlexMediaType MediaType
-                            )>
-                        >()
+                        It.IsAny<(int Count, long TotalSize, int TotalChildren)>()
                     ),
                 Times.Never()
             );

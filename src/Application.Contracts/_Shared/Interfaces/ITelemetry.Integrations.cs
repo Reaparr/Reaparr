@@ -65,7 +65,6 @@ public partial interface ITelemetry
     void TorrentMetadataGenerated(
         IntegrationIdentity integration,
         TorrentMetadataTelemetryDTO metadata,
-        string fileName,
         long fileSize,
         int pieceLength,
         int pieceCount
@@ -77,7 +76,6 @@ public partial interface ITelemetry
     void ExternalDownloadSubmissionProcessed(
         IntegrationIdentity integration,
         TorrentMetadataTelemetryDTO metadata,
-        string hashId,
         Result<DownloadTaskCreationReport>? creationResult,
         Result<int>? associationResult,
         TelemetryStage stage

@@ -238,7 +238,7 @@ public sealed partial class Telemetry
     }
 
     /// <inheritdoc/>
-    public void PlexServerAliasChanged(int serverId, string machineIdentifier, string alias)
+    public void PlexServerAliasChanged(int serverId, bool hasAlias)
     {
         Capture(
             TelemetryEvent.PlexServerChanged,
@@ -246,8 +246,7 @@ public sealed partial class Telemetry
             {
                 [TelemetryProperty.Action] = nameof(TelemetryAction.Alias),
                 [TelemetryProperty.ServerId] = serverId,
-                [TelemetryProperty.Accounts.MachineIdentifier] = machineIdentifier,
-                [TelemetryProperty.Accounts.Alias] = alias,
+                [TelemetryProperty.Accounts.HasAlias] = hasAlias,
             }
         );
     }
@@ -405,8 +404,6 @@ public sealed partial class Telemetry
         new()
         {
             [TelemetryProperty.Accounts.Id] = server.Id,
-            [TelemetryProperty.Accounts.Name] = server.Name,
-            [TelemetryProperty.Accounts.MachineIdentifier] = server.MachineIdentifier,
             [TelemetryProperty.Accounts.IsEnabled] = server.IsEnabled,
             [TelemetryProperty.Accounts.OwnedOverride] = server.OwnedOverride!,
             [TelemetryProperty.Accounts.Owned] = server.Owned,
@@ -422,9 +419,6 @@ public sealed partial class Telemetry
             [TelemetryProperty.Accounts.Id] = connection.Id,
             [TelemetryProperty.Accounts.PlexServerId] = connection.PlexServerId,
             [TelemetryProperty.Accounts.Protocol] = connection.Protocol,
-            [TelemetryProperty.Accounts.Address] = connection.Address,
-            [TelemetryProperty.Accounts.Port] = connection.Port,
-            [TelemetryProperty.Accounts.Url] = connection.Url,
             [TelemetryProperty.Accounts.IsCustom] = connection.IsCustom,
             [TelemetryProperty.Accounts.Local] = connection.Local,
             [TelemetryProperty.Accounts.Relay] = connection.Relay,

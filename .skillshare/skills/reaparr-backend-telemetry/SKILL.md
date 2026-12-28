@@ -45,12 +45,13 @@ PostHog's SDK/exporters own buffering, transport, batching, and delivery behavio
 
 Business callers inject `ITelemetry`, not build information, identity services, or native SDK clients solely to enrich telemetry. The facade owns shared enrichment.
 
-- Pass existing objects rather than unpacking their fields into long signatures. For example, external download submission takes the existing integration identity, `TorrentMetadataDTO`, creation result, and operation-specific context.
+- Pass existing objects rather than unpacking their fields into long signatures. For example, external download submission takes the existing integration identity, `TorrentMetadataTelemetryDTO`, creation and association results, and stage. Keep the hash and Plex part identifier in the business operation, not the telemetry DTO.
 - Pass the actual `Result<T>` when the payload determines outcome. Keep `ResultBase` when only result/error information matters. Avoid runtime generic-result casts and avoid manufacturing result copies solely for telemetry.
 - A typed token-auth overload already identifies token authentication; callers need not repeat a method enum.
 - Shared contracts must respect project dependencies. The existing `ValidatePlexTokenCommandResult` lives in `Application.Contracts`; referencing a DTO from a dependent project would create a cycle. Reuse shared contracts rather than inventing telemetry DTO hierarchies.
 - Use enums for event names and finite states/actions/stages. Use `TelemetryProperty`, `TelemetryProfileProperty`, and `TelemetryProtocol` constants for wire keys. Convert enum values to strings at projection/export boundaries, not at callers.
 - Passing an entity does not authorize whole-entity serialization. Select outgoing fields explicitly. Existing typed Sonarr/Radarr projections are preferable to adding a common abstraction merely to share assignments.
+- Explicit business events and download activity tags retain local IDs, finite categories, outcomes and exact measurements. Omit titles, filenames, paths, names, aliases, network addresses, URLs, machine identifiers, external resource and catalog IDs, hashes and individual preview rows. Keep one task GUID for single-task correlation; report counts for bulk selections, distinguishing requested tasks, resolved tasks, roots and newly created nodes.
 - Trust validated internal inputs. Do not add whitespace, range, null, or identity validation around simple telemetry calls. Semantic branches such as cancellation, no-op, partial completion, and credential exclusion are not input validation.
 - Keep containment at existing SDK/framework/settings-observer boundaries. Telemetry failure must not change a business result; do not spread try/catch or `Result.Try` around every projection/call.
 
@@ -68,11 +69,11 @@ The event-specific contract wins over a generic success/failure helper. A succes
 
 Low-noise boundaries:
 
-- `LibraryAccessChanged` consumes existing reconciliation reports after persistence. Include only `Granted`/`Revoked` rows; emit nothing for empty or Updated-only reports. Project final rows in one pass with actual server/library IDs, names, states, and grant/revoke counts. Keep suppression in the facade, not duplicated in callers; business reports/history remain unchanged.
+- `LibraryAccessChanged` counts grants and revocations after persistence. Include the refresh-run ID, not individual access rows. Suppress empty and Updated-only reports in the facade; business reports/history remain unchanged.
 - Library sync keeps queue admission and persisted terminal outcomes. Comparison keeps terminal outcomes. Separate `LibrarySyncStarted` and `LibraryComparisonStarted` analytics were removed; native job spans retain execution timing. Do not recreate start events just to time work.
 - Aggregate server connection checks suppress constituent analytics and emit one aggregate result when enabled. Standalone checks retain their own event. Preserve existing periodic-check suppression.
 - Keep logical download lifecycle facts distinct from per-file/attempt spans. Do not turn progress ticks, retries, or every child file into duplicate product-usage counts.
-- Check both general media and photo search. Preserve the exact submitted search text in their existing event fields, not just a flag, length or normalized terms. In `MediaQueryFinished`, term detection gates analytics, not error capture: ordinary browsing should not count as a search, but an unexpected browse failure must still be reported.
+- General media and photo searches report `has_query`, never search terms, lengths, raw filters or filter IDs. Keep validated ordering and pagination. In `MediaQueryFinished`, term detection gates analytics, not error capture: ordinary browsing should not count as a search, but an unexpected browse failure must still be reported. Torznab reports mode, query type, numeric categories and result counts, not search text, season or episode.
 - Log a consumed/handled failure at its owning boundary. In particular, do not reintroduce the redundant DASH final-result log alongside existing terminal-failure logging.
 
 Before reducing coverage further, name the question that remains answerable and the information lost. Measure deployed event/log/span volume before proposing sampling changes; low-noise analytics does not imply low total trace/log volume.

@@ -94,7 +94,7 @@ public sealed class SearchPhotoAssetsQueryHandler : ICommandHandler<SearchPhotoA
     private static PhotoSearchTelemetryDTO ToTelemetryDTO(SearchPhotoAssetsQuery query) =>
         new()
         {
-            Search = query.Query,
+            HasQuery = !string.IsNullOrWhiteSpace(query.Query),
             Page = query.Page,
             PageSize = query.PageSize,
             Sort = query.Sort,

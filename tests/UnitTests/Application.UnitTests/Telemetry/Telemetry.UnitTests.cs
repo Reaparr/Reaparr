@@ -17,7 +17,9 @@ public class TelemetryUnitTests : BaseUnitTest
     private const string HOST = "https://telemetry.example.test";
 
     [Test]
-    public async Task ShouldKeepCreatedNodeCountSeparateFromCorrelatedRoots_WhenCreationIsReported()
+    [Arguments(1)]
+    [Arguments(2)]
+    public async Task ShouldKeepCreatedNodeCountSeparateFromCorrelatedRoots_WhenCreationIsReported(int rootCount)
     {
         // Arrange
         SetAppBuildInfo(build =>
@@ -25,7 +27,8 @@ public class TelemetryUnitTests : BaseUnitTest
             build.TelemetryHost = HOST;
             build.TelemetryProjectToken = "phc_test";
         });
-        var rootTaskIds = new[] { Guid.Parse("2179daa8-5226-448e-b132-f407d3568b41") };
+        var firstRoot = Guid.Parse("2179daa8-5226-448e-b132-f407d3568b41");
+        Guid[] rootTaskIds = rootCount == 1 ? [firstRoot] : [firstRoot, Guid.Parse("af93ba60-8c82-47f1-bc79-d3174908230b")];
         var report = new DownloadTaskCreationReport
         {
             TvShows = 1,
@@ -66,10 +69,76 @@ public class TelemetryUnitTests : BaseUnitTest
         captured.Name.ShouldBe(nameof(TelemetryEvent.DownloadCreationProcessed));
         captured.Properties[TelemetryProperty.Outcome].ShouldBe(nameof(TelemetryOutcome.Succeeded));
         captured.Properties[TelemetryProperty.Downloads.CreatedTotal].ShouldBe(8);
-        ((IEnumerable<Guid>)captured.Properties[TelemetryProperty.Downloads.RootTaskIds]).ShouldBe(rootTaskIds);
+        captured.Properties[TelemetryProperty.Downloads.RootTaskCount].ShouldBe(rootCount);
+        captured.Properties.ShouldNotContainKey("root_task_ids");
+        if (rootCount == 1)
+            captured.Properties[TelemetryProperty.TaskId].ShouldBe(firstRoot);
+        else
+            captured.Properties.ShouldNotContainKey(TelemetryProperty.TaskId);
         captured.Properties.ShouldNotContainKey(TelemetryProperty.Downloads.CompletionElapsedMilliseconds);
         user.Verify();
         client.Verify();
+    }
+
+    [Test]
+    public async Task ShouldKeepSingleTaskContextButOnlyCountsForBulkSelections_WhenClearingOrDeleting()
+    {
+        // Arrange
+        SetAppBuildInfo(build =>
+        {
+            build.TelemetryHost = HOST;
+            build.TelemetryProjectToken = "phc_test";
+        });
+        var key = new DownloadTaskKey
+        {
+            Id = Guid.Parse("2179daa8-5226-448e-b132-f407d3568b41"),
+            Type = DownloadTaskType.Movie,
+            PlexServerId = 11,
+            PlexLibraryId = 22,
+        };
+        var missing = Guid.Parse("af93ba60-8c82-47f1-bc79-d3174908230b");
+        var events = new List<Dictionary<string, object>>();
+        var client = new Mock<IPostHogClient>(MockBehavior.Strict);
+        client.Setup(x => x.Capture(IDENTITY, It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), null, null, null))
+            .Callback<string, string, Dictionary<string, object>?, GroupCollection?, object?, DateTimeOffset?>(
+                (_, _, properties, _, _, _) => events.Add(properties!)
+            )
+            .Returns(true);
+        var user = new Mock<IUserService>(MockBehavior.Strict);
+        user.Setup(x => x.GetTelemetryId()).ReturnsAsync(IDENTITY);
+        using var source = new ActivitySource(TelemetryProtocol.ActivitySourceName);
+        using var telemetry = new Telemetry(
+            client.Object,
+            Mock.Container.Resolve<IAppBuildInfo>(),
+            Mock.Container.Resolve<IAppRuntimeInfo>(),
+            user.Object,
+            source,
+            new UserSettings()
+        );
+        await telemetry.InitializeAsync();
+        events.Clear();
+
+        // Act
+        telemetry.DownloadDeletionProcessed([key.Id], [key], Result.Ok());
+        telemetry.DownloadDeletionProcessed([missing], [], Result.Ok());
+        telemetry.CompletedDownloadsCleared([key.Id, missing], [key], Result.Ok(1));
+
+        // Assert
+        events.Count.ShouldBe(3);
+        events[0][TelemetryProperty.TaskId].ShouldBe(key.Id);
+        events[0][TelemetryProperty.ServerId].ShouldBe(11);
+        events[0][TelemetryProperty.LibraryId].ShouldBe(22);
+        events[1][TelemetryProperty.TaskId].ShouldBe(missing);
+        events[1][TelemetryProperty.Outcome].ShouldBe(nameof(TelemetryOutcome.NoOp));
+        events[2][TelemetryProperty.Downloads.SelectionCount].ShouldBe(2);
+        events[2][TelemetryProperty.TaskCount].ShouldBe(1);
+        events[2][TelemetryProperty.MatchedCount].ShouldBe(1);
+        events[2].ShouldNotContainKey(TelemetryProperty.TaskId);
+        foreach (var properties in events)
+        {
+            properties.ShouldNotContainKey("task_ids");
+            properties.ShouldNotContainKey("task_keys");
+        }
     }
 
     [Test]
@@ -536,7 +605,6 @@ public class TelemetryUnitTests : BaseUnitTest
             MediaId = 33,
             DataId = 44,
             PartId = 55,
-            PlexApiPartId = 66,
             VideoQuality = VideoQuality.HD,
         };
         var rootTaskId = Guid.Parse("2ed7cf50-6983-45f4-9d91-bca1c401b292");
@@ -580,11 +648,10 @@ public class TelemetryUnitTests : BaseUnitTest
         events.Clear();
 
         // Act
-        telemetry.TorrentMetadataGenerated(integration, metadata, "movie.mkv", 1048576, 262144, 4);
+        telemetry.TorrentMetadataGenerated(integration, metadata, 1048576, 262144, 4);
         telemetry.ExternalDownloadSubmissionProcessed(
             integration,
             metadata,
-            "rejected-hash",
             null,
             null,
             TelemetryStage.SourceValidation
@@ -592,7 +659,6 @@ public class TelemetryUnitTests : BaseUnitTest
         telemetry.ExternalDownloadSubmissionProcessed(
             integration,
             metadata,
-            "accepted-hash",
             Result.Ok(report),
             Result.Ok(5),
             TelemetryStage.HashAssociation
@@ -600,7 +666,6 @@ public class TelemetryUnitTests : BaseUnitTest
         telemetry.ExternalDownloadSubmissionProcessed(
             integration,
             metadata,
-            "failed-association-hash",
             Result.Ok(report),
             associationFailed,
             TelemetryStage.HashAssociation
@@ -608,7 +673,6 @@ public class TelemetryUnitTests : BaseUnitTest
         telemetry.ExternalDownloadSubmissionProcessed(
             integration,
             metadata,
-            "cancelled-association-hash",
             Result.Ok(report),
             associationCancelled,
             TelemetryStage.HashAssociation
@@ -616,7 +680,6 @@ public class TelemetryUnitTests : BaseUnitTest
         telemetry.ExternalDownloadSubmissionProcessed(
             integration,
             metadata,
-            "failed-no-creation-hash",
             Result.Ok(new DownloadTaskCreationReport()),
             associationFailedWithoutCreation,
             TelemetryStage.HashAssociation
@@ -624,7 +687,6 @@ public class TelemetryUnitTests : BaseUnitTest
         telemetry.ExternalDownloadSubmissionProcessed(
             integration,
             metadata,
-            "cancelled-no-creation-hash",
             Result.Ok(new DownloadTaskCreationReport()),
             associationCancelledWithoutCreation,
             TelemetryStage.HashAssociation
@@ -652,33 +714,33 @@ public class TelemetryUnitTests : BaseUnitTest
             captured.Properties[TelemetryProperty.MediaId].ShouldBe(33);
             captured.Properties[TelemetryProperty.DataId].ShouldBe(44);
             captured.Properties[TelemetryProperty.PartId].ShouldBe(55);
-            captured.Properties[TelemetryProperty.PlexApiPartId].ShouldBe(66);
+            captured.Properties.ShouldNotContainKey("plex_api_part_id");
+            captured.Properties.ShouldNotContainKey("file_name");
+            captured.Properties.ShouldNotContainKey("hash_id");
+            captured.Properties.ShouldNotContainKey("root_task_ids");
             captured.Properties[TelemetryProperty.Integrations.VideoQuality].ShouldBe(nameof(VideoQuality.HD));
         }
         var generated = events[0].Properties;
-        generated[TelemetryProperty.FileName].ShouldBe("movie.mkv");
         generated[TelemetryProperty.FileSize].ShouldBe(1048576L);
         generated[TelemetryProperty.Integrations.PieceLength].ShouldBe(262144);
         generated[TelemetryProperty.Integrations.PieceCount].ShouldBe(4);
         var rejected = events[1].Properties;
-        rejected[TelemetryProperty.HashId].ShouldBe("rejected-hash");
         rejected[TelemetryProperty.Outcome].ShouldBe(nameof(TelemetryOutcome.Rejected));
         rejected[TelemetryProperty.Stage].ShouldBe(nameof(TelemetryStage.SourceValidation));
         rejected[TelemetryProperty.Integrations.AssociatedTaskCount].ShouldBe(0);
         rejected.ContainsKey(TelemetryProperty.Integrations.CreatedTotal).ShouldBeFalse();
         rejected.ContainsKey(TelemetryProperty.Integrations.CreatedReport).ShouldBeFalse();
         var accepted = events[2].Properties;
-        accepted[TelemetryProperty.HashId].ShouldBe("accepted-hash");
         accepted[TelemetryProperty.Outcome].ShouldBe(nameof(TelemetryOutcome.Succeeded));
         accepted[TelemetryProperty.Stage].ShouldBe(nameof(TelemetryStage.HashAssociation));
         accepted[TelemetryProperty.Integrations.AssociatedTaskCount].ShouldBe(5);
         accepted[TelemetryProperty.Integrations.CreatedTotal].ShouldBe(5);
-        ((IEnumerable<Guid>)accepted[TelemetryProperty.Downloads.RootTaskIds]).ShouldBe([rootTaskId]);
+        accepted[TelemetryProperty.Downloads.RootTaskCount].ShouldBe(1);
+        accepted[TelemetryProperty.TaskId].ShouldBe(rootTaskId);
         var created = (Dictionary<string, object>)accepted[TelemetryProperty.Integrations.CreatedReport];
         created[TelemetryProperty.Integrations.CreatedMovies].ShouldBe(2);
         created[TelemetryProperty.Integrations.CreatedEpisodes].ShouldBe(3);
         var failedAssociation = events[3].Properties;
-        failedAssociation[TelemetryProperty.HashId].ShouldBe("failed-association-hash");
         failedAssociation[TelemetryProperty.Outcome].ShouldBe(nameof(TelemetryOutcome.Partial));
         failedAssociation[TelemetryProperty.Stage].ShouldBe(nameof(TelemetryStage.HashAssociation));
         failedAssociation[TelemetryProperty.Integrations.AssociatedTaskCount].ShouldBe(0);
@@ -687,7 +749,6 @@ public class TelemetryUnitTests : BaseUnitTest
         failedCreated[TelemetryProperty.Integrations.CreatedMovies].ShouldBe(2);
         failedCreated[TelemetryProperty.Integrations.CreatedEpisodes].ShouldBe(3);
         var cancelledAssociation = events[4].Properties;
-        cancelledAssociation[TelemetryProperty.HashId].ShouldBe("cancelled-association-hash");
         cancelledAssociation[TelemetryProperty.Outcome].ShouldBe(nameof(TelemetryOutcome.Partial));
         cancelledAssociation[TelemetryProperty.Stage].ShouldBe(nameof(TelemetryStage.HashAssociation));
         cancelledAssociation[TelemetryProperty.Integrations.AssociatedTaskCount].ShouldBe(0);
@@ -697,12 +758,10 @@ public class TelemetryUnitTests : BaseUnitTest
         cancelledCreated[TelemetryProperty.Integrations.CreatedMovies].ShouldBe(2);
         cancelledCreated[TelemetryProperty.Integrations.CreatedEpisodes].ShouldBe(3);
         var failedWithoutCreation = events[5].Properties;
-        failedWithoutCreation[TelemetryProperty.HashId].ShouldBe("failed-no-creation-hash");
         failedWithoutCreation[TelemetryProperty.Outcome].ShouldBe(nameof(TelemetryOutcome.Failed));
         failedWithoutCreation[TelemetryProperty.Integrations.AssociatedTaskCount].ShouldBe(0);
         failedWithoutCreation[TelemetryProperty.Integrations.CreatedTotal].ShouldBe(0);
         var cancelledWithoutCreation = events[6].Properties;
-        cancelledWithoutCreation[TelemetryProperty.HashId].ShouldBe("cancelled-no-creation-hash");
         cancelledWithoutCreation[TelemetryProperty.Outcome].ShouldBe(nameof(TelemetryOutcome.Cancelled));
         cancelledWithoutCreation[TelemetryProperty.Integrations.AssociatedTaskCount].ShouldBe(0);
         cancelledWithoutCreation[TelemetryProperty.Integrations.CreatedTotal].ShouldBe(0);
@@ -1655,12 +1714,6 @@ public class TelemetryUnitTests : BaseUnitTest
             Integration = integration,
             Type = queryType,
             Mode = TelemetryMode.Rss,
-            Query = string.Empty,
-            ImdbId = string.Empty,
-            TmdbId = 0,
-            TvdbId = 0,
-            Season = 0,
-            Episode = 0,
             Categories = [2000],
             ReturnedItemCount = 2,
             TotalCount = 7,
@@ -1670,12 +1723,6 @@ public class TelemetryUnitTests : BaseUnitTest
             Integration = integration,
             Type = queryType,
             Mode = TelemetryMode.Search,
-            Query = "The Matrix",
-            ImdbId = "tt0133093",
-            TmdbId = 603,
-            TvdbId = 456,
-            Season = 2,
-            Episode = 3,
             Categories = [2000],
             ReturnedItemCount = 0,
             TotalCount = 0,
@@ -1731,12 +1778,15 @@ public class TelemetryUnitTests : BaseUnitTest
         failedSearch[TelemetryProperty.Mode].ShouldBe(nameof(TelemetryMode.Search));
         failedSearch[TelemetryProperty.Outcome].ShouldBe(nameof(TelemetryOutcome.Cancelled));
         failedSearch[TelemetryProperty.Integrations.QueryType].ShouldBe(queryType.ToString());
-        failedSearch[TelemetryProperty.Query].ShouldBe("The Matrix");
-        failedSearch[TelemetryProperty.Integrations.ImdbId].ShouldBe("tt0133093");
-        failedSearch[TelemetryProperty.Integrations.TmdbId].ShouldBe(603);
-        failedSearch[TelemetryProperty.Integrations.TvdbId].ShouldBe(456);
-        failedSearch[TelemetryProperty.Integrations.Season].ShouldBe(2);
-        failedSearch[TelemetryProperty.Integrations.Episode].ShouldBe(3);
+        foreach (var captured in events)
+        {
+            captured.Properties.ShouldNotContainKey("query");
+            captured.Properties.ShouldNotContainKey("imdb_id");
+            captured.Properties.ShouldNotContainKey("tmdb_id");
+            captured.Properties.ShouldNotContainKey("tvdb_id");
+            captured.Properties.ShouldNotContainKey("season");
+            captured.Properties.ShouldNotContainKey("episode");
+        }
         failedSearch.ContainsKey(TelemetryProperty.ReturnedItemCount).ShouldBeFalse();
         failedSearch.ContainsKey(TelemetryProperty.TotalCount).ShouldBeFalse();
         failedSearch.ContainsValue(indexerApiKey).ShouldBeFalse();
@@ -1825,14 +1875,17 @@ public class TelemetryUnitTests : BaseUnitTest
             ]);
         var changed = events[0].Properties;
         changed[TelemetryProperty.Provider].ShouldBe(nameof(IntegrationType.Sonarr));
-        changed[TelemetryProperty.Configuration.Name].ShouldBe("Sonarr");
-        changed[TelemetryProperty.Configuration.Url].ShouldBe("https://sonarr.example.test");
-        changed[TelemetryProperty.Configuration.Category].ShouldBe("tv");
+        foreach (var captured in events)
+        {
+            captured.Properties.ShouldNotContainKey("name");
+            captured.Properties.ShouldNotContainKey("url");
+            captured.Properties.ShouldNotContainKey("category");
+            captured.Properties.ShouldNotContainKey("externalDownloadClientId");
+            captured.Properties.ShouldNotContainKey("externalIndexerId");
+        }
         changed[TelemetryProperty.Configuration.DownloadFolderId].ShouldBe(13);
         changed[TelemetryProperty.Configuration.ProvisioningState]
             .ShouldBe(nameof(IntegrationProvisioningState.Configured));
-        changed[TelemetryProperty.Configuration.ExternalDownloadClientId].ShouldBe(11);
-        changed[TelemetryProperty.Configuration.ExternalIndexerId].ShouldBe(12);
         changed[TelemetryProperty.Action].ShouldBe(nameof(TelemetryAction.Update));
         changed[TelemetryProperty.Integrations.ConnectionIdentityChanged].ShouldBe(true);
         changed.ContainsValue("sonarr-secret").ShouldBeFalse();
@@ -1880,7 +1933,7 @@ public class TelemetryUnitTests : BaseUnitTest
         };
         var mediaRequest = new MediaQueryTelemetryDTO
         {
-            Search = "  alpha   beta ",
+            HasQuery = true,
             MediaType = PlexMediaType.Movie,
             Page = 2,
             PageSize = 30,
@@ -1889,7 +1942,7 @@ public class TelemetryUnitTests : BaseUnitTest
         };
         var photoRequest = new PhotoSearchTelemetryDTO
         {
-            Search = "  \"Café au lait\"   café  résumé 😀 ",
+            HasQuery = true,
             Page = 3,
             PageSize = 40,
             Sort = SortType.Title,
@@ -1917,7 +1970,7 @@ public class TelemetryUnitTests : BaseUnitTest
         events.Clear();
 
         // Act
-        telemetry.MediaQueryFinished(mediaRequest, "owned", Result.Fail<PlexMediaStatisticsDTO>("media query failed"));
+        telemetry.MediaQueryFinished(mediaRequest, Result.Fail<PlexMediaStatisticsDTO>("media query failed"));
         telemetry.PhotoSearchFinished(photoRequest, Result.Fail<PhotoAssetPageDTO>("photo search failed"));
         telemetry.LibraryRefreshRequested(
             new LibraryRefreshTelemetryDTO
@@ -1959,10 +2012,7 @@ public class TelemetryUnitTests : BaseUnitTest
             finalStatus: LibrarySyncJobStatus.Cancelled
         );
         telemetry.PhotoSearchFinished(
-            photoRequest with
-            {
-                Search = " \"quoted phrase\"  repeated   spaces résumé 😀 ",
-            },
+            photoRequest with { HasQuery = false },
             ResultExtensions
                 .Create400BadRequestResult("Search requires an effective title term")
                 .ToResult<PhotoAssetPageDTO>()
@@ -1984,15 +2034,17 @@ public class TelemetryUnitTests : BaseUnitTest
             ]);
         var media = events[0].Properties;
         media[TelemetryProperty.MediaType].ShouldBe(nameof(PlexMediaType.Movie));
-        media[TelemetryProperty.Libraries.Filter].ShouldBe("owned");
+        media.ShouldNotContainKey("filter");
         media[TelemetryProperty.Page].ShouldBe(2);
         media[TelemetryProperty.PageSize].ShouldBe(30);
-        media[TelemetryProperty.Libraries.Search].ShouldBe("  alpha   beta ");
+        media[TelemetryProperty.HasQuery].ShouldBe(true);
+        media.ShouldNotContainKey("search");
         media.ContainsKey(TelemetryProperty.TotalCount).ShouldBeFalse();
         media.ContainsKey(TelemetryProperty.Libraries.MediaCount).ShouldBeFalse();
         media.ContainsKey(TelemetryProperty.Libraries.TotalMediaSize).ShouldBeFalse();
         var photo = events[1].Properties;
-        photo[TelemetryProperty.Query].ShouldBe("  \"Café au lait\"   café  résumé 😀 ");
+        photo[TelemetryProperty.HasQuery].ShouldBe(true);
+        photo.ShouldNotContainKey("query");
         photo[TelemetryProperty.Page].ShouldBe(3);
         photo[TelemetryProperty.PageSize].ShouldBe(40);
         photo[TelemetryProperty.Libraries.Sort].ShouldBe(nameof(SortType.Title));
@@ -2043,7 +2095,8 @@ public class TelemetryUnitTests : BaseUnitTest
         interrupted[TelemetryProperty.Status].ShouldBe(nameof(LibrarySyncJobStatus.Cancelled));
         interrupted[TelemetryProperty.Outcome].ShouldBe(nameof(TelemetryOutcome.Succeeded));
         var rejectedPhoto = events[8].Properties;
-        rejectedPhoto[TelemetryProperty.Query].ShouldBe(" \"quoted phrase\"  repeated   spaces résumé 😀 ");
+        rejectedPhoto[TelemetryProperty.HasQuery].ShouldBe(false);
+        rejectedPhoto.ShouldNotContainKey("query");
         rejectedPhoto[TelemetryProperty.Outcome].ShouldBe(nameof(TelemetryOutcome.Rejected));
         rejectedPhoto.ContainsKey(TelemetryProperty.ReturnedItemCount).ShouldBeFalse();
         user.Verify();
@@ -2113,16 +2166,7 @@ public class TelemetryUnitTests : BaseUnitTest
         change.Properties[TelemetryProperty.Libraries.Granted].ShouldBe(1);
         change.Properties[TelemetryProperty.Libraries.Revoked].ShouldBe(1);
         change.Properties[TelemetryProperty.Outcome].ShouldBe(nameof(TelemetryOutcome.Succeeded));
-        var access = change
-            .Properties[TelemetryProperty.Libraries.Access]
-            .ShouldBeOfType<List<Dictionary<string, object>>>();
-        access
-            .Select(x => x[TelemetryProperty.Libraries.State])
-            .ShouldBe([nameof(PlexAccessState.Granted), nameof(PlexAccessState.Revoked)]);
-        access.Select(x => x[TelemetryProperty.LibraryId]).ShouldBe([11, 13]);
-        access.Select(x => x[TelemetryProperty.ServerId]).ShouldBe([31, 32]);
-        access.Select(x => x[TelemetryProperty.Libraries.LibraryName]).ShouldBe(["Movies", "Photos"]);
-        access.Select(x => x[TelemetryProperty.Libraries.ServerName]).ShouldBe(["Home", "Remote"]);
+        change.Properties.ShouldNotContainKey("access");
         user.Verify();
         client.Verify();
     }

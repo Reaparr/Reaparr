@@ -166,7 +166,6 @@ public class AddTorrentEndpoint : Endpoint<AddTorrentEndpointRequest>
             _telemetry.ExternalDownloadSubmissionProcessed(
                 identity,
                 ToTelemetryDTO(metadata),
-                hashId,
                 null,
                 null,
                 TelemetryStage.MediaSupport
@@ -178,7 +177,7 @@ public class AddTorrentEndpoint : Endpoint<AddTorrentEndpointRequest>
         var source = await GetValidatedMediaSourceAsync(metadata, ct);
         if (source is null)
         {
-            await RespondToMissingSourceAsync(metadata, hashId, identity, ct);
+            await RespondToMissingSourceAsync(metadata, identity, ct);
             return;
         }
 
@@ -196,7 +195,6 @@ public class AddTorrentEndpoint : Endpoint<AddTorrentEndpointRequest>
 
     private async Task RespondToMissingSourceAsync(
         TorrentMetadataDTO metadata,
-        string hashId,
         IntegrationIdentity identity,
         CancellationToken ct
     )
@@ -212,7 +210,6 @@ public class AddTorrentEndpoint : Endpoint<AddTorrentEndpointRequest>
             _telemetry.ExternalDownloadSubmissionProcessed(
                 identity,
                 ToTelemetryDTO(metadata),
-                hashId,
                 null,
                 null,
                 TelemetryStage.SourceValidation
@@ -231,7 +228,6 @@ public class AddTorrentEndpoint : Endpoint<AddTorrentEndpointRequest>
         _telemetry.ExternalDownloadSubmissionProcessed(
             identity,
             ToTelemetryDTO(metadata),
-            hashId,
             null,
             null,
             TelemetryStage.SourceValidation
@@ -283,7 +279,6 @@ public class AddTorrentEndpoint : Endpoint<AddTorrentEndpointRequest>
             _telemetry.ExternalDownloadSubmissionProcessed(
                 identity,
                 ToTelemetryDTO(metadata),
-                torrent.HashId,
                 createResult,
                 null,
                 TelemetryStage.TaskCreation
@@ -302,7 +297,6 @@ public class AddTorrentEndpoint : Endpoint<AddTorrentEndpointRequest>
         _telemetry.ExternalDownloadSubmissionProcessed(
             identity,
             ToTelemetryDTO(metadata),
-            torrent.HashId,
             createResult,
             associationResult,
             TelemetryStage.HashAssociation
@@ -337,7 +331,6 @@ public class AddTorrentEndpoint : Endpoint<AddTorrentEndpointRequest>
             MediaId = metadata.MediaId,
             DataId = metadata.DataId,
             PartId = metadata.PartId,
-            PlexApiPartId = metadata.PlexApiPartId,
             VideoQuality = metadata.VideoQuality,
             LibraryId = metadata.LibraryId,
             ServerId = metadata.ServerId,

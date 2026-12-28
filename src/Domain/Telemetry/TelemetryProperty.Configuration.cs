@@ -8,12 +8,7 @@ public static partial class TelemetryProperty
     /// </summary>
     public static class Configuration
     {
-        public const string Name = "name";
-        public const string Url = "url";
-        public const string Category = "category";
         public const string DownloadFolderId = "downloadFolderId";
         public const string ProvisioningState = "provisioningState";
-        public const string ExternalDownloadClientId = "externalDownloadClientId";
-        public const string ExternalIndexerId = "externalIndexerId";
     }
 }

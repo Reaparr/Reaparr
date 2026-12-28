@@ -318,26 +318,20 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
             .Verifiable(Times.Never());
 
         DownloadTaskFileBase? moveDownloadTask = null;
-        string? moveSourcePath = null;
-        string? moveDestinationPath = null;
         var moveKeepInDownloads = false;
         TelemetryRetentionReason? moveRetentionReason = null;
         Mock.Mock<ITelemetry>()
             .Setup(x =>
                 x.StartMoveDownloadFile(
                     It.IsAny<DownloadTaskFileBase>(),
-                    It.IsAny<string>(),
-                    It.IsAny<string>(),
                     It.IsAny<bool>(),
                     It.IsAny<TelemetryRetentionReason>()
                 )
             )
-            .Callback<DownloadTaskFileBase, string, string, bool, TelemetryRetentionReason>(
-                (task, source, destination, keepInDownloads, reason) =>
+            .Callback<DownloadTaskFileBase, bool, TelemetryRetentionReason>(
+                (task, keepInDownloads, reason) =>
                 {
                     moveDownloadTask = task;
-                    moveSourcePath = source;
-                    moveDestinationPath = destination;
                     moveKeepInDownloads = keepInDownloads;
                     moveRetentionReason = reason;
                 }
@@ -377,8 +371,6 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         released.ShouldNotBeNull();
         moveDownloadTask.ShouldNotBeNull();
         moveDownloadTask!.ToKey().ShouldBe(key);
-        moveSourcePath.ShouldBe(sourcePath);
-        moveDestinationPath.ShouldBe(destinationPath);
         moveDownloadTask.DataTotal.ShouldBe(content.Length);
         moveKeepInDownloads.ShouldBe(keep || strategy == "in-place");
         moveRetentionReason.ShouldBe(

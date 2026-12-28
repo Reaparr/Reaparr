@@ -17,7 +17,7 @@ public partial interface ITelemetry
     /// <summary>
     /// Records a folder directory listing.
     /// </summary>
-    void FolderDirectoryListed(string path, Result<FileSystemResult> result);
+    void FolderDirectoryListed(Result<FileSystemResult> result);
 
     /// <summary>
     /// Records a folder path change.

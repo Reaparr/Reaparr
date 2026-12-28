@@ -4,13 +4,12 @@ namespace Reaparr.Application.Contracts;
 /// Search, pagination and scope projected by the media-overview slice for telemetry.
 /// </summary>
 /// <remarks>
-/// The built query filter and operation result are supplied separately to <see cref="ITelemetry"/>.
 /// Queries without effective search terms do not emit media-query analytics.
 /// </remarks>
 public sealed record MediaQueryTelemetryDTO
 {
-    /// <summary>The original requested search text, preserved unchanged when effective search terms exist.</summary>
-    public string? Search { get; init; }
+    /// <summary>Whether the request included an effective search term.</summary>
+    public required bool HasQuery { get; init; }
 
     /// <summary>The kind of media requested by the query.</summary>
     public required PlexMediaType MediaType { get; init; }

@@ -5,28 +5,24 @@ public sealed partial class Telemetry
     /// <inheritdoc/>
     public void MediaQueryFinished(
         MediaQueryTelemetryDTO request,
-        string? filter,
         Result<PlexMediaStatisticsDTO> result
     )
     {
         CaptureErrors(result, TelemetryActivity.MediaQuery);
 
-        var searchTerms = GetTelemetrySearchTerms(request.Search);
-        if (searchTerms.Length == 0)
+        if (!request.HasQuery)
             return;
 
         var properties = new Dictionary<string, object>
         {
             [TelemetryProperty.MediaType] = request.MediaType.ToString(),
-            [TelemetryProperty.Libraries.Search] = request.Search!,
+            [TelemetryProperty.HasQuery] = request.HasQuery,
             [TelemetryProperty.Page] = request.Page.GetValueOrDefault(1),
             [TelemetryProperty.PageSize] = request.PageSize.GetValueOrDefault(MediaQueryFilter.MaximumPageSize),
             [TelemetryProperty.Outcome] = Outcome(result),
         };
         if (request.PlexLibraryId.HasValue)
             properties[TelemetryProperty.LibraryId] = request.PlexLibraryId.Value;
-        if (filter is not null)
-            properties[TelemetryProperty.Libraries.Filter] = filter;
         if (request.Sort is not null)
             properties[TelemetryProperty.Libraries.Sort] = request.Sort;
 
@@ -45,7 +41,7 @@ public sealed partial class Telemetry
     {
         var properties = new Dictionary<string, object>
         {
-            [TelemetryProperty.Query] = query.Search,
+            [TelemetryProperty.HasQuery] = query.HasQuery,
             [TelemetryProperty.Page] = query.Page,
             [TelemetryProperty.PageSize] = query.PageSize,
             [TelemetryProperty.Libraries.Sort] = query.Sort.ToString(),
@@ -217,33 +213,21 @@ public sealed partial class Telemetry
         IReadOnlyCollection<PlexLibraryAccessRapport> reports
     )
     {
-        var access = new List<Dictionary<string, object>>();
         var granted = 0;
+        var revoked = 0;
 
         foreach (var report in reports)
         {
             foreach (var row in report.Data)
             {
-                if (row.State is not (PlexAccessState.Granted or PlexAccessState.Revoked))
-                    continue;
-
                 if (row.State == PlexAccessState.Granted)
                     granted++;
-
-                access.Add(
-                    new Dictionary<string, object>
-                    {
-                        [TelemetryProperty.ServerId] = report.PlexServerId,
-                        [TelemetryProperty.Libraries.ServerName] = report.PlexServerName,
-                        [TelemetryProperty.LibraryId] = row.PlexLibraryId,
-                        [TelemetryProperty.Libraries.LibraryName] = row.PlexLibraryName,
-                        [TelemetryProperty.Libraries.State] = row.State.ToString(),
-                    }
-                );
+                else if (row.State == PlexAccessState.Revoked)
+                    revoked++;
             }
         }
 
-        if (access.Count == 0)
+        if (granted == 0 && revoked == 0)
             return;
 
         Capture(
@@ -251,9 +235,8 @@ public sealed partial class Telemetry
             new Dictionary<string, object>
             {
                 [TelemetryProperty.RefreshRunId] = refreshRunId,
-                [TelemetryProperty.Libraries.Access] = access,
                 [TelemetryProperty.Libraries.Granted] = granted,
-                [TelemetryProperty.Libraries.Revoked] = access.Count - granted,
+                [TelemetryProperty.Libraries.Revoked] = revoked,
                 [TelemetryProperty.Outcome] = nameof(TelemetryOutcome.Succeeded),
             }
         );
@@ -311,14 +294,7 @@ public sealed partial class Telemetry
                 [TelemetryProperty.LibraryId] = libraryId,
                 [TelemetryProperty.MediaType] = mediaType.ToString(),
                 [TelemetryProperty.Libraries.DefaultDestinationId] = folder.Id,
-                [TelemetryProperty.Libraries.DefaultDestination] = new Dictionary<string, object>
-                {
-                    [TelemetryProperty.FolderId] = folder.Id,
-                    [TelemetryProperty.Libraries.FolderType] = folder.FolderType.ToString(),
-                    [TelemetryProperty.MediaType] = folder.MediaType.ToString(),
-                    [TelemetryProperty.DisplayName] = folder.DisplayName,
-                    [TelemetryProperty.DirectoryPath] = folder.DirectoryPath,
-                },
+                [TelemetryProperty.Libraries.FolderType] = folder.FolderType.ToString(),
                 [TelemetryProperty.Outcome] = nameof(TelemetryOutcome.Succeeded),
             }
         );
@@ -356,16 +332,6 @@ public sealed partial class Telemetry
                 new(TelemetryProperty.Libraries.ItemCount, itemCount),
             ]
         );
-
-    private static string[] GetTelemetrySearchTerms(string? search) =>
-        string.IsNullOrWhiteSpace(search)
-            ? []
-            : search
-                .ToLowerInvariant()
-                .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Where(term => term.Length >= 2)
-                .Distinct()
-                .ToArray();
 
     private static KeyValuePair<string, object?>[] CreateComparisonTags(int ownedLibraryId, int remoteLibraryId) =>
         [

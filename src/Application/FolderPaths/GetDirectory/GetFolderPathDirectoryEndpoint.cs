@@ -63,7 +63,7 @@ public class GetFolderPathDirectoryEndpoint : Endpoint<GetFolderPathDirectoryReq
         var path = req.Path;
 
         var result = LookupContents(path);
-        _telemetry.FolderDirectoryListed(path, result);
+        _telemetry.FolderDirectoryListed(result);
 
         await Send.FluentResult(result, x => x.ToDTO(), ct);
     }

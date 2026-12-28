@@ -1,6 +1,5 @@
 using System.Text.Json;
 using BencodeNET.Objects;
-using BencodeNET.Parsing;
 using BencodeNET.Torrents;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -238,8 +237,6 @@ public class AddTorrentEndpointUnitTests : BaseEndpointUnitTest<AddTorrentEndpoi
         var metadata = CreateSourceMetadata(movieData, movieData.PlexMovieId);
         var (torrentFile, torrentFileMock) = CreateMockTorrentFile(metadata, "task-creation-cancelled.torrent");
         var request = new AddTorrentEndpointRequest { TorrentFile = torrentFile };
-        await using var expectedHashStream = torrentFile.OpenReadStream();
-        var expectedHashId = new BencodeParser().Parse<Torrent>(expectedHashStream).GetInfoHash();
         using var executionCancellation = new CancellationTokenSource();
         var executionCancellationToken = executionCancellation.Token;
         Action cancelExecution = executionCancellation.Cancel;
@@ -287,7 +284,6 @@ public class AddTorrentEndpointUnitTests : BaseEndpointUnitTest<AddTorrentEndpoi
                         value.Id == integration.Id && value.Type == IntegrationType.Radarr
                     ),
                     ToTelemetryMetadata(metadata),
-                    It.Is<string>(hash => hash == expectedHashId),
                     It.Is<Result<DownloadTaskCreationReport>>(result =>
                         result.IsFailed
                         && result.Errors.Count == 1
@@ -343,14 +339,13 @@ public class AddTorrentEndpointUnitTests : BaseEndpointUnitTest<AddTorrentEndpoi
                     x.ExternalDownloadSubmissionProcessed(
                         It.IsAny<IntegrationIdentity>(),
                         It.IsAny<TorrentMetadataTelemetryDTO>(),
-                        It.IsAny<string>(),
                         It.IsAny<Result<DownloadTaskCreationReport>>(),
                         It.IsAny<Result<int>>(),
                         TelemetryStage.HashAssociation
                     ),
                 Times.Never
             );
-        torrentFileMock.Verify(x => x.OpenReadStream(), Times.Exactly(2));
+        torrentFileMock.Verify(x => x.OpenReadStream(), Times.Once());
     }
 
     [Test]
@@ -395,7 +390,6 @@ public class AddTorrentEndpointUnitTests : BaseEndpointUnitTest<AddTorrentEndpoi
                     x.ExternalDownloadSubmissionProcessed(
                         It.Is<IntegrationIdentity>(i => i.Id == integration.Id && i.Type == IntegrationType.Radarr),
                         ToTelemetryMetadata(metadata),
-                        It.IsAny<string>(),
                         It.Is<Result<DownloadTaskCreationReport>>(result =>
                             result.IsSuccess && result.Value.Total == 1
                         ),
@@ -441,8 +435,6 @@ public class AddTorrentEndpointUnitTests : BaseEndpointUnitTest<AddTorrentEndpoi
         var metadata = CreateSourceMetadata(movieData, movieData.PlexMovieId);
         var (torrentFile, torrentFileMock) = CreateMockTorrentFile(metadata, "association-failure.torrent");
         var request = new AddTorrentEndpointRequest { TorrentFile = torrentFile };
-        await using var expectedHashStream = torrentFile.OpenReadStream();
-        var expectedHashId = new BencodeParser().Parse<Torrent>(expectedHashStream).GetInfoHash();
         var endpointDbContext = IDbContext;
         var createResult = Result.Ok(new DownloadTaskCreationReport { Movies = 1 });
         Mock.Mock<ICommandExecutor>()
@@ -473,7 +465,6 @@ public class AddTorrentEndpointUnitTests : BaseEndpointUnitTest<AddTorrentEndpoi
                         value.Id == integration.Id && value.Type == IntegrationType.Radarr
                     ),
                     ToTelemetryMetadata(metadata),
-                    It.Is<string>(hash => hash == expectedHashId),
                     It.Is<Result<DownloadTaskCreationReport>>(result =>
                         result.IsSuccess && result.Errors.Count == 0 && result.Value.Total == 1
                     ),
@@ -488,12 +479,11 @@ public class AddTorrentEndpointUnitTests : BaseEndpointUnitTest<AddTorrentEndpoi
             .Callback<
                 IntegrationIdentity,
                 TorrentMetadataTelemetryDTO,
-                string,
                 Result<DownloadTaskCreationReport>?,
                 Result<int>?,
                 TelemetryStage
             >(
-                (_, _, _, _, associationResult, _) =>
+                (_, _, _, associationResult, _) =>
                 {
                     reportedException = associationResult!.Errors.OfType<ExceptionalError>().Single().Exception;
                 }
@@ -553,7 +543,7 @@ public class AddTorrentEndpointUnitTests : BaseEndpointUnitTest<AddTorrentEndpoi
         after.ShouldBe(before);
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<ITelemetry>().Verify();
-        torrentFileMock.Verify(x => x.OpenReadStream(), Times.Exactly(2));
+        torrentFileMock.Verify(x => x.OpenReadStream(), Times.Once());
     }
 
     [Test]
@@ -590,8 +580,6 @@ public class AddTorrentEndpointUnitTests : BaseEndpointUnitTest<AddTorrentEndpoi
         var metadata = CreateSourceMetadata(movieData, movieData.PlexMovieId);
         var (torrentFile, torrentFileMock) = CreateMockTorrentFile(metadata, "association-cancelled.torrent");
         var request = new AddTorrentEndpointRequest { TorrentFile = torrentFile };
-        await using var expectedHashStream = torrentFile.OpenReadStream();
-        var expectedHashId = new BencodeParser().Parse<Torrent>(expectedHashStream).GetInfoHash();
         using var cancellation = new CancellationTokenSource();
         var cancellationToken = cancellation.Token;
         Action cancelAssociation = cancellation.Cancel;
@@ -624,7 +612,6 @@ public class AddTorrentEndpointUnitTests : BaseEndpointUnitTest<AddTorrentEndpoi
                         value.Id == integration.Id && value.Type == IntegrationType.Radarr
                     ),
                     ToTelemetryMetadata(metadata),
-                    It.Is<string>(hash => hash == expectedHashId),
                     It.Is<Result<DownloadTaskCreationReport>>(result =>
                         result.IsSuccess && result.Errors.Count == 0 && result.Value.Total == 1
                     ),
@@ -640,12 +627,11 @@ public class AddTorrentEndpointUnitTests : BaseEndpointUnitTest<AddTorrentEndpoi
             .Callback<
                 IntegrationIdentity,
                 TorrentMetadataTelemetryDTO,
-                string,
                 Result<DownloadTaskCreationReport>?,
                 Result<int>?,
                 TelemetryStage
             >(
-                (_, _, _, _, associationResult, _) =>
+                (_, _, _, associationResult, _) =>
                 {
                     cancellationException = associationResult!.Errors.OfType<ExceptionalError>().Single().Exception;
                 }
@@ -686,7 +672,7 @@ public class AddTorrentEndpointUnitTests : BaseEndpointUnitTest<AddTorrentEndpoi
                 x => x.CaptureErrors(It.IsAny<ResultBase>(), TelemetryActivity.ExternalDownloadSubmission),
                 Times.Never
             );
-        torrentFileMock.Verify(x => x.OpenReadStream(), Times.Exactly(2));
+        torrentFileMock.Verify(x => x.OpenReadStream(), Times.Once());
     }
 
     [Test]
@@ -998,7 +984,6 @@ public class AddTorrentEndpointUnitTests : BaseEndpointUnitTest<AddTorrentEndpoi
             MediaId = metadata.MediaId,
             DataId = metadata.DataId,
             PartId = metadata.PartId,
-            PlexApiPartId = metadata.PlexApiPartId,
             VideoQuality = metadata.VideoQuality,
             LibraryId = metadata.LibraryId,
             ServerId = metadata.ServerId,
