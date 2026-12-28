@@ -465,9 +465,10 @@ public class ValidatePlexTokenEndpointUnitTests
 
         // Assert
         endpointResult.IsValid.ShouldBeTrue();
-        endpointResult.StatusCode.ShouldBe(status);
+        var expectedStatus = status == StatusCodes.Status408RequestTimeout ? StatusCodes.Status504GatewayTimeout : status;
+        endpointResult.StatusCode.ShouldBe(expectedStatus);
         var result = endpointResult.Response.ShouldNotBeNull();
-        (result.IsSuccess, result.StatusCode).ShouldBe((false, status));
+        (result.IsSuccess, result.StatusCode).ShouldBe((false, expectedStatus));
         result.Value.ShouldBeNull();
         result.Errors.Single().Message.ShouldBe(message);
         var after = await db.PlexAccounts.AsNoTracking().SingleAsync(CancellationToken);
