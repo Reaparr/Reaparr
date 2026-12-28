@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Reactive.Disposables;
 using Microsoft.AspNetCore.Builder;
@@ -9,7 +10,10 @@ using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 using OpenTelemetry.Instrumentation.AspNetCore;
 using OpenTelemetry.Instrumentation.Http;
+using PostHog;
+using Reaparr.Application;
 using Reaparr.Application.Contracts;
+using Reaparr.Identity.Contracts;
 using Reaparr.Settings.Contracts;
 using Yarp.ReverseProxy.Forwarder;
 using MediaTypeHeaderValue = System.Net.Http.Headers.MediaTypeHeaderValue;
@@ -60,7 +64,8 @@ public class TelemetryProxyUnitTests : BaseUnitTest
             serviceProvider.GetRequiredService<IHttpForwarder>(),
             invoker,
             appBuildInfo,
-            appRuntimeInfo
+            appRuntimeInfo,
+            EnabledTelemetry()
         );
         var context = CreateContext(HttpMethods.Post, requestPath, requestBytes);
         context.Request.PathBase = "/client/e";
@@ -128,7 +133,8 @@ public class TelemetryProxyUnitTests : BaseUnitTest
                 TelemetryHost = "https://telemetry.example.test",
                 TelemetryProjectToken = "phc_public",
             },
-            new MockAppRuntimeInfo()
+            new MockAppRuntimeInfo(),
+            EnabledTelemetry()
         );
 
         // Act
@@ -170,7 +176,8 @@ public class TelemetryProxyUnitTests : BaseUnitTest
             euProvider.GetRequiredService<IHttpForwarder>(),
             euInvoker,
             new MockAppBuildInfo { TelemetryHost = "https://eu.i.posthog.com", TelemetryProjectToken = "phc_eu" },
-            runtime
+            runtime,
+            EnabledTelemetry()
         ).InvokeAsync(euContext);
 
         var usContext = CreateContext(HttpMethods.Get, "/array/config.js");
@@ -178,7 +185,8 @@ public class TelemetryProxyUnitTests : BaseUnitTest
             usProvider.GetRequiredService<IHttpForwarder>(),
             usInvoker,
             new MockAppBuildInfo { TelemetryHost = "https://us.i.posthog.com", TelemetryProjectToken = "phc_us" },
-            runtime
+            runtime,
+            EnabledTelemetry()
         ).InvokeAsync(usContext);
 
         var customContext = CreateContext(HttpMethods.Get, "/static/app.js");
@@ -186,7 +194,8 @@ public class TelemetryProxyUnitTests : BaseUnitTest
             customProvider.GetRequiredService<IHttpForwarder>(),
             customInvoker,
             new MockAppBuildInfo { TelemetryHost = "https://proxy.example.test", TelemetryProjectToken = "phc_custom" },
-            runtime
+            runtime,
+            EnabledTelemetry()
         ).InvokeAsync(customContext);
 
         // Assert
@@ -238,7 +247,13 @@ public class TelemetryProxyUnitTests : BaseUnitTest
     }
 
     [Test]
-    public async Task ShouldReturnNotFoundWithoutTransmission_WhenTelemetryIsDisabled()
+    [Arguments(false, false, false)]
+    [Arguments(true, true, false)]
+    [Arguments(true, false, true)]
+    [Arguments(true, false, false)]
+    public async Task ShouldReturnNotFoundWithoutTransmission_WhenTelemetryIsInactive(
+        bool configured, bool optedOut, bool forcedOff
+    )
     {
         // Arrange
         var handler = new RecordingHandler(
@@ -251,15 +266,33 @@ public class TelemetryProxyUnitTests : BaseUnitTest
         var context = CreateContext(HttpMethods.Post, "/i/v1/e", [1, 2, 3]);
         context.Features.Set<IHttpMaxRequestBodySizeFeature>(feature);
 
+        var asset = CreateContext(HttpMethods.Get, "/static/recorder.js");
+        var build = new MockAppBuildInfo
+        {
+            TelemetryHost = configured ? "https://telemetry.example.test" : string.Empty,
+            TelemetryProjectToken = configured ? "phc_public" : string.Empty,
+        };
+        var runtime = new MockAppRuntimeInfo { IsTelemetryDisabled = forcedOff };
+        var settings = new UserSettings { GeneralSettings = { ShareUsageAndErrorReports = !optedOut } };
+        var user = new Mock<IUserService>(MockBehavior.Strict);
+        var identityUnavailable = configured && !optedOut && !forcedOff;
+        user.Setup(x => x.GetTelemetryId())
+            .ReturnsAsync(identityUnavailable ? string.Empty : "5e2c5c48-aa0f-4f21-8c65-94e72b2bd389")
+            .Verifiable(identityUnavailable ? Times.Once() : Times.Never());
+        using var source = new ActivitySource(TelemetryProtocol.ActivitySourceName);
+        using var telemetry = new Telemetry(
+            new Mock<IPostHogClient>().Object, build, runtime, user.Object, source, settings
+        );
+        var proxy = new TelemetryProxy(serviceProvider.GetRequiredService<IHttpForwarder>(), invoker, build, runtime, telemetry);
+
         // Act
-        await new TelemetryProxy(
-            serviceProvider.GetRequiredService<IHttpForwarder>(),
-            invoker,
-            new MockAppBuildInfo(),
-            new MockAppRuntimeInfo()
-        ).InvokeAsync(context);
+        await telemetry.InitializeAsync();
+        await proxy.InvokeAsync(context);
+        await proxy.InvokeAsync(asset);
 
         // Assert
+        user.Verify();
+        asset.Response.StatusCode.ShouldBe(StatusCodes.Status404NotFound);
         context.Response.StatusCode.ShouldBe(StatusCodes.Status404NotFound);
         feature.MaxRequestBodySize.ShouldBe(64L * 1024 * 1024);
         handler.CallCount.ShouldBe(0);
@@ -288,7 +321,8 @@ public class TelemetryProxyUnitTests : BaseUnitTest
                 TelemetryHost = "https://telemetry.example.test",
                 TelemetryProjectToken = "phc_public",
             },
-            new MockAppRuntimeInfo()
+            new MockAppRuntimeInfo(),
+            EnabledTelemetry()
         ).InvokeAsync(context);
 
         // Assert
@@ -316,7 +350,8 @@ public class TelemetryProxyUnitTests : BaseUnitTest
                 TelemetryHost = "https://telemetry.example.test",
                 TelemetryProjectToken = "phc_public",
             },
-            new MockAppRuntimeInfo()
+            new MockAppRuntimeInfo(),
+            EnabledTelemetry()
         );
 
         using var cancellation = new CancellationTokenSource();
@@ -339,7 +374,8 @@ public class TelemetryProxyUnitTests : BaseUnitTest
                 TelemetryHost = "https://telemetry.example.test",
                 TelemetryProjectToken = "phc_public",
             },
-            new MockAppRuntimeInfo()
+            new MockAppRuntimeInfo(),
+            EnabledTelemetry()
         );
 
         // Act
@@ -367,6 +403,7 @@ public class TelemetryProxyUnitTests : BaseUnitTest
         await using var forwarderProvider = CreateForwarderServiceProvider();
         using var invoker = new HttpMessageInvoker(handler, disposeHandler: false);
         var telemetry = new Mock<ITelemetry>(MockBehavior.Strict);
+        telemetry.SetupGet(x => x.IsEnabled).Returns(true);
         telemetry.Setup(x => x.BeginRequest(null)).Returns(Disposable.Empty).Verifiable(Times.Once());
         var services = new ServiceCollection()
             .AddLogging()
@@ -379,7 +416,8 @@ public class TelemetryProxyUnitTests : BaseUnitTest
                         TelemetryHost = "https://telemetry.example.test",
                         TelemetryProjectToken = "phc_public",
                     },
-                    new MockAppRuntimeInfo()
+                    new MockAppRuntimeInfo(),
+                    telemetry.Object
                 )
             )
             .AddSingleton(telemetry.Object)
@@ -449,7 +487,8 @@ public class TelemetryProxyUnitTests : BaseUnitTest
                 TelemetryHost = "https://telemetry.example.test",
                 TelemetryProjectToken = "phc_public",
             },
-            new MockAppRuntimeInfo()
+            new MockAppRuntimeInfo(),
+            EnabledTelemetry()
         );
         var serviceCollection = new ServiceCollection().AddSingleton(proxy).AddLogging();
         serviceCollection.AddSingleton<INetworkSettings>(
@@ -487,6 +526,8 @@ public class TelemetryProxyUnitTests : BaseUnitTest
             handler.Request!.Headers.Contains("X-Forwarded-For").ShouldBeFalse();
         }
     }
+
+    private static ITelemetry EnabledTelemetry() => Moq.Mock.Of<ITelemetry>(x => x.IsEnabled);
 
     private static ServiceProvider CreateForwarderServiceProvider() =>
         new ServiceCollection().AddLogging(ConfigureLogging).AddHttpForwarder().BuildServiceProvider();

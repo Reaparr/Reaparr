@@ -86,7 +86,9 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
             .Start();
         const string session = "0197af2c-8533-71b3-a351-80da30db084a";
         activity.SetTag(TelemetryProtocol.SessionIdTag, session);
-        var formatFailure = Should.Throw<FormatException>(() => int.Parse("private-input-text", System.Globalization.CultureInfo.InvariantCulture));
+        var formatFailure = Should.Throw<FormatException>(() =>
+            int.Parse("private-input-text", System.Globalization.CultureInfo.InvariantCulture)
+        );
         var exception = new AggregateException(
             CreateException(),
             new HttpRequestException(
@@ -157,6 +159,7 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
         var runId = Mock.Container.Resolve<IAppRuntimeInfo>().AppRunId;
         profileProperties.GetProperty(TelemetryProtocol.ApplicationId).GetString().ShouldBe(runId);
         profile.GetProperty(TelemetryProtocol.ApplicationId).GetString().ShouldBe(runId);
+        profile.GetProperty("telemetry_enabled").GetBoolean().ShouldBeTrue();
         profile
             .GetProperty("settings.downloadManagerSettings.keepCompletedInDownloadFolder")
             .GetBoolean()
@@ -196,6 +199,7 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
                 || property.Name
                     is TelemetryProfileProperty.Runtime
                         or TelemetryProfileProperty.BuildTime
+                        or TelemetryProfileProperty.TelemetryEnabled
                         or TelemetryProtocol.ApplicationId
             )
             .ShouldBeTrue();
@@ -208,13 +212,15 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
         business.TryGetProperty("release_version", out _).ShouldBeFalse();
         var serverProperties = events
             .Single(item => item.GetProperty("event").GetString() == nameof(TelemetryEvent.PlexServerChanged))
-            .GetProperty("properties").GetProperty(TelemetryProperty.Accounts.Server);
+            .GetProperty("properties")
+            .GetProperty(TelemetryProperty.Accounts.Server);
         serverProperties.GetProperty(TelemetryProperty.Accounts.Id).GetInt32().ShouldBe(server.Id);
         serverProperties.TryGetProperty("name", out _).ShouldBeFalse();
         serverProperties.TryGetProperty("machine_identifier", out _).ShouldBeFalse();
         var connectionProperties = events
             .Single(item => item.GetProperty("event").GetString() == nameof(TelemetryEvent.PlexConnectionChanged))
-            .GetProperty("properties").GetProperty(TelemetryProperty.Accounts.Connection);
+            .GetProperty("properties")
+            .GetProperty(TelemetryProperty.Accounts.Connection);
         connectionProperties.GetProperty(TelemetryProperty.Accounts.Protocol).GetString().ShouldBe(connection.Protocol);
         connectionProperties.TryGetProperty("address", out _).ShouldBeFalse();
         connectionProperties.TryGetProperty("port", out _).ShouldBeFalse();
@@ -246,8 +252,14 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
         error.GetProperty("caller_line").GetInt32().ShouldBeGreaterThan(0);
         error.GetProperty(TelemetryProperty.HttpStatusCode).GetInt32().ShouldBe(503);
         error.GetProperty(TelemetryProperty.HResult).GetInt32().ShouldBe(exception.HResult);
-        error.GetProperty(TelemetryProperty.HttpRequestError).GetString().ShouldBe(nameof(HttpRequestError.ConnectionError));
-        error.GetProperty(TelemetryProperty.SocketError).GetString().ShouldBe(nameof(System.Net.Sockets.SocketError.ConnectionRefused));
+        error
+            .GetProperty(TelemetryProperty.HttpRequestError)
+            .GetString()
+            .ShouldBe(nameof(HttpRequestError.ConnectionError));
+        error
+            .GetProperty(TelemetryProperty.SocketError)
+            .GetString()
+            .ShouldBe(nameof(System.Net.Sockets.SocketError.ConnectionRefused));
         error.GetProperty(TelemetryProperty.JsonLine).GetInt64().ShouldBe(0L);
         error.GetProperty(TelemetryProperty.JsonBytePosition).GetInt64().ShouldBe(37L);
         error.GetProperty(TelemetryProtocol.ExceptionType).GetString().ShouldBe(typeof(AggregateException).FullName);
@@ -256,10 +268,14 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
             .Select(item => item.GetProperty("type").GetString())
             .ShouldContain(typeof(InvalidOperationException).FullName);
         exceptions.Select(item => item.GetProperty("type").GetString()).ShouldContain(typeof(IOException).FullName);
-        exceptions.Select(item => item.GetProperty("type").GetString()).ShouldContain(typeof(HttpRequestException).FullName);
+        exceptions
+            .Select(item => item.GetProperty("type").GetString())
+            .ShouldContain(typeof(HttpRequestException).FullName);
         foreach (var item in exceptions)
             item.GetProperty("value").GetString().ShouldBe(item.GetProperty("type").GetString());
-        var cause = exceptions.Single(item => item.GetProperty("type").GetString() == typeof(InvalidOperationException).FullName);
+        var cause = exceptions.Single(item =>
+            item.GetProperty("type").GetString() == typeof(InvalidOperationException).FullName
+        );
         cause.GetProperty("mechanism").GetProperty("type").GetString().ShouldBe("chained");
         cause.GetProperty("stacktrace").GetProperty("type").GetString().ShouldBe("raw");
         var frames = cause.GetProperty("stacktrace").GetProperty("frames").EnumerateArray().ToArray();
@@ -269,19 +285,36 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
         sourceFrame.GetProperty("lang").GetString().ShouldBe("dotnet");
         var formatFrames = exceptions
             .Single(item => item.GetProperty("type").GetString() == typeof(FormatException).FullName)
-            .GetProperty("stacktrace").GetProperty("frames").EnumerateArray().ToArray();
-        formatFrames.ShouldContain(frame => !frame.GetProperty("in_app").GetBoolean()
-            && frame.GetProperty("module").GetString()!.StartsWith("System.", StringComparison.Ordinal));
+            .GetProperty("stacktrace")
+            .GetProperty("frames")
+            .EnumerateArray()
+            .ToArray();
+        formatFrames.ShouldContain(frame =>
+            !frame.GetProperty("in_app").GetBoolean()
+            && frame.GetProperty("module").GetString()!.StartsWith("System.", StringComparison.Ordinal)
+        );
         formatFrames.ShouldContain(frame => frame.GetProperty("in_app").GetBoolean());
         sourceFrame.GetProperty("filename").GetString().ShouldBe("TelemetryNativeCapture.UnitTests.cs");
         sourceFrame.GetProperty("lineno").GetInt32().ShouldBeGreaterThan(0);
         var payload = error.GetRawText();
-        foreach (var sensitive in new[]
-        {
-            "root-exception-text", "inner-exception-text", "private-request-text", "private-command-text",
-            "private-json-text", "private-field", "private-input-text",
-            "$exception_message", "$exception_personURL", "abs_path", "pre_context", "context_line", "post_context",
-        })
+        foreach (
+            var sensitive in new[]
+            {
+                "root-exception-text",
+                "inner-exception-text",
+                "private-request-text",
+                "private-command-text",
+                "private-json-text",
+                "private-field",
+                "private-input-text",
+                "$exception_message",
+                "$exception_personURL",
+                "abs_path",
+                "pre_context",
+                "context_line",
+                "post_context",
+            }
+        )
             payload.ShouldNotContain(sensitive);
         Mock.Mock<IUserService>().Verify();
     }
@@ -452,11 +485,7 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
         await telemetry.InitializeAsync();
 
         // Act
-        using var activity = telemetry.StartMoveDownloadFile(
-            downloadTask,
-            false,
-            TelemetryRetentionReason.Destination
-        );
+        using var activity = telemetry.StartMoveDownloadFile(downloadTask, false, TelemetryRetentionReason.Destination);
 
         // Assert
         activity.ShouldNotBeNull().GetTagItem("source_path").ShouldBeNull();

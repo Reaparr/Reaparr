@@ -28,7 +28,8 @@ public class TelemetryUnitTests : BaseUnitTest
             build.TelemetryProjectToken = "phc_test";
         });
         var firstRoot = Guid.Parse("2179daa8-5226-448e-b132-f407d3568b41");
-        Guid[] rootTaskIds = rootCount == 1 ? [firstRoot] : [firstRoot, Guid.Parse("af93ba60-8c82-47f1-bc79-d3174908230b")];
+        Guid[] rootTaskIds =
+            rootCount == 1 ? [firstRoot] : [firstRoot, Guid.Parse("af93ba60-8c82-47f1-bc79-d3174908230b")];
         var report = new DownloadTaskCreationReport
         {
             TvShows = 1,
@@ -99,7 +100,10 @@ public class TelemetryUnitTests : BaseUnitTest
         var missing = Guid.Parse("af93ba60-8c82-47f1-bc79-d3174908230b");
         var events = new List<Dictionary<string, object>>();
         var client = new Mock<IPostHogClient>(MockBehavior.Strict);
-        client.Setup(x => x.Capture(IDENTITY, It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), null, null, null))
+        client
+            .Setup(x =>
+                x.Capture(IDENTITY, It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), null, null, null)
+            )
             .Callback<string, string, Dictionary<string, object>?, GroupCollection?, object?, DateTimeOffset?>(
                 (_, _, properties, _, _, _) => events.Add(properties!)
             )
@@ -770,29 +774,117 @@ public class TelemetryUnitTests : BaseUnitTest
     }
 
     [Test]
-    public async Task ShouldAvoidIdentityAndSdkWork_WhenBuildIsUnconfigured()
+    public async Task ShouldFlushSavedTransitionsImmediately_WithoutStartupOrShutdownDuplicates()
+    {
+        var settings = new UserSettings();
+        var user = new Mock<IUserService>(MockBehavior.Strict);
+        user.Setup(x => x.GetTelemetryId()).ReturnsAsync(IDENTITY).Verifiable(Times.Once());
+        var events = new ConcurrentQueue<(string Name, Dictionary<string, object> Properties)>();
+        var client = new Mock<IPostHogClient>(MockBehavior.Strict);
+        client
+            .Setup(x =>
+                x.Capture(IDENTITY, It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), null, null, null)
+            )
+            .Callback<string, string, Dictionary<string, object>?, GroupCollection?, object?, DateTimeOffset?>(
+                (_, name, properties, _, _, _) => events.Enqueue((name, properties!))
+            )
+            .Returns(true);
+        var flushed = new List<string>();
+        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.Setup(x => x.FlushAsync()).Callback(() => flushed.Add(events.Last().Name)).Returns(pending.Task);
+        using var source = new ActivitySource(TelemetryProtocol.ActivitySourceName);
+        var telemetry = new Telemetry(
+            client.Object,
+            new MockAppBuildInfo { TelemetryHost = HOST, TelemetryProjectToken = "phc_test" },
+            new MockAppRuntimeInfo(),
+            user.Object,
+            source,
+            settings
+        );
+
+        telemetry.IsEnabled.ShouldBeFalse();
+        await telemetry.InitializeAsync();
+        await telemetry.InitializeAsync();
+        events.Select(x => x.Name).ShouldBe([TelemetryProtocol.ProfileEvent]);
+        telemetry.InstallationCompleted();
+        telemetry.IsEnabled.ShouldBeTrue();
+        var saved = telemetry.SetTelemetryEnabledAsync(false);
+        telemetry.IsEnabled.ShouldBeFalse();
+        settings.GeneralSettings.ShareUsageAndErrorReports.ShouldBeFalse();
+        saved.IsCompletedSuccessfully.ShouldBeTrue();
+        flushed.ShouldBe([nameof(TelemetryEvent.TelemetryDisabled)]);
+        pending.SetException(new IOException("flush failed"));
+        telemetry.GetBrowserBootstrap().ShouldBeNull();
+        telemetry.NotificationsCleared(1);
+        await telemetry.SetTelemetryEnabledAsync(false);
+        await telemetry.SetTelemetryEnabledAsync(true);
+        telemetry.IsEnabled.ShouldBeTrue();
+        telemetry.GetBrowserBootstrap()!.DistinctId.ShouldBe(IDENTITY);
+        telemetry.NotificationsCleared(1);
+        flushed.ShouldBe([nameof(TelemetryEvent.TelemetryDisabled), nameof(TelemetryEvent.TelemetryEnabled)]);
+        await telemetry.SetTelemetryEnabledAsync(false);
+        telemetry.IsEnabled.ShouldBeFalse();
+        telemetry.Dispose();
+        telemetry.IsEnabled.ShouldBeFalse();
+        await telemetry.InitializeAsync();
+        await telemetry.SetTelemetryEnabledAsync(true);
+        telemetry.IsEnabled.ShouldBeFalse();
+        telemetry.NotificationsCleared(2);
+        telemetry.Dispose();
+
+        user.Verify();
+        telemetry.DistinctId.ShouldBeNull();
+        telemetry.GetBrowserBootstrap().ShouldBeNull();
+        var captures = events.Where(x => x.Name != nameof(TelemetryEvent.SettingsChanged)).ToArray();
+        captures
+            .Select(x => x.Name)
+            .ShouldBe([
+                TelemetryProtocol.ProfileEvent,
+                nameof(TelemetryEvent.InstallationCompleted),
+                nameof(TelemetryEvent.TelemetryDisabled),
+                nameof(TelemetryEvent.TelemetryEnabled),
+                nameof(TelemetryEvent.NotificationsCleared),
+                nameof(TelemetryEvent.TelemetryDisabled),
+            ]);
+        foreach (var transition in new[] { captures[2], captures[3], captures[5] })
+        {
+            var person = (Dictionary<string, object>)transition.Properties[TelemetryProtocol.PersonProperties];
+            person[TelemetryProfileProperty.TelemetryEnabled]
+                .ShouldBe(transition.Name == nameof(TelemetryEvent.TelemetryEnabled));
+        }
+    }
+
+    [Test]
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task ShouldAvoidIdentityAndSdkWork_WhenTelemetryIsUnavailable(bool optedOut, bool forcedOff)
     {
         // Arrange
         SetAppBuildInfo(build =>
         {
-            build.TelemetryHost = string.Empty;
-            build.TelemetryProjectToken = string.Empty;
+            build.TelemetryHost = optedOut || forcedOff ? HOST : string.Empty;
+            build.TelemetryProjectToken = optedOut || forcedOff ? "phc_test" : string.Empty;
         });
+        SetAppRuntimeInfo(runtime => runtime.IsTelemetryDisabled = forcedOff);
+        var build = Mock.Container.Resolve<IAppBuildInfo>();
+        var runtime = Mock.Container.Resolve<IAppRuntimeInfo>();
+        var settings = new UserSettings { GeneralSettings = { ShareUsageAndErrorReports = !optedOut } };
         var client = new Mock<IPostHogClient>(MockBehavior.Strict);
         var user = new Mock<IUserService>(MockBehavior.Strict);
         using var source = new ActivitySource(TelemetryProtocol.ActivitySourceName);
-        using var telemetry = new Telemetry(
-            client.Object,
-            Mock.Container.Resolve<IAppBuildInfo>(),
-            Mock.Container.Resolve<IAppRuntimeInfo>(),
-            user.Object,
-            source,
-            new UserSettings()
-        );
+        using var telemetry = new Telemetry(client.Object, build, runtime, user.Object, source, settings);
 
         // Act
         await telemetry.InitializeAsync();
         var bootstrap = telemetry.GetBrowserBootstrap();
+        telemetry.IsEnabled.ShouldBeFalse();
+        telemetry.IsDisabledByEnvironment.ShouldBe(forcedOff);
+        if (!optedOut)
+            await telemetry.SetTelemetryEnabledAsync(false);
+        if (forcedOff)
+            settings.GeneralSettings.ShareUsageAndErrorReports.ShouldBe(!optedOut);
+        telemetry.InstallationCompleted();
         telemetry.NotificationsCleared(3);
         telemetry.CaptureException(new IOException("ordinary transport failure"), TelemetryActivity.Download);
         using var jobScope = telemetry.BeginJob(
@@ -812,9 +904,87 @@ public class TelemetryUnitTests : BaseUnitTest
     [Test]
     [Arguments(false)]
     [Arguments(true)]
+    public async Task ShouldSkipTransitionWithoutAdmittingOrdinaryEvents_WhenIdentityIsUnavailable(bool returnsEmpty)
+    {
+        var user = new Mock<IUserService>(MockBehavior.Strict);
+        if (returnsEmpty)
+            user.Setup(x => x.GetTelemetryId()).ReturnsAsync(string.Empty);
+        else
+            user.Setup(x => x.GetTelemetryId()).ThrowsAsync(new IOException("identity unavailable"));
+        var client = new Mock<IPostHogClient>(MockBehavior.Strict);
+        using var source = new ActivitySource(TelemetryProtocol.ActivitySourceName);
+        var settings = new UserSettings { GeneralSettings = { ShareUsageAndErrorReports = false } };
+        var telemetry = new Telemetry(
+            client.Object,
+            new MockAppBuildInfo { TelemetryHost = HOST, TelemetryProjectToken = "phc_test" },
+            new MockAppRuntimeInfo(),
+            user.Object,
+            source,
+            settings
+        );
+        await telemetry.InitializeAsync();
+
+        // Act
+        await telemetry.SetTelemetryEnabledAsync(true);
+        telemetry.IsEnabled.ShouldBeFalse();
+        telemetry.NotificationsCleared(1);
+
+        user.Verify(x => x.GetTelemetryId(), Times.Once());
+        telemetry.DistinctId.ShouldBeNull();
+        telemetry.GetBrowserBootstrap().ShouldBeNull();
+        client.Invocations.ShouldBeEmpty();
+    }
+
+    [Test]
+    public async Task ShouldSerializeConcurrentIdentityLookups_WhenInitializationAndPreferenceChangeOverlap()
+    {
+        // Arrange
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var user = new Mock<IUserService>(MockBehavior.Strict);
+        user.Setup(x => x.GetTelemetryId())
+            .Returns(() =>
+            {
+                started.TrySetResult();
+                return release.Task;
+            })
+            .Verifiable(Times.Once());
+        var client = new Mock<IPostHogClient>(MockBehavior.Strict);
+        client
+            .Setup(x => x.Capture(IDENTITY, It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), null, null, null))
+            .Returns(true);
+        client.Setup(x => x.FlushAsync()).Returns(Task.CompletedTask);
+        using var source = new ActivitySource(TelemetryProtocol.ActivitySourceName);
+        var settings = new UserSettings();
+        using var telemetry = new Telemetry(
+            client.Object,
+            new MockAppBuildInfo { TelemetryHost = HOST, TelemetryProjectToken = "phc_test" },
+            new MockAppRuntimeInfo(),
+            user.Object,
+            source,
+            settings
+        );
+
+        // Act
+        var initTask = telemetry.InitializeAsync();
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+        var preferenceTask = telemetry.SetTelemetryEnabledAsync(false);
+        release.SetResult(IDENTITY);
+        await Task.WhenAll(initTask, preferenceTask);
+
+        // Assert
+        user.Verify();
+        telemetry.IsEnabled.ShouldBeFalse();
+        telemetry.DistinctId.ShouldBeNull();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
     public async Task ShouldKeepSdkFailureInsideTelemetry_WhenSdkCaptureFails(bool throws)
     {
         // Arrange
+        var settings = new UserSettings();
         SetAppBuildInfo(build =>
         {
             build.TelemetryHost = HOST;
@@ -823,13 +993,13 @@ public class TelemetryUnitTests : BaseUnitTest
         var user = new Mock<IUserService>(MockBehavior.Strict);
         using var source = new ActivitySource(TelemetryProtocol.ActivitySourceName);
         var client = new Mock<IPostHogClient>(MockBehavior.Strict);
-        using var telemetry = new Telemetry(
+        var telemetry = new Telemetry(
             client.Object,
             Mock.Container.Resolve<IAppBuildInfo>(),
             Mock.Container.Resolve<IAppRuntimeInfo>(),
             user.Object,
             source,
-            new UserSettings()
+            settings
         );
         user.Setup(x => x.GetTelemetryId()).ReturnsAsync(IDENTITY).Verifiable(Times.Once());
         client
@@ -860,10 +1030,29 @@ public class TelemetryUnitTests : BaseUnitTest
             .Verifiable(Times.Once());
         await telemetry.InitializeAsync();
 
+        client
+            .Setup(x =>
+                x.Capture(
+                    IDENTITY,
+                    nameof(TelemetryEvent.TelemetryDisabled),
+                    It.IsAny<Dictionary<string, object>>(),
+                    null,
+                    null,
+                    null
+                )
+            )
+            .Returns(() => throws ? throw new IOException("SDK unavailable after save") : false)
+            .Verifiable(Times.Once());
+
         // Act
         telemetry.NotificationsCleared(3);
+        await telemetry.SetTelemetryEnabledAsync(false);
+        client.Verify(x => x.FlushAsync(), Times.Never());
+        telemetry.Dispose();
+        telemetry.Dispose();
 
         // Assert
+        telemetry.DistinctId.ShouldBeNull();
         client.Verify(
             x =>
                 x.Capture(
@@ -920,7 +1109,7 @@ public class TelemetryUnitTests : BaseUnitTest
             .WriteTo.Sink(sink.Object)
             .CreateLogger();
         var client = new Mock<IPostHogClient>(MockBehavior.Strict);
-        using var telemetry = new Telemetry(
+        var telemetry = new Telemetry(
             client.Object,
             Mock.Container.Resolve<IAppBuildInfo>(),
             Mock.Container.Resolve<IAppRuntimeInfo>(),
@@ -952,6 +1141,7 @@ public class TelemetryUnitTests : BaseUnitTest
         await settingsNotification.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken);
 
         // Assert
+        telemetry.IsEnabled.ShouldBeFalse();
         telemetry.GetBrowserBootstrap().ShouldBeNull();
         requestScope.ShouldBeNull();
         jobScope.ShouldBeNull();
@@ -2007,7 +2197,10 @@ public class TelemetryUnitTests : BaseUnitTest
             finalStatus: LibrarySyncJobStatus.Cancelled
         );
         telemetry.PhotoSearchFinished(
-            photoRequest with { HasQuery = false },
+            photoRequest with
+            {
+                HasQuery = false,
+            },
             ResultExtensions
                 .Create400BadRequestResult("Search requires an effective title term")
                 .ToResult<PhotoAssetPageDTO>()

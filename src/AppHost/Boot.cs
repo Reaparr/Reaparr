@@ -149,6 +149,8 @@ public class Boot : IHostedService
             moveQueueKickResult.LogIfFailed();
         }
 
+        if (defaultUser.Value)
+            _telemetry.InstallationCompleted();
         _log.Here().Information("Finished Initiating boot process");
     }
 

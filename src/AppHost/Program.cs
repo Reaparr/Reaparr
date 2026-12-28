@@ -40,7 +40,7 @@ public class Program
 
         _pathProvider = new PathProvider(_appBuildInfo, _appRuntimeInfo);
         var logBuffer = new LogBufferService();
-        var signalRLogConfig = new SignalRLogConfig(_appRuntimeInfo, _pathProvider, logBuffer, _appBuildInfo);
+        using var signalRLogConfig = new SignalRLogConfig(_appRuntimeInfo, _pathProvider, logBuffer, _appBuildInfo);
         _failureDialog = new DesktopStartupFailureDialog(_appBuildInfo, _pathProvider, logBuffer);
 
         // Skip logger setup in integration test mode to preserve test logger
@@ -77,10 +77,10 @@ public class Program
             await using var app = builder.Build();
 
             if (!_appRuntimeInfo.IsIntegrationTestMode)
+            {
                 signalRLogConfig.AttachSignalR(app, LogFactory.MinimumLogLevel);
-
-            if (_appBuildInfo.HasValidTelemetry)
                 signalRLogConfig.AttachTelemetry(app.Services.GetRequiredService<ITelemetry>());
+            }
 
             var applicationResult = await RunApplicationAsync(app, _appBuildInfo, _appRuntimeInfo);
             if (applicationResult.IsFailed)
@@ -118,7 +118,7 @@ public class Program
         }
 
         // The hosted service normally activates the provider after configuration and database recovery.
-        var tracer = appBuildInfo.HasValidTelemetry ? app.Services.GetRequiredService<TracerProvider>() : null;
+        var tracer = app.Services.GetService<TracerProvider>();
         using (
             var startup = tracer is null
                 ? null

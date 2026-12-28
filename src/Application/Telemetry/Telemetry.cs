@@ -20,13 +20,26 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
     private readonly IUserService _userService;
     private readonly ActivitySource _activitySource;
     private readonly IUserSettings _settings;
+    private readonly SemaphoreSlim _identityGate = new(1, 1);
     private volatile string _telemetryId = string.Empty;
+    private volatile bool _disposed;
     private string _telemetryName = string.Empty;
     private IDisposable? _settingsSubscription;
-    private bool IsAdmitted => _appBuildInfo.HasValidTelemetry && !string.IsNullOrEmpty(_telemetryId);
+
+    private bool CanTransmit => _appBuildInfo.HasValidTelemetry && !_appRuntimeInfo.IsTelemetryDisabled;
 
     /// <inheritdoc/>
-    public string? DistinctId => IsAdmitted ? _telemetryId : null;
+    public bool IsEnabled =>
+        !_disposed
+        && CanTransmit
+        && _settings.GeneralSettings.ShareUsageAndErrorReports
+        && !string.IsNullOrEmpty(_telemetryId);
+
+    /// <inheritdoc/>
+    public bool IsDisabledByEnvironment => _appRuntimeInfo.IsTelemetryDisabled;
+
+    /// <inheritdoc/>
+    public string? DistinctId => IsEnabled ? _telemetryId : null;
 
     /// <summary>
     /// Creates the native telemetry facade; identity loading and settings publication wait until initialization.
@@ -50,25 +63,88 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
 
     /// <summary>
     /// Loads the existing account identity after boot readiness, publishes current settings, and observes later changes.
-    /// Unconfigured builds skip identity lookup; unavailable identities skip SDK work.
+    /// Disabled and unconfigured installations skip identity lookup; unavailable identities skip SDK work.
     /// </summary>
     public async Task InitializeAsync()
     {
-        if (!_appBuildInfo.HasValidTelemetry)
+        if (!CanTransmit || !_settings.GeneralSettings.ShareUsageAndErrorReports || IsEnabled || _disposed)
             return;
 
         var initializationResult = await Result.Try(async Task () =>
         {
-            // Boot calls this after the existing application account has been created.
-            _telemetryId = await _userService.GetTelemetryId();
-            if (!IsAdmitted)
+            if (!await LoadIdentityAsync() || _disposed)
                 return;
 
-            _telemetryName = TelemetryNicknameGenerator.Generate(_telemetryId);
             PublishSettings(changed: false);
-            _settingsSubscription = _settings.SettingsUpdated.Subscribe(_ => PublishSettings(changed: true));
+            _settingsSubscription ??= _settings.SettingsUpdated.Subscribe(_ => PublishSettings(changed: true));
         });
         initializationResult.LogIfFailed();
+    }
+
+    private async Task<bool> LoadIdentityAsync()
+    {
+        if (!string.IsNullOrEmpty(_telemetryId))
+            return true;
+
+        await _identityGate.WaitAsync();
+        try
+        {
+            if (!string.IsNullOrEmpty(_telemetryId))
+                return true;
+
+            var id = await _userService.GetTelemetryId();
+            if (string.IsNullOrEmpty(id))
+                return false;
+
+            _telemetryName = TelemetryNicknameGenerator.Generate(id);
+            _telemetryId = id;
+            return true;
+        }
+        finally
+        {
+            _identityGate.Release();
+        }
+    }
+
+    /// <inheritdoc/>
+    public void InstallationCompleted() => Capture(TelemetryEvent.InstallationCompleted, []);
+
+    /// <inheritdoc/>
+    public async Task SetTelemetryEnabledAsync(bool enabled)
+    {
+        if (IsDisabledByEnvironment || enabled == _settings.GeneralSettings.ShareUsageAndErrorReports)
+            return;
+
+        _settings.GeneralSettings.ShareUsageAndErrorReports = enabled;
+
+        if (!CanTransmit || _disposed)
+            return;
+
+        var reportResult = await Result.Try(async Task () =>
+        {
+            if (!await LoadIdentityAsync() || _disposed)
+                return;
+
+            var accepted = CaptureCore(
+                enabled ? nameof(TelemetryEvent.TelemetryEnabled) : nameof(TelemetryEvent.TelemetryDisabled),
+                [],
+                new Dictionary<string, object> { [TelemetryProfileProperty.TelemetryEnabled] = enabled },
+                exception: null
+            );
+            // Start the SDK flush now, but never hold the settings response open for the network.
+            if (accepted)
+                _ = FlushPreferenceChangeAsync();
+
+            if (enabled)
+                _settingsSubscription ??= _settings.SettingsUpdated.Subscribe(_ => PublishSettings(changed: true));
+        });
+        reportResult.LogIfFailed();
+    }
+
+    private async Task FlushPreferenceChangeAsync()
+    {
+        var flushResult = await Result.Try(_client.FlushAsync);
+        flushResult.LogIfFailed();
     }
 
     /// <summary>
@@ -76,7 +152,7 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
     /// </summary>
     public BrowserTelemetryBootstrapDTO? GetBrowserBootstrap()
     {
-        if (!IsAdmitted)
+        if (!IsEnabled)
             return null;
 
         return new BrowserTelemetryBootstrapDTO
@@ -118,7 +194,7 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
     /// </summary>
     public void CaptureErrors(ResultBase result, TelemetryActivity operation)
     {
-        if (!IsAdmitted || !result.IsFailed)
+        if (!IsEnabled || !result.IsFailed)
             return;
 
         var cancelled = result.IsCancelled;
@@ -152,7 +228,10 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
     {
         var properties = new Dictionary<string, object> { [TelemetryProperty.HttpMethod] = method };
         if (route is not null)
-            properties[TelemetryProperty.HttpRoute] = route.Contains(ApiRoutes.PlexAccountController, StringComparison.OrdinalIgnoreCase)
+            properties[TelemetryProperty.HttpRoute] = route.Contains(
+                ApiRoutes.PlexAccountController,
+                StringComparison.OrdinalIgnoreCase
+            )
                 ? ApiRoutes.PlexAccountController
                 : route;
         Capture(TelemetryProtocol.ExceptionEvent, properties, exception: exception);
@@ -164,7 +243,7 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
     /// <returns>The log-context scope to dispose in the request owner, or null when telemetry is not admitted.</returns>
     public IDisposable? BeginRequest(string? sessionId)
     {
-        if (!IsAdmitted)
+        if (!IsEnabled)
             return null;
 
         var activity = Activity.Current;
@@ -192,7 +271,7 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
         (ActivityContext Parent, string? SessionId, string JobKey, string FireInstanceId) context
     )
     {
-        if (!IsAdmitted)
+        if (!IsEnabled)
             return null;
 
         // An unparented worker must not inherit the scheduler's ambient activity.
@@ -222,7 +301,7 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
     /// <inheritdoc/>
     public IDisposable? BeginDownloadQueueCheck(ActivityContext parent, string? sessionId, int serverId)
     {
-        if (!IsAdmitted)
+        if (!IsEnabled)
             return null;
 
         var previous = Activity.Current;
@@ -256,7 +335,7 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
         ActivityKind kind = ActivityKind.Internal
     )
     {
-        if (!IsAdmitted)
+        if (!IsEnabled)
             return null;
 
         var activity = _activitySource.StartActivity(operation.ToString(), kind, parentContext, tags);
@@ -294,11 +373,15 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
         Dictionary<string, object> properties,
         Dictionary<string, object>? personProperties = null,
         Exception? exception = null
+    ) => IsEnabled && CaptureCore(eventName, properties, personProperties, exception);
+
+    private bool CaptureCore(
+        string eventName,
+        Dictionary<string, object> properties,
+        Dictionary<string, object>? personProperties,
+        Exception? exception
     )
     {
-        if (!IsAdmitted)
-            return false;
-
         // Native SDK admission is best effort and must not change the business result.
         var captureResult = Result.Try(() =>
         {
@@ -347,7 +430,7 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
     /// </summary>
     private void PublishSettings(bool changed)
     {
-        if (!IsAdmitted)
+        if (!IsEnabled)
             return;
 
         // Serialization belongs here too: an observer failure must not terminate SettingsUpdated.
@@ -395,6 +478,7 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
 
     private void AddStartupProfileProperties(Dictionary<string, object> properties)
     {
+        properties[TelemetryProfileProperty.TelemetryEnabled] = true;
         properties[TelemetryProfileProperty.Runtime] = new Dictionary<string, object>
         {
             [EnvKeys.Puid] = _appRuntimeInfo.PUID,
@@ -448,8 +532,13 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
         return null;
     }
 
-    /// <summary>Stops observing settings changes without taking ownership of the injected native SDK.</summary>
-    public void Dispose() => _settingsSubscription?.Dispose();
+    /// <summary>Close admission before the container disposes and drains the injected native SDK.</summary>
+    public void Dispose()
+    {
+        _disposed = true;
+        _settingsSubscription?.Dispose();
+        _settingsSubscription = null;
+    }
 
     private sealed class RequestTelemetryScope(
         Activity? activity,

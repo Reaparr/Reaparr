@@ -4,13 +4,29 @@ namespace Reaparr.Application.Contracts;
 
 public partial interface ITelemetry
 {
-    /// <summary>The account UUID used for PostHog capture, unavailable until identity initialization succeeds.</summary>
+    /// <summary>Whether telemetry is active (configured, not disabled by environment, enabled by settings, and identity loaded).</summary>
+    bool IsEnabled { get; }
+
+    /// <summary>Whether the environment prevents both collection and preference changes.</summary>
+    bool IsDisabledByEnvironment { get; }
+
+    /// <summary>The account UUID available to telemetry while active.</summary>
     string? DistinctId { get; }
 
     /// <summary>
     /// Initializes telemetry for the current application.
     /// </summary>
     Task InitializeAsync();
+
+    /// <summary>
+    /// Records a successful first boot after creating the application account.
+    /// </summary>
+    void InstallationCompleted();
+
+    /// <summary>
+    /// Updates the saved telemetry preference when permitted by the environment and reports any transition.
+    /// </summary>
+    Task SetTelemetryEnabledAsync(bool enabled);
 
     /// <summary>
     /// Returns the browser telemetry bootstrap from embedded build metadata and the cached startup identity.

@@ -3,13 +3,12 @@ namespace Reaparr.Application;
 public class GetUserSettingsEndpoint : EndpointWithoutRequest<SettingsModelDTO>
 {
     private readonly IUserSettings _userSettings;
+    private readonly ITelemetry _telemetry;
 
-    private readonly IAppRuntimeInfo _runtime;
-
-    public GetUserSettingsEndpoint(IUserSettings userSettings, IAppRuntimeInfo runtime)
+    public GetUserSettingsEndpoint(IUserSettings userSettings, ITelemetry telemetry)
     {
         _userSettings = userSettings;
-        _runtime = runtime;
+        _telemetry = telemetry;
     }
 
     public override void Configure()
@@ -24,6 +23,6 @@ public class GetUserSettingsEndpoint : EndpointWithoutRequest<SettingsModelDTO>
 
     public override async Task HandleAsync(CancellationToken ct)
     {
-        await Send.FluentResult(Result.Ok(_userSettings), x => x.ToDTO(_runtime.IsTelemetryDisabled), ct);
+        await Send.FluentResult(Result.Ok(_userSettings), x => x.ToDTO(_telemetry.IsDisabledByEnvironment), ct);
     }
 }

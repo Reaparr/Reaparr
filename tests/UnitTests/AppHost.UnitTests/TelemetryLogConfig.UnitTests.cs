@@ -403,6 +403,7 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                 options.Filter = context => context.Request.Host.Value != ingestionAuthority
             );
             await using var app = builder.Build();
+            logConfig.AttachTelemetry(app.Services.GetRequiredService<ITelemetry>());
             var applicationTelemetry = app.Services.GetRequiredService<ITelemetry>();
             logConfig.AttachTelemetry(applicationTelemetry);
             using var identityCapture = TestCorrelator.CreateContext();
@@ -521,11 +522,10 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                     .ShouldBe(runtime.AppRunId);
                 startup.GetProperty(TelemetryProtocol.ReleaseChannel).GetString().ShouldBe("local");
                 applicationTelemetry.GetBrowserBootstrap().ShouldNotBeNull().ReleaseChannel.ShouldBe("local");
-                var startupLog = received.Single(item =>
-                    item.Path == TelemetryProtocol.LogsPath
-                    && Encoding.UTF8.GetString(item.Body).Contains("Startup before identity", StringComparison.Ordinal)
-                );
-                Encoding.UTF8.GetString(startupLog.Body).ShouldContain(runtime.AppRunId);
+                received
+                    .Where(item => item.Path == TelemetryProtocol.LogsPath)
+                    .Select(item => Encoding.UTF8.GetString(item.Body))
+                    .ShouldNotContain(body => body.Contains("Startup before identity", StringComparison.Ordinal));
                 var properties = sdkEvents
                     .Single(item =>
                         item.GetProperty("event").GetString() == nameof(TelemetryEvent.NotificationsCleared)
@@ -660,7 +660,13 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
     }
 
     [Test]
-    public async Task ShouldKeepUnconfiguredBuildNonTransmitting_WhileRequestsAndLocalLogsContinue()
+    [Arguments(false, false, false)]
+    [Arguments(true, true, false)]
+    [Arguments(true, false, true)]
+    [Arguments(true, true, true)]
+    public async Task ShouldPreventTransmissionWhileRequestsAndLocalLogsContinue_WhenTelemetryIsUnavailable(
+        bool configured, bool optedOut, bool forcedOff
+    )
     {
         var received = new ConcurrentQueue<string>();
         var receiverBuilder = WebApplication.CreateBuilder();
@@ -673,18 +679,23 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         });
         await receiver.StartAsync();
         var build = new Mock<IAppBuildInfo>();
-        build.SetupGet(x => x.HasValidTelemetry).Returns(false);
-        build.SetupGet(x => x.TelemetryHost).Returns(string.Empty);
-        build.SetupGet(x => x.TelemetryProjectToken).Returns(string.Empty);
-        SetAppRuntimeInfo(runtime => runtime.SEQ_Url = string.Empty);
+        build.SetupGet(x => x.HasValidTelemetry).Returns(configured);
+        build.SetupGet(x => x.TelemetryHost).Returns(configured ? receiver.Urls.Single() : string.Empty);
+        build.SetupGet(x => x.TelemetryProjectToken).Returns(configured ? PROJECT_TOKEN : string.Empty);
+        SetAppRuntimeInfo(runtime =>
+        {
+            runtime.SEQ_Url = string.Empty;
+            runtime.IsTelemetryDisabled = forcedOff;
+            runtime.IsUnmasked = optedOut && forcedOff;
+        });
         var runtime = Mock.Container.Resolve<IAppRuntimeInfo>();
         var directory = Directory.CreateTempSubdirectory(nameof(TelemetryLogConfigUnitTests));
         var paths = new Mock<IPathProvider>();
         paths.SetupGet(x => x.LogsDirectory).Returns(directory.FullName);
         var buffer = new LogBufferService();
-        var logger = new SignalRLogConfig(runtime, paths.Object, buffer, build.Object).GetLogger(
-            LogEventLevel.Information
-        );
+        var settings = new UserSettings { GeneralSettings = { ShareUsageAndErrorReports = !optedOut } };
+        var logConfig = new SignalRLogConfig(runtime, paths.Object, buffer, build.Object);
+        var logger = logConfig.GetLogger(LogEventLevel.Information);
         try
         {
             var user = new Mock<IUserService>(MockBehavior.Strict);
@@ -702,19 +713,25 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
             builder.Services.AddSingleton(runtime);
             builder.Services.AddScoped(_ => user.Object);
             builder.Services.AddSingleton(_ => new ActivitySource(TelemetryProtocol.ActivitySourceName));
-            builder.Services.AddSingleton<IUserSettings>(new UserSettings());
+            builder.Services.AddSingleton<IUserSettings>(settings);
             builder.Services.AddSingleton<ITelemetry, Telemetry>();
             builder.Services.AddSingleton<Serilog.ILogger>(logger);
             builder.Services.ConfigureTelemetry(build.Object, runtime);
             await using var postHogContainer = BuildPostHogContainer(builder.Services);
             builder.Services.AddSingleton(postHogContainer.Resolve<IPostHogClient>());
             await using var app = builder.Build();
+            logConfig.AttachTelemetry(app.Services.GetRequiredService<ITelemetry>());
             app.UseRouting();
             app.UseMiddleware<TelemetryContextMiddleware>();
             app.MapGet(PROBE_PATH, (ITelemetry telemetry, Serilog.ILogger operationLogger) =>
             {
                 using var operation = telemetry.StartActivity(TelemetryActivity.LibrarySync);
                 operation.ShouldBeNull();
+                telemetry.IsEnabled.ShouldBeFalse();
+                telemetry.IsDisabledByEnvironment.ShouldBe(forcedOff);
+                telemetry.DistinctId.ShouldBeNull();
+                telemetry.GetBrowserBootstrap().ShouldBeNull();
+                telemetry.InstallationCompleted();
                 telemetry.NotificationsCleared(17);
                 telemetry.CaptureException(
                     new IOException("Unavailable optional service"),
@@ -731,7 +748,8 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                 using var response = await http.GetAsync(app.Urls.Single() + PROBE_PATH, CancellationToken);
                 response.StatusCode.ShouldBe(System.Net.HttpStatusCode.NoContent);
                 await app.Services.GetRequiredService<IPostHogClient>().FlushAsync();
-                app.Services.GetService<TracerProvider>().ShouldBeNull();
+                if (!configured || forcedOff)
+                    app.Services.GetService<TracerProvider>().ShouldBeNull();
                 await logger.DisposeAsync();
                 received.ShouldBeEmpty();
                 user.Verify(x => x.GetTelemetryId(), Times.Never());
@@ -752,6 +770,94 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         finally
         {
             await logger.DisposeAsync();
+        }
+    }
+
+    [Test]
+    public async Task ShouldToggleTelemetryLiveAndReportTransitions_WhenStartedOptedOut()
+    {
+        var events = new ConcurrentQueue<JsonElement>();
+        using var received = new SemaphoreSlim(0);
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var receiver = builder.Build();
+        receiver.MapPost("/batch", async context =>
+        {
+            using var payload = await JsonDocument.ParseAsync(
+                context.Request.Body,
+                cancellationToken: context.RequestAborted
+            );
+            foreach (var item in payload.RootElement.GetProperty("batch").EnumerateArray())
+            {
+                events.Enqueue(item.Clone());
+                received.Release();
+            }
+            context.Response.ContentType = "application/json";
+            await context.Response.WriteAsync("{}");
+        });
+        await receiver.StartAsync(CancellationToken);
+        var build = new MockAppBuildInfo { TelemetryHost = receiver.Urls.Single(), TelemetryProjectToken = PROJECT_TOKEN };
+        var runtime = new MockAppRuntimeInfo();
+        var settings = new UserSettings { GeneralSettings = { ShareUsageAndErrorReports = false } };
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.ConfigureTelemetry(build, runtime);
+        services.PostConfigure<PostHogOptions>(options => options.EnableCompression = false);
+        await using var container = BuildPostHogContainer(services);
+        var user = new Mock<IUserService>(MockBehavior.Strict);
+        user.Setup(x => x.GetTelemetryId()).ReturnsAsync(IDENTITY);
+        using var source = new ActivitySource(TelemetryProtocol.ActivitySourceName);
+        var telemetry = new Telemetry(
+            container.Resolve<IPostHogClient>(),
+            build,
+            runtime,
+            user.Object,
+            source,
+            settings
+        );
+        try
+        {
+            await telemetry.InitializeAsync();
+            user.Verify(x => x.GetTelemetryId(), Times.Never());
+            telemetry.IsEnabled.ShouldBeFalse();
+
+            foreach (var enabled in new[] { true, false })
+            {
+                await telemetry.SetTelemetryEnabledAsync(enabled);
+                telemetry.IsEnabled.ShouldBe(enabled);
+                (await received.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken)).ShouldBeTrue();
+                events.TryDequeue(out var item).ShouldBeTrue();
+                item.GetProperty("event").GetString().ShouldBe(
+                    enabled ? nameof(TelemetryEvent.TelemetryEnabled) : nameof(TelemetryEvent.TelemetryDisabled)
+                );
+                var properties = item.GetProperty("properties");
+                properties.GetProperty(TelemetryProtocol.DistinctId).GetString().ShouldBe(IDENTITY);
+                properties.GetProperty(TelemetryProtocol.PersonProperties)
+                    .GetProperty(TelemetryProfileProperty.TelemetryEnabled).GetBoolean().ShouldBe(enabled);
+                if (enabled)
+                {
+                    telemetry.DistinctId.ShouldBe(IDENTITY);
+                    telemetry.GetBrowserBootstrap().ShouldNotBeNull().DistinctId.ShouldBe(IDENTITY);
+                }
+                else
+                {
+                    telemetry.DistinctId.ShouldBeNull();
+                    telemetry.GetBrowserBootstrap().ShouldBeNull();
+                    telemetry.BeginRequest(SESSION).ShouldBeNull();
+                    telemetry.NotificationsCleared(1);
+                    telemetry.CaptureException(new IOException("ordinary failure"), TelemetryActivity.Download);
+                }
+            }
+
+            user.Verify(x => x.GetTelemetryId(), Times.Once());
+            telemetry.Dispose();
+            await container.Resolve<IPostHogClient>().FlushAsync();
+            events.ShouldBeEmpty();
+        }
+        finally
+        {
+            telemetry.Dispose();
+            await receiver.StopAsync(CancellationToken);
         }
     }
 
