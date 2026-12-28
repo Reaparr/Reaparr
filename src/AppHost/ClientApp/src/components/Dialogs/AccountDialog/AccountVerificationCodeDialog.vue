@@ -127,7 +127,7 @@ function onComplete() {
   margin: 0;
 }
 
-input::placeholder {
+.otp-input::placeholder {
   font-size: 35px;
   text-align: center;
   font-weight: 600;
@@ -141,7 +141,7 @@ input::placeholder {
     font-size: clamp(1.5rem, 1.15rem + 1.4vw, 2.5rem);
   }
 
-  input::placeholder {
+  .otp-input::placeholder {
     font-size: clamp(1.75rem, 1.35rem + 1.8vw, 2.1875rem);
   }
 }
