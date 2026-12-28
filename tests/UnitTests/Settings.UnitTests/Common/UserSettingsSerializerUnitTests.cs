@@ -127,7 +127,7 @@ public class UserSettingsSerializerUnitTests : BaseUnitTest
         var json = $$$"""{"ServerSettings":{"Data":[{{{entries}}}]}}""";
 
         // Act
-        var error = Should.Throw<System.Text.Json.JsonException>(() => UserSettingsSerializer.Deserialize(json));
+        var error = Should.Throw<JsonException>(() => UserSettingsSerializer.Deserialize(json));
 
         // Assert
         error.Message.ShouldContain("ServerSettings.Data");

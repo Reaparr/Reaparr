@@ -58,6 +58,7 @@ public class ScheduledDownloadMembershipUnitTests : BaseUnitTest<DownloadTaskUpd
         SetupDependencies(builder => builder.RegisterInstance(calendar.Object).As<IServerDownloadCalendar>());
         using var speedLimits = CreateCalendar(settings);
         var getEffectiveSpeedLimit = speedLimits.GetEffectiveDownloadSpeedLimit;
+        var updateLimits = speedLimits.UpdateScheduledLimitsAsync;
         var membershipAtTrigger = new List<int[]>();
         var limitsAtRefresh = new List<long>();
         var machineIdentifier = await dbContext.GetPlexServerMachineIdentifierById(movies[0].PlexServerId);
@@ -89,7 +90,7 @@ public class ScheduledDownloadMembershipUnitTests : BaseUnitTest<DownloadTaskUpd
                             .OrderBy(x => x)
                             .ToArrayAsync(CancellationToken)
                     );
-                    var result = await speedLimits.UpdateScheduledLimitsAsync(localTime, token);
+                    var result = await updateLimits(localTime, token);
                     limitsAtRefresh.Add(getEffectiveSpeedLimit(machineIdentifier));
                     return result;
                 }

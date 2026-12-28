@@ -86,11 +86,12 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
             })
             .Verifiable(Times.Once());
         using var cancellation = new CancellationTokenSource();
+        var pauseToken = cancellation.Token;
         var scheduledPause = new PausePlexServerDownloadsCommand(server.Id) { Scheduled = true };
         var pauseHandler = Mock.Create<PausePlexServerDownloadsCommandHandler>();
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(scheduledPause, cancellation.Token))
-            .Returns(() => pauseHandler.ExecuteAsync(scheduledPause, cancellation.Token))
+            .Setup(x => x.Send(scheduledPause, pauseToken))
+            .Returns(() => pauseHandler.ExecuteAsync(scheduledPause, pauseToken))
             .Verifiable(Times.Once());
         var queue = Sut;
         await queue.CheckDownloadQueueForAllServers(CancellationToken);
@@ -174,7 +175,8 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
         var commands = Mock.Mock<ICommandExecutor>();
         var failure = new Error("Interrupt failed");
         var attempts = 0;
-        commands.Setup(x => x.Send(pause, cancellation.Token))
+        var pauseToken = cancellation.Token;
+        commands.Setup(x => x.Send(pause, pauseToken))
             .ReturnsAsync(() => ++attempts == 1 ? Result.Fail(failure) : Result.Ok())
             .Verifiable(Times.Exactly(secondsUntilOpen == 2 ? 1 : 2));
         var queue = Sut;
