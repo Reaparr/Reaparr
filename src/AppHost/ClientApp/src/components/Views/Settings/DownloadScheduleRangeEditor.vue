@@ -154,6 +154,7 @@ const previewLimit = computed(() => {
 });
 watch(previewLimit, (value) => emit('preview', value), { immediate: true, flush: 'sync' });
 const { start, stop, isPending } = useTimeoutFn(applySpeed, 400, { immediate: false });
+onBeforeUnmount(flushSpeed);
 
 function promptForLimit() {
 	showErrorNotification(t('components.download-schedule.speed-required'), 5000);

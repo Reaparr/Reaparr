@@ -111,6 +111,22 @@ describe('DownloadScheduleRangeEditor autosave', () => {
 		expect(harness.applied).toEqual([500]);
 	});
 
+	test('Should submit the last pending speed exactly once when the editor unmounts', async () => {
+		vi.useFakeTimers();
+		harness = await mountEditor();
+		await enterLimit(harness.container, 50, false);
+		await enterLimit(harness.container, 500, false);
+		expect(harness.applied).toEqual([]);
+
+		const { applied, unmount } = harness;
+		unmount();
+		harness = undefined;
+
+		expect(applied).toEqual([500]);
+		await vi.advanceTimersByTimeAsync(500);
+		expect(applied).toEqual([500]);
+	});
+
 	test.each(['Enter', 'blur'])('Should commit immediately on %s and remember the last speed across mode changes', async (event) => {
 		// Arrange
 		vi.useFakeTimers();
