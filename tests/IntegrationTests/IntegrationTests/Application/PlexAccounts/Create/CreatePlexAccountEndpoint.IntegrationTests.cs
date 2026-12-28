@@ -404,8 +404,8 @@ public class CreatePlexAccountEndpointIntegrationTests : BaseIntegrationTests
         var request = new CreatePlexAccountEndpointRequest
         {
             DisplayName = plexAccount.DisplayName,
-            Username = "", // Empty in auth token mode
-            Password = "", // Empty in auth token mode
+            Username = plexAccount.Username,
+            Password = string.Empty,
             IsEnabled = plexAccount.IsEnabled,
             IsMain = plexAccount.IsMain,
             IsValidated = plexAccount.IsValidated,
@@ -416,8 +416,8 @@ public class CreatePlexAccountEndpointIntegrationTests : BaseIntegrationTests
             Title = plexAccount.Title,
             ClientId = plexAccount.ClientId,
             Is2Fa = plexAccount.Is2Fa,
-            CustomAuthenticationToken = "custom-token-12345", // Using custom auth token
-            AuthenticationToken = plexAccount.AuthenticationToken,
+            CustomAuthenticationToken = "custom-token-12345",
+            AuthenticationToken = string.Empty,
         };
 
         // Act
@@ -433,13 +433,16 @@ public class CreatePlexAccountEndpointIntegrationTests : BaseIntegrationTests
         response.Response.StatusCode.ShouldBe(HttpStatusCode.Created);
         response.Result.IsSuccess.ShouldBeTrue();
         response.Result.Value.ShouldNotBeNull();
-        response.Result.Value.CustomAuthenticationToken.ShouldBe("custom-token-12345");
+        response.Result.Errors.ShouldBeEmpty();
+        response.Result.Value.CustomAuthenticationToken.ShouldBe(request.CustomAuthenticationToken);
+        response.Result.Value.AuthenticationToken.ShouldBeEmpty();
 
-        // Verify in database
-        var plexAccountDb = await container.DbContext.PlexAccounts.FirstAsync(CancellationToken);
-        plexAccountDb.CustomAuthenticationToken.ShouldBe("custom-token-12345");
-        plexAccountDb.Username.ShouldBe(""); // Should remain empty in auth token mode
-        plexAccountDb.Password.ShouldBe(""); // Should remain empty in auth token mode
+        var plexAccountDb = await container.DbContext.PlexAccounts.SingleAsync(CancellationToken);
+        plexAccountDb.Id.ShouldBe(response.Result.Value.Id);
+        plexAccountDb.GetAuthToken.ShouldBe(request.CustomAuthenticationToken);
+        plexAccountDb.AuthenticationToken.ShouldBeEmpty();
+        plexAccountDb.Username.ShouldBe(request.Username);
+        plexAccountDb.Password.ShouldBeEmpty();
     }
 
     [Test]

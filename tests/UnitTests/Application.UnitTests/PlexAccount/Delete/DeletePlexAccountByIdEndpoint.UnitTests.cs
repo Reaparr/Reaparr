@@ -265,7 +265,9 @@ public class DeletePlexAccountByIdEndpointUnitTests
     }
 
     [Test]
-    public async Task ShouldPreserveServerReferencedOnlyByAnotherAccountsLibraryAccess_WhenDeletingAccount()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldPreserveServerWithOnlyOneSurvivingGrant_WhenDeletingAccount(bool libraryOnly)
     {
         // Arrange
         await SetupDatabase(91104, config =>
@@ -291,20 +293,32 @@ public class DeletePlexAccountByIdEndpointUnitTests
         var unrelatedLibraryId = libraries.Single(x => x.PlexServerId == unrelatedServerId).Id;
 
         await dbContext
-            .PlexAccountServers.Where(x => x.PlexAccountId == keepAccountId || x.PlexServerId == unrelatedServerId)
+            .PlexAccountServers.Where(x =>
+                (libraryOnly && x.PlexAccountId == keepAccountId) || x.PlexServerId == unrelatedServerId
+            )
             .ExecuteDeleteAsync(CancellationToken);
         await dbContext
-            .PlexAccountLibraries.Where(x => x.PlexServerId == unrelatedServerId)
+            .PlexAccountLibraries.Where(x =>
+                (!libraryOnly && x.PlexAccountId == keepAccountId) || x.PlexServerId == unrelatedServerId
+            )
             .ExecuteDeleteAsync(CancellationToken);
-        var serverGrant = await dbContext.PlexAccountServers.SingleAsync(CancellationToken);
-        (serverGrant.PlexAccountId, serverGrant.PlexServerId).ShouldBe((deleteAccountId, targetServerId));
+        var connections = await dbContext
+            .PlexServerConnections.OrderBy(x => x.Id)
+            .Select(x => x.Id)
+            .ToListAsync(CancellationToken);
+        connections.ShouldNotBeEmpty();
+        var serverGrants = await dbContext
+            .PlexAccountServers.OrderBy(x => x.PlexAccountId)
+            .ToListAsync(CancellationToken);
+        serverGrants
+            .Select(x => x.PlexAccountId)
+            .ShouldBe(libraryOnly ? [deleteAccountId] : [deleteAccountId, keepAccountId]);
+        serverGrants.ShouldAllBe(x => x.PlexServerId == targetServerId);
         var grants = await dbContext.PlexAccountLibraries.OrderBy(x => x.PlexAccountId).ToListAsync(CancellationToken);
         grants
-            .Select(x => (x.PlexAccountId, x.PlexServerId, x.PlexLibraryId))
-            .ShouldBe([
-                (deleteAccountId, targetServerId, sharedLibraryId),
-                (keepAccountId, targetServerId, sharedLibraryId),
-            ]);
+            .Select(x => x.PlexAccountId)
+            .ShouldBe(libraryOnly ? [deleteAccountId, keepAccountId] : [deleteAccountId]);
+        grants.ShouldAllBe(x => x.PlexServerId == targetServerId && x.PlexLibraryId == sharedLibraryId);
 
         Mock.Mock<INotificationHubService>()
             .Setup(x =>
@@ -353,12 +367,24 @@ public class DeletePlexAccountByIdEndpointUnitTests
                 .OrderBy(x => x.Id)
                 .Select(x => x.Id)
                 .ToListAsync(CancellationToken)
-        ).ShouldBe([sharedLibraryId, unrelatedLibraryId]);
-        (await after.PlexAccountServers.ToListAsync(CancellationToken)).ShouldBeEmpty();
-        var retainedAccess = await after.PlexAccountLibraries.SingleAsync(CancellationToken);
-        (retainedAccess.PlexAccountId, retainedAccess.PlexServerId, retainedAccess.PlexLibraryId).ShouldBe(
-            (keepAccountId, targetServerId, sharedLibraryId)
-        );
+        ).ShouldBe(libraryOnly ? [sharedLibraryId, unrelatedLibraryId] : [unrelatedLibraryId]);
+        (
+            await after.PlexServerConnections.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken)
+        ).ShouldBe(connections);
+        var survivingServers = await after.PlexAccountServers.ToListAsync(CancellationToken);
+        survivingServers
+            .Select(x => (x.PlexAccountId, x.PlexServerId, x.AuthToken, x.IsServerOwned, x.AuthTokenCreationDate))
+            .ShouldBe(
+                serverGrants
+                    .Skip(1)
+                    .Select(x =>
+                        (x.PlexAccountId, x.PlexServerId, x.AuthToken, x.IsServerOwned, x.AuthTokenCreationDate)
+                    )
+            );
+        var survivingLibraries = await after.PlexAccountLibraries.ToListAsync(CancellationToken);
+        survivingLibraries
+            .Select(x => (x.PlexAccountId, x.PlexServerId, x.PlexLibraryId))
+            .ShouldBe(grants.Skip(1).Select(x => (x.PlexAccountId, x.PlexServerId, x.PlexLibraryId)));
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<INotificationHubService>().Verify();
         Mock.Mock<ITelemetry>()
@@ -367,7 +393,13 @@ public class DeletePlexAccountByIdEndpointUnitTests
                     x.PlexAccountChanged(
                         TelemetryAction.Delete,
                         deleteAccountId,
-                        It.Is<PlexAccount?>(account => account != null && account.Id == deleteAccountId)
+                        It.Is<PlexAccount?>(account =>
+                            account != null
+                            && account.Id == deleteAccountId
+                            && account.IsEnabled == accounts[0].IsEnabled
+                            && account.IsMain == accounts[0].IsMain
+                            && account.IsValidated == accounts[0].IsValidated
+                        )
                     ),
                 Times.Once()
             );

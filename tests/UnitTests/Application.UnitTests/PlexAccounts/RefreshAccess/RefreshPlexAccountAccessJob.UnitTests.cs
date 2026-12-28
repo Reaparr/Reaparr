@@ -95,13 +95,18 @@ public class RefreshPlexAccountAccessJobUnitTests : BaseUnitTest<RefreshPlexAcco
     }
 
     [Test]
-    public async Task ShouldCancel_WhenAccountAccessRefreshReturnsCancellation()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldCancel_WhenAccountAccessRefreshReturnsCancellation(bool earlierFailure)
     {
         // Arrange
         var context = SetupJobContext();
-        var cancellation = ResultExtensions
-            .TaskIsCancelled(nameof(RefreshPlexAccountAccessJob))
-            .ToResult<List<RefreshPlexAccountAccessRapportDTO>>();
+        var cancellationError = ResultExtensions.TaskIsCancelled(nameof(RefreshPlexAccountAccessJob)).Errors.Single();
+        var failure = new Error("Earlier account refresh failed");
+        var cancellation = Result.Ok(new List<RefreshPlexAccountAccessRapportDTO>());
+        if (earlierFailure)
+            cancellation.WithError(failure);
+        cancellation.WithError(cancellationError);
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
                 x.Send(new RefreshPlexAccountAccessCommand(0, TelemetryTrigger.Scheduled), CancellationToken.None)
@@ -119,7 +124,8 @@ public class RefreshPlexAccountAccessJobUnitTests : BaseUnitTest<RefreshPlexAcco
         // Assert
         var result = context.Result.ShouldBeOfType<BackgroundJobResult>();
         result.Status.ShouldBe(JobStatus.Cancelled);
-        result.ErrorSummary.ShouldBe(cancellation.Errors.Single().Message);
+        result.ErrorSummary.ShouldBe(cancellationError.Message);
+        cancellation.Errors.ShouldBe(earlierFailure ? [failure, cancellationError] : [cancellationError]);
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<ITelemetry>().Verify();
         Mock.Mock<ITelemetry>()

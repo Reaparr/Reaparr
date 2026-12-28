@@ -4,6 +4,44 @@ public class CreatePlexAccountEndpointUnitTests
     : BaseEndpointUnitTest<CreatePlexAccountEndpoint, CreatePlexAccountEndpointRequest, ResultDTO<PlexAccountDTO>>
 {
     [Test]
+    [Arguments("", 2)]
+    [Arguments("abcd", 1)]
+    public async Task ShouldRejectInvalidCredentialToken_EvenWhenCustomTokenIsPresent(string token, int errorCount)
+    {
+        await SetupDatabase(353);
+        var request = new CreatePlexAccountEndpointRequest
+        {
+            DisplayName = "Account",
+            Username = "username",
+            Password = "password",
+            IsEnabled = true,
+            IsMain = true,
+            IsValidated = true,
+            ValidatedAt = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc),
+            Uuid = "external-id",
+            PlexId = 123,
+            Email = "user@example.test",
+            Title = "User",
+            ClientId = "client-id",
+            Is2Fa = false,
+            CustomAuthenticationToken = "unused-token",
+            AuthenticationToken = token,
+        };
+
+        var response = await TestEndpointHandleAsync(request);
+
+        response.IsValid.ShouldBeFalse();
+        response
+            .ValidationErrors.Select(x => x.PropertyName)
+            .ShouldBe(Enumerable.Repeat(nameof(request.AuthenticationToken), errorCount));
+        response.Response.ShouldBeNull();
+        (await IDbContext.PlexAccounts.AnyAsync(CancellationToken)).ShouldBeFalse();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
+        Mock.Mock<ITelemetry>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     [Arguments(true, false)]
     [Arguments(true, true)]
     [Arguments(false, false)]

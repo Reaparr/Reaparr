@@ -25,6 +25,13 @@ public class UpdatePlexAccountByIdEndpointRequestValidator : Validator<UpdatePle
                     .NotEmpty()
                     .MinimumLength(5)
                     .When(m => string.IsNullOrEmpty(m.PlexAccountDTO!.CustomAuthenticationToken));
+                RuleFor(x => x.PlexAccountDTO!.AuthenticationToken)
+                    .NotEmpty()
+                    .When(m =>
+                        m.PlexAccountDTO!.IsValidated
+                        && m.PlexAccountDTO.Username != string.Empty
+                        && m.PlexAccountDTO.Password != string.Empty
+                    );
             });
     }
 }
@@ -80,10 +87,12 @@ public class UpdatePlexAccountByIdEndpoint : Endpoint<UpdatePlexAccountByIdEndpo
                     return (null, true, null);
 
                 var updated = plexAccountDTO.ToModel();
-                updated.SubscriptionStatus =
-                    !replacingIdentity && current.GetAuthToken == updated.GetAuthToken
-                        ? current.SubscriptionStatus
-                        : PlexSubscriptionStatus.Unknown;
+                if (!replacingIdentity && current.GetAuthToken == updated.GetAuthToken)
+                {
+                    updated.SubscriptionStatus = current.SubscriptionStatus;
+                    updated.IsValidated = current.IsValidated;
+                    updated.ValidatedAt = current.ValidatedAt;
+                }
                 db.Entry(current).CurrentValues.SetValues(updated);
                 await db.SaveChangesAsync(token);
                 if (!replacingIdentity)

@@ -63,7 +63,15 @@ public class RefreshPlexAccountAccessJob : IJob
 
         if (executionResult.IsCancelledOrFailed)
         {
-            context.SetResult(executionResult.IsCancelled ? JobStatus.Cancelled : JobStatus.Failed, executionResult);
+            if (executionResult.IsCancelled)
+            {
+                var cancellation = executionResult
+                    .Errors.OfType<ExceptionalError>()
+                    .First(x => x.Exception is OperationCanceledException);
+                context.SetResult(JobStatus.Cancelled, cancellation.Message);
+            }
+            else
+                context.SetResult(JobStatus.Failed, executionResult);
             executionResult.LogIfFailed();
             _telemetry.CaptureErrors(executionResult, TelemetryActivity.PlexAccessRefresh);
             return;

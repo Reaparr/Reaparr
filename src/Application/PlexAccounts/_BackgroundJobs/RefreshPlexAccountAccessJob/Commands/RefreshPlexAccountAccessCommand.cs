@@ -127,10 +127,19 @@ public class RefreshPlexAccountAccessCommandHandler
         var rapports = new List<RefreshPlexAccountAccessRapportDTO>();
         HashSet<int> pendingInspections = [];
         var errors = new List<IError>();
+
+        Result<List<RefreshPlexAccountAccessRapportDTO>> Cancelled(ResultBase cancellation)
+        {
+            errors.AddRange(cancellation.Errors);
+            return rapports.Count == 0
+                ? Result.Fail<List<RefreshPlexAccountAccessRapportDTO>>(errors)
+                : Result.Ok(rapports).WithErrors(errors);
+        }
+
         foreach (var plexAccount in plexAccounts)
         {
             if (cancellationToken.IsCancellationRequested)
-                return ResultExtensions.TaskIsCancelled(nameof(RefreshPlexAccountAccessCommand));
+                return Cancelled(ResultExtensions.TaskIsCancelled(nameof(RefreshPlexAccountAccessCommand)));
 
             var budget = manual ? new PlexAccessReadBudget(_clock, startedAt) : null;
             if (budget is not null && budget.BatchRemaining <= TimeSpan.Zero)
@@ -147,7 +156,7 @@ public class RefreshPlexAccountAccessCommandHandler
             if (validationResult.IsCancelled)
             {
                 _telemetry.PlexAccessRefreshValidationFinished(plexAccount.Id, command.Trigger, validationResult);
-                return validationResult.ToResult();
+                return Cancelled(validationResult);
             }
 
             var rejected = validationResult.HasPlex401UnauthorizedError();
@@ -188,7 +197,7 @@ public class RefreshPlexAccountAccessCommandHandler
             {
                 _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, applied);
                 if (applied.IsCancelled)
-                    return applied.ToResult();
+                    return Cancelled(applied);
                 errors.AddRange(applied.LogIfFailed().Errors);
                 continue;
             }
@@ -224,7 +233,7 @@ public class RefreshPlexAccountAccessCommandHandler
                 {
                     _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, revocationCancelResult);
                     if (revocationCancelResult.IsCancelled)
-                        return revocationCancelResult.ToResult<List<RefreshPlexAccountAccessRapportDTO>>();
+                        return Cancelled(revocationCancelResult);
                     errors.AddRange(revocationCancelResult.LogIfFailed().Errors);
                     continue;
                 }
@@ -248,8 +257,10 @@ public class RefreshPlexAccountAccessCommandHandler
 
             if (serverAccessResult.IsCancelled)
             {
+                if (serverAccessResult.ValueOrDefault is { } committed)
+                    await TrackCommittedServerAccessAsync(committed);
                 _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, serverAccessResult);
-                return serverAccessResult.ToResult();
+                return Cancelled(serverAccessResult);
             }
 
             if (serverAccessResult.IsFailed)
@@ -283,7 +294,7 @@ public class RefreshPlexAccountAccessCommandHandler
                     await TrackCommittedServerAccessAsync(serverAccessRapport);
                     _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, removal);
                     if (removal.IsCancelled)
-                        return removal.LogIfFailed().ToResult();
+                        return Cancelled(removal.LogIfFailed());
                     errors.AddRange(removal.LogIfFailed().Errors);
                     continue;
                 }
@@ -302,7 +313,7 @@ public class RefreshPlexAccountAccessCommandHandler
                 await TrackCommittedServerAccessAsync(serverAccessRapport);
                 _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, cancelResult);
                 if (cancelResult.IsCancelled)
-                    return cancelResult.LogIfFailed().ToResult<List<RefreshPlexAccountAccessRapportDTO>>();
+                    return Cancelled(cancelResult.LogIfFailed());
                 errors.AddRange(cancelResult.LogIfFailed().Errors);
                 continue;
             }
@@ -357,7 +368,7 @@ public class RefreshPlexAccountAccessCommandHandler
             {
                 await TrackCommittedServerAccessAsync(serverAccessRapport);
                 _telemetry.PlexAccessRefreshFinished(plexAccount.Id, command.Trigger, libraryAccessResult);
-                return libraryAccessResult.ToResult();
+                return Cancelled(libraryAccessResult);
             }
 
             if (libraryAccessResult.IsFailed)
@@ -386,7 +397,7 @@ public class RefreshPlexAccountAccessCommandHandler
                 cancellationToken
             );
             if (inspection.IsCancelled)
-                return inspection.ToResult<List<RefreshPlexAccountAccessRapportDTO>>();
+                return Cancelled(inspection);
             if (inspection.IsFailed)
                 errors.AddRange(inspection.LogIfFailed().Errors);
         }

@@ -57,20 +57,17 @@ public class CreatePlexAccountEndpointRequestValidator : Validator<CreatePlexAcc
         RuleFor(x => x.IsValidated).Equal(true);
         RuleFor(x => x.ValidatedAt).NotNull();
 
-        RuleFor(x => x.Username)
-            .NotEmpty()
-            .MinimumLength(5)
-            .When(m => string.IsNullOrEmpty(m!.CustomAuthenticationToken));
-
-        RuleFor(x => x.Password)
-            .NotEmpty()
-            .MinimumLength(5)
-            .When(m => string.IsNullOrEmpty(m!.CustomAuthenticationToken));
-
-        RuleFor(x => x.AuthenticationToken)
-            .NotEmpty()
-            .MinimumLength(5)
-            .When(m => string.IsNullOrEmpty(m!.CustomAuthenticationToken));
+        When(
+            m =>
+                string.IsNullOrEmpty(m.CustomAuthenticationToken)
+                || (m.Username != string.Empty && m.Password != string.Empty),
+            () =>
+            {
+                RuleFor(x => x.Username).NotEmpty().MinimumLength(5);
+                RuleFor(x => x.Password).NotEmpty().MinimumLength(5);
+                RuleFor(x => x.AuthenticationToken).NotEmpty().MinimumLength(5);
+            }
+        );
     }
 }
 

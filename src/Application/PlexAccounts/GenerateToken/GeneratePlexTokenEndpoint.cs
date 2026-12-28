@@ -128,7 +128,7 @@ public class GeneratePlexTokenEndpoint
             return;
         }
 
-        if (validateResult.Has401UnauthorizedError())
+        if (validateResult.HasPlex401UnauthorizedError() || validateResult.Has401UnauthorizedError())
         {
             var response = new GeneratePlexTokenResponse
             {

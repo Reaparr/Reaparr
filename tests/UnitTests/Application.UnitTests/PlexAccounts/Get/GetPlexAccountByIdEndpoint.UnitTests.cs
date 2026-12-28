@@ -105,18 +105,31 @@ public class GetPlexAccountByIdEndpointUnitTests
         // Arrange
         await SetupDatabase(81103, config =>
         {
-            config.PlexAccountCount = 1;
+            config.PlexAccountCount = 2;
             config.PlexServerCount = 2;
-            config.PlexMovieLibraryCount = 1;
+            config.PlexMovieLibraryCount = 2;
         });
         var db = IDbContext;
-        var account = await db.PlexAccounts.SingleAsync(CancellationToken);
+        var accounts = await db.PlexAccounts.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var account = accounts[1];
         var servers = await db.PlexServers.AsTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
         var disabledId = servers[0].Id;
-        var libraryId = await db
+        var libraryIds = await db
             .PlexLibraries.Where(x => x.PlexServerId == disabledId)
+            .OrderBy(x => x.Id)
             .Select(x => x.Id)
-            .SingleAsync(CancellationToken);
+            .ToListAsync(CancellationToken);
+        await db
+            .PlexAccountLibraries.Where(x => x.PlexAccountId == account.Id && x.PlexLibraryId == libraryIds[0])
+            .ExecuteDeleteAsync(CancellationToken);
+        var links = await db
+            .PlexAccountLibraries.Where(x => x.PlexServerId == disabledId)
+            .OrderBy(x => x.PlexAccountId)
+            .ThenBy(x => x.PlexLibraryId)
+            .ToListAsync(CancellationToken);
+        links
+            .Select(x => (x.PlexAccountId, x.PlexLibraryId))
+            .ShouldBe([(accounts[0].Id, libraryIds[0]), (accounts[0].Id, libraryIds[1]), (account.Id, libraryIds[1])]);
         servers[0].IsEnabled = false;
         servers[1].DeletionState = PlexServerDeletionState.Pending;
         await db.SaveChangesAsync(CancellationToken);
@@ -136,7 +149,7 @@ public class GetPlexAccountByIdEndpointUnitTests
         var value = result.Value.ShouldNotBeNull();
         value.Id.ShouldBe(account.Id);
         value.PlexServerAccess.ShouldBe([disabledId]);
-        value.PlexLibraryAccess.ShouldBe([libraryId]);
+        value.PlexLibraryAccess.ShouldBe([libraryIds[1]]);
         Mock.Mock<ICommandExecutor>().Verify();
     }
 }

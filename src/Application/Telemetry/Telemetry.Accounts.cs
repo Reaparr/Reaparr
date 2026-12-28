@@ -49,10 +49,10 @@ public sealed partial class Telemetry
             return TelemetryOutcome.NotRequired;
 
         if (
-            result.HasStatusCode(
+            result.HasStatusCode(HttpCodes.Status601PlexAuthenticationFailed)
+            || (
                 method == TelemetryAuthenticationMethod.GenerateToken
-                    ? StatusCodes.Status401Unauthorized
-                    : HttpCodes.Status601PlexAuthenticationFailed
+                && result.HasStatusCode(StatusCodes.Status401Unauthorized)
             )
         )
             return TelemetryOutcome.Rejected;
