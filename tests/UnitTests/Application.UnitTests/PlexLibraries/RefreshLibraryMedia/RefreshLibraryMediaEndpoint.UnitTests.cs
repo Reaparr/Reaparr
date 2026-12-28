@@ -15,6 +15,7 @@ public class RefreshLibraryMediaEndpointUnitTests
         // Arrange
         await SetupDatabase(1223, config =>
         {
+            config.PlexAccountCount = 1;
             config.PlexMovieLibraryCount = 1;
         });
 

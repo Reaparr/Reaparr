@@ -676,6 +676,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
     }
 
     [Test]
+    [Arguments("access-revoked-before-claim")]
     [Arguments("replaced-before-claim")]
     [Arguments("replaced-after-claim")]
     [Arguments("worker-started")]
@@ -714,7 +715,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         before.Status.ShouldBe(LibrarySyncJobStatus.Queued);
         before.CreatedAt.ShouldBe(createdAt);
         before.StartedAt.ShouldBeNull();
-        var beforeClaim = change == "replaced-before-claim";
+        var beforeClaim = change is "replaced-before-claim" or "access-revoked-before-claim";
         var expectedLookups = beforeClaim ? 1 : 2;
         var lookupCount = 0;
         var reachedLookup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -741,7 +742,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         var expectedCreatedAt = replacement ? createdAt.AddMinutes(1) : createdAt;
         var expectedStatus = change switch
         {
-            "replaced-before-claim" => LibrarySyncJobStatus.Queued,
+            "replaced-before-claim" or "access-revoked-before-claim" => LibrarySyncJobStatus.Queued,
             "cancelled" => LibrarySyncJobStatus.Cancelled,
             _ => LibrarySyncJobStatus.Processing,
         };
@@ -757,15 +758,22 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
             expectedStartedAt = change == "worker-started" ? current.StartedAt?.AddSeconds(1) : current.StartedAt;
             if (change == "cancelled")
                 completedAt = current.StartedAt?.AddSeconds(1);
-            await queue.ExecuteUpdateAsync(
-                s =>
-                    s.SetProperty(x => x.CreatedAt, expectedCreatedAt)
-                        .SetProperty(x => x.Status, expectedStatus)
-                        .SetProperty(x => x.StartedAt, expectedStartedAt)
-                        .SetProperty(x => x.CompletedAt, completedAt)
-                        .SetProperty(x => x.ForceMediaRefresh, replacement),
-                CancellationToken
-            );
+            if (change == "access-revoked-before-claim")
+                (
+                    await dbContext
+                        .PlexAccountLibraries.Where(x => x.PlexLibraryId == library.Id)
+                        .ExecuteDeleteAsync(CancellationToken)
+                ).ShouldBe(1);
+            else
+                await queue.ExecuteUpdateAsync(
+                    s =>
+                        s.SetProperty(x => x.CreatedAt, expectedCreatedAt)
+                            .SetProperty(x => x.Status, expectedStatus)
+                            .SetProperty(x => x.StartedAt, expectedStartedAt)
+                            .SetProperty(x => x.CompletedAt, completedAt)
+                            .SetProperty(x => x.ForceMediaRefresh, replacement),
+                    CancellationToken
+                );
         }
         finally
         {

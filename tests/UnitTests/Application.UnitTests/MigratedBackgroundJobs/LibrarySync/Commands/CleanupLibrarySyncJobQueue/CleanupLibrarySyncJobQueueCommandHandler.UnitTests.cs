@@ -432,7 +432,13 @@ public class CleanupLibrarySyncJobQueueCommandHandlerUnitTests : BaseCommandUnit
     }
 
     [Test]
-    public async Task ShouldRequeueInterruptedProcessingRowButLeaveFailedRowDormant_WhenLibraryIsNotSyncable()
+    [Arguments("no-token")]
+    [Arguments("disabled-library")]
+    [Arguments("disabled-server")]
+    [Arguments("deleting-server")]
+    public async Task ShouldRequeueInterruptedProcessingRowButLeaveFailedRowDormant_WhenLibraryIsNotSyncable(
+        string reason
+    )
     {
         // Arrange
         await SetupDatabase(2005, config =>
@@ -443,7 +449,27 @@ public class CleanupLibrarySyncJobQueueCommandHandlerUnitTests : BaseCommandUnit
 
         var db = IDbContext;
         var libraries = await db.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
-        await db.PlexAccountServers.ExecuteDeleteAsync(CancellationToken);
+        switch (reason)
+        {
+            case "no-token":
+                await db.PlexAccountServers.ExecuteDeleteAsync(CancellationToken);
+                break;
+            case "disabled-library":
+                await db.PlexLibraries.ExecuteUpdateAsync(
+                    s => s.SetProperty(x => x.IsEnabled, false),
+                    CancellationToken
+                );
+                break;
+            case "disabled-server":
+                await db.PlexServers.ExecuteUpdateAsync(s => s.SetProperty(x => x.IsEnabled, false), CancellationToken);
+                break;
+            case "deleting-server":
+                await db.PlexServers.ExecuteUpdateAsync(
+                    s => s.SetProperty(x => x.DeletionState, PlexServerDeletionState.Deleting),
+                    CancellationToken
+                );
+                break;
+        }
         var accountId = await db.PlexAccounts.Select(x => x.Id).SingleAsync(CancellationToken);
 
         var createdAt = new DateTime(2026, 3, 1, 0, 0, 0, DateTimeKind.Utc);
@@ -494,10 +520,11 @@ public class CleanupLibrarySyncJobQueueCommandHandlerUnitTests : BaseCommandUnit
         result.Errors.Count.ShouldBe(0);
 
         var rows = await db
-            .LibrarySyncJobQueues.AsNoTracking()
+            .LibrarySyncJobQueues.IgnoreQueryFilters()
+            .AsNoTracking()
             .OrderBy(x => x.PlexLibraryId)
             .ToListAsync(CancellationToken);
-        rows.Count.ShouldBe(2);
+        rows.Select(x => (x.PlexServerId, x.PlexLibraryId)).ShouldBe(libraries.Select(x => (x.PlexServerId, x.Id)));
 
         var dormantFailed = rows.Single(x => x.PlexLibraryId == libraries[0].Id);
         dormantFailed.Status.ShouldBe(LibrarySyncJobStatus.Failed);
@@ -517,6 +544,15 @@ public class CleanupLibrarySyncJobQueueCommandHandlerUnitTests : BaseCommandUnit
         requeuedProcessing.IsServerOffline.ShouldBeFalse();
         requeuedProcessing.ErrorMessage.ShouldBeNull();
         requeuedProcessing.ForceMediaRefresh.ShouldBeFalse();
+        Mock.Mock<IScheduler>().Verify(x => x.QueryJobs(It.IsAny<JobQuery>(), CancellationToken), Times.Once());
+        Mock.Mock<IScheduler>().VerifyNoOtherCalls();
+        Mock.Mock<INotificationHubService>()
+            .Verify(
+                x =>
+                    x.SendRefreshNotificationAsync(new List<RefreshDataType> { RefreshDataType.PlexLibrarySyncStatus }),
+                Times.Once()
+            );
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
     }
 
     [Test]

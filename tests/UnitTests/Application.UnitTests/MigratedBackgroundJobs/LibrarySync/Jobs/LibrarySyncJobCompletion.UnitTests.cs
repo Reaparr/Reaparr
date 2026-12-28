@@ -173,6 +173,80 @@ public class LibrarySyncJobCompletionUnitTests : BaseUnitTest<LibrarySyncJob>
         Mock.Mock<ITelemetry>().Verify();
     }
 
+    [Test]
+    public async Task ShouldContinueQueueWithoutComparingReplacement_WhenSuccessfulListenerArrivesLate()
+    {
+        var libraries = await SetupQueueAsync(offline: false);
+        var current = libraries[0];
+        var next = libraries[1];
+        var context = SetupContext(current, CancellationToken);
+        context.Object.SetResult(JobStatus.Completed);
+        var replacement = _createdAt.AddMinutes(1);
+        using var db = IDbContext;
+        await db
+            .LibrarySyncJobQueues.Where(x => x.PlexLibraryId == current.Id)
+            .ExecuteUpdateAsync(
+                s =>
+                    s.SetProperty(x => x.CreatedAt, replacement)
+                        .SetProperty(x => x.StartedAt, replacement.AddSeconds(1))
+                        .SetProperty(x => x.CompletedAt, replacement.AddSeconds(2))
+                        .SetProperty(x => x.Status, LibrarySyncJobStatus.Completed),
+                CancellationToken
+            );
+        var checker = Mock.Create<CheckQueuedPlexLibraryToSyncCommandHandler>();
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(It.IsAny<CheckQueuedPlexLibraryToSyncCommand>(), It.IsAny<CancellationToken>()))
+            .Returns(
+                (CheckQueuedPlexLibraryToSyncCommand command, CancellationToken token) =>
+                    checker.ExecuteAsync(command, token)
+            )
+            .Verifiable(Times.Once());
+        var key = LibrarySyncJob.GetJobKey(next.PlexServerId, next.Id, _createdAt);
+        var scheduler = Mock.Mock<IScheduler>();
+        scheduler
+            .Setup(x => x.Exists(key, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false)
+            .Verifiable(Times.Exactly(2));
+        scheduler
+            .Setup(x =>
+                x.ScheduleJob(
+                    It.Is<IJobDetail>(job =>
+                        job.Key.Equals(key)
+                        && job.JobDataMap.GetPayload<LibrarySyncJobPayload>()
+                            == new LibrarySyncJobPayload(next.PlexServerId, next.Id)
+                    ),
+                    It.Is<ITrigger>(trigger => trigger.JobKey.Equals(key)),
+                    It.IsAny<ScheduleJobOptions>(),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .ReturnsAsync(new DateTimeOffset(replacement))
+            .Verifiable(Times.Once());
+
+        await Mock.Create<LibrarySyncJobListener>().JobWasExecuted(context.Object, null, CancellationToken);
+
+        var rows = await db
+            .LibrarySyncJobQueues.AsNoTracking()
+            .OrderBy(x => x.PlexLibraryId)
+            .ToListAsync(CancellationToken);
+        rows.Select(x => (x.PlexLibraryId, x.Status, x.CreatedAt))
+            .ShouldBe([
+                (current.Id, LibrarySyncJobStatus.Completed, replacement),
+                (next.Id, LibrarySyncJobStatus.Processing, _createdAt),
+            ]);
+        rows[0].StartedAt.ShouldBe(replacement.AddSeconds(1));
+        rows[0].CompletedAt.ShouldBe(replacement.AddSeconds(2));
+        rows[1].StartedAt.ShouldNotBeNull();
+        rows[1].CompletedAt.ShouldBeNull();
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
+        Mock.Mock<INotificationIntegration>().VerifyNoOtherCalls();
+    }
+
     private async Task<List<PlexLibrary>> SetupQueueAsync(bool offline)
     {
         SetupDependencies(builder =>

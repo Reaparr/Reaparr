@@ -547,6 +547,93 @@ public class ResetFailedLibrarySyncJobsCommandHandlerUnitTests : BaseUnitTest<Re
     }
 
     [Test]
+    public async Task ShouldNotWakeAnotherServer_WhenNoAccountHasBothGrantAndTokenOnReconnectedServer()
+    {
+        await SetupDatabase(4011, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexAccountCount = 2;
+            config.PlexMovieLibraryCount = 2;
+        });
+        using var db = IDbContext;
+        var libraries = await db
+            .PlexLibraries.OrderBy(x => x.PlexServerId)
+            .ThenBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        var target = libraries[0].PlexServerId;
+        var account = await db.PlexAccounts.MinAsync(x => x.Id, CancellationToken);
+        await db
+            .PlexAccountLibraries.Where(x => x.PlexServerId == target && x.PlexAccountId != account)
+            .ExecuteDeleteAsync(CancellationToken);
+        await db
+            .PlexAccountServers.Where(x => x.PlexServerId == target && x.PlexAccountId == account)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.AuthToken, " "), CancellationToken);
+        var admissions = libraries
+            .Select(
+                (library, i) =>
+                    new LibrarySyncJobQueue
+                    {
+                        PlexServerId = library.PlexServerId,
+                        PlexLibraryId = library.Id,
+                        Priority = i + 1,
+                        CreatedAt = DateTime.UnixEpoch.AddMinutes(i),
+                        Status = i % 2 == 0 ? LibrarySyncJobStatus.Failed : LibrarySyncJobStatus.Queued,
+                        ErrorMessage = i % 2 == 0 ? $"failure-{library.Id}" : null,
+                        IsServerOffline = true,
+                        ForceMediaRefresh = i % 2 == 0,
+                    }
+            )
+            .ToList();
+        db.LibrarySyncJobQueues.AddRange(admissions);
+        await db.SaveChangesAsync(CancellationToken);
+        (
+            await db
+                .LibrarySyncJobQueues.WhereCanSync(db)
+                .OrderBy(x => x.PlexLibraryId)
+                .Select(x => x.PlexLibraryId)
+                .ToListAsync(CancellationToken)
+        ).ShouldBe([libraries[2].Id, libraries[3].Id]);
+
+        var result = await Sut.ExecuteAsync(new ResetFailedLibrarySyncJobsCommand(target), CancellationToken);
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        using var after = IDbContext;
+        var rows = await after
+            .LibrarySyncJobQueues.IgnoreQueryFilters()
+            .OrderBy(x => x.Priority)
+            .ToListAsync(CancellationToken);
+        rows.Select(x =>
+                (
+                    x.PlexServerId,
+                    x.PlexLibraryId,
+                    x.Priority,
+                    x.CreatedAt,
+                    x.Status,
+                    x.ErrorMessage,
+                    x.IsServerOffline,
+                    x.ForceMediaRefresh
+                )
+            )
+            .ShouldBe(
+                admissions.Select(x =>
+                    (
+                        x.PlexServerId,
+                        x.PlexLibraryId,
+                        x.Priority,
+                        x.CreatedAt,
+                        x.Status,
+                        x.ErrorMessage,
+                        x.IsServerOffline,
+                        x.ForceMediaRefresh
+                    )
+                )
+            );
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldNotResetFailedJobs_WhenParentServerIsDisabled()
     {
         // Arrange
