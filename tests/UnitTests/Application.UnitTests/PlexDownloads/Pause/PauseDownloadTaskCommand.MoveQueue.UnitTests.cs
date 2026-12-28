@@ -39,7 +39,7 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
             .ReturnsAsync(true)
             .Verifiable(duringStop && !moving ? Times.Once() : Times.Never());
         downloads
-            .Setup(x => x.StopDownloadTaskJob(key, CancellationToken))
+            .Setup(x => x.StopDownloadTaskJob(key, CancellationToken, true, true))
             .Returns(CommitManualPause)
             .Verifiable(duringStop && !moving ? Times.Once() : Times.Never());
         moves
@@ -260,7 +260,7 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
             .ReturnsAsync(true)
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StopDownloadTaskJob(later, CancellationToken, true))
+            .Setup(x => x.StopDownloadTaskJob(later, CancellationToken, true, true))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
         var moves = Mock.Mock<IMoveDownloadFileScheduler>();
@@ -309,9 +309,10 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ShouldCommitPause_WhenCallerCancelsAsJobStops(bool moving)
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    public async Task ShouldCommitPause_WhenCallerCancelsAsJobStops(bool moving, bool autoPause)
     {
         await SetupDatabase(33008, c => c.MovieDownloadTasksCount = 1);
         var db = IDbContext;
@@ -356,7 +357,7 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
         {
             downloads.Setup(x => x.IsDownloading(key, token)).ReturnsAsync(true).Verifiable(Times.Once());
             downloads
-                .Setup(x => x.StopDownloadTaskJob(key, token))
+                .Setup(x => x.StopDownloadTaskJob(key, token, true, true))
                 .Callback(request.Cancel)
                 .ReturnsAsync(Result.Ok())
                 .Verifiable(Times.Once());
@@ -367,12 +368,12 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
             .Verifiable(moving ? Times.Once() : Times.Never());
 
         var result = await Mock.Create<PauseDownloadTaskCommandHandler>()
-            .ExecuteAsync(new PauseDownloadTaskCommand(key.Id), token);
+            .ExecuteAsync(new PauseDownloadTaskCommand(key.Id, autoPause), token);
 
         request.IsCancellationRequested.ShouldBeTrue();
         result.IsSuccess.ShouldBeTrue();
         result.Errors.ShouldBeEmpty();
-        var expected = moving ? DownloadStatus.MovePaused : DownloadStatus.Paused;
+        var expected = moving ? DownloadStatus.MovePaused : autoPause ? DownloadStatus.AutoPaused : DownloadStatus.Paused;
         var saved = (await db.GetDownloadTaskFileAsync(key, CancellationToken))!;
         (
             saved.DownloadStatus,
@@ -423,7 +424,7 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
             ? new QuartzJobNotScheduledError(DownloadJob.GetJobKey(first.Id))
             : new Error("Interrupt failed");
         scheduler
-            .Setup(x => x.StopDownloadTaskJob(first, CancellationToken, true))
+            .Setup(x => x.StopDownloadTaskJob(first, CancellationToken, true, true))
             .Returns(async () =>
             {
                 (await db.GetDownloadStatusAsync(queued)).ShouldBe(DownloadStatus.Paused);
@@ -440,7 +441,7 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
             })
             .Verifiable(Times.Once());
         scheduler
-            .Setup(x => x.StopDownloadTaskJob(later, CancellationToken, true))
+            .Setup(x => x.StopDownloadTaskJob(later, CancellationToken, true, true))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
         Mock.Mock<IMoveDownloadFileScheduler>()
@@ -595,7 +596,7 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
         Mock.Mock<IDownloadTaskScheduler>()
             .Verify(
                 x =>
-                    x.StopDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()),
+                    x.StopDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()),
                 Times.Never()
             );
     }

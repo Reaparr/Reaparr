@@ -47,7 +47,7 @@ public class PauseDownloadTaskCommandMovieUnitTests : BaseUnitTest<PauseDownload
             .Setup(x => x.IsDownloading(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
         Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StopDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.StopDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>(), true, true))
             .ReturnsAsync(Result.Fail("Error"));
 
         // Act
@@ -93,7 +93,7 @@ public class PauseDownloadTaskCommandMovieUnitTests : BaseUnitTest<PauseDownload
             .Setup(x => x.IsDownloading(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
         Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StopDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.StopDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>(), true, true))
             .ReturnOk()
             .Verifiable(Times.Once);
 
@@ -276,7 +276,7 @@ public class PauseDownloadTaskCommandMovieUnitTests : BaseUnitTest<PauseDownload
             .Setup(x => x.IsDownloading(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
         Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StopDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.StopDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>(), true, true))
             .ReturnOk();
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Setup(x => x.IsDownloadFileMoving(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
@@ -335,7 +335,9 @@ public class PauseDownloadTaskCommandMovieUnitTests : BaseUnitTest<PauseDownload
             .Setup(x =>
                 x.StopDownloadTaskJob(
                     It.Is<DownloadTaskKey>(key => key.Id == childKey.Id),
-                    It.IsAny<CancellationToken>()
+                    It.IsAny<CancellationToken>(),
+                    true,
+                    true
                 )
             )
             .ReturnOk()
@@ -364,7 +366,9 @@ public class PauseDownloadTaskCommandMovieUnitTests : BaseUnitTest<PauseDownload
                 x =>
                     x.StopDownloadTaskJob(
                         It.Is<DownloadTaskKey>(key => key.Id == childKey.Id),
-                        It.IsAny<CancellationToken>()
+                        It.IsAny<CancellationToken>(),
+                        true,
+                        true
                     ),
                 Times.Once
             );

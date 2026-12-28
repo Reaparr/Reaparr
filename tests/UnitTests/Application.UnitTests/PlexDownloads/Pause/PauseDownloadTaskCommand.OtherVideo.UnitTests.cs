@@ -47,7 +47,7 @@ public class PauseDownloadTaskCommandOtherVideoUnitTests : BaseCommandUnitTest<P
                 .ReturnsAsync(true)
                 .Verifiable(Times.Once());
             Mock.Mock<IDownloadTaskScheduler>()
-                .Setup(x => x.StopDownloadTaskJob(target.ToKey(), CancellationToken))
+                .Setup(x => x.StopDownloadTaskJob(target.ToKey(), CancellationToken, true, true))
                 .ReturnsAsync(Result.Ok())
                 .Verifiable(Times.Once());
         }

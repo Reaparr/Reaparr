@@ -230,7 +230,8 @@ public static partial class QuartzExtensions
         this IScheduler scheduler,
         JobKey key,
         CancellationToken cancellationToken = default,
-        bool waitForCompletion = true
+        bool waitForCompletion = true,
+        bool completeAfterInterrupt = false
     )
     {
         var isRunning = await scheduler.IsJobExecuting(key, cancellationToken);
@@ -257,10 +258,12 @@ public static partial class QuartzExtensions
 
         // Quartz removes the interruptible context before completion listeners run. The job store
         // still reports that firing as executing until the listeners finish and Quartz clears it.
+        // Once interrupted, a pause owns the final status. Keep the completion timeout, not the request lifetime.
+        var completionToken = interrupted && completeAfterInterrupt ? CancellationToken.None : cancellationToken;
         var completionResult = interrupted
-            ? await scheduler.AwaitJobCompletion(key, cancellationToken)
-            : await scheduler.AwaitJobCompletion(key, cancellationToken, timeoutSeconds: 2);
-        return cancellationToken.IsCancellationRequested || completionResult.IsCancelled
+            ? await scheduler.AwaitJobCompletion(key, completionToken)
+            : await scheduler.AwaitJobCompletion(key, completionToken, timeoutSeconds: 2);
+        return completionToken.IsCancellationRequested || completionResult.IsCancelled
             ? ResultExtensions.TaskIsCancelled(nameof(CancelJob))
             : completionResult;
     }

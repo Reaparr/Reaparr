@@ -78,7 +78,7 @@ public class PauseDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<PauseD
                 .ReturnsAsync(true)
                 .Verifiable(Times.Once());
             Mock.Mock<IDownloadTaskScheduler>()
-                .Setup(x => x.StopDownloadTaskJob(target.ToKey(), CancellationToken))
+                .Setup(x => x.StopDownloadTaskJob(target.ToKey(), CancellationToken, true, true))
                 .ReturnsAsync(Result.Ok())
                 .Verifiable(Times.Once());
         }
@@ -218,7 +218,7 @@ public class PauseDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<PauseD
             .Verifiable(Times.Once());
         downloads.Setup(x => x.IsDownloading(queued, CancellationToken)).ReturnsAsync(false).Verifiable(Times.Once());
         downloads
-            .Setup(x => x.StopDownloadTaskJob(downloading, CancellationToken, true))
+            .Setup(x => x.StopDownloadTaskJob(downloading, CancellationToken, true, true))
             .ReturnsAsync(Result.Fail(downloadFailure))
             .Verifiable(Times.Once());
         var moves = Mock.Mock<IMoveDownloadFileScheduler>();
@@ -294,7 +294,7 @@ public class PauseDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<PauseD
         downloads.Setup(x => x.IsDownloading(unknown, CancellationToken)).ThrowsAsync(lookupFailure);
         downloads.Setup(x => x.IsDownloading(active, CancellationToken)).ReturnsAsync(true);
         downloads.Setup(x => x.IsDownloading(queued, CancellationToken)).ReturnsAsync(false);
-        downloads.Setup(x => x.StopDownloadTaskJob(active, CancellationToken, true)).ThrowsAsync(downloadFailure);
+        downloads.Setup(x => x.StopDownloadTaskJob(active, CancellationToken, true, true)).ThrowsAsync(downloadFailure);
         var moves = Mock.Mock<IMoveDownloadFileScheduler>();
         moves.Setup(x => x.IsDownloadFileMoving(moving, CancellationToken)).ReturnsAsync(true);
         moves.Setup(x => x.StopMoveDownloadFileJob(moving, CancellationToken)).ThrowsAsync(moveFailure);
@@ -318,7 +318,7 @@ public class PauseDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<PauseD
         (await db.GetDownloadStatusAsync(queued)).ShouldBe(DownloadStatus.Paused);
         (await db.GetDownloadStatusAsync(moving)).ShouldBe(DownloadStatus.Moving);
         (await db.GetDownloadStatusAsync(waiting)).ShouldBe(DownloadStatus.MovePaused);
-        downloads.Verify(x => x.StopDownloadTaskJob(unknown, It.IsAny<CancellationToken>(), true), Times.Never());
+        downloads.Verify(x => x.StopDownloadTaskJob(unknown, It.IsAny<CancellationToken>(), true, It.IsAny<bool>()), Times.Never());
         Mock.Mock<IMoveDownloadFileQueue>().Verify();
     }
 
@@ -363,7 +363,7 @@ public class PauseDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<PauseD
             .ReturnsAsync(false)
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StopDownloadTaskJob(downloadingFile.ToKey(), CancellationToken))
+            .Setup(x => x.StopDownloadTaskJob(downloadingFile.ToKey(), CancellationToken, true, true))
             .Returns(async () =>
             {
                 queuedStatusWhenStopRan = await dbContext.GetDownloadStatusAsync(queuedFile.ToKey());
@@ -465,7 +465,7 @@ public class PauseDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<PauseD
             .ReturnsAsync(true)
             .Verifiable(Times.Once());
         downloads
-            .Setup(x => x.StopDownloadTaskJob(downloading, CancellationToken))
+            .Setup(x => x.StopDownloadTaskJob(downloading, CancellationToken, true, true))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
         downloads.Setup(x => x.IsDownloading(queued, CancellationToken)).ReturnsAsync(false).Verifiable(Times.Once());

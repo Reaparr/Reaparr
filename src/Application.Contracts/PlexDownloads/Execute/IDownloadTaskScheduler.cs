@@ -7,7 +7,8 @@ public interface IDownloadTaskScheduler
     Task<Result> StopDownloadTaskJob(
         DownloadTaskKey downloadTaskKey,
         CancellationToken cancellationToken = default,
-        bool waitForCompletion = true
+        bool waitForCompletion = true,
+        bool completeAfterInterrupt = false
     );
 
     Task<bool> IsDownloading(DownloadTaskKey downloadTaskKey, CancellationToken cancellationToken = default);

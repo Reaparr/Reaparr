@@ -215,6 +215,52 @@ public class DownloadTaskSchedulerUnitTests : BaseUnitTest<DownloadTaskScheduler
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldFinishPauseDespiteCallerCancellation_OnlyAfterConfirmedInterrupt(bool interrupted)
+    {
+        // Arrange
+        using var request = new CancellationTokenSource();
+        var token = request.Token;
+        var key = new DownloadTaskKey
+        {
+            Type = DownloadTaskType.MovieData,
+            Id = Guid.Parse("e470c719-20ea-48e8-8e7a-5154d5a4d852"),
+            PlexServerId = 1,
+            PlexLibraryId = 1,
+        };
+        var jobKey = DownloadJob.GetJobKey(key.Id);
+        var scheduler = Mock.Mock<IScheduler>();
+        scheduler.Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_INSTANCE_ID)
+            .Verifiable(Times.Exactly(2));
+        scheduler.Setup(x => x.QueryFireInstances(It.Is<FireInstanceQuery>(q => IsRunningQuery(q, 0)), token))
+            .ReturnsAsync(new PagedResult<FireInstance>([CreateFireInstance(key)], false))
+            .Verifiable(Times.Once());
+        scheduler.Setup(x => x.Exists(jobKey, token)).ReturnsAsync(false).Verifiable(Times.Once());
+        scheduler.Setup(x => x.Interrupt(jobKey, token)).ReturnsAsync(interrupted).Verifiable(Times.Once());
+        scheduler.Setup(x => x.QueryFireInstances(
+                It.Is<FireInstanceQuery>(q => IsRunningQuery(q, 0)),
+                It.Is<CancellationToken>(t => t.CanBeCanceled && t != token)))
+            .Callback((FireInstanceQuery _, CancellationToken completion) =>
+            {
+                request.Cancel();
+                completion.IsCancellationRequested.ShouldBe(!interrupted);
+            })
+            .ReturnsAsync(new PagedResult<FireInstance>([], false))
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.StopDownloadTaskJob(key, token, completeAfterInterrupt: true);
+
+        // Assert
+        request.IsCancellationRequested.ShouldBeTrue();
+        result.IsSuccess.ShouldBe(interrupted);
+        result.IsCancelled.ShouldBe(!interrupted);
+        result.Errors.Count.ShouldBe(interrupted ? 0 : 1);
+        scheduler.Verify();
+    }
+    [Test]
     public async Task ShouldReturnCancelledResult_WhenCompletionWaitIsCancelled()
     {
         Mock.Mock<IScheduler>()
