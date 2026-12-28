@@ -1195,6 +1195,12 @@
                         "text": "Jeżeli ta opcja jest włączona, ukończone pobieranie pozostanie w folderze pobierania i nie zostanie przeniesione do folderu docelowego."
                     }
                 },
+                "analytics-section": {
+                    "reporting": {
+                        "title": "Dane o użytkowaniu i raporty o błędach",
+                        "text": "Aby ułatwić diagnozowanie problemów, Reaparr wysyła informacje o używanych funkcjach i szczegóły techniczne błędów. Wyłącz tę opcję, aby zatrzymać wysyłanie tych raportów."
+                    }
+                },
                 "debug-section": {
                     "debug-mode": {
                         "text": "Włączenie trybu debugowania spowoduje wyświetlenie większej ilości informacji niż zwykle w różnych obszarach interfejsu użytkownika.",
@@ -1589,7 +1595,6 @@
                 "analytics": {
                     "header": "Analityka",
                     "label": "Udostępniaj dane o użytkowaniu i raporty o błędach",
-                    "description": "Pomóż ulepszyć Reaparr, udostępniając anonimowe dane o użytkowaniu i raporty o błędach.",
                     "forced-off": "Zmienna środowiskowa REAPARR_DISABLE_TELEMETRY wyłącza tę opcję. Zapisane ustawienie pozostaje bez zmian."
                 },
                 "network": {

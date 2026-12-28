@@ -1196,6 +1196,12 @@
                         "text": "Si cette option est activée, les téléchargements terminés resteront dans le dossier de téléchargement et ne seront pas déplacés vers le dossier de destination."
                     }
                 },
+                "analytics-section": {
+                    "reporting": {
+                        "title": "Données d’utilisation et rapports d’erreur",
+                        "text": "Pour faciliter le diagnostic des problèmes, Reaparr transmet des informations sur les fonctionnalités que vous utilisez et des détails techniques sur les erreurs. Désactivez cette option pour arrêter l’envoi de ces rapports."
+                    }
+                },
                 "debug-section": {
                     "debug-mode": {
                         "text": "L'activation du mode de débogage affichera plus d'informations que d'habitude dans diverses zones de l'interface utilisateur.",
@@ -1590,7 +1596,6 @@
                 "analytics": {
                     "header": "Analyses",
                     "label": "Partager les données d’utilisation et les rapports d’erreur",
-                    "description": "Aidez à améliorer Reaparr en partageant des données d’utilisation anonymes et des rapports d’erreur.",
                     "forced-off": "La variable d’environnement REAPARR_DISABLE_TELEMETRY désactive cette option. Votre préférence enregistrée reste inchangée."
                 },
                 "network": {
