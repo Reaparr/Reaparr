@@ -861,7 +861,6 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
         if (deletedIdsByServer.Length == 0)
             return;
 
-        using var db = survivingParents.Count == 0 ? null : await _dbContextFactory.CreateAsync();
         // Deletion shares the publication gate with upserts to preserve delivery order.
         await _publicationGate.WaitAsync(cancellationToken);
         try
@@ -869,12 +868,13 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
             foreach (var (serverId, deletedIds) in deletedIdsByServer)
             {
                 var sequence = _sequenceByServer.AddOrUpdate(serverId, 1, (_, current) => current + 1);
-                // Each server's deletion is already committed and has no later progress tick to retry it.
-                var send = await Result.Try(async Task () =>
+                // Parent rollups are best-effort: a committed deletion has no later progress tick to retry it.
+                List<DownloadPatchDTO> upserts = [];
+                if (survivingParents.Any(x => x.PlexServerId == serverId))
                 {
-                    List<DownloadPatchDTO> upserts = [];
-                    if (db is not null)
+                    var load = await Result.Try(async Task () =>
                     {
+                        using var db = await _dbContextFactory.CreateAsync();
                         var changes = new Dictionary<ProgressScopeKey, HashSet<Guid>>();
                         foreach (var parent in survivingParents.Where(x => x.PlexServerId == serverId))
                         {
@@ -888,15 +888,20 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                         var patches = await BuildUpsertsAsync(db, changes, cancellationToken);
                         if (patches.TryGetValue(serverId, out var rows))
                             upserts = rows;
-                    }
-                    await _downloadHubService.SendDownloadPatchAsync(
+                    });
+                    load.LogIfFailed();
+                    if (cancellationToken.IsCancellationRequested)
+                        return;
+                }
+                var send = await Result.Try(() =>
+                    _downloadHubService.SendDownloadPatchAsync(
                         serverId,
                         sequence,
                         upserts,
                         deletedIds,
                         cancellationToken
-                    );
-                });
+                    )
+                );
                 send.LogIfFailed();
                 if (cancellationToken.IsCancellationRequested)
                     return;
