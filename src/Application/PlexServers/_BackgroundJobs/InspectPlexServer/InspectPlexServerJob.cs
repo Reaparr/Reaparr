@@ -78,10 +78,13 @@ public class InspectPlexServerJob : IJob
                 else
                 {
                     var terminalResult = terminalResults.FirstOrDefault(x => x.IsCancelled) ?? terminalResults.First();
-                    context.SetResult(
-                        terminalResult.IsCancelled ? JobStatus.Cancelled : JobStatus.Failed,
-                        terminalResult.Errors.FirstOrDefault()?.Message
-                    );
+                    var cancelled = terminalResult.IsCancelled;
+                    var error = cancelled
+                        ? terminalResult
+                            .Errors.OfType<ExceptionalError>()
+                            .First(x => x.Exception is OperationCanceledException)
+                        : terminalResult.Errors.FirstOrDefault();
+                    context.SetResult(cancelled ? JobStatus.Cancelled : JobStatus.Failed, error?.Message);
                 }
 
                 return Result.Ok();
@@ -156,10 +159,12 @@ public class InspectPlexServerJob : IJob
                 new RefreshLibraryAccessCommand(accountId, plexServerId),
                 cancellationToken
             );
-            if (refreshResult.IsCancelled)
-                return refreshResult.ToResult();
-            if (refreshResult.IsFailed)
+            if (refreshResult.IsCancelledOrFailed)
+            {
                 result.WithErrors(refreshResult.LogIfFailed().Errors);
+                if (refreshResult.IsCancelled)
+                    return result;
+            }
         }
 
         // Notify front-end after every eligible account has reconciled its library access.

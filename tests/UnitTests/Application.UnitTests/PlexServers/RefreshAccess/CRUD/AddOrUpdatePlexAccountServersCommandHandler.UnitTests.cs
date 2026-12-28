@@ -460,6 +460,131 @@ public class AddOrUpdatePlexAccountServersCommandHandlerUnitTests
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldRecoverInterruptedLibraryUnlinkOnlyAfterCompleteDiscovery(bool complete)
+    {
+        // Arrange
+        await SetupDatabase(71008, config =>
+        {
+            config.PlexAccountCount = 2;
+            config.PlexServerCount = 2;
+            config.PlexMovieLibraryCount = 1;
+        });
+        using var db = IDbContext;
+        var accounts = await db.PlexAccounts.OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+        var account = accounts[0];
+        var servers = await db.PlexServers.OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+        var retained = servers[0];
+        var missing = servers[1];
+        var libraries = db.PlexLibraries.OrderBy(x => x.Id).Select(x => new { x.Id, x.PlexServerId });
+        var catalog = await libraries.ToArrayAsync(CancellationToken);
+        var orphanId = catalog.Single(x => x.PlexServerId == missing.Id).Id;
+        (
+            await db
+                .PlexAccountServers.Where(x => x.PlexAccountId == account.Id && x.PlexServerId == missing.Id)
+                .ExecuteDeleteAsync(CancellationToken)
+        ).ShouldBe(1);
+        var grants = db
+            .PlexAccountServers.OrderBy(x => x.PlexAccountId)
+            .ThenBy(x => x.PlexServerId)
+            .Select(x => new
+            {
+                x.PlexAccountId,
+                x.PlexServerId,
+                x.AuthToken,
+            });
+        var existing = await grants.ToArrayAsync(CancellationToken);
+        existing
+            .Select(x => (x.PlexAccountId, x.PlexServerId))
+            .ShouldBe([(account.Id, retained.Id), (accounts[1].Id, retained.Id), (accounts[1].Id, missing.Id)]);
+        var links = db
+            .PlexAccountLibraries.IgnoreQueryFilters()
+            .OrderBy(x => x.PlexAccountId)
+            .ThenBy(x => x.PlexLibraryId)
+            .Select(x => new
+            {
+                x.PlexAccountId,
+                x.PlexServerId,
+                x.PlexLibraryId,
+            });
+        var before = await links.ToArrayAsync(CancellationToken);
+        before.Length.ShouldBe(4);
+        var orphan = before.Single(x => x.PlexAccountId == account.Id && x.PlexLibraryId == orphanId);
+        var command = new AddOrUpdatePlexAccountServersCommand(
+            account.Id,
+            [
+                new ServerAccessTokenDTO
+                {
+                    PlexAccountId = account.Id,
+                    MachineIdentifier = retained.MachineIdentifier,
+                    AccessToken = "updated-server-token",
+                    IsServerOwned = true,
+                },
+            ],
+            complete ? new HashSet<string> { retained.MachineIdentifier } : null
+        );
+        Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand())
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync<RefreshPlexServerAccessRapport>(command);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        var report = result.Value;
+        var expected = new List<RefreshPlexServerAccessRapportRow>
+        {
+            new(PlexAccessState.Updated, retained.Id, retained.Name),
+        };
+        if (complete)
+            expected.Add(new(PlexAccessState.Revoked, missing.Id, missing.Name));
+        report.Access.ShouldBe(expected);
+        if (complete)
+        {
+            var revoked = report
+                .Access.Where(x => x.State == PlexAccessState.Revoked)
+                .Select(x => x.PlexServerId)
+                .ToArray();
+            var removal = await RevokeServerLibraryLinks.ExecuteAsync(
+                Mock.Container.Resolve<IReaparrDbContextFactory>(),
+                report,
+                revoked,
+                CancellationToken
+            );
+            removal.IsSuccess.ShouldBeTrue();
+            removal.Value.Single().Data.Single().PlexLibraryId.ShouldBe(orphanId);
+            (
+                await RevokeServerLibraryLinks.CancelSyncJobsWithoutEnabledAccessAsync(
+                    db,
+                    Mock.Mock<ICommandExecutor>().Object,
+                    removal.Value,
+                    CancellationToken
+                )
+            ).IsSuccess.ShouldBeTrue();
+            var history = await db.PlexLibraryAccessHistoryEvents.SingleAsync(CancellationToken);
+            (history.PlexAccountId, history.PlexServerId, history.PlexLibraryId, history.State).ShouldBe(
+                (account.Id, missing.Id, orphanId, PlexAccessState.Revoked)
+            );
+        }
+        else
+            (await db.PlexLibraryAccessHistoryEvents.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await links.ToArrayAsync(CancellationToken)).ShouldBe(complete ? before.Except([orphan]) : before);
+        (await libraries.ToArrayAsync(CancellationToken)).ShouldBe(catalog);
+        (await grants.ToArrayAsync(CancellationToken)).ShouldBe([
+            existing[0] with
+            {
+                AuthToken = "updated-server-token",
+            },
+            existing[1],
+            existing[2],
+        ]);
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     [Arguments(true)]
     [Arguments(false)]
     public async Task ShouldPreserveAllGrants_WhenCredentialChangesOrLateRemovalFails(bool replaced)

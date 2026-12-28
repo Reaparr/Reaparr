@@ -8,6 +8,7 @@ public class ServerOnlineStatusChangedHandlerUnitTests : BaseUnitTest<ServerOnli
         // Arrange
         await SetupDatabase(91301, config =>
         {
+            config.PlexAccountCount = 2;
             config.PlexServerCount = 2;
             config.PlexMovieLibraryCount = 2;
             config.PlexTvShowLibraryCount = 2;
@@ -16,15 +17,20 @@ public class ServerOnlineStatusChangedHandlerUnitTests : BaseUnitTest<ServerOnli
         var dbContext = IDbContext;
         var targetServer = await dbContext.PlexServers.OrderBy(x => x.Id).FirstAsync(CancellationToken);
 
-        Mock.Mock<IDownloadQueue>()
-            .Setup(x => x.CheckDownloadQueue(It.IsAny<List<int>>()))
-            .ReturnsAsync(Result.Ok())
-            .Verifiable(Times.Never);
-
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<ResetFailedLibrarySyncJobsCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok())
-            .Verifiable(Times.Never);
+        var accountIds = await dbContext
+            .PlexAccountServers.WhereHasSyncToken()
+            .Where(x => x.PlexServerId == targetServer.Id)
+            .OrderBy(x => x.PlexAccountId)
+            .Select(x => x.PlexAccountId)
+            .ToArrayAsync(CancellationToken);
+        accountIds.Length.ShouldBe(2);
+        var links = dbContext.PlexAccountLibraries.Where(x => x.PlexServerId == targetServer.Id);
+        (await links.Where(x => x.PlexAccountId == accountIds[0]).ExecuteDeleteAsync(CancellationToken)).ShouldBe(4);
+        (await links.Where(x => x.PlexAccountId == accountIds[1]).CountAsync(CancellationToken)).ShouldBe(4);
+        await dbContext
+            .PlexServerStatuses.Where(x => x.PlexServerId == targetServer.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsSuccessful, false), CancellationToken);
+        (await dbContext.IsServerOnline(targetServer.Id)).ShouldBeFalse();
         Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand())
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
@@ -42,11 +48,11 @@ public class ServerOnlineStatusChangedHandlerUnitTests : BaseUnitTest<ServerOnli
                 x => x.Send(It.IsAny<QueueMediaOverviewRebuildCommand>(), It.IsAny<CancellationToken>()),
                 Times.Once()
             );
-        Mock.Mock<IDownloadQueue>().Verify();
+        Mock.Mock<IDownloadQueue>().VerifyNoOtherCalls();
         Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
         Mock.Mock<INotificationIntegration>().Verify();
-        Mock.Mock<INotificationIntegration>()
-            .Verify(x => x.TrackPlexConnectivityServerOnlineAsync(It.IsAny<int>()), Times.Never());
+        Mock.Mock<INotificationIntegration>().VerifyNoOtherCalls();
     }
 
     [Test]

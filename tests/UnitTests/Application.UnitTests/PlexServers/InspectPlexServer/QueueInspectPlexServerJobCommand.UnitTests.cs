@@ -182,14 +182,20 @@ public class QueueInspectPlexServerJobCommandUnitTests : BaseCommandUnitTest<Que
     }
 
     [Test]
-    public async Task ShouldKeepBothErrorsAndScheduleHealthyServer_WhenInspectionsFailAndCancelInOneBatch()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldKeepBothErrorsAndScheduleHealthyServer_WhenInspectionsFailAndCancelInOneBatch(
+        bool lookupFails
+    )
     {
         // Arrange
         await SetupDatabase(90012, config => config.PlexServerCount = 3);
         using var db = IDbContext;
         var ids = await db.PlexServers.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken);
         ids.Count.ShouldBe(3);
-        var failure = new ObjectAlreadyExistsException("Competing inspection is no longer live");
+        Exception failure = lookupFails
+            ? new SchedulerException("Inspection lookup failed")
+            : new ObjectAlreadyExistsException("Competing inspection is no longer live");
         var cancellation = new OperationCanceledException("Inspection cancelled");
         var scheduler = Mock.Mock<IScheduler>();
         scheduler.Setup(x => x.GetSchedulerInstanceId(CancellationToken)).ReturnsAsync("node");
@@ -200,6 +206,11 @@ public class QueueInspectPlexServerJobCommandUnitTests : BaseCommandUnitTest<Que
         foreach (var id in ids)
         {
             var key = InspectPlexServerJob.GetJobKey(id);
+            if (lookupFails && id == ids[0])
+            {
+                scheduler.SetupSequence(x => x.Exists(key, CancellationToken)).ReturnsAsync(false).ThrowsAsync(failure);
+                continue;
+            }
             var schedule = scheduler.Setup(x =>
                 x.ScheduleJob(
                     It.Is<IJobDetail>(job =>
@@ -239,7 +250,7 @@ public class QueueInspectPlexServerJobCommandUnitTests : BaseCommandUnitTest<Que
                     It.IsAny<ScheduleJobOptions>(),
                     It.IsAny<CancellationToken>()
                 ),
-            Times.Exactly(3)
+            Times.Exactly(lookupFails ? 2 : 3)
         );
     }
 

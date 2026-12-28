@@ -99,12 +99,14 @@ public class SetServerOwnedEndpointUnitTests
     }
 
     [Test]
-    [Arguments(true, false)]
-    [Arguments(true, true)]
-    [Arguments(false, false)]
+    [Arguments(true, false, false)]
+    [Arguments(true, true, false)]
+    [Arguments(false, false, false)]
+    [Arguments(true, false, true)]
     public async Task ShouldInvalidateAllTargetLibrariesAndScheduleOnlyEnabledOnes_WhenChangingOwnedOverride(
         bool serverEnabled,
-        bool failScheduling
+        bool failScheduling,
+        bool alreadyCommitted
     )
     {
         // Arrange
@@ -118,10 +120,14 @@ public class SetServerOwnedEndpointUnitTests
             await db
                 .PlexServers.Where(x => x.Id == 2)
                 .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsEnabled, false), CancellationToken);
+        if (alreadyCommitted)
+            await db
+                .PlexServers.Where(x => x.Id == 2)
+                .ExecuteUpdateAsync(x => x.SetProperty(y => y.OwnedOverride, true), CancellationToken);
         var before = await ReadServersAsync();
         before.ShouldBe([
             new ServerState(1, true, null, PlexServerDeletionState.Active),
-            new ServerState(2, serverEnabled, null, PlexServerDeletionState.Active),
+            new ServerState(2, serverEnabled, alreadyCommitted ? true : null, PlexServerDeletionState.Active),
         ]);
         var targetLibraries = db.PlexLibraries.IgnoreIsEnabledFilter().Where(x => x.PlexServerId == 2);
         var ids = await targetLibraries.OrderBy(x => x.Id).Select(x => x.Id).ToArrayAsync(CancellationToken);
@@ -189,7 +195,7 @@ public class SetServerOwnedEndpointUnitTests
         var telemetry = Mock.Mock<ITelemetry>();
         telemetry.Verify(
             x => x.PlexServerChanged(TelemetryAction.Owned, 2, It.Is<PlexServer>(s => s.Id == 2 && s.Owned)),
-            Times.Once()
+            alreadyCommitted ? Times.Never() : Times.Once()
         );
         telemetry.VerifyNoOtherCalls();
     }
