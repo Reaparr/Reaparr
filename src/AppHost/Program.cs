@@ -128,7 +128,12 @@ public class Program
             var initialization = await Result.Try(async Task<Result> () =>
             {
                 var config = app.SetupConfigFile();
-                return config.IsFailed ? config : await app.SetupDatabase();
+                if (config.IsFailed)
+                    return config;
+
+                // A failed settings load leaves defaults in memory, not a confirmed reporting preference.
+                startup?.SetCustomProperty(TelemetryProtocol.StartupSettingsLoaded, true);
+                return await app.SetupDatabase();
             });
             if (initialization.IsFailed)
             {

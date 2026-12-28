@@ -99,7 +99,7 @@ public static partial class Startup
 
         public override void OnEnd(Activity data)
         {
-            if (_telemetry is { IsEnabled: false })
+            if (_telemetry?.ShouldExportTrace(data) == false)
             {
                 data.ActivityTraceFlags &= ~ActivityTraceFlags.Recorded;
                 return;

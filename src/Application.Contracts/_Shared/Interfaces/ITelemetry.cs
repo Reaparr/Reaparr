@@ -7,6 +7,9 @@ public partial interface ITelemetry
     /// <summary>Whether telemetry is active (configured, not disabled by environment, enabled by settings, and identity loaded).</summary>
     bool IsEnabled { get; }
 
+    /// <summary>Startup failures after settings load can be reported before the database provides an identity.</summary>
+    bool ShouldExportTrace(Activity activity);
+
     /// <summary>Whether the environment prevents both collection and preference changes.</summary>
     bool IsDisabledByEnvironment { get; }
 

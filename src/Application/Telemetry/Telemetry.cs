@@ -28,12 +28,18 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
 
     private bool CanTransmit => _appBuildInfo.HasValidTelemetry && !_appRuntimeInfo.IsTelemetryDisabled;
 
+    private bool HasConsent => !_disposed && CanTransmit && _settings.GeneralSettings.ShareUsageAndErrorReports;
+
     /// <inheritdoc/>
-    public bool IsEnabled =>
-        !_disposed
-        && CanTransmit
-        && _settings.GeneralSettings.ShareUsageAndErrorReports
-        && !string.IsNullOrEmpty(_telemetryId);
+    public bool IsEnabled => HasConsent && !string.IsNullOrEmpty(_telemetryId);
+
+    /// <inheritdoc/>
+    public bool ShouldExportTrace(Activity activity) =>
+        IsEnabled
+        || (activity.Status == ActivityStatusCode.Error
+            && activity.OperationName == nameof(TelemetryActivity.Startup)
+            && activity.GetCustomProperty(TelemetryProtocol.StartupSettingsLoaded) is true
+            && HasConsent);
 
     /// <inheritdoc/>
     public bool IsDisabledByEnvironment => _appRuntimeInfo.IsTelemetryDisabled;
@@ -67,7 +73,7 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
     /// </summary>
     public async Task InitializeAsync()
     {
-        if (!CanTransmit || !_settings.GeneralSettings.ShareUsageAndErrorReports || IsEnabled || _disposed)
+        if (!HasConsent || !string.IsNullOrEmpty(_telemetryId))
             return;
 
         var initializationResult = await Result.Try(async Task () =>
