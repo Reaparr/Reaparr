@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 using Autofac;
 using Autofac.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Builder;
@@ -241,7 +242,11 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         using (source.StartActivity(nameof(TelemetryActivity.ConnectionCheck)).ShouldNotBeNull())
             await SendAsync(client, "/identity", "manual-success");
 
-        using (var failed = source.StartActivity("GET /private-target", ActivityKind.Client).ShouldNotBeNull())
+        using (
+            var failed = source
+                .StartActivity("GET /private-target", ActivityKind.Client, default(ActivityContext))
+                .ShouldNotBeNull()
+        )
         {
             failed.SetTag("http.request.method", "GET");
             failed.SetTag("http.request.method_original", "private-method");
@@ -280,12 +285,23 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         exported.ShouldNotContain("exception.stacktrace");
         exported.ShouldNotContain("private-");
         exported.ShouldNotContain("127.0.0.1");
-        foreach (var key in new[]
-        {
-            "url.full", "url.path", "url.query", "server.address", "server.port", "client.address",
-            "network.peer.address", "network.peer.port", "user_agent.original", "http.request.method_original",
-            "http.request.header.", "http.response.header.",
-        })
+        foreach (
+            var key in new[]
+            {
+                "url.full",
+                "url.path",
+                "url.query",
+                "server.address",
+                "server.port",
+                "client.address",
+                "network.peer.address",
+                "network.peer.port",
+                "user_agent.original",
+                "http.request.method_original",
+                "http.request.header.",
+                "http.response.header.",
+            }
+        )
             exported.ShouldNotContain(key);
 
         async Task SendAsync(HttpClient http, string path, string probe, int status = 200)
@@ -443,7 +459,12 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                         PlexLibraryId = 472916,
                         Integrations = new[]
                         {
-                            new { Name = "private-integration", Url = "https://example.test/private-hook", IntegrationType = "Radarr" },
+                            new
+                            {
+                                Name = "private-integration",
+                                Url = "https://example.test/private-hook",
+                                IntegrationType = "Radarr",
+                            },
                         },
                     }
                 );
@@ -547,7 +568,10 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                 var accountError = errors.Single(item =>
                     item.GetProperty(TelemetryProperty.HttpRoute).GetString() == "/api/PlexAccount"
                 );
-                accountError.GetProperty(TelemetryProtocol.ExceptionType).GetString().ShouldBe(typeof(IOException).FullName);
+                accountError
+                    .GetProperty(TelemetryProtocol.ExceptionType)
+                    .GetString()
+                    .ShouldBe(typeof(IOException).FullName);
                 accountError.GetRawText().ShouldNotContain("private-plex-failure");
                 accountError.GetRawText().ShouldNotContain("826491");
                 var nativeError = errors.Single(item =>
@@ -665,7 +689,9 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
     [Arguments(true, false, true)]
     [Arguments(true, true, true)]
     public async Task ShouldPreventTransmissionWhileRequestsAndLocalLogsContinue_WhenTelemetryIsUnavailable(
-        bool configured, bool optedOut, bool forcedOff
+        bool configured,
+        bool optedOut,
+        bool forcedOff
     )
     {
         var received = new ConcurrentQueue<string>();
@@ -776,8 +802,7 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
     [Test]
     public async Task ShouldToggleTelemetryLiveAndReportTransitions_WhenStartedOptedOut()
     {
-        var events = new ConcurrentQueue<JsonElement>();
-        using var received = new SemaphoreSlim(0);
+        var events = Channel.CreateUnbounded<JsonElement>();
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         await using var receiver = builder.Build();
@@ -789,14 +814,17 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
             );
             foreach (var item in payload.RootElement.GetProperty("batch").EnumerateArray())
             {
-                events.Enqueue(item.Clone());
-                received.Release();
+                events.Writer.TryWrite(item.Clone());
             }
             context.Response.ContentType = "application/json";
             await context.Response.WriteAsync("{}");
         });
         await receiver.StartAsync(CancellationToken);
-        var build = new MockAppBuildInfo { TelemetryHost = receiver.Urls.Single(), TelemetryProjectToken = PROJECT_TOKEN };
+        var build = new MockAppBuildInfo
+        {
+            TelemetryHost = receiver.Urls.Single(),
+            TelemetryProjectToken = PROJECT_TOKEN,
+        };
         var runtime = new MockAppRuntimeInfo();
         var settings = new UserSettings { GeneralSettings = { ShareUsageAndErrorReports = false } };
         var services = new ServiceCollection();
@@ -825,15 +853,21 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
             {
                 await telemetry.SetTelemetryEnabledAsync(enabled);
                 telemetry.IsEnabled.ShouldBe(enabled);
-                (await received.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken)).ShouldBeTrue();
-                events.TryDequeue(out var item).ShouldBeTrue();
-                item.GetProperty("event").GetString().ShouldBe(
-                    enabled ? nameof(TelemetryEvent.TelemetryEnabled) : nameof(TelemetryEvent.TelemetryDisabled)
-                );
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+                timeout.CancelAfter(TimeSpan.FromSeconds(10));
+                var item = await events.Reader.ReadAsync(timeout.Token);
+                item.GetProperty("event")
+                    .GetString()
+                    .ShouldBe(
+                        enabled ? nameof(TelemetryEvent.TelemetryEnabled) : nameof(TelemetryEvent.TelemetryDisabled)
+                    );
                 var properties = item.GetProperty("properties");
                 properties.GetProperty(TelemetryProtocol.DistinctId).GetString().ShouldBe(IDENTITY);
-                properties.GetProperty(TelemetryProtocol.PersonProperties)
-                    .GetProperty(TelemetryProfileProperty.TelemetryEnabled).GetBoolean().ShouldBe(enabled);
+                properties
+                    .GetProperty(TelemetryProtocol.PersonProperties)
+                    .GetProperty(TelemetryProfileProperty.TelemetryEnabled)
+                    .GetBoolean()
+                    .ShouldBe(enabled);
                 if (enabled)
                 {
                     telemetry.DistinctId.ShouldBe(IDENTITY);
@@ -852,7 +886,7 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
             user.Verify(x => x.GetTelemetryId(), Times.Once());
             telemetry.Dispose();
             await container.Resolve<IPostHogClient>().FlushAsync();
-            events.ShouldBeEmpty();
+            events.Reader.TryRead(out _).ShouldBeFalse();
         }
         finally
         {

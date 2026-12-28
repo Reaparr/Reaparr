@@ -206,7 +206,7 @@ public class BootUnitTests : BaseUnitTest<Boot>
         var commands = Mock.Mock<ICommandExecutor>();
         commands
             .Setup(x => x.Send(It.IsAny<CreateDefaultAppUserCommand>(), CancellationToken))
-            .ReturnsAsync(Result<bool>.Fail("Unable to create the app user"))
+            .ReturnsAsync(Result.Fail<bool>("Unable to create the app user"))
             .Verifiable(Times.Once());
 
         // Act
