@@ -46,8 +46,11 @@ describe('Reaparr Server Dialog', () => {
 	});
 
 	it('uses cached capabilities offline and retains the registered owner’s Plex Pass without a snapshot', () => {
-		cy.getPageData().then(({ plexServers, plexServerConnections, plexAccounts }) => {
+		cy.getPageData().then(({ plexServers, plexServerConnections, plexAccounts, settings }) => {
 			const server = plexServers.find((item) => item.isEnabled)!;
+			settings.debugSettings.maskAccountNames = true;
+			settings.debugSettings.aliasAccountNames = true;
+			cy.intercept('GET', SettingsPaths.getUserSettingsEndpoint(), { body: generateResultDTO(settings), ...headers });
 			cy.intercept('GET', PlexServerPaths.getAllPlexServersEndpoint(), {
 				body: generateResultDTO(plexServers.map((item) => item.id === server.id ? { ...item, ownerId: 504 } : item)), ...headers,
 			});
@@ -87,6 +90,10 @@ describe('Reaparr Server Dialog', () => {
 			cy.getCy('server-information').contains('th', 'Owner').next().should('contain.text', 'Plex Pass');
 			cy.getCy('server-information').contains('th', 'Personal pass required').next().should('have.text', 'No');
 			cy.getCy('server-data-accounts').find('[aria-expanded="false"]').first().click();
+			cy.getCy('server-data-accounts').find('th > span').invoke('text').then((alias) => {
+				expect(alias).not.to.be.oneOf(['', '**MASKED**', owner.displayName]);
+				cy.getCy('server-information').contains('th', 'Owner').next().should('contain.text', alias);
+			});
 			cy.getCy('remote-coverage').should('have.text', 'Remote video playback is covered by the server');
 			cy.get(`@live-${server.id}.all`).should('have.length', 0);
 		});
