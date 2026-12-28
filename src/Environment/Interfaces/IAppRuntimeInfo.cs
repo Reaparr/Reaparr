@@ -94,6 +94,11 @@ public interface IAppRuntimeInfo
     bool ShouldLogEnvVars { get; }
 
     /// <summary>
+    /// Whether <see cref="EnvKeys.DisableTelemetry"/> forces usage and error reporting off.
+    /// </summary>
+    bool IsTelemetryDisabled { get; }
+
+    /// <summary>
     /// Sets the SEQ_URL environment variable to the specified URL.
     /// Note: This is used for development and testing purposes to redirect logs to a hosted Docker instance of Seq.
     /// </summary>

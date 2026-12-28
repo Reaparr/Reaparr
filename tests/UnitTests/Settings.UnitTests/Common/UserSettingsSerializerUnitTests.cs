@@ -19,6 +19,7 @@ public class UserSettingsSerializerUnitTests : BaseUnitTest
 
         var defaultSettings = new UserSettings();
         result.GeneralSettings.ShouldBeEquivalentTo(defaultSettings.GeneralSettings);
+        result.GeneralSettings.ShareUsageAndErrorReports.ShouldBeTrue();
         result.ConfirmationSettings.ShouldBeEquivalentTo(defaultSettings.ConfirmationSettings);
         result.DateTimeSettings.ShouldBeEquivalentTo(defaultSettings.DateTimeSettings);
         result.DisplaySettings.ShouldBeEquivalentTo(defaultSettings.DisplaySettings);
@@ -43,6 +44,7 @@ public class UserSettingsSerializerUnitTests : BaseUnitTest
 
         // Assert
         sut.GeneralSettings.FirstTimeSetup.ShouldBeFalse();
+        sut.GeneralSettings.ShareUsageAndErrorReports.ShouldBeTrue();
         sut.GeneralSettings.ActiveAccountId.ShouldBe(0);
         sut.GeneralSettings.DisableAnimatedBackground.ShouldBeFalse();
 

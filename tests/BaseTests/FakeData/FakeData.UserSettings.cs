@@ -27,6 +27,7 @@ public static partial class FakeData
     private static readonly Faker<GeneralSettingsModule> _generalSettingsFaker = new Faker<GeneralSettingsModule>()
         .StrictMode(true)
         .RuleFor(x => x.FirstTimeSetup, f => f.Random.Bool())
+        .RuleFor(x => x.ShareUsageAndErrorReports, _ => true)
         .RuleFor(x => x.HasAgreedToDisclaimer, f => f.Random.Bool())
         .RuleFor(x => x.DisableAnimatedBackground, f => f.Random.Bool())
         .RuleFor(x => x.HideMediaFromOwnedServers, f => f.Random.Bool())
