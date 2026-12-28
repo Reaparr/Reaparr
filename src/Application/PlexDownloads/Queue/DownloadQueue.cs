@@ -351,8 +351,9 @@ public class DownloadQueue : IDownloadQueue
 
         // The listener can request the last queue check before Quartz releases the failed job.
         // Recheck the scheduler, not the download itself: file cooldowns still apply.
-        var retryAt = _timeProvider.GetUtcNow() + _jobReleaseCheckDelay;
-        if (previousCheck != default && previousCheck < retryAt)
+        var now = _timeProvider.GetUtcNow();
+        var retryAt = now + _jobReleaseCheckDelay;
+        if (previousCheck > now && previousCheck < retryAt)
             retryAt = previousCheck;
         if (!_serverChecksAt.TryGetValue(serverId, out var pending) || retryAt < pending)
         {

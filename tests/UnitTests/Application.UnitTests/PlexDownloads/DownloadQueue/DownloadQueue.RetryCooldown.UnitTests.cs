@@ -735,7 +735,10 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
     }
 
     [Test]
-    public async Task ShouldKeepEarlierRetryDeadline_WhenAnotherCheckSeesTheFinishingJob()
+    [Arguments(100)]
+    [Arguments(0)]
+    [Arguments(-100)]
+    public async Task ShouldKeepOnlyFutureRetryDeadlines_WhenAnotherCheckSeesTheFinishingJob(int remainingMs)
     {
         // Arrange
         await SetupDatabase(58134, config =>
@@ -774,7 +777,7 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
         waiting.IsSuccess.ShouldBeTrue();
         waiting.Errors.Count.ShouldBe(0);
         waiting.Value.ShouldBeNull();
-        var remaining = TimeSpan.FromMilliseconds(100);
+        var remaining = TimeSpan.FromMilliseconds(remainingMs);
         _clock.Advance(TimeSpan.FromMinutes(1) - remaining);
 
         // Act
@@ -783,7 +786,7 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
         try
         {
             var timer = await _clock.NextTimerAsync();
-            timer.DueTime.ShouldBe(remaining);
+            timer.DueTime.ShouldBe(remainingMs > 0 ? remaining : TimeSpan.FromSeconds(1));
             _clock.Advance(timer.DueTime);
             timer.Fire();
             await started.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
