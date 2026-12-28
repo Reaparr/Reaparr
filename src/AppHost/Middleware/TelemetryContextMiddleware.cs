@@ -36,7 +36,7 @@ public sealed class TelemetryContextMiddleware
             telemetry.HttpRequestFailed(
                 exception,
                 context.Request.Method,
-                (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? context.Request.Path.Value
+                (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText
             );
             throw;
         }

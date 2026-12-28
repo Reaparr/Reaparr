@@ -67,6 +67,7 @@ public class RefreshPlexPhotoLibraryCommandIntegrationTests : BaseIntegrationTes
                     {
                         ProjectToken = buildInfo.TelemetryProjectToken,
                         HostUrl = new Uri(buildInfo.TelemetryHost),
+                        BeforeSend = Telemetry.SanitizeExceptionEvent,
                         EnableCompression = false,
                     },
                     httpClientFactory: telemetryFactory.Object

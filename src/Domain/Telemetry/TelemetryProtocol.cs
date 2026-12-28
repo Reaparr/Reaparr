@@ -16,6 +16,8 @@ public static class TelemetryProtocol
     public const string SessionIdMetadata = MetadataPrefix + SessionIdTag;
     public const string ProfileEvent = "$set";
     public const string ExceptionEvent = "$exception";
+    public const string ExceptionList = "$exception_list";
+    public const string ExceptionType = "$exception_type";
     public const string PersonProperties = "$set";
     public const string ProcessPersonProfile = "$process_person_profile";
     public const string TraceId = "$trace_id";

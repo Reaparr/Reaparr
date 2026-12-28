@@ -498,6 +498,7 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                 var accountError = errors.Single(item =>
                     item.GetProperty(TelemetryProperty.HttpRoute).GetString() == "/api/PlexAccount"
                 );
+                accountError.GetProperty(TelemetryProtocol.ExceptionType).GetString().ShouldBe(typeof(IOException).FullName);
                 accountError.GetRawText().ShouldNotContain("private-plex-failure");
                 accountError.GetRawText().ShouldNotContain("826491");
                 var nativeError = errors.Single(item =>
@@ -507,7 +508,7 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                 nativeError.GetProperty(TelemetryProtocol.SessionId).GetString().ShouldBe(SESSION);
                 nativeError.GetProperty(TelemetryProperty.HttpRoute).GetString().ShouldBe(FAILURE_PATH);
                 nativeError.GetRawText().ShouldContain(typeof(InvalidOperationException).FullName!);
-                nativeError.GetRawText().ShouldContain(EXCEPTION_SECRET);
+                nativeError.GetRawText().ShouldNotContain(EXCEPTION_SECRET);
                 foreach (var traceExport in received.Where(item => item.Path == TelemetryProtocol.TracesPath))
                     Encoding.UTF8.GetString(traceExport.Body).ShouldNotContain(EXCEPTION_SECRET);
 

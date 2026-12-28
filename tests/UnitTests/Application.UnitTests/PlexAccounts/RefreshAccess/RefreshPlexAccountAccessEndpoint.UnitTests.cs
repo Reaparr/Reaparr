@@ -109,9 +109,7 @@ public class RefreshPlexAccountAccessEndpointUnitTests
         client
             .Setup(x =>
                 x.CaptureException(
-                    It.Is<Exception>(error =>
-                        error.Message == failure.GetType().FullName && error.InnerException == null
-                    ),
+                    failure,
                     identity,
                     It.Is<Dictionary<string, object>>(properties =>
                         (string)properties[TelemetryProperty.Stage] == nameof(TelemetryActivity.PlexAccessRefresh)
