@@ -33,6 +33,7 @@ public class DeleteDownloadTaskEndpointUnitTests
             .Setup(x =>
                 x.OnTasksDeletedAsync(
                     It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.Count == 4),
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(parents => parents.Count == 0),
                     It.IsAny<CancellationToken>()
                 )
             )
@@ -115,6 +116,7 @@ public class DeleteDownloadTaskEndpointUnitTests
                     It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys =>
                         keys.Count == 2 && keys.Contains(movie) && keys.Contains(file)
                     ),
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(parents => parents.Count == 0),
                     It.IsAny<CancellationToken>()
                 )
             )
@@ -271,6 +273,7 @@ public class DeleteDownloadTaskEndpointUnitTests
             .Setup(x =>
                 x.OnTasksDeletedAsync(
                     It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.SequenceEqual(new[] { original.ToKey() })),
+                    It.IsAny<IReadOnlyCollection<DownloadTaskKey>>(),
                     CancellationToken
                 )
             )
@@ -410,6 +413,7 @@ public class DeleteDownloadTaskEndpointUnitTests
                     It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys =>
                         keys.Count == 2 && keys.Contains(photo.ToKey()) && keys.Contains(folder.ToKey())
                     ),
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(parents => parents.Count == 0),
                     It.IsAny<CancellationToken>()
                 )
             )
@@ -513,6 +517,7 @@ public class DeleteDownloadTaskEndpointUnitTests
             .Setup(x =>
                 x.OnTasksDeletedAsync(
                     It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.SequenceEqual(new[] { original.ToKey() })),
+                    It.IsAny<IReadOnlyCollection<DownloadTaskKey>>(),
                     CancellationToken
                 )
             )
@@ -544,6 +549,7 @@ public class DeleteDownloadTaskEndpointUnitTests
     [Arguments(false, false)]
     [Arguments(true, false)]
     [Arguments(false, true)]
+    [Arguments(true, true)]
     public async Task ShouldProtectSavedAndActivePathsWithoutBlockingOtherDeletes(bool shared, bool active)
     {
         // Arrange
@@ -569,7 +575,9 @@ public class DeleteDownloadTaskEndpointUnitTests
         owner.DirectoryMeta.DestinationRootPath = owner.DirectoryMeta.DownloadRootPath;
         owner.DirectDownloadSnapshot = new DirectDownloadSnapshot
         {
-            FileName = shared ? partial.RemoveReapTempSuffix() : partial + ".other",
+            FileName = shared
+                ? Path.Combine(target.DownloadDirectory, ".", Path.GetFileName(partial.RemoveReapTempSuffix()))
+                : partial + ".other",
             DownloadingFileExtension = FilePathExtensions.TempDownloadFileSuffix,
             TotalFileSize = 10,
             SaveProgress = 30,
@@ -625,8 +633,11 @@ public class DeleteDownloadTaskEndpointUnitTests
             protectedPath ? DownloadStatus.Paused : DownloadStatus.Stopped
         );
         file.Verify();
+        file.VerifyNoOtherCalls();
         executor.Verify();
+        executor.VerifyNoOtherCalls();
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
     }
 
     [Test]

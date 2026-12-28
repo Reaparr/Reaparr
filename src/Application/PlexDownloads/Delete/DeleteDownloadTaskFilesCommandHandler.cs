@@ -46,26 +46,26 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
             includeDisabledLibraries: true,
             cancellationToken
         );
-        allFileTasks.RemoveAll(task => !deleting.Contains(task.ToKey()));
-
-        var ownedPartials = command.PartialsOnly
-            ? await _outputs.GetOwnedPartialsAsync(_dbContext, allFileTasks, cancellationToken)
-            : null;
-        var protectedPaths = command.PartialsOnly
-            ? null
-            : await GetOtherDownloadPathsAsync(allFileTasks, cancellationToken);
-        var removed = allFileTasks.Exists(HasResumeState)
-            ? new HashSet<string>(PhotoDownloadSelector.DestinationPathComparer)
-            : null;
+        allFileTasks.RemoveAll(task =>
+            !deleting.Contains(task.ToKey()) || string.IsNullOrEmpty(task.DownloadDirectory)
+        );
+        HashSet<string>? protectedPaths = null;
+        HashSet<string>? removed = null;
         // Do not admit a resumed move between unlinking its staged output and resetting its offsets.
         using var reservations = new System.Reactive.Disposables.CompositeDisposable();
         var reservedPaths =
             allFileTasks.Count > 1 ? new HashSet<string>(PhotoDownloadSelector.DestinationPathComparer) : null;
         var deleteFileResult = await Result.Try(async Task<Result> () =>
         {
-            foreach (var task in allFileTasks)
+            // Reserve the batch before deciding which siblings still own bytes. A move can publish
+            // its only completed copy between selection and acquisition of a shared source.
+            var eligible = 0;
+            HashSet<Guid>? firstCopyOnly = null;
+            var skipCompleted = command.PartialsOnly || command.SkipCompletedFiles;
+            for (var index = 0; index < allFileTasks.Count; index++)
             {
-                if (string.IsNullOrEmpty(task.DownloadDirectory))
+                var task = allFileTasks[index];
+                if (skipCompleted && task.DownloadStatus is DownloadStatus.Completed or DownloadStatus.MoveFinished)
                     continue;
                 var stagingPath = GetStagingPath(task, overwrite: true);
                 var firstCopy = GetStagingPath(task, overwrite: false);
@@ -90,20 +90,34 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
                         return Result.Fail("Another operation owns the download files for {DownloadTaskId}", task.Id);
                 }
                 reservations.Add(lease);
-                // A move can publish the only completed copy after the caller selected this partial.
                 if (
-                    (command.PartialsOnly || command.SkipCompletedFiles)
+                    skipCompleted
                     && await _dbContext.GetDownloadStatusAsync(task.ToKey())
                         is null
                             or DownloadStatus.Completed
                             or DownloadStatus.MoveFinished
                 )
                     continue;
+                if (!hasSourceReservation)
+                    (firstCopyOnly ??= []).Add(task.Id);
+                allFileTasks[eligible++] = task;
+            }
+            allFileTasks.RemoveRange(eligible, allFileTasks.Count - eligible);
+            deleting.IntersectWith(allFileTasks.Select(x => x.ToKey()));
+            var ownedPartials = command.PartialsOnly
+                ? await _outputs.GetOwnedPartialsAsync(_dbContext, allFileTasks, cancellationToken, firstCopyOnly)
+                : null;
+            if (!command.PartialsOnly)
+                protectedPaths = await GetOtherDownloadPathsAsync(allFileTasks, firstCopyOnly, cancellationToken);
+            if (allFileTasks.Exists(HasResumeState))
+                removed = new HashSet<string>(PhotoDownloadSelector.DestinationPathComparer);
+            foreach (var task in allFileTasks)
+            {
                 var result = DeleteFileIfPresent(
                     task,
-                    stagingPath,
-                    firstCopy,
-                    hasSourceReservation,
+                    GetStagingPath(task, overwrite: true),
+                    GetStagingPath(task, overwrite: false),
+                    firstCopyOnly?.Contains(task.Id) != true,
                     ownedPartials,
                     protectedPaths,
                     removed,
@@ -120,9 +134,9 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         {
             foreach (var task in allFileTasks)
             {
-                if (!HasResumeState(task) || string.IsNullOrEmpty(task.DownloadDirectory))
+                if (!HasResumeState(task))
                     continue;
-                var partial = _path.GetFullPath(task.DownloadFilePath);
+                var partial = _outputs.GetIdentity(task.DownloadFilePath);
                 var staging = GetStagingPath(task, overwrite: true);
                 var firstCopy = GetStagingPath(task, overwrite: false);
                 var lostMoveSource =
@@ -131,9 +145,9 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
                     && (protectedPaths?.Contains(partial) == true || !_file.Exists(partial));
                 if (
                     !removed.Contains(partial)
-                    && !removed.Contains(_path.GetFullPath(task.GetLegacyPartialPath()))
-                    && (staging is null || !removed.Contains(_path.GetFullPath(staging)))
-                    && (firstCopy is null || !removed.Contains(_path.GetFullPath(firstCopy)))
+                    && !removed.Contains(_outputs.GetIdentity(task.GetLegacyPartialPath()))
+                    && (staging is null || !removed.Contains(_outputs.GetIdentity(staging)))
+                    && (firstCopy is null || !removed.Contains(_outputs.GetIdentity(firstCopy)))
                     && !lostMoveSource
                 )
                     continue;
@@ -141,7 +155,7 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
                 if (
                     deleteFileResult.IsFailed
                     && firstCopy is not null
-                    && removed.Contains(_path.GetFullPath(firstCopy))
+                    && removed.Contains(_outputs.GetIdentity(firstCopy))
                     && !removed.Contains(partial)
                     && _file.Exists(partial)
                 )
@@ -196,13 +210,14 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
 
     private async Task<HashSet<string>?> GetOtherDownloadPathsAsync(
         List<DownloadTaskFileBase> files,
+        HashSet<Guid>? firstCopyOnly,
         CancellationToken cancellationToken
     )
     {
         if (files.Count == 0)
             return null;
 
-        var ids = files.Select(x => x.Id).ToArray();
+        var ids = files.Select(x => x.Id).Where(id => firstCopyOnly?.Contains(id) != true).ToArray();
         var paths = new HashSet<string>(PhotoDownloadSelector.DestinationPathComparer);
         // A plain filename can itself end in .reaptemp and overlap another task's partial.
         var names = OperatingSystem.IsWindows()
@@ -257,13 +272,13 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         {
             var directory = meta.GetDownloadDirectory(type);
             var name = fileName.TryClampDownloadFileName(directory);
-            var plain = name is null ? null : _path.GetFullPath(_path.Combine(directory, name));
+            var plain = name is null ? null : _outputs.GetIdentity(_path.Combine(directory, name));
             if (status is not (DownloadStatus.Completed or DownloadStatus.MoveFinished or DownloadStatus.Stopped))
             {
                 if (plain is not null)
                     paths.Add(plain + FilePathExtensions.TempDownloadFileSuffix);
                 paths.Add(
-                    _path.GetFullPath(
+                    _outputs.GetIdentity(
                         _path.Combine(directory, Path.GetFileName(fileName) + FilePathExtensions.TempDownloadFileSuffix)
                     )
                 );
@@ -281,11 +296,11 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
             {
                 if (plain is not null)
                     paths.Add(plain);
-                paths.Add(_path.GetFullPath(_path.Combine(directory, Path.GetFileName(fileName))));
+                paths.Add(_outputs.GetIdentity(_path.Combine(directory, Path.GetFileName(fileName))));
                 var destination = meta.GetDestinationDirectory(type);
-                paths.Add(_path.GetFullPath(_path.Combine(destination, Path.GetFileName(fileName))));
+                paths.Add(_outputs.GetIdentity(_path.Combine(destination, Path.GetFileName(fileName))));
                 if (fileName.TryClampDownloadFileName(destination) is { } destinationName)
-                    paths.Add(_path.GetFullPath(_path.Combine(destination, destinationName)));
+                    paths.Add(_outputs.GetIdentity(_path.Combine(destination, destinationName)));
             }
         }
     }
@@ -337,7 +352,8 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
                 continue;
             if (!_file.Exists(candidate))
                 continue;
-            if (protectedPaths?.Contains(_path.GetFullPath(candidate)) == true)
+            var identity = _outputs.GetIdentity(candidate);
+            if (protectedPaths?.Contains(identity) == true)
                 continue;
 
             _log.Here()
@@ -349,7 +365,7 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
                 return deleteResult.WithError($"Failed to delete download file '{candidate}' for '{task.FullTitle}'");
             }
 
-            removed?.Add(_path.GetFullPath(candidate));
+            removed?.Add(identity);
             deletedAny = true;
         }
 

@@ -274,10 +274,12 @@ public sealed class DownloadOutputPaths
     internal async Task<Dictionary<string, DownloadTaskFileBase>> GetOwnedPartialsAsync(
         IReaparrDbContext db,
         List<DownloadTaskFileBase> files,
-        CancellationToken token
+        CancellationToken token,
+        IReadOnlySet<Guid>? firstCopyOnly = null
     )
     {
         var candidates = new Dictionary<string, DownloadTaskFileBase>(_active.Comparer);
+        var pathsByIdentity = new Dictionary<string, string>(_active.Comparer);
         foreach (var fileTask in files)
         {
             var snapshot = fileTask.DirectDownloadSnapshot;
@@ -297,6 +299,8 @@ public sealed class DownloadOutputPaths
             var destinationRoot = fileTask.DirectoryMeta.DestinationRootPath;
             if (movePartial)
                 AddStage(overwrite: false);
+            if (firstCopyOnly?.Contains(fileTask.Id) == true)
+                continue;
             var category = Path.GetFullPath(
                 fileTask.DirectoryMeta.GetDownloadCategoryDirectory(fileTask.DownloadTaskType)
             );
@@ -330,7 +334,7 @@ public sealed class DownloadOutputPaths
                     root += Path.DirectorySeparatorChar;
                 var stage = Path.GetFullPath(GetMoveStagingPath(fileTask.DestinationDirectory, fileTask.Id, overwrite));
                 if (stage.StartsWith(root, StringComparison.Ordinal))
-                    candidates.TryAdd(stage, fileTask);
+                    AddPath(stage);
             }
 
             void AddCandidate(string path)
@@ -339,7 +343,13 @@ public sealed class DownloadOutputPaths
                     path.StartsWith(category + Path.DirectorySeparatorChar, StringComparison.Ordinal)
                     && (saved is null || _active.Comparer.Equals(saved, path))
                 )
-                    candidates.TryAdd(path, fileTask);
+                    AddPath(path);
+            }
+
+            void AddPath(string path)
+            {
+                if (pathsByIdentity.TryAdd(GetIdentity(path), path))
+                    candidates.Add(path, fileTask);
             }
         }
         if (candidates.Count == 0)
@@ -347,7 +357,10 @@ public sealed class DownloadOutputPaths
 
         // Photo cleanup reconciles every selected owner after an unlink. Grouped TV/music cleanup
         // can reset only one owner per path, so it must leave ambiguous partials alone.
+        var names = candidates.Keys.Select(path => Path.GetFileName(path)).ToHashSet(_active.Comparer);
         var selectedPhotos = files.OfType<DownloadTaskPhotoImageFile>().Select(x => x.Id).ToHashSet();
+        if (firstCopyOnly is not null)
+            selectedPhotos.ExceptWith(firstCopyOnly);
         await ProtectOwners(db.DownloadTaskTvShowEpisodeFile, DownloadTaskType.EpisodeData);
         await ProtectOwners(db.DownloadTaskMusicTrackFiles, DownloadTaskType.MusicTrackData);
         await ProtectOwners(db.DownloadTaskMovieFile, DownloadTaskType.MovieData);
@@ -407,9 +420,13 @@ public sealed class DownloadOutputPaths
 
         void Protect(string path, Guid? partialOwner = null)
         {
-            var normalized = Path.GetFullPath(path);
-            if (candidates.TryGetValue(normalized, out var candidate) && candidate.Id != partialOwner)
-                candidates.Remove(normalized);
+            if (
+                names.Contains(Path.GetFileName(path))
+                && pathsByIdentity.TryGetValue(GetIdentity(path), out var original)
+                && candidates.TryGetValue(original, out var candidate)
+                && candidate.Id != partialOwner
+            )
+                candidates.Remove(original);
         }
     }
 

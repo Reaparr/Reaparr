@@ -59,6 +59,7 @@ public class DeleteDownloadTasksByKeyCommandMediaTypesUnitTests : BaseCommandUni
                     It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys =>
                         keys.OrderBy(k => k.Id).SequenceEqual(notificationKeys.OrderBy(k => k.Id))
                     ),
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(parents => parents.Count == 0),
                     CancellationToken
                 )
             )
@@ -99,6 +100,7 @@ public class DeleteDownloadTasksByKeyCommandMediaTypesUnitTests : BaseCommandUni
             .Setup(x =>
                 x.OnTasksDeletedAsync(
                     It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.SequenceEqual(new[] { key })),
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(parents => parents.Count == 0),
                     CancellationToken
                 )
             )

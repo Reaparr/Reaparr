@@ -662,6 +662,70 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
     }
 
     [Test]
+    public async Task ShouldReturnZeroWithoutAnotherPatch_WhenReplayingCompletedSelection()
+    {
+        using var container = await CreateContainer(45216, config =>
+        {
+            config.DatabaseOptions = options => options.MovieDownloadTasksCount = 2;
+        });
+        using var db = container.DbContext;
+        var movies = await db
+            .DownloadTaskMovie.AsTracking()
+            .Include(x => x.Children)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        movies.SetDownloadStatus(DownloadStatus.Completed);
+        await db.SaveChangesAsync(CancellationToken);
+        var target = movies[0].Children.Single();
+        var control = movies[1].Children.Single();
+        foreach (var file in new[] { target, control })
+            await db.CreateDownloadClientLog(
+                file.ToKey(),
+                NotificationLevel.Information,
+                DownloadStatus.Completed,
+                file.FileName
+            );
+        var log = await db.DownloadTaskMovieFileLogs.SingleAsync(
+            x => x.DownloadTaskFileId == control.Id,
+            CancellationToken
+        );
+        var fs = container.Resolve<IFileSystem>();
+        fs.Directory.CreateDirectory(target.DestinationDirectory);
+        byte[] content = [17, 29, 43];
+        await fs.File.WriteAllBytesAsync(target.DestinationFilePath, content, CancellationToken);
+        using var client = container.GetApiClient();
+        await client.SignIn();
+        var dispatcher = container.Resolve<IDownloadTaskUpdateDispatcher>();
+        var before = await dispatcher.GetSnapshotAsync(CancellationToken);
+        var sequence = before.PatchSequenceByServer.GetValueOrDefault(target.PlexServerId);
+        var ids = new[] { target.Id, Guid.Parse("223ac83e-2b72-4953-9e44-941fd79f4378"), target.Id };
+
+        foreach (var expected in new[] { 1, 0 })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Delete, ApiRoutes.DownloadController + "/clear/tasks")
+            {
+                Content = JsonContent.Create(ids),
+            };
+            using var response = await client.SendAsync(request, CancellationToken);
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            var result = await response.Deserialize<CountResponseDTO>();
+            (result.IsSuccess, result.Errors.Count, result.Value.ShouldNotBeNull().Count).ShouldBe((true, 0, expected));
+            var snapshot = await dispatcher.GetSnapshotAsync(CancellationToken);
+            snapshot.PatchSequenceByServer[target.PlexServerId].ShouldBe(sequence + 1);
+            snapshot.Downloads.Single().Downloads.Single().Id.ShouldBe(movies[1].Id);
+        }
+
+        using var after = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+        var retained = await after.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        (retained.ToKey(), retained.ParentId, retained.DownloadStatus).ShouldBe(
+            (control.ToKey(), movies[1].Id, DownloadStatus.Completed)
+        );
+        var survivor = await after.DownloadTaskMovieFileLogs.SingleAsync(CancellationToken);
+        (survivor.Id, survivor.DownloadTaskFileId, survivor.Message).ShouldBe((log.Id, control.Id, control.FileName));
+        (await fs.File.ReadAllBytesAsync(target.DestinationFilePath, CancellationToken)).ShouldBe(content);
+    }
+
+    [Test]
     [Arguments(DownloadStatus.Completed)]
     [Arguments(DownloadStatus.Stopped)]
     [Arguments(DownloadStatus.SourceUnavailable)]

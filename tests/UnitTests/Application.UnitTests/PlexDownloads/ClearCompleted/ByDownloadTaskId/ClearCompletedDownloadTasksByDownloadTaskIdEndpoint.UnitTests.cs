@@ -36,6 +36,7 @@ public class ClearCompletedDownloadTasksByDownloadTaskIdEndpointUnitTests
                     It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys =>
                         keys.OrderBy(k => k.Id).SequenceEqual(expectedSelectedKeys)
                     ),
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(parents => parents.Count == 0),
                     CancellationToken
                 )
             )
@@ -227,6 +228,7 @@ public class ClearCompletedDownloadTasksByDownloadTaskIdEndpointUnitTests
                     It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys =>
                         keys.OrderBy(k => k.Id).SequenceEqual(expectedDeleted)
                     ),
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(parents => parents.Count == 0),
                     CancellationToken
                 )
             )
@@ -254,8 +256,19 @@ public class ClearCompletedDownloadTasksByDownloadTaskIdEndpointUnitTests
             )
             .Verifiable(Times.Once());
 
+        Mock.Mock<ITelemetry>()
+            .Setup(x =>
+                x.CompletedDownloadsCleared(
+                    It.Is<IReadOnlyCollection<Guid>>(ids => ids.SequenceEqual(requested)),
+                    It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.Count == 0),
+                    It.Is<Result<int>>(r => r.IsSuccess && r.Errors.Count == 0 && r.Value == 0)
+                )
+            )
+            .Verifiable(Times.Once());
+
         // Act
         var endpointResult = await TestEndpointHandleAsync(requested.ToList());
+        var replay = await TestEndpointHandleAsync(requested.ToList());
 
         // Assert
         endpointResult.IsValid.ShouldBeTrue();
@@ -263,6 +276,13 @@ public class ClearCompletedDownloadTasksByDownloadTaskIdEndpointUnitTests
         result.IsSuccess.ShouldBeTrue();
         result.Errors.ShouldBeEmpty();
         result.Value.ShouldNotBeNull().Count.ShouldBe(1);
+        var repeated = replay.Response.ShouldNotBeNull();
+        (repeated.IsSuccess, repeated.Errors.Count, repeated.Value.ShouldNotBeNull().Count).ShouldBe((true, 0, 0));
+        Mock.Mock<ICommandExecutor>()
+            .Verify(
+                x => x.Send(It.IsAny<ClearCompletedDownloadTasksByDownloadTaskKeyCommand>(), CancellationToken),
+                Times.Once()
+            );
         (await dbContext.DownloadTaskTvShow.AnyAsync(CancellationToken)).ShouldBeFalse();
         (await dbContext.DownloadTaskTvShowSeason.AnyAsync(CancellationToken)).ShouldBeFalse();
         (await dbContext.DownloadTaskTvShowEpisode.AnyAsync(CancellationToken)).ShouldBeFalse();
