@@ -207,7 +207,12 @@ public class DesktopSingleInstanceCoordinatorUnitTests : BaseUnitTest<DesktopSin
             var result = await secondary.SignalPrimaryInstanceAsync(CancellationToken);
             result.IsSuccess.ShouldBeTrue();
             result.Errors.ShouldBeEmpty();
-            (await received.Reader.ReadAsync(CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(5), CancellationToken)).ShouldBeTrue();
+            (
+                await received
+                    .Reader.ReadAsync(CancellationToken)
+                    .AsTask()
+                    .WaitAsync(TimeSpan.FromSeconds(5), CancellationToken)
+            ).ShouldBeTrue();
         }
 
         // Assert
