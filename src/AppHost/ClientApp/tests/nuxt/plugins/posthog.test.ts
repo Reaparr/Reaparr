@@ -203,7 +203,7 @@ describe('PostHog browser plugin', () => {
 		});
 	});
 
-	test('Should preserve replay URLs and diagnostic payloads while excluding external browser URLs', () => {
+	test('Should preserve masked replay metadata while excluding exception requests and responses', () => {
 		// Arrange / Act
 		const url = redactUrlCredentials('https://user:password@example.test/path?q=movie&token=secret#details');
 		expect(url).toBe('https://example.test/path?q=movie&token=%5Bredacted%5D#details');
@@ -227,10 +227,7 @@ describe('PostHog browser plugin', () => {
 			$current_url: 'https://user:password@example.test/page?q=movie#fragment',
 		}, $set_once: { $initial_current_url: 'https://example.test/start?q=movie#details' } } satisfies CaptureResult, privacyRouter);
 		expect(exception).not.toBeNull();
-		expect(exception!.properties).toMatchObject({ token: bootstrap.projectToken,
-			request: { body: { search: 'movie', password: '[redacted]' } },
-			response: { headers: { Authorization: '[redacted]' }, data: { found: true } },
-		});
+		expect(exception!.properties).toEqual({ token: bootstrap.projectToken, $geoip_disable: false });
 		expect(exception!.properties).not.toHaveProperty('$current_url');
 		expect(exception!.$set_once).toEqual({});
 
@@ -286,14 +283,43 @@ describe('PostHog browser plugin', () => {
 		expect(sanitizeCapture(flatEvent, privacyRouter)).toBeNull();
 	});
 
-	test('Should retain genuine application exceptions with $exception_list', () => {
+	test('Should retain genuine exception structure while removing message, stack, and arbitrary context', () => {
 		// Arrange
 		const appException: CaptureResult = {
 			uuid: '00000000-0000-4000-8000-000000000012',
 			event: '$exception',
 			properties: {
 				token: bootstrap.projectToken,
-				$exception_list: [{ type: 'TypeError', value: 'Cannot read properties of undefined (reading \'mediaId\')' }],
+				distinct_id: bootstrap.distinctId, $session_id: 'session-123', $app_version: bootstrap.releaseVersion,
+				$trace_id: '0123456789abcdef0123456789abcdef', $span_id: '0123456789abcdef',
+				$exception_message: 'private message sentinel', $exception_level: 'error',
+				$release_id: '0197e6db-9a73-7b91-9e80-4e1b7158db5c',
+				$exception_list: [{
+					type: 'TypeError', value: 'Cannot read properties of undefined (reading \'private list sentinel\')',
+					mechanism: { exception_id: 0, handled: false, type: 'onerror', data: 'private mechanism sentinel' },
+					data: { password: 'private exception sentinel' },
+					stacktrace: { type: 'raw', context: 'private stack sentinel', frames: [
+						{ filename: 'https://private.test/app.js?token=secret', function: 'external', lineno: 17, colno: 4 },
+						{ filename: '/private/media.mkv', function: 'notCode' },
+						{ filename: '/vendor/index.js', in_app: false, function: 'vendor' },
+						{ filename: `${window.location.origin}/_nuxt/app.js?token=sentinel#private`, function: 'Page.render', lineno: 18, colno: 2,
+							chunk_id: '0197e6db-9a73-7b91-9e80-4e1b7158db5d',
+							abs_path: '/private/path', context_line: 'private source sentinel', vars: { token: 'sentinel' },
+							pre_context: ['private before sentinel'], post_context: ['private after sentinel'] },
+					] },
+				}, {
+					type: 'Error', value: 'private cause sentinel',
+					mechanism: { type: 'chained', source: 'cause', parent_id: 0, exception_id: 1 },
+					stacktrace: { type: 'raw', frames: [
+						{ filename: 'src/inner.vue', function: 'loadData', lineno: 3, colno: 1 },
+						{ filename: '/_nuxt/entry.js', function: 'private function sentinel', chunk_id: 'private chunk sentinel', lineno: 1, colno: 721 },
+					] },
+				}],
+				$exception_stack_trace_raw: 'private raw stack sentinel',
+				$exception_steps: [{ message: 'private step sentinel' }],
+				$exception_fingerprint: 'private fingerprint sentinel', operation: 'render', http_status_code: 503,
+				request: { url: 'https://private.test', body: 'private request sentinel' },
+				context: { details: 'private unprefixed context sentinel' },
 			},
 		};
 
@@ -302,7 +328,59 @@ describe('PostHog browser plugin', () => {
 
 		// Assert
 		expect(sanitized).not.toBeNull();
-		expect(sanitized!.properties.$exception_list).toEqual(appException.properties.$exception_list);
+		expect(sanitized!.properties.$exception_message).toBeUndefined();
+		expect(sanitized!.properties.$exception_stack_trace_raw).toBeUndefined();
+		expect(sanitized!.properties).toMatchObject({
+			distinct_id: bootstrap.distinctId, $session_id: 'session-123', $app_version: bootstrap.releaseVersion,
+			$trace_id: '0123456789abcdef0123456789abcdef', $span_id: '0123456789abcdef',
+			operation: 'render', http_status_code: 503, $exception_level: 'error', $geoip_disable: false,
+			$release_id: '0197e6db-9a73-7b91-9e80-4e1b7158db5c',
+		});
+		expect(sanitized!.properties.request).toBeUndefined();
+		expect(sanitized!.properties.context).toBeUndefined();
+		expect(sanitized!.properties.$exception_list).toEqual([{
+			type: 'TypeError', value: 'Cannot read property of undefined', mechanism: { exception_id: 0, handled: false, type: 'onerror' },
+			stacktrace: { type: 'raw', frames: [{
+				platform: 'web:javascript', in_app: true, filename: 'app.js', lineno: 18, colno: 2, function: 'Page.render',
+				chunk_id: '0197e6db-9a73-7b91-9e80-4e1b7158db5d',
+			}] },
+		}, {
+			type: 'Error', value: 'Error', mechanism: { type: 'chained', source: 'cause', parent_id: 0, exception_id: 1 },
+			stacktrace: { type: 'raw', frames: [
+				{ platform: 'web:javascript', in_app: true, filename: 'inner.vue', lineno: 3, colno: 1, function: 'loadData' },
+				{ platform: 'web:javascript', in_app: true, filename: 'entry.js', lineno: 1, colno: 721, function: '?' },
+			] },
+		}]);
+		expect(JSON.stringify(sanitized)).not.toContain('sentinel');
+	});
+
+	test('Should retain flat genuine exception events without diagnostic text', () => {
+		const sanitized = sanitizeCapture({
+			uuid: '00000000-0000-4000-8000-000000000013',
+			event: '$exception',
+			properties: {
+				$exception_message: 'flat exception privacy sentinel',
+				$exception_type: 'TypeError',
+				$exception_function: 'unsafe function text',
+				$exception_filename: '/private/path/main.js',
+				$exception_lineno: 21,
+				$exception_colno: 5,
+				$exception_fingerprint: 'privacy sentinel',
+				$release_id: 'https://private.test/privacy sentinel',
+				stage: 'request', status_code: 502,
+			},
+		} satisfies CaptureResult, privacyRouter);
+
+		expect(sanitized).not.toBeNull();
+		expect(sanitized!.properties.$exception_type).toBe('TypeError');
+		expect(sanitized!.properties.$exception_function).toBeUndefined();
+		expect(sanitized!.properties.$exception_filename).toBe('main.js');
+		expect(sanitized!.properties.$exception_lineno).toBe(21);
+		expect(sanitized!.properties.$exception_colno).toBe(5);
+		expect(sanitized!.properties.$exception_fingerprint).toBeUndefined();
+		expect(sanitized!.properties.stage).toBe('request');
+		expect(sanitized!.properties.status_code).toBe(502);
+		expect(JSON.stringify(sanitized)).not.toContain('privacy sentinel');
 	});
 
 	test('Should preserve SVG paint and local references without retaining remote URL credentials', () => {
@@ -385,34 +463,6 @@ describe('PostHog browser plugin', () => {
 		});
 	});
 
-	test('Should redact Plex credentials and account data from exception messages and stacks', () => {
-		// Arrange
-		const exception: CaptureResult = {
-			uuid: '00000000-0000-4000-8000-000000000020',
-			event: '$exception',
-			properties: {
-				token: bootstrap.projectToken,
-				$exception_message: 'Failed https://plex.example.test/api/v2?X-Plex-Token=secret for plex-user@example.test',
-				$exception_list: [{ type: 'Error', value: 'at https://192.168.1.5:32400/library/metadata/7?X-Plex-Token=stack-secret' }],
-				$exception_stack_trace_raw: 'Error\n at https://192.168.1.5:32400/identity?X-Plex-Token=raw-secret',
-			},
-		};
-
-		// Act
-		const sanitized = sanitizeCapture(exception, privacyRouter);
-
-		// Assert
-		expect(sanitized).not.toBeNull();
-		expect(sanitized!.properties.$exception_message)
-			.toBe('Failed https://plex.example.test/api/v2?X-Plex-Token=%5Bredacted%5D for [redacted]');
-		expect(sanitized!.properties.$exception_list).toEqual([{
-			type: 'Error',
-			value: 'at https://192.168.1.5:32400/library/metadata/7?X-Plex-Token=%5Bredacted%5D',
-		}]);
-		expect(sanitized!.properties.$exception_stack_trace_raw).not.toContain('raw-secret');
-		expect(JSON.stringify(sanitized)).not.toContain('plex-user@example.test');
-	});
-
 	test('Should mask Plex account identifiers and display data in replay attributes', () => {
 		// Arrange
 		const selectorItem = document.createElement('div');
@@ -490,6 +540,7 @@ describe('PostHog browser plugin', () => {
 		});
 		expect(posthogMock.client.startExceptionAutocapture).toHaveBeenCalledOnce();
 		expect(posthogMock.client.reset).toHaveBeenCalledOnce();
+		expect(posthogMock.client.captureException).toHaveBeenCalledExactlyOnceWith(originalError, { operation: 'Vue' });
 		expect(posthogMock.client.capture.mock.calls.filter(([event]) => event === '$pageview')).toHaveLength(3);
 		expect(posthogMock.client.stopSessionRecording).not.toHaveBeenCalled();
 		expect(posthogMock.client.stopExceptionAutocapture).not.toHaveBeenCalled();

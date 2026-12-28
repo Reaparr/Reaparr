@@ -43,6 +43,7 @@ Use available generic framework skills only for gaps, not to replace project con
 - Keep existing RxJS flows observable. Component subscriptions use `useSubscription` from `@vueuse/rxjs`; store and plugin lifetimes are different. Follow `reaparr-pinia-store` for setup, reset and teardown rather than copying component cleanup.
 - Use `consola` for application logging; ESLint enforces the console restriction in client sources. Preserve actionable failure context without credentials.
 - `src/plugins/2.posthog.client.ts` restricts PostHog event and person properties after SDK enrichment. Use registered route templates for page context and heatmap keys, never real URLs, hosts, titles or referrers. Keep structural autocapture, not DOM content or dynamic selectors. Preserve native identity, session and performance fields. Session recording has separate masking hooks; leave its snapshot payload opaque.
+- Suppress known browser noise before filtering native `$exception` events. Browser properties can contain arbitrary caller data, so select safe diagnostics even inside native frames and mechanisms. Preserve types, cause links, same-origin application frame basenames, methods, positions, operation, status and correlation. Keep native `web:javascript` frames with a function (`?` when unknown) and validated `chunk_id` and `$release_id` UUIDs for private source maps. Use only fixed diagnostic descriptions, never raw messages, stack strings, source excerpts, request/response objects or arbitrary context.
 
 ### Utility Functions
 

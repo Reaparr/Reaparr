@@ -317,29 +317,144 @@ function sanitizeValue(value: unknown, propertyName: string, applicationEvent = 
 	return sanitized;
 }
 
+function isExceptionRecord(value: unknown): value is Record<string, unknown> {
+	return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
 function isIgnoredBrowserException(result: CaptureResult): boolean {
 	if (result.event !== '$exception') return false;
-	const properties = result.properties;
-	const messages: string[] = [];
-	if (typeof properties.$exception_message === 'string') messages.push(properties.$exception_message);
-	if (Array.isArray(properties.$exception_list)) {
-		for (const item of properties.$exception_list) {
-			if (item && typeof item === 'object' && typeof (item as { value?: unknown }).value === 'string') {
-				messages.push((item as { value: string }).value);
-			}
-		}
-	}
-	return messages.some((message) => {
+	const { $exception_message, $exception_list } = result.properties;
+	function ignored(message: unknown): boolean {
+		if (typeof message !== 'string') return false;
 		const trimmed = message.trim();
 		return ignoredBrowserExceptionPatterns.some((pattern) => pattern.test(trimmed));
-	});
+	}
+	return ignored($exception_message)
+		|| (Array.isArray($exception_list) && $exception_list.some((item) => isExceptionRecord(item) && ignored(item.value)));
+}
+
+function safeExceptionType(value: unknown): value is string {
+	return typeof value === 'string' && /^(?:[A-Za-z_$][\w$]{0,119})?(?:Error|Exception)$/.test(value);
+}
+
+// PostHog CLI injects UUIDs for private source maps and the release that produced them.
+function isSymbolId(value: unknown): value is string {
+	return typeof value === 'string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(value);
+}
+
+function isSourcePosition(value: unknown): value is number {
+	return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 0xFFFFFFFF;
+}
+
+function exceptionBasename(value: unknown): string | undefined {
+	if (typeof value !== 'string' || !URL.canParse(value, window.location.href)) return;
+	const url = new URL(value, window.location.href);
+	if (url.origin !== window.location.origin || !/^https?:$/.test(url.protocol)) return;
+	const basename = url.pathname.slice(url.pathname.lastIndexOf('/') + 1);
+	return /^[\w$-][\w$.-]*\.(?:[cm]?[jt]sx?|vue)$/i.test(basename) ? basename : undefined;
+}
+
+function isExceptionFunction(value: unknown): value is string {
+	return typeof value === 'string' && value.length <= 128 && /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(value);
+}
+
+function exceptionFrame(frame: unknown): Record<string, unknown> | undefined {
+	if (!isExceptionRecord(frame) || frame.in_app === false) return;
+	const filename = exceptionBasename(frame.filename);
+	if (!filename) return;
+	// Native web frames require a function even for anonymous/minified calls.
+	const output: Record<string, unknown> = {
+		filename, platform: 'web:javascript', in_app: true, function: isExceptionFunction(frame.function) ? frame.function : '?',
+	};
+	if (isSymbolId(frame.chunk_id)) output.chunk_id = frame.chunk_id;
+	if (isSourcePosition(frame.lineno)) output.lineno = frame.lineno;
+	if (isSourcePosition(frame.colno)) output.colno = frame.colno;
+	return output;
+}
+
+// Only emit fixed descriptions. Browser messages can include property values, URLs and user input.
+function exceptionDescription(type: string, message: unknown): string {
+	if (typeof message !== 'string') return type;
+	if (type === 'TypeError') {
+		if (/^Cannot read (?:properties of undefined|property .+ of undefined)/.test(message)) return 'Cannot read property of undefined';
+		if (/^Cannot read (?:properties of null|property .+ of null)/.test(message)) return 'Cannot read property of null';
+		if (message.endsWith(' is not a function')) return 'Value is not a function';
+		if (message === 'Failed to fetch' || message === 'Load failed') return 'Network request failed';
+		if (message.startsWith('Failed to fetch dynamically imported module')) return 'Dynamic module import failed';
+	}
+	if (type === 'ReferenceError' && message.endsWith(' is not defined')) return 'Undefined reference';
+	if (type === 'RangeError' && message === 'Maximum call stack size exceeded') return 'Call stack overflow';
+	if (type === 'SyntaxError' && message.startsWith('Unexpected token')) return 'Unexpected token';
+	if (type === 'DOMException') {
+		const name = message.split(':', 1)[0];
+		if (name === 'QuotaExceededError' || name === 'AbortError' || name === 'SecurityError' || name === 'NotAllowedError') return name;
+	}
+	return type;
+}
+
+// PostHog represents causes and aggregate members as a flat list linked by mechanism IDs.
+function exceptionList(value: unknown[]): Record<string, unknown>[] {
+	const list: Record<string, unknown>[] = [];
+	for (const exception of value) {
+		if (!isExceptionRecord(exception)) continue;
+		const { mechanism, stacktrace } = exception;
+		const type = safeExceptionType(exception.type) ? exception.type : 'Error';
+		const output: Record<string, unknown> = { type, value: exceptionDescription(type, exception.value) };
+		if (isExceptionRecord(mechanism)) {
+			const safe: Record<string, unknown> = {};
+			if (isSourcePosition(mechanism.exception_id)) safe.exception_id = mechanism.exception_id;
+			if (isSourcePosition(mechanism.parent_id)) safe.parent_id = mechanism.parent_id;
+			if (typeof mechanism.handled === 'boolean') safe.handled = mechanism.handled;
+			if (typeof mechanism.synthetic === 'boolean') safe.synthetic = mechanism.synthetic;
+			if (mechanism.source === 'cause' || mechanism.source === 'member') safe.source = mechanism.source;
+			if (typeof mechanism.type === 'string' && /^(generic|chained|onerror|onunhandledrejection)$/.test(mechanism.type)) safe.type = mechanism.type;
+			output.mechanism = safe;
+		}
+		if (isExceptionRecord(stacktrace) && Array.isArray(stacktrace.frames)) {
+			const frames = [];
+			for (const frame of stacktrace.frames) {
+				const safe = exceptionFrame(frame);
+				if (safe) frames.push(safe);
+			}
+			if (frames.length) output.stacktrace = { type: 'raw', frames };
+		}
+		list.push(output);
+	}
+	return list;
+}
+
+function safeExceptionProperties(properties: CaptureResult['properties']): CaptureResult['properties'] {
+	const output: CaptureResult['properties'] = {};
+	if (Array.isArray(properties.$exception_list)) output.$exception_list = exceptionList(properties.$exception_list);
+	if (safeExceptionType(properties.$exception_type)) output.$exception_type = properties.$exception_type;
+	if (properties.$exception_level === 'error') output.$exception_level = 'error';
+	if (isSymbolId(properties.$release_id)) output.$release_id = properties.$release_id;
+	const filename = exceptionBasename(properties.$exception_filename);
+	if (filename) {
+		output.$exception_filename = filename;
+		if (isExceptionFunction(properties.$exception_function)) output.$exception_function = properties.$exception_function;
+		if (isSourcePosition(properties.$exception_lineno)) output.$exception_lineno = properties.$exception_lineno;
+		if (isSourcePosition(properties.$exception_colno)) output.$exception_colno = properties.$exception_colno;
+	}
+	for (const key of ['stage', 'operation']) {
+		const value = properties[key];
+		if (typeof value === 'string' && /^[A-Za-z][\w]{0,63}$/.test(value)) output[key] = value;
+	}
+	for (const key of ['http_status_code', 'http_status', 'status_code']) {
+		const value = properties[key];
+		if (isSourcePosition(value) && value >= 100 && value <= 599) output[key] = value;
+	}
+	if (typeof properties.$trace_id === 'string' && /^[a-f\d]{32}$/i.test(properties.$trace_id)) output.$trace_id = properties.$trace_id;
+	if (typeof properties.$span_id === 'string' && /^[a-f\d]{16}$/i.test(properties.$span_id)) output.$span_id = properties.$span_id;
+	return output;
 }
 
 function browserEventProperties(properties: CaptureResult['properties'], router: Router, event: string): CaptureResult['properties'] {
-	const output: CaptureResult['properties'] = {};
+	const isException = event === '$exception';
+	const output: CaptureResult['properties'] = isException ? safeExceptionProperties(properties) : {};
 	for (const [key, value] of Object.entries(properties)) {
 		if (browserProperties[key] === true) {
-			output[key] = value;
+			if (!isException || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') output[key] = value;
 		} else if (routeProperties[key] === true) {
 			const route = routeTemplate(value, router);
 			if (route) output[key] = route;
@@ -348,6 +463,8 @@ function browserEventProperties(properties: CaptureResult['properties'], router:
 		} else if (key === '$browser_version' || key === '$initial_browser_version') {
 			const major = Number.parseInt(String(value), 10);
 			if (Number.isFinite(major)) output[key] = major;
+		} else if (isException) {
+			continue;
 		} else if (key === '$heatmap_data') {
 			output[key] = heatmapByRoute(value, router);
 		} else if (key === '$elements' && Array.isArray(value)) {
@@ -360,15 +477,13 @@ function browserEventProperties(properties: CaptureResult['properties'], router:
 			output[key] = webVital(value);
 		} else if (/^\$(prev_pageview_|dead_click_|dead_swipe_|web_vitals_)/.test(key) && (typeof value === 'number' || typeof value === 'boolean')) {
 			output[key] = value;
-		} else if (event === '$exception' && key.startsWith('$exception_')) {
-			output[key] = sanitizeValue(value, key);
-		} else if ((!event.startsWith('$') || event === '$exception') && !key.startsWith('$')) {
-			// Only explicit application events and errors have application-specific properties.
+		} else if (!event.startsWith('$') && !key.startsWith('$')) {
+			// Only explicit application events have application-specific properties.
 			const name = normalizedPropertyName(key);
 			if (isBrowserMetadata(key, name)) continue;
 			output[key] = isCredentialProperty(key) || plexAccountPropertyNames[name] === true
 				? '[redacted]'
-				: sanitizeValue(value, key, event !== '$exception');
+				: sanitizeValue(value, key, true);
 		}
 	}
 	return output;
@@ -502,7 +617,7 @@ export default defineNuxtPlugin({
 			client.capture('$pageview');
 		});
 		nuxtApp.hook('vue:error', (error) => {
-			if (activeIdentity) client.captureException(error);
+			if (activeIdentity) client.captureException(error, { operation: 'Vue' });
 		});
 	},
 });
