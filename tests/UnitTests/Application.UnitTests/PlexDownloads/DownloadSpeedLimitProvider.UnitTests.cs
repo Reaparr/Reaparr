@@ -153,21 +153,56 @@ public class DownloadSpeedLimitProviderUnitTests : BaseUnitTest
     [Arguments(false, 0L)]
     [Arguments(false, 40960L)]
     [Arguments(true, 0L)]
-    public void ShouldReleaseRemovedManualLimitsForExistingSubscribers_WhenReplacingSettings(bool reset, long grant)
+    public async Task ShouldReleaseRemovedServerLimitsForExistingSubscribers_WhenReplacingSettings(bool reset, long grant)
     {
         // Arrange
+        await SetupDatabase(85337, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieDownloadTasksCount = 0;
+        });
+        var db = IDbContext;
+        var servers = await db.PlexServers.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        foreach (var server in servers)
+        {
+            var library = await db.PlexLibraries.FirstAsync(x => x.PlexServerId == server.Id && x.Type == PlexMediaType.Movie, CancellationToken);
+            var tasks = FakeData.GetMovieDownloadTask(new Seed(85337 + server.Id)).Generate(1);
+            tasks.SetRelationshipIds(server.Id, library.Id);
+            db.DownloadTaskMovie.AddRange(tasks);
+        }
+        await db.SaveChangesAsync(CancellationToken);
+        await db.DownloadTaskMovieFile.ExecuteUpdateAsync(x => x.SetProperty(f => f.DownloadStatus, DownloadStatus.Downloading), CancellationToken);
+        var firstId = servers[0].MachineIdentifier;
+        var secondId = servers[1].MachineIdentifier;
+        static PlexServerSettingItemModule Limited(string id, int limit) => PlexServerSettingItemModule.Create("", id) with
+        {
+            DownloadSchedule = new ServerDownloadSchedule
+            {
+                Enabled = true,
+                UseReaparrTime = true,
+                Days = new() { ["Monday"] = new() { ["00:00"] = limit } },
+            },
+        };
         var settings = new UserSettings();
-        settings.ServerSettings.SetDownloadSpeedLimit("first", 20);
-        settings.ServerSettings.SetDownloadSpeedLimit("second", 10);
+        settings.ServerSettings.Data.Add(Limited(firstId, 20));
+        settings.ServerSettings.Data.Add(Limited(secondId, 10));
         var replacement = new UserSettings();
-        replacement.ServerSettings.SetDownloadSpeedLimit("second", 10);
-        using var sut = new DownloadSpeedLimitProvider(settings);
+        replacement.ServerSettings.Data.Add(Limited(secondId, 10));
         if (grant > 0)
-            sut.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["first"] = grant });
+            replacement.DownloadManagerSettings.DownloadSchedule = new DownloadSchedule
+            {
+                Enabled = true,
+                Days = new() { ["Monday"] = new() { ["00:00"] = 40 } },
+            };
+        SetupDependencies(builder => builder.RegisterInstance(settings).As<IUserSettings>());
+        var sut = Mock.Container.Resolve<ServerDownloadCalendar>();
+        var now = DateTimeOffset.Parse("2026-10-05T12:00:00Z");
+        (await sut.UpdateScheduledLimitsAsync(now, CancellationToken)).IsSuccess.ShouldBeTrue();
         var first = new List<long>();
         var second = new List<long>();
-        using var firstSubscription = sut.GetEffectiveDownloadSpeedLimitObservable("first").Subscribe(first.Add);
-        using var secondSubscription = sut.GetEffectiveDownloadSpeedLimitObservable("second").Subscribe(second.Add);
+        using var firstSubscription = sut.GetEffectiveDownloadSpeedLimitObservable(firstId).Subscribe(first.Add);
+        using var secondSubscription = sut.GetEffectiveDownloadSpeedLimitObservable(secondId).Subscribe(second.Add);
         first.ShouldBe([20480L]);
         second.ShouldBe([10240L]);
 
@@ -176,6 +211,7 @@ public class DownloadSpeedLimitProviderUnitTests : BaseUnitTest
             settings.Reset();
         else
             settings.UpdateSettings(replacement);
+        (await sut.UpdateScheduledLimitsAsync(now, CancellationToken)).IsSuccess.ShouldBeTrue();
 
         // Assert
         first.ShouldBe([20480L, grant]);
@@ -185,7 +221,8 @@ public class DownloadSpeedLimitProviderUnitTests : BaseUnitTest
         else
         {
             var remaining = settings.ServerSettings.Data.ShouldHaveSingleItem();
-            (remaining.MachineIdentifier, remaining.DownloadSpeedLimit).ShouldBe(("second", 10));
+            remaining.MachineIdentifier.ShouldBe(secondId);
+            remaining.DownloadSchedule!.Days["Monday"]["00:00"].ShouldBe(10);
         }
     }
 

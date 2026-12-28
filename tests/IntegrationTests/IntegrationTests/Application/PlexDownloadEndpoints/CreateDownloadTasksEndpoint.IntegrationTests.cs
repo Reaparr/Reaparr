@@ -140,8 +140,8 @@ public class CreateDownloadTasksEndpointIntegrationTests : BaseIntegrationTests
             .ExecuteDeleteAsync(CancellationToken);
         removed.ShouldBe(1);
         var machineId = await db.GetPlexServerMachineIdentifierById(video.PlexServerId);
-        var settings = container.GetServerSettings;
-        settings.SetDownloadSpeedLimit(machineId);
+        var settings = container.Resolve<IUserSettings>().ServerSettings;
+        settings.SetServerName(machineId);
         settings.Data.Single(x => x.MachineIdentifier == machineId).AllowStreamDownloader = true;
         (await db.DownloadTaskOtherVideos.CountAsync(CancellationToken)).ShouldBe(0);
         var selection = new DownloadMediaDTO
