@@ -570,12 +570,13 @@ describe('Telemetry diagnostics', () => {
 				return Array.isArray(list) && list.some((exception) => asRecord(exception)?.type === 'NativeTelemetryProbeError');
 			});
 			expect(probe?.properties.distinct_id, 'native exception identity').to.equal(bootstrap.distinctId);
-			expect(probe?.properties.$session_id, 'native exception session').to.be.a('string').and.not.be.empty;
+			expect(probe?.properties.$session_id, 'native exception session').to.be.a('string');
+			expect(String(probe?.properties.$session_id).length, 'native exception session').to.be.greaterThan(0);
 			expect(JSON.stringify(exceptions), 'native exception excludes its message sentinel').not.to.contain(expectedExceptionMessage);
 			expect(nativeCaptures.some((event) => event.event === '$rageclick'), 'native rageclick').to.equal(true);
 			const heatmapRoutes = nativeCaptures.filter((event) => event.event === '$$heatmap')
 				.flatMap((event) => Object.keys(asRecord(event.properties.$heatmap_data) ?? {}));
-			expect(heatmapRoutes, 'native heatmap').not.to.be.empty;
+			expect(heatmapRoutes.length, 'native heatmap').to.be.greaterThan(0);
 			expect(heatmapRoutes.every((path) => path === '/' || path === '/login'), 'heatmap route templates').to.equal(true);
 			const vitals = nativeCaptures.find((event) => event.event === '$web_vitals' && typeof event.properties.$web_vitals_FCP_value === 'number');
 			expect(vitals?.properties.$web_vitals_FCP_value, 'native web vitals FCP').to.be.a('number').and.greaterThan(0);

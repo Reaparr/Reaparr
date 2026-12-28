@@ -92,7 +92,8 @@ function runPlugin(router: Router, hooks: Map<string, PluginHook>): void {
 }
 
 describe('PostHog browser plugin', () => {
-	let { appConfig, config, mock } = baseVars();
+	let { appConfig, mock } = baseVars();
+	const { config } = baseVars();
 
 	beforeAll(() => {
 		({ appConfig } = baseSetup());
