@@ -92,6 +92,7 @@ public class LifecycleCommandOwnershipUnitTests : BaseUnitTest
             .Verifiable(Times.Once());
         var telemetry = new Mock<ITelemetry>(MockBehavior.Strict);
         telemetry.Setup(x => x.InitializeAsync()).Returns(Task.CompletedTask).Verifiable(Times.Once());
+        telemetry.Setup(x => x.InstallationCompleted()).Verifiable(Times.Once());
         var moveQueue = new Mock<IMoveDownloadFileQueue>(MockBehavior.Strict);
         moveQueue
             .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None))
