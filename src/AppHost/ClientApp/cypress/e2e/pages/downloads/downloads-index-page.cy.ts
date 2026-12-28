@@ -477,9 +477,9 @@ describe('Downloads page', () => {
 			});
 			waiting!.dataTotal = 58e9;
 			Object.assign(done!, { status: DownloadStatus.Completed, dataTotal: 20e9 });
-			cy.intercept('GET', DownloadPaths.getAllDownloadTasksEndpoint(), generateResultDTO({
-				downloads: [server], patchSequenceByServer: {},
-			}));
+			cy.intercept('GET', DownloadPaths.getAllDownloadTasksEndpoint(), {
+				body: generateResultDTO({ downloads: [server], patchSequenceByServer: {} }),
+			});
 			cy.visit(route('/downloads'));
 			const summary = () => cy.getCy(`server-queue-summary-${server.id}`).should('be.visible');
 			summary().should(($summary) => {
