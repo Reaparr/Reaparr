@@ -52,4 +52,7 @@ public enum TelemetryEvent
     TorrentMetadataGenerated,
     ExternalDownloadSubmissionProcessed,
     ExternalDownloadRemovalProcessed,
+    InstallationCompleted,
+    TelemetryDisabled,
+    TelemetryEnabled,
 }

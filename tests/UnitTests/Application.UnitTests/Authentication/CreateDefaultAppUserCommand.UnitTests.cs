@@ -21,11 +21,12 @@ public class CreateDefaultAppUserCommandUnitTests : BaseCommandUnitTest<CreateDe
         users.Setup(x => x.GetFirstUserAsync(CancellationToken)).ReturnsAsync(user).Verifiable(Times.Once());
 
         // Act
-        var result = await TestHandlerExecuteAsync(new CreateDefaultAppUserCommand());
+        var result = await TestHandlerExecuteAsync<bool>(new CreateDefaultAppUserCommand());
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
+        result.Value.ShouldBeFalse();
         user.UserName.ShouldBe("current-user");
         settings.ResetCredentials.ShouldBeFalse();
         users.Verify();
@@ -54,7 +55,7 @@ public class CreateDefaultAppUserCommandUnitTests : BaseCommandUnitTest<CreateDe
             .Verifiable(Times.Once());
 
         // Act
-        var result = await TestHandlerExecuteAsync(new CreateDefaultAppUserCommand());
+        var result = await TestHandlerExecuteAsync<bool>(new CreateDefaultAppUserCommand());
 
         // Assert
         result.IsFailed.ShouldBeTrue();
@@ -86,7 +87,7 @@ public class CreateDefaultAppUserCommandUnitTests : BaseCommandUnitTest<CreateDe
             .Verifiable(Times.Once());
 
         // Act
-        var result = await TestHandlerExecuteAsync(new CreateDefaultAppUserCommand());
+        var result = await TestHandlerExecuteAsync<bool>(new CreateDefaultAppUserCommand());
 
         // Assert
         result.IsFailed.ShouldBeTrue();
@@ -130,7 +131,7 @@ public class CreateDefaultAppUserCommandUnitTests : BaseCommandUnitTest<CreateDe
             .Verifiable(Times.Once());
 
         // Act
-        var result = await TestHandlerExecuteAsync(new CreateDefaultAppUserCommand());
+        var result = await TestHandlerExecuteAsync<bool>(new CreateDefaultAppUserCommand());
 
         // Assert
         result.IsFailed.ShouldBeTrue();
@@ -187,7 +188,7 @@ public class CreateDefaultAppUserCommandUnitTests : BaseCommandUnitTest<CreateDe
             .Verifiable(Times.Once());
 
         // Act
-        var result = await TestHandlerExecuteAsync(new CreateDefaultAppUserCommand());
+        var result = await TestHandlerExecuteAsync<bool>(new CreateDefaultAppUserCommand());
 
         // Assert
         result.IsFailed.ShouldBeTrue();
@@ -203,13 +204,17 @@ public class CreateDefaultAppUserCommandUnitTests : BaseCommandUnitTest<CreateDe
     }
 
     [Test]
-    [Arguments(true)]
-    [Arguments(false)]
-    public async Task ShouldClearResetOnlyAfterAssigningTheNewAccountToAdmin_WhenResetSucceeds(bool existingAccount)
+    [Arguments(true, true)]
+    [Arguments(false, true)]
+    [Arguments(false, false)]
+    public async Task ShouldReportOnlyFreshInstallations_AfterAssigningTheNewAccountToAdmin(
+        bool existingAccount,
+        bool reset
+    )
     {
         // Arrange
         var settings = AuthenticationModule.Create();
-        settings.ResetCredentials = true;
+        settings.ResetCredentials = reset;
         SetupDependencies(builder => builder.RegisterInstance(settings).As<IAuthenticationSettings>());
         var previous = existingAccount ? new AppUser { UserName = "old-user" } : null;
         var roles = Mock.Mock<IRoleService>();
@@ -246,7 +251,7 @@ public class CreateDefaultAppUserCommandUnitTests : BaseCommandUnitTest<CreateDe
         users
             .Setup(x =>
                 x.AddToRoleAsync(
-                    It.Is<AppUser>(u => u == created && settings.ResetCredentials),
+                    It.Is<AppUser>(u => u == created && settings.ResetCredentials == reset),
                     DefaultUserAppCredentials.DefaultAdminRole
                 )
             )
@@ -254,11 +259,12 @@ public class CreateDefaultAppUserCommandUnitTests : BaseCommandUnitTest<CreateDe
             .Verifiable(Times.Once());
 
         // Act
-        var result = await TestHandlerExecuteAsync(new CreateDefaultAppUserCommand());
+        var result = await TestHandlerExecuteAsync<bool>(new CreateDefaultAppUserCommand());
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
+        result.Value.ShouldBe(!reset);
         created.ShouldNotBeNull();
         settings.ResetCredentials.ShouldBeFalse();
         roles.Verify();

@@ -62,6 +62,7 @@ public class UpdateUserSettingsEndpointRequestValidator : Validator<UpdateUserSe
 public class UpdateUserSettingsEndpoint : Endpoint<UpdateUserSettingsEndpointRequest, SettingsModelDTO>
 {
     private readonly IUserSettings _userSettings;
+    private readonly ITelemetry _telemetry;
     private readonly IScheduler _scheduler;
     private readonly IReaparrDbContext _dbContext;
     private readonly IDownloadQueue _downloadQueue;
@@ -69,12 +70,14 @@ public class UpdateUserSettingsEndpoint : Endpoint<UpdateUserSettingsEndpointReq
 
     public UpdateUserSettingsEndpoint(
         IUserSettings userSettings,
+        ITelemetry telemetry,
         IScheduler scheduler,
         IReaparrDbContext dbContext,
         IDownloadQueue downloadQueue
     )
     {
         _userSettings = userSettings;
+        _telemetry = telemetry;
         _scheduler = scheduler;
         _dbContext = dbContext;
         _downloadQueue = downloadQueue;
@@ -107,7 +110,12 @@ public class UpdateUserSettingsEndpoint : Endpoint<UpdateUserSettingsEndpointReq
                 settings.ServerSettings,
                 timeZoneChanged
             );
+            var requestedTelemetry = settings.GeneralSettings.ShareUsageAndErrorReports;
+            settings.GeneralSettings.ShareUsageAndErrorReports = _userSettings
+                .GeneralSettings
+                .ShareUsageAndErrorReports;
             _userSettings.UpdateSettings(settings);
+            await _telemetry.SetTelemetryEnabledAsync(requestedTelemetry);
 
             // Both adding a restriction and removing one must interrupt the queue's current wait.
             if ((globalChanged || timeZoneChanged) && (HasPauses(previous) || HasPauses(updated)))
@@ -141,7 +149,7 @@ public class UpdateUserSettingsEndpoint : Endpoint<UpdateUserSettingsEndpointReq
                 result.LogIfFailed();
             }
 
-            await Send.FluentResult(Result.Ok(_userSettings), x => x.ToDTO(), ct);
+            await Send.FluentResult(Result.Ok(_userSettings), x => x.ToDTO(_telemetry.IsDisabledByEnvironment), ct);
         }
         finally
         {

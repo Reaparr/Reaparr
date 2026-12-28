@@ -10,6 +10,80 @@ public class UpdateUserSettingsEndpointUnitTests
     [Test]
     [Arguments(true)]
     [Arguments(false)]
+    public async Task ShouldDelegateTelemetryPreferenceToTelemetry_WhenUpdatingSettings(bool initiallyEnabled)
+    {
+        var settings = new UserSettings { GeneralSettings = { ShareUsageAndErrorReports = initiallyEnabled } };
+        var requested = new List<bool>();
+        var telemetry = Mock.Mock<ITelemetry>();
+        telemetry
+            .Setup(x => x.SetTelemetryEnabledAsync(It.IsAny<bool>()))
+            .Callback<bool>(value =>
+            {
+                requested.Add(value);
+                settings.GeneralSettings.ShareUsageAndErrorReports = value;
+            })
+            .Returns(Task.CompletedTask);
+        var dto = settings.ToDTO();
+        var request = new UpdateUserSettingsEndpointRequest { SettingsModelDto = dto };
+        void Register(IServiceCollection services) => services.AddSingleton<IUserSettings>(settings);
+
+        dto.GeneralSettings.ShareUsageAndErrorReports = !initiallyEnabled;
+        var changed = await TestEndpointHandleAsync(request, Register);
+        changed.StatusCode.ShouldBe(200);
+        settings.GeneralSettings.ShareUsageAndErrorReports.ShouldBe(!initiallyEnabled);
+        requested.ShouldBe([!initiallyEnabled]);
+
+        dto.GeneralSettings.DisableAnimatedBackground = true;
+        (await TestEndpointHandleAsync(request, Register)).StatusCode.ShouldBe(200);
+        requested.ShouldBe([!initiallyEnabled, !initiallyEnabled]);
+
+        dto.GeneralSettings.ShareUsageAndErrorReports = initiallyEnabled;
+        (await TestEndpointHandleAsync(request, Register)).StatusCode.ShouldBe(200);
+        settings.GeneralSettings.ShareUsageAndErrorReports.ShouldBe(initiallyEnabled);
+        settings.GeneralSettings.DisableAnimatedBackground.ShouldBeTrue();
+        requested.ShouldBe([!initiallyEnabled, !initiallyEnabled, initiallyEnabled]);
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldIgnoreAConflictingPreferenceAndReturnTheEnvironmentLock(bool savedPreference)
+    {
+        var telemetry = Mock.Mock<ITelemetry>();
+        telemetry.SetupGet(x => x.IsDisabledByEnvironment).Returns(true);
+        telemetry
+            .Setup(x => x.SetTelemetryEnabledAsync(!savedPreference))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        var settings = new UserSettings { GeneralSettings = { ShareUsageAndErrorReports = savedPreference } };
+        var dto = settings.ToDTO();
+        dto.GeneralSettings.ShareUsageAndErrorReports = !savedPreference;
+        dto.GeneralSettings.DisableAnimatedBackground = true;
+
+        var result = await TestEndpointHandleAsync(
+            new UpdateUserSettingsEndpointRequest { SettingsModelDto = dto },
+            services => services.AddSingleton<IUserSettings>(settings)
+        );
+
+        result.StatusCode.ShouldBe(200);
+        settings.GeneralSettings.ShareUsageAndErrorReports.ShouldBe(savedPreference);
+        settings.GeneralSettings.DisableAnimatedBackground.ShouldBeTrue();
+        var body = result.Endpoint.HttpContext.Response.Body;
+        body.Position = 0;
+        var response = await JsonSerializer.DeserializeAsync<ResultDTO<SettingsModelDTO>>(
+            body,
+            DefaultJsonSerializerOptions.ConfigStandard,
+            CancellationToken
+        );
+        var general = response!.Value!.GeneralSettings;
+        general.ShareUsageAndErrorReports.ShouldBe(savedPreference);
+        general.TelemetryDisabledByEnvironment.ShouldBeTrue();
+        telemetry.Verify();
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
     public async Task ShouldPersistDisclaimerChoice_WhenSettingsAreUpdatedAndReloaded(bool hasAgreed)
     {
         // Arrange
@@ -87,8 +161,10 @@ public class UpdateUserSettingsEndpointUnitTests
         };
         settings.ServerSettings.Data.Add(PlexServerSettingItemModule.Create("Target", target.MachineIdentifier));
         settings.ServerSettings.Data.Add(
-            PlexServerSettingItemModule.Create("Other", servers[1].MachineIdentifier)
-                with { DownloadSchedule = otherSchedule }
+            PlexServerSettingItemModule.Create("Other", servers[1].MachineIdentifier) with
+            {
+                DownloadSchedule = otherSchedule,
+            }
         );
         var scheduler = Mock.Mock<IScheduler>();
         scheduler
@@ -309,8 +385,10 @@ public class UpdateUserSettingsEndpointUnitTests
             Days = new() { ["Friday"] = new() { ["00:00"] = 250 } },
         };
         settings.ServerSettings.Data.Add(
-            PlexServerSettingItemModule.Create("Retained", "retained")
-                with { DownloadSchedule = retainedSchedule }
+            PlexServerSettingItemModule.Create("Retained", "retained") with
+            {
+                DownloadSchedule = retainedSchedule,
+            }
         );
         var dto = settings.ToDTO();
         dto.DownloadManagerSettings.DownloadSchedule.Days = new Dictionary<string, Dictionary<string, int?>>
@@ -401,8 +479,10 @@ public class UpdateUserSettingsEndpointUnitTests
             Days = new() { ["Friday"] = new() { ["00:00"] = 250 } },
         };
         settings.ServerSettings.Data.Add(
-            PlexServerSettingItemModule.Create("Retained", "retained")
-                with { DownloadSchedule = retainedSchedule }
+            PlexServerSettingItemModule.Create("Retained", "retained") with
+            {
+                DownloadSchedule = retainedSchedule,
+            }
         );
         settings.AuthenticationSettings.HeaderAuthentication.Enabled = true;
         settings.AuthenticationSettings.HeaderAuthentication.TrustedProxies = ["10.100.0.4"];
@@ -820,11 +900,17 @@ public class UpdateUserSettingsEndpointUnitTests
         var retainedSchedule = new ServerDownloadSchedule
         {
             Enabled = true,
-            Days = new() { ["Monday"] = new() { ["00:00"] = 100, ["06:00"] = null } },
+            Days = new()
+            {
+                ["Monday"] = new() { ["00:00"] = 100, ["06:00"] = null },
+            },
         };
         var settings = new UserSettings();
         settings.ServerSettings.Data.Add(
-            PlexServerSettingItemModule.Create("Limited", "limited") with { DownloadSchedule = retainedSchedule }
+            PlexServerSettingItemModule.Create("Limited", "limited") with
+            {
+                DownloadSchedule = retainedSchedule,
+            }
         );
         settings.ServerSettings.Data.Add(PlexServerSettingItemModule.Create("Unlimited", "unlimited"));
         var dto = new UserSettings
@@ -833,8 +919,14 @@ public class UpdateUserSettingsEndpointUnitTests
             {
                 Data =
                 [
-                    settings.ServerSettings.Data[1] with { PlexServerName = "Renamed" },
-                    settings.ServerSettings.Data[0] with { AllowStreamDownloader = true },
+                    settings.ServerSettings.Data[1] with
+                    {
+                        PlexServerName = "Renamed",
+                    },
+                    settings.ServerSettings.Data[0] with
+                    {
+                        AllowStreamDownloader = true,
+                    },
                     PlexServerSettingItemModule.Create("New default", "new-unlimited"),
                 ],
             },

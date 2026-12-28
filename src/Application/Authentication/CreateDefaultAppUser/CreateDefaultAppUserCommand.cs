@@ -2,7 +2,7 @@ using Microsoft.AspNetCore.Identity;
 
 namespace Reaparr.Application;
 
-public record CreateDefaultAppUserCommand : ICommand<Result>;
+public record CreateDefaultAppUserCommand : ICommand<Result<bool>>;
 
 public class CreateDefaultAppUserCommandValidator : AbstractValidator<CreateDefaultAppUserCommand>
 {
@@ -12,7 +12,7 @@ public class CreateDefaultAppUserCommandValidator : AbstractValidator<CreateDefa
     }
 }
 
-public class CreateDefaultAppUserCommandHandler : ICommandHandler<CreateDefaultAppUserCommand, Result>
+public class CreateDefaultAppUserCommandHandler : ICommandHandler<CreateDefaultAppUserCommand, Result<bool>>
 {
     private readonly ILogger _log;
     private readonly IAuthenticationSettings _authenticationSettings;
@@ -32,7 +32,10 @@ public class CreateDefaultAppUserCommandHandler : ICommandHandler<CreateDefaultA
         _roleService = roleService;
     }
 
-    public async Task<Result> ExecuteAsync(CreateDefaultAppUserCommand command, CancellationToken cancellationToken)
+    public async Task<Result<bool>> ExecuteAsync(
+        CreateDefaultAppUserCommand command,
+        CancellationToken cancellationToken
+    )
     {
         var adminRole = DefaultUserAppCredentials.DefaultAdminRole;
         if (!await _roleService.RoleExistsAsync(adminRole))
@@ -47,7 +50,7 @@ public class CreateDefaultAppUserCommandHandler : ICommandHandler<CreateDefaultA
         if (user is not null)
         {
             if (!reset)
-                return Result.Ok();
+                return Result.Ok(false);
 
             _log.Here().Warning("Resetting the Reaparr app credentials");
             var deleteResult = await _userService.DeleteAsync(user);
@@ -84,6 +87,6 @@ public class CreateDefaultAppUserCommandHandler : ICommandHandler<CreateDefaultA
         if (reset)
             _authenticationSettings.ResetCredentials = false;
 
-        return Result.Ok();
+        return Result.Ok(!reset);
     }
 }

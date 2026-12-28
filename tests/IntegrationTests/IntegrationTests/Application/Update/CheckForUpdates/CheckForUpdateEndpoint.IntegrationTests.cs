@@ -650,6 +650,7 @@ public class CheckForUpdateEndpointIntegrationTests : BaseIntegrationTests
         builder.RegisterType<MockNotificationHubService>().As<INotificationHubService>().AsSelf().SingleInstance();
         var telemetryMock = new Mock<ITelemetry>(MockBehavior.Strict);
         telemetryMock.Setup(x => x.InitializeAsync()).Returns(Task.CompletedTask);
+        telemetryMock.Setup(x => x.InstallationCompleted());
         telemetryMock.Setup(x => x.BeginRequest(It.IsAny<string?>())).Returns((IDisposable?)null);
         builder.RegisterInstance(telemetryMock.Object).As<ITelemetry>().SingleInstance();
     }

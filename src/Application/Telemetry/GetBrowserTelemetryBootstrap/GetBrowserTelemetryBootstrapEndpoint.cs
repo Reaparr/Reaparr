@@ -22,7 +22,7 @@ public sealed class GetBrowserTelemetryBootstrapEndpoint
         {
             s.Summary = "Gets the browser telemetry bootstrap configuration.";
             s.Description =
-                "Returns the public browser telemetry configuration and existing application account identity, or null when telemetry is unconfigured.";
+                "Returns the public browser telemetry configuration and existing application account identity, or null when telemetry is disabled or unavailable.";
         });
 
         Description(x =>

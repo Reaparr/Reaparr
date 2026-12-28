@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 using OpenTelemetry;
+using Reaparr.Application.Contracts;
 using Yarp.ReverseProxy.Forwarder;
 
 namespace Reaparr.AppHost;
@@ -16,7 +17,7 @@ public sealed class TelemetryProxy : HttpTransformer
 
     private readonly IHttpForwarder _forwarder;
     private readonly HttpMessageInvoker _httpClient;
-    private readonly bool _telemetryEnabled;
+    private readonly ITelemetry _telemetry;
     private readonly string _telemetryHost;
     private readonly string? _assetDestinationPrefix;
     private readonly string _projectToken;
@@ -29,12 +30,13 @@ public sealed class TelemetryProxy : HttpTransformer
         IHttpForwarder forwarder,
         HttpMessageInvoker httpClient,
         IAppBuildInfo appBuildInfo,
-        IAppRuntimeInfo appRuntimeInfo
+        IAppRuntimeInfo appRuntimeInfo,
+        ITelemetry telemetry
     )
     {
         _forwarder = forwarder;
         _httpClient = httpClient;
-        _telemetryEnabled = appBuildInfo.HasValidTelemetry;
+        _telemetry = telemetry;
         _telemetryHost = appBuildInfo.TelemetryHost;
         _assetDestinationPrefix = Uri.TryCreate(_telemetryHost, UriKind.Absolute, out var ingestionOrigin)
             ? GetAssetOrigin(ingestionOrigin)?.GetLeftPart(UriPartial.Authority)
@@ -51,7 +53,7 @@ public sealed class TelemetryProxy : HttpTransformer
         if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } requestBodySize)
             requestBodySize.MaxRequestBodySize = MaxRequestBodySize;
 
-        if (!_telemetryEnabled)
+        if (!_telemetry.IsEnabled)
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
             return;

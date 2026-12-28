@@ -5,6 +5,7 @@ using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using PostHog;
 using PostHog.Config;
+using Reaparr.Application.Contracts;
 
 namespace Reaparr.AppHost;
 
@@ -16,12 +17,13 @@ public static partial class Startup
         IAppRuntimeInfo appRuntimeInfo
     )
     {
+        var canTransmit = appBuildInfo.HasValidTelemetry && !appRuntimeInfo.IsTelemetryDisabled;
         services
             .AddOptions<PostHogOptions>()
             .Configure(options =>
             {
-                options.Disabled = !appBuildInfo.HasValidTelemetry;
-                if (!appBuildInfo.HasValidTelemetry)
+                options.Disabled = !canTransmit;
+                if (!canTransmit)
                     return;
 
                 options.HostUrl = new Uri(appBuildInfo.TelemetryHost, UriKind.Absolute);
@@ -30,7 +32,7 @@ public static partial class Startup
             });
         services.AddPostHog();
 
-        if (!appBuildInfo.HasValidTelemetry)
+        if (!canTransmit)
             return;
 
         var ingestionHost = new Uri(appBuildInfo.TelemetryHost, UriKind.Absolute);
@@ -73,7 +75,7 @@ public static partial class Startup
                             request.RequestUri is not { } target
                             || !TelemetryProxy.IsTelemetryDestination(target, ingestionHost, assetOrigin);
                     })
-                    .AddProcessor(new RoutineRequestProcessor())
+                    .AddProcessor(sp => new RoutineRequestProcessor(sp.GetService<ITelemetry>()))
                     .AddOtlpExporter(options =>
                     {
                         options.Endpoint = new Uri(
@@ -88,8 +90,21 @@ public static partial class Startup
 
     internal sealed class RoutineRequestProcessor : BaseProcessor<Activity>
     {
+        private readonly ITelemetry? _telemetry;
+
+        public RoutineRequestProcessor(ITelemetry? telemetry = null)
+        {
+            _telemetry = telemetry;
+        }
+
         public override void OnEnd(Activity data)
         {
+            if (_telemetry is { IsEnabled: false })
+            {
+                data.ActivityTraceFlags &= ~ActivityTraceFlags.Recorded;
+                return;
+            }
+
             // Child operations inherit the raw tracestate header. Keep trace/parent IDs, not vendor data.
             data.TraceStateString = string.Empty;
             if (data.Kind is not (ActivityKind.Client or ActivityKind.Server))

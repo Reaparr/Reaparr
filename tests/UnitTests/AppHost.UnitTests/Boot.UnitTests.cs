@@ -59,7 +59,9 @@ public class BootUnitTests : BaseUnitTest<Boot>
     }
 
     [Test]
-    public async Task ShouldCleanUpInterruptedLibrarySyncsBeforeStartingBackgroundJobs()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldCleanUpInterruptedLibrarySyncsBeforeStartingBackgroundJobs(bool newInstallation)
     {
         // Arrange
         SetAppRuntimeInfo(x => x.IsIntegrationTestMode = true);
@@ -71,7 +73,7 @@ public class BootUnitTests : BaseUnitTest<Boot>
         Mock.Mock<ICommandExecutor>()
             .InSequence(sequence)
             .Setup(x => x.Send(It.IsAny<CreateDefaultAppUserCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok())
+            .ReturnsAsync(Result.Ok(newInstallation))
             .Verifiable(Times.Once());
         Mock.Mock<ITelemetry>()
             .InSequence(sequence)
@@ -109,12 +111,16 @@ public class BootUnitTests : BaseUnitTest<Boot>
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
 
+        if (newInstallation)
+            Mock.Mock<ITelemetry>().InSequence(sequence).Setup(x => x.InstallationCompleted());
+
         // Act
         await Sut.StartAsync(CancellationToken);
 
         // Assert
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<ITelemetry>().Verify();
+        Mock.Mock<ITelemetry>().Verify(x => x.InstallationCompleted(), newInstallation ? Times.Once() : Times.Never());
         Mock.Mock<INotificationIntegration>().Verify(x => x.SetupAsync(CancellationToken), Times.Once());
         Mock.Mock<INotificationIntegration>().Verify(x => x.TrackInstanceReady(), Times.Never());
         Mock.Mock<IDownloadQueue>().Verify();
@@ -147,7 +153,7 @@ public class BootUnitTests : BaseUnitTest<Boot>
         Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStopped).Returns(CancellationToken.None);
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<CreateDefaultAppUserCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok())
+            .ReturnsAsync(Result.Ok(false))
             .Verifiable(Times.Once());
         Mock.Mock<ITelemetry>().Setup(x => x.InitializeAsync()).Returns(Task.CompletedTask).Verifiable(Times.Once());
         Mock.Mock<INotificationIntegration>()
@@ -200,7 +206,7 @@ public class BootUnitTests : BaseUnitTest<Boot>
         var commands = Mock.Mock<ICommandExecutor>();
         commands
             .Setup(x => x.Send(It.IsAny<CreateDefaultAppUserCommand>(), CancellationToken))
-            .ReturnsAsync(Result.Fail("Unable to create the app user"))
+            .ReturnsAsync(Result<bool>.Fail("Unable to create the app user"))
             .Verifiable(Times.Once());
 
         // Act
@@ -241,7 +247,7 @@ public class BootUnitTests : BaseUnitTest<Boot>
         commands
             .InSequence(sequence)
             .Setup(x => x.Send(It.IsAny<CreateDefaultAppUserCommand>(), startupToken))
-            .ReturnsAsync(Result.Ok())
+            .ReturnsAsync(Result.Ok(true))
             .Verifiable(Times.Once());
         var notifications = Mock.Mock<INotificationIntegration>();
         notifications
@@ -271,6 +277,7 @@ public class BootUnitTests : BaseUnitTest<Boot>
         stopping.IsCancellationRequested.ShouldBeTrue();
         lifetime.Verify(x => x.StopApplication(), Times.Once());
         commands.Verify(x => x.Send(It.IsAny<CreateDefaultAppUserCommand>(), startupToken), Times.Once());
+        Mock.Mock<ITelemetry>().Verify(x => x.InstallationCompleted(), Times.Never());
         commands.Verify(x => x.Send(It.IsAny<RecoverInterruptedDownloadsCommand>(), startupToken), Times.Once());
         commands.VerifyNoOtherCalls();
         queue.Verify(x => x.Setup(stoppingToken), Times.Once());
@@ -301,7 +308,7 @@ public class BootUnitTests : BaseUnitTest<Boot>
         Mock.Mock<ICommandExecutor>()
             .InSequence(sequence)
             .Setup(x => x.Send(It.IsAny<CreateDefaultAppUserCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok())
+            .ReturnsAsync(Result.Ok(false))
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadQueue>()
             .InSequence(sequence)
@@ -369,7 +376,7 @@ public class BootUnitTests : BaseUnitTest<Boot>
         Mock.Mock<ICommandExecutor>()
             .InSequence(sequence)
             .Setup(x => x.Send(It.IsAny<CreateDefaultAppUserCommand>(), startupToken))
-            .ReturnsAsync(Result.Ok())
+            .ReturnsAsync(Result.Ok(false))
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadQueue>()
             .InSequence(sequence)
@@ -429,7 +436,7 @@ public class BootUnitTests : BaseUnitTest<Boot>
         Mock.Mock<ICommandExecutor>()
             .InSequence(sequence)
             .Setup(x => x.Send(It.IsAny<CreateDefaultAppUserCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok());
+            .ReturnsAsync(Result.Ok(false));
         Mock.Mock<IDownloadQueue>()
             .InSequence(sequence)
             .Setup(x => x.Setup(CancellationToken.None))
@@ -523,7 +530,7 @@ public class BootUnitTests : BaseUnitTest<Boot>
         Mock.Mock<INotificationIntegration>().Setup(x => x.SetupAsync(startupToken)).ReturnsAsync(Result.Ok());
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<CreateDefaultAppUserCommand>(), startupToken))
-            .ReturnsAsync(Result.Ok())
+            .ReturnsAsync(Result.Ok(false))
             .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<RecoverInterruptedDownloadsCommand>(), startupToken))
@@ -602,7 +609,7 @@ public class BootUnitTests : BaseUnitTest<Boot>
             .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<CreateDefaultAppUserCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok())
+            .ReturnsAsync(Result.Ok(false))
             .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<RecoverInterruptedDownloadsCommand>(), It.IsAny<CancellationToken>()))
