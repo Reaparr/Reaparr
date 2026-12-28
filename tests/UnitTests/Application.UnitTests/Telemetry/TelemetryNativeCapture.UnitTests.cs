@@ -70,6 +70,12 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
             },
         };
         settings.NetworkSettings.ReverseProxyUrl = "http://192.168.1.5:5000/reaparr?section=42";
+        settings.NetworkSettings.BasePath = "/private-base";
+        settings.NetworkSettings.AllowedProxyIps = ["203.0.113.42"];
+        settings.AuthenticationSettings.HeaderAuthentication.TrustedProxies = ["198.51.100.7"];
+        settings.ServerSettings.Data.Add(
+            PlexServerSettingItemModule.Create("private-plex-server-name", "private-machine-identifier")
+        );
         settings.IntegrationsSettings.Sonarr.SonarrApiKey = "excluded-legacy-api-key";
         using var telemetry = new Telemetry(
             client,
@@ -171,10 +177,30 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
             .GetProperty("Monday")
             .GetProperty("18:00")
             .ValueKind.ShouldBe(JsonValueKind.Null);
+        profile.GetProperty("settings.networkSettings.hasReverseProxyUrl").GetBoolean().ShouldBeTrue();
+        profile.GetProperty("settings.networkSettings.hasBasePath").GetBoolean().ShouldBeTrue();
+        profile.GetProperty("settings.networkSettings.allowedProxyIpCount").GetInt32().ShouldBe(1);
+        profile.TryGetProperty("settings.networkSettings.reverseProxyUrl", out _).ShouldBeFalse();
+        profile.TryGetProperty("settings.networkSettings.basePath", out _).ShouldBeFalse();
+        profile.TryGetProperty("settings.networkSettings.allowedProxyIps", out _).ShouldBeFalse();
         profile
-            .GetProperty("settings.networkSettings.reverseProxyUrl")
-            .GetString()
-            .ShouldBe("http://192.168.1.5:5000/reaparr?section=42");
+            .GetProperty(TelemetryProfileProperty.HeaderAuthentication)
+            .GetProperty("trustedProxyCount")
+            .GetInt32()
+            .ShouldBe(1);
+        var serverSettingEntry = profile
+            .GetProperty("settings.serverSettings.data")
+            .EnumerateArray()
+            .ShouldHaveSingleItem();
+        serverSettingEntry.GetProperty("allowStreamDownloader").GetBoolean().ShouldBeFalse();
+        serverSettingEntry.TryGetProperty("plexServerName", out _).ShouldBeFalse();
+        serverSettingEntry.TryGetProperty("machineIdentifier", out _).ShouldBeFalse();
+        profile.GetRawText().ShouldNotContain("192.168.1.5");
+        profile.GetRawText().ShouldNotContain("private-base");
+        profile.GetRawText().ShouldNotContain("203.0.113.42");
+        profile.GetRawText().ShouldNotContain("198.51.100.7");
+        profile.GetRawText().ShouldNotContain("private-plex-server-name");
+        profile.GetRawText().ShouldNotContain("private-machine-identifier");
         profile.GetRawText().ShouldNotContain("excluded-legacy-api-key");
         profileProperties.GetRawText().ShouldNotContain("activeAccountId");
         profile.GetProperty("$name").GetString().ShouldNotBeNullOrWhiteSpace();

@@ -447,10 +447,21 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
             foreach (var module in settings.EnumerateObject())
             foreach (var property in module.Value.EnumerateObject())
             {
-                if (property.NameEquals("activeAccountId"))
+                if (property.Name is "activeAccountId" or "reverseProxyUrl" or "basePath" or "allowedProxyIps" or "data")
                     continue;
                 properties[$"{TelemetryProfileProperty.SettingsPrefix}{module.Name}.{property.Name}"] = property.Value;
             }
+
+            properties[$"{TelemetryProfileProperty.SettingsPrefix}serverSettings.data"] = JsonSerializer.SerializeToElement(
+                _settings.ServerSettings.Data.Select(x => new { x.AllowStreamDownloader, x.DownloadSchedule }),
+                _settingsJsonOptions
+            );
+            properties[$"{TelemetryProfileProperty.SettingsPrefix}networkSettings.hasReverseProxyUrl"] =
+                !string.IsNullOrWhiteSpace(_settings.NetworkSettings.ReverseProxyUrl);
+            properties[$"{TelemetryProfileProperty.SettingsPrefix}networkSettings.hasBasePath"] =
+                !string.IsNullOrWhiteSpace(_settings.NetworkSettings.BasePath);
+            properties[$"{TelemetryProfileProperty.SettingsPrefix}networkSettings.allowedProxyIpCount"] =
+                _settings.NetworkSettings.AllowedProxyIps.Count;
 
             var header = _settings.AuthenticationSettings.HeaderAuthentication;
             properties[TelemetryProfileProperty.HeaderAuthentication] = JsonSerializer.SerializeToElement(
@@ -458,7 +469,7 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
                 {
                     header.Enabled,
                     header.MappingType,
-                    header.TrustedProxies,
+                    TrustedProxyCount = header.TrustedProxies.Count,
                     header.EnableLogging,
                     header.MaxHeaderLength,
                     header.RequireHttps,
