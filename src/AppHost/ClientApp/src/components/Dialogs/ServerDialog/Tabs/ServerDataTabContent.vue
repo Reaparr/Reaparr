@@ -264,9 +264,12 @@ const accessSince = computed(() => {
 });
 const location = ref<PlexServerLocationDTO | null>();
 const capabilities = ref<PlexServerCapabilitiesDTO | null>();
-const ownerPass = computed(() => {
+const ownerAccount = computed(() => {
 	const { ownerId } = props.plexServer;
-	const subscription = ownerId > 0 ? accountStore.accounts.find((account) => account.plexId === ownerId)?.subscriptionStatus : undefined;
+	return ownerId > 0 ? accountStore.accounts.find((account) => account.plexId === ownerId) : undefined;
+});
+const ownerPass = computed(() => {
+	const subscription = get(ownerAccount)?.subscriptionStatus;
 	if (subscription === PlexSubscriptionStatus.PlexPass) return true;
 	if (subscription === PlexSubscriptionStatus.None || subscription === PlexSubscriptionStatus.RemoteWatchPass) return false;
 	return get(capabilities)?.ownerHasPlexPass;
@@ -337,7 +340,11 @@ function relativeTime(text: string) {
 const zoneName = computed(() => get(location)?.timeZone || 'UTC');
 const serverTime = computed(() => new TZDate(get(now).getTime(), get(zoneName)));
 const zone = computed(() => `${get(zoneName)} (UTC${format(get(serverTime), 'xxx')})`);
-const owner = computed(() => get(masked) ? redacted : settings.displayName('account', props.plexServer.ownerId, props.plexServer.plexServerOwnerUsername || '—'));
+const owner = computed(() => {
+	if (get(masked)) return redacted;
+	const { ownerId, plexServerOwnerUsername } = props.plexServer;
+	return settings.displayName('account', get(ownerAccount)?.id ?? ownerId, plexServerOwnerUsername || '—');
+});
 const passChip = computed(() => getSubscriptionPassChip(PlexSubscriptionStatus.PlexPass));
 const infoRows = computed(() => {
 	const server = props.plexServer;
