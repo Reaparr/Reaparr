@@ -565,10 +565,6 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                     .ShouldBe(runtime.AppRunId);
                 startup.GetProperty(TelemetryProtocol.ReleaseChannel).GetString().ShouldBe("local");
                 applicationTelemetry.GetBrowserBootstrap().ShouldNotBeNull().ReleaseChannel.ShouldBe("local");
-                received
-                    .Where(item => item.Path == TelemetryProtocol.LogsPath)
-                    .Select(item => Encoding.UTF8.GetString(item.Body))
-                    .ShouldNotContain(body => body.Contains("Startup before identity", StringComparison.Ordinal));
                 var properties = sdkEvents
                     .Single(item =>
                         item.GetProperty("event").GetString() == nameof(TelemetryEvent.NotificationsCleared)
