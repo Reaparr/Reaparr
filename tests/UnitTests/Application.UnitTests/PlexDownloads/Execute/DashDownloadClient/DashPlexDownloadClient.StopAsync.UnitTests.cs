@@ -67,31 +67,19 @@ public class DashPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DashPlexDow
     }
 
     [Test]
-    public async Task ShouldPersistStoppedStatus_WhenStopAsyncIsCalled()
+    public async Task ShouldWaitForRunnerWithoutDestructiveStatus_WhenStopAsyncIsCalled()
     {
         var runnerStopEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var runnerStopRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var stoppedWriteEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var stoppedWriteRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
                 x.OnStatusChangedAsync(
                     It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<CancellationToken>()
+                    DomainDownloadStatus.Downloading,
+                    CancellationToken.None
                 )
             )
-            .Returns<DownloadTaskKey, DownloadStatus, CancellationToken>(
-                (_, status, _) =>
-                {
-                    if (status != DownloadStatus.Stopped)
-                        return Task.CompletedTask;
-
-                    stoppedWriteEntered.TrySetResult();
-                    return stoppedWriteRelease.Task;
-                }
-            )
-            .Verifiable(Times.Exactly(2));
+            .Returns(Task.CompletedTask);
         await SetupDatabase(13001, config =>
         {
             config.PlexServerCount = 1;
@@ -130,25 +118,24 @@ public class DashPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DashPlexDow
             await runnerStopEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
             stopTask.IsCompleted.ShouldBeFalse();
             runnerStopRelease.TrySetResult();
-            await stoppedWriteEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
-            stopTask.IsCompleted.ShouldBeFalse();
-            stoppedWriteRelease.TrySetResult();
             var stopResult = await stopTask.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
             var startResult = await startTask.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
 
             stopResult.IsSuccess.ShouldBeTrue();
             startResult.IsSuccess.ShouldBeTrue();
 
+            stopResult.Errors.ShouldBeEmpty();
             Mock.Mock<IDownloadTaskUpdateDispatcher>()
                 .Verify(
                     x =>
                         x.OnStatusChangedAsync(
-                            It.IsAny<DownloadTaskKey>(),
-                            DomainDownloadStatus.Stopped,
-                            It.IsAny<CancellationToken>()
+                            downloadTask.ToKey(),
+                            DomainDownloadStatus.Downloading,
+                            CancellationToken.None
                         ),
                     Times.Once()
                 );
+            Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
             Mock.Mock<INotificationHubService>()
                 .Verify(x => x.SendRefreshNotificationAsync(It.IsAny<RefreshDataType>()), Times.Once());
             dashWrapperMock.VerifyGet(x => x.DownloadCompleted, Times.Once());
@@ -162,12 +149,11 @@ public class DashPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DashPlexDow
         finally
         {
             runnerStopRelease.TrySetResult();
-            stoppedWriteRelease.TrySetResult();
         }
     }
 
     [Test]
-    public async Task ShouldAcceptCancelledRunnerStop_AndAwaitTerminalWorkBeforePersistingStopped()
+    public async Task ShouldAcceptCancelledRunnerStop_AndPreserveVerifiedTerminalWork()
     {
         // Arrange
         await SetupDatabase(13004, config =>
@@ -207,7 +193,7 @@ public class DashPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DashPlexDow
                     return terminalWorkRelease.Task;
                 }
             )
-            .Verifiable(Times.Exactly(3));
+            .Verifiable(Times.Exactly(2));
 
         var dashWrapperMock = new Mock<IDashMpdCliWrapper>();
         dashWrapperMock.Setup(x => x.Progress).Returns(Observable.Empty<DashDownloadProgress>());
@@ -251,7 +237,10 @@ public class DashPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DashPlexDow
         var stopResult = await stopTask.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
         stopResult.IsSuccess.ShouldBeTrue();
         stopResult.Errors.Count.ShouldBe(0);
-        statusOrder.ShouldBe([DownloadStatus.Downloading, DownloadStatus.DownloadFinished, DownloadStatus.Stopped]);
+        statusOrder.ShouldBe([DownloadStatus.Downloading, DownloadStatus.DownloadFinished]);
+        stopResult.Successes.ShouldHaveSingleItem().ShouldBeOfType<VerifiedDownload>().SizeBytes.ShouldBe(7_654L);
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
         dashWrapperMock.Verify(x => x.StopAsync(), Times.Once());
     }
 
@@ -267,7 +256,7 @@ public class DashPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DashPlexDow
                 )
             )
             .Returns(Task.CompletedTask)
-            .Verifiable(Times.Exactly(3));
+            .Verifiable(Times.Once());
         await SetupDatabase(13002, config =>
         {
             config.PlexServerCount = 1;
@@ -299,6 +288,8 @@ public class DashPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DashPlexDow
 
         firstStop.IsSuccess.ShouldBeTrue();
         secondStop.IsSuccess.ShouldBeTrue();
+        firstStop.Errors.ShouldBeEmpty();
+        secondStop.Errors.ShouldBeEmpty();
 
         Mock.Mock<INotificationHubService>()
             .Verify(x => x.SendRefreshNotificationAsync(It.IsAny<RefreshDataType>()), Times.Once());
@@ -306,12 +297,13 @@ public class DashPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DashPlexDow
             .Verify(
                 x =>
                     x.OnStatusChangedAsync(
-                        It.IsAny<DownloadTaskKey>(),
-                        It.IsAny<DownloadStatus>(),
-                        It.IsAny<CancellationToken>()
+                        downloadTask.ToKey(),
+                        DomainDownloadStatus.Downloading,
+                        CancellationToken.None
                     ),
-                Times.Exactly(3)
+                Times.Once()
             );
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
         dashWrapperMock.VerifyGet(x => x.DownloadCompleted, Times.Once());
         dashWrapperMock.Verify(x => x.StopAsync(), Times.Exactly(2));
         Mock.Mock<ICommandExecutor>()

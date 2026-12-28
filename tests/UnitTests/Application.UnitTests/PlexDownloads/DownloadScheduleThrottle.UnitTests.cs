@@ -197,8 +197,16 @@ public class DownloadScheduleThrottleUnitTests : BaseUnitTest
             );
         var paused = await limits.UpdateScheduledLimitsAsync(localTime, CancellationToken);
         var remainingRate = await MeasureRateAsync(secondSamples.Reader, 128 * 1024, CancellationToken);
-        settings.DownloadManagerSettings.DownloadSchedule = new DownloadSchedule();
+        limits.GetEffectiveDownloadSpeedLimit(servers[1].MachineIdentifier).ShouldBe(128L * 1024);
+        secondConfig.MaximumBytesPerSecond.ShouldBe(128L * 1024);
+        settings.DownloadManagerSettings.DownloadSchedule = settings.DownloadManagerSettings.DownloadSchedule with
+        {
+            Enabled = false,
+        };
         var released = await limits.UpdateScheduledLimitsAsync(localTime, CancellationToken);
+        limits.GetEffectiveDownloadSpeedLimit(servers[1].MachineIdentifier).ShouldBe(0);
+        secondConfig.MaximumBytesPerSecond.ShouldBe(long.MaxValue);
+        settings.DownloadManagerSettings.DownloadSchedule.Days["Monday"]["00:00"].ShouldBe(128);
         await using var downloaded = await secondTransfer.WaitAsync(TimeSpan.FromSeconds(20), CancellationToken);
         using var contents = new MemoryStream();
         await downloaded.CopyToAsync(contents, CancellationToken);

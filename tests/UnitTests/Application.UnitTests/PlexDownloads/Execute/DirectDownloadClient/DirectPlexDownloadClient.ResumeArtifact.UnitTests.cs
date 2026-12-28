@@ -358,7 +358,7 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
                 x.OnProgressUpdated(
                     key,
                     It.Is<DownloadTaskProgress>(p => p.DataTotal == 32 && p.DataReceived == 32 && p.Percentage == 100),
-                    It.IsAny<DirectDownloadSnapshot>()
+                    It.Is<DirectDownloadSnapshot>(s => s.FileName == task.DownloadFilePath.RemoveReapTempSuffix())
                 )
             )
             .Verifiable(interrupted || conflictingPartial ? Times.Never() : Times.Once());
@@ -490,7 +490,10 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
             ).ShouldBe(output);
         }
         if (legacy && !conflictingPartial)
+        {
             fileSystem.File.Exists(snapshot.FileName).ShouldBeFalse();
+            fileSystem.File.Exists(task.DownloadFilePath).ShouldBeFalse();
+        }
         if (renamed || legacy)
             fileSystem.File.Exists(snapshot.FileName + snapshot.DownloadingFileExtension).ShouldBeFalse();
         Mock.Mock<IDownloadTaskUpdateDispatcher>()

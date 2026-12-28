@@ -73,14 +73,24 @@ public class DownloadQueueGetNextDownloadTaskUnitTests : BaseUnitTest<DownloadQu
             asTracking: true,
             cancellationToken: CancellationToken
         );
-        downloadTasks[0].SetDownloadStatus(DownloadStatus.Downloading);
-        await IDbContext.SaveChangesAsync(CancellationToken);
+        var resumable = downloadTasks[0].Children[0].Children[0].Children[0];
+        var active = downloadTasks[1].Children[0].Children[0].Children[0];
+        resumable.DownloadStatus = DownloadStatus.AutoPaused;
+        active.DownloadStatus = DownloadStatus.Downloading;
+        var before = (resumable.ToKey(), active.ToKey());
 
         // Act
-        var nextDownloadTask = Sut.GetNextDownloadTask(downloadTasks, out _);
+        var nextDownloadTask = Sut.GetNextDownloadTask(downloadTasks, out var retryAt);
 
         // Assert
-        nextDownloadTask.IsSuccess.ShouldBeFalse();
+        nextDownloadTask.IsFailed.ShouldBeTrue();
+        nextDownloadTask.Errors.ShouldHaveSingleItem().Message.ShouldContain("already a downloadTask downloading");
+        nextDownloadTask.ValueOrDefault.ShouldBeNull();
+        retryAt.ShouldBeNull();
+        (resumable.ToKey(), active.ToKey()).ShouldBe(before);
+        (resumable.DownloadStatus, active.DownloadStatus).ShouldBe(
+            (DownloadStatus.AutoPaused, DownloadStatus.Downloading)
+        );
     }
 
     [Test]

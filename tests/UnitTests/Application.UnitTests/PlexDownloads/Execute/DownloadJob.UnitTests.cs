@@ -375,33 +375,45 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
     }
 
     [Test]
-    public async Task ShouldNotDispatchDuplicateFailureStatus_WhenDownloadClientAlreadyPersistedIt()
+    [Arguments(PlexDownloadClientType.Direct, DownloadStatus.ServerUnreachable)]
+    [Arguments(PlexDownloadClientType.Dash, DownloadStatus.DownloadClientError)]
+    public async Task ShouldNotDispatchDuplicateFailureStatus_WhenDownloadClientAlreadyPersistedIt(
+        PlexDownloadClientType clientType,
+        DownloadStatus persistedStatus
+    )
     {
         // Arrange
         await SetupDatabase(39392, config => config.MovieDownloadTasksCount = 1);
-        var downloadTask = IDbContext.DownloadTaskMovieFile.First();
-        await IDbContext
-            .DownloadTaskMovieFile.Where(x => x.Id == downloadTask.Id)
-            .ExecuteUpdateAsync(
-                x => x.SetProperty(task => task.DownloadStatus, DownloadStatus.ServerUnreachable),
-                CancellationToken
-            );
-        var context = SetupJobContext(downloadTask.ToKey());
-        var startResult = Result.Fail("Download failed").Add503ServiceUnavailableError();
-        Mock.Mock<IDownloadManagerSettings>().Setup(x => x.DownloadSegments).Returns(4);
+        using var db = IDbContext;
+        var key = (await db.DownloadTaskMovieFile.SingleAsync(CancellationToken)).ToKey();
+        var context = SetupJobContext(key);
+        var startResult =
+            clientType == PlexDownloadClientType.Dash
+                ? Result.Fail(
+                    new ExceptionalError(new IOException("DASH output file is empty; the download produced no data."))
+                )
+                : Result.Fail("Download failed").Add503ServiceUnavailableError();
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<DeterminePlexDownloadClientCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok(PlexDownloadClientType.Direct));
-        Mock.Mock<IEventPublisher>()
-            .Setup(x => x.PublishAsync(It.IsAny<SendNotificationResult>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
+            .Setup(x => x.Send(It.IsAny<DeterminePlexDownloadClientCommand>(), CancellationToken.None))
+            .ReturnsAsync(Result.Ok(clientType));
+        var publisher = Mock.Mock<IEventPublisher>();
+        publisher
+            .Setup(x => x.PublishAsync(new SendNotificationResult(startResult), CancellationToken.None))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
         var downloadClientMock = Mock.Mock<IPlexDownloadClient>();
         downloadClientMock
-            .Setup(x => x.Start(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(startResult);
-        downloadClientMock.Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask);
+            .Setup(x => x.Start(key, CancellationToken.None))
+            .Returns(async () =>
+            {
+                (await db.SetDownloadStatus(key, DownloadStatus.Downloading, DownloadStatus.Queued)).ShouldBe(1);
+                (await db.SetDownloadStatus(key, persistedStatus, DownloadStatus.Downloading)).ShouldBe(1);
+                return startResult;
+            })
+            .Verifiable(Times.Once());
+        downloadClientMock.Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask).Verifiable(Times.Once());
         var downloadClientIndexMock = new Mock<IIndex<PlexDownloadClientType, IPlexDownloadClient>>();
-        downloadClientIndexMock.Setup(x => x[PlexDownloadClientType.Direct]).Returns(downloadClientMock.Object);
+        downloadClientIndexMock.Setup(x => x[clientType]).Returns(downloadClientMock.Object);
         var sut = Mock.Create<DownloadJob>(
             new NamedParameter("plexDownloadClientFactory", downloadClientIndexMock.Object)
         );
@@ -410,24 +422,24 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
         await sut.Execute(context);
 
         // Assert
-        context.Result.ShouldBeOfType<BackgroundJobResult>().Status.ShouldBe(JobStatus.Failed);
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x =>
-                    x.OnStatusChangedAsync(
-                        It.IsAny<DownloadTaskKey>(),
-                        It.IsAny<DownloadStatus>(),
-                        It.IsAny<Result>(),
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.Never()
-            );
+        var job = context.Result.ShouldBeOfType<BackgroundJobResult>();
+        job.Status.ShouldBe(JobStatus.Failed);
+        job.ErrorSummary.ShouldBe(startResult.Errors[0].Message);
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(persistedStatus);
+        downloadClientMock.Verify();
+        publisher.Verify();
+        publisher.VerifyNoOtherCalls();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ShouldRequestPausedAfterStoppingDashClient_WhenClientStartIsCancelled(bool shutdown)
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task ShouldRequestPausedAfterStoppingDashClient_WhenClientStartIsCancelled(
+        bool shutdown,
+        bool serverPaused
+    )
     {
         // Arrange
         await SetupDatabase(39394, config => config.MovieDownloadTasksCount = 1);
@@ -450,11 +462,25 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
             .Setup(x => x.Start(key, CancellationToken.None))
             .ReturnsAsync(ResultExtensions.TaskIsCancelled(nameof(DownloadJob)))
             .Verifiable(Times.Once());
-        client.InSequence(sequence).Setup(x => x.StopAsync()).ReturnsAsync(Result.Ok()).Verifiable(Times.Once());
+        client
+            .InSequence(sequence)
+            .Setup(x => x.StopAsync())
+            .Returns(async () =>
+            {
+                if (serverPaused)
+                    await IDbContext
+                        .PlexServers.Where(x => x.Id == key.PlexServerId)
+                        .ExecuteUpdateAsync(
+                            p => p.SetProperty(x => x.IsDownloadsPausedByUser, true),
+                            CancellationToken
+                        );
+                return Result.Ok();
+            })
+            .Verifiable(Times.Once());
         Mock.Mock<IHostApplicationLifetime>()
             .SetupGet(x => x.ApplicationStopping)
             .Returns(new CancellationToken(shutdown));
-        var expected = shutdown ? DownloadStatus.AutoPaused : DownloadStatus.Paused;
+        var expected = shutdown || serverPaused ? DownloadStatus.AutoPaused : DownloadStatus.Paused;
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .InSequence(sequence)
             .Setup(x => x.OnStatusChangedAsync(key, expected, CancellationToken.None))

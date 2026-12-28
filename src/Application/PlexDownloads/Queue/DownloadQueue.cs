@@ -296,7 +296,24 @@ public class DownloadQueue : IDownloadQueue
         if (_calendar.IsPausedBySchedule(current.MachineIdentifier, current.LocationTimeZone))
             return Result.Ok();
 
-        return await ScheduleDownloadWithCooldownAsync(nextTask, cancellationToken);
+        var scheduled = await ScheduleDownloadWithCooldownAsync(nextTask, cancellationToken);
+        if (scheduled.IsCancelledOrFailed)
+        {
+            // The worker may have consumed this server's deadline before selection reached a cooled sibling.
+            foreach (var sibling in downloadTasks.Flatten(x => x.Children))
+            {
+                if (
+                    sibling.IsDownloadable
+                    && sibling.Id != nextTask.Id
+                    && _retryCooldownUntil.TryGetValue(sibling.Id, out var until)
+                    && (nextRetryAt is null || until < nextRetryAt)
+                )
+                    nextRetryAt = until;
+            }
+            if (nextRetryAt is { } retry && (schedule.NextChangeAt is not { } edge || retry < edge))
+                _serverChecksAt[plexServerId] = retry;
+        }
+        return scheduled;
     }
 
     private async ValueTask<Result<DownloadTaskGeneric?>> ScheduleDownloadWithCooldownAsync(
