@@ -1,12 +1,44 @@
 namespace Reaparr.Application;
 
 /// <summary>Coordinates source and output paths for download writers, moves and destructive cleanup.</summary>
-public sealed class DownloadOutputPaths(IFile file)
+public sealed class DownloadOutputPaths
 {
+    private readonly IFile _file;
+    private readonly IDirectoryInfoFactory _directories;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, DownloadWriter?> _active = new(
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal
     );
+
+    public DownloadOutputPaths(IFile file, IDirectoryInfoFactory directories)
+    {
+        _file = file;
+        _directories = directories;
+    }
+
+    internal string GetIdentity(string path) => GetIdentity(_directories, path);
+
+    // Resolve parent links, not the file itself: moving or unlinking a file operates on its directory entry.
+    internal static string GetIdentity(IDirectoryInfoFactory directories, string path)
+    {
+        var file = Path.GetFullPath(path);
+        var parent = directories.New(Path.GetDirectoryName(file)!);
+        while (parent is not null)
+        {
+            if (parent.Exists && parent.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            {
+                var resolved = parent.ResolveLinkTarget(true)
+                    ?? throw new IOException($"Cannot resolve '{parent.FullName}'");
+                file = Path.GetFullPath(Path.Combine(resolved.FullName, Path.GetRelativePath(parent.FullName, file)));
+                parent = directories.New(resolved.FullName);
+            }
+            parent = parent.Parent;
+        }
+        return file;
+    }
+
+    internal bool PathsMatch(string first, string second) =>
+        _active.Comparer.Equals(GetIdentity(first), GetIdentity(second));
 
     private sealed class DownloadWriter(DownloadTaskKey key)
     {
@@ -24,7 +56,7 @@ public sealed class DownloadOutputPaths(IFile file)
         var paths = new HashSet<string>(_active.Comparer);
         if (!string.IsNullOrWhiteSpace(task.DownloadFilePath))
         {
-            var partial = Path.GetFullPath(task.DownloadFilePath);
+            var partial = GetIdentity(task.DownloadFilePath);
             paths.Add(partial);
             paths.Add(partial.RemoveReapTempSuffix());
 
@@ -39,11 +71,11 @@ public sealed class DownloadOutputPaths(IFile file)
                 await released.WaitAsync(cancellationToken);
         }
         if (!string.IsNullOrWhiteSpace(task.DestinationFilePath))
-            paths.Add(Path.GetFullPath(task.DestinationFilePath));
+            paths.Add(GetIdentity(task.DestinationFilePath));
         if (stagingPath is not null)
         {
-            paths.Add(Path.GetFullPath(stagingPath));
-            paths.Add(Path.GetFullPath(GetMoveStagingPath(task.DestinationDirectory, task.Id, overwrite: false)));
+            paths.Add(GetIdentity(stagingPath));
+            paths.Add(GetIdentity(GetMoveStagingPath(task.DestinationDirectory, task.Id, overwrite: false)));
         }
         return await TryReserveAsync(db, task, paths, cancellationToken, null, TryReserve(paths).Reservation);
     }
@@ -54,12 +86,12 @@ public sealed class DownloadOutputPaths(IFile file)
         CancellationToken cancellationToken
     )
     {
-        var partial = Path.GetFullPath(task.DownloadFilePath);
+        var partial = GetIdentity(task.DownloadFilePath);
         var paths = new HashSet<string>(_active.Comparer) { partial, partial.RemoveReapTempSuffix() };
         if (task.DirectDownloadSnapshot is { FileName.Length: > 0 } snapshot)
         {
-            paths.Add(Path.GetFullPath(snapshot.FileName));
-            paths.Add(Path.GetFullPath(snapshot.FileName + snapshot.DownloadingFileExtension));
+            paths.Add(GetIdentity(snapshot.FileName));
+            paths.Add(GetIdentity(snapshot.FileName + snapshot.DownloadingFileExtension));
         }
 
         return TryReserveAsync(db, task, paths, cancellationToken, null, TryReserve(paths, task.ToKey()).Reservation);
@@ -74,17 +106,17 @@ public sealed class DownloadOutputPaths(IFile file)
         HashSet<string>? reservedPaths
     )
     {
-        var partial = Path.GetFullPath(task.DownloadFilePath);
+        var partial = GetIdentity(task.DownloadFilePath);
         var paths = new HashSet<string>(_active.Comparer)
         {
             partial,
             partial.RemoveReapTempSuffix(),
-            Path.GetFullPath(task.GetLegacyPartialPath()),
+            GetIdentity(task.GetLegacyPartialPath()),
         };
         if (stagingPath is not null)
         {
-            paths.Add(Path.GetFullPath(stagingPath));
-            paths.Add(Path.GetFullPath(GetMoveStagingPath(task.DestinationDirectory, task.Id, overwrite: false)));
+            paths.Add(GetIdentity(stagingPath));
+            paths.Add(GetIdentity(GetMoveStagingPath(task.DestinationDirectory, task.Id, overwrite: false)));
         }
 
         // Selected siblings can share a source but have different staging files. Check each one's full
@@ -144,7 +176,7 @@ public sealed class DownloadOutputPaths(IFile file)
                 }
                 if (string.IsNullOrEmpty(directory) || owner.Name.TryClampDownloadFileName(directory) is not { } name)
                     continue;
-                var plain = Path.GetFullPath(Path.Combine(directory, name));
+                var plain = GetIdentity(Path.Combine(directory, name));
                 if (paths.Contains(plain) || paths.Contains(plain + FilePathExtensions.TempDownloadFileSuffix))
                     return null;
             }
@@ -169,8 +201,8 @@ public sealed class DownloadOutputPaths(IFile file)
 
             bool Exists(string candidate)
             {
-                var path = Path.GetFullPath(Path.Combine(directory, candidate));
-                return paths.Contains(path) && file.Exists(path);
+                var path = GetIdentity(Path.Combine(directory, candidate));
+                return paths.Contains(path) && _file.Exists(path);
             }
         }
 
@@ -382,7 +414,7 @@ public sealed class DownloadOutputPaths(IFile file)
     }
 
     internal IDisposable? TryReservePartial(string path) =>
-        TryReserve(new HashSet<string>(_active.Comparer) { Path.GetFullPath(path) }).Reservation;
+        TryReserve(new HashSet<string>(_active.Comparer) { GetIdentity(path) }).Reservation;
 
     private (IDisposable? Reservation, bool Busy) TryReserve(
         HashSet<string> paths,

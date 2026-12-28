@@ -48,7 +48,9 @@ public class CleanUpDownloadTaskFoldersMovieUnitTests : BaseCommandUnitTest<Clea
     [Arguments(DownloadStatus.Downloading)]
     [Arguments(DownloadStatus.Completed)]
     [Arguments(DownloadStatus.Deleted)]
-    public async Task ShouldRespectMovieSiblingStatusWhenCleaningMovie(DownloadStatus siblingStatus)
+    [Arguments(DownloadStatus.Downloading, true)]
+    [Arguments(DownloadStatus.Completed, true)]
+    public async Task ShouldRespectMovieSiblingStatusWhenCleaningMovie(DownloadStatus siblingStatus, bool alias = false)
     {
         // Arrange
         await SetupDatabase(63002, config => config.MovieDownloadTasksCount = 3);
@@ -67,7 +69,7 @@ public class CleanUpDownloadTaskFoldersMovieUnitTests : BaseCommandUnitTest<Clea
         target.DirectoryMeta.MovieFolder = "Movies/shared/file";
         target.DownloadStatus = DownloadStatus.Completed;
         sibling.DirectoryMeta.DownloadRootPath = Path.Combine(root, "Movies");
-        sibling.DirectoryMeta.MovieFolder = "shared/file";
+        sibling.DirectoryMeta.MovieFolder = alias ? "shared/./file" : "shared/file";
         sibling.DownloadStatus = siblingStatus;
         control.DirectoryMeta.DownloadRootPath = root;
         control.DirectoryMeta.MovieFolder = "Movies/control";
@@ -75,7 +77,8 @@ public class CleanUpDownloadTaskFoldersMovieUnitTests : BaseCommandUnitTest<Clea
         foreach (var file in movieFiles)
             dbContext.Entry(file).State = EntityState.Modified;
         await dbContext.SaveChangesAsync(CancellationToken);
-        target.DownloadDirectory.ShouldBe(sibling.DownloadDirectory);
+        (target.DownloadDirectory != sibling.DownloadDirectory).ShouldBe(alias);
+        Path.GetFullPath(target.DownloadDirectory).ShouldBe(Path.GetFullPath(sibling.DownloadDirectory));
         target.DownloadDirectory.ShouldNotBe(control.DownloadDirectory);
         SetupFileSystem(fs => fs.AddDirectory(target.DownloadDirectory));
 

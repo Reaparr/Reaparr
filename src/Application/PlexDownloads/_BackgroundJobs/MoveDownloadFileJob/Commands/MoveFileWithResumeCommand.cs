@@ -321,7 +321,7 @@ public class MoveFileWithResumeCommandHandler : ICommandHandler<MoveFileWithResu
         return Result.Ok();
     }
 
-    internal static bool PathsMatch(IPath path, string sourcePath, string targetPath)
+    private static bool PathsMatch(IPath path, string sourcePath, string targetPath)
     {
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         var source = path.GetFullPath(sourcePath);
@@ -331,27 +331,12 @@ public class MoveFileWithResumeCommandHandler : ICommandHandler<MoveFileWithResu
         if (!string.Equals(path.GetFileName(source), path.GetFileName(target), comparison))
             return false;
 
-        // A linked category root can make two different paths refer to the same entry. Unlinking either loses both.
-        return string.Equals(ResolveParents(source), ResolveParents(target), comparison);
-
-        string ResolveParents(string file)
-        {
-            var parent = path.FileSystem.DirectoryInfo.New(path.GetDirectoryName(file)!);
-            while (parent is not null)
-            {
-                if (parent.Exists && parent.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                {
-                    var resolved = parent.ResolveLinkTarget(true)
-                        ?? throw new IOException($"Cannot resolve '{parent.FullName}'");
-                    file = path.GetFullPath(
-                        path.Combine(resolved.FullName, path.GetRelativePath(parent.FullName, file))
-                    );
-                    parent = path.FileSystem.DirectoryInfo.New(resolved.FullName);
-                }
-                parent = parent.Parent;
-            }
-            return file;
-        }
+        var directories = path.FileSystem.DirectoryInfo;
+        return string.Equals(
+            DownloadOutputPaths.GetIdentity(directories, source),
+            DownloadOutputPaths.GetIdentity(directories, target),
+            comparison
+        );
     }
 
     private static Result CreateByteCountMismatchFailure(

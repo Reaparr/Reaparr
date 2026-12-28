@@ -478,6 +478,60 @@ public class MoveFileWithResumeCommandHandlerUnitTests : BaseUnitTest<MoveFileWi
     }
 
     [Test]
+    public async Task ShouldNotPublishShortStage_WhenLastProgressReportsAllBytes()
+    {
+        const string source = "/test/source.bin";
+        const string target = "/test/target.bin";
+        const string stage = "/test/.move.reaptemp";
+        var content = CreateBytes(8);
+        byte[] previous = [8, 7, 6, 5, 4, 3, 2, 1];
+        var fs = new MockFileSystem();
+        fs.AddFile(source, new MockFileData(content));
+        fs.AddFile(target, new MockFileData(previous));
+        var file = Mock.Mock<IFile>();
+        file.SetupGet(x => x.FileSystem).Returns(fs);
+        file.Setup(x => x.Exists(stage)).Returns(false);
+        file.Setup(x => x.Open(source, FileMode.Open, FileAccess.Read, FileShare.Read))
+            .Returns(() => fs.File.OpenRead(source));
+        Stream? output = null;
+        file.Setup(x => x.Open(stage, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+            .Returns(() =>
+            {
+                var stream = fs.File.Open(stage, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+                output = stream;
+                return stream;
+            });
+        var progress = new List<long>();
+        var command = new MoveFileWithResumeCommand
+        {
+            SourcePath = source,
+            TargetPath = target,
+            StagingPath = stage,
+            CurrentOffset = 0,
+            DataTotal = content.Length,
+            Progress = dto =>
+            {
+                progress.Add(dto.Transferred);
+                output!.SetLength(7);
+            },
+        };
+
+        var result = await Sut.ExecuteAsync(command, CancellationToken);
+
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        var error = result.Errors.ShouldHaveSingleItem();
+        error.Message.ShouldContain("Expected 8 bytes but transferred 7 bytes");
+        error.Message.ShouldContain(stage);
+        progress.ShouldBe([8L]);
+        (await fs.File.ReadAllBytesAsync(source, CancellationToken)).ShouldBe(content);
+        (await fs.File.ReadAllBytesAsync(target, CancellationToken)).ShouldBe(previous);
+        (await fs.File.ReadAllBytesAsync(stage, CancellationToken)).ShouldBe(content[..7]);
+        file.Verify(x => x.Move(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>()), Times.Never());
+        file.Verify(x => x.Delete(It.IsAny<string>()), Times.Never());
+    }
+
+    [Test]
     public async Task ShouldPreserveBothFiles_WhenResumeTargetIsLocked()
     {
         const string source = "/test/source.bin";
