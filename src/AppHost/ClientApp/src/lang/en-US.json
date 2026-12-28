@@ -1200,6 +1200,12 @@
 						"text": "If enabled, completed downloads will remain in the download folder and will not be moved to the destination folder."
 					}
 				},
+				"analytics-section": {
+					"reporting": {
+						"title": "Usage data and error reports",
+						"text": "Reaparr shares which features you use and technical details about errors to help diagnose problems. Turn this off to stop sharing these reports."
+					}
+				},
 				"debug-section": {
 					"debug-mode": {
 						"text": "Enabling debug mode will display more information than usual in various area of the user interface.",
@@ -1594,7 +1600,6 @@
 				"analytics": {
 					"header": "Analytics",
 					"label": "Share usage and error reports",
-					"description": "Help improve Reaparr by sharing anonymous usage data and error reports.",
 					"forced-off": "This setting is turned off by the REAPARR_DISABLE_TELEMETRY environment variable. Your saved preference is unchanged."
 				},
 				"network": {

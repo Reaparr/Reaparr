@@ -1195,6 +1195,12 @@
                         "text": "Wenn aktiviert, verbleiben abgeschlossene Downloads im Download-Ordner und werden nicht in den Zielordner verschoben."
                     }
                 },
+                "analytics-section": {
+                    "reporting": {
+                        "title": "Nutzungsdaten und Fehlerberichte",
+                        "text": "Reaparr übermittelt Informationen darüber, welche Funktionen du nutzt, sowie technische Details zu Fehlern, um Probleme zu untersuchen. Schalte diese Option aus, um keine solchen Berichte mehr zu senden."
+                    }
+                },
                 "debug-section": {
                     "debug-mode": {
                         "text": "Wenn Sie den Debug-Modus aktivieren, werden in verschiedenen Bereichen der Benutzeroberfläche mehr Informationen als gewöhnlich angezeigt.",
@@ -1589,7 +1595,6 @@
                 "analytics": {
                     "header": "Analyse",
                     "label": "Nutzungsdaten und Fehlerberichte teilen",
-                    "description": "Hilf mit, Reaparr zu verbessern, indem du anonyme Nutzungsdaten und Fehlerberichte teilst.",
                     "forced-off": "Die Umgebungsvariable REAPARR_DISABLE_TELEMETRY deaktiviert diese Einstellung. Deine gespeicherte Auswahl bleibt unverändert."
                 },
                 "network": {
