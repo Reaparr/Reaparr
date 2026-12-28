@@ -620,7 +620,7 @@ public class MoveDownloadFileFromFileTaskCommandHandler
             if (stopwatch.ElapsedMilliseconds > 1000)
             {
                 // ReSharper disable once TemplateIsNotCompileTimeConstantProblem
-                _log.Here().Debug(downloadTask.ToString());
+                _log.ForContext("DownloadProgress", true).Here().Debug(downloadTask.ToString());
                 var fileTransferProgress = downloadTask.ToFileTransferProgress();
                 progressChannel.Writer.TryWrite(fileTransferProgress);
                 stopwatch.Restart();
