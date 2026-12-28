@@ -56,7 +56,7 @@ describe('Half-hour download schedule', () => {
 			cy.getCy('schedule-limit-input').find('input').type('0');
 			cy.getCy('schedule-weekday-work-hours').click();
 			cy.contains('[role="alert"]', 'Enter a speed limit first.').should('be.visible');
-			cy.getCy('schedule-speed-required').should('be.visible');
+			cy.getCy('schedule-speed-required').scrollIntoView().should('be.visible');
 			cy.getCy('schedule-limit-input').find('input').clear().type('4000').blur();
 			cy.then(() => {
 				expect(committed.downloadManagerSettings.downloadSchedule.days).to.deep.equal({});
