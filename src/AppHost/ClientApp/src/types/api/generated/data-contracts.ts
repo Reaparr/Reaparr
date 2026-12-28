@@ -763,6 +763,8 @@ export interface GeneralSettingsDTO {
   hasBeenInvitedToDiscord: boolean;
   hideMediaFromOfflineServers: boolean;
   hideMediaFromOwnedServers: boolean;
+  shareUsageAndErrorReports: boolean;
+  telemetryDisabledByEnvironment: boolean;
   useLowQualityPosterImages: boolean;
 }
 

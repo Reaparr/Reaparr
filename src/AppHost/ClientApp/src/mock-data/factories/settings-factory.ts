@@ -51,6 +51,8 @@ export function generateSettingsModel({
 		},
 		generalSettings: {
 			firstTimeSetup: validConfig.firstTimeSetup,
+			shareUsageAndErrorReports: true,
+			telemetryDisabledByEnvironment: false,
 			activeAccountId: 0,
 			disableAnimatedBackground: true,
 			hideMediaFromOfflineServers: false,
