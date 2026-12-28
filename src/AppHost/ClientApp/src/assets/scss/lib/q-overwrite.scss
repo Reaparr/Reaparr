@@ -117,6 +117,23 @@ body {
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
 // * QNotify
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
+#q-notify[popover] {
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: transparent;
+  color: inherit;
+  pointer-events: none;
+}
+
+#q-notify .q-notifications__list {
+  position: fixed;
+  z-index: 10001; // Above dialogs and the Gantt tooltip in browsers without popovers.
+}
+
 .q-notification {
   border-radius: 8px;
   color: white;
