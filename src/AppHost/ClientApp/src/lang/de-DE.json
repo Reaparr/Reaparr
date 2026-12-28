@@ -1586,6 +1586,12 @@
                 "debug": {
                     "header": "Debug-Einstellungen"
                 },
+                "analytics": {
+                    "header": "Analyse",
+                    "label": "Nutzungsdaten und Fehlerberichte teilen",
+                    "description": "Hilf mit, Reaparr zu verbessern, indem du anonyme Nutzungsdaten und Fehlerberichte teilst.",
+                    "forced-off": "Die Umgebungsvariable REAPARR_DISABLE_TELEMETRY deaktiviert diese Einstellung. Deine gespeicherte Auswahl bleibt unverändert."
+                },
                 "network": {
                     "header": "Network & Reverse Proxy",
                     "hints": {

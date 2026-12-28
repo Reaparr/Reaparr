@@ -1591,6 +1591,12 @@
 				"debug": {
 					"header": "Debug Settings"
 				},
+				"analytics": {
+					"header": "Analytics",
+					"label": "Share usage and error reports",
+					"description": "Help improve Reaparr by sharing anonymous usage data and error reports.",
+					"forced-off": "This setting is turned off by the REAPARR_DISABLE_TELEMETRY environment variable. Your saved preference is unchanged."
+				},
 				"network": {
 					"header": "Network & Reverse Proxy",
 					"hints": {

@@ -43,6 +43,7 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 	const defaultState: SettingsModelDTO = {
 		generalSettings: {
 			activeAccountId: 0, firstTimeSetup: true, disableAnimatedBackground: false,
+			shareUsageAndErrorReports: true, telemetryDisabledByEnvironment: false,
 			hideMediaFromOfflineServers: false, hideMediaFromOwnedServers: false,
 			useLowQualityPosterImages: false, hasBeenInvitedToDiscord: false, hasAgreedToDisclaimer: false,
 		},

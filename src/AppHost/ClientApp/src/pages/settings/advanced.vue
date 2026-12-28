@@ -5,5 +5,6 @@
 		<NetworkSection />
 		<SetupSection />
 		<DebugSection />
+		<AnalyticsSection />
 	</QPage>
 </template>

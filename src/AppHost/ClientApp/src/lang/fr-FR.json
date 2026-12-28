@@ -1587,6 +1587,12 @@
                 "debug": {
                     "header": "Paramètres de débogage"
                 },
+                "analytics": {
+                    "header": "Analyses",
+                    "label": "Partager les données d’utilisation et les rapports d’erreur",
+                    "description": "Aidez à améliorer Reaparr en partageant des données d’utilisation anonymes et des rapports d’erreur.",
+                    "forced-off": "La variable d’environnement REAPARR_DISABLE_TELEMETRY désactive cette option. Votre préférence enregistrée reste inchangée."
+                },
                 "network": {
                     "header": "Network & Reverse Proxy",
                     "hints": {
