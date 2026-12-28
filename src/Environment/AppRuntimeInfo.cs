@@ -39,6 +39,9 @@ public class AppRuntimeInfo : IAppRuntimeInfo
     public bool IsUnmasked => IsTrue(GetEnvironmentVariable(EnvKeys.Unmasked));
 
     /// <inheritdoc/>
+    public bool IsTelemetryDisabled => IsTrue(GetEnvironmentVariable(EnvKeys.DisableTelemetry));
+
+    /// <inheritdoc/>
     public bool IsDevelopmentEnvironment => DotnetEnvironment == "Development";
 
     /// <inheritdoc/>

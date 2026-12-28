@@ -24,6 +24,7 @@ public static class SettingsModelToDTOMapper
         new()
         {
             FirstTimeSetup = dto.FirstTimeSetup,
+            ShareUsageAndErrorReports = dto.ShareUsageAndErrorReports,
             ActiveAccountId = dto.ActiveAccountId,
             DisableAnimatedBackground = dto.DisableAnimatedBackground,
             HideMediaFromOfflineServers = dto.HideMediaFromOfflineServers,
@@ -112,10 +113,10 @@ public static class SettingsModelToDTOMapper
 
     #region ToDTO
 
-    public static SettingsModelDTO ToDTO(this IUserSettings model) =>
+    public static SettingsModelDTO ToDTO(this IUserSettings model, bool telemetryDisabledByEnvironment = false) =>
         new()
         {
-            GeneralSettings = model.GeneralSettings.ToDTO(),
+            GeneralSettings = model.GeneralSettings.ToDTO(telemetryDisabledByEnvironment),
             DebugSettings = model.DebugSettings.ToDTO(),
             ConfirmationSettings = model.ConfirmationSettings.ToDTO(),
             DateTimeSettings = model.DateTimeSettings.ToDTO(),
@@ -126,10 +127,12 @@ public static class SettingsModelToDTOMapper
             NetworkSettings = model.NetworkSettings.ToDTO(),
         };
 
-    public static GeneralSettingsDTO ToDTO(this GeneralSettingsModule module) =>
+    public static GeneralSettingsDTO ToDTO(this GeneralSettingsModule module, bool telemetryDisabledByEnvironment = false) =>
         new()
         {
             FirstTimeSetup = module.FirstTimeSetup,
+            ShareUsageAndErrorReports = module.ShareUsageAndErrorReports,
+            TelemetryDisabledByEnvironment = telemetryDisabledByEnvironment,
             ActiveAccountId = module.ActiveAccountId,
             DisableAnimatedBackground = module.DisableAnimatedBackground,
             HideMediaFromOfflineServers = module.HideMediaFromOfflineServers,

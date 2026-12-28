@@ -9,6 +9,7 @@ public record GeneralSettingsModule
         new()
         {
             FirstTimeSetup = true,
+            ShareUsageAndErrorReports = true,
             ActiveAccountId = 0,
             DisableAnimatedBackground = false,
             HideMediaFromOfflineServers = false,
@@ -18,6 +19,12 @@ public record GeneralSettingsModule
         };
 
     public required bool FirstTimeSetup
+    {
+        get;
+        set => SetProperty(ref field, value);
+    } = true;
+
+    public bool ShareUsageAndErrorReports
     {
         get;
         set => SetProperty(ref field, value);

@@ -4,6 +4,8 @@ public interface IGeneralSettings
 {
     bool FirstTimeSetup { get; set; }
 
+    bool ShareUsageAndErrorReports { get; set; }
+
     int ActiveAccountId { get; set; }
 
     bool DisableAnimatedBackground { get; set; }

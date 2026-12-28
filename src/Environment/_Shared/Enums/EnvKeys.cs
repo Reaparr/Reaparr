@@ -17,6 +17,11 @@ public static class EnvKeys
     public const string Unmasked = "UNMASKED";
 
     /// <summary>
+    /// Overrides the saved usage and error reporting preference without changing it.
+    /// </summary>
+    public const string DisableTelemetry = "REAPARR_DISABLE_TELEMETRY";
+
+    /// <summary>
     /// Dumps all process environment variables at startup so deployment diagnostics can inspect configuration; it may expose secrets.
     /// </summary>
     public const string LogEnvironmentVariables = "LOG_ENV_VARS";

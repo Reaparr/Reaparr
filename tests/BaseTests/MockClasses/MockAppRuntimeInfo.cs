@@ -65,6 +65,7 @@ public class MockAppRuntimeInfo : IAppRuntimeInfo
 
     public string HeaderAuthTokenName { get; set; } = "X-Auth-User";
     public bool IsUnmasked { get; set; }
+    public bool IsTelemetryDisabled { get; set; }
 
     public LogEventLevel LogLevel { get; set; } = LogEventLevel.Debug;
     public bool IsAuthenticationDisabled { get; set; }
