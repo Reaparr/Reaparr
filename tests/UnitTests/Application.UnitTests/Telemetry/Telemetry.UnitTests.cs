@@ -1556,7 +1556,7 @@ public class TelemetryUnitTests : BaseUnitTest
     }
 
     [Test]
-    public async Task ShouldKeepStackTextLocal_WhenNestedCancellationHasNoRuntimeFrames()
+    public async Task ShouldKeepOnlyCallSites_WhenNestedCancellationHasNoRuntimeFrames()
     {
         // Arrange
         SetAppBuildInfo(build =>
@@ -1570,7 +1570,10 @@ public class TelemetryUnitTests : BaseUnitTest
             throw new TaskCanceledException("Cancelled");
         });
         var wrapper = new OperationCanceledException("Password=private", original);
-        ExceptionDispatchInfo.SetCurrentStackTrace(wrapper);
+        ExceptionDispatchInfo.SetRemoteStackTrace(
+            wrapper,
+            "private message\n   at Reaparr.Download.Run(String secret) in /private/server/Download.cs:line 10\n   at Polly.Timeout.Execute() in C:\\private\\Timeout.cs:line 23"
+        );
         var timeout = new TimeoutException("Timed out", wrapper);
         var failure = new AggregateException(new IOException(), timeout);
         var expectedStack = wrapper.StackTrace.ShouldNotBeNull();
@@ -1616,7 +1619,11 @@ public class TelemetryUnitTests : BaseUnitTest
         // Assert
         var properties = captured.ShouldNotBeNull();
         properties[TelemetryProperty.Stage].ShouldBe(nameof(TelemetryActivity.Download));
-        properties.ShouldNotContainKey("exception_stack_traces");
+        var trace = JsonSerializer.SerializeToElement(properties[TelemetryProperty.ExceptionStackTraces])
+            .EnumerateArray().Single();
+        trace.GetProperty("type").GetString().ShouldBe(typeof(OperationCanceledException).FullName);
+        trace.GetProperty("stack_trace").GetString().ShouldBe("Reaparr.Download.Run\nPolly.Timeout.Execute");
+        trace.GetRawText().ShouldNotContain("private");
         wrapper.StackTrace.ShouldBe(expectedStack);
         user.Verify();
         client.Verify();

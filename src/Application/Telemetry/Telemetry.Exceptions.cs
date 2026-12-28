@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using PostHog.Api;
 
 namespace Reaparr.Application;
@@ -59,16 +60,30 @@ public sealed partial class Telemetry
     // PDBs can come from a different OS than the running application.
     private static string SourceBasename(string path) => path[(Math.Max(path.LastIndexOf('/'), path.LastIndexOf('\\')) + 1)..];
 
+    // Text-only stacks can contain arbitrary messages, arguments and absolute paths. Keep only frame names.
+    [GeneratedRegex(@"^[ \t]*at[ \t]+([A-Za-z_][A-Za-z0-9_`+<>.]*\.[A-Za-z_<>][A-Za-z0-9_<>]*)\(", RegexOptions.Multiline)]
+    private static partial Regex StackFrameName();
+
     private static void AddExceptionDiagnostics(Exception exception, Dictionary<string, object> properties)
     {
         properties[TelemetryProperty.HResult] = exception.HResult;
         // Bound work on shared and aggregate causes to the native SDK's exception limits.
         var remaining = 50;
+        List<object>? traces = null;
         Visit(exception, 0);
+        if (traces is not null)
+            properties[TelemetryProperty.ExceptionStackTraces] = traces;
 
         void Visit(Exception current, int depth)
         {
             remaining--;
+            if (current.TargetSite is null && current.StackTrace is { Length: > 0 } text)
+            {
+                var stack = string.Join('\n', StackFrameName().Matches(text).Take(50).Select(match => match.Groups[1].Value));
+                if (stack.Length > 0)
+                    (traces ??= []).Add(new { type = current.GetType().FullName, stack_trace = stack });
+            }
+
             switch (current)
             {
                 case HttpRequestException request:
