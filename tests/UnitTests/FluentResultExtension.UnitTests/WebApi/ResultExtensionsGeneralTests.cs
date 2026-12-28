@@ -16,11 +16,12 @@ public class ResultExtensionsGeneralTests
         var cancelledResponse = cancelled.ToResultDTO();
 
         // Assert
-        (response.IsSuccess, response.StatusCode).ShouldBe((false, HttpCodes.Status408RequestTimeout));
+        (response.IsSuccess, response.StatusCode).ShouldBe((false, HttpCodes.Status504GatewayTimeout));
         response.Errors.Single().Message.ShouldBe("Plex request timed out");
         cancelled.IsCancelled.ShouldBeTrue();
         cancelledResponse.IsSuccess.ShouldBeFalse();
         cancelledResponse.StatusCode.ShouldNotBe(HttpCodes.Status408RequestTimeout);
+        cancelledResponse.StatusCode.ShouldNotBe(HttpCodes.Status504GatewayTimeout);
         cancelledResponse.Errors.Single().Message.ShouldBe("Cancelled by caller");
     }
 
