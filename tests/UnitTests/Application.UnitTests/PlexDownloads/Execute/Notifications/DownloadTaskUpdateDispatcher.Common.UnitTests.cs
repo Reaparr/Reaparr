@@ -822,6 +822,78 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldPublishSurvivingAncestorTotalsWithDeletedBranch_WhenRemovingOneEpisode(bool clear)
+    {
+        await SetupDatabase(84357, config =>
+        {
+            config.PlexTvShowLibraryCount = 1;
+            config.TvShowDownloadTasksCount = config.TvShowSeasonDownloadTasksCount = 1;
+            config.TvShowEpisodeDownloadTasksCount = 2;
+        });
+        using var db = IDbContext;
+        var show = await db.DownloadTaskTvShow.AsTracking().IncludeAll().SingleAsync(CancellationToken);
+        var season = show.Children.Single();
+        var episodes = season.Children.OrderBy(x => x.Id).ToArray();
+        var completed = episodes[0].Children.Single();
+        var queued = episodes[1].Children.Single();
+        episodes[0].DownloadStatus = completed.DownloadStatus = DownloadStatus.Completed;
+        completed.DataTotal = completed.DataReceived = 100;
+        queued.DataTotal = 300;
+        await db.SaveChangesAsync(CancellationToken);
+        var sut = Sut;
+        var hub = Mock.Mock<IDownloadHubService>();
+        DownloadPatchDTO[] updated = [];
+        hub.Setup(x =>
+                x.SendDownloadPatchAsync(
+                    show.PlexServerId,
+                    1,
+                    It.IsAny<IReadOnlyCollection<DownloadPatchDTO>>(),
+                    It.Is<IReadOnlyCollection<Guid>?>(ids =>
+                        ids != null && ids.SequenceEqual(new[] { episodes[0].Id })
+                    ),
+                    CancellationToken
+                )
+            )
+            .Callback<int, long, IReadOnlyCollection<DownloadPatchDTO>, IReadOnlyCollection<Guid>?, CancellationToken>(
+                (_, _, patches, _, _) => updated = patches.ToArray()
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        if (clear)
+        {
+            var result = await new ClearCompletedDownloadTasksByDownloadTaskKeyCommandHandler(db, sut).ExecuteAsync(
+                new ClearCompletedDownloadTasksByDownloadTaskKeyCommand([episodes[0].ToKey()]),
+                CancellationToken
+            );
+            (result.IsSuccess, result.Errors.Count, result.Value).ShouldBe((true, 0, 1));
+        }
+        else
+        {
+            var result = await new DeleteDownloadTasksByKeyCommandHandler(db, sut).ExecuteAsync(
+                new DeleteDownloadTasksByKeyCommand([episodes[0].ToKey()]),
+                CancellationToken
+            );
+            (result.IsSuccess, result.Errors.Count).ShouldBe((true, 0));
+        }
+
+        hub.Verify();
+        hub.VerifyNoOtherCalls();
+        updated.Select(x => x.Id).Order().ShouldBe(new[] { show.Id, season.Id }.Order());
+        updated.ShouldAllBe(x =>
+            x.Status == DownloadStatus.Queued && x.DataTotal == 300 && x.DataReceived == 0 && x.Percentage == 0
+        );
+        updated.Single(x => x.Id == season.Id).ParentId.ShouldBe(show.Id);
+        using var after = IDbContext;
+        var retained = await after.DownloadTaskTvShowEpisodeFile.SingleAsync(CancellationToken);
+        (retained.Id, retained.ParentId, retained.DataTotal, retained.DownloadStatus).ShouldBe(
+            (queued.Id, episodes[1].Id, 300L, DownloadStatus.Queued)
+        );
+    }
+
+    [Test]
     public async Task ShouldSupersedePendingAncestorTotals_WhenAnotherServerDelaysDeliveryDuringClear()
     {
         // Arrange
@@ -1200,14 +1272,24 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
     }
 
     [Test]
-    public async Task ShouldReleasePublicationGate_WhenPatchSendFails()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldReleasePublicationGate_WhenPatchSendFails(bool cancelled)
     {
-        // Arrange
-        await SetupDatabase(84338, config => config.MovieDownloadTasksCount = 1);
-        var movieFile = await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
-        var key = movieFile.ToKey();
-        Mock.Mock<IDownloadHubService>()
-            .Setup(x =>
+        await SetupDatabase(cancelled ? 84339 : 84338, config => config.MovieDownloadTasksCount = 1);
+        using var db = IDbContext;
+        var key = (await db.DownloadTaskMovieFile.SingleAsync(CancellationToken)).ToKey();
+        var root = (await db.DownloadTaskMovie.SingleAsync(CancellationToken)).ToKey();
+        var failure = new InvalidOperationException("send failed");
+        var published =
+            new List<(
+                int Server,
+                long Sequence,
+                IReadOnlyCollection<DownloadPatchDTO> Upserts,
+                IReadOnlyCollection<Guid>? Deleted
+            )>();
+        var hub = Mock.Mock<IDownloadHubService>();
+        hub.Setup(x =>
                 x.SendDownloadPatchAsync(
                     It.IsAny<int>(),
                     It.IsAny<long>(),
@@ -1216,8 +1298,16 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
                     It.IsAny<CancellationToken>()
                 )
             )
-            .Returns(Task.FromException(new InvalidOperationException("send failed")))
-            .Verifiable(Times.Once());
+            .Returns<int, long, IReadOnlyCollection<DownloadPatchDTO>, IReadOnlyCollection<Guid>?, CancellationToken>(
+                (server, sequence, upserts, deleted, _) =>
+                {
+                    published.Add((server, sequence, upserts, deleted));
+                    if (published.Count > 1)
+                        return Task.CompletedTask;
+                    return cancelled ? Task.FromCanceled(new CancellationToken(true)) : Task.FromException(failure);
+                }
+            )
+            .Verifiable(Times.Exactly(2));
         var sut = Sut;
 
         // Act
@@ -1232,56 +1322,27 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
             },
             cancellationToken: CancellationToken.None
         );
-        var snapshot = await sut.GetSnapshotAsync(CancellationToken.None);
+        (await db.DownloadTaskMovie.Where(x => x.Id == root.Id).ExecuteDeleteAsync(CancellationToken)).ShouldBe(1);
+        await sut.OnTasksDeletedAsync([root], [], CancellationToken)
+            .WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+        var snapshot = await sut.GetSnapshotAsync(CancellationToken);
 
-        // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(1);
-        snapshot.PatchSequenceByServer.ShouldBe(new Dictionary<int, long> { [key.PlexServerId] = 1 });
-        Mock.Mock<IDownloadHubService>().Verify();
-    }
-
-    [Test]
-    public async Task ShouldReleasePublicationGate_WhenPatchSendIsCancelled()
-    {
-        // Arrange
-        await SetupDatabase(84339, config => config.MovieDownloadTasksCount = 1);
-        var movieFile = await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
-        var key = movieFile.ToKey();
-        using var sendCancellation = new CancellationTokenSource();
-        await sendCancellation.CancelAsync();
-        Mock.Mock<IDownloadHubService>()
-            .Setup(x =>
-                x.SendDownloadPatchAsync(
-                    It.IsAny<int>(),
-                    It.IsAny<long>(),
-                    It.IsAny<IReadOnlyCollection<DownloadPatchDTO>>(),
-                    It.IsAny<IReadOnlyCollection<Guid>?>(),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.FromCanceled(sendCancellation.Token))
-            .Verifiable(Times.Once());
-        var sut = Sut;
-
-        // Act
-        var result = await sut.PersistProgressAsync(
-            key,
-            new DownloadTaskProgress
-            {
-                DataTotal = 100,
-                DataReceived = 25,
-                Percentage = 25,
-                DownloadSpeed = 5,
-            },
-            cancellationToken: CancellationToken.None
-        );
-        var snapshot = await sut.GetSnapshotAsync(CancellationToken.None);
-
-        // Assert
-        result.IsCancelled.ShouldBeTrue();
-        snapshot.PatchSequenceByServer.ShouldBe(new Dictionary<int, long> { [key.PlexServerId] = 1 });
-        Mock.Mock<IDownloadHubService>().Verify();
+        result.IsCancelled.ShouldBe(cancelled);
+        var error = result.Errors.Single().ShouldBeOfType<ExceptionalError>();
+        if (!cancelled)
+            error.Exception.ShouldBeSameAs(failure);
+        published.Select(x => (x.Server, x.Sequence)).ShouldBe([(key.PlexServerId, 1L), (key.PlexServerId, 2L)]);
+        published[0].Deleted.ShouldBeNull();
+        published[0].Upserts.Select(x => x.Id).Order().ShouldBe(new[] { key.Id, root.Id }.Order());
+        foreach (var upsert in published[0].Upserts)
+            (upsert.DataReceived, upsert.DataTotal, upsert.Percentage).ShouldBe((25L, 100L, 25m));
+        published[1].Upserts.ShouldBeEmpty();
+        published[1].Deleted.ShouldNotBeNull().ShouldBe([root.Id]);
+        snapshot.Downloads.ShouldBeEmpty();
+        snapshot.PatchSequenceByServer.ShouldBe(new Dictionary<int, long> { [key.PlexServerId] = 2 });
+        hub.Verify();
+        hub.VerifyNoOtherCalls();
     }
 
     [Test]
@@ -1456,7 +1517,7 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
     }
 
     [Test]
-    public async Task ShouldPublishLifecycleEventBeforeCancellableChannelWrite()
+    public async Task ShouldPublishLifecycleEventAndPatch_WhenCallerCancelsAfterCommit()
     {
         // Arrange
         await SetupDatabase(84341, config => config.MovieDownloadTasksCount = 1);
@@ -1495,8 +1556,39 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
             )
             .Verifiable(Times.Once());
 
-        // Act
-        await Sut.OnStatusChangedAsync(key, DownloadStatus.Downloading, cancellation.Token);
+        var published = new TaskCompletionSource<IReadOnlyCollection<DownloadPatchDTO>>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        Mock.Mock<IDownloadHubService>()
+            .Setup(x =>
+                x.SendDownloadPatchAsync(
+                    key.PlexServerId,
+                    It.IsAny<long>(),
+                    It.IsAny<IReadOnlyCollection<DownloadPatchDTO>>(),
+                    null,
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .Callback<int, long, IReadOnlyCollection<DownloadPatchDTO>, IReadOnlyCollection<Guid>?, CancellationToken>(
+                (_, _, patches, _, _) => published.TrySetResult(patches)
+            )
+            .Returns(Task.CompletedTask);
+        var dispatcher = Sut;
+        await dispatcher.StartAsync(CancellationToken.None);
+        try
+        {
+            // Act — telemetry cancels the caller between the root rollup and the UI update.
+            await dispatcher.OnStatusChangedAsync(key, DownloadStatus.Downloading, cancellation.Token);
+            cancellation.IsCancellationRequested.ShouldBeTrue();
+            var patches = await published.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+            patches.Count.ShouldBe(2);
+            patches.Single(x => x.Id == key.Id).Status.ShouldBe(DownloadStatus.Downloading);
+            patches.Single(x => x.Id == rootKey.Id).Status.ShouldBe(DownloadStatus.Downloading);
+        }
+        finally
+        {
+            await dispatcher.StopAsync(CancellationToken.None);
+        }
 
         lifecycleEvents.Count.ShouldBe(1);
         lifecycleEvents[0].Key.ShouldBe(rootKey);
@@ -1628,7 +1720,7 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
             statuses[key.Id] = DownloadStatus.Downloading;
 
         // Act
-        await sut.OnTasksDeletedAsync(deletedKeys, token);
+        await sut.OnTasksDeletedAsync(deletedKeys, [], token);
 
         // Assert
         dbContextCreations.ShouldBe(1);

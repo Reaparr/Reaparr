@@ -260,7 +260,9 @@ public class PausePlexServerDownloadsCommandUnitTests : BaseCommandUnitTest<Paus
     }
 
     [Test]
-    public async Task ShouldPauseServerAndStopEveryDownloadingJob_WhenMultipleDownloadsAreActive()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldPauseServerAndStopEveryDownloadingJob_WhenMultipleDownloadsAreActive(bool retry)
     {
         // Arrange
         await SetupDatabase(42217, config =>
@@ -273,7 +275,12 @@ public class PausePlexServerDownloadsCommandUnitTests : BaseCommandUnitTest<Paus
         var server = await db.PlexServers.AsNoTracking().SingleAsync(CancellationToken);
         var files = await db.DownloadTaskMovieFile.AsNoTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
         files.Count.ShouldBe(3);
-        server.IsDownloadsPausedByUser.ShouldBeFalse();
+        if (retry)
+            await db.PlexServers.ExecuteUpdateAsync(
+                p => p.SetProperty(x => x.IsDownloadsPausedByUser, true),
+                CancellationToken
+            );
+        (await db.IsDownloadsPausedByUser(server.Id)).ShouldBe(retry);
         var keys = files.Select(x => x.ToKey()).ToList();
         Mock.Mock<IDownloadTaskScheduler>()
             .Setup(x => x.GetCurrentlyDownloadingKeysByServer(server.Id))

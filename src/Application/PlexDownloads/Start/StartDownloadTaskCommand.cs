@@ -100,7 +100,7 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
             $"Start requested for download task {nextDownloadTaskKey.Id} ({nextDownloadTask.FileName})"
         );
 
-        var queuedWaitingTasks = new List<(DownloadTaskKey Key, DownloadStatus Status)>();
+        var queuedWaitingTasks = new List<(DownloadTaskKey Key, DownloadStatus Status, long? QueuedRevision)>();
 
         if (
             key.Type
@@ -128,7 +128,7 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
                 )
             )
             {
-                queuedWaitingTasks.Add((waitingTask.ToKey(), waitingTask.DownloadStatus));
+                queuedWaitingTasks.Add((waitingTask.ToKey(), waitingTask.DownloadStatus, null));
                 await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
                     waitingTask.ToKey(),
                     DownloadStatus.Queued,
@@ -169,11 +169,17 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
                     if (startResult.IsCancelledOrFailed)
                     {
                         if (wasPaused)
-                            queuedWaitingTasks.Add((nextDownloadTaskKey, downloadPreviousStatus));
+                            queuedWaitingTasks.Add((nextDownloadTaskKey, downloadPreviousStatus, null));
 
                         return (await RestoreQueuedTasks(queuedWaitingTasks, startResult)).LogIfFailed();
                     }
 
+                    // Another request may have admitted this key since the initial probe.
+                    alreadyDownloading = startResult.Successes.Any(x => x is DownloadJobAlreadyActive);
+                }
+
+                if (!alreadyDownloading)
+                {
                     var handoffResult = await Result.Try(async Task<Result> () =>
                     {
                         var activeDownloadKeys = await _downloadTaskScheduler.GetCurrentlyDownloadingKeysByServer(
@@ -215,7 +221,7 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
                         );
                         // A stale resume is a successful no-op; a failed rollup can follow a committed write.
                         if (committed && !alreadyDownloading)
-                            queuedWaitingTasks.Add((partKey, DownloadStatus.Paused));
+                            queuedWaitingTasks.Add((partKey, DownloadStatus.Paused, revision + 1));
                         if (!queueResult.IsCancelledOrFailed)
                             continue;
                         if (alreadyDownloading)
@@ -268,13 +274,13 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
     }
 
     private async Task<Result> RestoreQueuedTasks(
-        List<(DownloadTaskKey Key, DownloadStatus Status)> tasks,
+        List<(DownloadTaskKey Key, DownloadStatus Status, long? QueuedRevision)> tasks,
         Result result
     )
     {
-        foreach (var (key, status) in tasks)
+        foreach (var (key, status, queuedRevision) in tasks)
         {
-            var restore = await _downloadTaskUpdateDispatcher.RestoreQueuedTaskAsync(key, status);
+            var restore = await _downloadTaskUpdateDispatcher.RestoreQueuedTaskAsync(key, status, queuedRevision);
             if (restore.IsCancelledOrFailed)
                 result = Result.Merge(result, restore);
         }
@@ -285,7 +291,7 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
     private async Task<Result> UndoFailedHandoff(
         DownloadTaskKey startedKey,
         DownloadStatus previousStatus,
-        List<(DownloadTaskKey Key, DownloadStatus Status)> queuedWaitingTasks
+        List<(DownloadTaskKey Key, DownloadStatus Status, long? QueuedRevision)> queuedWaitingTasks
     )
     {
         // Request cancellation must not prevent stopping the job that this request just started.

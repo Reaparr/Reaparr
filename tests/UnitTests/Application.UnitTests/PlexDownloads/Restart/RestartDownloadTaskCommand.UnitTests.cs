@@ -709,6 +709,112 @@ public class RestartDownloadTaskCommandUnitTests : BaseCommandUnitTest<RestartDo
     }
 
     [Test]
+    public async Task ShouldLeaveBothPartsPaused_WhenFirstRestartCannotDeletePartialFile()
+    {
+        await SetupDatabase(72163, config =>
+        {
+            config.MovieCount = 1;
+            config.MovieDownloadTasksCount = 1;
+            config.IncludeMultiPartMovies = true;
+        });
+        using var db = IDbContext;
+        var movie = await db.DownloadTaskMovie.AsTracking().Include(x => x.Children).SingleAsync(CancellationToken);
+        movie.DownloadStatus = DownloadStatus.Paused;
+        var parts = movie.Children.OrderBy(x => x.Id).ToArray();
+        parts.Length.ShouldBe(2);
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var part = parts[i];
+            part.DownloadStatus = DownloadStatus.Paused;
+            part.FileName = $"old-{i}.mkv";
+            db.Entry(part).CurrentValues.SetValues(new { FileLocationUrl = $"/library/parts/{i + 1}/old.mkv" });
+            part.DataReceived = 16 + i;
+            part.DataTotal = 32;
+            var snapshot = InterruptedDownload();
+            part.DirectDownloadSnapshot = snapshot with
+            {
+                FileName = part.DownloadFilePath.RemoveReapTempSuffix(),
+                Urls = ["http://plex" + part.FileLocationUrl],
+                Chunks = [snapshot.Chunks.Single() with { Position = part.DataReceived }],
+            };
+        }
+        await db.SaveChangesAsync(CancellationToken);
+        db.ClearChangeTracker();
+        var keys = await db.GetDownloadableChildTaskKeys(movie.ToKey(), CancellationToken);
+        keys.Select(x => x.Id).Order().ShouldBe(parts.Select(x => x.Id));
+        var first = keys[0];
+        var failure = Result.Fail("Partial file is locked");
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher
+            .Setup(x => x.OnStatusChangedAsync(movie.ToKey(), DownloadStatus.Restarting, CancellationToken))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        Mock.Mock<IDownloadTaskScheduler>().Setup(x => x.IsDownloading(first, CancellationToken)).ReturnsAsync(false);
+        Mock.Mock<IMoveDownloadFileScheduler>()
+            .Setup(x => x.IsDownloadFileMoving(first, CancellationToken))
+            .ReturnsAsync(false);
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(new StopDownloadTaskCommand(first), CancellationToken))
+            .Returns(
+                (StopDownloadTaskCommand cmd, CancellationToken ct) =>
+                    Mock.Create<StopDownloadTaskCommandHandler>().ExecuteAsync(cmd, ct)
+            )
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x =>
+                x.Send(
+                    It.Is<DeleteDownloadTaskFilesCommand>(c =>
+                        c.SkipCompletedFiles
+                        && !c.PartialsOnly
+                        && !c.PreservePlainFile
+                        && c.Keys.SequenceEqual(new[] { first })
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(failure)
+            .Verifiable(Times.Once());
+
+        var result = await TestHandlerExecuteAsync(new RestartDownloadTaskCommand(movie.Id));
+
+        result.ShouldBeSameAs(failure);
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.ShouldHaveSingleItem().Message.ShouldBe("Partial file is locked");
+        var saved = await db.DownloadTaskMovieFile.OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+        saved
+            .Select(x =>
+                (x.ToKey(), x.ParentId, x.DownloadStatus, x.FileName, x.FileLocationUrl, x.DataReceived, x.DataTotal)
+            )
+            .ShouldBe(
+                parts.Select(x =>
+                    (
+                        x.ToKey(),
+                        x.ParentId,
+                        x.DownloadStatus,
+                        x.FileName,
+                        x.FileLocationUrl,
+                        x.DataReceived,
+                        x.DataTotal
+                    )
+                )
+            );
+        foreach (var part in saved)
+        {
+            var snapshot = part.DirectDownloadSnapshot.ShouldNotBeNull();
+            snapshot.FileName.ShouldBe(part.DownloadFilePath.RemoveReapTempSuffix());
+            snapshot.Urls.ShouldBe(["http://plex" + part.FileLocationUrl]);
+            snapshot.Chunks.ShouldHaveSingleItem().Position.ShouldBe(part.DataReceived);
+        }
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+        dispatcher.Verify();
+        dispatcher.VerifyNoOtherCalls();
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldEmitImmediateQueuedPatchAndAdvanceRevision_WhenRestartingSinglePartWithPausedSibling()
     {
         // Arrange

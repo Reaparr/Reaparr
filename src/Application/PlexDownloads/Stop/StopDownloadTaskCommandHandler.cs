@@ -139,7 +139,12 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
                                         or DownloadStatus.Restarting
                                 || (
                                     downloadTask.DataReceived == 0
-                                    && (!isDownloading || status == DownloadStatus.Queued)
+                                    // Cancellation during URL lookup can pause a queued restart before any write.
+                                    && (
+                                        !isDownloading
+                                        || status == DownloadStatus.Queued
+                                        || downloadTask.DownloadStatus == DownloadStatus.Queued
+                                    )
                                     && status.Value.ToDownloadTaskPhase() != DownloadTaskPhase.FileTransfer
                                 )
                             ),

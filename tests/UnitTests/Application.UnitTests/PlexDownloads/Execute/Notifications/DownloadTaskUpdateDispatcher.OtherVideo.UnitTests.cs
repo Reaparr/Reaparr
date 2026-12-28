@@ -3,6 +3,58 @@ namespace Reaparr.Application.UnitTests;
 public class DownloadTaskUpdateDispatcherOtherVideoUnitTests : BaseUnitTest<DownloadTaskUpdateDispatcher>
 {
     [Test]
+    public async Task ShouldDropOnlyTheMissingSourceLink_WhenAnotherLibraryHasTheSameRatingKey()
+    {
+        await SetupDatabase(88004, c =>
+        {
+            c.PlexOtherVideoLibraryCount = 2;
+            c.OtherVideoCount = 2;
+        });
+        using var db = IDbContext;
+        var catalog = await db
+            .PlexOtherVideos.OrderBy(x => x.PlexLibraryId)
+            .ThenBy(x => x.Id)
+            .ToArrayAsync(CancellationToken);
+        catalog.Length.ShouldBe(4);
+        var retained = catalog[0];
+        var removed = catalog[1];
+        var other = catalog[2];
+        other.PlexLibraryId.ShouldNotBe(removed.PlexLibraryId);
+        var tasks = FakeData.GetDownloadTaskOtherVideo(new Seed(88005)).Generate(2);
+        tasks.SetRelationshipIds(retained.PlexServerId, retained.PlexLibraryId);
+        for (var i = 0; i < tasks.Count; i++)
+            tasks[i].UpdateInitProperty(nameof(DownloadTaskOtherVideo.PlexApiRatingKey), catalog[i].PlexApiRatingKey);
+        db.DownloadTaskOtherVideos.AddRange(tasks);
+        await db.SaveChangesAsync(CancellationToken);
+        (await db.PlexOtherVideos.Where(x => x.Id == removed.Id).ExecuteDeleteAsync(CancellationToken)).ShouldBe(1);
+        (
+            await db
+                .PlexOtherVideos.Where(x => x.Id == other.Id)
+                .ExecuteUpdateAsync(
+                    s => s.SetProperty(x => x.PlexApiRatingKey, removed.PlexApiRatingKey),
+                    CancellationToken
+                )
+        ).ShouldBe(1);
+
+        var snapshot = await Sut.GetSnapshotAsync(CancellationToken);
+
+        var server = snapshot.Downloads.Single();
+        (server.Id, server.DownloadableTasksCount).ShouldBe((retained.PlexServerId, 2));
+        server.Downloads.Select(x => x.Id).Order().ShouldBe(tasks.Select(x => x.Id).Order());
+        foreach (var task in tasks)
+        {
+            var root = server.Downloads.Single(x => x.Id == task.Id);
+            var file = root.Children.Single();
+            file.Id.ShouldBe(task.Children.Single().Id);
+            (int? MediaId, int? LibraryId) source =
+                task.Id == tasks[0].Id ? (retained.Id, retained.PlexLibraryId) : (null, null);
+            (root.MediaId, root.PlexLibraryId).ShouldBe(source);
+            (file.MediaId, file.PlexLibraryId).ShouldBe(source);
+            (root.Status, file.Status).ShouldBe((DownloadStatus.Queued, DownloadStatus.Queued));
+        }
+    }
+
+    [Test]
     [Arguments(DownloadStatus.Downloading, false)]
     [Arguments(DownloadStatus.MovePaused, false)]
     [Arguments(DownloadStatus.Queued, true)]

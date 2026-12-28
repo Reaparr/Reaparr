@@ -80,7 +80,7 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
             };
         }
 
-        var activeDownloadTasks = new List<DownloadTaskKey>();
+        var activeDownloadTasks = new Queue<DownloadTaskKey>();
         var fileTransferTasks = new Queue<DownloadTaskKey>();
         var activeMoves = new Queue<DownloadTaskKey>();
 
@@ -99,7 +99,7 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
             if (current is null or DownloadStatus.Completed or DownloadStatus.MoveFinished)
                 return;
 
-            if (current.Value.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer)
+            if (!command.DownloadOnly && current.Value.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer)
                 fileTransferTasks.Enqueue(downloadTaskKey);
         }
 
@@ -121,7 +121,13 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
                 continue;
 
             // A manually paused file must not become eligible for automatic resume on startup.
-            if (command.AutoPause && downloadTask.DownloadStatus is DownloadStatus.Paused or DownloadStatus.MovePaused)
+            if (
+                command.AutoPause
+                && downloadTask.DownloadStatus
+                    is DownloadStatus.Paused
+                        or DownloadStatus.MovePaused
+                        or DownloadStatus.Stopped
+            )
                 continue;
 
             _log.Here()
@@ -130,7 +136,8 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
             var phase = downloadTask.DownloadTaskPhase;
             if (phase == DownloadTaskPhase.FileTransfer)
             {
-                fileTransferTasks.Enqueue(downloadTaskKey);
+                if (!command.DownloadOnly)
+                    fileTransferTasks.Enqueue(downloadTaskKey);
                 continue;
             }
 
@@ -138,7 +145,7 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
             {
                 if (await _downloadTaskScheduler.IsDownloading(downloadTaskKey, cancellationToken))
                 {
-                    activeDownloadTasks.Add(downloadTaskKey);
+                    activeDownloadTasks.Enqueue(downloadTaskKey);
                     continue;
                 }
             }
@@ -168,23 +175,22 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
             return Result.Ok();
         }
 
-        foreach (var task in activeDownloadTasks)
+        // Either worker can wake the move queue. Drain waiting transfers before each interruption,
+        // including downloads that finished while we were stopping them.
+        while (fileTransferTasks.Count != 0 || activeDownloadTasks.Count != 0 || activeMoves.Count != 0)
         {
-            var stop = await StopDownloadAsync(task, knownActive: true);
-            if (stop.IsCancelledOrFailed)
+            if (fileTransferTasks.Count == 0 && activeDownloadTasks.TryDequeue(out var activeDownload))
             {
-                RecordFailure(stop);
-                if (stop.IsCancelled)
-                    return await FinishAsync(continueMoveQueue);
+                var interruption = await StopDownloadAsync(activeDownload, knownActive: true);
+                if (interruption.IsCancelledOrFailed)
+                {
+                    RecordFailure(interruption);
+                    if (interruption.IsCancelled)
+                        return await FinishAsync(continueMoveQueue);
+                }
+                continue;
             }
-        }
 
-        if (command.DownloadOnly)
-            return await FinishAsync(false);
-
-        // Interrupting a move runs its queue continuation. Pause waiting siblings before releasing that worker.
-        while (fileTransferTasks.Count != 0 || activeMoves.Count != 0)
-        {
             var moving = fileTransferTasks.Count == 0;
             var task = moving ? activeMoves.Dequeue() : fileTransferTasks.Dequeue();
             var status = await _dbContext.GetDownloadStatusAsync(task);
@@ -250,7 +256,7 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
             await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
                 task,
                 command.AutoPause ? DownloadStatus.AutoMovePaused : DownloadStatus.MovePaused,
-                moving ? CancellationToken.None : cancellationToken
+                CancellationToken.None
             );
             continueMoveQueue = true;
         }

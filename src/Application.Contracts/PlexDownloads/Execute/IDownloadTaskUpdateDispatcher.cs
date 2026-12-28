@@ -29,9 +29,13 @@ public interface IDownloadTaskUpdateDispatcher
     );
 
     /// <summary>
-    /// Retires deleted download task nodes once and dispatches one batched deletion patch per server.
+    /// Publishes deletions and refreshed rollups for surviving parents in one patch per server.
     /// </summary>
-    Task OnTasksDeletedAsync(IReadOnlyCollection<DownloadTaskKey> keys, CancellationToken cancellationToken = default);
+    Task OnTasksDeletedAsync(
+        IReadOnlyCollection<DownloadTaskKey> keys,
+        IReadOnlyCollection<DownloadTaskKey> survivingParents,
+        CancellationToken cancellationToken = default
+    );
 
     long GetLifecycleRevision(Guid nodeId);
 
@@ -41,9 +45,9 @@ public interface IDownloadTaskUpdateDispatcher
     Task<(bool Committed, Result Outcome)> QueuePausedPartAsync(DownloadTaskKey key, long revision);
 
     /// <summary>
-    /// Rolls back a provisional queue entry only while the file is still queued.
+    /// Restores a provisional queue entry, matching the committed revision for a guarded multipart resume.
     /// </summary>
-    Task<Result> RestoreQueuedTaskAsync(DownloadTaskKey key, DownloadStatus previousStatus);
+    Task<Result> RestoreQueuedTaskAsync(DownloadTaskKey key, DownloadStatus previousStatus, long? queuedRevision);
 
     /// <summary>
     /// Records a verified move and reports the committed transition separately from follow-up failures.

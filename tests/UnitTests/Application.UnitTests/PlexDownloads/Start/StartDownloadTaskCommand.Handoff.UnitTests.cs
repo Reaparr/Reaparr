@@ -155,11 +155,14 @@ public class StartDownloadTaskCommandHandoffUnitTests : BaseCommandUnitTest<Star
     [Arguments(false, false, true)]
     [Arguments(true, false, false)]
     [Arguments(false, false, false, true)]
+    [Arguments(false, true, false, true)]
+    [Arguments(false, false, false, false, true)]
     public async Task ShouldUndoOnlyNewStarts_WhenQueueingPausedSiblingFails(
         bool alreadyDownloading,
         bool failedAfterWrite,
         bool cancelled,
-        bool concurrentResume = false
+        bool concurrentResume = false,
+        bool admittedDuringStart = false
     )
     {
         // Arrange
@@ -177,7 +180,11 @@ public class StartDownloadTaskCommandHandoffUnitTests : BaseCommandUnitTest<Star
         await db.SetDownloadStatus(started, DownloadStatus.Paused);
         await db.SetDownloadStatus(sibling, DownloadStatus.Paused);
         var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
-        dispatcher.Setup(x => x.GetLifecycleRevision(sibling.Id)).Returns(7L).Verifiable(Times.Once());
+        using var realDispatcher = Mock.Create<DownloadTaskUpdateDispatcher>();
+        await realDispatcher.OnStatusChangedAsync(sibling, DownloadStatus.Paused, CancellationToken);
+        var revision = realDispatcher.GetLifecycleRevision(sibling.Id);
+        revision.ShouldBe(1L);
+        dispatcher.Setup(x => x.GetLifecycleRevision(sibling.Id)).Returns(revision).Verifiable(Times.Once());
         dispatcher
             .Setup(x =>
                 x.OnStatusChangedAsync(
@@ -190,22 +197,21 @@ public class StartDownloadTaskCommandHandoffUnitTests : BaseCommandUnitTest<Star
                 (key, status, _) => db.SetDownloadStatus(key, status)
             );
         dispatcher
-            .Setup(x => x.RestoreQueuedTaskAsync(sibling, DownloadStatus.Paused))
-            .Returns(async () =>
-            {
-                (await db.SetDownloadStatus(sibling, DownloadStatus.Paused, DownloadStatus.Queued)).ShouldBe(1);
-                return Result.Ok();
-            })
+            .Setup(x => x.RestoreQueuedTaskAsync(sibling, DownloadStatus.Paused, revision + 1))
+            .Returns(() => realDispatcher.RestoreQueuedTaskAsync(sibling, DownloadStatus.Paused, revision + 1))
             .Verifiable(failedAfterWrite ? Times.Once() : Times.Never());
         var failure = cancelled ? ResultExtensions.TaskIsCancelled("Queue part") : Result.Fail("Queue part failed");
         dispatcher
-            .Setup(x => x.QueuePausedPartAsync(sibling, 7L))
+            .Setup(x => x.QueuePausedPartAsync(sibling, revision))
             .Returns(async () =>
             {
                 (await db.GetDownloadStatusAsync(started)).ShouldBe(DownloadStatus.Queued);
                 (await db.GetDownloadStatusAsync(sibling)).ShouldBe(DownloadStatus.Paused);
                 if (failedAfterWrite || concurrentResume)
-                    await db.SetDownloadStatus(sibling, DownloadStatus.Queued);
+                {
+                    var queued = await realDispatcher.QueuePausedPartAsync(sibling, revision);
+                    (queued.Committed, queued.Outcome.IsSuccess).ShouldBe((true, true));
+                }
                 return (failedAfterWrite, failure);
             })
             .Verifiable(Times.Once());
@@ -218,8 +224,13 @@ public class StartDownloadTaskCommandHandoffUnitTests : BaseCommandUnitTest<Star
         {
             scheduler
                 .Setup(x => x.StartDownloadTaskJob(started, CancellationToken))
-                .ReturnsAsync(Result.Ok())
+                .ReturnsAsync(
+                    admittedDuringStart ? Result.Ok().WithSuccess(new DownloadJobAlreadyActive()) : Result.Ok()
+                )
                 .Verifiable(Times.Once());
+        }
+        if (!alreadyDownloading && !admittedDuringStart)
+        {
             scheduler
                 .Setup(x => x.GetCurrentlyDownloadingKeysByServer(parent.PlexServerId))
                 .ReturnsAsync([started])
@@ -241,7 +252,16 @@ public class StartDownloadTaskCommandHandoffUnitTests : BaseCommandUnitTest<Star
                         true
                     )
                 )
-                .ReturnsAsync(Result.Ok())
+                .Returns(async () =>
+                {
+                    if (failedAfterWrite && concurrentResume)
+                    {
+                        await realDispatcher.OnStatusChangedAsync(sibling, DownloadStatus.Paused, CancellationToken);
+                        await realDispatcher.OnStatusChangedAsync(sibling, DownloadStatus.Queued, CancellationToken);
+                        realDispatcher.GetLifecycleRevision(sibling.Id).ShouldBe(revision + 3);
+                    }
+                    return Result.Ok();
+                })
                 .Verifiable(Times.Once());
         }
 
@@ -253,7 +273,7 @@ public class StartDownloadTaskCommandHandoffUnitTests : BaseCommandUnitTest<Star
         result.IsCancelled.ShouldBe(cancelled);
         result.Errors.Single().ShouldBeSameAs(failure.Errors.Single());
         (await db.GetDownloadStatusAsync(started)).ShouldBe(
-            alreadyDownloading ? DownloadStatus.Queued : DownloadStatus.Paused
+            alreadyDownloading || admittedDuringStart ? DownloadStatus.Queued : DownloadStatus.Paused
         );
         (await db.GetDownloadStatusAsync(sibling)).ShouldBe(
             concurrentResume ? DownloadStatus.Queued : DownloadStatus.Paused

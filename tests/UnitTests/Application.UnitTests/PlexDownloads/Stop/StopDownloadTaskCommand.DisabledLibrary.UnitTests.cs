@@ -91,9 +91,11 @@ public class StopDownloadTaskCommandDisabledLibraryUnitTests : BaseCommandUnitTe
     [Arguments(DownloadStatus.Restarting)]
     [Arguments(DownloadStatus.Queued)]
     [Arguments(DownloadStatus.Queued, true)]
+    [Arguments(DownloadStatus.Queued, true, true)]
     public async Task ShouldRemoveOnlyPartialBytes_WhenStoppingAgainAfterCompletion(
         DownloadStatus nextStatus,
-        bool scheduled = false
+        bool scheduled = false,
+        bool pauseBeforeWriting = false
     )
     {
         await SetupDatabase(33009, config => config.MovieDownloadTasksCount = 1);
@@ -115,12 +117,22 @@ public class StopDownloadTaskCommandDisabledLibraryUnitTests : BaseCommandUnitTe
         dispatcher
             .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Stopped, CancellationToken))
             .Returns(Task.CompletedTask)
-            .Verifiable(Times.Exactly(2));
+            .Verifiable(Times.Exactly(pauseBeforeWriting ? 1 : 2));
         var executor = Mock.Mock<ICommandExecutor>();
+        if (pauseBeforeWriting)
+            dispatcher
+                .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Stopped, CancellationToken.None))
+                .Returns(Task.CompletedTask)
+                .Verifiable(Times.Once());
         executor
             .Setup(x =>
                 x.Send(
-                    It.Is<DeleteDownloadTaskFilesCommand>(c => c.Keys.SequenceEqual(new[] { key })),
+                    It.Is<DeleteDownloadTaskFilesCommand>(c =>
+                        c.SkipCompletedFiles
+                        && !c.PartialsOnly
+                        && c.PreservePlainFile
+                        && c.Keys.SequenceEqual(new[] { key })
+                    ),
                     CancellationToken
                 )
             )
@@ -147,7 +159,12 @@ public class StopDownloadTaskCommandDisabledLibraryUnitTests : BaseCommandUnitTe
         scheduler.Setup(x => x.IsDownloading(key, CancellationToken)).ReturnsAsync(scheduled);
         scheduler
             .Setup(x => x.StopDownloadTaskJob(key, CancellationToken, true))
-            .ReturnsAsync(Result.Ok())
+            .Returns(async () =>
+            {
+                if (pauseBeforeWriting)
+                    (await db.SetDownloadStatus(key, DownloadStatus.Paused)).ShouldBe(1);
+                return Result.Ok();
+            })
             .Verifiable(scheduled ? Times.Once() : Times.Never());
 
         var again = await TestHandlerExecuteAsync(new StopDownloadTaskCommand(key));
@@ -162,6 +179,8 @@ public class StopDownloadTaskCommandDisabledLibraryUnitTests : BaseCommandUnitTe
         dispatcher.Verify();
         executor.Verify();
         executor.VerifyNoOtherCalls();
+        dispatcher.VerifyNoOtherCalls();
+        Mock.Mock<IMoveDownloadFileQueue>().VerifyNoOtherCalls();
     }
 
     [Test]
