@@ -430,11 +430,16 @@ public class UpdatePlexServerConnectionEndpointUnitTests
     }
 
     [Test]
-    [Arguments(true, true)]
-    [Arguments(false, true)]
-    [Arguments(true, false)]
-    [Arguments(false, false)]
-    public async Task ShouldKeepOnlyStatusForUnchangedUrls_WhenUpdatingCustomConnection(bool changeUrl, bool hasStatus)
+    [Arguments(true, true, false)]
+    [Arguments(true, true, true)]
+    [Arguments(false, true, false)]
+    [Arguments(true, false, false)]
+    [Arguments(false, false, false)]
+    public async Task ShouldKeepOnlyStatusForUnchangedUrls_WhenUpdatingCustomConnection(
+        bool changeUrl,
+        bool hasStatus,
+        bool pathOnly
+    )
     {
         // Arrange
         await SetupDatabase(44805, config =>
@@ -448,7 +453,16 @@ public class UpdatePlexServerConnectionEndpointUnitTests
         var control = connections[1];
         await dbContext
             .PlexServerConnections.Where(x => x.Id == target.Id)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.IsCustom, true), CancellationToken);
+            .ExecuteUpdateAsync(
+                setters =>
+                    setters
+                        .SetProperty(x => x.IsCustom, true)
+                        .SetProperty(x => x.Protocol, "https")
+                        .SetProperty(x => x.Address, "proxy.example.com")
+                        .SetProperty(x => x.Port, 32400)
+                        .SetProperty(x => x.Url, "https://proxy.example.com:32400/plex-a"),
+                CancellationToken
+            );
         await dbContext
             .PlexServers.IgnoreIsEnabledFilter()
             .Where(x => x.Id == target.PlexServerId)
@@ -487,15 +501,16 @@ public class UpdatePlexServerConnectionEndpointUnitTests
         selectedBefore.IsSuccess.ShouldBeTrue();
         selectedBefore.Errors.Count.ShouldBe(0);
         selectedBefore.Value.Id.ShouldBe(hasStatus ? target.Id : control.Id);
-        var expectedUrl = changeUrl ? "https://replacement.example.com:32400" : target.Url;
+        var address = changeUrl && !pathOnly ? "replacement.example.com" : "proxy.example.com";
+        var expectedUrl = $"https://{address}:32400/{(pathOnly ? "plex-b" : "plex-a")}";
         var request = new UpdatePlexServerConnectionEndpointRequest
         {
             Id = target.Id,
             PlexServerId = target.PlexServerId,
             Url = $" {expectedUrl} ",
-            Protocol = changeUrl ? "https" : target.Protocol,
-            Address = changeUrl ? "replacement.example.com" : target.Address,
-            Port = changeUrl ? 32400 : target.Port,
+            Protocol = "https",
+            Address = address,
+            Port = 32400,
         };
 
         // Act

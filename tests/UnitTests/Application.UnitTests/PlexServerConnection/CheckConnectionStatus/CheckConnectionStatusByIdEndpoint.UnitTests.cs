@@ -498,6 +498,72 @@ public class CheckConnectionStatusByIdEndpointUnitTests
     }
 
     [Test]
+    public async Task ShouldPreserveStoredHealthAndReportCancellation_WhenProbeReturnsCancelled()
+    {
+        await SetupDatabase(57246, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexServerConnectionPerServerCount = 1;
+        });
+        using var db = IDbContext;
+        var before = await db.PlexServerStatuses.SingleAsync(CancellationToken);
+        var connectionId = before.PlexServerConnectionId;
+        var cancelled = ResultExtensions.TaskIsCancelled("ExecuteAsync").ToResult<PlexServerStatus>();
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(new CheckConnectionStatusByIdCommand(connectionId), CancellationToken))
+            .ReturnsAsync(cancelled)
+            .Verifiable(Times.Once());
+        var telemetry = Mock.Mock<ITelemetry>();
+        telemetry.Setup(x => x.ConnectionCheckFinished(connectionId, cancelled)).Verifiable(Times.Once());
+
+        var response = await TestEndpointHandleAsync(
+            new CheckConnectionStatusByIdRequest(connectionId),
+            RegisterPublisher
+        );
+
+        response.IsValid.ShouldBeTrue();
+        response.StatusCode.ShouldBe(StatusCodes.Status500InternalServerError);
+        var body = (
+            await JsonSerializer.DeserializeAsync<BaseResultDTO>(
+                response.Endpoint.HttpContext.Response.Body,
+                DefaultJsonSerializerOptions.ConfigStandard,
+                CancellationToken
+            )
+        ).ShouldNotBeNull();
+        body.StatusCode.ShouldBe(StatusCodes.Status500InternalServerError);
+        body.IsSuccess.ShouldBeFalse();
+        body.Errors.Single().Message.ShouldBe(cancelled.Errors.Single().Message);
+        body.Successes.ShouldBeEmpty();
+        using var verify = IDbContext;
+        var saved = await verify.PlexServerStatuses.SingleAsync(CancellationToken);
+        (
+            saved.Id,
+            saved.PlexServerId,
+            saved.PlexServerConnectionId,
+            saved.IsSuccessful,
+            saved.StatusCode,
+            saved.StatusMessage,
+            saved.LastChecked
+        ).ShouldBe(
+            (
+                before.Id,
+                before.PlexServerId,
+                connectionId,
+                before.IsSuccessful,
+                before.StatusCode,
+                before.StatusMessage,
+                before.LastChecked
+            )
+        );
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+        telemetry.Verify();
+        telemetry.VerifyNoOtherCalls();
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldEmitConnectionTelemetryOnce_WhenManualCheckFails()
     {
         // Arrange
@@ -634,7 +700,11 @@ public class CheckConnectionStatusByIdEndpointUnitTests
             );
             result.IsFailed.ShouldBeTrue();
             result.Has404NotFoundError().ShouldBeTrue();
-            result.Errors.Count.ShouldBe(1);
+            result
+                .Errors.Single()
+                .Message.ShouldBe(
+                    $"The entity of type PlexServer with id {connection.PlexServerId} could not be found"
+                );
             result.ValueOrDefault.ShouldBeNull();
         }
         else

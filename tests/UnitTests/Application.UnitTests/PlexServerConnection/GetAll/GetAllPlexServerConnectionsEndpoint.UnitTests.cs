@@ -89,10 +89,17 @@ public class GetAllPlexServerConnectionsEndpointUnitTests
     }
 
     [Test]
-    public async Task ShouldKeepPolicyFailureRowsVisible_WhenConnectionsCannotBeChosen()
+    [Arguments(false, PlexServerDeletionState.Active)]
+    [Arguments(true, PlexServerDeletionState.Pending)]
+    [Arguments(true, PlexServerDeletionState.Deleting)]
+    [Arguments(true, PlexServerDeletionState.Failed)]
+    public async Task ShouldKeepPolicyFailureRowsVisible_WhenConnectionsCannotBeChosen(
+        bool enabled,
+        PlexServerDeletionState state
+    )
     {
         // Arrange
-        var fixture = await ArrangePolicyFailureGraphAsync();
+        var fixture = await ArrangePolicyFailureGraphAsync(enabled, state);
 
         // Act
         var result = await TestEndpointHandleAsync();
@@ -143,7 +150,8 @@ public class GetAllPlexServerConnectionsEndpointUnitTests
                         )
                     )
             );
-        actual.Select(x => x.Id).Intersect(fixture.DisabledConnectionIds).ShouldBeEmpty();
+        actual.Select(x => x.Id).Intersect(fixture.HiddenConnectionIds).ShouldBeEmpty();
+        actual.Select(x => x.StatusId).OfType<int>().Intersect(fixture.HiddenStatusIds).ShouldBeEmpty();
     }
 
     private async Task<PreferredFixture> ArrangePreferredConnectionsAsync(int serverCount)
@@ -179,7 +187,7 @@ public class GetAllPlexServerConnectionsEndpointUnitTests
         );
     }
 
-    private async Task<PolicyFixture> ArrangePolicyFailureGraphAsync()
+    private async Task<PolicyFixture> ArrangePolicyFailureGraphAsync(bool enabled, PlexServerDeletionState state)
     {
         await SetupDatabase(72005, config =>
         {
@@ -204,24 +212,34 @@ public class GetAllPlexServerConnectionsEndpointUnitTests
         await dbContext
             .PlexServerConnections.Where(x => x.PlexServerId == servers[4].Id)
             .ExecuteDeleteAsync(CancellationToken);
-        await dbContext
-            .PlexServers.IgnoreIsEnabledFilter()
-            .Where(x => x.Id == servers[3].Id)
-            .ExecuteUpdateAsync(x => x.SetProperty(y => y.IsEnabled, false), CancellationToken);
+        var hidden = await dbContext
+            .PlexServerStatuses.Where(x => x.PlexServerId == servers[3].Id)
+            .Select(x => new { x.Id, x.PlexServerConnectionId })
+            .ToListAsync(CancellationToken);
+        hidden.Count.ShouldBe(3);
+        (
+            await dbContext
+                .PlexServers.Where(x => x.Id == servers[3].Id)
+                .ExecuteUpdateAsync(
+                    x => x.SetProperty(y => y.IsEnabled, enabled).SetProperty(y => y.DeletionState, state),
+                    CancellationToken
+                )
+        ).ShouldBe(1);
 
         var returnedConnections = await dbContext
             .PlexServerConnections.Include(x => x.LatestConnectionStatus)
             .OrderBy(x => x.Id)
             .ToListAsync(CancellationToken);
-        var disabledConnectionIds = connections
-            .Where(x => x.PlexServerId == servers[3].Id)
-            .Select(x => x.Id)
-            .ToHashSet();
         var expected = returnedConnections
             .Where(x => x.PlexServerId != servers[3].Id)
             .Select(x => Snapshot(x, x.Id == preferred.Id))
             .ToList();
-        return new(expected, disabledConnectionIds);
+        expected.Count.ShouldBe(9);
+        return new(
+            expected,
+            hidden.Select(x => x.PlexServerConnectionId).ToHashSet(),
+            hidden.Select(x => x.Id).ToHashSet()
+        );
     }
 
     private static ConnectionSnapshot Snapshot(PlexServerConnection source, bool chosen) =>
@@ -258,7 +276,11 @@ public class GetAllPlexServerConnectionsEndpointUnitTests
         string ConnectionString
     );
 
-    private sealed record PolicyFixture(List<ConnectionSnapshot> Expected, HashSet<int> DisabledConnectionIds);
+    private sealed record PolicyFixture(
+        List<ConnectionSnapshot> Expected,
+        HashSet<int> HiddenConnectionIds,
+        HashSet<int> HiddenStatusIds
+    );
 
     private sealed record ConnectionSnapshot(
         int Id,

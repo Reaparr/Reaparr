@@ -325,20 +325,44 @@ public class DeletePlexServerConnectionByIdUnitTests
     }
 
     [Test]
-    public async Task ShouldDeleteCustomConnectionAndClearPreferredConnection_WhenConnectionIsPreferred()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldClearOnlyTheDeletedPreference_WhenDeletingCustomConnection(bool deletePreferred)
     {
         // Arrange
         await SetupDatabase(44904, config =>
         {
-            config.PlexServerCount = 1;
-            config.PlexServerConnectionPerServerCount = 1;
+            config.PlexServerCount = 2;
+            config.PlexServerConnectionPerServerCount = 2;
         });
-        var dbContext = IDbContext;
-        var server = await dbContext
+        using var dbContext = IDbContext;
+        var servers = await dbContext
             .PlexServers.AsTracking()
             .Include(x => x.PlexServerConnections)
-            .SingleAsync(CancellationToken);
-        var generated = server.PlexServerConnections.Single();
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        var server = servers[0];
+        var siblings = server.PlexServerConnections.OrderBy(x => x.Id).ToArray();
+        var httpId = siblings[0].Id;
+        var httpsId = siblings[1].Id;
+        var controlId = servers[1].PlexServerConnections.Min(x => x.Id);
+        servers[1].PreferredConnectionId = controlId;
+        await dbContext
+            .PlexServerConnections.Where(x => x.PlexServerId == server.Id)
+            .ExecuteUpdateAsync(
+                set =>
+                    set.SetProperty(x => x.Protocol, x => x.Id == httpId ? "http" : "https")
+                        .SetProperty(x => x.Address, "sibling.example.test")
+                        .SetProperty(x => x.Port, 32400)
+                        .SetProperty(
+                            x => x.Url,
+                            x =>
+                                x.Id == httpId
+                                    ? "http://sibling.example.test:32400"
+                                    : "https://sibling.example.test:32400"
+                        ),
+                CancellationToken
+            );
         var custom = new PlexServerConnection
         {
             Protocol = "https",
@@ -354,35 +378,90 @@ public class DeletePlexServerConnectionByIdUnitTests
         };
         dbContext.PlexServerConnections.Add(custom);
         await dbContext.SaveChangesAsync(CancellationToken);
-        server.PreferredConnectionId = custom.Id;
+        var preference = deletePreferred ? custom.Id : httpId;
+        server.PreferredConnectionId = preference;
+        dbContext.PlexServerStatuses.Add(
+            FakeData.GetPlexServerStatus(new Seed(44905), true, server.Id, custom.Id).Generate()
+        );
         await dbContext.SaveChangesAsync(CancellationToken);
+        var connections = await dbContext.PlexServerConnections.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var statuses = await dbContext
+            .PlexServerStatuses.OrderBy(x => x.PlexServerConnectionId)
+            .ToListAsync(CancellationToken);
+        statuses
+            .Select(x => (x.PlexServerConnectionId, x.PlexServerId))
+            .ShouldBe(connections.Select(x => (x.Id, x.PlexServerId)));
+        statuses.ShouldAllBe(x => x.IsSuccessful);
 
         // Act
         var endpointResult = await TestEndpointHandleAsync(new DeletePlexServerConnectionByIdRequest(custom.Id));
-        dbContext.ClearChangeTracker();
 
         // Assert
         endpointResult.IsValid.ShouldBeTrue();
-        var remainingConnection = await dbContext.PlexServerConnections.AnyAsync(
-            x => x.Id == custom.Id,
-            CancellationToken
-        );
-        remainingConnection.ShouldBeFalse();
-        var updatedServer = await dbContext
-            .PlexServers.IgnoreIsEnabledFilter()
-            .SingleAsync(x => x.Id == server.Id, CancellationToken);
-        updatedServer.PreferredConnectionId.ShouldBe(0);
-        generated.Id.ShouldNotBe(custom.Id);
+        endpointResult.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        var response = endpointResult
+            .Response.ShouldBeOfType<JsonElement>()
+            .Deserialize<BaseResultDTO>(DefaultJsonSerializerOptions.ConfigStandard)
+            .ShouldNotBeNull();
+        response.IsSuccess.ShouldBeTrue();
+        response.Errors.ShouldBeEmpty();
+        using var verify = IDbContext;
+        var remaining = await verify.PlexServerConnections.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        remaining
+            .Select(x => (x.Id, x.PlexServerId, x.IsCustom, x))
+            .ShouldBe(connections.Where(x => x.Id != custom.Id).Select(x => (x.Id, x.PlexServerId, x.IsCustom, x)));
+        var health = await verify
+            .PlexServerStatuses.OrderBy(x => x.PlexServerConnectionId)
+            .ToListAsync(CancellationToken);
+        health
+            .Select(x =>
+                (
+                    x.Id,
+                    x.PlexServerId,
+                    x.PlexServerConnectionId,
+                    x.IsSuccessful,
+                    x.StatusCode,
+                    x.StatusMessage,
+                    x.LastChecked
+                )
+            )
+            .ShouldBe(
+                statuses
+                    .Where(x => x.PlexServerConnectionId != custom.Id)
+                    .Select(x =>
+                        (
+                            x.Id,
+                            x.PlexServerId,
+                            x.PlexServerConnectionId,
+                            x.IsSuccessful,
+                            x.StatusCode,
+                            x.StatusMessage,
+                            x.LastChecked
+                        )
+                    )
+            );
+        var preferences = await verify
+            .PlexServers.OrderBy(x => x.Id)
+            .Select(x => x.PreferredConnectionId)
+            .ToListAsync(CancellationToken);
+        preferences.ShouldBe([deletePreferred ? 0 : httpId, controlId]);
+        var selected = await verify.ChoosePlexServerConnection(server.Id, CancellationToken);
+        selected.IsSuccess.ShouldBeTrue();
+        selected.Errors.ShouldBeEmpty();
+        selected.Value.Id.ShouldBe(deletePreferred ? httpsId : httpId);
         Mock.Mock<ITelemetry>()
             .Verify(
                 x =>
                     x.PlexConnectionChanged(
                         TelemetryAction.Delete,
-                        It.Is<PlexServerConnection>(connection => connection.Id == custom.Id),
-                        custom.Id
+                        It.Is<PlexServerConnection>(connection =>
+                            connection.Id == custom.Id && connection.PlexServerId == server.Id
+                        ),
+                        preference
                     ),
                 Times.Once()
             );
+        Mock.Mock<ITelemetry>().VerifyNoOtherCalls();
     }
 
     private sealed record ConnectionSnapshot(

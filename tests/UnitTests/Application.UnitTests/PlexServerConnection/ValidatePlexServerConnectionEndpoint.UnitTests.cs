@@ -82,6 +82,37 @@ public class ValidatePlexServerConnectionEndpointUnitTests
     }
 
     [Test]
+    public async Task ShouldReturnRequestTimeout_WhenHttpIpv6ConnectionTimesOut()
+    {
+        const string url = "http://[2001:db8::42]:32400";
+        var timeout = ResultExtensions
+            .Create408RequestTimeoutError("Plex request timed out")
+            .ToResult<ServerIdentityDTO>();
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(new ValidatePlexConnectionUrlCommand(url), CancellationToken))
+            .ReturnsAsync(timeout)
+            .Verifiable(Times.Once());
+        var telemetry = Mock.Mock<ITelemetry>();
+        telemetry.Setup(x => x.ConnectionCheckFinished(timeout)).Verifiable(Times.Once());
+
+        var response = await TestEndpointHandleAsync(new ValidatePlexServerConnectionEndpointRequest { Url = url });
+
+        response.IsValid.ShouldBeTrue();
+        response.StatusCode.ShouldBe(StatusCodes.Status408RequestTimeout);
+        var result = response.Response.ShouldNotBeNull();
+        result.StatusCode.ShouldBe(StatusCodes.Status408RequestTimeout);
+        result.IsSuccess.ShouldBeFalse();
+        result.Errors.Single().Message.ShouldBe("Plex request timed out");
+        result.Successes.ShouldBeEmpty();
+        result.Value.ShouldBeNull();
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+        telemetry.Verify();
+        telemetry.VerifyNoOtherCalls();
+    }
+
+    [Test]
     [Arguments("")]
     [Arguments("not-a-url")]
     [Arguments("ftp://example.com")]

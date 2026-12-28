@@ -56,7 +56,7 @@ public class CheckAllConnectionsStatusByPlexServerHandler
             .GetAsync(plexServerId, cancellationToken);
 
         if (plexServer == null)
-            return ResultExtensions.EntityNotFound(nameof(plexServerId), plexServerId).LogIfFailed();
+            return ResultExtensions.EntityNotFound(nameof(PlexServer), plexServerId).LogIfFailed();
 
         var plexServerName = await _dbContext.GetPlexServerNameById(plexServerId);
         if (!plexServer.IsEnabled)
@@ -178,7 +178,7 @@ public class CheckAllConnectionsStatusByPlexServerHandler
                 return reconciliationResult.ToResult<List<PlexServerStatus>>().LogIfFailed();
 
             if (reconciliationResult.Value is not { } reconciliation)
-                return ResultExtensions.EntityNotFound(nameof(plexServerId), plexServerId).LogIfFailed();
+                return ResultExtensions.EntityNotFound(nameof(PlexServer), plexServerId).LogIfFailed();
 
             (statuses, failures, hasCurrentProbeResult, currentOnlineStatus, changed) = reconciliation;
             if (changed)

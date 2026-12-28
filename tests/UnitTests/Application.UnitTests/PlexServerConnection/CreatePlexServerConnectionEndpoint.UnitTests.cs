@@ -162,6 +162,42 @@ public class CreatePlexServerConnectionEndpointUnitTests
         Mock.Mock<ITelemetry>().VerifyNoOtherCalls();
     }
 
+    [Test]
+    public async Task ShouldRollBackAndNotReportCreation_WhenCustomConnectionInsertFails()
+    {
+        await SetupDatabase(44814, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexServerConnectionPerServerCount = 1;
+        });
+        using var db = IDbContext;
+        var before = await db.PlexServerConnections.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var serverId = before.Last().PlexServerId;
+        before.First().PlexServerId.ShouldNotBe(serverId);
+        await ((DbContext)db).Database.ExecuteSqlRawAsync(
+            "CREATE TRIGGER RejectCustomConnection AFTER INSERT ON PlexServerConnections WHEN NEW.IsCustom = 1 "
+                + "BEGIN SELECT RAISE(ABORT, 'Custom connection insert failed'); END;",
+            CancellationToken
+        );
+
+        var response = await TestEndpointHandleAsync(Request(serverId));
+
+        response.IsValid.ShouldBeTrue();
+        response.StatusCode.ShouldBe(StatusCodes.Status500InternalServerError);
+        var result = response.Response.ShouldNotBeNull();
+        result.StatusCode.ShouldBe(StatusCodes.Status500InternalServerError);
+        result.IsSuccess.ShouldBeFalse();
+        result.Errors.Count.ShouldBe(1);
+        result.Successes.ShouldBeEmpty();
+        result.Value.ShouldBeNull();
+        using var verify = IDbContext;
+        var after = await verify.PlexServerConnections.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        after
+            .Select(x => (x.Id, x.PlexServerId, x.IsCustom, x))
+            .ShouldBe(before.Select(x => (x.Id, x.PlexServerId, x.IsCustom, x)));
+        Mock.Mock<ITelemetry>().VerifyNoOtherCalls();
+    }
+
     private static CreatePlexServerConnectionEndpointRequest Request(int serverId) =>
         new()
         {
