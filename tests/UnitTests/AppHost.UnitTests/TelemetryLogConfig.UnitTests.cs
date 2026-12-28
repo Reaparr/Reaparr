@@ -214,6 +214,7 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         app.MapGet(pollingRoute, Respond);
         app.MapGet(PROBE_PATH, Respond);
         app.MapGet("/api/PlexAccount/{id}", Respond);
+        app.MapGet("/media/{title}", Respond);
         app.MapGet("/identity", Respond);
         await app.StartAsync(CancellationToken);
         using var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient();
@@ -226,6 +227,8 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         await SendAsync(client, pollingPath, "failed-poll", 503);
         await SendAsync(client, PROBE_PATH, "ordinary-api");
         await SendAsync(client, "/api/PlexAccount/826491?username=hidden-plex-user", "account-operation");
+        await SendAsync(client, "/media/private-title.mkv?private-query=private-search", "media-operation");
+        await SendAsync(client, "/private-unmatched-path", "unmatched", 404);
         using (
             source
                 .StartActivity(nameof(TelemetryActivity.ScheduledConnectionCheck), ActivityKind.Consumer)
@@ -237,6 +240,18 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         }
         using (source.StartActivity(nameof(TelemetryActivity.ConnectionCheck)).ShouldNotBeNull())
             await SendAsync(client, "/identity", "manual-success");
+
+        using (var failed = source.StartActivity("GET /private-target", ActivityKind.Client).ShouldNotBeNull())
+        {
+            failed.SetTag("http.request.method", "GET");
+            failed.SetTag("http.request.method_original", "private-method");
+            failed.SetTag("http.route", "/private-client-route");
+            failed.SetTag("http.request.header.authorization", "private-token");
+            failed.SetTag("http.response.header.set-cookie", new[] { "private-cookie" });
+            failed.SetTag("error.type", "name_resolution_error");
+            failed.SetStatus(ActivityStatusCode.Error, "private-status");
+            failed.AddException(new HttpRequestException("private-exception"));
+        }
 
         await app.StopAsync(CancellationToken);
         tracer.ForceFlush().ShouldBeTrue();
@@ -253,11 +268,31 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         exported.ShouldNotContain("scheduled-success");
         exported.ShouldContain("scheduled-failure");
         exported.ShouldContain("manual-success");
+        exported.ShouldContain("media-operation");
+        exported.ShouldContain("GET /media/{title}");
+        exported.ShouldContain("http.route");
+        exported.ShouldContain("http.request.method");
+        exported.ShouldContain("http.response.status_code");
+        exported.ShouldContain("network.protocol.version");
+        exported.ShouldContain("name_resolution_error");
+        exported.ShouldContain(typeof(HttpRequestException).FullName!);
+        exported.ShouldNotContain("exception.message");
+        exported.ShouldNotContain("exception.stacktrace");
+        exported.ShouldNotContain("private-");
+        exported.ShouldNotContain("127.0.0.1");
+        foreach (var key in new[]
+        {
+            "url.full", "url.path", "url.query", "server.address", "server.port", "client.address",
+            "network.peer.address", "network.peer.port", "user_agent.original", "http.request.method_original",
+            "http.request.header.", "http.response.header.",
+        })
+            exported.ShouldNotContain(key);
 
         async Task SendAsync(HttpClient http, string path, string probe, int status = 200)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, path);
             request.Headers.Add("X-Probe", probe);
+            request.Headers.Add("User-Agent", "private-agent/1.0");
             using var response = await http.SendAsync(request, CancellationToken);
             ((int)response.StatusCode).ShouldBe(status);
         }
@@ -421,6 +456,7 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                     .SetIdFormat(ActivityIdFormat.W3C)
                     .Start();
                 initiatingActivity.ActivityTraceFlags = ActivityTraceFlags.Recorded;
+                initiatingActivity.TraceStateString = "vendor=private-trace-state";
                 using var http = app.Services.GetRequiredService<IHttpClientFactory>().CreateClient();
                 using var request = new HttpRequestMessage(HttpMethod.Get, app.Urls.Single() + PROBE_PATH);
                 request.Headers.Add(TelemetryProtocol.SessionIdHeader, SESSION);
@@ -510,7 +546,13 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                 nativeError.GetRawText().ShouldContain(typeof(InvalidOperationException).FullName!);
                 nativeError.GetRawText().ShouldNotContain(EXCEPTION_SECRET);
                 foreach (var traceExport in received.Where(item => item.Path == TelemetryProtocol.TracesPath))
-                    Encoding.UTF8.GetString(traceExport.Body).ShouldNotContain(EXCEPTION_SECRET);
+                {
+                    var trace = Encoding.UTF8.GetString(traceExport.Body);
+                    trace.ShouldNotContain(EXCEPTION_SECRET);
+                    trace.ShouldNotContain("private-trace-state");
+                    trace.ShouldNotContain("url.full");
+                    trace.ShouldNotContain("url.path");
+                }
 
                 foreach (var endpoint in new[] { TelemetryProtocol.TracesPath, TelemetryProtocol.LogsPath })
                 {

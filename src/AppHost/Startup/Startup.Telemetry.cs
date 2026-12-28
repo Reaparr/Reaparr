@@ -90,52 +90,81 @@ public static partial class Startup
     {
         public override void OnEnd(Activity data)
         {
-            if (
-                data.GetTagItem("url.path") is string requestPath
-                && PlexAccountPrivacy.ContainsAccountData(requestPath)
-            )
+            // Child operations inherit the raw tracestate header. Keep trace/parent IDs, not vendor data.
+            data.TraceStateString = string.Empty;
+            if (data.Kind is not (ActivityKind.Client or ActivityKind.Server))
+                return;
+
+            var method = data.GetTagItem("http.request.method") as string;
+            var route = data.Kind == ActivityKind.Server ? data.GetTagItem("http.route") as string : null;
+            // Classify before removing the URL used to recognize identity probes and static assets.
+            if (IsRoutineRequest(data, method, route))
             {
-                data.SetTag("url.path", null);
-                data.SetTag("url.query", null);
+                data.ActivityTraceFlags &= ~ActivityTraceFlags.Recorded;
+                return;
             }
-            if (data.GetTagItem("url.full") is string target && PlexAccountPrivacy.ContainsAccountData(target))
-                data.SetTag("url.full", null);
-            if (data.StatusDescription is { } description && PlexAccountPrivacy.ContainsAccountData(description))
+
+            var name = method is null or "_OTHER" ? "HTTP" : method;
+            data.DisplayName = route is null ? name : $"{name} {route}";
+            if (data.StatusDescription is not null)
                 data.SetStatus(data.Status);
 
-            if (
-                data.Kind is not (ActivityKind.Client or ActivityKind.Server)
-                || data.Status == ActivityStatusCode.Error
-                || data.Duration >= TimeSpan.FromMilliseconds(250)
-                || data.GetTagItem("http.request.method") is not ("GET" or "HEAD")
-                || data.GetTagItem("http.response.status_code") is not (200 or 204 or 304)
-            )
-                return;
-
-            if (data.Kind == ActivityKind.Client)
+            foreach (var (key, _) in data.EnumerateTagObjects())
             {
                 if (
-                    data.Parent?.OperationName == nameof(TelemetryActivity.ScheduledConnectionCheck)
-                    && data.GetTagItem("url.full") is string url
-                    && Uri.TryCreate(url, UriKind.Absolute, out var uri)
-                    && uri.AbsolutePath == "/identity"
+                    key is "url.full" or "url.path" or "url.query" or "http.request.method_original" or "user_agent.original"
+                        or "server.address" or "server.port" or "client.address" or "client.port"
+                        or "network.peer.address" or "network.peer.port" or "network.local.address" or "network.local.port"
+                    || (key == "http.route" && route is null)
+                    || key.StartsWith("http.request.header.", StringComparison.Ordinal)
+                    || key.StartsWith("http.response.header.", StringComparison.Ordinal)
                 )
-                    data.ActivityTraceFlags &= ~ActivityTraceFlags.Recorded;
-                return;
+                    data.SetTag(key, null);
             }
 
-            var route = data.GetTagItem("http.route") as string;
+            // HttpClient can call Activity.AddException independently of OTel's RecordException setting.
+            foreach (ref var entry in data.EnumerateEvents())
+            {
+                if (entry.Name != "exception")
+                    continue;
+
+                ActivityTagsCollection? tags = null;
+                foreach (var (key, value) in entry.EnumerateTagObjects())
+                {
+                    if (key == "exception.type" && value is string type)
+                    {
+                        tags = new() { [key] = type };
+                        break;
+                    }
+                }
+                entry = new ActivityEvent(entry.Name, entry.Timestamp, tags);
+            }
+        }
+
+        private static bool IsRoutineRequest(Activity data, string? method, string? route)
+        {
             if (
-                route
+                data.Status == ActivityStatusCode.Error
+                || data.Duration >= TimeSpan.FromMilliseconds(250)
+                || method is not ("GET" or "HEAD")
+                || data.GetTagItem("http.response.status_code") is not (200 or 204 or 304)
+            )
+                return false;
+
+            if (data.Kind == ActivityKind.Client)
+                return data.Parent?.OperationName == nameof(TelemetryActivity.ScheduledConnectionCheck)
+                    && data.GetTagItem("url.full") is string url
+                    && Uri.TryCreate(url, UriKind.Absolute, out var uri)
+                    && uri.AbsolutePath == "/identity";
+
+            return route
                     is PublicApiRoutes.DownloadClient + "/app/webapiVersion"
                         or PublicApiRoutes.DownloadClient + "/app/preferences"
                         or PublicApiRoutes.DownloadClient + "/torrents/info"
                         or PublicApiRoutes.DownloadClient + "/torrents/categories"
                         or "/health"
                         or "/healthz"
-                || (route is null && data.GetTagItem("url.path") is string path && IsStaticAsset(path))
-            )
-                data.ActivityTraceFlags &= ~ActivityTraceFlags.Recorded;
+                || (route is null && data.GetTagItem("url.path") is string path && IsStaticAsset(path));
         }
 
         private static bool IsStaticAsset(string path) =>
