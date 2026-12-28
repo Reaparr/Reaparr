@@ -3,6 +3,7 @@ import { createTelemetry } from '@composables/telemetry/createTelemetry';
 import { FrontendTelemetryAction as Action, FrontendTelemetryEvent as Event } from '@composables/telemetry/events';
 import { DownloadActions, IntegrationType, PlexMediaType } from '@dto';
 import type { CreateDownloadTasksRequest } from '@dto';
+import { MediaMetaDataTypes } from '@enums';
 
 describe('Business telemetry facade', () => {
 	test('Should select download identities without copying destination paths or request bodies', () => {
@@ -48,7 +49,7 @@ describe('Business telemetry facade', () => {
 		PlexMediaType.Movie, PlexMediaType.TvShow, PlexMediaType.Season, PlexMediaType.Episode,
 		PlexMediaType.MusicArtist, PlexMediaType.MusicAlbum, PlexMediaType.MusicTrack,
 		PlexMediaType.PhotoAlbum, PlexMediaType.PhotoImage, PlexMediaType.OtherVideos,
-	])('Should preserve exact submitted search and media identity for %s', (mediaType) => {
+	])('Should report query presence without disclosing submitted search for %s', (mediaType) => {
 		// Arrange
 		const capture = vi.fn();
 		const telemetry = createTelemetry({ capture });
@@ -57,11 +58,11 @@ describe('Business telemetry facade', () => {
 		telemetry.mediaSearchChanged(search, 17, mediaType);
 		// Assert
 		expect(capture.mock.calls).toEqual([[Event.FrontendMediaInteraction, {
-			action: Action.Search, library_id: 17, media_type: mediaType, search, has_query: true, query_length: search.length,
+			action: Action.Search, library_id: 17, media_type: mediaType, has_query: true,
 		}]]);
 	});
 
-	test('Should retain exact submitted search text and preserve selection intent', () => {
+	test('Should omit submitted search text and preserve selection intent', () => {
 		// Arrange
 		const capture = vi.fn();
 		const telemetry = createTelemetry({ capture });
@@ -76,11 +77,25 @@ describe('Business telemetry facade', () => {
 
 		// Assert
 		expect(capture.mock.calls).toEqual([
-			[Event.FrontendMediaInteraction, { action: Action.Search, library_id: 2, media_type: PlexMediaType.MusicAlbum, search: '  "星際  旅行" café  ', has_query: true, query_length: '  "星際  旅行" café  '.length }],
-			[Event.FrontendMediaInteraction, { action: Action.ClearSearch, library_id: 2, media_type: PlexMediaType.MusicAlbum, search: '   ', has_query: false, query_length: 3 }],
-			[Event.FrontendPhotoInteraction, { action: Action.Search, library_id: 2, query: '  "夏の  写真" café  ', has_query: true, query_length: '  "夏の  写真" café  '.length }],
-			[Event.FrontendPhotoInteraction, { action: Action.ClearSearch, library_id: 2, query: '', has_query: false, query_length: 0 }],
+			[Event.FrontendMediaInteraction, { action: Action.Search, library_id: 2, media_type: PlexMediaType.MusicAlbum, has_query: true }],
+			[Event.FrontendMediaInteraction, { action: Action.ClearSearch, library_id: 2, media_type: PlexMediaType.MusicAlbum, has_query: false }],
+			[Event.FrontendPhotoInteraction, { action: Action.Search, library_id: 2, has_query: true }],
+			[Event.FrontendPhotoInteraction, { action: Action.ClearSearch, library_id: 2, has_query: false }],
 			[Event.FrontendMediaInteraction, { action: Action.ClearSelection, media_id: 1, media_type: PlexMediaType.MusicAlbum, library_id: 2, server_id: 3, selection_count: 2 }],
+		]);
+	});
+
+	test('Should capture filter type and action without the selected value', () => {
+		const capture = vi.fn();
+		const telemetry = createTelemetry({ capture });
+
+		telemetry.mediaGenreFilterChanged(837621, 2, PlexMediaType.Movie);
+		telemetry.mediaGenreFilterChanged(0, 2, PlexMediaType.Movie);
+
+		const scope = { filter_type: MediaMetaDataTypes.Genres, library_id: 2, media_type: PlexMediaType.Movie };
+		expect(capture.mock.calls).toEqual([
+			[Event.FrontendMediaInteraction, { ...scope, action: Action.Filter }],
+			[Event.FrontendMediaInteraction, { ...scope, action: Action.RemoveFilter }],
 		]);
 	});
 
@@ -91,10 +106,16 @@ describe('Business telemetry facade', () => {
 
 		// Act
 		telemetry.downloadCommandRequested(DownloadActions.Clear, undefined, []);
+		telemetry.downloadCommandRequested(DownloadActions.Pause, 4, ['one']);
+		telemetry.downloadCommandRequested(DownloadActions.Delete, 4, ['one', 'two']);
 		telemetry.downloadCommandRequested(DownloadActions.Details, 4, ['task']);
 
 		// Assert
-		expect(capture).toHaveBeenCalledExactlyOnceWith(Event.FrontendDownloadInteraction, { action: Action.ClearCompleted, server_id: undefined, download_task_ids: [], selection_count: 0 });
+		expect(capture.mock.calls).toEqual([
+			[Event.FrontendDownloadInteraction, { action: Action.ClearCompleted, server_id: undefined, selection_count: 0 }],
+			[Event.FrontendDownloadInteraction, { action: Action.Pause, server_id: 4, selection_count: 1, download_task_id: 'one' }],
+			[Event.FrontendDownloadInteraction, { action: Action.Delete, server_id: 4, selection_count: 2 }],
+		]);
 	});
 
 	test.each([

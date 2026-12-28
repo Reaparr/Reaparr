@@ -170,7 +170,7 @@ describe('DownloadStore.executeDownloadCommand()', () => {
 		expect(capture).toHaveBeenCalledWith(FrontendTelemetryEvent.FrontendDownloadInteraction, {
 			action: FrontendTelemetryAction.Delete,
 			server_id: 7,
-			download_task_ids: ['retained'],
+			download_task_id: 'retained',
 			selection_count: 1,
 		});
 	});
