@@ -57,6 +57,26 @@ describe('ServerDownloadStatus', () => {
 		})));
 	});
 
+	test('Should distinguish a failed status refresh from a failed resume', async () => {
+		const server = generatePlexServers({ config: { seed: 77922, plexServerCount: 1 } })[0]!;
+		const notify = vi.spyOn(Notify, 'create').mockReturnValue(() => {});
+		mock.onPut(PlexServerPaths.resumePlexServerDownloadsEndpoint(server.id)).reply(200, generateResultDTO(null));
+		mock.onGet(PlexServerPaths.getPlexServerByIdEndpoint(server.id)).reply(503, generateFailedResultDTO({ statusCode: 503 }));
+		container = document.createElement('div');
+		document.body.append(container);
+		const vnode = h(ServerDownloadStatus, { plexServerId: server.id, isDownloadsPausedByUser: true });
+		vnode.appContext = useNuxtApp().vueApp._context;
+		render(vnode, container);
+		await nextTick();
+
+		const button = getControl<HTMLButtonElement>('button');
+		fireEvent.click(button);
+		await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({
+			message: expect.stringContaining('server status could not be refreshed'),
+		})));
+		expect(button.disabled).toBe(false);
+	});
+
 	test('Should show no scheduled start for a fully paused week', async () => {
 		container = document.createElement('div');
 		document.body.append(container);

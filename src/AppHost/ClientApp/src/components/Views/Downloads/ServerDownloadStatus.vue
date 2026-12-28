@@ -113,7 +113,9 @@ function changeStatus(): void {
 			.pipe(finalize(() => set(changing, false)))
 			.subscribe({
 				next: (result) => {
-					if (!result.isSuccess) reportFailure();
+					if ('refreshFailed' in result) {
+						showErrorNotification(t('components.server-download-status.refresh-failed', { serverName: serverStore.getServerName(props.plexServerId) }), 5000);
+					} else if (!result.isSuccess) reportFailure();
 				},
 				error: reportFailure,
 			}),

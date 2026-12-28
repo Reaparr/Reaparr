@@ -563,6 +563,7 @@
         "server-download-status": {
             "pause-failed": "Nie można potwierdzić wstrzymania pobierania na serwerze {serverName}. Sprawdź kolejkę przed ponowną próbą.",
             "resume-failed": "Nie można potwierdzić wznowienia pobierania na serwerze {serverName}. Sprawdź kolejkę przed ponowną próbą.",
+            "refresh-failed": "Zmieniono pobieranie na serwerze {serverName}, ale nie udało się odświeżyć stanu serwera.",
             "pause": "Pauza",
             "resume": "Wznów",
             "paused-manually": "Wstrzymano ręcznie",

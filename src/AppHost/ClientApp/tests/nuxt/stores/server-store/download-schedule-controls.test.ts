@@ -25,6 +25,31 @@ describe('ServerStore download schedule controls', () => {
 		mock.restore();
 	});
 
+	test('Should preserve the pause request failure when refresh also fails', async () => {
+		const server = generatePlexServers({ config: { seed: 77912, plexServerCount: 1 } })[0]!;
+		const failure = generateFailedResultDTO({ statusCode: 500 });
+		mock.onPut(PlexServerPaths.pausePlexServerDownloadsEndpoint(server.id)).reply(500, failure);
+		mock.onGet(PlexServerPaths.getPlexServerByIdEndpoint(server.id)).networkError();
+
+		const result = subscribeSpyTo(useServerStore().setServerPaused(server.id, true));
+		await result.onComplete();
+
+		expect(result.getLastValue()).toMatchObject(failure);
+		expect(result.getLastValue()).not.toHaveProperty('refreshFailed');
+	});
+
+	test('Should propagate a failed refresh after a successful resume request', async () => {
+		const server = generatePlexServers({ config: { seed: 77911, plexServerCount: 1 } })[0]!;
+		mock.onPut(PlexServerPaths.resumePlexServerDownloadsEndpoint(server.id)).reply(200, generateResultDTO(null));
+		const failure = generateFailedResultDTO({ statusCode: 503 });
+		mock.onGet(PlexServerPaths.getPlexServerByIdEndpoint(server.id)).reply(503, failure);
+
+		const result = subscribeSpyTo(useServerStore().setServerPaused(server.id, false));
+		await result.onComplete();
+
+		expect(result.getLastValue()).toMatchObject({ ...failure, refreshFailed: true });
+	});
+
 	test('Should refresh the latest server state after a failed pause response', async () => {
 		// Arrange
 		const server = generatePlexServers({ config: { seed: 77910, plexServerCount: 1 } })[0]!;
