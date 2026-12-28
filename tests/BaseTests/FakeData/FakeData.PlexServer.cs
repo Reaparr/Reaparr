@@ -56,7 +56,9 @@ public static partial class FakeData
         .RuleFor(x => x.FolderType, f => f.Random.Enum<FolderType>())
         .RuleFor(x => x.MediaType, f => f.Random.Enum<PlexMediaType>())
         .RuleFor(x => x.DirectoryPath, f => f.System.DirectoryPath())
-        .Ignore(x => x.PlexLibraries);
+        .Ignore(x => x.PlexLibraries)
+        .Ignore(x => x.AvailableFreeSpace)
+        .Ignore(x => x.TotalSize);
 
     public static Faker<FolderPath> GetFolderPaths(Seed seed)
     {
