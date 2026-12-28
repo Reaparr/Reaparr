@@ -516,7 +516,7 @@ public class TorznabEndpointIntegrationTests : BaseIntegrationTests
                     })
                     .As<IReaparrDbContext>();
         });
-        using var db = (ReaparrDbContext)container.DbContext;
+        await using var db = (ReaparrDbContext)container.DbContext;
         DbContextConnections.EnableWriteAheadLogging(db.Database.GetDbConnection());
         await db.PlexServers.ExecuteUpdateAsync(x => x.SetProperty(s => s.OwnedOverride, false), CancellationToken);
         var integration = await db.RadarrIntegrations.SingleAsync(CancellationToken);
